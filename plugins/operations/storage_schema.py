@@ -37,6 +37,7 @@ def _upgrade_url_metadata(db):
 
 def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
+    from .collection_failures import remove_failed_sources
     from .business_store import SCHEMA as BUSINESS_SCHEMA
     from .workspace_storage import ready as ownership_ready, initialize as initialize_ownership
     with store.connection() as db:
@@ -53,3 +54,4 @@ def initialize_topic(store):
             raise ValueError('不支持旧运营规则，请清理开发数据后重新开始')
         if not owned:
             initialize_ownership(db, store.scope)
+        remove_failed_sources(db)

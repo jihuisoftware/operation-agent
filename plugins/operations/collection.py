@@ -54,7 +54,7 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
                   previous_url_source_id=last['source_id'] if last else None)
     if getattr(store, 'debug_id', None):
         record['debug_id'] = store.debug_id
-    identity = previous['id'] if previous else hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
+    identity = hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
     if previous and previous.get('text'):
         identity = hashlib.sha256(encoded([day, url, attempt, record['feed_updated']]).encode()).hexdigest()
     with store.connection() as db:
@@ -62,14 +62,15 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
         check_persisted(db, policy)
         if claim and not release_read(db, policy['topic'], url, claim):
             raise ValueError('采集读取租约已变化，未覆盖更新的正文')
-        write(store, db, 'source', identity, record)
         if text:
+            write(store, db, 'source', identity, record)
             save_observation(db, record, identity, unchanged)
-    if store.current_run_id:
+        store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,
+                          'attempt': attempt, 'state': record['state'], 'error': error,
+                          'source_id': identity if text else None, 'duplicate_of': prior_id})
+    if text and store.current_run_id:
         from .progress import saved
         saved(store, 'source', identity, record)
-    store.event('source_attempt', {'day': day, 'source_id': identity, 'url': url, 'attempt': attempt,
-                                   'state': record['state'], 'error': error, 'duplicate_of': prior_id})
     if digest:
         fingerprints.setdefault(digest, identity)
     return record

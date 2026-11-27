@@ -29,11 +29,12 @@ def test_login_shell_retries_in_place_and_keeps_failed_attempts_in_quota(tmp_pat
         return json.dumps({'results': [{'title': '收纳指南', 'content': next(replies), 'author': '作者'}]})
     monkeypatch.setattr(web, 'web_extract_tool', extract)
     failed = collection.collect(store, policy, '2026-11-01')
-    identity = store.objects('source')[0]['id']
+    assert store.objects('source') == []
+    assert source_library.catalog(store)['total'] == 0
     assert failed['failed'] == 1 and not source_library.available_sources(store, policy, '2026-11-01')
     recovered = collection.collect(store, policy, '2026-11-01')
     rows = store.objects('source')
-    assert len(rows) == 1 and rows[0]['id'] == identity and rows[0]['attempts'] == 2
+    assert len(rows) == 1 and rows[0]['attempts'] == 2
     assert rows[0]['title'] == '收纳指南' and rows[0]['author'] == '作者'
     assert recovered['new'] == 1 and recovered['retried'] == 1 and recovered['used'] == 2
     exhausted = collection.collect(store, policy, '2026-11-01')
@@ -52,7 +53,10 @@ def test_retries_stop_at_three_and_next_day_has_new_budget(tmp_path, monkeypatch
     limited = collection.collect(store, policy, '2026-11-01')
     assert limited['not_attempted'] == 1 and limited['attempted'] == 0 and limited['used'] == 3
     assert collection.collect(store, policy, '2026-11-02')['used'] == 1
-    assert all(not row['text'] for row in store.objects('source'))
+    assert store.objects('source') == []
+    from plugins.operations.analysis_data import sources_summary
+    summary, _ = sources_summary(store, policy, {'previous_start': '2026-11-01', 'start': '2026-11-02', 'end': '2026-11-02'})
+    assert summary['counts']['failed'] == 1 and summary['previous']['failed'] == 3
 
 
 def test_query_expansion_resumes_all_keywords_and_deduplicates_snapshots(tmp_path, monkeypatch):
