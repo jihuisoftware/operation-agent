@@ -8,7 +8,7 @@ from a manual copy (settled 2026-09-03, plugin-auto-update plan):
   row+git   = git install      — updatable via the recorded source
   neither   = manual drop      — not auto-updatable, listed as such
   git only  = self-cloned      — adoptable; origin URL carried ready
-  row only  = provenance drift — flagged with a reinstall remedy
+  row only  = git for a recorded subdirectory install, otherwise drift
 
 Pure functions over (plugins_dir, sidecar rows) — no globals, no
 network, fully testable. The sidecar remains the single authority for
@@ -18,6 +18,7 @@ what *hermes* installed; this module only reads it.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from enum import Enum
@@ -104,6 +105,15 @@ def _git_origin_url(plugin_dir: Path) -> Optional[str]:
     return None
 
 
+def _is_subdirectory_install(row: dict) -> bool:
+    # The installer publishes only the selected subtree; its .git stays in the clone.
+    source = row.get("source")
+    if not isinstance(source, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", str(row.get("revision"))):
+        return False
+    repo, _, subdir = source.partition("#")
+    return bool(repo and subdir)
+
+
 def plugins_provenance(plugins_dir: Path) -> list[Provenance]:
     """Classify every plugin dir under plugins_dir per the 2x2."""
     rows = read_sidecar_rows(plugins_dir)
@@ -121,7 +131,7 @@ def plugins_provenance(plugins_dir: Path) -> list[Provenance]:
         row = rows.get(plugin_dir.name)
         row = row if isinstance(row, dict) else None
 
-        if row and has_git:
+        if row and (has_git or _is_subdirectory_install(row)):
             klass = ProvenanceClass.GIT
         elif row and not has_git:
             klass = ProvenanceClass.DRIFT

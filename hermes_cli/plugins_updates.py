@@ -238,7 +238,7 @@ def check_provenanced(
         result.reason = "no recorded source"
         return result
     try:
-        head = ls_remote(source)
+        head = ls_remote(source.partition("#")[0])
     except Exception as exc:
         result.reason = f"ls-remote failed: {exc}"
         return result

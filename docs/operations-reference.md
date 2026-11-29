@@ -21,12 +21,22 @@
 | 已实现，待真实账号联调 | 小红书网页搜索、笔记与可见评论读取、图片上传请求、图文编辑器填写与回读核验 |
 | 已实现，待真实账号验收 | 自动运营工作台、目标与规则、网页/RSS 采集、素材授权与内容版本、图文/互动执行队列、人工接管、指标导入、内容包与日报导出 |
 | 后续扩展 | 自动视频、AI 封面、更多平台发布与登录采集适配器、完整指标自动回收 |
-| 当前关闭 | 多 Agent 协作工具、Kanban 工具与自动派单、MCP 服务、公共 API／Webhook、自动技能整理、插件自动更新检查 |
+| 当前关闭 | 多 Agent 协作工具、Kanban 工具与自动派单、MCP 服务、公共 API／Webhook、自动技能整理 |
 | 已移除入口 | Bot Mode、Kanban／Radio 界面、内置消息平台适配器、浏览器 Dashboard 前端、Windows 打包 |
 
 产品范围由 [operations-profile.json](../hermes_cli/data/operations-profile.json) 统一定义，后端与 Desktop 共用。旧配置不会重新启用本版已关闭的能力；范围覆盖不改写用户原始配置文件。
 
 `gateway/`、`gateway/rpc/` 与 `hermes_cli/web_server*` 继续服务 Desktop。业务能力优先通过技能和独立插件扩展；保留的 delegation、Kanban、MCP 底层代码用于共享运行时兼容，不表示产品已开放这些功能。
+
+### Git 插件的发布与本地开发
+
+在桌面端的「扩展工具 → 插件 → 从 Git 安装」中安装同一个插件时，每个环境使用自己的安装源。封面插件的发布源为 `https://github.com/jihuisoftware/operation-plugins.git#plugins/cover-designer`。需要桌面面板时，同时选择安装桌面 UI。
+
+**发布环境**默认由 Gateway 每 24 小时检查一次已记录的 Git 源，并自动安装符合条件的更新。已有 Profile 的显式配置优先：`plugins.auto_update_check_hours: 0` 关闭定期检查，`plugins.auto_apply: false` 保留检查、改为手动安装。已固定提交的插件保留原版本。扫描或新增依赖需要人工确认时，可在终端执行 `hermes plugins update 插件名` 查看原因。
+
+**开发环境**使用独立的 `HERMES_HOME`，把其中的 `plugins/cover-designer` 软链接到本地 `operation-plugins/plugins/cover-designer` 源码目录，并将 `plugins.auto_update_check_hours` 设为 0。首次切换后重新打开桌面端，使已打开的窗口开始监听源码。之后保存 `desktop/plugin.js` 即可刷新面板；修改 Python 后，按本文的启动步骤重启开发 Gateway，再在稿件中重试。日常调试直接读取工作区改动。若要验收 Git 安装流程，可在另一个测试环境中从 `file:///本地绝对路径/operation-plugins#plugins/cover-designer` 安装已提交的版本。
+
+本地验证通过后推送到 GitHub 默认分支。检查器按仓库 HEAD 比较提交，因此同一插件集合里其他子目录的提交也可能触发检查。可用 `hermes plugins check-updates` 查看当前环境的结果。插件文件更新后，已加载的 Python 代码随 Gateway 下次重启重新导入。按本文的启动步骤先停止再启动 Gateway。桌面端重新打开时会同步安装包中的面板。
 
 ### 开发专用任务调试
 

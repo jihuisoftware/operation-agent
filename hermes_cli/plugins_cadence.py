@@ -1,11 +1,10 @@
-"""The plugin update-check cadence: read-only, receipt-surfaced.
+"""Scheduled plugin update checks and installation.
 
 Runs at gateway start + the periodic tick when
 ``plugins.auto_update_check_hours`` (default 24, 0 disables) says it's
 due, writes a plugin-check receipt (pm.receipt, kind 'plugin-check'),
-and logs ONE actionable line when updates exist. Applying updates
-stays explicit — ``plugins.auto_apply: true`` (default false) opts into
-unattended apply for git-row plugins ONLY, scan-gated like cmd_update.
+and logs ONE actionable line when updates exist. Eligible Git installs update by default through the manual update pipeline.
+Set ``plugins.auto_apply: false`` for check-only mode.
 
 Pure, injectable clock/check/update seams for hermetic tests.
 """
@@ -163,7 +162,7 @@ def run_scheduled_check(
     config_get: Callable | None = None,
     now: Optional[float] = None,
 ) -> Optional[list]:
-    """One cadence tick: gate → check → receipt → (opt-in) apply.
+    """One cadence tick: gate → check → receipt → configured apply.
 
     Returns the check results, or None when not due / disabled / another
     tick is already in flight. NEVER raises — a cadence failure is
@@ -243,7 +242,7 @@ def _run_check_locked(
             names,
         )
 
-    # Opt-in unattended apply: git rows ONLY, scan-gated by the update
+    # Unattended apply: git rows ONLY, scan-gated by the update
     # path itself. Pinned/manual/drift/pip are never auto-applied
     # (their update_available is False/None or their class excludes it).
     if apply_updates_fn and updates and auto_apply_enabled(config_get):
@@ -282,7 +281,7 @@ def maybe_run_gateway_check(
     the same read-only ``plugins_updates.run_checks`` the manual
     ``hermes plugins check-updates`` uses (urllib feed fetch, git
     ls-remote, PyPI latest), the real plugins dir, and the manual
-    ``hermes plugins update <name>`` flow as the opt-in apply path —
+    ``hermes plugins update <name>`` flow as the automatic apply path —
     auto-apply rides the identical security/consent/scan pipeline.
 
     Returns the check results, or None when not due / disabled. Due-gated

@@ -12,7 +12,7 @@ DEFAULT = {"schema_version": 5, "modules": {k: False for k in TIMES}, "enabled":
            "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "account_id": "", "timezone": "Asia/Shanghai",
            "sources": [], "rss_sources": [], "keywords": [], "knowledge": [], "follow_terms": [],
            "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
-           "work_start": "08:00", "work_end": "22:00", "draft_goal": 1, "inbox_interval": 30,
+           "work_start": "08:00", "work_end": "22:00", "draft_goal": 1, "inbox_interval": 180,
            "times": TIMES, "deadline": "", "priority": 1, "model_calls": DEFAULT_CALLS, **POLICY_DEFAULTS,
            "business_theme": "", "business_subtype": ""}
 
