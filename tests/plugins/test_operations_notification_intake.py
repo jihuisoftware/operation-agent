@@ -30,7 +30,10 @@ def test_sync_lists_three_categories_and_preserves_direct_messages(tmp_path, mon
             response = client.post('/messages/sync-notifications', json={})
             assert response.status_code == 200, response.text
             assert response.json() == {'reply': 1, 'reaction': 1, 'follow': 1}
-        for kind in ('reply', 'reaction', 'follow', 'dm'):
+        assert client.get('/messages').json()['total'] == 3
+        assert client.get('/messages', params={'source':'dm'}).json()['items'] == []
+        assert messages.listing(store,kind='dm')['total'] == 1
+        for kind in ('reply', 'reaction', 'follow'):
             page = client.get('/messages', params={'source': kind}).json()
             assert [item['kind'] for item in page['items']] == [kind]
 

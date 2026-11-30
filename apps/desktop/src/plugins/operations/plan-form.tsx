@@ -121,7 +121,7 @@ export function PlanForm({ catalog, policy, change }: Props) {
 function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>) {
   const sources = { reply: policy.allowed.reply, dm: policy.allowed.dm, follow: policy.allowed.follow, ...policy.receive }
   return <div className="space-y-2">
-    {(['reply', 'dm', 'follow'] as const).filter(kind => policy.modules[kind === 'reply' ? 'comments' : kind]).map(kind => {
+    {(['reply', 'follow'] as const).filter(kind => policy.modules[kind === 'reply' ? 'comments' : kind]).map(kind => {
       const label = {reply: '评论', dm: '私信', follow: '关注'}[kind]
       return <div key={kind} className="flex flex-wrap gap-4">
         <label className="flex items-center gap-2"><Checkbox checked={sources[kind]} onCheckedChange={checked =>

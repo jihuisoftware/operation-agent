@@ -450,6 +450,9 @@ class Store:
                 block = {"kind": payload.get("kind", row["kind"]), "version": payload["policy_version"], "error": result.get("error"), "day": local_day(self.policy()[1])}
                 db.execute("INSERT INTO objects VALUES (?, 'block', ?, ?) ON CONFLICT(id) DO UPDATE SET kind='block',data=excluded.data,created=excluded.created",
                            (f"block:{block['version']}:{block['kind']}", encoded(block), now_iso()))
+            if row['kind'] == 'message_review':
+                from .message_review import accept_receipt
+                accept_receipt(self, db, row, result)
             if row['kind'] == 'verify':
                 from .review_queue import accept
                 accept(db, row, result)

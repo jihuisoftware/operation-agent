@@ -44,6 +44,8 @@ def engagement(tmp_path, monkeypatch):
     def model(owner, p, when, prompt, data):
         kind = data["kind"]
         calls.append(("model", kind))
+        if "allowed" in data:
+            return {"actions":["reply"], "reply":"九点开放", "reason":"营业时间"}
         return {"actions": [{"id": kind, "text": "九点开放", "knowledge_ids": [0]}]}
 
     monkeypatch.setattr(workflow, "browser", browser)
@@ -58,7 +60,7 @@ def test_all_intake_committed_before_outbound_and_reused_on_next_tick(engagement
 
     def pause_on_comment(owner, operation, payload, action_id=None):
         if operation == "interact" and payload["kind"] == "comment":
-            assert {row["kind"] for row in messages.listing(owner)["items"]} == {"reply", "dm"}
+            assert {row["kind"] for row in messages.listing(owner)["items"]} == {"reply"}
             raise ExecutionPaused({"error": "主动评论输入框不可用"})
         return original(owner, operation, payload, action_id)
 
@@ -66,14 +68,14 @@ def test_all_intake_committed_before_outbound_and_reused_on_next_tick(engagement
     run = store.start_run(day, "comments", slot, version)
     with pytest.raises(ExecutionPaused):
         workflow.interact(store, policy, day, version, kinds=("comment", "reply"))
-    assert calls[:3] == [("inbox", "reply"), ("inbox", "dm"), ("inbox", "comment")]
+    assert calls[:3] == [("inbox", "reply"), ("inbox", "comment"), ("model", "comment")]
     store.finish_run(run, "paused", "主动评论暂停")
     reopened = Store(store.path)
     reopened.execution_now = store.execution_now
     reopened.start_run(day, "dm", slot, version)
     workflow.interact(reopened, policy, day, version, kinds=("dm",))
-    assert calls.count(("inbox", "dm")) == 1
-    assert ("interact", "dm") in calls
+    assert calls.count(("inbox", "dm")) == 0
+    assert ("interact", "dm") not in calls
 
 
 @pytest.mark.parametrize("mode", ["cancelled", "later", "disabled"])
@@ -103,13 +105,13 @@ def test_failed_read_keeps_other_inbox_and_blocks_every_send(engagement, monkeyp
         return original(owner, operation, payload, action_id)
 
     monkeypatch.setattr(workflow, "browser", fail)
-    for stage, kinds in [("comments", ("comment", "reply")), ("dm", ("dm",))]:
+    for stage, kinds in [("comments", ("comment", "reply"))]:
         run = store.start_run(day, stage, "15:00", version)
         with pytest.raises(ValueError, match="收件未完成"):
             workflow.interact(store, policy, day, version, kinds=kinds)
         store.finish_run(run, "failed", "收件未完成")
-    assert calls == [("inbox", "reply"), ("inbox", "dm"), ("inbox", "reply")]
-    assert messages.listing(store)["items"][0]["kind"] == "dm"
+    assert calls == [("inbox", "reply")]
+    assert messages.listing(store)["items"] == []
     assert not store.snapshot()["actions"]
 
 
@@ -121,11 +123,12 @@ def test_scheduled_tick_reads_both_sources_then_dispatches_only_one_stage(engage
     monkeypatch.setattr(store, "online", lambda: True)
     monkeypatch.setattr(readiness, "refresh", lambda *args: {s: {"ready": True} for s in policy["modules"]})
     runtime.tick(store, now, scheduled=True)
-    assert calls == [('inbox','reply'), ('inbox','dm'), ('model','reply'), ('interact','reply')]
+    assert calls == [('inbox','reply'), ('model','reply')]
     runtime.tick(store, now, scheduled=True)
     runtime.tick(store, now, scheduled=True)
-    assert calls.count(('inbox','dm')) == 1
-    assert calls.count(('interact','dm')) == calls.count(('interact','comment')) == 1
+    assert calls.count(('inbox','dm')) == 0
+    assert calls.count(('interact','dm')) == 0
+    assert calls.count(('interact','comment')) == 1
     with store.connection() as db:
         assert {tuple(r) for r in db.execute('SELECT stage,slot,state FROM runs')} == {
             ('comments','poll:15:00','completed'), ('dm','poll:15:00','completed'), ('comments','daily:outreach','completed')
@@ -134,7 +137,7 @@ def test_scheduled_tick_reads_both_sources_then_dispatches_only_one_stage(engage
 
 @pytest.mark.parametrize(
     "selected,expected",
-    [(["comment"], []), (["comment", "dm"], ["dm"]), (["comment", "reply", "dm"], ["reply", "dm"])],
+    [(["comment"], []), (["comment", "dm"], []), (["comment", "reply", "dm"], ["reply"])],
 )
 def test_debug_only_prefetches_selected_sources(engagement, selected, expected):
     store, policy, version, day, calls = engagement
@@ -163,5 +166,5 @@ def test_three_inboxes_are_saved_before_an_outbound_comment_failure(engagement, 
     store.start_run(day,'comments','15:00',version)
     with pytest.raises(ExecutionPaused):
         workflow.interact(store,policy,day,version,kinds=('comment','reply'))
-    assert calls[:4] == [('inbox','reply'),('inbox','dm'),('inbox','follow'),('inbox','comment')]
-    assert {r['kind'] for r in messages.listing(store)['items']} == {'reply','dm','follow'}
+    assert calls[:3] == [('inbox','reply'),('inbox','follow'),('inbox','comment')]
+    assert {r['kind'] for r in messages.listing(store)['items']} == {'reply','follow'}

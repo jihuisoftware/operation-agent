@@ -9,6 +9,8 @@ from .outcomes import StageSkipped
 
 
 def browser(store, kind, payload, action_id=None):
+    if payload.get("kind") == "dm":
+        raise ValueError("互动仅处理平台通知")
     from .execution_pause import guard, ExecutionPaused, CODES, pause
     if not payload.get('resume_probe'):
         guard(store, web=kind not in {'account', 'verify'})
@@ -118,6 +120,9 @@ def publish(store, policy, day, version, *, content_id=None):
 
 
 def interact(store, policy, day, version, *, kinds=("comment", "reply", "dm", "follow")):
+    if kinds == ("dm",):
+        from .message_review import prepare_notifications
+        return prepare_notifications(store, policy, day, version)
     from .debug_authorization import action_limit, model_policy
     from .message_intake import process, scan_enabled
     kinds = [kind for kind in kinds if scan_enabled(store, policy, kind)]

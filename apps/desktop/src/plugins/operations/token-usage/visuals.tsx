@@ -12,7 +12,7 @@ const moduleLabels: Record<string, string> = {
   content: '图文内容生产',
   publish: '小红书图文发布',
   comments: '评论互动',
-  dm: '收到私信处理',
+  dm: '收到通知处理',
   follow: '条件关注'
 }
 

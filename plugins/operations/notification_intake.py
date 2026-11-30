@@ -84,6 +84,7 @@ def sync(store, *, platform="xiaohongshu"):
                 identity = item.get("id")
                 if not isinstance(identity, str) or not identity:
                     raise ValueError("通知条目缺少标识")
+                item["notification_key"] = identity
                 if identity.startswith("["):
                     item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
             read_items(store, kind, account, items, auto=False, day=local_day(policy))
@@ -115,6 +116,7 @@ def receive_zhihu(store, policy, version):
         for item in items:
             if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
                 raise ValueError("知乎通知缺少标识")
+            item["notification_key"] = item["id"]
             item["id"] = hashlib.sha256(json.dumps([account, item["id"]]).encode()).hexdigest()
             item.update(platform_fields(item, observed))
     day = local_day(policy)

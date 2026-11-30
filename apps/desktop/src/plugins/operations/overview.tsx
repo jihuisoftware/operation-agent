@@ -16,6 +16,7 @@ import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
 import { Empty, Open, Region, ReportTime, overviewRoutes as routes, RunState, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
+import { PlatformAppIcon } from './platform-app-icon'
 import { currentWorkspaceLink, workspaceLink, UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
 import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
@@ -360,7 +361,7 @@ function Accounts({ accountId, data, owner }: { accountId?: string; data: Overvi
           return (
             <div className="flex items-center justify-between gap-2" key={platform.id} title={platform.reason}>
               <span className="flex items-center gap-2">
-                <Codicon className="text-muted-foreground" name="globe" />
+                <PlatformAppIcon platform={platform.id} />
                 {platform.name}
               </span>
               <span className="flex items-center gap-2">

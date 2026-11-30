@@ -122,7 +122,7 @@ function Worker({
           timeoutMs: workerRequestTimeout(path) })
       }
 
-      const zhihu = command.kind === 'account' && command.payload.readonly_inventory === 'zhihu_notifications'
+      const zhihu = command.payload.readonly_inventory === 'zhihu_notifications' || (command.kind === 'message_review' && command.payload.platform === 'zhihu')
       let target: Guest
       try {
         target = zhihu ? await forNotifications() : guest
@@ -214,7 +214,7 @@ function Worker({
   }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replaceZhihu])
 
   usePlatformLogin({ openPage: pages.openPage, owner: scope, worker, takeOver, onStatus: setStatus })
-  const observed = useCallback((observation: LoginObservation) => { const context = execution.current.context; if (context?.command.payload.readonly_inventory !== 'zhihu_notifications') { context?.observe(observation.state, observation.account_id) } }, [])
+  const observed = useCallback((observation: LoginObservation) => { const context = execution.current.context; if (context?.command.payload.readonly_inventory !== 'zhihu_notifications' && context?.command.payload.platform !== 'zhihu') { context?.observe(observation.state, observation.account_id) } }, [])
   useLoginObservation({ api: loginApi, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, onObservation: observed })
 
 

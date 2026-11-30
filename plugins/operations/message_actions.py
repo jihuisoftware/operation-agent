@@ -86,13 +86,15 @@ def transfer_target(store, db, row, topic):
     return topic
 
 
-def transfers(store, kind, before, platform=""):
+def transfers(store, kind, before, platform="", *, notifications_only=False):
     from .message_time import ordered_page
     if kind not in ("", "dm", "reply", "follow", "reaction"):
         raise ValueError("未知消息类型")
     if platform not in ("", "zhihu", "xiaohongshu"):
         raise ValueError("消息平台无效")
     match = " FROM events WHERE kind='message_transferred' AND (?='' OR json_extract(data,'$.kind')=?)"
+    if notifications_only:
+        match += " AND json_extract(data,'$.kind') IN ('reply','follow','reaction')"
     params = [kind, kind]
     if platform:
         match += " AND COALESCE(json_extract(data,'$.platform'),'xiaohongshu')=?"

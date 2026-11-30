@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from .collection_ledger import load, save
 from .message_intake import scan_enabled
 
-STAGES = {"reply": "comments", "dm": "dm", "follow": "follow"}
+STAGES = {"reply": "comments", "follow": "follow"}
 
 
 def inventory(store, policy, day, kind, account, *, receiving=False):

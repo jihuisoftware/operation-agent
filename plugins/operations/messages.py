@@ -211,7 +211,8 @@ def account_query(store, kind="", state="", platform=""):
 
 
 def filters(kind, state, platform=""):
-    if kind not in ("", *KINDS, "reaction") or state not in ("", "attention", *STATES):
+    from .message_review import DISPLAY, STAGES
+    if kind not in ("", *KINDS, "reaction") or state not in ("", "attention", *STATES, *("flow_" + s for s in STAGES)):
         raise ValueError("消息筛选无效")
     if platform not in ("", "xiaohongshu", "zhihu"):
         raise ValueError("消息平台无效")
@@ -221,7 +222,10 @@ def filters(kind, state, platform=""):
     if kind:
         where.append("kind IN (?,?)")
         args.extend((kind, "zhihu:" + kind))
-    if state == "attention":
+    if state.startswith("flow_"):
+        where.append("(" + DISPLAY + ")=?")
+        args.append(state[5:])
+    elif state == "attention":
         where.append("state IN ('manual','working')")
     elif state:
         where.append("state=?")
@@ -240,8 +244,10 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
     if state == "transferred":
         from .message_actions import transfers
 
-        return transfers(store, kind, before, platform)
+        return transfers(store, kind, before, platform, notifications_only=account_view)
     source, args = (account_query if account_view else query)(store, kind, state, platform)
+    if account_view:
+        source += " AND kind IN ('reply','follow','reaction','zhihu:reply','zhihu:follow','zhihu:reaction')"
     with store.connection() as db:
         db.execute("BEGIN")
         total = db.execute("SELECT count(*)" + source, args).fetchone()[0]
@@ -280,6 +286,10 @@ def present(row, detailed=False):
         url=item.get("url", ""),
         revision=f"{row['revision']}:{row['delivery'] or ''}",
     )
+    from .message_review import display_state, review_record
+    result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
+    if detailed and row["status"] in ("review_pending", "review_queued", "review_verify", "handled"):
+        result["proposal"] = review_record(row) or None
     if "read_only" in row.keys():
         result.update(read_only=bool(row["read_only"]), owner_topic=row["owner_topic"])
     if row["kind"] == "follow":

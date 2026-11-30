@@ -72,7 +72,7 @@ export function ScheduleFields({
   level = 'all'
 }: PolicyFieldsProps & { level?: 'all' | 'common' | 'advanced' }) {
   const update = (key: keyof Policy, value: unknown) => onChange({ ...policy, [key]: value })
-  const external = ['publish', 'comments', 'dm', 'follow'].some(m => policy.modules[m])
+  const external = ['publish', 'comments', 'follow'].some(m => policy.modules[m])
   const lists: [keyof Policy, string][] = []
 
   if (policy.modules.research) {

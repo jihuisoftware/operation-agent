@@ -17,7 +17,12 @@ def listing(source: str = "", state: str = "", before: str = "0", platform: str 
 
 @router.get("/{identity:path}")
 def detail(identity: str):
-    return checked_resource(lambda: messages.detail(Store(), identity, account_view=True))
+    def notification():
+        row = messages.detail(Store(), identity, account_view=True)
+        if row["kind"] not in ("reply", "follow", "reaction"):
+            raise KeyError("消息处理页只展示平台通知")
+        return row
+    return checked_resource(notification)
 
 
 @router.post("/sync-notifications")
@@ -34,7 +39,16 @@ def sync_notifications(body: dict | None = None):
 @router.post("/{identity}")
 def update(identity: str, body: dict):
     try:
-        return change(Store(), identity, body)
+        from ..message_review import decide
+        store = Store()
+        if body.get('operation') in ('generate', 'approve', 'reject', 'verify_review'):
+            return decide(store, identity, body)
+        row = messages.detail(store, identity)
+        if row["kind"] == "dm":
+            raise ValueError("私信不属于平台通知")
+        if row["kind"] in ("reaction", "follow", "reply") or row["state"].startswith("review_"):
+            raise ValueError("此类通知使用 AI 方案审核流程")
+        return change(store, identity, body)
     except messages.Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except KeyError as exc:

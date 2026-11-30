@@ -7,7 +7,7 @@ const tasks = [
   { id: 'research', title: '信息采集', module: 'research' },
   { id: 'content', title: '内容生产', module: 'content' },
   { id: 'publish', title: '图文发布', module: 'publish' },
-  { id: 'dm', title: '收到私信处理', module: 'dm' },
+  { id: 'dm', title: '收到通知处理', module: 'dm' },
   { id: 'report', title: '运营日报', module: 'report' }
 ]
 
@@ -22,13 +22,13 @@ it('starts empty and supports explicit all, internal-only and clear choices with
   expect(screen.getByText('已选 5 项')).toBeTruthy()
   expect(screen.getByText(/所选外部动作将直接与生产交互/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '仅内部' }))
-  expect(screen.getByText('已选 3 项')).toBeTruthy()
+  expect(screen.getByText('已选 4 项')).toBeTruthy()
   expect(screen.getByRole('checkbox', { name: '图文发布' }).getAttribute('aria-checked')).toBe('false')
   expect(screen.queryByText(/所选外部动作将直接与生产交互/)).toBeNull()
   expect(onRun).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('checkbox', { name: '内容生产' }))
   fireEvent.click(start)
-  expect(onRun).toHaveBeenCalledWith(['research', 'report'], 'quick')
+  expect(onRun).toHaveBeenCalledWith(['research', 'dm', 'report'], 'quick')
   fireEvent.click(screen.getByRole('button', { name: '清空' }))
   expect(screen.getByText('已选 0 项')).toBeTruthy()
   expect(start.disabled).toBe(true)
