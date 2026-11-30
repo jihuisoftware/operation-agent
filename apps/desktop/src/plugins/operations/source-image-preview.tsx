@@ -1,14 +1,13 @@
 import { Codicon, type PluginContext } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export interface ReferenceImage {
   id?: string
-  url: string
   state: string
-  error?: string
 }
 
-export function ReferencePreview({ ctx, image }: { ctx: PluginContext; image?: ReferenceImage }) {
+export function ReferencePreview({ ctx, image, defer = false }: { ctx: PluginContext; image?: ReferenceImage; defer?: boolean }) {
+  const frame = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState('')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -16,9 +15,12 @@ export function ReferencePreview({ ctx, image }: { ctx: PluginContext; image?: R
     setUrl('')
     setFailed(false)
 
-    if (image?.id) {
+    const id = image?.id
+    if (!id) return
+
+    const load = () => {
       void ctx
-        .rest<{ mime: string; data: string }>(`/sources/images/${encodeURIComponent(image.id)}`)
+        .rest<{ mime: string; data: string }>(`/sources/images/${encodeURIComponent(id)}`)
         .then(data => {
           if (!disposed) {
             setUrl(`data:${data.mime};base64,${data.data}`)
@@ -31,13 +33,27 @@ export function ReferencePreview({ ctx, image }: { ctx: PluginContext; image?: R
         })
     }
 
+    let observer: IntersectionObserver | undefined
+    if (defer && frame.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) {
+          observer?.disconnect()
+          load()
+        }
+      }, { rootMargin: '300px' })
+      observer.observe(frame.current)
+    } else {
+      load()
+    }
+
     return () => {
+      observer?.disconnect()
       disposed = true
     }
-  }, [ctx, image?.id])
+  }, [ctx, image?.id, defer])
 
   return (
-    <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-muted/40">
+    <div ref={frame} className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-muted/40">
       {url && !failed ? (
         <img
           alt="采集来源的参考图片"

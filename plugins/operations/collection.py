@@ -6,7 +6,7 @@ import uuid
 
 import httpx
 
-from .collection_ledger import budget, check, check_persisted, load, release_read, reserve, save, write
+from .collection_ledger import budget, check, check_persisted, load, read_heartbeat, release_read, reserve, save, write
 from .collection_candidates import candidates
 from .collection_language import language
 from .collection_revisit import snapshot, observation, ordered, save_observation
@@ -34,6 +34,8 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
     if error:
         extract_cache_invalidate(url)
     projection = prepared(text, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
+    images = capture(store, image_urls(page, candidate, url, text), url,
+                     heartbeat=read_heartbeat(store, policy, url, claim)) if projection['text'] else []
     text, digest = projection['text'], projection['fingerprint']
     if not text and not error:
         error = '页面仅有登录或导航内容，未取得正文'
@@ -46,7 +48,7 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
               'error': error, 'error_hint': failure_hint(error) if error else None, 'summary': '', 'fingerprint': digest, 'attempts': attempt,
               'truncated': page.get('truncated', False), 'original_chars': page.get('original_chars', len(text)),
               'is_new': bool(text and not prior_id), 'previous_source_id': prior_id, 'scope_topic': policy['topic'],
-              'images': capture(store, image_urls(page, candidate, url, text), url) if text else [], **projection}
+              'images': images, **projection}
     outcome, unchanged = observation(last, digest)
     from .organization_reuse import RULE
     record.update(organization_protocol=RULE, origins=candidate.get('origins', []), document_language=language(text),

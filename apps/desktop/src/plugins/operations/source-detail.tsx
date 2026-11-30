@@ -1,7 +1,8 @@
 import { CopyButton, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { type ReferenceImage, ReferencePreview } from './source-image-preview'
+import { SourceImageGallery } from './source-image-gallery'
+import type { ReferenceImage } from './source-image-preview'
 
 export interface Source {
   document_language?: string
@@ -100,6 +101,8 @@ export function SourceDetail({
     }
   }, [ctx, identity])
 
+  const images = source?.images?.filter(image => image.id) || []
+
   return (
     <Dialog
       onOpenChange={open => {
@@ -132,20 +135,8 @@ export function SourceDetail({
             {source.attempts && (
               <p className="text-xs text-muted-foreground">该来源当日读取尝试：{source.attempts} 次</p>
             )}
-            {source.images?.length ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
-                {source.images.map((image, index) => (
-                  <figure className="space-y-2" key={`${image.url}:${index}`}>
-                    <ReferencePreview ctx={ctx} image={image} />
-                    <figcaption className="text-xs text-muted-foreground">
-                      {image.id ? '参考图片 · 尚未授权公开发布' : image.error || '仅保留原图链接'}
-                      <CopyButton label={`复制原图链接 ${index + 1}`} text={image.url}>
-                        复制原图链接
-                      </CopyButton>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
+            {images.length ? (
+              <SourceImageGallery ctx={ctx} images={images} key={source.id || identity} />
             ) : (
               <p className="text-xs text-muted-foreground">此来源没有采集到图片，已保留正文。</p>
             )}

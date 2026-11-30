@@ -35,7 +35,7 @@ def test_collection_persists_images_text_and_provenance_and_can_reuse_across_day
     from tools import web_tools
     monkeypatch.setattr(web_tools, "web_search_tool", lambda *a, **k: '{"data":{"web":[]}}')
     async def extract(*args, **kwargs):
-        return json.dumps({"results": [{"content": "收纳原文 ![参考](/picture.png)", "images": ["/bad.png"],
+        return json.dumps({"results": [{"content": "收纳原文 ![参考](/picture.png)", "images": ["/bad.png", "/one.png", "/two.png", "/three.png"],
                                         "author": "原作者", "published_at": "2026-10-30"}]})
     monkeypatch.setattr(web_tools, "web_extract_tool", extract)
     fetched = []
@@ -47,11 +47,13 @@ def test_collection_persists_images_text_and_provenance_and_can_reuse_across_day
     monkeypatch.setattr(source_media, "download", download)
     collection.collect(store, policy, "2026-10-31")
     collection.collect(store, policy, "2026-10-31")
-    assert len(fetched) == 2
+    assert len(fetched) == 5 and fetched[-1].endswith("/picture.png")
     source = store.objects("source")[0]
     assert source["author"] == "原作者" and "收纳原文" in source["text"]
-    assert source["images"][0]["state"] == "unavailable"
-    image = source["images"][1]
+    assert len(source["images"]) == 1  # all four successful URLs served identical bytes
+    assert "picture.png" not in source["text"] and "picture.png" not in source["raw_text"]
+    image = source["images"][0]
+    assert "url" not in image and "url" not in store.objects("source_image")[0]
     assert (source_media.directory(store) / image["id"]).read_bytes() == png()
     assert not store.objects("asset") and image["authorized"] is False
     assert not source_library.available_sources(store, policy, "2026-11-01")
@@ -67,7 +69,7 @@ def test_collection_persists_images_text_and_provenance_and_can_reuse_across_day
     assert seen[0]["sources"][0]["id"] == source["id"]
     def produce(*args):
         images = args[-1]['sources'][0]['images']
-        assert [image['url'] for image in images] == [image['url'] for image in source['images']]
+        assert [image['id'] for image in images] == [image['id'] for image in source['images']]
         assert all(image['authorized'] is False for image in images)
         assert not args[-1]["assets"]
         return {"title": "收纳步骤", "body": "有依据的整理", "source_ids": [source["id"]], "asset_ids": []}
@@ -77,7 +79,7 @@ def test_collection_persists_images_text_and_provenance_and_can_reuse_across_day
     assert result["ready"]
     assert store.objects('content')[0]['cover_origin'] == 'designer'
     assert store.objects('asset')[0]['designer_cover']
-    assert source['images'][1]['authorized'] is False
+    assert source['images'][0]['authorized'] is False
     assert source_library.detail(store, source["id"])["content_versions"][0]["id"] == result["content_id"]
 
 
@@ -113,7 +115,9 @@ def test_image_fetch_rejects_private_redirects_and_invalid_images(tmp_path, monk
     monkeypatch.setattr(source_media, "download", lambda url: b"<html>not an image</html>")
     store, _ = configured(tmp_path)
     result = source_media.capture(store, ["https://example.org/bad"], "https://example.org")
-    assert result[0]["state"] == "unavailable" and not store.objects("source_image")
+    assert result == [] and not store.objects("source_image")
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM events WHERE kind='source_image_error'").fetchone()[0] == 1
 
 
 def test_library_and_local_images_follow_private_api_profile_scope(tmp_path, monkeypatch):
@@ -131,7 +135,7 @@ def test_library_and_local_images_follow_private_api_profile_scope(tmp_path, mon
         store = Store()
         store.put("source", {"title": "私有来源", "url": "https://example.org", "text": "正文"}, "s")
         monkeypatch.setattr(source_media, "download", lambda url: png())
-        identity = source_media.save_image(store, "https://example.org/image")
+        identity = source_media.capture(store, ["https://example.org/image"], "https://example.org")[0]["id"]
         from hermes_cli import web_server
         with TestClient(web_server.app) as client:
             base = "/api/plugins/operations/sources"
@@ -144,3 +148,31 @@ def test_library_and_local_images_follow_private_api_profile_scope(tmp_path, mon
             assert client.get(base + f"/images/{identity}?profile=other").status_code == 404
     finally:
         reset_hermes_home_override(token)
+
+
+def test_localize_history_keeps_article_and_organization_references(tmp_path, monkeypatch):
+    from plugins.operations.organization import material_id
+    from plugins.operations.source_image_history import localize
+
+    store, policy = configured(tmp_path)
+    text = '收纳 [![示例](/photo.png)](/full.png) [相关文章](/article)'
+    old = {'title': '示例', 'url': 'https://example.org/a', 'text': text, 'raw_text': text, 'scope_topic': policy['topic'],
+           'images': [{'state': 'link_only', 'url': 'https://example.org/photo.png'},
+                      {'state': 'unavailable', 'url': 'https://example.org/bad'}]}
+    store.put('source', old, 'article')
+    previous = material_id(policy, {**old, 'id': 'article'})
+    requested = []
+
+    def download(url):
+        requested.append(url)
+        return b'invalid' if url.endswith('bad') else png()
+
+    monkeypatch.setattr(source_media, 'download', download)
+    assert localize(store) == {'updated': 1, 'local_references': 1, 'failed_references': 1}
+    assert localize(store)['updated'] == 0
+    assert len(requested) == 2
+    article = source_library.detail(store, 'article')
+    assert article['url'] == old['url'] and article['text'] == article['raw_text'] == '收纳 示例 [相关文章](/article)'
+    assert len(article['images']) == 1 and 'url' not in article['images'][0]
+    assert material_id(policy, article) == previous
+    assert material_id(policy, {**article, 'text': '新正文'}) != previous

@@ -11,6 +11,7 @@ from .collection_ledger import check, check_persisted, release_read, reserve, wr
 from .collection_validation import canonical_url, document, fingerprint
 from .policy import now_iso
 from .store import encoded
+from .source_image_markup import markup
 
 EXTRACT_LIMIT = 500_000
 DOCUMENT_VERSION = 1
@@ -30,7 +31,7 @@ def prepared(raw, *, truncated=False, original_chars=None):
     text = clean_text(raw)
     incomplete = bool(truncated or FOOTER in raw)
     revision = hashlib.sha256(encoded([text, incomplete]).encode()).hexdigest()
-    return {'text': text, 'raw_text': raw, 'document_version': DOCUMENT_VERSION, 'text_revision': revision,
+    return {'text': markup(text)[0], 'raw_text': markup(raw)[0], 'document_version': DOCUMENT_VERSION, 'text_revision': revision,
             'truncated': incomplete, 'original_chars': original_chars or len(raw), 'fingerprint': fingerprint(text)}
 
 
@@ -48,7 +49,7 @@ def _allowance(store):
     return max(0, limit - used)
 
 
-def _fetch_repair(store, policy, day, source, attempt):
+def _fetch_repair(store, policy, day, source, attempt, token):
     from tools.web_tools import web_extract_tool
     from tools.web_result_cache import extract_cache_invalidate
     url = canonical_url(source['url'])
@@ -62,7 +63,18 @@ def _fetch_repair(store, policy, day, source, attempt):
     check(store, policy)
     store.event('source_repair_attempt', {'day': day, 'source_id': source['id'], 'attempt': attempt,
                                          'error': error, 'complete': bool(raw and not page.get('truncated'))})
-    return prepared(raw, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
+    projection = prepared(raw, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
+    if projection['text'] and not projection['truncated']:
+        from .source_media import capture, image_urls, local_image
+        from .collection_ledger import read_heartbeat
+        previous = source.get('images', [])
+        pending = [i for i in previous if not i.get('id') and i.get('url')]
+        found = capture(store, image_urls(page, {'images': pending}, url, raw), url,
+                        heartbeat=read_heartbeat(store, policy, url, token))
+        images = {i['id']: local_image(i['id']) for i in previous if i.get('id')}
+        images.update((i['id'], i) for i in found)
+        projection['images'] = list(images.values())
+    return projection
 
 
 def _finish_repair(store, policy, day, source, projection, token):
@@ -106,7 +118,7 @@ def repair_sources(store, policy, day, sources):
                 continue
             allowance -= 1
         try:
-            projection = (_fetch_repair(store, policy, day, source, attempt) if needs_fetch else
+            projection = (_fetch_repair(store, policy, day, source, attempt, token) if needs_fetch else
                           prepared(source.get('raw_text', old_text), original_chars=source.get('original_chars')))
             if not projection['truncated'] and projection['text']:
                 _finish_repair(store, policy, day, source, projection, token)

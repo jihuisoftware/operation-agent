@@ -37,7 +37,7 @@ def evidence(rows, required_ids=()):
     projected = []
     for row in rows:
         item = fields(row, keys)
-        item['images'] = [fields(image, ('url', 'state', 'authorized')) for image in (row.get('images') or [])[:3]]
+        item['images'] = [fields(image, ('id', 'state', 'authorized')) for image in (row.get('images') or [])[:3]]
         projected.append(item)
     projected.sort(key=lambda row: row['id'] not in required_ids)
     selected = pack(projected, 40, 30_000)
