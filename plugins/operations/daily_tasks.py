@@ -94,6 +94,25 @@ def manuscripts(store, day):
     return completed, used
 
 
+def manuscript_links(store, day, roots):
+    if not roots:
+        return []
+    with store.connection() as db:
+        rows = db.execute("""SELECT coalesce(json_extract(data,'$.revision_root_id'),id) AS root, id,
+            json_extract(data,'$.title') AS title FROM objects WHERE kind='content'
+            AND root IN (SELECT value FROM json_each(?)) AND json_extract(data,'$.debug_id') IS NULL
+            AND coalesce(json_extract(data,'$.draft_mode'),'reuse')!='new_variant' ORDER BY rowid DESC""",
+            (json.dumps(sorted(roots)),))
+        by_root = {}
+        for root, identity, title in rows:
+            by_root.setdefault(root, {'root_id': root, 'content_id': identity, 'title': title})
+        for root, title in db.execute("""SELECT json_extract(data,'$.root'),json_extract(data,'$.topic')
+                FROM objects WHERE kind='daily_draft' AND json_extract(data,'$.day')=?""", (day,)):
+            if root in roots:
+                by_root.setdefault(root, {'root_id': root, 'content_id': None, 'title': title})
+    return [by_root.get(root, {'root_id': root, 'content_id': None, 'title': '历史稿件'}) for root in sorted(roots)]
+
+
 def choose_topic(store, policy, day):
     data = catalog(store, policy, day)
     _, used = manuscripts(store, day)
@@ -297,11 +316,27 @@ def next_poll(policy, day, now, open_now):
     return following.isoformat()
 
 
+def window_state(store, policy, local, open_now):
+    scope = store.workspace.resolve(store.scope['business_id'], store.scope['id']) if store.workspace else {}
+    archived = bool(scope.get('archived') or scope.get('business_archived'))
+    enabled = policy['enabled'] and not (policy['paused'] or archived or scope.get('paused'))
+    next_window = None
+    if enabled and not open_now:
+        date = local.date()
+        if local.strftime('%H:%M') >= policy['work_end']:
+            date += timedelta(days=1)
+        if not policy['deadline'] or date.isoformat() <= policy['deadline'][:10]:
+            start = datetime.fromisoformat(date.isoformat() + 'T' + policy['work_start']).replace(tzinfo=local.tzinfo)
+            next_window = start.astimezone(UTC).astimezone(local.tzinfo).isoformat()
+    return {'enabled': enabled, 'archived': archived, 'business_paused': bool(scope.get('paused')),
+            'timezone': policy['timezone'], 'next_window_at': next_window}
+
+
 def today(store, now=None):
     now = now or datetime.now(UTC)
     version, policy = store.policy()
     day = local_day(policy, now)
-    _, open_now = period(policy, now)
+    local, open_now = period(policy, now)
     done, used = manuscripts(store, day)
     with store.connection() as db:
         runs = [
@@ -348,8 +383,9 @@ def today(store, now=None):
     online = store.online()
     can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "publish") or online)
                   for _, stage, _, state, _ in slots)
-    enabled = policy["enabled"] and not policy["paused"] and not (store.workspace and store.workspace.blocked(store.scope))
     daily = {
+        **window_state(store, policy, local, open_now),
+        'manuscripts': manuscript_links(store, day, done),
         "version": version,
         "day": day,
         "topic": policy["topic"],
@@ -359,7 +395,6 @@ def today(store, now=None):
         "usage": allowance,
         "window": [policy["work_start"], policy["work_end"]],
         "can_run": can_run,
-        "enabled": enabled,
         "scope": {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]} if store.scope else None,
         "open": open_now,
         "waiting_topic": bool(waiting_topic),

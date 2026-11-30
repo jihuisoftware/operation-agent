@@ -70,12 +70,18 @@ def automatic_topic_work(slots, setup, reasons):
 
 
 def guidance(daily, policy, slots, setup, budget_reason):
+    if daily['archived']:
+        return {'status': '当前业务或主题已归档', 'actions': []}
+    if daily['business_paused']:
+        return {'status': '业务已暂停', 'actions': [action('business', '', '当前业务已暂停，恢复业务后才能继续')]}
     if not daily["enabled"]:
-        return {"status": "当前计划未启用或已暂停", "actions": []}
-    if policy["deadline"] and daily["day"] > policy["deadline"][:10]:
-        return {"status": "当前计划已到期", "actions": []}
+        kind = 'topic_status' if daily['version'] else 'plan'
+        return {"status": "当前计划未启用或已暂停", "actions": [action(kind, '', '当前计划未启用或已暂停')]}
+    if policy["deadline"] and (daily["day"] > policy["deadline"][:10] or
+                               (not daily['open'] and not daily['next_window_at'])):
+        return {"status": "当前计划已到期", "actions": [action('deadline', '', '截止日期内已无可用运营时段')]}
     if not daily["open"]:
-        return {"status": "当前在运营时段外，等待下一运营时段", "actions": []}
+        return {"status": "等待下一运营时段", "actions": []}
 
     actions = setup_actions(setup)
     status = "等待后台推进今日任务"

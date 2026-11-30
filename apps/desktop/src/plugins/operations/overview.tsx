@@ -227,7 +227,7 @@ function Attention({ data }: { data: OverviewData }) {
 
 function RecentRuns({ data }: { data: OverviewData }) {
   return (
-    <Region icon="pulse" title="最近执行" to="/cron?tab=running">
+    <Region icon="pulse" title="最近执行" to={data.scope ? scopePath('/cron?tab=queue&section=running', data.scope) : '/cron?tab=queue&section=running'}>
       {!data.runs.length && <Empty icon="history">今日暂无执行记录</Empty>}
       {data.runs.slice(0, 3).map(run => (
         <details className="group space-y-2" key={run.id}>
@@ -261,7 +261,7 @@ function RecentRuns({ data }: { data: OverviewData }) {
 
 function Schedule({ data }: { data: OverviewData }) {
   return (
-    <Region icon="calendar" title="每日运营安排" to="/cron?tab=today">
+    <Region icon="calendar" title="每日运营安排" to={data.scope ? scopePath('/cron?tab=queue&section=upcoming', data.scope) : '/cron?tab=queue&section=upcoming'}>
       {!data.schedule.length && <Empty icon="calendar">暂无启用中的排期</Empty>}
       <ol className="space-y-3">
         {data.schedule.slice(0, 3).map((item, index) => (

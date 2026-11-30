@@ -28,14 +28,14 @@ export function WorkspaceManagement({ ctx }: { ctx: PluginContext }) {
   if (params.get('view') === 'plan') {
     return (
       <WorkspacePage ctx={ctx} owner={owner}>
-        {scoped => <TopicPlan ctx={scoped} owner={owner} />}
+        {scoped => <TopicPlan ctx={scoped} openSchedule={params.get('planTab') === 'operations'} owner={owner} />}
       </WorkspacePage>
     )
   }
   return <Directory ctx={ctx} key={ownerKey(owner)} owner={owner} />
 }
 
-function TopicPlan({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwner }) {
+function TopicPlan({ ctx, openSchedule, owner }: { ctx: PluginContext; openSchedule: boolean; owner: CronBlueprintOwner }) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const topic = state?.catalog?.topics.find(t => t.id === state.selected?.topic_id)
   const business = state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)
@@ -47,7 +47,7 @@ function TopicPlan({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
       {topic?.archived || business?.archived ? (
         <ArchivedPlan ctx={ctx} scope={state?.selected} />
       ) : (
-        <PlanEditor ctx={ctx} owner={owner} />
+        <PlanEditor ctx={ctx} initialTab={openSchedule ? 'operations' : 'content'} owner={owner} />
       )}
     </section>
   )

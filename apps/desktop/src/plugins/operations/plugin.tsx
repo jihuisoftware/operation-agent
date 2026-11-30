@@ -154,7 +154,7 @@ export default {
           { id: 'operations.ledger', label: '运营台账与临时任务', render: () => <WorkspacePage ctx={ctx}>{scoped => <TopicHistory ctx={scoped} />}</WorkspacePage> }],
         renderExecution: props => <ExecutionPlanLink {...props} />,
         renderToday: () => <WorkspacePage ctx={ctx}>{scoped => <TodayTasks ctx={scoped} />}</WorkspacePage>,
-        renderUpcoming: ({ owner }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
+        renderUpcoming: ({ owner, focus }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} focus={focus} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
       } satisfies CronBlueprintContribution
     })
     ctx.register({

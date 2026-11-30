@@ -6,6 +6,8 @@ import type { ChatMessage } from '@/lib/chat-messages'
 import { $sessions } from '@/store/session'
 import { $sessionStates, knownOwnerForSession } from '@/store/session-states'
 
+import { isCronRunSession } from '../cron/open-cron-run'
+
 export function AgentProcess({ owner }: { owner: ResolvedOwner }) {
   const states = useStore($sessionStates)
   const sessions = useStore($sessions)
@@ -13,7 +15,7 @@ export function AgentProcess({ owner }: { owner: ResolvedOwner }) {
   const active = Object.entries(states).filter(([id, state]) => {
     const route = knownOwnerForSession(id)
 
-    if (!state.busy || !route) {return false}
+    if (!state.busy || !route || isCronRunSession(state.storedSessionId || id)) {return false}
 
     if (typeof route === 'string') {return !owner.connectionId && route === (owner.profile || 'default')}
 
@@ -21,15 +23,15 @@ export function AgentProcess({ owner }: { owner: ResolvedOwner }) {
   })
 
   return (
-    <section aria-label="Agent 执行过程" className="space-y-4">
-      <h2 className="font-medium">Agent 执行过程</h2>
+    <section aria-label="AI 助手会话" className="space-y-4" data-queue-section="running">
+      <h2 className="font-medium">AI 助手会话</h2>
       {!active.length && <p className="text-muted-foreground">当前连接未收到正在执行的 Agent 会话。定时脚本的执行过程见下方。</p>}
       {active.map(([id, state]) => {
         const lastUser = state.messages.findLastIndex(message => message.role === 'user')
         const messages = state.messages.slice(Math.max(lastUser, 0)).filter(message => !message.hidden)
 
         return (
-          <details className="space-y-3" key={id} open>
+          <details className="space-y-3" key={id}>
             <summary className="cursor-pointer font-medium">{sessions.find(s => s.id === state.storedSessionId)?.title || state.storedSessionId || id} · {state.needsInput ? '等待用户输入' : state.turnLive ? '正在执行' : '等待执行确认'}</summary>
             <p className="text-xs text-muted-foreground">{state.provider} · {state.model} · {state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleString() : '开始时间待确认'}</p>
             <ProcessMessages messages={messages} />

@@ -307,3 +307,18 @@ describe('CronView trigger duplicate-click guard (regression for f9d64b9 contrac
 
 // Keep the atom import referenced even when no test reads it directly.
 void $cronJobs
+
+it('retries run history reads and retains successful rows after a refresh error', async () => {
+  getCronJobRuns.mockRejectedValueOnce(new Error('首次读取超时'))
+  await renderCron()
+  await screen.findByText(/运行记录读取失败.*首次读取超时/)
+  expect(screen.queryByText('尚无运行')).toBeNull()
+  getCronJobRuns.mockResolvedValue([{ id: 'log', title: '昨日记录', source: 'cron_output' }])
+  await act(async () => screen.getByRole('button', { name: '重试' }).click())
+  await screen.findByText('昨日记录')
+  getCronJobRuns.mockRejectedValueOnce(new Error('暂时离线'))
+  act(() => notifyCronChanged())
+  await screen.findByText(/运行记录读取失败，显示上次结果/)
+  expect(screen.getByText('昨日记录')).toBeTruthy()
+  expect(triggerCronJob).not.toHaveBeenCalled()
+})

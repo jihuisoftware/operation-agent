@@ -5,6 +5,9 @@ import { moduleLabels } from './blueprint-types'
 import { type OperationScope, scopePath } from './workspace-state'
 
 const destinations = {
+  topic_status: ['查看主题运行状态', '/overview?section=workspace-summary'],
+  business: ['管理当前业务', '/operations/workspaces'],
+  deadline: ['调整截止日期', '/operations/workspaces?view=plan&planTab=operations'],
   topics: ['去选题', '/content?tab=topics'],
   login: ['去登录', '/accounts'],
   account: ['查看账号', '/accounts'],
@@ -40,6 +43,9 @@ interface Daily {
   goal: number
   completed: number
   window: string[]
+  manuscripts?: { root_id: string; content_id: string | null; title: string }[]
+  next_window_at?: string | null
+  timezone?: string
   next_poll: string | null
   can_run: boolean
   open: boolean
@@ -55,7 +61,7 @@ const sections = [
   {
     title: '内容生产',
     stages: ['research', 'organize', 'analytics', 'industry', 'topics', 'content'],
-    path: '/content?tab=topics'
+    path: '/content?tab=drafts'
   },
   { title: '消息处理', stages: ['comments', 'dm', 'follow'], path: '/interactions?tab=messages' },
   { title: '主动评论', stages: [], path: '/interactions?tab=comment' }
@@ -148,6 +154,14 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
   const guidance = data && (data.guidance ?? legacyGuidance(data))
   const [primary, ...secondary] = guidance?.actions ?? []
 
+  function manuscriptLink(m: NonNullable<Daily['manuscripts']>[number], label: string) {
+    const id = m.content_id
+
+    return id
+      ? <Button onClick={() => go('/content?tab=drafts&record=' + encodeURIComponent(id))} variant="link">{label}</Button>
+      : <span>{m.title} · 仅有历史成稿记录</span>
+  }
+
   function actionButton(action: DailyAction) {
     if (action.kind === 'continue') {
       return <Button disabled={busy} onClick={() => void resume()}>{busy ? '正在提交…' : '继续今日任务'}</Button>
@@ -175,8 +189,16 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
         <header className="space-y-2">
           <h2 className="font-semibold">{data.topic} · {data.day}</h2>
           <p className="text-lg font-medium">今日已成稿 {data.completed}/{data.goal} 篇</p>
+          {data.manuscripts?.length === 1 && manuscriptLink(data.manuscripts[0], '查看今日稿件')}
+          {data.manuscripts && data.manuscripts.length > 1 && <details>
+            <summary className="cursor-pointer">查看今日稿件</summary>
+            <ul>{data.manuscripts.map(m => <li key={m.root_id}>{manuscriptLink(m, m.title)}</li>)}</ul>
+          </details>}
           <p className="text-muted-foreground">运营时段 {data.window.join('–')}</p>
           <p>{primary?.detail || guidance.status}</p>
+          {data.next_window_at && <p>下一运营窗口 {new Date(data.next_window_at).toLocaleString('zh-CN', {
+            timeZone: data.timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
+          })}（{data.timezone}）</p>}
           {primary && actionButton(primary)}
         </header>
         {sections.map(s => (

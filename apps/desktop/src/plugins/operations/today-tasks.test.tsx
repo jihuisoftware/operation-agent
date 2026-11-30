@@ -88,3 +88,22 @@ it('saves publication slots for the displayed account and revision', async () =>
     })
   )
 })
+
+it('opens one counted manuscript directly and keeps a missing historical manuscript visible', async () => {
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const manuscripts = [{ root_id: 'root', content_id: 'latest', title: '指南修订版' }]
+  const ctx = { rest: async () => ({ ...daily, manuscripts }) } as unknown as PluginContext
+  const view = render(<TodayTasks ctx={ctx} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看今日稿件' }))
+  expect(navigate).toHaveBeenCalledWith('/content?tab=drafts&record=latest&business_id=b&topic_id=t')
+
+  const many = { rest: async () => ({ ...daily, completed: 2, manuscripts: [
+    ...manuscripts, { root_id: 'old', content_id: null, title: '旧稿' }
+  ] }) } as unknown as PluginContext
+
+  view.rerender(<TodayTasks ctx={many} />)
+  await screen.findByText('今日已成稿 2/2 篇')
+  fireEvent.click(screen.getByText('查看今日稿件'))
+  expect(screen.getByRole('button', { name: '指南修订版' })).toBeTruthy()
+  expect(screen.getByText('旧稿 · 仅有历史成稿记录')).toBeTruthy()
+})

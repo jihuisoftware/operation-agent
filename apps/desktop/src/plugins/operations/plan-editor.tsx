@@ -16,13 +16,14 @@ import { chooseScope, type OperationScope } from './workspace-state'
 interface Props {
   ctx: PluginContext
   owner: CronBlueprintOwner
+  initialTab?: 'content' | 'operations'
   scope?: OperationScope
 }
 
-export function PlanEditor({ ctx, owner, scope }: Props) {
+export function PlanEditor({ ctx, initialTab, owner, scope }: Props) {
   const bound = useOwnerContext(ctx, owner)
 
-  return <OwnedEditor ctx={bound} key={JSON.stringify(owner)} owner={owner} scope={scope} />
+  return <OwnedEditor ctx={bound} initialTab={initialTab} key={JSON.stringify(owner)} owner={owner} scope={scope} />
 }
 
 function ScheduleSummary({ policy, label }: { policy: Policy; label: string }) {
@@ -44,9 +45,9 @@ function ScheduleSummary({ policy, label }: { policy: Policy; label: string }) {
   return parts.length ? <p className="text-muted-foreground">{label} · {parts.join('，')}</p> : null
 }
 
-function OwnedEditor({ ctx, owner, scope }: Props) {
+function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
   const editor = usePlanEditor(ctx, owner, scope)
-  const [tab, setTab] = useState('content')
+  const [tab, setTab] = useState<string>(initialTab ?? 'content')
   const { catalog, policy, preview, error, notice, change } = editor
 
   const navigate = (path: string) => guardWorkspaceChange(owner, () => {

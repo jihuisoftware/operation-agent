@@ -15,5 +15,5 @@ export interface CronBlueprintContribution {
   historyViews?: { id: string; label: string; render: () => ReactNode }[]
   renderExecution?: (props: { owner: CronBlueprintOwner; context: Record<string, unknown> }) => ReactNode
   renderToday?: () => ReactNode
-  renderUpcoming?: (props: { owner: CronBlueprintOwner }) => ReactNode
+  renderUpcoming?: (props: { owner: CronBlueprintOwner; focus?: 'running' | 'upcoming' }) => ReactNode
 }

@@ -25,13 +25,15 @@ it('shows steps and persists cancellation against the exact owner, slot and rule
   expect((screen.getByRole('button', { name: '取消步骤' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
-it('retains a pending step with an actionable error when it already started on the server', async () => {
+it('refreshes a pending step into its running row when cancellation loses the claim', async () => {
   const rest = vi.fn().mockResolvedValueOnce(data).mockRejectedValueOnce(new Error('步骤已经开始'))
+    .mockResolvedValue({ ...data, steps: [], running: [{ id: 'claimed', title: step.title, started: step.due, detail: '正在核对账号' }] })
   render(<UpcomingOperations ctx={{ rest } as unknown as PluginContext} owner={owner} />)
   await screen.findByText(/10:00 · 图文发布/)
   fireEvent.click(screen.getByRole('button', { name: '取消步骤' }))
   expect((await screen.findByRole('alert')).textContent).toContain('步骤已经开始')
-  expect(screen.queryByText(/图文发布 · 已取消/)).toBeNull()
+  await screen.findByText(/正在核对账号/)
+  expect(screen.queryByRole('button', { name: '取消步骤' })).toBeNull()
 })
 
 it('ignores a delayed response from a replaced owner', async () => {

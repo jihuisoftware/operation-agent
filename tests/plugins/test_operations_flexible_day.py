@@ -182,4 +182,29 @@ def test_daily_goal_leaves_inbox_and_publication_queue_visible(tmp_path):
     assert page["queue"][0]["content_id"] == "draft"
     policy["paused"] = True
     store.configure(policy, 2)
-    assert daily_tasks.today(store, now)["guidance"]["actions"] == []
+    assert daily_tasks.today(store, now)["guidance"]["actions"][0]["kind"] == "topic_status"
+
+
+def test_today_links_current_version_and_keeps_missing_receipts(tmp_path):
+    store, _ = configured(tmp_path)
+    day = '2026-11-27'
+    base = {'day': day, 'production_input': 'input', 'title': '原稿', 'ready': True}
+    store.put('content', base, 'root')
+    store.put('content', {**base, 'revision_root_id': 'root', 'title': '第二版'}, 'child')
+    store.put('content', {**base, 'revision_root_id': 'root', 'debug_id': 'debug:x'}, 'debug')
+    store.put('daily_draft', {'day': day, 'root': 'missing', 'topic': '历史标题'})
+    result = daily_tasks.today(store, at(day, '18:30'))
+    assert result['completed'] == 2
+    assert {(m['root_id'], m['content_id'], m['title']) for m in result['manuscripts']} == {
+        ('root', 'child', '第二版'), ('missing', None, '历史标题')}
+
+
+def test_waits_for_topic_local_window_only_while_plan_can_still_operate(tmp_path):
+    store, policy = configured(tmp_path)
+    day = '2026-11-27'
+    for clock, expected_day in [('04:00', day), ('23:00', '2026-11-28')]:
+        assert daily_tasks.today(store, at(day, clock))['next_window_at'] == expected_day + 'T08:00:00+08:00'
+    store.configure({**policy, 'deadline': day}, 1)
+    result = daily_tasks.today(store, at(day, '23:00'))
+    assert result['next_window_at'] is None
+    assert result['guidance']['actions'][0]['kind'] == 'deadline'

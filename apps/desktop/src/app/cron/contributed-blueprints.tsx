@@ -13,9 +13,11 @@ import { CRON_BLUEPRINTS_AREA, type CronBlueprintContribution, type CronBlueprin
 
 export function ContributedBlueprints({
   profile,
-  view
+  view,
+  focus
 }: {
   profile: string
+  focus?: 'running' | 'upcoming'
   view: 'blueprints' | 'summary' | 'upcoming'
 }) {
   const scope = useStore($apiRequestScope)
@@ -44,6 +46,7 @@ export function ContributedBlueprints({
       {contributions.map(entry => (
         <ContributionEntry
           data={entry.data as CronBlueprintContribution}
+          focus={focus}
           id={entry.id}
           key={`${entry.id}:${JSON.stringify(owner)}:${view}`}
           owner={owner}
@@ -58,16 +61,18 @@ function ContributionEntry({
   id,
   data,
   owner,
-  view
+  view,
+  focus
 }: {
   id: string
   data: CronBlueprintContribution
+  focus?: 'running' | 'upcoming'
   owner: { connectionId: string | null; profile: string }
   view: 'blueprints' | 'summary' | 'upcoming'
 }) {
   const render = useCallback(
-    () => (view === 'upcoming' ? data.renderUpcoming?.({ owner }) : data.render?.({ owner, view })),
-    [data, owner, view]
+    () => (view === 'upcoming' ? data.renderUpcoming?.({ owner, focus }) : data.render?.({ owner, view })),
+    [data, owner, view, focus]
   )
 
   return (

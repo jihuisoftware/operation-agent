@@ -107,3 +107,20 @@ it('opens today by default when contributed and keeps direct history links worki
     expect(screen.getByText('jobs')).toBeTruthy()
   } finally { dispose() }
 })
+
+it.each(['queue', 'running', 'upcoming'])('routes %s to the execution queue with one tab', async tab => {
+  const { MemoryRouter } = await import('react-router')
+  const { TaskSectionTabs, useTaskSection } = await import('./task-sections')
+
+  function Page() {
+    const [section, select] = useTaskSection()
+
+    return <><output>{section}</output><TaskSectionTabs onChange={select} value={section} /></>
+  }
+
+  render(<MemoryRouter initialEntries={['/cron?tab=' + tab]}><Page /></MemoryRouter>)
+  expect(screen.getByText('queue')).toBeTruthy()
+  expect(screen.getByText('执行队列')).toBeTruthy()
+  expect(screen.queryByText('正在运行')).toBeNull()
+  expect(screen.queryByText('待执行')).toBeNull()
+})

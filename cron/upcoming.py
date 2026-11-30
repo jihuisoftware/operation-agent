@@ -32,6 +32,9 @@ def list_upcoming(jobs):
         initialize(db)
         for job in jobs:
             instant = scheduled_instant(job['next_run_at'])
+            active = job.get('active_execution') or {}
+            if instant and scheduled_instant(active.get('scheduled_instant')) == instant:
+                continue
             plan = stamp(job)
             row = db.execute('SELECT state FROM planned_job_steps WHERE job_id=? AND instant=? AND plan=?',
                              (job['id'], instant, plan)).fetchone()
@@ -50,11 +53,13 @@ def cancel(job, instant, plan):
         raise ValueError('任务计划已变更，请刷新待执行列表')
     with connection() as db:
         initialize(db)
-        db.execute('INSERT OR IGNORE INTO planned_job_steps VALUES (?,?,?,?,?,NULL)',
-                   (job['id'], instant, plan, 'cancelled', now().isoformat()))
+        db.execute('''INSERT OR IGNORE INTO planned_job_steps SELECT ?,?,?,?, ?,NULL
+                   WHERE NOT EXISTS (SELECT 1 FROM executions WHERE job_id=? AND scheduled_instant=?
+                   AND status IN ('claimed','running','completed','failed'))''',
+                   (job['id'], instant, plan, 'cancelled', now().isoformat(), job['id'], instant))
         row = db.execute('SELECT state FROM planned_job_steps WHERE job_id=? AND instant=? AND plan=?',
                          (job['id'], instant, plan)).fetchone()
-        if row[0] != 'cancelled':
+        if not row or row[0] != 'cancelled':
             raise ValueError('步骤已经开始，不能取消待执行步骤')
     return {'state': 'cancelled'}
 

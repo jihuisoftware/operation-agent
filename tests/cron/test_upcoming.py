@@ -56,3 +56,18 @@ def test_managed_tick_cannot_be_cancelled_even_before_step_definitions_exist(tmp
         upcoming.cancel(managed, managed['next_run_at'], upcoming.stamp(managed))
     with pytest.raises(ValueError):
         jobs.update_job(personal['id'], {'managed_by': 'operations'})
+
+
+def test_queue_deduplicates_only_the_claimed_occurrence(tmp_path, monkeypatch):
+    from cron import jobs, executions, upcoming
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    job = jobs.create_job('每日提醒', 'every 1h')
+    occurrence = upcoming.list_upcoming([job])[0]
+    attempt = executions.create_execution(job['id'], source='test', scheduled_instant=occurrence['instant'])
+    executions.mark_execution_running(attempt['id'])
+    active = jobs.list_jobs()[0]
+    assert upcoming.list_upcoming([active]) == []
+    later = {**active, 'next_run_at': '2031-01-02T08:00:00+08:00'}
+    assert len(upcoming.list_upcoming([later])) == 1
+    with pytest.raises(ValueError, match='已经开始'):
+        upcoming.cancel(job, occurrence['instant'], occurrence['plan'])
