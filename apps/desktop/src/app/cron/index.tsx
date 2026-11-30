@@ -2,8 +2,10 @@ import { createCronTriggerController, type CronTriggerController } from '@hermes
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import type * as React from 'react'
+import { useSearchParams } from 'react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { $apiRequestScope } from '@/api/client'
 import { PageLoader } from '@/components/page-loader'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -48,7 +50,8 @@ import { type Translations, useI18n } from '@/i18n'
 import { AlertTriangle } from '@/lib/icons'
 import { requestModelOptions } from '@/lib/model-options'
 import { asText } from '@/lib/text'
-import { $cronFocusJobId, $cronJobs, invalidateCronJobsRequests, setCronFocusJobId } from '@/store/cron'
+import { visiblePoll } from '@/lib/visible-poll'
+import { $cronJobs, invalidateCronJobsRequests } from '@/store/cron'
 import { $changeEventsAvailable, $cronChangeTick } from '@/store/live-sync'
 import { notify, notifyError } from '@/store/notifications'
 import { $profileScope, ALL_PROFILES } from '@/store/profile'
@@ -73,7 +76,7 @@ import {
 import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
 import { BlueprintSlotControl, blueprintSlotHelp, cleanBlueprintFieldError, initialBlueprintValues } from './blueprints'
-import { ContributedBlueprints } from './contributed-blueprints'
+import { ContributedBlueprints, ManagedJobLink } from './contributed-blueprints'
 import { mutateAndRefreshCronJobs, refreshCronJobs, triggerAndRefreshCronJobs } from './cron-actions'
 import {
   cronEditorUpdates,
@@ -313,9 +316,6 @@ interface CronViewProps extends React.ComponentProps<'section'> {
 export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarItemGroup }: CronViewProps) {
   const { t } = useI18n()
   const c = t.cron
-  // Source of truth is the shared atom (also fed by the controller poll), so the
-  // sidebar and this page never drift — a delete here clears the sidebar row
-  // immediately. `loading` only gates the first paint before the atom is filled.
   const jobs = useStore($cronJobs)
   const [loading, setLoading] = useState(jobs.length === 0)
   const [query, setQuery] = useState('')
@@ -356,19 +356,14 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
     }
   }, [])
 
-  // Master/detail: the job whose schedule + run history fill the right pane.
-  const [selectedJobId, setSelectedJobId] = useState<null | string>(null)
-  // Set when a job is opened from the sidebar so we scroll it into view once the
-  // row exists. Cleared after the scroll fires.
-  const pendingScrollRef = useRef<null | string>(null)
-  const focusJobId = useStore($cronFocusJobId)
+  const [params, setParams] = useSearchParams()
+  const selectedJobId = params.get('job')
+  const changeEvents = useStore($changeEventsAvailable)
+  const { connectionId } = useStore($apiRequestScope)
 
   const [editor, setEditor] = useState<EditorState>({ mode: 'closed' })
   const [pendingDelete, setPendingDelete] = useState<CronJob | null>(null)
 
-  // Jobs live per-profile on disk and the list endpoint aggregates 'all' by
-  // default — scope the fetch to the sidebar's profile scope so this overlay
-  // and the sidebar (which share the $cronJobs atom) agree on what's shown.
   const profileScope = useStore($profileScope)
   const profile = cronProfileForScope(profileScope)
 
@@ -389,31 +384,16 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
   useRefreshHotkey(refresh)
 
   useEffect(() => {
+    if (section !== 'jobs' || historyView) return
     void refresh()
-    // Fence the previous profile's request before the next profile effect, and
-    // fence every pending completion when the overlay unmounts.
-
-    return () => invalidateCronJobsRequests()
-  }, [refresh])
-
-  // Sidebar → "open this job": resolve the focus id (or name) to a job, select
-  // it, queue a scroll, then clear the one-shot focus so re-opening cron
-  // normally doesn't re-trigger it.
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
-  useEffect(() => {
-    if (!focusJobId) {
-      return
+    const stopEvents = $cronChangeTick.listen(() => void refresh())
+    const stopPoll = visiblePoll(changeEvents ? 300_000 : 30_000, () => void refresh())
+    return () => {
+      stopEvents()
+      stopPoll()
+      invalidateCronJobsRequests()
     }
-
-    const match = jobs.find(job => job.id === focusJobId || jobName(job) === focusJobId)
-
-    if (match) {
-      setSelectedJobId(match.id)
-      pendingScrollRef.current = match.id
-    }
-
-    setCronFocusJobId(null)
-  }, [focusJobId, jobs])
+  }, [changeEvents, connectionId, historyView, refresh, section])
 
   const visibleJobs = useMemo(
     () => jobs.filter(job => matchesQuery(job, query.trim())).sort((a, b) => jobTitle(a).localeCompare(jobTitle(b))),
@@ -423,27 +403,17 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
   // Contributions and manual plugin templates share the explicit writable owner.
   const blueprintProfile = blueprintProfileForScope(profileScope)
 
-  // Detail always reflects a concrete job: the explicitly selected one, else the
-  // first visible row, so the right pane is never empty while jobs exist.
+  // An explicit job link must not select a different job if its target is absent.
   const selectedJob = useMemo(
-    () => visibleJobs.find(job => job.id === selectedJobId) ?? visibleJobs[0] ?? null,
+    () => (selectedJobId ? visibleJobs.find(job => job.id === selectedJobId) : visibleJobs[0]) ?? null,
     [visibleJobs, selectedJobId]
   )
 
-  // Scroll a sidebar-opened job into view once its list row is mounted.
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
-    const target = pendingScrollRef.current
-
-    if (!target || selectedJob?.id !== target) {
-      return
+    if (section === 'jobs' && selectedJobId && selectedJob?.id === selectedJobId) {
+      document.querySelector(`[data-panel-row="${CSS.escape(selectedJobId)}"]`)?.scrollIntoView({ block: 'nearest' })
     }
-
-    pendingScrollRef.current = null
-    requestAnimationFrame(() => {
-      document.querySelector(`[data-panel-row="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' })
-    })
-  }, [selectedJob])
+  }, [section, selectedJobId, selectedJob?.id])
 
   const totalCount = jobs.length
 
@@ -677,13 +647,13 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
       <PanelHeader
         actions={
           <>
-            {section === 'jobs' && !historyView && <HistoryLinks />}
-            <Button onClick={() => setEditor({ mode: 'create' })} size="sm" variant="outline">
-              {c.newCron}
-            </Button>
+            {section === 'jobs' && !historyView && <>
+              <HistoryLinks />
+              <Button onClick={() => setEditor({ mode: 'create' })} size="sm" variant="outline">{c.newCron}</Button>
+            </>}
           </>
         }
-        subtitle={`${c.count(totalCount)} · 查看今日进度与任务记录`}
+        subtitle={section === 'jobs' && !historyView ? c.count(totalCount) : undefined}
         title={c.title}
       />
 
@@ -727,7 +697,7 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
                 active={selectedJob?.id === job.id}
                 job={job}
                 key={job.id}
-                menuItems={[
+                menuItems={job.managed_by ? undefined : [
                   {
                     icon: 'play',
                     label: c.triggerNow,
@@ -739,7 +709,12 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
                   { icon: 'trash', label: t.common.delete, onSelect: () => setPendingDelete(job), tone: 'danger' }
                 ]}
                 menuLabel={c.manage}
-                onSelect={() => setSelectedJobId(job.id)}
+                onSelect={() => setParams(previous => {
+                  const next = new URLSearchParams(previous)
+                  next.set('tab', 'jobs')
+                  next.set('job', job.id)
+                  return next
+                }, { replace: true })}
               />
             ))}
             {visibleJobs.length === 0 && (
@@ -763,6 +738,8 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
               pendingJobKey={`${profile}:${selectedJob.id}`}
               pendingRunAt={pendingTriggers.get(`${profile}:${selectedJob.id}`)}
             />
+          ) : selectedJobId && !query.trim() ? (
+            <PanelEmpty description="当前列表中没有指定的定时任务。" icon="watch" />
           ) : query.trim() ? (
             // A search with no selected job: search-flavored copy is right.
             <PanelEmpty description={c.emptyDescSearch} icon="search" />
@@ -836,6 +813,7 @@ function CronJobListRow({
       dotClassName={STATE_DOT[state] ?? 'bg-muted-foreground'}
       menuItems={menuItems}
       menuLabel={menuLabel}
+      meta={job.managed_by ? '系统调度' : undefined}
       onSelect={onSelect}
       rowKey={job.id}
       title={jobTitle(job)}
@@ -882,9 +860,11 @@ function CronJobDetail({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h3 className="text-[0.95rem] font-semibold tracking-tight text-foreground">{jobTitle(job)}</h3>
+            {job.managed_by && <PanelPill tone="muted">系统调度</PanelPill>}
             {scriptOnly && <PanelPill tone="muted">{c.scriptBadge}</PanelPill>}
             <PanelPill tone={STATE_TONE[state] ?? 'muted'}>{c.states[state] ?? state}</PanelPill>
           </div>
+          {job.managed_by ? <ManagedJobLink managedBy={job.managed_by} profile={job.profile} /> : (
           <div className="flex shrink-0 items-center gap-0.5">
             <PanelAction disabled={busy} icon={isPaused ? 'play' : 'debug-pause'} onClick={onPauseResume}>
               {isPaused ? c.resumeTitle : c.pauseTitle}
@@ -899,6 +879,7 @@ function CronJobDetail({
               {c.triggerNow}
             </PanelAction>
           </div>
+          )}
         </div>
 
         <PanelMeta
@@ -922,14 +903,14 @@ function CronJobDetail({
                 {c.lastRunFailed} {lastErrorSummary(job.last_error)}
               </span>
             </div>
-            <div className="flex items-center gap-0.5 pl-4">
+            {!job.managed_by && (<div className="flex items-center gap-0.5 pl-4">
               <PanelAction disabled={busy} icon="edit" onClick={onEdit}>
                 {c.editJob}
               </PanelAction>
               <PanelAction disabled={busy} icon="zap" onClick={onTrigger}>
                 {c.runAgain}
               </PanelAction>
-            </div>
+            </div>)}
           </div>
         ) : null}
       </header>
@@ -945,6 +926,8 @@ function CronJobDetail({
       <CronJobRuns
         c={c}
         jobId={job.id}
+        key={pendingJobKey}
+        profile={job.profile}
         onOpenSession={onOpenSession}
         onPendingRunSettled={onPendingRunSettled}
         pendingJobKey={pendingJobKey}
@@ -983,6 +966,7 @@ const PENDING_RUN_TIMEOUT_MS = 90_000
 function CronJobRuns({
   c,
   jobId,
+  profile,
   onOpenSession,
   onPendingRunSettled,
   pendingJobKey,
@@ -990,6 +974,7 @@ function CronJobRuns({
 }: {
   c: Translations['cron']
   jobId: string
+  profile?: string
   onOpenSession?: (sessionId: string, session?: SessionInfo) => void
   onPendingRunSettled: (key: string, requestedAt: number) => void
   pendingJobKey?: string
@@ -1005,7 +990,7 @@ function CronJobRuns({
     let cancelled = false
 
     const load = () =>
-      getCronJobRuns(jobId)
+      getCronJobRuns(jobId, 20, profile)
         .then(result => {
           // A fresh poll re-evaluates every run already opened (#88443).
           reconcileCronRunVerdicts(result)
@@ -1065,7 +1050,7 @@ function CronJobRuns({
       document.removeEventListener('visibilitychange', onVisible)
     }
     // cronChangeTick: a fired run moves jobs.json bookkeeping → reload now.
-  }, [changeEventsAvailable, cronChangeTick, jobId, onPendingRunSettled, pending, pendingJobKey, pendingRunAt])
+  }, [changeEventsAvailable, cronChangeTick, jobId, profile, onPendingRunSettled, pending, pendingJobKey, pendingRunAt])
 
   // Bounded life for the queued row: even on an event-capable backend (where
   // the fast poll above may be the only prober), the feedback disappears and

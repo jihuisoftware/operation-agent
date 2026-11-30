@@ -65,11 +65,9 @@ export function latestSidebarActions(actions: SidebarActions): SidebarActions {
     onLoadMoreMessaging: latestOptional(() => actions.onLoadMoreMessaging),
     onLoadMoreSessions: (...args) => actions.onLoadMoreSessions(...args),
     onRetrySessions: (...args) => actions.onRetrySessions(...args),
-    onManageCronJob: (...args) => actions.onManageCronJob(...args),
     onNavigate: (...args) => actions.onNavigate(...args),
     onNewSessionInWorkspace: (...args) => actions.onNewSessionInWorkspace(...args),
     onNewSessionSplit: (...args) => actions.onNewSessionSplit(...args),
     onResumeSession: (...args) => actions.onResumeSession(...args),
-    onTriggerCronJob: (...args) => actions.onTriggerCronJob(...args)
   }
 }

@@ -44,7 +44,7 @@ export function NewRecord({
         placeholder={
           kind === 'task'
             ? '补充当日任务、优先级或截止要求'
-            : '导入指标 JSON：包含 id、day、name、value、definition、source；缺失值填 null'
+            : '导入指标 JSON：包含 id、day、name、value、definition、source；效果复盘还需稿件 content_id，缺失值填 null'
         }
         value={text}
       />

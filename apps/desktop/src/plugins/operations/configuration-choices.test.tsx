@@ -24,7 +24,7 @@ it('preserves a saved custom value and allows choosing a preset then manually ex
   }
 
   render(<Harness />)
-  expect((screen.getByLabelText('自定义运营主题') as HTMLInputElement).value).toBe('小户型厨房收纳')
+  expect((screen.getByLabelText('自定义运营主题') as HTMLTextAreaElement).value).toBe('小户型厨房收纳')
   expect(changed).not.toHaveBeenCalled()
   fireEvent.keyDown(screen.getByRole('combobox', { name: '运营主题' }), { key: 'ArrowDown' })
   fireEvent.click(await screen.findByRole('option', { name: '工厂获客' }))
@@ -32,9 +32,9 @@ it('preserves a saved custom value and allows choosing a preset then manually ex
   expect(screen.queryByLabelText('自定义运营主题')).toBeNull()
   fireEvent.keyDown(screen.getByRole('combobox', { name: '运营主题' }), { key: 'ArrowDown' })
   fireEvent.click(await screen.findByRole('option', { name: '自定义／手动添加' }))
-  expect((screen.getByLabelText('自定义运营主题') as HTMLInputElement).value).toBe('工厂获客')
-  fireEvent.change(screen.getByLabelText('自定义运营主题'), { target: { value: '服装工厂获客' } })
-  expect(changed).toHaveBeenLastCalledWith('服装工厂获客')
+  expect((screen.getByLabelText('自定义运营主题') as HTMLTextAreaElement).value).toBe('工厂获客')
+  fireEvent.change(screen.getByLabelText('自定义运营主题'), { target: { value: '服装工厂获客\n面向批发商' } })
+  expect(changed).toHaveBeenLastCalledWith('服装工厂获客\n面向批发商')
 })
 
 it('edits the operating window and deadline while retaining custom quotas and saved stage times', () => {

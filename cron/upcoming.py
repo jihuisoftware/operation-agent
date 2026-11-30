@@ -27,7 +27,7 @@ def managed(job_id):
 def list_upcoming(jobs):
     from cron.occurrences import scheduled_instant
     result = []
-    jobs = [job for job in jobs if job.get('enabled') and job.get('next_run_at') and not managed(job['id'])]
+    jobs = [job for job in jobs if job.get('enabled') and job.get('next_run_at') and not (job.get('managed_by') or managed(job['id']))]
     with connection() as db:
         initialize(db)
         for job in jobs:
@@ -44,7 +44,7 @@ def list_upcoming(jobs):
 
 def cancel(job, instant, plan):
     from cron.occurrences import scheduled_instant
-    if managed(job['id']) or not job.get('enabled') or not instant or (
+    if job.get('managed_by') or managed(job['id']) or not job.get('enabled') or not instant or (
         scheduled_instant(job.get('next_run_at')) != instant or stamp(job) != plan
     ):
         raise ValueError('任务计划已变更，请刷新待执行列表')
@@ -61,7 +61,7 @@ def cancel(job, instant, plan):
 
 def run_planned_job(job, run_job, **kwargs):
     from cron.executions import get_execution
-    if managed(job['id']):
+    if job.get('managed_by') or managed(job['id']):
         return run_job(job, **kwargs)
     execution = get_execution(job['execution_id'])
     instant = execution.get('scheduled_instant') if execution else None

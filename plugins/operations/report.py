@@ -130,9 +130,30 @@ def daily_report(store, day, delayed=False):
             "coverage": {"quick": quick_coverage, "read_limit": coverage.get("read_limit"),
                          "query_limit": coverage.get("query_limit"),
                          "external_actions": external_mode}}
+    data.update(_reading_summary(execution_runs, actions, daily_numbers, len(delivered)))
+    data['effect_review'] = feedback
     data.update(daily_numbers)
     identity = store.put("report", data, identity)
     return {"id": identity, **data}
+
+
+def _reading_summary(execution_runs, actions, daily_numbers, published):
+    blockers = [r for r in execution_runs if r['state'] in {'failed', 'paused', 'interrupted', 'needs_attention'}
+                and not r.get('historical_pause')]
+    pending_actions = [a for a in actions if a['state'] in {'unknown', 'blocked', 'failed', 'submitted'}]
+    results = [f"完成 {daily_numbers['completed_drafts']} 篇新稿"] if daily_numbers else []
+    if not results:
+        results.append(f"完成 {sum(r['state'] == 'completed' for r in execution_runs)} 个执行步骤")
+    results.append(f"平台已发布 {published} 篇")
+    if pending_actions:
+        results.append(f"{len(pending_actions)} 项动作需跟进")
+    if blockers:
+        results.append(f"{len(blockers)} 个步骤需处理")
+    return {
+        'headline': '，'.join(results),
+        'blockers': [{'title': r['title'], 'detail': r['detail']} for r in blockers],
+        'follow_up': [{'id': a['id'], 'kind': a['kind'], 'state': a['state']} for a in pending_actions],
+    }
 
 
 def _consumption(scope, source_count, action_count):

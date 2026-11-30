@@ -1,4 +1,4 @@
-import { Button, Codicon, type CronBlueprintOwner, host, type PluginContext, Tabs, TabsContent, TabsList, TabsTrigger } from '@hermes/plugin-sdk'
+import { Button, type CronBlueprintOwner, host, type PluginContext, Tabs, TabsContent, TabsList, TabsTrigger } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { BudgetFields, ScheduleFields } from './blueprint-fields'
@@ -47,7 +47,6 @@ function ScheduleSummary({ policy, label }: { policy: Policy; label: string }) {
 function OwnedEditor({ ctx, owner, scope }: Props) {
   const editor = usePlanEditor(ctx, owner, scope)
   const [tab, setTab] = useState('content')
-  const [expanded, setExpanded] = useState(true)
   const { catalog, policy, preview, error, notice, change } = editor
 
   const navigate = (path: string) => guardWorkspaceChange(owner, () => {
@@ -75,15 +74,7 @@ function OwnedEditor({ ctx, owner, scope }: Props) {
       aria-label={first ? '快速开始' : '运营计划设置'}
       className="@container mx-auto max-w-4xl space-y-5 p-4 text-sm"
     >
-      <header className="flex items-center gap-2">
-        <Codicon name="rocket" />
-        <h2 className="text-lg font-semibold">{first ? '开始你的日常运营' : '运营计划'}</h2>
-        {!first && <Button onClick={() => setExpanded(!expanded)} size="sm" variant="ghost">
-          {expanded ? '收起设置' : '调整设置'}
-        </Button>}
-      </header>
-      {!first && <PlanControls editor={editor} />}
-      <div className="space-y-5" hidden={!first && !expanded}>
+      <div className="space-y-5">
         <Tabs onValueChange={setTab} value={tab}>
           <TabsList aria-label="运营计划设置页签" className="grid w-full grid-cols-2">
             <TabsTrigger value="content">运营内容</TabsTrigger>
@@ -128,23 +119,5 @@ function OwnedEditor({ ctx, owner, scope }: Props) {
       {notice && <p role="status">{notice}</p>}
       <Button onClick={() => navigate(scope ? workspaceLink('history', scope) : currentWorkspaceLink('history', owner))} variant="link">查看运营台账与临时任务</Button>
     </section>
-  )
-}
-
-function PlanControls({ editor }: { editor: ReturnType<typeof usePlanEditor> }) {
-  const { catalog, busy, control } = editor
-  const policy = catalog!.policy
-  const paused = policy.paused || !policy.enabled
-
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span>{policy.paused ? '本主题已暂停' : policy.enabled ? '计划已启用' : '计划已保存'}</span>
-      <Button disabled={busy} onClick={() => void control(paused ? 'resume' : 'pause')} variant="outline">
-        {paused ? '启用／恢复本主题' : '暂停本主题'}
-      </Button>
-      <Button disabled={busy || paused} onClick={() => void control('run')} variant="outline">
-        继续今日任务
-      </Button>
-    </div>
   )
 }

@@ -49,8 +49,25 @@ it('renders the requested history contribution and returns to the ordinary jobs 
       <History />
     </MemoryRouter>)
     expect(screen.getByText('所选主题失败记录')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '查看全部任务与历史' }))
-    expect(screen.getByText('?tab=history')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看全部定时任务' }))
+    expect(screen.getByText('?tab=jobs')).toBeTruthy()
+  } finally { dispose() }
+})
+
+it('opens the registered management surface for the system schedule', async () => {
+  const { MemoryRouter, useLocation } = await import('react-router')
+  const { ManagedJobLink } = await import('./contributed-blueprints')
+  function Page() {
+    const location = useLocation()
+    return <><ManagedJobLink managedBy="operations" /><output>{location.pathname + location.search}</output></>
+  }
+  const dispose = registry.register({ area: CRON_BLUEPRINTS_AREA, id: 'system-owner', data: {
+    managedJobLink: { managedBy: 'operations', label: '查看各主题运行状态', path: '/overview?section=workspace-summary' }
+  } satisfies CronBlueprintContribution })
+  try {
+    render(<MemoryRouter initialEntries={['/cron?tab=jobs']}><Page /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: '查看各主题运行状态' }))
+    expect(await screen.findByText('/overview?section=workspace-summary')).toBeTruthy()
   } finally { dispose() }
 })
 

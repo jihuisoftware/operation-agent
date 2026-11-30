@@ -1,4 +1,4 @@
-import { Button, CopyButton, formatTimestampMinute, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, CopyButton, formatTimestampMinute, type PluginContext, Streamdown } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { RecordRow } from './types'
@@ -6,10 +6,11 @@ import { download } from './workbench-widgets'
 
 interface ReportCardProps {
   ctx: PluginContext
+  openReport?: boolean
   row: RecordRow
 }
 
-export function ReportCard({ ctx, row }: ReportCardProps) {
+export function ReportCard({ ctx, row, openReport }: ReportCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [details, setDetails] = useState('')
   const [error, setError] = useState('')
@@ -30,15 +31,14 @@ export function ReportCard({ ctx, row }: ReportCardProps) {
     return () => { disposed = true }
   }, [ctx, row.id, expanded])
 
-  return (
-    <details>
-      <summary className="cursor-pointer">{String(row.day)} 日报 · {formatTimestampMinute(String(row.created))}</summary>
+  const body = (
+    <>
       <div className="flex gap-2">
         <CopyButton label="复制日报" text={String(row.markdown)} />
         <Button onClick={() => download(String(row.day), String(row.markdown))} variant="outline">导出 Markdown</Button>
         {Boolean(row.details_id) && <Button onClick={() => setExpanded(value => !value)} variant="outline">{expanded ? '收起完整详情' : '查看完整详情'}</Button>}
       </div>
-      <pre className="whitespace-pre-wrap break-words">{String(row.markdown)}</pre>
+      <ReportText text={String(row.markdown)} />
       {expanded && <div>
         {error && <p role="alert">{error}</p>}
         {!details && !error && <p role="status">正在加载完整详情…</p>}
@@ -47,9 +47,31 @@ export function ReportCard({ ctx, row }: ReportCardProps) {
             <CopyButton label="复制完整详情" text={details} />
             <Button onClick={() => download(`${String(row.day)}-完整详情`, details)} variant="outline">导出完整详情</Button>
           </div>
-          <pre className="whitespace-pre-wrap break-words">{details}</pre>
+          <FormattedText text={details} />
         </>}
       </div>}
-    </details>
+    </>
   )
+
+  return openReport ? body : <details>
+    <summary className="cursor-pointer">{String(row.day)} 日报 · {formatTimestampMinute(String(row.created))}</summary>
+    {body}
+  </details>
+}
+
+function FormattedText({ text }: { text: string }) {
+  return <Streamdown controls={false} disallowedElements={['img']} mode="static" skipHtml>{text}</Streamdown>
+}
+
+function ReportText({ text }: { text: string }) {
+  // The exported snapshot retains the original section order.
+  const sections = text.split(/(?=^## )/m)
+  const tokens = sections.find(section => section.startsWith('## Token 用量\n'))
+
+  if (!tokens) {return <FormattedText text={text} />}
+
+  return <>
+    <FormattedText text={sections.filter(section => section !== tokens).join('')} />
+    <details><summary>分阶段 Token 用量</summary><FormattedText text={tokens.slice(tokens.indexOf('\n') + 1)} /></details>
+  </>
 }

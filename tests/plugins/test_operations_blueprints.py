@@ -67,7 +67,7 @@ def test_scenario_choice_can_be_customized_without_scheduling_on_catalog_read(st
     assert saved["goal"] == "跟进无障碍路线的新信息"
     assert saved["limits"]["source"] == 2
     assert not any(saved["allowed"].values())
-    assert len(list_jobs()) == 1
+    assert [job.get("managed_by") for job in list_jobs()] == ["operations"]
 
 
 def test_repeat_and_concurrent_application_keep_one_plan_and_one_schedule(store):

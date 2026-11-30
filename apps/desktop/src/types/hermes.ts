@@ -948,6 +948,7 @@ export interface AnalyticsTotals {
 }
 
 export interface CronJob {
+  managed_by?: string
   profile?: string
   active_execution?: null | { id: string; status: string }
   deliver?: null | string

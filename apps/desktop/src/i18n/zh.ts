@@ -354,7 +354,7 @@ const zhBase = {
       'nav.profiles': '打开配置',
       'nav.capabilities': '打开技能',
       'nav.artifacts': '打开制品',
-      'nav.cron': '打开定时任务',
+      'nav.cron': '打开任务',
       'nav.agents': '打开智能体',
       'session.new': '新建会话',
       'session.newTab': '新建会话标签',
@@ -2831,8 +2831,8 @@ const zhBase = {
   },
 
   cron: {
-    close: '关闭定时任务',
-    title: '定时任务',
+    close: '关闭任务',
+    title: '任务',
     count: count => `${count} 个任务`,
     search: '搜索定时任务…',
     loading: '正在加载定时任务…',
@@ -3091,7 +3091,7 @@ const zhBase = {
       capabilities: '技能与工具',
       messaging: '消息平台',
       artifacts: '产物',
-      cron: '定时任务'
+      cron: '任务'
     },
     searchAria: '搜索会话',
     searchPlaceholder: '搜索会话…',
@@ -4000,8 +4000,8 @@ const zhBase = {
       subagents: count => `${count} 个子代理`,
       failed: count => `${count} 个失败`,
       running: count => `${count} 个运行中`,
-      cron: '定时任务',
-      openCron: '打开定时任务',
+      cron: '任务',
+      openCron: '打开任务',
       webhooks: 'Webhook',
       openWebhooks: '打开 Webhook',
       starmap: '记忆图谱',

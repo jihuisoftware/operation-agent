@@ -21,8 +21,8 @@ import { sessionListFingerprint, sessionMessagesSignature } from '@/lib/session-
 import { latestSessionTodos, latestSessionTodoSnapshot } from '@/lib/todos'
 import { pendingSessionReplay } from '@/store/gateway'
 import { $sidebarShowArchived } from '@/store/layout'
-import { $changeEventsAvailable, $cronChangeTick, $projectsChangeTick, $sessionsChangeTick } from '@/store/live-sync'
-import { $onBattery, batteryPollInterval } from '@/store/power'
+import { $changeEventsAvailable, $projectsChangeTick, $sessionsChangeTick } from '@/store/live-sync'
+import { visiblePoll } from '@/lib/visible-poll'
 import { refreshActiveProfile } from '@/store/profile'
 import { refreshProjects, refreshProjectTree } from '@/store/projects'
 import {
@@ -675,8 +675,6 @@ export async function reconcileActiveTranscript({
 // `cron.changed` / `sessions.changed` when those on-disk writes land, so the
 // timers below become slow safety-net backstops; against an older backend
 // (no `change_events` on gateway.ready) they stay at the legacy cadence.
-const CRON_POLL_INTERVAL_MS = 30_000
-const CRON_BACKSTOP_INTERVAL_MS = 5 * 60_000
 const MESSAGING_POLL_INTERVAL_MS = 10_000
 const ACTIVE_MESSAGING_SESSION_POLL_INTERVAL_MS = 5_000
 const ACTIVE_MESSAGING_SESSION_BACKSTOP_INTERVAL_MS = 30_000
@@ -923,7 +921,6 @@ interface BackgroundSyncParams {
   freshDraftReady: boolean
   gatewayState: string
   refreshActiveTranscript: () => Promise<unknown> | unknown
-  refreshCronJobs: () => Promise<unknown> | unknown
   refreshCurrentModel: (force?: boolean) => Promise<unknown> | unknown
   refreshHermesConfig: () => Promise<unknown> | unknown
   refreshMessagingSessions: () => Promise<unknown> | unknown
@@ -934,51 +931,6 @@ interface BackgroundSyncParams {
     updater: (state: ClientSessionState) => ClientSessionState,
     storedSessionId?: string | null
   ) => ClientSessionState
-}
-
-/** Poll a callback while the tab is visible, on `intervalMs`; re-checks on tab
- *  re-focus. On battery the cadence stretches (see store/power) — these are
- *  safety-net refreshes, not the live path, so they're the right thing to slow
- *  when the machine is spending its charge. Returns nothing — meant to live
- *  inside an effect. */
-export function windowIsActivelyViewed({
-  focused,
-  visibilityState
-}: {
-  focused: boolean
-  visibilityState: DocumentVisibilityState
-}): boolean {
-  return visibilityState === 'visible' && focused
-}
-
-function visiblePoll(intervalMs: number, tick: () => void): () => void {
-  const run = () => {
-    // On macOS an unfocused or app-hidden BrowserWindow commonly remains
-    // `visibilityState === "visible"`. Visibility alone therefore kept every
-    // safety-net gateway poll alive while the user was in another app. These
-    // are stale-data backstops, not the live event path, so pause them until
-    // the window is actually being viewed and catch up immediately on focus.
-    if (windowIsActivelyViewed({ focused: document.hasFocus(), visibilityState: document.visibilityState })) {
-      tick()
-    }
-  }
-
-  let intervalId = window.setInterval(run, batteryPollInterval(intervalMs, $onBattery.get()))
-
-  const unsubscribeBattery = $onBattery.listen(onBattery => {
-    window.clearInterval(intervalId)
-    intervalId = window.setInterval(run, batteryPollInterval(intervalMs, onBattery))
-  })
-
-  document.addEventListener('visibilitychange', run)
-  window.addEventListener('focus', run)
-
-  return () => {
-    unsubscribeBattery()
-    window.clearInterval(intervalId)
-    document.removeEventListener('visibilitychange', run)
-    window.removeEventListener('focus', run)
-  }
 }
 
 /**
@@ -996,7 +948,6 @@ export function useBackgroundSync({
   freshDraftReady,
   gatewayState,
   refreshActiveTranscript,
-  refreshCronJobs,
   refreshCurrentModel,
   refreshHermesConfig,
   refreshMessagingSessions,
@@ -1005,7 +956,6 @@ export function useBackgroundSync({
   updateSessionState
 }: BackgroundSyncParams): void {
   const changeEventsAvailable = useStore($changeEventsAvailable)
-  const cronChangeTick = useStore($cronChangeTick)
   const activeTranscriptRefreshPendingRef = useRef<string | null>(null)
   const activeTranscriptReadRef = useRef<{ sessionKey: string; preservePending: boolean } | null>(null)
   // Tile reconcile state (#93942 slice 1): shared sequence guard + per-tile
@@ -1438,24 +1388,6 @@ export function useBackgroundSync({
       window.removeEventListener('keydown', markInput, true)
     }
   }, [])
-
-  // Keep the cron-jobs section live without a user action (scheduler ticks in
-  // the background). cron.changed (jobs.json moved: CRUD or a scheduler tick's
-  // bookkeeping) drives the refresh; the visible poll is the backstop.
-  useEffect(() => {
-    if (gatewayState !== 'open') {
-      return
-    }
-
-    if (cronChangeTick > 0) {
-      void refreshCronJobs()
-    }
-
-    return visiblePoll(
-      changeEventsAvailable ? CRON_BACKSTOP_INTERVAL_MS : CRON_POLL_INTERVAL_MS,
-      () => void refreshCronJobs()
-    )
-  }, [changeEventsAvailable, cronChangeTick, gatewayState, refreshCronJobs])
 
   // projects.changed (projects.db moved: a CLI `hermes projects create`, another
   // window's folder picker, a `set_primary` from the workspace settings) refreshes

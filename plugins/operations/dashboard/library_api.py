@@ -81,6 +81,15 @@ def library(section: str, before: int = 0, filter: str = '', record: str = '', c
     return data
 
 
+@router.get('/reports/reader')
+def read_report(day: str = '', record: str = ''):
+    from plugins.operations.report_reader import reader
+    try:
+        return reader(Store(), day=day, record=record)
+    except KeyError as exc:
+        raise HTTPException(404, '当前主题没有这份日报') from exc
+
+
 @router.get('/reports/{identity}/details')
 def report_details(identity: str):
     store = Store()

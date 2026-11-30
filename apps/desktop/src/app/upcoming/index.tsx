@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { useCallback, useState } from 'react'
+import { Link } from 'react-router'
 
 import { $apiRequestScope, hermesApiAs, resolveOwnerNow } from '@/api/client'
 import { Button } from '@/components/ui/button'
@@ -61,6 +62,7 @@ function OwnedUpcoming({ owner: initialOwner }: { owner: ReturnType<typeof resol
             {job.script && !job.no_agent && <p>先执行准备脚本：{job.script}</p>}
             <p className="text-muted-foreground">该任务按一个执行单元调度。Agent 在运行中产生的工具调用将在实时状态中展示。</p>
           </details>
+          <Link className="mr-2 text-primary hover:underline" to={'/cron?' + new URLSearchParams({ tab: 'jobs', job: job.job_id })}>查看定时任务</Link>
           <Button disabled={pending !== null || job.state !== 'pending'} onClick={() => void cancel(job)} size="sm" variant="outline">
             {pending === job.job_id ? '正在取消…' : '取消本次步骤'}
           </Button>

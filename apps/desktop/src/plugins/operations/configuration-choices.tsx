@@ -1,4 +1,4 @@
-import { Button, Codicon, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hermes/plugin-sdk'
+import { Button, Codicon, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@hermes/plugin-sdk'
 import { useId, useState } from 'react'
 
 export interface Choice {
@@ -40,7 +40,11 @@ export function ChoiceField({ label, value, options, onChange, placeholder, type
         {allowCustom && <SelectItem value="__custom__">自定义／手动添加</SelectItem>}
       </SelectContent>
     </Select>
-    {isCustom && <Input aria-label={`自定义${label}`} max={max} min={type === 'number' ? 0 : undefined} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} type={type} value={value} />}
+    {isCustom && (type === 'number' ? (
+      <Input aria-label={`自定义${label}`} max={max} min={0} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} type="number" value={value} />
+    ) : (
+      <Textarea aria-label={`自定义${label}`} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} rows={6} value={value} />
+    ))}
   </div>
 }
 

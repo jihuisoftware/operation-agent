@@ -215,49 +215,86 @@ def candidates(store, policy, now):
         yield day, stage, slot
 
 
-def available(store, policy, now):
+def slot_states(store, policy, now, retry):
+    """Describe the current slots, using the same claims for dispatch and the Today view."""
     from .collection_ledger import load
 
-    seeded = (load(store, "daily-seed:" + local_day(policy, now)) or {}).get("steps", {})
+    current_day = local_day(policy, now)
+    seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
     with store.connection() as db:
         for day, stage, slot in candidates(store, policy, now):
-            if day == local_day(policy, now) and slot == seeded.get(stage):
+            if day == current_day and slot == seeded.get(stage):
                 continue
             prior = db.execute(
-                "SELECT state FROM runs WHERE day=? AND stage=? AND slot=?", (day, stage, slot)
+                "SELECT state,slot,detail FROM runs WHERE day=? AND stage=? AND slot=?", (day, stage, slot)
             ).fetchone()
             if not prior:
-                yield day, stage, slot
-            elif stage in INTERNAL:
-                attempts = list(
-                    db.execute(
-                        "SELECT state,slot FROM runs WHERE day=? AND stage=? AND slot GLOB ? ORDER BY rowid",
-                        (day, stage, slot + ":retry:*"),
-                    )
-                )
-                last = attempts[-1][0] if attempts else prior[0]
-                if last == "interrupted":
-                    yield day, stage, slot + f":retry:{len(attempts) + 1}"
-                retry = getattr(store, "daily_continue", None)
-                if retry and last == "failed" and not any(r[1].endswith(":" + retry) for r in attempts):
-                    yield day, stage, slot + ":retry:" + retry
+                yield day, stage, slot, "ready", ""
+                continue
+            if stage not in INTERNAL:
+                continue
+            attempts = db.execute(
+                "SELECT state,slot,detail FROM runs WHERE day=? AND stage=? AND slot GLOB ? ORDER BY rowid",
+                (day, stage, slot + ":retry:*"),
+            ).fetchall()
+            last = attempts[-1] if attempts else prior
+            if last["state"] == "interrupted":
+                yield day, stage, slot + f":retry:{len(attempts) + 1}", "ready", last["detail"]
+            elif last["state"] == "failed":
+                if retry and not any(row["slot"].endswith(":" + retry) for row in attempts):
+                    yield day, stage, slot + ":retry:" + retry, "ready", last["detail"]
+                else:
+                    yield day, stage, slot, "failed", last["detail"]
+            elif last["state"] == "running":
+                yield day, stage, last["slot"], "running", last["detail"]
 
 
-def usage(store, day, policy):
+def available(store, policy, now):
+    for day, stage, slot, state, _ in slot_states(store, policy, now, getattr(store, "daily_continue", None)):
+        if state == "ready":
+            yield day, stage, slot
+
+
+def usage(store, day, policy, now=None):
     from .collection_ledger import budget
     from .model_budget_ledger import totals
-    from .model_budget_settings import effective_topic_limit
+    from .model_budget_settings import effective_topic_limit, profile_config
 
     with store.connection() as db:
         tokens = totals(store, db, day)["tokens"]
         limit = effective_topic_limit(db, policy)
+        shared = {}
+        if store.workspace:
+            limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
+            shared_day = local_day({"timezone": limits.get("_timezone", "Asia/Shanghai")}, now)
+            shared = {"shared_model": totals(store, db, shared_day, profile=True)["tokens"],
+                      "shared_limit": profile_config(limits)["tokens"]}
     return {
         "source": budget(store, day),
         "source_limit": policy["limits"]["source"],
         "model": tokens,
         "model_limit": limit,
         "unit": "Token",
+        **shared,
     }
+
+
+def next_poll(policy, day, now, open_now):
+    if not any(policy["modules"][stage] for stage in INBOX):
+        return None
+    local = now.astimezone(ZoneInfo(policy["timezone"]))
+    start = datetime.fromisoformat(day + "T" + policy["work_start"]).replace(tzinfo=local.tzinfo)
+    minutes = (local - start).total_seconds() // 60
+    following = start + timedelta(
+        minutes=(minutes // policy["inbox_interval"] + 1) * policy["inbox_interval"]
+    )
+    if local < start:
+        following = start
+    elif (
+        not open_now or following.date() != local.date() or following.strftime("%H:%M") >= policy["work_end"]
+    ):
+        following = start + timedelta(days=1)
+    return following.isoformat()
 
 
 def today(store, now=None):
@@ -265,7 +302,7 @@ def today(store, now=None):
     version, policy = store.policy()
     day = local_day(policy, now)
     _, open_now = period(policy, now)
-    done, _ = manuscripts(store, day)
+    done, used = manuscripts(store, day)
     with store.connection() as db:
         runs = [
             dict(r)
@@ -283,55 +320,47 @@ def today(store, now=None):
     from .readiness import conditions
 
     setup = conditions(store, policy)
-    reasons = {stage: row["reasons"] for stage, row in setup.items() if row["selected"] and row["reasons"]}
+    reasons = {stage: list(row["reasons"]) for stage, row in setup.items() if row["selected"] and row["reasons"]}
     if setup["organize"]["waiting_upstream"] and policy["modules"]["organize"]:
         reasons.setdefault("organize", []).append("等待采集来源")
     if setup["content"]["waiting_upstream"] and policy["modules"]["content"]:
         reasons.setdefault("content", []).append("等待可用的整理资料")
-    can_run = any(
-        readiness_stage not in reasons and (readiness_stage not in (*INBOX, "publish") or store.online())
-        for _, readiness_stage, _ in available(store, policy, now)
-    )
+    from .collection_ledger import load
+    from .daily_guidance import guidance, model_limit_reason
+
+    intent = load(store, "daily-continue:" + day) or {}
+    retry = intent.get("request") if intent.get("version") == version else None
+    slots = list(slot_states(store, policy, now, retry))
     waiting_topic = (
         policy["modules"]["content"]
-        and policy["modules"]["topics"]
+        and (policy["modules"]["topics"] or used)
         and len(done) < policy["draft_goal"]
         and not choose_topic(store, policy, day)
     )
-    allowance = usage(store, day, policy)
-    if allowance["model_limit"] is not None and allowance["model"] >= allowance["model_limit"]:
+    allowance = usage(store, day, policy, now)
+    budget_reason = model_limit_reason(allowance)
+    if budget_reason:
         for stage in ("organize", "industry", "topics", "content"):
             if policy["modules"][stage]:
-                reasons.setdefault(stage, []).append(
-                    f"模型已用 {allowance['model']}/{allowance['model_limit']} {allowance['unit']}"
-                )
+                reasons.setdefault(stage, []).append(budget_reason)
     if allowance["source"] >= allowance["source_limit"] and policy["modules"]["research"]:
         reasons.setdefault("research", []).append("已达到每日采集上限")
-    local = now.astimezone(ZoneInfo(policy["timezone"]))
-    start = datetime.fromisoformat(day + "T" + policy["work_start"]).replace(tzinfo=local.tzinfo)
-    minutes = (local - start).total_seconds() // 60
-    following = start + timedelta(
-        minutes=(minutes // policy["inbox_interval"] + 1) * policy["inbox_interval"]
-    )
-    if local < start:
-        following = start
-    elif (
-        not open_now or following.date() != local.date() or following.strftime("%H:%M") >= policy["work_end"]
-    ):
-        following = start + timedelta(days=1)
-    return {
+    online = store.online()
+    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "publish") or online)
+                  for _, stage, _, state, _ in slots)
+    enabled = policy["enabled"] and not policy["paused"] and not (store.workspace and store.workspace.blocked(store.scope))
+    daily = {
         "version": version,
         "day": day,
         "topic": policy["topic"],
         "goal": policy["draft_goal"],
         "completed": len(done),
-        "next_poll": following.isoformat() if any(policy["modules"][s] for s in INBOX) else None,
+        "next_poll": next_poll(policy, day, now, open_now),
         "usage": allowance,
         "window": [policy["work_start"], policy["work_end"]],
         "can_run": can_run,
-        "enabled": policy["enabled"]
-        and not policy["paused"]
-        and not (store.workspace and store.workspace.blocked(store.scope)),
+        "enabled": enabled,
+        "scope": {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]} if store.scope else None,
         "open": open_now,
         "waiting_topic": bool(waiting_topic),
         "reasons": reasons,
@@ -346,3 +375,5 @@ def today(store, now=None):
             for r in queue
         ],
     }
+    daily["guidance"] = guidance(daily, policy, slots, setup, budget_reason)
+    return daily

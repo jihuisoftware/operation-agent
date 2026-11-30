@@ -51,8 +51,6 @@ import {
 } from '@/store/session-removal'
 import { $sessionTiles, $workingSessionIds, getRecentlySettledSessionIds } from '@/store/session-states'
 
-import { refreshCronJobs as refreshCronJobsStore } from '../../cron/cron-actions'
-
 // The recents list is local-only: cron rows have their own section, kanban
 // dispatcher workers are read on the board, finite one-shot runs (`hermes -z`,
 // `chat -q`) are not conversations, and each messaging platform
@@ -165,7 +163,7 @@ interface UseSessionListActionsArgs {
   profileScope: string
 }
 
-/** Owns the sidebar's session-list fetching + paging: recents, cron runs/jobs,
+/** Owns the sidebar's session-list fetching + paging: recents, cron run sessions,
  *  and the per-platform messaging slices. Returns the callbacks the controller
  *  wires into the sidebar and refresh effects. */
 export function useSessionListActions({ profileScope }: UseSessionListActionsArgs) {
@@ -305,21 +303,6 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
     },
     [profileScope]
   )
-
-  /** Refresh cron jobs only while the profile that requested them remains active. */
-  const refreshCronJobs = useCallback(async () => {
-    const sessionProfile = sidebarProfileForScope(profileScope)
-
-    if (sidebarProfileForScope(profileScopeRef.current) !== sessionProfile) {
-      return
-    }
-
-    try {
-      await refreshCronJobsStore(sessionProfile)
-    } catch {
-      // Non-fatal: the cron section just keeps its last-known jobs.
-    }
-  }, [profileScope])
 
   /** Refresh every sidebar session slice without committing an obsolete profile response. */
   const refreshSessions = useCallback(
@@ -511,13 +494,8 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
           setSessionsLoading(false)
         }
       }
-
-      // Cron *jobs* are a distinct API (getCronJobs), not a session slice.
-      if (shouldPublish() && sidebarProfileForScope(profileScopeRef.current) === sessionProfile) {
-        void refreshCronJobs()
-      }
     },
-    [profileScope, refreshCronJobs]
+    [profileScope]
   )
 
   const loadMoreSessions = useCallback(async () => {
@@ -558,7 +536,6 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
   return {
     loadMoreMessagingForPlatform,
     loadMoreSessions,
-    refreshCronJobs,
     refreshMessagingSessions,
     refreshSessions
   }

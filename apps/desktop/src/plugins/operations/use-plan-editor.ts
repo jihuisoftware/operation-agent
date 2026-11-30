@@ -168,32 +168,6 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
     }
   }
 
-  const control = async (action: string) => {
-    if (!catalog || inFlight.current) {
-      return
-    }
-
-    inFlight.current = true
-    setBusy(true)
-
-    try {
-      await ctx.rest('/plan/control', { method: 'POST', body: { action, version: catalog.version } })
-      const current = await ctx.rest<BlueprintCatalog>('/blueprints')
-      setCatalog(current)
-      setPolicy(draft =>
-        draft && planChanged(draft, catalog.policy)
-          ? { ...draft, enabled: current.policy.enabled, paused: current.policy.paused }
-          : current.policy
-      )
-      setNotice(action === 'run' ? '已安排手动执行，忽略原排期；可在任务与历史查看。' : '计划状态已更新')
-    } catch (reason) {
-      setError(String(reason))
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-    }
-  }
-
   const reviewChanged = (dirty: boolean) => markDirty('review', dirty)
-  return { canSaveSettings, reviewChanged, catalog, policy, preview, busy, error, notice, confirm, change, save, control }
+  return { canSaveSettings, reviewChanged, catalog, policy, preview, busy, error, notice, confirm, change, save }
 }

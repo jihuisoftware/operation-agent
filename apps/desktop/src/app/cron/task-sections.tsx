@@ -13,7 +13,7 @@ export function useTaskSection() {
   const [params, setParams] = useSearchParams()
   const entries = useContributions(CRON_BLUEPRINTS_AREA)
   const today = entries.some(e => (e.data as CronBlueprintContribution).renderToday)
-  const tab = params.get('tab') || (today && !params.has('historyView') ? 'today' : 'history')
+  const tab = params.get('tab') || (today && !params.has('historyView') && !params.has('job') ? 'today' : 'history')
 
   const section =
     (
@@ -26,8 +26,9 @@ export function useTaskSection() {
   const setSection = (value: string) =>
     setParams(previous => {
       const next = new URLSearchParams(previous)
-      next.set('tab', ({ blueprints: 'templates', jobs: 'history' } as Record<string, string>)[value] || value)
+      next.set('tab', ({ blueprints: 'templates' } as Record<string, string>)[value] || value)
 
+      next.delete('job')
       if (next.has('historyView')) {
         for (const key of ['historyView', 'day', 'business_id', 'topic_id', 'record', 'action']) { next.delete(key) }
       }
@@ -50,7 +51,7 @@ export function TaskSectionTabs({ value, onChange }: { value: string; onChange: 
           ...(templates ? [{ id: 'blueprints', label: '任务模板' }] : []),
           { id: 'running', label: '正在运行' },
           { id: 'upcoming', label: '待执行' },
-          { id: 'jobs', label: '任务与历史' }
+          { id: 'jobs', label: '定时任务' }
         ]}
         value={value}
       />
@@ -111,7 +112,7 @@ export function FilteredHistory({ id, clear }: { id: string; clear: () => void }
   }).find(view => view?.id === id)
 
   return <div className="min-h-0 flex-1 overflow-auto">
-    <Button onClick={clear} size="sm" variant="ghost">查看全部任务与历史</Button>
+    <Button onClick={clear} size="sm" variant="ghost">查看全部定时任务</Button>
     {history ? <ContribBoundary id={id}><ContribRender render={history.render} /></ContribBoundary>
       : <p role="status">当前筛选视图不可用。</p>}
   </div>

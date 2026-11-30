@@ -248,6 +248,43 @@ it('uses the ownership saved with a historical execution even when a different t
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it('controls the summary card’s topic without switching the selected workspace', async () => {
+  let version = 3
+  let paused = false
+  const rest = vi.fn(async (path: string, options?: { body?: { action: string } }) => {
+    if (path === '/workspaces') return catalog
+    if (path === '/workspaces/summary') return { items: [
+      { ...catalog.topics[1], version, paused, enabled: true, counts: {}, running: [] }
+    ] }
+    if (path === '/plan/control?business_id=b&topic_id=two') {
+      if (options?.body?.action === 'run') return { detail: '当天未完成的步骤已安排' }
+      paused = options?.body?.action === 'pause'
+      return { version: ++version }
+    }
+    throw new Error('离线')
+  })
+  render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
+  fireEvent.click(await screen.findByText('业务运行汇总'))
+  fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '暂停本主题' }))
+  expect(rest).toHaveBeenCalledWith('/plan/control?business_id=b&topic_id=two', {
+    owner, method: 'POST', body: { action: 'pause', version: 3 }
+  })
+  const resume = await screen.findByRole('button', { name: '启用／恢复本主题' })
+  expect((screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(resume)
+  const run = screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement
+  await waitFor(() => expect(run.disabled).toBe(false))
+  fireEvent.click(run)
+  await screen.findByText('当天未完成的步骤已安排')
+  expect(rest).toHaveBeenCalledWith('/plan/control?business_id=b&topic_id=two', {
+    owner, method: 'POST', body: { action: 'run', version: 5, request_id: expect.any(String) }
+  })
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+  expect(host.navigate).not.toHaveBeenCalled()
+})
+
 it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in place from %s', async entry => {
   let name = '乙计划'
 
@@ -288,6 +325,7 @@ it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in p
   fireEvent.click(trigger)
   const dialog = within(await screen.findByRole('dialog', { name: /运营计划/ }))
   const input = await dialog.findByDisplayValue('乙计划')
+  expect(dialog.queryByRole('button', { name: '继续今日任务' })).toBeNull()
   fireEvent.change(input, { target: { value: '修改后的计划' } })
   fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
   fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
@@ -306,5 +344,46 @@ it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in p
   fireEvent.click(await screen.findByRole('button', { name: /放弃修改并/ }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(name).toBe('修改后的计划')
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+})
+
+it('reads a scoped daily snapshot without loading the overview and switches to a debug version', async () => {
+  const versions = ['daily', 'debug'].map(kind => ({ kind, id: kind, created: '2026-11-30T08:00:00Z' }))
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path.startsWith('/policy?')) return {}
+    if (path.startsWith('/reports/reader?')) {
+      const params = new URL(path, 'http://test').searchParams
+      expect(params.get('topic_id')).toBe('two')
+      const id = params.get('record')
+      return { days: ['2026-11-30'], versions, report: { id, day: '2026-11-30', markdown: id === 'debug' ? '## 调试结果' : '## 今日成果' } }
+    }
+    throw new Error('总览不可用')
+  })
+  render(<MemoryRouter initialEntries={['/overview?tab=reports&record=daily&business_id=b&topic_id=two']}>
+    <OverviewPage ctx={{ rest } as unknown as PluginContext} />
+  </MemoryRouter>)
+  expect(await screen.findByRole('heading', { name: '今日成果' })).toBeTruthy()
+  expect(screen.queryByText('业务运行汇总')).toBeNull()
+  fireEvent.change(screen.getByLabelText('当日版本'), { target: { value: 'debug' } })
+  expect(await screen.findByRole('heading', { name: '调试结果' })).toBeTruthy()
+  expect(rest.mock.calls.some(([path]) => path.startsWith('/overview'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '返回首页' }))
+  expect(host.navigate).toHaveBeenCalledWith('/overview?business_id=b&topic_id=two')
+})
+
+it('opens the overview system-schedule link with the summary expanded across businesses', async () => {
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path === '/workspaces/summary') return { items: catalog.topics.map(t => ({
+      ...t, version: 2, enabled: true, paused: false, counts: {}, running: []
+    })) }
+    throw new Error('总览离线')
+  })
+  render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
+  const summary = (await screen.findByText('业务运行汇总')).closest('details')!
+  expect(summary.open).toBe(true)
+  expect(await within(summary).findByText('甲业务 / 同名主题')).toBeTruthy()
+  expect(within(summary).getByText('乙业务 / 同名主题')).toBeTruthy()
   expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
 })

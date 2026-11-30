@@ -5,7 +5,7 @@ import type { AnalysisApi, AnalysisCatalog } from './analysis-types'
 import { BusinessDatasets } from './business-datasets'
 import { NewRecord } from './workbench-widgets'
 
-export function BusinessPage({ ctx }: { ctx: PluginContext }) {
+export function BusinessPage({ ctx, importMetrics = false }: { ctx: PluginContext; importMetrics?: boolean }) {
   const [data, setData] = useState<AnalysisCatalog | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -42,7 +42,7 @@ export function BusinessPage({ ctx }: { ctx: PluginContext }) {
       ) : (
         !error && <p>正在读取业务数据…</p>
       )}
-      <details className="mt-4">
+      <details className="mt-4" open={importMetrics || undefined}>
         <summary className="cursor-pointer">指标 JSON 导入</summary>
         <NewRecord ctx={ctx} kind="metric" onError={setError} onSaved={async () => setRevision(value => value + 1)} />
       </details>

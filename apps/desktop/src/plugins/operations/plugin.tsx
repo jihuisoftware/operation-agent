@@ -147,6 +147,7 @@ export default {
       area: CRON_BLUEPRINTS_AREA,
       title: '运营计划',
       data: {
+        managedJobLink: { managedBy: 'operations', label: '查看各主题运行状态', path: '/overview?section=workspace-summary' },
         planPath: workspaceLink('plan'),
         history: { id: 'operations.failed', render: () => <WorkspacePage ctx={ctx}>{scoped => <><TopicPlanLink /><AttentionPage ctx={scoped} kind="failed_today" /></>}</WorkspacePage> },
         historyViews: [{ id: 'operations.unverified', label: '结果待核对', render: () => <WorkspacePage ctx={ctx}>{scoped => <AttentionPage ctx={scoped} kind="unverified" />}</WorkspacePage> },

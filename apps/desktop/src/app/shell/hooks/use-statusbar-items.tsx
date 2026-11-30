@@ -574,7 +574,7 @@ export function useStatusbarItems({
         icon: <Clock className="size-3" />,
         id: 'cron',
         label: copy.cron,
-        to: CRON_ROUTE,
+        to: CRON_ROUTE + '?tab=jobs',
         toggleLabel: copy.cron,
         variant: 'action'
       }

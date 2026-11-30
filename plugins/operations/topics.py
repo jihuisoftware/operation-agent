@@ -69,7 +69,7 @@ def candidates(brief):
             continue
         ids = item.get("source_ids") or known
         if not isinstance(ids, list) or any(not isinstance(i, str) or i not in known for i in ids):
-            raise ValueError("选题引用了不属于本批资料的来源")
+            continue
         rows.append({"title": item["title"].strip()[:200], "reason": str(item.get("reason", item.get("angle", "")))[:2000], "source_ids": ids})
     return rows
 

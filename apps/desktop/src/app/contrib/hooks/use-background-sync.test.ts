@@ -135,7 +135,6 @@ function useSyncHarness({
     freshDraftReady: false,
     gatewayState,
     refreshActiveTranscript,
-    refreshCronJobs: vi.fn(),
     refreshCurrentModel: vi.fn(),
     refreshHermesConfig: vi.fn(),
     refreshMessagingSessions: vi.fn(),
@@ -1258,7 +1257,6 @@ describe('typing-aware sessions.changed deferral', () => {
   function renderTypingSync(refreshSessions: () => Promise<void>) {
     const stable = {
       refreshActiveTranscript: async () => undefined,
-      refreshCronJobs: vi.fn(),
       refreshCurrentModel: vi.fn(),
       refreshHermesConfig: vi.fn(),
       refreshMessagingSessions: vi.fn(),

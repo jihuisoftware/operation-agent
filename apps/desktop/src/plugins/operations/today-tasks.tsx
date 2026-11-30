@@ -2,6 +2,28 @@ import { Button, formatTimestamp, host, type PluginContext } from '@hermes/plugi
 import { useEffect, useState } from 'react'
 
 import { moduleLabels } from './blueprint-types'
+import { type OperationScope, scopePath } from './workspace-state'
+
+const destinations = {
+  topics: ['去选题', '/content?tab=topics'],
+  login: ['去登录', '/accounts'],
+  account: ['查看账号', '/accounts'],
+  assets: ['查看素材', '/materials?tab=assets'],
+  sources: ['查看来源', '/materials?tab=sources'],
+  plan: ['查看运营计划', '/operations/workspaces?view=plan'],
+  budget: ['查看模型额度', '/token-usage']
+} as const
+
+interface DailyAction {
+  kind: keyof typeof destinations | 'continue'
+  stage: string
+  detail: string
+}
+
+interface Guidance {
+  status: string
+  actions: DailyAction[]
+}
 
 interface Run {
   stage: string
@@ -10,6 +32,8 @@ interface Run {
   detail: string
 }
 interface Daily {
+  guidance?: Guidance
+  scope?: OperationScope
   version: number
   day: string
   topic: string
@@ -34,7 +58,7 @@ const sections = [
     path: '/content?tab=topics'
   },
   { title: '消息处理', stages: ['comments', 'dm', 'follow'], path: '/interactions?tab=messages' },
-  { title: '主动评论', stages: ['comments'], path: '/interactions?tab=comment' }
+  { title: '主动评论', stages: [], path: '/interactions?tab=comment' }
 ]
 
 const states: Record<string, string> = {
@@ -48,6 +72,21 @@ const states: Record<string, string> = {
   interrupted: '已中断'
 }
 
+// Older gateways only report a topic shortfall and whether daily work is available.
+function legacyGuidance(data: Daily): Guidance {
+  const status = data.waiting_topic ? '等待新选题或资料' : '等待后台推进今日任务'
+
+  if (!data.enabled || !data.open) {
+    return { status: data.enabled ? '当前在运营时段外' : '计划已暂停', actions: [] }
+  }
+
+  return {
+    status,
+    actions: data.can_run || data.completed < data.goal
+      ? [{ kind: 'continue', stage: 'content', detail: status }] : []
+  }
+}
+
 export function TodayTasks({ ctx }: { ctx: PluginContext }) {
   const [data, setData] = useState<Daily | null>(null)
   const [notice, setNotice] = useState('')
@@ -57,8 +96,12 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
   useEffect(() => {
     let current = true
 
-    const load = () =>
-      ctx
+    let loading = false
+
+    const load = () => {
+      if (loading) {return}
+      loading = true
+      void ctx
         .rest<Daily>('/today')
         .then(d => {
           if (current) {
@@ -69,8 +112,9 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
         .catch(e => {
           if (current) {setError(String(e))}
         })
+        .finally(() => { loading = false })
+    }
 
-    setData(null)
     void load()
     const timer = setInterval(load, 15000)
 
@@ -100,89 +144,73 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
     }
   }
 
+  const go = (path: string) => host.navigate(data?.scope ? scopePath(path, data.scope) : path)
+  const guidance = data && (data.guidance ?? legacyGuidance(data))
+  const [primary, ...secondary] = guidance?.actions ?? []
+
+  function actionButton(action: DailyAction) {
+    if (action.kind === 'continue') {
+      return <Button disabled={busy} onClick={() => void resume()}>{busy ? '正在提交…' : '继续今日任务'}</Button>
+    }
+
+    const [label, path] = destinations[action.kind]
+
+    return <Button onClick={() => go(path)}>{label}</Button>
+  }
+
+  function sectionActions(stages: readonly string[]) {
+    return secondary.filter(item => stages.includes(item.stage)).map(item => (
+      <div className="flex flex-wrap items-center gap-2" key={item.stage}>
+        <span>{item.detail}</span>{actionButton(item)}
+      </div>
+    ))
+  }
+
   return (
-    <section className="space-y-5 p-4 text-sm">
+    <section aria-label="今日任务" className="mx-auto max-w-4xl space-y-5 p-4 text-sm">
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {data && (
-        <>
-          <header className="space-y-2">
-            <h2 className="font-semibold">
-              {data.topic} · {data.day}
-            </h2>
-            <p>
-              今日新稿 {data.completed}/{data.goal} 篇 · 运营时段 {data.window.join('–')}
-            </p>
-            <p>
-              采集已用 {data.usage.source}/{data.usage.source_limit} 次 · 模型已用 {data.usage.model}/
-              {data.usage.model_limit === null ? '不限 Token' : `${data.usage.model_limit} ${data.usage.unit}`}
-            </p>
-            <Button
-              disabled={!data.enabled || !data.open || (!data.can_run && data.completed >= data.goal) || busy}
-              onClick={() => void resume()}
-            >
-              {busy
-                ? '正在继续'
-                : !data.enabled
-                  ? '计划已暂停'
-                  : !data.open
-                    ? '当前在运营时段外'
-                    : !data.can_run && data.completed >= data.goal
-                      ? '今日目标已完成'
-                      : '继续今日任务'}
-            </Button>
-          </header>
-          {sections.map(s => (
-            <section className="space-y-1" key={s.title}>
-              <Button onClick={() => host.navigate(s.path)} variant="link">
-                {s.title}
-              </Button>
-              {s.title === '消息处理' && data.next_poll && <p>下次收件检查 {formatTimestamp(data.next_poll)}</p>}
-              {s.title === '内容生产' && data.completed >= data.goal && <p>今日新稿目标已完成</p>}
-              {s.title === '内容生产' && data.waiting_topic && (
-                <p>
-                  等待新选题或资料，还差 {data.goal - data.completed} 篇{' '}
-                  <Button onClick={() => host.navigate('/materials?tab=sources')} variant="link">
-                    查看来源
-                  </Button>
-                </p>
-              )}
-              {s.stages.map(stage => {
-                const run = data.runs.find(
-                  r => r.stage === stage && (r.slot === 'daily:outreach') === (s.title === '主动评论')
-                )
-
-                const reason = data.reasons[stage]?.join('、')
-
-                return (
-                  (run || reason) && (
-                    <p key={stage}>
-                      {moduleLabels[stage]} · {reason || (run && (run.detail || states[run.state]))}
-                    </p>
-                  )
-                )
-              })}
-            </section>
-          ))}
-          <section>
-            <Button onClick={() => host.navigate('/accounts')} variant="link">
-              发布队列与账号排期
-            </Button>
-            {data.queue.length === 0 && <p>当前没有等待发布的稿件</p>}
-            {data.queue.map(r => (
-              <p key={r.content_id}>
-                <Button
-                  onClick={() => host.navigate('/content?tab=pending&record=' + encodeURIComponent(r.content_id))}
-                  variant="link"
-                >
-                  {r.publish_at ? formatTimestamp(r.publish_at) : '等待排期'}
-                </Button>{' '}
-                {r.detail}
-              </p>
-            ))}
+      {!data && !error && <p role="status">正在读取今日任务…</p>}
+      {data && guidance && <>
+        <header className="space-y-2">
+          <h2 className="font-semibold">{data.topic} · {data.day}</h2>
+          <p className="text-lg font-medium">今日已成稿 {data.completed}/{data.goal} 篇</p>
+          <p className="text-muted-foreground">运营时段 {data.window.join('–')}</p>
+          <p>{primary?.detail || guidance.status}</p>
+          {primary && actionButton(primary)}
+        </header>
+        {sections.map(s => (
+          <section className="space-y-1" key={s.title}>
+            <Button onClick={() => go(s.path)} variant="link">{s.title}</Button>
+            {s.title === '消息处理' && data.next_poll && <p>下次收件检查 {formatTimestamp(data.next_poll)}</p>}
+            {sectionActions(s.stages)}
           </section>
-        </>
-      )}
+        ))}
+        <section className="space-y-1">
+          <Button onClick={() => go('/accounts')} variant="link">发布队列与账号排期</Button>
+          {sectionActions(['publish'])}
+          {data.queue.length === 0 && <p>当前没有等待发布的稿件</p>}
+          {data.queue.map(r => (
+            <p key={r.content_id}>
+              <Button onClick={() => go('/content?tab=pending&record=' + encodeURIComponent(r.content_id))} variant="link">
+                {r.publish_at ? formatTimestamp(r.publish_at) : '等待排期'}
+              </Button>{' '}{r.detail}
+            </p>
+          ))}
+        </section>
+        <details className="border-t pt-3">
+          <summary className="cursor-pointer">今日用量与最近执行结果</summary>
+          <div className="mt-2 space-y-2">
+            <p>采集已用 {data.usage.source}/{data.usage.source_limit} 次 · 模型已用 {data.usage.model}/
+              {data.usage.model_limit === null ? '不限 Token' : `${data.usage.model_limit} ${data.usage.unit}`}</p>
+            {data.runs.length === 0 && <p>今天暂无日常执行记录</p>}
+            {data.runs.map(run => <p key={run.stage + ':' + run.slot}>
+              {run.slot === 'daily:outreach' ? '主动评论' : moduleLabels[run.stage]} · {states[run.state] || run.state}
+              {run.detail && ` · ${run.detail}`}
+            </p>)}
+          </div>
+        </details>
+      </>}
     </section>
   )
 }

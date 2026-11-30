@@ -1,7 +1,11 @@
 import { useStore } from '@nanostores/react'
+import { useNavigate } from 'react-router'
 import { useCallback, useMemo } from 'react'
 
-import { $apiRequestScope } from '@/api/client'
+import { $apiRequestScope, resolveOwnerNow } from '@/api/client'
+import { ensureGatewayForAgent } from '@/store/gateway'
+import { notifyError } from '@/store/notifications'
+import { navigateToWorkspacePage } from '../routes'
 import { Button } from '@/components/ui/button'
 import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
 import { useContributions } from '@/contrib/react/use-contributions'
@@ -78,4 +82,23 @@ export function ExecutionLinks({ owner, context }: { owner: CronBlueprintOwner; 
     const render = (entry.data as CronBlueprintContribution).renderExecution
     return render && <ContribBoundary id={entry.id} key={entry.id}><ContribRender render={() => render({ owner, context })} /></ContribBoundary>
   })
+}
+
+export function ManagedJobLink({ managedBy, profile }: { managedBy: string; profile?: string }) {
+  const navigate = useNavigate()
+  const scope = useStore($apiRequestScope)
+  const link = useContributions(CRON_BLUEPRINTS_AREA)
+    .map(entry => (entry.data as CronBlueprintContribution).managedJobLink)
+    .find(item => item?.managedBy === managedBy)
+  if (!link) return null
+
+  const open = async () => {
+    const owner = resolveOwnerNow(scope)
+    if (profile && profile !== (owner.profile || 'default')) {
+      const active = await ensureGatewayForAgent(owner.connectionId, profile)
+      if (!active) return
+    }
+    navigateToWorkspacePage(navigate, link.path)
+  }
+  return <Button onClick={() => void open().catch(reason => notifyError(reason, '无法打开任务所属工作区'))} size="sm" variant="link">{link.label}</Button>
 }

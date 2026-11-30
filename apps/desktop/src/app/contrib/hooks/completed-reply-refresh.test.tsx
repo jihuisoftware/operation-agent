@@ -168,7 +168,6 @@ function Harness({
     freshDraftReady: false,
     gatewayState: backgroundSync ? 'open' : 'closed',
     refreshActiveTranscript: refresh,
-    refreshCronJobs: noop,
     refreshCurrentModel: noop,
     refreshHermesConfig: noop,
     refreshMessagingSessions: noop,

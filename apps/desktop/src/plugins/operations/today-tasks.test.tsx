@@ -1,39 +1,78 @@
-import type { PluginContext } from '@hermes/plugin-sdk'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { host, type PluginContext } from '@hermes/plugin-sdk'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { TodayTasks } from './today-tasks'
+
 import { AccountCalendar } from './account-calendar'
+import { TodayTasks } from './today-tasks'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-it('shows a manuscript shortfall and continues the displayed policy', async () => {
-  const daily = {
-    version: 4,
-    topic: '工程',
-    day: '2026-11-27',
-    goal: 2,
-    completed: 1,
-    window: ['08:00', '22:00'],
-    enabled: true,
-    open: true,
-    can_run: true,
-    waiting_topic: true,
-    runs: [],
-    queue: [],
-    reasons: {},
-    usage: { source: 5, source_limit: 50, model: 7, model_limit: 200, unit: '次' }
-  }
-  const rest = vi.fn(async (path: string, _options?: unknown) => (path === '/today' ? daily : {}))
+const daily = {
+  version: 4, topic: '工程', day: '2026-11-27', goal: 2, completed: 1,
+  window: ['08:00', '22:00'], enabled: true, open: true, can_run: true, waiting_topic: true,
+  runs: [], queue: [], reasons: {}, scope: { business_id: 'b', topic_id: 't' },
+  usage: { source: 5, source_limit: 50, model: 7, model_limit: 200, unit: 'Token' }
+}
+
+it('continues the displayed plan and keeps details expanded when its result refreshes', async () => {
+  const guidance = { status: '', actions: [{ kind: 'continue', stage: 'content', detail: '写稿服务超时，可重试' }] }
+  let retried = false
+
+  const rest = vi.fn(async (path: string, _options?: unknown) => {
+    if (path === '/plan/control') {
+      retried = true
+
+      return { detail: '已安排继续' }
+    }
+
+    return { ...daily, guidance: retried ? { status: '等待后台推进今日任务', actions: [] } : guidance }
+  })
+
   render(<TodayTasks ctx={{ rest } as unknown as PluginContext} />)
-  expect(await screen.findByText(/今日新稿 1\/2 篇/)).toBeTruthy()
-  expect(screen.getByText(/等待新选题或资料/)).toBeTruthy()
+  expect(await screen.findByText('今日已成稿 1/2 篇')).toBeTruthy()
+  const summary = screen.getByText('今日用量与最近执行结果')
+  expect(summary.closest('details')?.open).toBe(false)
+  fireEvent.click(summary)
   fireEvent.click(screen.getByRole('button', { name: '继续今日任务' }))
-  await waitFor(() =>
-    expect(rest).toHaveBeenCalledWith(
-      '/plan/control',
-      expect.objectContaining({ body: { action: 'run', version: 4, request_id: expect.any(String) } })
-    )
-  )
+  expect(await screen.findByText('已安排继续')).toBeTruthy()
+  expect(await screen.findByText('等待后台推进今日任务')).toBeTruthy()
+  expect(summary.closest('details')?.open).toBe(true)
+  expect(rest).toHaveBeenCalledWith('/plan/control', expect.objectContaining({
+    body: { action: 'run', version: 4, request_id: expect.any(String) }
+  }))
+})
+
+it('keeps secondary actions in their section and opens the displayed topic or account', async () => {
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+
+  const actions = [
+    { kind: 'topics', stage: 'topics', detail: '需要补充选题' },
+    { kind: 'login', stage: 'dm', detail: '登录后恢复收件' }
+  ]
+
+  const ctx = { rest: async () => ({ ...daily, guidance: { status: '', actions } }) } as unknown as PluginContext
+  const view = render(<TodayTasks ctx={ctx} />)
+  const primary = await screen.findByRole('button', { name: '去选题' })
+  expect(within(primary.closest('header')!).getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(primary)
+  expect(navigate).toHaveBeenLastCalledWith('/content?tab=topics&business_id=b&topic_id=t')
+  expect(screen.getByRole('button', { name: '去登录' }).closest('header')).toBeNull()
+
+  const next = { ...daily, topic: '另一主题', scope: { business_id: 'b2', topic_id: 't2' },
+    guidance: { status: '正在自动选题', actions: actions.slice(1) } }
+
+  view.rerender(<TodayTasks ctx={{ rest: async () => next } as unknown as PluginContext} key="t2" />)
+  await screen.findByText(/另一主题/)
+  const login = screen.getByRole('button', { name: '去登录' })
+  expect(login.closest('header')).toBeTruthy()
+  fireEvent.click(login)
+  expect(navigate).toHaveBeenLastCalledWith('/accounts?business_id=b2&topic_id=t2')
+})
+
+it('keeps the existing continue operation for gateways without daily guidance', async () => {
+  render(<TodayTasks ctx={{ rest: async () => daily } as unknown as PluginContext} />)
+  expect(await screen.findByRole('button', { name: '继续今日任务' })).toBeTruthy()
+  expect(screen.getByText('等待新选题或资料')).toBeTruthy()
 })
 
 it('saves publication slots for the displayed account and revision', async () => {

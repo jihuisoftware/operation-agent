@@ -43,3 +43,16 @@ def test_stale_plan_and_started_step_cannot_be_cancelled(tmp_path, monkeypatch):
         return True, '完成', '完成', None
     upcoming.run_planned_job({**changed, 'execution_id': attempt['id']}, execute)
     executions.finish_execution(attempt['id'], success=True)
+
+
+def test_managed_tick_cannot_be_cancelled_even_before_step_definitions_exist(tmp_path, monkeypatch):
+    from cron import jobs, upcoming
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    managed = jobs.create_job('tick', 'every 1m', name='每日运营调度', managed_by='operations')
+    personal = jobs.create_job('custom', 'every 1m', name='每日运营调度')
+    assert jobs.get_job(managed['id'])['managed_by'] == 'operations'
+    assert [row['job_id'] for row in upcoming.list_upcoming([managed, personal])] == [personal['id']]
+    with pytest.raises(ValueError):
+        upcoming.cancel(managed, managed['next_run_at'], upcoming.stamp(managed))
+    with pytest.raises(ValueError):
+        jobs.update_job(personal['id'], {'managed_by': 'operations'})

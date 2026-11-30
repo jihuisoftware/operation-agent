@@ -66,3 +66,12 @@ it('expands an execution failure with no output document without a network reque
   expect(screen.getByText(failure.preview)).toBeTruthy()
   expect(hermesApiAs).not.toHaveBeenCalled()
 })
+
+it('opens the owned cron session directly from its collapsed run row', () => {
+  const session = { ...run, id: 'cron_one_2026-10-31_18-24-51', source: 'cron', ended_at: 42 }
+  const open = vi.fn()
+  render(<RunRecord jobId="one" onOpenSession={open} run={session} time="18:24" />)
+  fireEvent.click(screen.getByRole('button', { name: '查看执行会话' }))
+  expect(open).toHaveBeenCalledWith(session.id, session)
+  expect(hermesApiAs).not.toHaveBeenCalled()
+})

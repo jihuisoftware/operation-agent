@@ -155,7 +155,7 @@ function SectionContent({ ctx, section }: SectionProps) {
           ) : tab === 'writing' ? (<WritingList ctx={bound} />) : section === 'content' ? (
             <ContentLibrary ctx={bound} key={params.toString()} record={params.get('record') || ''} tab={tab} />
           ) : tab === 'business' ? (
-            <BusinessPage ctx={bound} />
+            <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
           ) : (
             <LibraryPage
               ctx={bound}

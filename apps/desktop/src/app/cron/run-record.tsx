@@ -44,25 +44,27 @@ export function RunRecord({ jobId, run, time, onOpenSession }: RunRecordProps) {
 
   return (
     <div className="text-xs">
-      <button
-        aria-expanded={expanded}
-        className="row-hover flex w-full items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        onClick={() => setExpanded(value => !value)}
-        type="button"
-      >
-        <Codicon name={expanded ? 'chevron-down' : 'chevron-right'} size="0.75rem" />
-        <span className="min-w-0 flex-1 truncate text-foreground/85">{title}</span>
-        <span className="shrink-0 text-muted-foreground/55 tabular-nums">{time}</span>
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          aria-expanded={expanded}
+          className="row-hover flex w-full items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          onClick={() => setExpanded(value => !value)}
+          type="button"
+        >
+          <Codicon name={expanded ? 'chevron-down' : 'chevron-right'} size="0.75rem" />
+          <span className="min-w-0 flex-1 truncate text-foreground/85">{title}</span>
+          <span className="shrink-0 text-muted-foreground/55 tabular-nums">{time}</span>
+        </button>
+        {isCronRunRow(run) && onOpenSession && (
+          <Button onClick={() => openCronRun(run, onOpenSession)} size="sm" variant="ghost">
+            {t.cron.openRunSession}
+          </Button>
+        )}
+      </div>
       {expanded && (
         <div aria-label={t.cron.fullRunOutput} className="space-y-2 px-2 py-2" role="region">
           <div className="flex items-center gap-2">
             <CopyButton disabled={text === null} showLabel text={text ?? ''} />
-            {isCronRunRow(run) && onOpenSession && (
-              <Button onClick={() => openCronRun(run, onOpenSession)} size="sm" variant="ghost">
-                {t.cron.openRunSession}
-              </Button>
-            )}
           </div>
           {error ? (
             <div role="alert">

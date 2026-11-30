@@ -11,12 +11,11 @@ import {
 import { useSearchParams } from 'react-router'
 
 import { moduleLabels } from './blueprint-types'
-import { LibraryPage } from './library-page'
+import { DailyReportPage } from './daily-report-page'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
 import { Empty, Open, Region, ReportTime, overviewRoutes as routes, RunState, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
-import { useOwnerContext } from './use-owner-context'
 import { UNVERIFIED_HISTORY_PATH, workspaceLink } from './workspace-navigation'
 import { WorkspacePage } from './workspace-page'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
@@ -27,7 +26,9 @@ export function OverviewPage({ ctx }: { ctx: PluginContext }) {
   const [params] = useSearchParams()
 
   return <WorkspacePage ctx={ctx} owner={owner}>{scoped => (
-    <OwnedOverview ctx={scoped} owner={owner} tab={params.get('tab') || ''} workspaceCtx={ctx} />
+    params.get('tab') === 'reports'
+      ? <DailyReportPage ctx={scoped} initialRecord={params.get('record') || ''} key={params.get('record') || ''} />
+      : <OwnedOverview ctx={scoped} owner={owner} showSummary={params.get('section') === 'workspace-summary'} workspaceCtx={ctx} />
   )}</WorkspacePage>
 }
 
@@ -35,12 +36,12 @@ export function OwnedOverview({
   ctx,
   owner,
   workspaceCtx = ctx,
-  tab = ''
+  showSummary = false
 }: {
   ctx: PluginContext
   owner: CronBlueprintOwner
+  showSummary?: boolean
   workspaceCtx?: PluginContext
-  tab?: string
 }) {
   const { data, error, retry } = useOverview(ctx, owner)
   const workspaces = useValue($workspaces)
@@ -50,7 +51,6 @@ export function OwnedOverview({
     business => business.id === workspace.selected?.business_id
   )?.account
 
-  const bound = useOwnerContext(ctx, owner)
 
   return (
     <main aria-label="运营总览" className="@container h-full overflow-auto p-5 text-sm">
@@ -69,7 +69,7 @@ export function OwnedOverview({
             </Button>
           </div>
         </header>
-        <WorkspaceSummary ctx={workspaceCtx} />
+        <WorkspaceSummary ctx={workspaceCtx} key={String(showSummary)} showAll={showSummary} />
         {error && (
           <p className="text-destructive" role="alert">
             总览更新失败，已显示的数据可能过期。{error}
@@ -80,17 +80,9 @@ export function OwnedOverview({
             <Codicon name="loading" spinning /> 正在读取运营记录…
           </p>
         )}
-        {data && tab === 'reports' ? (
-          <LibraryPage ctx={bound} section="reports" />
-        ) : (
-          data && (
-            <>
-              {!data.topic || data.version === 0 ? (
-                <Open to={workspaceLink('plan', data.scope ?? workspace?.selected)}>快速开始 · 配置当前主题的运营计划</Open>
-              ) : <OverviewContent accountId={selectedAccount} data={data} owner={owner} />}
-            </>
-          )
-        )}
+        {data && (!data.topic || data.version === 0 ? (
+          <Open to={workspaceLink('plan', data.scope ?? workspace?.selected)}>快速开始 · 配置当前主题的运营计划</Open>
+        ) : <OverviewContent accountId={selectedAccount} data={data} owner={owner} />)}
       </div>
     </main>
   )
@@ -142,28 +134,26 @@ function OverviewContent({
         <Schedule data={data} />
         <Publications data={data} />
         <Accounts accountId={accountId} data={data} owner={owner} />
-        <Region icon="notebook" title="日报与复盘" to={routes.reports}>
-          {data.report ? (
-            <div className="flex items-center gap-3">
-              <Codicon className="text-primary" name="file-text" size={28} />
-              <div className="space-y-1">
-                <p className="font-medium">{data.report.day} 运营日报</p>
-                <p className="text-xs text-muted-foreground">
-                  <ReportTime value={data.report.created} />
-                </p>
-              </div>
-            </div>
-          ) : (
-            <Empty icon="file-text">暂无日报</Empty>
-          )}
-          <Badge variant={data.report?.day === data.day ? 'success' : 'muted'}>
-            {data.report?.day === data.day ? '今日已生成' : '今日待生成'}
-          </Badge>
+        <Region icon="notebook" title="日报与复盘">
+          {data.report?.day !== data.day && <p>今日日报尚未生成</p>}
+          {data.report && <div className="space-y-1">
+            <p className="font-medium">{data.report.day} 运营日报</p>
+            {data.report.headline && <p>{data.report.headline}</p>}
+            <p className="text-xs text-muted-foreground">生成于 <ReportTime value={data.report.created} /></p>
+          </div>}
+          <Open to={reportLink(data)}>
+            {data.report?.day === data.day ? '查看今日日报' : data.report ? '查看最近日报' : '查看报告历史'}
+          </Open>
         </Region>
       </div>
 
     </>
   )
+}
+
+function reportLink(data: OverviewData) {
+  const path = data.report ? routes.reports + '&record=' + encodeURIComponent(data.report.id) : routes.reports
+  return data.scope ? scopePath(path, data.scope) : path
 }
 
 function Metrics({ data }: { data: OverviewData }) {
@@ -173,7 +163,7 @@ function Metrics({ data }: { data: OverviewData }) {
     { label: '内容版本', value: data.counts.content, icon: 'file-media', to: routes.content },
     { label: '平台已发布', value: data.counts.published, icon: 'send', to: routes.tasks },
     { label: '确认互动', value: data.counts.interactions, icon: 'comment-discussion', to: routes.tasks },
-    { label: '模型调用', value: data.counts.model_calls, icon: 'sparkle', to: routes.reports }
+    { label: '模型调用', value: data.counts.model_calls, icon: 'sparkle', to: '/token-usage' }
   ]
 
   return (
