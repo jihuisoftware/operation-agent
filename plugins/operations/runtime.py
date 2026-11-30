@@ -30,7 +30,7 @@ def ensure_schedule(store):
             script.parent.mkdir(parents=True, exist_ok=True)
             root = str(Path(hermes_constants.__file__).resolve().parent)
             script.write_text(f"import sys\nsys.path.insert(0, {root!r})\nimport hermes_bootstrap\nfrom plugins.operations.runtime import tick\nprint(tick())\n", encoding="utf-8")
-            job = create_job(None, "every 1m", name="每日运营调度", script=str(script), no_agent=True, deliver="local")
+            job = create_job(None, "every 1m", name="每日运营调度", script=str(script), no_agent=True, deliver="local", managed_by="operations")
         if not job.get("enabled", True):
             job = resume_job(job["id"])
         save_schedule(store, db, job["id"])
@@ -85,7 +85,7 @@ def _tick(store, now, *, one_stage=False):
     if not policy["enabled"]:
         return "运营已暂停"
     if policy["paused"]:
-        return "运营已全局暂停"
+        return "主题运营计划已暂停"
     from .readiness import refresh
     readiness = refresh(store, now)
     day = local_day(policy, now)

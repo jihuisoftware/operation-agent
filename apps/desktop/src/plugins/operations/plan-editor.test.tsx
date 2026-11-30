@@ -33,38 +33,40 @@ beforeAll(() => {
 })
 const owner = { connectionId: 'local', profile: 'one' }
 
-it('leaves custom topics empty with guidance and preserves manually entered topics when choosing a business', async () => {
-  const initial = catalog()
+it('edits the topic directly and browses industry examples without applying the industry', async () => {
+  const initial = catalog('原主题')
+  initial.policy.business_theme = 'custom'
+  initial.policy.business_subtype = '社区咖啡'
   initial.templates.push(business)
+  const changed = vi.fn()
 
   function Harness() {
     const [policy, setPolicy] = useState(initial.policy)
 
-    return <PlanForm catalog={initial} change={setPolicy} policy={policy} />
-  }
-
-  async function choose(label: string, option: string) {
-    fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' })
-    fireEvent.click(await screen.findByRole('option', { name: option }))
+    return <PlanForm catalog={initial} change={next => { changed(next); setPolicy(next) }} policy={policy} />
   }
 
   render(<Harness />)
-  await choose('运营场景', business.title)
-  expect(screen.getByRole('combobox', { name: '主题名称' }).textContent).toBe('请选择')
-  await choose('主题名称', '生产流程')
-  await choose('主题名称', '自定义／手动添加')
-  const input = screen.getByLabelText('自定义主题名称') as HTMLInputElement
-  expect(input.value).toBe('')
-  expect(input.placeholder).toBe('填写你想运营的具体方向，例如：小户型收纳、机械零件加工')
+  const input = screen.getByRole('textbox', { name: '你想做什么内容？' }) as HTMLInputElement
+  expect(input.value).toBe('原主题')
+  const summary = screen.getByText('从模板找灵感')
+  expect(summary.closest('details')?.open).toBe(false)
+  fireEvent.click(summary)
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '行业模板' }), { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: business.title }))
+  expect(changed).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '生产流程' }))
+  expect(input.value).toBe('生产流程')
+  expect(changed.mock.lastCall?.[0]).toMatchObject({ business_theme: 'custom', business_subtype: '社区咖啡' })
   fireEvent.change(input, { target: { value: '精密零件加工' } })
-  await choose('运营场景', '请选择')
-  await choose('运营场景', business.title)
-  expect((screen.getByLabelText('自定义主题名称') as HTMLInputElement).value).toBe('精密零件加工')
+  fireEvent.click(screen.getByRole('button', { name: '应用到当前业务' }))
+  expect(changed.mock.lastCall?.[0]).toMatchObject({ topic: '精密零件加工', business_theme: business.id })
 })
 
-it('starts from one page without account prerequisites and double click shares the request', async () => {
+it.each([false, true])('starts from content without account prerequisites, with daily edits: %s', async editDaily => {
   const initial = catalog('机械零件加工')
   initial.version = 0
+  initial.policy.inbox_interval = 180
   initial.model_ready = false
   initial.policy.allowed = { publish: true, comment: true, reply: true, dm: true, follow: false }
 
@@ -88,11 +90,23 @@ it('starts from one page without account prerequisites and double click shares t
   })
 
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  expect(await screen.findByRole('button', { name: '连接模型' })).toBeTruthy()
-  const method = screen.getByRole('combobox', { name: '发布方式' })
-  expect(method.textContent).toBe('普通发布')
-  fireEvent.keyDown(method, { key: 'ArrowDown' })
-  fireEvent.click(await screen.findByRole('option', { name: 'computer_use 发布' }))
+  expect((await screen.findByRole('tab', { name: '运营内容' })).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('button', { name: '连接模型' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: '你想做什么内容？' }).closest('details')).toBeNull()
+  expect(screen.getByText('从模板找灵感').closest('details')?.open).toBe(false)
+  expect(screen.queryByRole('combobox', { name: '发布方式' })).toBeNull()
+  await waitFor(() => expect(screen.getByRole('button', { name: '开始运营' }).hasAttribute('disabled')).toBe(false))
+
+  if (editDaily) {
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '日常操作' }), { button: 0 })
+    expect(screen.getByText(/新计划预览.*收件间隔 3 小时/)).toBeTruthy()
+    const method = screen.getByRole('combobox', { name: '发布方式' })
+    expect(method.textContent).toBe('普通发布')
+    fireEvent.keyDown(method, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'computer_use 发布' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '运营内容' }), { button: 0 })
+  }
+
   const start = screen.getByRole('button', { name: '开始运营' })
   await waitFor(() => expect(start.hasAttribute('disabled')).toBe(false))
   expect(screen.getByText(/上传获授权图片/)).toBeTruthy()
@@ -107,7 +121,7 @@ it('starts from one page without account prerequisites and double click shares t
   expect(request.body).toMatchObject({
     start: true,
     version: 0,
-    policy: { publish_method: 'computer_use', modules: { analytics: true, industry: true, publish: true, follow: false }, limits: { source: 3 } }
+    policy: { ...(editDaily ? { publish_method: 'computer_use' } : {}), modules: { analytics: true, industry: true, publish: true, follow: false }, limits: { source: 3 } }
   })
 })
 
@@ -139,8 +153,8 @@ it('simple and detailed edits preserve saved values, and Profile switching drops
 
   const ctx = { rest } as unknown as PluginContext
   const view = render(<PlanEditor ctx={ctx} owner={owner} />)
-  await screen.findByLabelText('自定义主题名称')
-  fireEvent.change(screen.getByLabelText('自定义主题名称'), { target: { value: '修改主题' } })
+  await screen.findByLabelText('你想做什么内容？')
+  fireEvent.change(screen.getByLabelText('你想做什么内容？'), { target: { value: '修改主题' } })
   const save = screen.getByRole('button', { name: '保存设置' })
   await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
   fireEvent.click(save)
@@ -156,8 +170,81 @@ it('simple and detailed edits preserve saved values, and Profile switching drops
     allowed: initial.policy.allowed
   })
   view.rerender(<PlanEditor ctx={ctx} owner={{ ...owner, profile: 'two' }} />)
-  await waitFor(() => expect((screen.getByLabelText('自定义主题名称') as HTMLInputElement).value).toBe('另一份主题'))
+  await waitFor(() => expect((screen.getByLabelText('你想做什么内容？') as HTMLInputElement).value).toBe('另一份主题'))
   expect(screen.queryByText(/将更新以下已保存配置/)).toBeNull()
+})
+
+it('previews the topic schedule and distinguishes edits from the saved policy', async () => {
+  const server = catalog('社区咖啡')
+  Object.assign(server.policy, { work_start: '09:15', work_end: '18:45', draft_goal: 4, inbox_interval: 120, timezone: 'UTC' })
+
+  const rest = vi.fn(async (path: string, options?: { body?: { policy: Policy } }) => {
+    if (path === '/blueprints/preview') {return { changes: [], blocking: [] }}
+
+    if (path === '/quick-start') {server.policy = options!.body!.policy}
+
+    return structuredClone(server)
+  })
+
+  render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  const topic = await screen.findByRole('textbox', { name: '你想做什么内容？' })
+  fireEvent.change(topic, { target: { value: '手冲指南' } })
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '日常操作' }), { button: 0 })
+  const saved = await screen.findByText(/修改预览.*09:15–18:45.*UTC.*每日新稿目标 4 篇.*收件间隔 2 小时/)
+  expect(saved).toBeTruthy()
+  const interval = screen.getByLabelText('收件间隔（分钟）')
+  expect((interval as HTMLInputElement).value).toBe('120')
+  fireEvent.change(interval, { target: { value: '45' } })
+  expect(screen.getByText(/修改预览.*收件间隔 45 分钟/)).toBeTruthy()
+  const save = screen.getByRole('button', { name: '保存设置' })
+  await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(save)
+  expect(await screen.findByText(/已保存设置.*收件间隔 45 分钟/)).toBeTruthy()
+  expect(server.policy).toMatchObject({ topic: '手冲指南', inbox_interval: 45 })
+  expect(rest.mock.calls.filter(([path]) => path === '/quick-start')).toHaveLength(1)
+})
+
+it('keeps unsaved keyword and review inputs when switching tabs and saves the review independently', async () => {
+  const server = catalog('咖啡')
+  server.policy.modules.research = true
+
+  const rest = vi.fn(async (path: string, options?: { method?: string; body?: { policy: Policy } }) => {
+    if (path === '/review-policy') {return { mode: 'manual', threshold: 72, revision: 1 }}
+
+    if (path === '/blueprints/preview') {return { changes: [], blocking: [] }}
+
+    if (path === '/quick-start') {server.policy = options!.body!.policy}
+
+    return structuredClone(server)
+  })
+
+  render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  const content = await screen.findByRole('tab', { name: '运营内容' })
+  const daily = screen.getByRole('tab', { name: '日常操作' })
+  const topic = screen.getByRole('textbox', { name: '你想做什么内容？' })
+  fireEvent.change(topic, { target: { value: '咖啡豆' } })
+  fireEvent.click(screen.getByText('从模板找灵感'))
+  fireEvent.click(screen.getByText('内容来源'))
+  fireEvent.change(screen.getByRole('textbox', { name: '手动添加关键词' }), { target: { value: '未添加的词' } })
+  fireEvent.keyDown(daily, { key: 'Enter' })
+  fireEvent.change(await screen.findByRole('combobox', { name: '审核模式' }), { target: { value: 'score' } })
+  fireEvent.change(screen.getByRole('spinbutton', { name: '自动放行门槛' }), { target: { value: 88 } })
+  fireEvent.mouseDown(content, { button: 0 })
+  expect(screen.getByText('从模板找灵感').closest('details')?.open).toBe(true)
+  expect((screen.getByRole('textbox', { name: '手动添加关键词' }) as HTMLInputElement).value).toBe('未添加的词')
+  expect(rest.mock.calls.some(([path]) => path === '/quick-start' || path === '/plan/control')).toBe(false)
+  const save = screen.getByRole('button', { name: '保存设置' })
+  await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(save)
+  await screen.findByText(/已保存，可继续/)
+  expect(server.policy.keywords).not.toContain('未添加的词')
+  expect(rest.mock.calls.some(([path, options]) => path === '/review-policy' && options?.method === 'PUT')).toBe(false)
+  fireEvent.mouseDown(daily, { button: 0 })
+  expect((screen.getByRole('spinbutton', { name: '自动放行门槛' }) as HTMLInputElement).value).toBe('88')
+  fireEvent.click(screen.getByRole('button', { name: '保存审核策略' }))
+  expect(rest).toHaveBeenCalledWith('/review-policy', expect.objectContaining({
+    method: 'PUT', body: { mode: 'score', threshold: 88, expected_revision: 1 }
+  }))
 })
 
 it('never reapplies defaults or increases permissions when opening an old plan', () => {
@@ -184,14 +271,17 @@ it.each(['提交超时', '读回失败'])('replays the same save after %s, disab
   interface SaveBody { version: number; policy: Policy; start: boolean; request_id: string }
   const posts: SaveBody[] = []
   let failOnce = true
+
   const rest = vi.fn(async (path: string, options?: { body?: SaveBody }) => {
     if (path === '/blueprints/preview') {
       return { version: options!.body!.version, changes: [], blocking: [], readiness: {} }
     }
+
     if (path === '/quick-start') {
       const body = structuredClone(options!.body!)
       posts.push(body)
       const receipt = posts.slice(0, -1).find(prior => prior.request_id === body.request_id)
+
       if (receipt) {
         expect(body).toEqual(receipt)
       } else {
@@ -199,21 +289,27 @@ it.each(['提交超时', '读回失败'])('replays the same save after %s, disab
         server.policy = body.policy
         server.version++
       }
+
       if (failOnce && failure === '提交超时') {
         failOnce = false
         throw new Error(failure)
       }
+
       return { version: server.version }
     }
+
     if (path === '/blueprints' && posts.length && failOnce) {
       failOnce = false
       throw new Error(failure)
     }
+
     return structuredClone(server)
   })
+
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  const input = await screen.findByLabelText('自定义主题名称')
+  const input = await screen.findByLabelText('你想做什么内容？')
   const save = screen.getByRole('button', { name: '保存设置' }) as HTMLButtonElement
+
   const clickSave = async () => {
     await waitFor(() => expect(save.disabled).toBe(false))
     fireEvent.click(save)

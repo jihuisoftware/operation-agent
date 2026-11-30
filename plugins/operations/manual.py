@@ -31,7 +31,7 @@ def run(store, now, request_id, *, one_stage=False):
     from .runtime import _execute
     version, policy = store.policy()
     if not policy["enabled"] or policy["paused"]:
-        return "未执行：运营计划未启用或已全局暂停"
+        return "未执行：运营计划未启用或已暂停"
     from .readiness import conditions
     readiness = conditions(store, policy)
     day = local_day(policy, now)

@@ -8,10 +8,11 @@ import time
 import uuid
 
 from plugins.plugin_storage import plugin_db
-from .policy import DEFAULT, local_day, now_iso, permitted, validate_policy
+from .policy import DEFAULT, stored_policy, local_day, now_iso, permitted, validate_policy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS topic_model_budget (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, tokens INTEGER, explicit INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS objects (id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS objects_kind_created ON objects(kind,created DESC);
 CREATE TABLE IF NOT EXISTS collection_fingerprints (topic TEXT NOT NULL, digest TEXT NOT NULL, source_id TEXT NOT NULL,
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS platform_login_evidence (platform TEXT NOT NULL, work
 CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, token TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
 """
 
@@ -88,7 +90,7 @@ class Store:
     def policy(self):
         with self.connection() as db:
             row = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
-            return row["version"], {**DEFAULT, **json.loads(row["data"])}
+            return row["version"], stored_policy(json.loads(row["data"]))
 
     def configure(self, value, expected_version, *, request_id=None, request_hash=None, first_run=None, activation=False):
         if self.workspace and (self.scope['archived'] or self.scope['business_archived']):
@@ -103,17 +105,19 @@ class Store:
                     if receipt["hash"] != request_hash:
                         raise ValueError("同一请求 ID 不能用于不同配置")
                     return receipt["version"]
-            row = db.execute("SELECT version FROM settings WHERE id=1").fetchone()
+            row = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
             if row[0] != expected_version:
                 raise ValueError("配置已变更，请刷新后重新保存")
+            previous = stored_policy(json.loads(row['data']))
+            from .model_budget_settings import sync_legacy_topic
+            sync_legacy_topic(db, previous, policy)
             if self.workspace:
-                previous = json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0])
                 if previous['topic'] != policy['topic']:
                     from .workspace_topics import rename_metadata
                     rename_metadata(db, previous['topic'], policy['topic'])
-                if db.execute('SELECT count(*) FROM directory.topics WHERE archived=0').fetchone()[0] == 1:
-                    from .model_budget_settings import synchronize as synchronize_budget
-                    synchronize_budget(db, policy)
+                from .model_budget_settings import single_topic, synchronize
+                if single_topic(db):
+                    synchronize(db, policy)
             first_activation = activation and not db.execute("SELECT 1 FROM objects WHERE kind='policy' AND json_extract(data,'$.policy.enabled')=1").fetchone()
             if first_activation:
                 db.execute("INSERT OR REPLACE INTO objects VALUES ('plan-activation','activation',?,?)", (encoded({'after': now_iso()}), now_iso()))

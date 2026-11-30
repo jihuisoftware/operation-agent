@@ -58,6 +58,15 @@ def reference_source(store, source_topic, identity):
     return {'id': key}
 
 
+def _policy_to_copy(directory, topic):
+    from .model_budget_settings import effective_topic_limit
+    store = directory.store(topic['business_id'], topic['id'])
+    policy = store.policy()[1]
+    with store.connection() as db:
+        policy['model_tokens'] = effective_topic_limit(db, policy)
+    return policy
+
+
 def new_policy(directory, name, business, category, copy_topic):
     from copy import deepcopy
     from .policy import DEFAULT, validate_policy
@@ -78,7 +87,7 @@ def new_policy(directory, name, business, category, copy_topic):
         original = next((t for t in directory.catalog()['topics'] if t['id'] == copy_topic), None)
         if not original:
             raise ValueError('复制来源不存在')
-        policy = directory.store(original['business_id'], original['id']).policy()[1]
+        policy = _policy_to_copy(directory, original)
         if original['business_id'] != business:
             policy.update(account_id='', knowledge=[], brand='')
         if business:
@@ -93,7 +102,8 @@ def new_policy(directory, name, business, category, copy_topic):
 def restrict_defaults(directory, policy, business):
     for existing in directory.catalog()['topics']:
         if existing['business_id'] == business and not existing['archived']:
-            saved = directory.store(business, existing['id']).policy()[1]
+            saved = _policy_to_copy(directory, existing)
             policy['allowed'] = {key: value and saved['allowed'][key] for key, value in policy['allowed'].items()}
             policy['limits'] = {key: min(value, saved['limits'][key]) for key, value in policy['limits'].items()}
-            policy['model_calls'] = min(policy['model_calls'], saved['model_calls'])
+            if saved['model_tokens'] is not None:
+                policy['model_tokens'] = min(policy['model_tokens'], saved['model_tokens'])

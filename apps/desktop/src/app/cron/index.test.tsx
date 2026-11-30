@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type * as HermesApi from '@/hermes'
 import type { CronJob, SessionInfo } from '@/hermes'
 import { queryClient } from '@/lib/query-client'
-import { $cronFocusJobId, $cronJobs, setCronFocusJobId, setCronJobs } from '@/store/cron'
+import { $cronJobs, setCronJobs } from '@/store/cron'
 import { notifyCronChanged, setChangeEventsAvailable } from '@/store/live-sync'
 
 const getCronJobRuns = vi.fn()
@@ -42,13 +42,13 @@ const job: CronJob = {
 
 const queuedRow = () => window.document.querySelector('[data-slot="cron-run-pending"]')
 
-async function renderCron() {
+async function renderCron(url = '/cron') {
   const { CronView } = await import('./index')
   let result!: ReturnType<typeof render>
 
   await act(async () => {
     result = render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <QueryClientProvider client={queryClient}>
           <CronView />
         </QueryClientProvider>
@@ -74,7 +74,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   setCronJobs([job])
-  setCronFocusJobId(null)
   setChangeEventsAvailable(false)
   getCronJobs.mockResolvedValue([job])
   getCronJobRuns.mockResolvedValue([])
@@ -87,9 +86,21 @@ afterEach(() => {
   cleanup()
   queryClient.clear()
   setCronJobs([])
-  setCronFocusJobId(null)
   setChangeEventsAvailable(false)
   vi.clearAllMocks()
+})
+
+it('opens a linked managed schedule read-only while a same-name user job stays editable', async () => {
+  const managed = { ...job, id: 'system', managed_by: 'operations', last_error: '测试错误' }
+  setCronJobs([job, managed])
+  getCronJobs.mockResolvedValue([job, managed])
+  await renderCron('/cron?tab=jobs&job=system')
+  expect(await screen.findByRole('heading', { name: job.name! })).toBeTruthy()
+  expect(screen.getAllByText('系统调度').length).toBeGreaterThan(0)
+  expect(screen.queryByRole('button', { name: '立即执行' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '再次运行' })).toBeNull()
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-panel-row="job-1"] button')!.click() })
+  expect(await screen.findByRole('button', { name: '立即执行' })).toBeTruthy()
 })
 
 describe('CronView queued trigger feedback (#70826)', () => {
@@ -296,4 +307,18 @@ describe('CronView trigger duplicate-click guard (regression for f9d64b9 contrac
 
 // Keep the atom import referenced even when no test reads it directly.
 void $cronJobs
-void $cronFocusJobId
+
+it('retries run history reads and retains successful rows after a refresh error', async () => {
+  getCronJobRuns.mockRejectedValueOnce(new Error('首次读取超时'))
+  await renderCron()
+  await screen.findByText(/运行记录读取失败.*首次读取超时/)
+  expect(screen.queryByText('尚无运行')).toBeNull()
+  getCronJobRuns.mockResolvedValue([{ id: 'log', title: '昨日记录', source: 'cron_output' }])
+  await act(async () => screen.getByRole('button', { name: '重试' }).click())
+  await screen.findByText('昨日记录')
+  getCronJobRuns.mockRejectedValueOnce(new Error('暂时离线'))
+  act(() => notifyCronChanged())
+  await screen.findByText(/运行记录读取失败，显示上次结果/)
+  expect(screen.getByText('昨日记录')).toBeTruthy()
+  expect(triggerCronJob).not.toHaveBeenCalled()
+})

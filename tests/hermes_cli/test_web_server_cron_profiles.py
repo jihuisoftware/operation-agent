@@ -1561,3 +1561,20 @@ class TestCronRunHistoryFallback:
         assert older["id"] == f"cron_output:{job_id}:2026-09-25_10-00-00"
         assert older["title"].startswith("COMPLETED · successful older run")
         assert older["started_at"] == _at("2026-09-25_10-00-00").timestamp()
+
+
+@pytest.mark.asyncio
+async def test_managed_schedule_is_readable_but_not_mutable_via_desktop(isolated_profiles):
+    job = _web_server_cron._call_cron_for_profile(
+        "worker_alpha", "create_job", prompt="tick", schedule="every 1m", managed_by="operations",
+    )
+    job_id = job["id"]
+    assert (await _rt_cron.get_cron_job(job_id, profile="worker_alpha"))["managed_by"] == "operations"
+    for mutate in (_rt_cron.pause_cron_job, _rt_cron.resume_cron_job,
+                   _rt_cron.trigger_cron_job, _rt_cron.delete_cron_job):
+        with pytest.raises(HTTPException) as refused:
+            await mutate(job_id, profile="worker_alpha")
+        assert refused.value.status_code == 409
+    with pytest.raises(HTTPException) as refused:
+        await _rt_cron.update_cron_job(job_id, _web_models.CronJobUpdate(updates={"name": "修改"}), profile="worker_alpha")
+    assert refused.value.status_code == 409

@@ -66,7 +66,7 @@ def planned_steps(store, policy, now, manual_id):
             if not policy['modules'][stage]:
                 state = 'disabled'
             elif not policy['enabled'] or policy['paused']:
-                state, detail = 'not_run', '运营计划未启用或已全局暂停'
+                state, detail = 'not_run', '运营计划未启用或已暂停'
             elif (stage, slot) in previous:
                 old = previous[stage, slot]
                 state = 'cancelled' if old['state'] == 'cancelled' else 'already_done'

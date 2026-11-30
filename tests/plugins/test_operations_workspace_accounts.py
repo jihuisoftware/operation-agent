@@ -53,7 +53,7 @@ def test_shared_takeover_cannot_be_released_from_another_live_window(tmp_path):
         takeover(b, 'second-window', False)
     takeover(b, 'first-window', False)
     check_running(a, web=True)
-    directory.update_state('profile', None, 'pause')
+    directory.update_state('businesses', a.scope['business_id'], 'pause')
     takeover(a, 'first-window', False)
     with pytest.raises(ValueError, match='暂停'):
         check_running(a)

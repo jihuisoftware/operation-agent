@@ -72,6 +72,7 @@ def write_draft(store, policy, day, version):
 
 def test_poll_uses_current_window_and_outreach_has_one_daily_claim(tmp_path):
     store, policy = configured(tmp_path)
+    policy["inbox_interval"] = 60
     policy["modules"].update(comments=True, dm=True, follow=True)
     policy["receive"] = {"reply": True, "dm": True, "follow": True}
     tuples = lambda clock: [
@@ -118,3 +119,92 @@ def test_late_publication_receipt_is_visible_on_the_observed_day(tmp_path):
         report = {"day": local_day(policy), "created": "2020-01-02T00:00:00+00:00"}
         assert "昨日排期的稿件 · 已发布" in markdown(db, report, "今日小结")
         assert markdown(db, {**report, "day": "2020-01-01"}, "昨日小结") == "昨日小结"
+
+
+def test_today_prioritizes_manual_help_only_after_automatic_topic_work_is_exhausted(tmp_path):
+    store, policy = configured(tmp_path)
+    day = "2026-11-27"
+    now = at(day, "14:00")
+    policy["modules"].update(dm=True)
+    policy["receive"] = {"reply": False, "dm": True, "follow": False}
+    store.configure(policy, 1)
+    store.put("organized_source", {"scope_topic": policy["topic"], "relevant": True}, "evidence")
+    def actions():
+        return [item["kind"] for item in daily_tasks.today(store, now)["guidance"]["actions"]]
+
+    assert actions() == ["login"]
+    _, slot = next(row for row in daily_tasks.internal_slots(store, policy, day) if row[0] == "topics")
+    store.start_run(day, "topics", slot, 2)
+    assert actions() == ["login"]
+    store.finish_run(store.current_run_id, "skipped", "候选已用完")
+    assert actions() == ["topics", "login"]
+    store.put("topic_selection", {"day": day, "scope_topic": policy["topic"], "title": "手动补题"})
+    assert actions() == ["login"]
+    policy["model_tokens"] = 0
+    store.configure(policy, 2)
+    assert actions() == ["budget", "login"]
+
+
+def test_today_offers_current_failed_slot_once_until_continue_is_consumed(tmp_path):
+    from plugins.operations.collection_ledger import save
+
+    store, policy = configured(tmp_path)
+    day = "2026-11-27"
+    now = at(day, "14:00")
+    store.put("organized_source", {"scope_topic": policy["topic"], "relevant": True}, "evidence")
+    store.put("topic_selection", {"day": day, "scope_topic": policy["topic"], "title": "可用题目"})
+    _, slot = next(row for row in daily_tasks.internal_slots(store, policy, day) if row[0] == "content")
+    store.finish_run(store.start_run(day, "content", slot, 1), "failed", "写稿服务超时")
+    view = daily_tasks.today(store, now)["guidance"]
+    assert view["actions"][0]["kind"] == "continue"
+    assert "写稿服务超时" in view["actions"][0]["detail"]
+    save(store, "daily_continue", "daily-continue:" + day, {"version": 1, "request": "one"})
+    assert not daily_tasks.today(store, now)["guidance"]["actions"]
+    assert not daily_tasks.today(store, at(day, "23:00"))["guidance"]["actions"]
+    store.finish_run(store.start_run(day, "content", slot + ":retry:one", 1), "failed", "再次超时")
+    assert daily_tasks.today(store, now)["guidance"]["actions"][0]["kind"] == "continue"
+
+
+def test_daily_goal_leaves_inbox_and_publication_queue_visible(tmp_path):
+    store, policy = configured(tmp_path)
+    day = "2026-11-27"
+    now = at(day, "14:00")
+    policy.update(draft_goal=1, receive={"reply": False, "dm": True, "follow": False})
+    policy["modules"]["dm"] = True
+    store.configure(policy, 1)
+    store.put("content", {"day": day, "title": "已成稿", "production_input": "used",
+                          "state": "pending_review", "ready": True}, "draft")
+    store.put("content_release", {"content_id": "draft", "state": "scheduled",
+                                  "publish_at": "2026-11-28T09:00:00+08:00"})
+    page = daily_tasks.today(store, now)
+    assert page["completed"] == page["goal"] == 1
+    assert [item["kind"] for item in page["guidance"]["actions"]] == ["login"]
+    assert page["queue"][0]["content_id"] == "draft"
+    policy["paused"] = True
+    store.configure(policy, 2)
+    assert daily_tasks.today(store, now)["guidance"]["actions"][0]["kind"] == "topic_status"
+
+
+def test_today_links_current_version_and_keeps_missing_receipts(tmp_path):
+    store, _ = configured(tmp_path)
+    day = '2026-11-27'
+    base = {'day': day, 'production_input': 'input', 'title': '原稿', 'ready': True}
+    store.put('content', base, 'root')
+    store.put('content', {**base, 'revision_root_id': 'root', 'title': '第二版'}, 'child')
+    store.put('content', {**base, 'revision_root_id': 'root', 'debug_id': 'debug:x'}, 'debug')
+    store.put('daily_draft', {'day': day, 'root': 'missing', 'topic': '历史标题'})
+    result = daily_tasks.today(store, at(day, '18:30'))
+    assert result['completed'] == 2
+    assert {(m['root_id'], m['content_id'], m['title']) for m in result['manuscripts']} == {
+        ('root', 'child', '第二版'), ('missing', None, '历史标题')}
+
+
+def test_waits_for_topic_local_window_only_while_plan_can_still_operate(tmp_path):
+    store, policy = configured(tmp_path)
+    day = '2026-11-27'
+    for clock, expected_day in [('04:00', day), ('23:00', '2026-11-28')]:
+        assert daily_tasks.today(store, at(day, clock))['next_window_at'] == expected_day + 'T08:00:00+08:00'
+    store.configure({**policy, 'deadline': day}, 1)
+    result = daily_tasks.today(store, at(day, '23:00'))
+    assert result['next_window_at'] is None
+    assert result['guidance']['actions'][0]['kind'] == 'deadline'

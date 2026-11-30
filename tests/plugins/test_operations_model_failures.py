@@ -21,7 +21,7 @@ def test_service_failure_retains_partial_organization_and_analysis(tmp_path, mon
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store()
     policy = deepcopy(DEFAULT)
-    policy.update(enabled=True, topic='模型失败恢复', goal='保留已完成资料')
+    policy.update(enabled=True, model_tokens=None, topic='模型失败恢复', goal='保留已完成资料')
     policy['modules'].update(research=True, organize=True, analytics=True, industry=True)
     store.configure(policy, 0)
     day = local_day(policy)

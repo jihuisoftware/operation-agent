@@ -7,6 +7,8 @@ import { group, split } from '@/components/pane-shell/tree/model'
 import { $layoutTree, noteActiveTreeGroup } from '@/components/pane-shell/tree/store'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { registry } from '@/contrib/registry'
+import { setCronJobs } from '@/store/cron'
+import { $interfaceMode } from '@/store/interface-mode'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { $sidebarMessagingOpenIds, setSidebarAgentsGrouped, setSidebarGrouping } from '@/store/layout'
 import { $activeGatewayProfile, $profiles, setShowAllProfiles } from '@/store/profile'
@@ -51,13 +53,11 @@ const renderSidebar = (pathname: string, currentView: AppView, onRetrySessions: 
           onBranchSession={noop}
           onDeleteSession={noop}
           onLoadMoreSessions={noop}
-          onManageCronJob={noop}
           onNavigate={onNavigate}
           onNewSessionInWorkspace={noop}
           onNewSessionSplit={noop}
           onResumeSession={noop}
           onRetrySessions={onRetrySessions}
-          onTriggerCronJob={noopAsync}
         />
       </SidebarProvider>
     </MemoryRouter>
@@ -118,6 +118,22 @@ describe('ChatSidebar navigation activity', () => {
     noteActiveTreeGroup(null)
   })
 
+  it.each(['simple', 'advanced'] as const)('offers just the Tasks entry with scheduled jobs in %s mode', mode => {
+    const previous = $interfaceMode.get()
+    try {
+      $interfaceMode.set(mode)
+      setCronJobs([{ id: 'task', name: '自定义定时任务样例', enabled: true }])
+      renderSidebar('/cron', 'cron')
+      expectOnlyCurrent('任务')
+      expect(screen.queryByText('定时任务')).toBeNull()
+      expect(screen.queryByText('自定义定时任务样例')).toBeNull()
+    } finally {
+      cleanup()
+      setCronJobs([])
+      $interfaceMode.set(previous)
+    }
+  })
+
   it('keeps shortcuts visible while overflow routes open from More and follow registration', async () => {
     const navigate = vi.fn()
     const dispose = registry.register({
@@ -168,9 +184,9 @@ describe('ChatSidebar navigation activity', () => {
     })
 
     for (const [pathname, currentView, label] of [
-      ['/capabilities', 'capabilities', 'Capabilities'],
-      ['/artifacts', 'artifacts', 'Artifacts'],
-      ['/cron', 'cron', 'Scheduled jobs']
+      ['/capabilities', 'capabilities', '技能与工具'],
+      ['/artifacts', 'artifacts', '产物'],
+      ['/cron', 'cron', '任务']
     ] as const) {
       cleanup()
       focus('workspace-group')
@@ -235,10 +251,10 @@ describe('ChatSidebar cold-start load failure', () => {
 
     renderSidebar('/', 'chat', retry)
 
-    expect(screen.getByText('Could not load sessions')).toBeTruthy()
-    expect(screen.queryByText('No sessions yet')).toBeNull()
+    expect(screen.getByText('会话加载失败')).toBeTruthy()
+    expect(screen.queryByText('暂无会话')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(retry).toHaveBeenCalledTimes(1)
   })
 })
@@ -332,8 +348,8 @@ describe('ChatSidebar section labels', () => {
 
     renderSidebar('/', 'chat')
 
-    expect(screen.getByText('Projects')).toBeTruthy()
-    expect(screen.queryByText('Sessions')).toBeNull()
+    expect(screen.getByText('项目')).toBeTruthy()
+    expect(screen.queryByText('会话')).toBeNull()
   })
 
   it('keeps the "Sessions" label when grouping is on but no projects exist', () => {
@@ -345,8 +361,8 @@ describe('ChatSidebar section labels', () => {
 
     renderSidebar('/', 'chat')
 
-    expect(screen.getByText('Sessions')).toBeTruthy()
-    expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.getByText('会话')).toBeTruthy()
+    expect(screen.queryByText('项目')).toBeNull()
   })
 
   it('keeps the "Sessions" label when the grouped tree is only the synthetic Home bucket', () => {
@@ -358,8 +374,8 @@ describe('ChatSidebar section labels', () => {
 
     renderSidebar('/', 'chat')
 
-    expect(screen.getByText('Sessions')).toBeTruthy()
-    expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.getByText('会话')).toBeTruthy()
+    expect(screen.queryByText('项目')).toBeNull()
   })
 })
 
@@ -402,19 +418,19 @@ describe('ChatSidebar empty-profile sections', () => {
     // …and the sidebar did not collapse to the blank state: the search field
     // only renders inside the session area, so its presence proves the area
     // (and the messaging sections inside it) rendered.
-    expect(screen.getByPlaceholderText('Search sessions…')).toBeTruthy()
+    expect(screen.getByPlaceholderText('搜索会话…')).toBeTruthy()
   })
 
   it('still shows the blank state when a profile has nothing at all', () => {
     $messagingSessions.set([])
     $sidebarMessagingOpenIds.set([])
 
-    // SidebarBlankState: a centered "No sessions yet" plus a "New project"
+    // SidebarBlankState: a centered "暂无会话" plus a "New project"
     // button, rendered INSTEAD of the whole session area (search included).
     const { container } = renderSidebar('/', 'chat')
 
-    expect(container.textContent).toContain('No sessions yet')
-    expect(screen.queryByPlaceholderText('Search sessions…')).toBeNull()
+    expect(container.textContent).toContain('暂无会话')
+    expect(screen.queryByPlaceholderText('搜索会话…')).toBeNull()
   })
 })
 
@@ -487,13 +503,13 @@ describe('ChatSidebar messaging owners', () => {
     expect(titlesIn(defaultGroup)).toEqual(['default-1', 'default-2'])
     expect(titlesIn(workGroup)).toEqual(['work-1'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load 2 more' }))
+    fireEvent.click(screen.getByRole('button', { name: '再加载 2 个' }))
 
     expect(titlesIn(telegramGroups()[0])).toEqual(['default-1', 'default-2', 'default-3'])
     expect(titlesIn(telegramGroups()[1])).toEqual(['work-1', 'work-2'])
-    expect(screen.queryByRole('button', { name: /^Load \d+ more$/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^再加载 \d+ 个$/ })).toBeNull()
 
-    fireEvent.click(within(telegramGroups()[0]).getByRole('button', { name: 'Hide default sessions' }))
+    fireEvent.click(within(telegramGroups()[0]).getByRole('button', { name: '收起 default 会话' }))
 
     expect(screen.queryByText('default-1')).toBeNull()
     expect(screen.getByText('desk')).toBeTruthy()
@@ -507,7 +523,7 @@ describe('ChatSidebar messaging owners', () => {
     const row = (title: string) => screen.getByText(title).closest('.group.row-hover') as HTMLElement
 
     expect(telegramGroups()).toHaveLength(0)
-    expect(within(row('work-1')).getByRole('img', { name: 'Profile: work' })).toBeTruthy()
+    expect(within(row('work-1')).getByRole('img', { name: '配置档：work' })).toBeTruthy()
 
     cleanup()
     setSidebarGrouping('profile')
@@ -516,6 +532,6 @@ describe('ChatSidebar messaging owners', () => {
 
     expect(telegramGroups()).toHaveLength(0)
     expect(screen.queryByText('work-1')).toBeNull()
-    expect(within(row('default-1')).queryByRole('img', { name: /^Profile:/ })).toBeNull()
+    expect(within(row('default-1')).queryByRole('img', { name: /^配置档：/ })).toBeNull()
   })
 })

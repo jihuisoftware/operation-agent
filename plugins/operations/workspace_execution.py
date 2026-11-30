@@ -10,7 +10,7 @@ def check_running(store, *, web=False, db=None):
     if not store.workspace:
         return
     if store.workspace.blocked(store.scope):
-        raise ValueError('当前业务、主题或全部运营已暂停/归档')
+        raise ValueError('当前业务已暂停，或业务、主题已归档')
     if web:
         from .execution_pause import guard
         guard(store, web=True, db=db)
@@ -36,13 +36,13 @@ def charge(store, db, day, kind, *, identity=None, account=''):
     check_running(store)
     limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
     day = budget_day(store, day, limits)
-    used = db.execute('SELECT COALESCE(sum(amount),0) FROM directory.charges WHERE day=? AND kind=? AND account_id=?', (day, kind, account)).fetchone()[0]
     identity = identity or uuid.uuid4().hex
     if db.execute('SELECT 1 FROM directory.charges WHERE id=?', (identity,)).fetchone():
         return
-    token_budget = kind == 'model' and limits.get('model_budget_mode') == 'tokens'
-    if not token_budget and used >= limits[kind]:
-        raise ValueError('达到账号共享额度' if account else '达到 Profile 每日总额度')
+    if kind != 'model':
+        used = db.execute('SELECT COALESCE(sum(amount),0) FROM directory.charges WHERE day=? AND kind=? AND account_id=?', (day, kind, account)).fetchone()[0]
+        if used >= limits[kind]:
+            raise ValueError('达到账号共享额度' if account else '达到 Profile 每日总额度')
     db.execute('INSERT INTO directory.charges VALUES (?,?,?,?,?,?)', (identity, day, kind, 1, store.scope['id'], account))
 
 

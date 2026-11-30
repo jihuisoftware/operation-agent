@@ -49,7 +49,7 @@ export default {
       area: ROUTES_AREA,
       title: '运营总览',
       data: { path: '/overview' },
-      render: () => <WorkspacePage ctx={ctx}>{scoped => <OverviewPage ctx={scoped} />}</WorkspacePage>
+      render: () => <OverviewPage ctx={ctx} />
     })
     ctx.register({
       id: 'overview-nav',
@@ -147,13 +147,14 @@ export default {
       area: CRON_BLUEPRINTS_AREA,
       title: '运营计划',
       data: {
+        managedJobLink: { managedBy: 'operations', label: '查看各主题运行状态', path: '/overview?section=workspace-summary' },
         planPath: workspaceLink('plan'),
         history: { id: 'operations.failed', render: () => <WorkspacePage ctx={ctx}>{scoped => <><TopicPlanLink /><AttentionPage ctx={scoped} kind="failed_today" /></>}</WorkspacePage> },
         historyViews: [{ id: 'operations.unverified', label: '结果待核对', render: () => <WorkspacePage ctx={ctx}>{scoped => <AttentionPage ctx={scoped} kind="unverified" />}</WorkspacePage> },
           { id: 'operations.ledger', label: '运营台账与临时任务', render: () => <WorkspacePage ctx={ctx}>{scoped => <TopicHistory ctx={scoped} />}</WorkspacePage> }],
         renderExecution: props => <ExecutionPlanLink {...props} />,
         renderToday: () => <WorkspacePage ctx={ctx}>{scoped => <TodayTasks ctx={scoped} />}</WorkspacePage>,
-        renderUpcoming: ({ owner }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
+        renderUpcoming: ({ owner, focus }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} focus={focus} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
       } satisfies CronBlueprintContribution
     })
     ctx.register({

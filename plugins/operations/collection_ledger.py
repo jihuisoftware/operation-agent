@@ -3,7 +3,7 @@ import hashlib
 import json
 import time
 
-from .policy import DEFAULT, now_iso
+from .policy import stored_policy, now_iso
 from .store import encoded
 
 _ANY_SOURCE = object()
@@ -42,7 +42,7 @@ def budget(store, day):
 
 def check_persisted(db, policy):
     # Legacy settings can omit new defaults without representing a rule change.
-    current = {**DEFAULT, **json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0])}
+    current = stored_policy(json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0]))
     if current != policy:
         raise ValueError('运营规则变更，停止采集')
 

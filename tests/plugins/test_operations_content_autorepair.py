@@ -163,7 +163,7 @@ def test_passed_check_reuses_exact_inputs_but_a_new_publication_invalidates_it(t
 
 def test_low_budget_preserves_draft_without_starting_revision(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
-    policy['model_calls'] = 3
+    policy['model_tokens'] = 20  # Design and visual review use ten tokens each.
     store.configure(policy, 1)
     calls = []
     mock_content_model(monkeypatch, lambda *args: calls.append(args[-1]) or {

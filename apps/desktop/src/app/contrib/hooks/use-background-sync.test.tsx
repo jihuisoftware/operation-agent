@@ -42,7 +42,6 @@ function render(
         freshDraftReady: false,
         gatewayState: 'open',
         refreshActiveTranscript: noop,
-        refreshCronJobs: noop,
         refreshCurrentModel: noop,
         refreshHermesConfig: noop,
         refreshMessagingSessions: noop,

@@ -883,42 +883,7 @@ describe('refreshSessions batches slices into one request', () => {
     expect($messagingSessions.get().map(session => session.id)).toEqual(['personal-chat'])
   })
 
-  it('requests cron jobs for the unified scope', async () => {
-    const unified = renderHook(() => useSessionListActions({ profileScope: '__all__' }))
 
-    await act(async () => {
-      await unified.result.current.refreshCronJobs()
-    })
-
-    expect(getCronJobs).toHaveBeenLastCalledWith('all')
-  })
-
-  it('ignores an out-of-order cron-jobs response from the previous profile', async () => {
-    const work = deferred<Array<{ enabled: boolean; id: string }>>()
-    const personal = deferred<Array<{ enabled: boolean; id: string }>>()
-
-    getCronJobs.mockImplementation((profile: string) => (profile === 'work' ? work.promise : personal.promise))
-
-    const { rerender, result } = renderHook(({ profileScope }) => useSessionListActions({ profileScope }), {
-      initialProps: { profileScope: 'work' }
-    })
-
-    const workRefresh = result.current.refreshCronJobs()
-
-    rerender({ profileScope: 'personal' })
-    const personalRefresh = result.current.refreshCronJobs()
-
-    await act(async () => {
-      personal.resolve([{ enabled: true, id: 'personal-job' }])
-      await personalRefresh
-
-      work.resolve([{ enabled: true, id: 'work-job' }])
-      await workRefresh
-    })
-
-    expect(getCronJobs.mock.calls.map(call => call[0])).toEqual(['work', 'personal'])
-    expect($cronJobs.get().map(job => job.id)).toEqual(['personal-job'])
-  })
 })
 
 describe('messaging profile scope', () => {

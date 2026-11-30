@@ -62,12 +62,25 @@ it('shows ledger outcomes, expandable progress and links to the relevant managem
   render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
   expect(await screen.findByText('个人运营')).toBeTruthy()
   expect(screen.getByText('126')).toBeTruthy()
-  expect(screen.getByText(/结果未知的提交不计入成果/)).toBeTruthy()
+  expect(screen.getByText('今日日报尚未生成')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '查看模型调用' }))
+  expect(navigate).toHaveBeenCalledWith('/token-usage')
   expect(screen.getByText('新增 126 条来源').closest('details')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '查看候选选题' }))
   expect(navigate).toHaveBeenCalledWith('/content?tab=topics')
   expect(rest).toHaveBeenCalledWith('/overview', expect.objectContaining({ owner }))
   expect(rest.mock.calls.filter(([path]) => path === '/overview')).toHaveLength(1)
+})
+
+it('opens the exact formal report for the displayed workspace', async () => {
+  const report = { id: 'report:2026-11-01', day: data.day, created: data.updated_at, headline: '完成 1 篇新稿' }
+  const scope = { business_id: 'b', topic_id: 't' }
+  const rest = vi.fn(async () => ({ ...data, scope, report }))
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  expect(await screen.findByText('完成 1 篇新稿')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '查看今日日报' }))
+  expect(navigate).toHaveBeenCalledWith('/overview?tab=reports&record=report%3A2026-11-01&business_id=b&topic_id=t')
 })
 
 it('ignores a late response from a departed Profile and keeps a visible stale-data error on refresh failure', async () => {

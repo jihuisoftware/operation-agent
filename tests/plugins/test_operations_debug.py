@@ -93,10 +93,10 @@ def test_debug_model_calls_ignore_quotas_without_spending_normal_allowance(confi
     from plugins.operations import model
     from plugins.operations.policy import local_day
     version, policy = configured.policy()
-    policy['model_calls'] = 1
+    policy['model_tokens'] = 10
     configured.configure(policy, version)
     day = local_day(policy)
-    response = SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))])
+    response = SimpleNamespace(usage={'total_tokens': 10}, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))])
     monkeypatch.setattr(auxiliary_client, 'call_llm', lambda **kwargs: response)
     if exhausted:
         model.generate(configured, policy, day, '常规调用', {})
@@ -119,7 +119,7 @@ def test_debug_model_calls_ignore_quotas_without_spending_normal_allowance(confi
     assert len([call for call in calls if call.get('debug_id')]) == 4
     if not exhausted:
         model.generate(configured, policy, day, '常规调用', {})
-    with pytest.raises(ValueError, match='模型调用额度'):
+    with pytest.raises(ValueError, match='Token 预算'):
         model.generate(configured, policy, day, '超额常规调用', {})
     with configured.workspace.connection() as db:
         assert db.execute("SELECT sum(amount) FROM charges WHERE kind='model'").fetchone()[0] == 1
@@ -141,7 +141,7 @@ def test_failures_are_durable_and_locks_and_permissions_still_apply(configured, 
     configured.release("scheduled")
     version, policy = configured.policy()
     configured.configure({**policy, "paused": True}, version)
-    with pytest.raises(HTTPException, match="全局暂停"):
+    with pytest.raises(HTTPException, match="暂停"):
         debug.execute({**body, "request_id": "paused", "version": 2})
 
 

@@ -33,7 +33,7 @@ export interface Policy {
   priority: number
   model_calls: number
   model_budget_mode?: 'calls' | 'tokens'
-  model_tokens?: number
+  model_tokens?: number | null
 }
 
 export interface RecordRow {

@@ -27,11 +27,14 @@ def managed(job_id):
 def list_upcoming(jobs):
     from cron.occurrences import scheduled_instant
     result = []
-    jobs = [job for job in jobs if job.get('enabled') and job.get('next_run_at') and not managed(job['id'])]
+    jobs = [job for job in jobs if job.get('enabled') and job.get('next_run_at') and not (job.get('managed_by') or managed(job['id']))]
     with connection() as db:
         initialize(db)
         for job in jobs:
             instant = scheduled_instant(job['next_run_at'])
+            active = job.get('active_execution') or {}
+            if instant and scheduled_instant(active.get('scheduled_instant')) == instant:
+                continue
             plan = stamp(job)
             row = db.execute('SELECT state FROM planned_job_steps WHERE job_id=? AND instant=? AND plan=?',
                              (job['id'], instant, plan)).fetchone()
@@ -44,24 +47,26 @@ def list_upcoming(jobs):
 
 def cancel(job, instant, plan):
     from cron.occurrences import scheduled_instant
-    if managed(job['id']) or not job.get('enabled') or not instant or (
+    if job.get('managed_by') or managed(job['id']) or not job.get('enabled') or not instant or (
         scheduled_instant(job.get('next_run_at')) != instant or stamp(job) != plan
     ):
         raise ValueError('任务计划已变更，请刷新待执行列表')
     with connection() as db:
         initialize(db)
-        db.execute('INSERT OR IGNORE INTO planned_job_steps VALUES (?,?,?,?,?,NULL)',
-                   (job['id'], instant, plan, 'cancelled', now().isoformat()))
+        db.execute('''INSERT OR IGNORE INTO planned_job_steps SELECT ?,?,?,?, ?,NULL
+                   WHERE NOT EXISTS (SELECT 1 FROM executions WHERE job_id=? AND scheduled_instant=?
+                   AND status IN ('claimed','running','completed','failed'))''',
+                   (job['id'], instant, plan, 'cancelled', now().isoformat(), job['id'], instant))
         row = db.execute('SELECT state FROM planned_job_steps WHERE job_id=? AND instant=? AND plan=?',
                          (job['id'], instant, plan)).fetchone()
-        if row[0] != 'cancelled':
+        if not row or row[0] != 'cancelled':
             raise ValueError('步骤已经开始，不能取消待执行步骤')
     return {'state': 'cancelled'}
 
 
 def run_planned_job(job, run_job, **kwargs):
     from cron.executions import get_execution
-    if managed(job['id']):
+    if job.get('managed_by') or managed(job['id']):
         return run_job(job, **kwargs)
     execution = get_execution(job['execution_id'])
     instant = execution.get('scheduled_instant') if execution else None

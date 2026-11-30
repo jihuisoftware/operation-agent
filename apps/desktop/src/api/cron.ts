@@ -46,9 +46,10 @@ export function getCronJob(jobId: string): Promise<CronJob> {
   })
 }
 
-export async function getCronJobRuns(jobId: string, limit = 20): Promise<SessionInfo[]> {
+export async function getCronJobRuns(jobId: string, limit = 20, profile?: string): Promise<SessionInfo[]> {
+  const connectionId = getApiRequestConnection()
   const { runs } = await hermesApi<{ runs: SessionInfo[] }>({
-    ...profileScoped(),
+    ...profileScoped(profile),
     ...connectionScoped(),
     path: `/api/cron/jobs/${encodeURIComponent(jobId)}/runs?limit=${limit}`
   })
@@ -62,7 +63,7 @@ export async function getCronJobRuns(jobId: string, limit = 20): Promise<Session
   // id-only resume and the transcript never loaded (#82527). The backend
   // stamps `profile` (the job's owning profile); this adds the connection
   // half, exactly as /api/sessions and the sidebar slices do.
-  return stampRowsWithOwningConnection(runs ?? [], getApiRequestConnection())
+  return stampRowsWithOwningConnection(runs ?? [], connectionId)
 }
 
 // The single source of truth for cron delivery targets (local + configured

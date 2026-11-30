@@ -38,6 +38,8 @@ def setup(tmp_path, monkeypatch):
 
 def test_resume_outline_after_provider_error_and_shorten_only_once(tmp_path, monkeypatch):
     store, policy, day = setup(tmp_path, monkeypatch)
+    policy['model_tokens'] = None  # This recovery test intentionally retries a timeout without a usage receipt.
+    version = store.configure(policy, 1)
     calls = []
 
     def provider(**kwargs):
@@ -56,11 +58,11 @@ def test_resume_outline_after_provider_error_and_shorten_only_once(tmp_path, mon
     from plugins.operations.model_errors import ModelServiceUnavailable
 
     with pytest.raises(ModelServiceUnavailable, match="撰写正文"):
-        content.produce_content(store, policy, day, 1)
+        content.produce_content(store, policy, day, version)
     assert len(store.objects("writing_outline")) == 1 and not store.objects("content")
-    result = content.produce_content(store, policy, day, 1)
+    result = content.produce_content(store, policy, day, version)
     assert result["writing_state"] == "resumed_outline"
-    assert content.produce_content(store, policy, day, 1)["writing_state"] == "reused"
+    assert content.produce_content(store, policy, day, version)["writing_state"] == "reused"
     assert len(calls) == 4
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM model_budget_usage").fetchone()[0] == 4

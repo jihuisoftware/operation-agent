@@ -104,3 +104,22 @@ def test_collection_queries_include_custom_scope_even_with_template_keywords(tmp
     monkeypatch.setattr(web_tools, 'web_search_tool', search)
     collect(store, policy, day)
     assert queries and all(policy['topic'] in query for query in queries)
+
+
+def test_planning_skips_only_candidates_with_invalid_source_references(tmp_path, monkeypatch):
+    store, policy, day = configured(tmp_path)
+    source(store, day)
+    prepare_materials(store, policy, day, monkeypatch)
+    batch = [
+        {"title": "厨房分区", "source_ids": ["source"]},
+        {"title": "引用跨批资料", "source_ids": ["source", "other"]},
+        {"title": "引用格式有误", "source_ids": "source"},
+        {"title": "抽屉收纳", "source_ids": ["source"]},
+    ]
+    monkeypatch.setattr(topics, "generate", lambda *_: {"topics": batch})
+
+    workflow.topics(store, policy, day, 1)
+
+    saved = store.objects("brief")[0]["result"]["topics"]
+    assert [item["title"] for item in saved] == ["厨房分区", "抽屉收纳"]
+    assert topics.catalog(store)["candidates"] == saved

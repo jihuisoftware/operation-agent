@@ -1,6 +1,6 @@
 """Manual request steps come from the same durable queue as the dispatcher."""
 import json
-from .policy import local_day, now_iso
+from .policy import local_day
 
 
 def queue_due(store, policy, now):
@@ -29,6 +29,6 @@ def pending(store):
             day = json.loads(batch[0])['day'] if batch else local_day(policy)
             slot = 'manual:' + request['id']
             done = {r[0]: r[1] for r in db.execute('SELECT stage,state FROM runs WHERE day=? AND slot=?', (day, slot))}
-            rows.extend(item(day, stage, slot, now_iso(), done.get(stage, 'pending')) for stage, enabled in policy['modules'].items()
+            rows.extend({**item(day, stage, slot, None, done.get(stage, 'pending')), 'batch_id': request['id']} for stage, enabled in policy['modules'].items()
                         if enabled and done.get(stage, 'pending') in {'pending', 'cancelled'})
     return rows

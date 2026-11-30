@@ -2,7 +2,7 @@
 import json
 import uuid
 from .policy import now_iso
-from .model_budget import quota_exempt, remaining_calls
+from .model_budget import quota_exempt, remaining_batch_calls
 from .run_scope import annotate
 
 REQUEST_TIMEOUT = 360
@@ -23,8 +23,8 @@ def reserve_call(store, policy, day, *, manual=False):
     recover(store)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        if remaining_calls(store, persisted, day, db) <= 0:
-            raise ValueError("达到每日或本轮模型调用额度")
+        if remaining_batch_calls(store, day, db) <= 0:
+            raise ValueError("达到本轮模型调用额度")
         from .workspace_execution import charge
         from .model_budget_ledger import reserve
         exempt = quota_exempt(store)

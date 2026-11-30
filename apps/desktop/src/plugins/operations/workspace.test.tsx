@@ -1,14 +1,16 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { WritableAtom } from 'nanostores'
 import { useEffect, useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { ExecutionPlanLink, WorkspaceManagement } from './workspace-management'
-import { WorkspacePage } from './workspace-page'
-import { WorkspaceNavigationGuard } from './workspace-navigation-guard'
 import { $loginActivity } from './login-activity'
+import { OverviewPage } from './overview'
+import { catalog as planCatalog } from './plan-fixtures'
+import { ExecutionPlanLink, WorkspaceManagement } from './workspace-management'
+import { WorkspaceNavigationGuard } from './workspace-navigation-guard'
+import { WorkspacePage } from './workspace-page'
 import { WorkspacePicker } from './workspace-picker'
 import { $workspaceDirty, $workspaces, chooseScope, ownerKey, scopedContext, scopeKey } from './workspace-state'
 
@@ -26,7 +28,7 @@ const first = { business_id: 'a', topic_id: 'one' }, second = { business_id: 'b'
 const catalog = {
   businesses: [{ id: 'a', name: '甲业务', category: '', archived: 0, paused: 0, account: 'aa' }, { id: 'b', name: '乙业务', category: '', archived: 0, paused: 0, account: 'bb' }],
   topics: [{ id: 'one', business_id: 'a', name: '同名主题', archived: 0 }, { id: 'two', business_id: 'b', name: '同名主题', archived: 0 }],
-  accounts: [{ id: 'aa', identity: '', conflict: '', held: 0 }, { id: 'bb', identity: '', conflict: '', held: 0 }], paused: false
+  accounts: [{ id: 'aa', identity: '', conflict: '', held: 0 }, { id: 'bb', identity: '', conflict: '', held: 0 }]
 }
 
 afterEach(() => { cleanup(); $workspaces.set({}); $workspaceDirty.set({}); requestOwner.set(owner); vi.clearAllMocks() })
@@ -83,7 +85,7 @@ it('requires discarding unsaved configuration before changing business', async (
   const ctx = { rest } as unknown as PluginContext
   render(<><WorkspacePicker ctx={ctx} /><WorkspaceNavigationGuard /></>)
   const picker = await screen.findByRole('button', { name: /当前业务与主题，甲业务/ })
-  act(() => $workspaceDirty.set({ [scopeKey(owner, first)]: true }))
+  act(() => $workspaceDirty.set({ [ownerKey(owner)]: scopeKey(owner, first) }))
   fireEvent.keyDown(picker, { key: 'ArrowDown' })
   fireEvent.click(await screen.findByRole('menuitem', { name: '乙业务 / 同名主题' }))
   expect($workspaces.get()[ownerKey(host.state.requestOwner.get())].selected).toEqual(first)
@@ -158,13 +160,12 @@ it('browses another business without selecting it and confirms before creating a
   })
   const ctx = { rest } as unknown as PluginContext
   render(<MemoryRouter><WorkspaceManagement ctx={ctx} /><WorkspaceNavigationGuard /></MemoryRouter>)
-  fireEvent.change(await screen.findByLabelText('搜索业务或主题'), { target: { value: '乙' } })
-  expect(screen.queryByRole('heading', { name: '甲业务' })).toBeNull()
+  const group = within((await screen.findByRole('heading', { name: '乙业务' })).closest('details')!)
   expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
-  fireEvent.click(screen.getByText('主题管理'))
-  fireEvent.click(screen.getByRole('button', { name: '复制配置为新主题' }))
-  fireEvent.change(screen.getByLabelText('复制配置为新主题名称'), { target: { value: '新方向' } })
-  act(() => $workspaceDirty.set({ [scopeKey(owner, first)]: true }))
+  fireEvent.click(group.getByText('主题管理'))
+  fireEvent.click(group.getByRole('button', { name: '复制配置为新主题' }))
+  fireEvent.change(group.getByLabelText('复制配置为新主题名称'), { target: { value: '新方向' } })
+  act(() => $workspaceDirty.set({ [ownerKey(owner)]: scopeKey(owner, first) }))
   fireEvent.click(screen.getByRole('button', { name: '确认复制配置为新主题' }))
   fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
   expect(rest.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
@@ -173,6 +174,39 @@ it('browses another business without selecting it and confirms before creating a
   fireEvent.click(screen.getByRole('button', { name: '放弃修改并切换' }))
   await waitFor(() => expect(host.navigate).toHaveBeenCalledWith('/operations/workspaces?view=plan&business_id=b&topic_id=new'))
   expect(rest).toHaveBeenCalledWith('/workspaces', { owner, method: 'POST', body: { action: 'create', name: '新方向', business_id: 'b', copy_topic: 'two' } })
+})
+
+it('lists archived businesses and topics alongside active ones with read-only access', async () => {
+  const data = {
+    ...catalog,
+    businesses: catalog.businesses.map(b => ({ ...b, archived: Number(b.id === 'b') })),
+    topics: [...catalog.topics, { id: 'old', business_id: 'a', name: '旧主题', archived: 1 }]
+  }
+  const ctx = { rest: async (path: string) => path === '/workspaces' ? data : { items: [] } } as unknown as PluginContext
+  render(<MemoryRouter><WorkspaceManagement ctx={ctx} /></MemoryRouter>)
+  const archivedBusiness = within((await screen.findByRole('heading', { name: '乙业务（已归档）' })).closest('details')!)
+  expect(archivedBusiness.getByRole('button', { name: '查看只读详情' })).toBeTruthy()
+  const activeBusiness = within(screen.getByRole('heading', { name: '甲业务' }).closest('details')!)
+  expect(activeBusiness.getByText('旧主题')).toBeTruthy()
+  expect(activeBusiness.getByRole('button', { name: /打开运营计划/ })).toBeTruthy()
+  fireEvent.click(activeBusiness.getByRole('button', { name: '查看只读详情' }))
+  expect(host.navigate).toHaveBeenCalledWith('/operations/workspaces?view=plan&business_id=a&topic_id=old')
+  expect(screen.queryByRole('checkbox', { name: '查看已归档' })).toBeNull()
+})
+
+it('pauses only the chosen business from the directory', async () => {
+  const rest = vi.fn(async (path: string) => path === '/workspaces' ? catalog : { items: [] })
+  const ctx = { rest } as unknown as PluginContext
+  render(<MemoryRouter><WorkspaceManagement ctx={ctx} /></MemoryRouter>)
+  await screen.findByText('管理「乙业务」')
+  expect(screen.queryByRole('button', { name: '暂停全部运营' })).toBeNull()
+  fireEvent.click(screen.getByText('管理「乙业务」'))
+  const group = within(screen.getByRole('heading', { name: '乙业务' }).closest('details')!)
+  fireEvent.click(group.getByRole('button', { name: '暂停业务' }))
+  fireEvent.click(group.getByRole('button', { name: '确认暂停业务' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/workspaces', {
+    owner, method: 'POST', body: { action: 'pause', kind: 'businesses', id: 'b' }
+  }))
 })
 
 it('opens archived topics as read-only and links their history with explicit ownership', async () => {
@@ -212,4 +246,144 @@ it('uses the ownership saved with a historical execution even when a different t
   expect(screen.queryByRole('button')).toBeNull()
   view.rerender(<ExecutionPlanLink owner={{ ...owner, profile: 'other' }} context={second} />)
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('controls the summary card’s topic without switching the selected workspace', async () => {
+  let version = 3
+  let paused = false
+  const rest = vi.fn(async (path: string, options?: { body?: { action: string } }) => {
+    if (path === '/workspaces') return catalog
+    if (path === '/workspaces/summary') return { items: [
+      { ...catalog.topics[1], version, paused, enabled: true, counts: {}, running: [] }
+    ] }
+    if (path === '/plan/control?business_id=b&topic_id=two') {
+      if (options?.body?.action === 'run') return { detail: '当天未完成的步骤已安排' }
+      paused = options?.body?.action === 'pause'
+      return { version: ++version }
+    }
+    throw new Error('离线')
+  })
+  render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
+  fireEvent.click(await screen.findByText('业务运行汇总'))
+  fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '暂停本主题' }))
+  expect(rest).toHaveBeenCalledWith('/plan/control?business_id=b&topic_id=two', {
+    owner, method: 'POST', body: { action: 'pause', version: 3 }
+  })
+  const resume = await screen.findByRole('button', { name: '启用／恢复本主题' })
+  expect((screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(resume)
+  const run = screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement
+  await waitFor(() => expect(run.disabled).toBe(false))
+  fireEvent.click(run)
+  await screen.findByText('当天未完成的步骤已安排')
+  expect(rest).toHaveBeenCalledWith('/plan/control?business_id=b&topic_id=two', {
+    owner, method: 'POST', body: { action: 'run', version: 5, request_id: expect.any(String) }
+  })
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+  expect(host.navigate).not.toHaveBeenCalled()
+})
+
+it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in place from %s', async entry => {
+  let name = '乙计划'
+
+  const rest = vi.fn(async (path: string, options?: { body?: { policy?: { topic: string } } }) => {
+    if (path === '/workspaces') {return catalog}
+
+    if (path.startsWith('/workspaces/summary')) {return { items: [
+      { id: 'two', business_id: 'b', name: '同名主题', counts: {}, running: [] }
+    ] }}
+
+    if (path.startsWith('/overview')) {throw new Error('离线')}
+
+    if (path.startsWith('/blueprints/preview?')) {return { changes: [], blocking: [] }}
+
+    if (path === '/blueprints?business_id=b&topic_id=two') {return planCatalog(name)}
+
+    if (path === '/quick-start?business_id=b&topic_id=two') {name = options!.body!.policy!.topic}
+
+    return {}
+  })
+
+  const ctx = { rest } as unknown as PluginContext
+  render(<MemoryRouter>
+    {entry === '业务与主题' ? <WorkspaceManagement ctx={ctx} /> : <OverviewPage ctx={ctx} />}
+    <WorkspaceNavigationGuard />
+  </MemoryRouter>)
+
+  if (entry === '业务运行汇总') {
+    fireEvent.click(await screen.findByText(entry))
+    fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+  }
+
+  const container = entry === '业务与主题'
+    ? (await screen.findByRole('heading', { name: '乙业务' })).closest('details')!
+    : (await screen.findByText('乙业务 / 同名主题')).closest('article')!
+
+  const trigger = within(container).getByRole('button', { name: /打开运营计划/ })
+  fireEvent.click(trigger)
+  const dialog = within(await screen.findByRole('dialog', { name: /运营计划/ }))
+  const input = await dialog.findByDisplayValue('乙计划')
+  expect(dialog.queryByRole('button', { name: '继续今日任务' })).toBeNull()
+  fireEvent.change(input, { target: { value: '修改后的计划' } })
+  fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  expect(dialog.getByDisplayValue('修改后的计划')).toBe(input)
+  const save = dialog.getByRole('button', { name: '保存设置' })
+  await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(save)
+  await dialog.findByText('已保存，可继续补充详细设置。')
+  fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
+  await waitFor(() => expect(trigger.ownerDocument.activeElement).toBe(trigger))
+  expect(host.navigate).not.toHaveBeenCalled()
+  fireEvent.click(trigger)
+  const saved = await screen.findByDisplayValue('修改后的计划')
+  fireEvent.change(saved, { target: { value: '放弃的修改' } })
+  fireEvent.keyDown(saved, { key: 'Escape' })
+  fireEvent.click(await screen.findByRole('button', { name: /放弃修改并/ }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(name).toBe('修改后的计划')
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+})
+
+it('reads a scoped daily snapshot without loading the overview and switches to a debug version', async () => {
+  const versions = ['daily', 'debug'].map(kind => ({ kind, id: kind, created: '2026-11-30T08:00:00Z' }))
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path.startsWith('/policy?')) return {}
+    if (path.startsWith('/reports/reader?')) {
+      const params = new URL(path, 'http://test').searchParams
+      expect(params.get('topic_id')).toBe('two')
+      const id = params.get('record')
+      return { days: ['2026-11-30'], versions, report: { id, day: '2026-11-30', markdown: id === 'debug' ? '## 调试结果' : '## 今日成果' } }
+    }
+    throw new Error('总览不可用')
+  })
+  render(<MemoryRouter initialEntries={['/overview?tab=reports&record=daily&business_id=b&topic_id=two']}>
+    <OverviewPage ctx={{ rest } as unknown as PluginContext} />
+  </MemoryRouter>)
+  expect(await screen.findByRole('heading', { name: '今日成果' })).toBeTruthy()
+  expect(screen.queryByText('业务运行汇总')).toBeNull()
+  fireEvent.change(screen.getByLabelText('当日版本'), { target: { value: 'debug' } })
+  expect(await screen.findByRole('heading', { name: '调试结果' })).toBeTruthy()
+  expect(rest.mock.calls.some(([path]) => path.startsWith('/overview'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '返回首页' }))
+  expect(host.navigate).toHaveBeenCalledWith('/overview?business_id=b&topic_id=two')
+})
+
+it('opens the overview system-schedule link with the summary expanded across businesses', async () => {
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path === '/workspaces/summary') return { items: catalog.topics.map(t => ({
+      ...t, version: 2, enabled: true, paused: false, counts: {}, running: []
+    })) }
+    throw new Error('总览离线')
+  })
+  render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
+  const summary = (await screen.findByText('业务运行汇总')).closest('details')!
+  expect(summary.open).toBe(true)
+  expect(await within(summary).findByText('甲业务 / 同名主题')).toBeTruthy()
+  expect(within(summary).getByText('乙业务 / 同名主题')).toBeTruthy()
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
 })

@@ -14,16 +14,8 @@ def verified_sources(brief, evidence):
 
 def verified_candidates(brief, usable):
     from .topics import candidates
-    # Validate each candidate independently; an invalid sibling must not discard good work.
-    rows = []
-    for item in brief.get('result', {}).get('topics', [])[:12]:
-        try:
-            candidate = candidates({**brief, 'result': {'topics': [item]}})
-        except ValueError:
-            continue
-        if candidate and candidate[0]['source_ids'] and set(candidate[0]['source_ids']) <= usable:
-            rows.extend(candidate)
-    return rows
+    return [row for row in candidates(brief)
+            if row['source_ids'] and set(row['source_ids']) <= usable]
 
 
 def recover(store, policy, day, version, error):

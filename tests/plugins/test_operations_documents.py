@@ -42,7 +42,7 @@ def test_collect_and_organize_complete_article_without_login_boilerplate(tmp_pat
 
 def test_long_source_resumes_segments_and_does_not_publish_partial_organization(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
-    policy['model_calls'] = 1
+    store.run_options = {'model_calls': 1}
     store.configure(policy, 1)
     store.put('source', {'day': day, 'scope_topic': policy['topic'], 'title': '长篇', 'url': 'https://example.org/long',
                         'text': '\n\n'.join(f'## 第{i}章\n' + str(i) * 5000 for i in range(6)), 'state': 'read'}, 'long')
@@ -51,7 +51,7 @@ def test_long_source_resumes_segments_and_does_not_publish_partial_organization(
     first = organization.organize(store, policy, day, 2)
     assert first['pending'] == 1 and not store.objects('organized_source')
     first_ids = {row['id'] for row in calls[0]['sources']}
-    policy['model_calls'] = 10
+    store.run_options = {'model_calls': 10}
     store.configure(policy, 2)
     organization.organize(store, policy, day, 3)
     assert len(store.objects('organized_source')) == 1

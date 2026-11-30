@@ -82,7 +82,7 @@ export function WorkspaceNavigationGuard() {
           <Button onClick={() => $pendingLeave.set(null)} variant="outline">
             继续编辑
           </Button>
-          <Button onClick={discardAndContinue}>放弃修改并切换</Button>
+          <Button onClick={discardAndContinue}>{pending?.discardLabel}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -634,11 +634,22 @@ def _doc_matches_session(doc_ts: float, session: dict[str, Any], grace_seconds: 
 _EXECUTION_FIELDS = {"prompt", "skill", "skills", "script", "no_agent"}
 
 
+def _editable_job(job):
+    job = _found(job)
+    if job.get("managed_by"):
+        raise HTTPException(409, "系统调度仅供查看，请从所属功能管理任务。")
+    return job
+
+
+def _editable_job_id(profile, job_id):
+    return _editable_job(_call_cron_for_profile(profile, "resolve_job_ref", job_id))["id"]
+
+
 def _update_cron_job_sync(job_id: str, body: CronJobUpdate, profile: Optional[str] = None):
     selected = _job_profile(job_id, profile)
     try:
         profile_name, profile_home = _cron_profile_home(selected)
-        existing = _found(_call_cron_for_profile(profile_name, "get_job", job_id))
+        existing = _editable_job(_call_cron_for_profile(profile_name, "get_job", job_id))
         updates = _normalize_dashboard_cron_updates(body.updates, profile_home)
         if "context_from" in updates:
             _validate_dashboard_cron_context_from(updates.get("context_from"), profile_name)
@@ -656,16 +667,18 @@ def _update_cron_job_sync(job_id: str, body: CronJobUpdate, profile: Optional[st
 
 
 def _pause_cron_job_sync(job_id: str, profile: Optional[str] = None):
-    return _found(_mutate_cron_for_profile(_job_profile(job_id, profile), "pause_job", job_id))
+    selected = _job_profile(job_id, profile)
+    return _found(_mutate_cron_for_profile(selected, "pause_job", _editable_job_id(selected, job_id)))
 
 
 def _resume_cron_job_sync(job_id: str, profile: Optional[str] = None):
-    return _found(_mutate_cron_for_profile(_job_profile(job_id, profile), "resume_job", job_id))
+    selected = _job_profile(job_id, profile)
+    return _found(_mutate_cron_for_profile(selected, "resume_job", _editable_job_id(selected, job_id)))
 
 
 def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None):
     selected = _job_profile(job_id, profile)
-    job = _found(_call_cron_for_profile(selected, "resolve_job_ref", job_id))
+    job = _editable_job(_call_cron_for_profile(selected, "resolve_job_ref", job_id))
     # Never expose the job as due before claiming it: the built-in ticker and
     # external/manual fire paths share one durable claim, so only one executes
     # this run even racing across processes. Active jobs keep the legacy call
@@ -688,7 +701,7 @@ def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None):
 def _delete_cron_job_sync(job_id: str, profile: Optional[str] = None):
     selected = _job_profile(job_id, profile)
     try:
-        removed = _mutate_cron_for_profile(selected, "remove_job", job_id)
+        removed = _mutate_cron_for_profile(selected, "remove_job", _editable_job_id(selected, job_id))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not removed:

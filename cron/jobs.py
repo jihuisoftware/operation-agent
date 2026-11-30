@@ -421,7 +421,7 @@ def fire_claim_fence(job_id: str, *, expected_owner: str):
 
 # Fields that must never change after creation: ``id`` is a path component under OUTPUT_DIR, so an
 # update could leak ``../escape``/absolute/nested values into output writes/deletes.
-_IMMUTABLE_JOB_FIELDS = frozenset({"id"})
+_IMMUTABLE_JOB_FIELDS = frozenset({"id", "managed_by"})
 
 
 def _job_output_dir(job_id: str) -> Path:
@@ -1811,6 +1811,7 @@ def create_job(
     paused_reason: Optional[str] = None,
     pinned: bool = False,
     interpreter: Optional[str] = None,
+    *, managed_by: Optional[str] = None,
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
 
@@ -1908,7 +1909,7 @@ def create_job(
     # jobs.
     for key, value in (
         ("attach_to_session", normalized_attach), ("reasoning_effort", normalized_reasoning_effort),
-        ("failure_deliver", f["failure_deliver"]), ("interpreter", f["interpreter"]),
+        ("failure_deliver", f["failure_deliver"]), ("interpreter", f["interpreter"]), ("managed_by", managed_by),
     ):
         if value is not None:
             job[key] = value

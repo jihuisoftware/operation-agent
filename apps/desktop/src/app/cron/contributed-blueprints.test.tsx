@@ -49,8 +49,25 @@ it('renders the requested history contribution and returns to the ordinary jobs 
       <History />
     </MemoryRouter>)
     expect(screen.getByText('所选主题失败记录')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '查看全部任务与历史' }))
-    expect(screen.getByText('?tab=history')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看全部定时任务' }))
+    expect(screen.getByText('?tab=jobs')).toBeTruthy()
+  } finally { dispose() }
+})
+
+it('opens the registered management surface for the system schedule', async () => {
+  const { MemoryRouter, useLocation } = await import('react-router')
+  const { ManagedJobLink } = await import('./contributed-blueprints')
+  function Page() {
+    const location = useLocation()
+    return <><ManagedJobLink managedBy="operations" /><output>{location.pathname + location.search}</output></>
+  }
+  const dispose = registry.register({ area: CRON_BLUEPRINTS_AREA, id: 'system-owner', data: {
+    managedJobLink: { managedBy: 'operations', label: '查看各主题运行状态', path: '/overview?section=workspace-summary' }
+  } satisfies CronBlueprintContribution })
+  try {
+    render(<MemoryRouter initialEntries={['/cron?tab=jobs']}><Page /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: '查看各主题运行状态' }))
+    expect(await screen.findByText('/overview?section=workspace-summary')).toBeTruthy()
   } finally { dispose() }
 })
 
@@ -89,4 +106,21 @@ it('opens today by default when contributed and keeps direct history links worki
     render(<MemoryRouter initialEntries={['/cron?tab=history']}><Page /></MemoryRouter>)
     expect(screen.getByText('jobs')).toBeTruthy()
   } finally { dispose() }
+})
+
+it.each(['queue', 'running', 'upcoming'])('routes %s to the execution queue with one tab', async tab => {
+  const { MemoryRouter } = await import('react-router')
+  const { TaskSectionTabs, useTaskSection } = await import('./task-sections')
+
+  function Page() {
+    const [section, select] = useTaskSection()
+
+    return <><output>{section}</output><TaskSectionTabs onChange={select} value={section} /></>
+  }
+
+  render(<MemoryRouter initialEntries={['/cron?tab=' + tab]}><Page /></MemoryRouter>)
+  expect(screen.getByText('queue')).toBeTruthy()
+  expect(screen.getByText('执行队列')).toBeTruthy()
+  expect(screen.queryByText('正在运行')).toBeNull()
+  expect(screen.queryByText('待执行')).toBeNull()
 })

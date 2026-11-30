@@ -7,6 +7,7 @@ export interface CronBlueprintOwner {
   profile: string | null
 }
 export interface CronBlueprintContribution {
+  managedJobLink?: { managedBy: string; label: string; path: string }
   planPath?: string
   render?: (props: { owner: CronBlueprintOwner; view: 'blueprints' | 'summary' }) => ReactNode
   /** Optional filtered business history inside the task history tab. */
@@ -14,5 +15,5 @@ export interface CronBlueprintContribution {
   historyViews?: { id: string; label: string; render: () => ReactNode }[]
   renderExecution?: (props: { owner: CronBlueprintOwner; context: Record<string, unknown> }) => ReactNode
   renderToday?: () => ReactNode
-  renderUpcoming?: (props: { owner: CronBlueprintOwner }) => ReactNode
+  renderUpcoming?: (props: { owner: CronBlueprintOwner; focus?: 'running' | 'upcoming' }) => ReactNode
 }

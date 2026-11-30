@@ -11,14 +11,14 @@ import {
 import { useSearchParams } from 'react-router'
 
 import { moduleLabels } from './blueprint-types'
-import { LibraryPage } from './library-page'
+import { DailyReportPage } from './daily-report-page'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
 import { Empty, Open, Region, ReportTime, overviewRoutes as routes, RunState, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
 import { PlatformAppIcon } from './platform-app-icon'
-import { currentWorkspaceLink, workspaceLink, UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
-import { useOwnerContext } from './use-owner-context'
+import { UNVERIFIED_HISTORY_PATH, workspaceLink } from './workspace-navigation'
+import { WorkspacePage } from './workspace-page'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
 import { WorkspaceSummary } from './workspace-summary'
 
@@ -26,17 +26,23 @@ export function OverviewPage({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const [params] = useSearchParams()
 
-  return <OwnedOverview ctx={ctx} key={JSON.stringify(owner)} owner={owner} tab={params.get('tab') || ''} />
+  return <WorkspacePage ctx={ctx} owner={owner}>{scoped => (
+    params.get('tab') === 'reports'
+      ? <DailyReportPage ctx={scoped} initialRecord={params.get('record') || ''} key={params.get('record') || ''} />
+      : <OwnedOverview ctx={scoped} owner={owner} showSummary={params.get('section') === 'workspace-summary'} workspaceCtx={ctx} />
+  )}</WorkspacePage>
 }
 
 export function OwnedOverview({
   ctx,
   owner,
-  tab = ''
+  workspaceCtx = ctx,
+  showSummary = false
 }: {
   ctx: PluginContext
   owner: CronBlueprintOwner
-  tab?: string
+  showSummary?: boolean
+  workspaceCtx?: PluginContext
 }) {
   const { data, error, retry } = useOverview(ctx, owner)
   const workspaces = useValue($workspaces)
@@ -46,7 +52,6 @@ export function OwnedOverview({
     business => business.id === workspace.selected?.business_id
   )?.account
 
-  const bound = useOwnerContext(ctx, owner)
 
   return (
     <main aria-label="运营总览" className="@container h-full overflow-auto p-5 text-sm">
@@ -65,7 +70,7 @@ export function OwnedOverview({
             </Button>
           </div>
         </header>
-        <WorkspaceSummary ctx={bound} />
+        <WorkspaceSummary ctx={workspaceCtx} key={String(showSummary)} showAll={showSummary} />
         {error && (
           <p className="text-destructive" role="alert">
             总览更新失败，已显示的数据可能过期。{error}
@@ -76,17 +81,9 @@ export function OwnedOverview({
             <Codicon name="loading" spinning /> 正在读取运营记录…
           </p>
         )}
-        {data && tab === 'reports' ? (
-          <LibraryPage ctx={bound} section="reports" />
-        ) : (
-          data && (
-            <>
-              {!data.topic || data.version === 0 ? (
-                <Open to={workspaceLink('plan', data.scope ?? workspace?.selected)}>快速开始 · 配置当前主题的运营计划</Open>
-              ) : <OverviewContent accountId={selectedAccount} data={data} owner={owner} />}
-            </>
-          )
-        )}
+        {data && (!data.topic || data.version === 0 ? (
+          <Open to={workspaceLink('plan', data.scope ?? workspace?.selected)}>快速开始 · 配置当前主题的运营计划</Open>
+        ) : <OverviewContent accountId={selectedAccount} data={data} owner={owner} />)}
       </div>
     </main>
   )
@@ -116,11 +113,7 @@ function OverviewContent({
             {data.online ? '执行器在线' : '执行器离线'}
           </Badge>
         </div>
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer">目标与规则</summary>
-          <p className="my-2 whitespace-pre-wrap break-words">{data.goal || '选择业务场景，设置主题与目标。'}</p>
-          <Open to={data.scope ? workspaceLink('plan', data.scope) : currentWorkspaceLink('plan', owner)}>编辑目标与规则</Open>
-        </details>
+          <p className="my-2 whitespace-pre-wrap break-words">{"       " + data.goal || '选择业务场景，设置主题与目标。'}</p>
       </section>
       <Metrics data={data} />
       <div className="grid items-start gap-4 @[50rem]:grid-cols-2">
@@ -142,42 +135,26 @@ function OverviewContent({
         <Schedule data={data} />
         <Publications data={data} />
         <Accounts accountId={accountId} data={data} owner={owner} />
-        <Region icon="notebook" title="日报与复盘" to={routes.reports}>
-          {data.report ? (
-            <div className="flex items-center gap-3">
-              <Codicon className="text-primary" name="file-text" size={28} />
-              <div className="space-y-1">
-                <p className="font-medium">{data.report.day} 运营日报</p>
-                <p className="text-xs text-muted-foreground">
-                  <ReportTime value={data.report.created} />
-                </p>
-              </div>
-            </div>
-          ) : (
-            <Empty icon="file-text">暂无日报</Empty>
-          )}
-          <Badge variant={data.report?.day === data.day ? 'success' : 'muted'}>
-            {data.report?.day === data.day ? '今日已生成' : '今日待生成'}
-          </Badge>
+        <Region icon="notebook" title="日报与复盘">
+          {data.report?.day !== data.day && <p>今日日报尚未生成</p>}
+          {data.report && <div className="space-y-1">
+            <p className="font-medium">{data.report.day} 运营日报</p>
+            {data.report.headline && <p>{data.report.headline}</p>}
+            <p className="text-xs text-muted-foreground">生成于 <ReportTime value={data.report.created} /></p>
+          </div>}
+          <Open to={reportLink(data)}>
+            {data.report?.day === data.day ? '查看今日日报' : data.report ? '查看最近日报' : '查看报告历史'}
+          </Open>
         </Region>
       </div>
-      <details className="space-y-2 text-xs text-muted-foreground">
-        <summary className="cursor-pointer">统计口径与更新时间</summary>
-        <p>
-          统计日期 {data.day} · 计划时区 {data.timezone} · 规则版本 {data.version}
-        </p>
-        <p>
-          更新于 <Time value={data.updated_at} />
-          ；页面时间按本机时区显示。
-        </p>
-        <p>发布按平台已发布证据统计，图片与全文一致性单独核对；结果未知的提交不计入成果。互动只计核对成功。所有指标按所示日期统计。</p>
-        <p>待处理覆盖历史，各分类可能指向同一事项；失败记录不表示需要重复执行。</p>
-        <p>
-          排期受调度器、在线状态及规则约束。登录保留最近确认状态，执行前仍核对。费用与平台指标以日报中可获取的数据为准。
-        </p>
-      </details>
+
     </>
   )
+}
+
+function reportLink(data: OverviewData) {
+  const path = data.report ? routes.reports + '&record=' + encodeURIComponent(data.report.id) : routes.reports
+  return data.scope ? scopePath(path, data.scope) : path
 }
 
 function Metrics({ data }: { data: OverviewData }) {
@@ -187,7 +164,7 @@ function Metrics({ data }: { data: OverviewData }) {
     { label: '内容版本', value: data.counts.content, icon: 'file-media', to: routes.content },
     { label: '平台已发布', value: data.counts.published, icon: 'send', to: routes.tasks },
     { label: '确认互动', value: data.counts.interactions, icon: 'comment-discussion', to: routes.tasks },
-    { label: '模型调用', value: data.counts.model_calls, icon: 'sparkle', to: routes.reports }
+    { label: '模型调用', value: data.counts.model_calls, icon: 'sparkle', to: '/token-usage' }
   ]
 
   return (
@@ -251,7 +228,7 @@ function Attention({ data }: { data: OverviewData }) {
 
 function RecentRuns({ data }: { data: OverviewData }) {
   return (
-    <Region icon="pulse" title="最近执行" to="/cron?tab=running">
+    <Region icon="pulse" title="最近执行" to={data.scope ? scopePath('/cron?tab=queue&section=running', data.scope) : '/cron?tab=queue&section=running'}>
       {!data.runs.length && <Empty icon="history">今日暂无执行记录</Empty>}
       {data.runs.slice(0, 3).map(run => (
         <details className="group space-y-2" key={run.id}>
@@ -285,7 +262,7 @@ function RecentRuns({ data }: { data: OverviewData }) {
 
 function Schedule({ data }: { data: OverviewData }) {
   return (
-    <Region icon="calendar" title="每日运营安排" to="/cron?tab=today">
+    <Region icon="calendar" title="每日运营安排" to={data.scope ? scopePath('/cron?tab=queue&section=upcoming', data.scope) : '/cron?tab=queue&section=upcoming'}>
       {!data.schedule.length && <Empty icon="calendar">暂无启用中的排期</Empty>}
       <ol className="space-y-3">
         {data.schedule.slice(0, 3).map((item, index) => (

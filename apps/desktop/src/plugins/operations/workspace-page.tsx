@@ -27,7 +27,7 @@ export function WorkspacePage({ ctx, children, owner: explicitOwner }: { ctx: Pl
 function ScopeHeader({ state }: { state: WorkspaceState }) {
   const business = state.catalog?.businesses.find(item => item.id === state.selected?.business_id)
   const topic = state.catalog?.topics.find(item => item.id === state.selected?.topic_id)
-  const status = business?.archived || topic?.archived ? '已归档 · 只读历史' : state.catalog?.paused ? '全部运营已暂停' : business?.paused ? '当前业务已暂停' : ''
+  const status = business?.archived || topic?.archived ? '已归档 · 只读历史' : business?.paused ? '当前业务已暂停' : ''
 
   return <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs text-muted-foreground"><span>{business?.name} / {topic?.name}</span>{status && <span>{status}</span>}</header>
 }

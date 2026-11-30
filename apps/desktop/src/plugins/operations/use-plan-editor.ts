@@ -5,7 +5,7 @@ import type { BlueprintCatalog, BlueprintPreview } from './blueprint-types'
 import { withTopicDefaults } from './business-config'
 import { initialPlan } from './plan-config'
 import type { Policy } from './types'
-import { $workspaceDirty, $workspaces, ownerKey, scopeKey, updateTopicName } from './workspace-state'
+import { $workspaceDirty, $workspaces, type OperationScope, ownerKey, scopeKey, updateTopicName } from './workspace-state'
 
 export function replacesSavedValue(change: BlueprintPreview['changes'][number]): boolean {
   if (['enabled', 'paused'].includes(change.field)) {
@@ -29,7 +29,7 @@ function planChanged(draft: Policy, saved: Policy) {
   return JSON.stringify(withTopicDefaults(draft)) !== JSON.stringify(withTopicDefaults(saved))
 }
 
-export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner) {
+export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, editorScope?: OperationScope) {
   const [catalog, setCatalog] = useState<BlueprintCatalog | null>(null)
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [preview, setPreview] = useState<BlueprintPreview | null>(null)
@@ -41,21 +41,26 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner) {
   const inFlight = useRef(false)
   const canSaveSettings = Boolean(catalog && policy && (catalog.version === 0 || planChanged(policy, catalog.policy)))
 
-  const scope = useRef($workspaces.get()[ownerKey(owner)]?.selected).current
+  const scope = useRef(editorScope ?? $workspaces.get()[ownerKey(owner)]?.selected).current
   const key = scope && scopeKey(owner, scope)
   const live = useRef(true)
   const edits = useRef({ plan: false, review: false })
   const markDirty = (part: 'plan' | 'review', dirty: boolean) => {
     edits.current[part] = dirty
-    if (key && live.current) $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: edits.current.plan || edits.current.review })
+    if (key && live.current) {
+      const dirty = edits.current.plan || edits.current.review
+      $workspaceDirty.set({ ...$workspaceDirty.get(), [ownerKey(owner)]: dirty ? key : undefined })
+    }
   }
   useEffect(() => {
     live.current = true
     return () => {
       live.current = false
-      if (key) $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: false })
+      if (key && $workspaceDirty.get()[ownerKey(owner)] === key) {
+        $workspaceDirty.set({ ...$workspaceDirty.get(), [ownerKey(owner)]: undefined })
+      }
     }
-  }, [key])
+  }, [key, owner])
   useEffect(() => {
     let disposed = false
     void ctx
@@ -163,32 +168,6 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner) {
     }
   }
 
-  const control = async (action: string) => {
-    if (!catalog || inFlight.current) {
-      return
-    }
-
-    inFlight.current = true
-    setBusy(true)
-
-    try {
-      await ctx.rest('/plan/control', { method: 'POST', body: { action, version: catalog.version } })
-      const current = await ctx.rest<BlueprintCatalog>('/blueprints')
-      setCatalog(current)
-      setPolicy(draft =>
-        draft && planChanged(draft, catalog.policy)
-          ? { ...draft, enabled: current.policy.enabled, paused: current.policy.paused }
-          : current.policy
-      )
-      setNotice(action === 'run' ? '已安排手动执行，忽略原排期；可在任务与历史查看。' : '计划状态已更新')
-    } catch (reason) {
-      setError(String(reason))
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-    }
-  }
-
   const reviewChanged = (dirty: boolean) => markDirty('review', dirty)
-  return { canSaveSettings, reviewChanged, catalog, policy, preview, busy, error, notice, confirm, change, save, control }
+  return { canSaveSettings, reviewChanged, catalog, policy, preview, busy, error, notice, confirm, change, save }
 }

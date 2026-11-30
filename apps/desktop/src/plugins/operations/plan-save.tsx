@@ -1,6 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 
 import type { BlueprintPreview } from './blueprint-types'
+import { TOKENS_PER_MILLION } from './model-budget-fields'
 import { replacesSavedValue } from './use-plan-editor'
 
 const fields: Record<string, string> = {
@@ -20,12 +21,22 @@ const fields: Record<string, string> = {
   keywords: '关键词',
   knowledge: '回复知识',
   follow_terms: '回关条件',
-  model_calls: '模型额度',
-  business_theme: '运营场景',
+  model_tokens: '每日模型预算',
+  business_theme: '行业模板',
   business_subtype: '业务子类',
   account_id: '目标账号',
   deadline: '截止日期',
   priority: '优先级'
+}
+
+function formatChange(field: string, value: unknown) {
+  if (field === 'model_tokens') {
+    if (value === null) {return '不限 Token'}
+
+    if (typeof value === 'number') {return `${value / TOKENS_PER_MILLION} 百万 Token`}
+  }
+
+  return JSON.stringify(value, null, 2)
 }
 
 interface Props {
@@ -50,7 +61,7 @@ export function PlanSave({ canSaveSettings, confirm, preview, busy, notice, firs
             <details key={c.field}>
               <summary>{fields[c.field] || c.field}</summary>
               <pre className="whitespace-pre-wrap break-words text-xs">
-                {JSON.stringify(c.before, null, 2)} → {JSON.stringify(c.after, null, 2)}
+                {formatChange(c.field, c.before)} → {formatChange(c.field, c.after)}
               </pre>
             </details>
           ))}

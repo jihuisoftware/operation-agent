@@ -94,7 +94,7 @@ def test_unusable_provider_output_is_skipped_with_bounded_retries(tmp_path, monk
     calls = []
     def provider(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(choices=[] if raw is None else [SimpleNamespace(message=SimpleNamespace(content=raw))], usage=None)
+        return SimpleNamespace(choices=[] if raw is None else [SimpleNamespace(message=SimpleNamespace(content=raw))], usage={'total_tokens': 5})
     monkeypatch.setattr('agent.auxiliary_client.call_llm', provider)
     result = organization.organize(store, policy, day, 1)
     assert result['organized'] == 0 and result['pending'] == 2

@@ -26,7 +26,7 @@ def unavailable(store, data, step, policy, *, coverage=False):
     if version != data["version"]:
         return "规则版本已变更，本批次停止后续业务步骤"
     if not current["enabled"] or current["paused"]:
-        return "运营计划未启用或已全局暂停"
+        return "运营计划未启用或已暂停"
     if local_day(current) != data["day"]:
         return "已跨越运营日期，请发起新的测试；未沿用昨日额度"
     if policy["deadline"] and data["day"] > policy["deadline"][:10]:

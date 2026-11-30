@@ -61,10 +61,7 @@
     "curator": {
       "enabled": false
     },
-    "plugins": {
-      "auto_update_check_hours": 0,
-      "auto_apply": false
-    },
+    "plugins": {},
     "tools": {
       "connectors": {
         "enabled": false

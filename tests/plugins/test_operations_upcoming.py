@@ -96,3 +96,16 @@ def test_manual_pending_step_cancellation_is_scoped_to_batch_and_rejects_started
         cancel(store, {**report, 'version': version}, NOW)
     with pytest.raises(ValueError, match='规则已变化'):
         cancel(store, {**pending, 'version': version - 1}, NOW)
+
+
+def test_queue_shows_running_progress_and_preserves_next_day_occurrence(store):
+    view = upcoming(store, NOW)
+    step = next(s for s in view['steps'] if s['stage'] == 'report' and s['day'] == view['day'])
+    identity = store.start_run(step['day'], step['stage'], step['slot'], view['version'])
+    store.progress('正在核对日报依据')
+    active = upcoming(store, NOW)
+    assert [(row['id'], row['detail']) for row in active['running']] == [(identity, '正在核对日报依据')]
+    assert not any(s['day'] == view['day'] and s['stage'] == 'report' for s in active['steps'])
+    assert any(s['day'] == active['tomorrow'] and s['stage'] == 'report' for s in active['steps'])
+    with pytest.raises(ValueError):
+        cancel(store, {**step, 'version': view['version']}, NOW)

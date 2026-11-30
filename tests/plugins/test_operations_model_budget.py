@@ -44,7 +44,10 @@ def generate(store):
 
 
 def test_new_defaults_and_existing_limits_roundtrip(configured):
-    assert configured.policy()[1]['model_calls'] == 200
+    from plugins.operations.daily_tasks import usage
+    assert usage(configured, local_day(configured.policy()[1]), configured.policy()[1])['unit'] == 'Token'
+    assert configured.policy()[1]['model_budget_mode'] == 'tokens'
+    assert configured.policy()[1]['model_tokens'] == 1_000_000
     configure(configured, model_calls=17)
     assert Store(configured.path).policy()[1]['model_calls'] == 17
     with pytest.raises(ValueError, match='tokens'):
@@ -53,19 +56,44 @@ def test_new_defaults_and_existing_limits_roundtrip(configured):
         validate_policy({**configured.policy()[1], 'model_budget_mode': 'unknown'})
 
 
-def test_token_budget_uses_receipts_and_survives_mode_changes(configured):
-    configure(configured, model_budget_mode='tokens', model_tokens=10, model_calls=0)
-    assert generate(configured) == {}
-    assert generate(configured) == {}
-    with pytest.raises(ValueError, match='Token 预算'):
+def test_old_disabled_call_budget_reads_as_zero_tokens(configured):
+    import json
+    with configured.connection() as db:
+        old = json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0])
+        old.update(model_calls=0, model_budget_mode='calls')
+        db.execute('UPDATE settings SET data=? WHERE id=1', (json.dumps(old),))
+    assert configured.policy()[1]['model_tokens'] == 0
+    with pytest.raises(ValueError, match='当前主题每日 Token'):
         generate(configured)
-    assert read(configured)['usage']['tokens'] == 12
-    configure(configured, model_budget_mode='calls', model_calls=3)
+
+
+def test_legacy_count_limits_use_saved_token_allowance_at_both_scopes(configured):
+    with configured.connection() as db:
+        db.execute("""UPDATE settings SET data=json_set(data, '$.model_budget_mode','calls',
+                   '$.model_calls',1,'$.model_tokens',40) WHERE id=1""")
+        db.execute("""UPDATE directory.preferences SET data=json_set(data, '$.model_budget_mode','calls',
+                   '$.model',1,'$.model_tokens',12) WHERE id='limits'""")
     generate(configured)
-    with pytest.raises(ValueError, match='模型调用额度'):
+    generate(configured)
+    with pytest.raises(ValueError, match='全部主题共享每日 Token'):
         generate(configured)
-    configure(configured, model_budget_mode='tokens')
-    with pytest.raises(ValueError, match='Token 预算'):
+    assert read(configured)['usage']['calls'] == 2
+
+
+def test_unlimited_topic_respects_shared_limit_and_keeps_usage(configured):
+    current = read(configured)
+    save(configured, {'version': current['version'], 'config': {**current['config'], 'tokens': 10}})
+    configure(configured, model_tokens=None, model_calls=0)
+    generate(configured)
+    generate(configured)
+    with pytest.raises(ValueError, match='全部主题共享每日 Token'):
+        generate(configured)
+    current = read(configured)
+    save(configured, {'version': current['version'], 'config': {**current['config'], 'tokens': None}})
+    generate(configured)
+    assert read(configured)['usage']['tokens'] == 18
+    configure(configured, model_tokens=10)
+    with pytest.raises(ValueError, match='当前主题每日 Token'):
         generate(configured)
 
 
@@ -79,10 +107,9 @@ def test_unknown_usage_is_not_free_and_debug_remains_exempt(configured, monkeypa
     debug = DebugStore('debug:token-test')
     assert generate(debug) == {}
     assert read(configured)['usage']['unknown'] == 1
-    configure(configured, model_budget_mode='calls', model_calls=2)
+    configure(configured, model_tokens=None)
     generate(configured)
-    with pytest.raises(ValueError, match='模型调用额度'):
-        generate(configured)
+    assert read(configured)['usage']['unknown'] == 2
 
 
 def test_shared_budget_cannot_be_reset_by_saving_one_topic(configured):
@@ -162,3 +189,46 @@ def test_token_budget_counts_all_normalized_provider_attempts(configured, monkey
     assert read(configured)['usage']['tokens'] == 12
     with pytest.raises(ValueError, match='Token 预算'):
         generate(configured)
+
+
+def test_topic_budget_save_is_independent_of_queued_work_and_stale_plans(configured):
+    from plugins.operations.daily_tasks import usage
+    from plugins.operations.model_budget_settings import read_topic, save_topic
+    version, policy = configured.policy()
+    day = local_day(policy)
+    generate(configured)
+    with configured.connection() as db:
+        db.execute("INSERT INTO actions(id,day,version,kind,target,state,data,result,created) VALUES ('waiting',?,1,'publish','post','queued','{}','{}','now')", (day,))
+        db.execute("INSERT INTO commands(id,action_id,kind,payload,state,worker,expires,result) VALUES ('web','waiting','publish','{}','queued',NULL,0,'{}')")
+    before = read_topic(configured)
+    body = {'version': before['version'], 'config': {'tokens': 6}}
+    saved = save_topic(configured, body)
+    assert saved['config']['tokens'] == read(configured)['config']['tokens'] == 6
+    assert configured.policy() == (version, policy)
+    assert usage(configured, day, policy)['model_limit'] == 6
+    with configured.connection() as db:
+        assert db.execute("SELECT state FROM actions WHERE id='waiting'").fetchone()[0] == 'queued'
+        assert db.execute("SELECT state FROM commands WHERE id='web'").fetchone()[0] == 'queued'
+    with pytest.raises(ValueError, match='已变更'):
+        save_topic(configured, body)
+    with pytest.raises(ValueError, match='当前主题每日 Token'):
+        generate(configured)
+    configured.configure({**policy, 'model_tokens': 100}, version)
+    assert read_topic(configured)['config']['tokens'] == read(configured)['config']['tokens'] == 6
+    assert read(configured)['usage']['tokens'] == 6
+
+
+def test_topic_overrides_are_checked_per_call_under_an_explicit_shared_limit(configured):
+    from plugins.operations.model_budget_settings import read_topic, save_topic
+    sibling_scope = configured.workspace.create('另一个业务')
+    sibling = configured.workspace.store(sibling_scope['business_id'], sibling_scope['topic_id'])
+    configure(sibling, enabled=True, goal='其他主题', modules=configured.policy()[1]['modules'])
+    shared = read(configured)
+    save(configured, {'version': shared['version'], 'config': {'tokens': 6}})
+    save_topic(configured, {'version': read_topic(configured)['version'], 'config': {'tokens': 0}})
+    save_topic(sibling, {'version': read_topic(sibling)['version'], 'config': {'tokens': None}})
+    with pytest.raises(ValueError, match='当前主题每日 Token'):
+        generate(configured)
+    generate(sibling)
+    with pytest.raises(ValueError, match='全部主题共享每日 Token'):
+        generate(sibling)

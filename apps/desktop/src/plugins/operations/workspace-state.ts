@@ -5,10 +5,11 @@ export interface OperationScope { business_id: string; topic_id: string }
 export interface WorkspaceBusiness { id: string; name: string; category: string; archived: number; paused: number; account: string }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number }
-export interface WorkspaceCatalog { businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; paused: boolean; selection?: OperationScope | null }
+export interface WorkspaceCatalog { businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
 export interface WorkspaceState { catalog?: WorkspaceCatalog; selected?: OperationScope; error?: string }
 export const $workspaces = atom<Record<string, WorkspaceState>>({})
-export const $workspaceDirty = atom<Record<string, boolean>>({})
+// The foreground editor can belong to a topic other than the sidebar selection.
+export const $workspaceDirty = atom<Record<string, string | undefined>>({})
 export const $workspaceBrowser = atom<Record<string, { business_id: string; account_id: string }>>({})
 
 export function showAccount(owner: CronBlueprintOwner, account: string) {

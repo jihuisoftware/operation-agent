@@ -36,44 +36,13 @@ def _pull_plugin_update(target: Path, pinned_msg, not_git_msg, before_pull=None,
     # re-cloning new code, including subdirectory installs that carry no local .git directory.
     from hermes_cli import plugins_cmd_catalog as catalog
     catalog.refuse_if_installed_removed(target.name, target)
-    if not (target / ".git").exists():
-        source = install_record.get("source")
-        if not isinstance(source, str) or not source:
-            raise _pc().PluginOperationError(not_git_msg())
-        if before_pull is not None:
-            before_pull()
-        return _reclone_plugin_update(target, source, install_record.get("revision"),
-                                      force=force, scan_decision_cb=scan_decision_cb)
+    if not (target / ".git").exists() and not install_record.get("source"):
+        raise _pc().PluginOperationError(not_git_msg())
     if before_pull is not None:
         before_pull()
     from hermes_cli.plugins_transaction import update_plugin
 
     return update_plugin(target, interactive=interactive, force=force, scan_decision_cb=scan_decision_cb)
-
-
-def _reclone_plugin_update(target: Path, source: str, previous_revision: object, *, force: bool = False,
-                           scan_decision_cb=None) -> str:
-    """Update a subdirectory install by re-cloning its source and atomically replacing the tree.
-
-    These installs carry no local ``.git``, so the staged replacement also carries user-owned
-    config/data from *target* before publication instead of silently deleting it (#122006).
-    Replacing the tree needs the install core's ``force``; accepting a caution scan is a separate
-    decision (*force* / *scan_decision_cb*), the same as the git-pull path.
-    """
-    from hermes_cli.plugins_cmd_catalog import _carry_user_files
-
-    new_target, _manifest, _name = _pc()._install_plugin_core(
-        source,
-        force=True,
-        accept_caution=force,
-        scan_decision_cb=scan_decision_cb,
-        before_swap=lambda _manifest, tree: _carry_user_files(target, tree, None),
-    )
-    revision = str(_pc()._read_install_metadata().get(new_target.name, {}).get("revision") or "")
-    previous = previous_revision if isinstance(previous_revision, str) else ""
-    if revision and revision == previous:
-        return "Already up to date."
-    return f"Re-installed from {source}: {previous[:8]}..{revision[:8]}"
 
 
 def update_one(name: str, target: Path, console, *, interactive: bool = True, force: bool = False) -> bool:

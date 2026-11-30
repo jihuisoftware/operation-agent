@@ -48,7 +48,7 @@ import { $billingSettingsRequest } from '@/store/billing-block'
 import { $desktopBoot } from '@/store/boot'
 import { requestVoiceConversationStart } from '@/store/composer'
 import { $activeConnectionId } from '@/store/connections'
-import { $cronReviewRequest, setCronFocusJobId } from '@/store/cron'
+import { $cronReviewRequest } from '@/store/cron'
 import { reconnectGateway } from '@/store/gateway-reconnect'
 import { $interfaceMode, shownInMode } from '@/store/interface-mode'
 import { $pinnedSessionIds, pinSession, restoreWorktree, unpinSession } from '@/store/layout'
@@ -64,7 +64,6 @@ import { $previewTarget } from '@/store/preview'
 import {
   $activeGatewayProfile,
   $profileScope,
-  ALL_PROFILES,
   ensureGatewayProfile,
   newSessionInProfile,
   normalizeProfileKey
@@ -105,7 +104,6 @@ import { closeWorkspaceTab } from '../chat/close-tab'
 import { requestComposerInsert } from '../chat/composer/focus'
 import { useComposerActions } from '../chat/hooks/use-composer-actions'
 import { CommandPalette } from '../command-palette'
-import { triggerAndRefreshCronJobs } from '../cron/cron-actions'
 import { useGatewayBoot } from '../gateway/hooks/use-gateway-boot'
 import { useGatewayRequest } from '../gateway/hooks/use-gateway-request'
 import { useHermesConfigRecord } from '../hooks/use-config-record'
@@ -291,7 +289,7 @@ function useRecoveryRequestToasts(): void {
     cronReviewSeenRef.current = cronReviewRequest
 
     if (cronReviewRequest > 0) {
-      navigateToWorkspacePage(navigate, CRON_ROUTE)
+      navigateToWorkspacePage(navigate, CRON_ROUTE + '?tab=jobs')
     }
   }, [cronReviewRequest, navigate])
 }
@@ -401,7 +399,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     [dispatchSessionRpc]
   )
 
-  const { loadMoreMessagingForPlatform, loadMoreSessions, refreshCronJobs, refreshMessagingSessions, refreshSessions } =
+  const { loadMoreMessagingForPlatform, loadMoreSessions, refreshMessagingSessions, refreshSessions } =
     useSessionListActions({ profileScope })
 
   const { changeSessionCwd, refreshProjectBranch } = useCwdActions({
@@ -896,7 +894,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     freshDraftReady,
     gatewayState,
     refreshActiveTranscript,
-    refreshCronJobs,
     refreshCurrentModel,
     refreshHermesConfig,
     refreshMessagingSessions,
@@ -1091,10 +1088,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     onLoadMoreMessaging: loadMoreMessagingForPlatform,
     onLoadMoreSessions: loadMoreSessions,
     onRetrySessions: () => refreshSessions().catch(() => undefined),
-    onManageCronJob: jobId => {
-      setCronFocusJobId(jobId)
-      navigateToWorkspacePage(navigate, CRON_ROUTE)
-    },
     onNavigate: selectSidebarItem,
     onNewSessionInWorkspace: path => startSessionInWorkspace(path, { openTab: true }),
     onNewSessionSplit: (dir, opts) =>
@@ -1124,10 +1117,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     onThreadMessagesChange: handleThreadMessagesChange,
     onToggleSelectedPin: toggleSelectedPin,
     onTranscribeAudio: transcribeVoiceAudio,
-    onTriggerCronJob: jobId =>
-      triggerAndRefreshCronJobs(jobId, profileScope === ALL_PROFILES ? 'all' : profileScope)
-        .then(() => undefined)
-        .catch(() => undefined),
     followDefaultModel,
     changeSessionCwd,
     getGateway: () => gatewayRef.current,

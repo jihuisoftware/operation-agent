@@ -27,9 +27,8 @@ def overview(store):
             "json_extract(result,'$.publication.content') AS content_state "
             f"FROM actions WHERE day=? AND kind='publish' AND {PLATFORM_PUBLISHED_SQL} "
             "ORDER BY created DESC,rowid DESC LIMIT 4", (day,))]
-        report = db.execute(
-            "SELECT id,created,json_extract(data,'$.day') AS day FROM objects "
-            "WHERE kind='report' ORDER BY created DESC,rowid DESC LIMIT 1").fetchone()
+        from .report_reader import latest_daily
+        report = latest_daily(db, day)
         online = bool(db.execute("SELECT 1 FROM workers WHERE seen>?", (time.time() - 15,)).fetchone())
     from .pause_origin import project_runs
     runs = project_runs(store, runs)

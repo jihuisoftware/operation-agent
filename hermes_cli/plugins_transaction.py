@@ -88,6 +88,39 @@ def _refresh_declared_dependencies(target: Path, staged: Path, manifest: dict, *
             f"Update declined: {reason}. The installed plugin and active environment are unchanged.")
 
 
+def _stage_git_checkout(target: Path, staged: Path, feed_revision: str | None) -> tuple[str, str]:
+    from hermes_cli import plugins_cmd as pc
+
+    # Copy Git metadata and local changes. Autostash only ever touches the copy.
+    shutil.copytree(target, staged, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    if feed_revision:
+        git = pc._resolve_git_executable()
+        status = pc._git_or_raise(git, target, "status", "--porcelain", failure_prefix="Could not inspect plugin edits: ")
+        if status.stdout.strip():
+            raise pc.PluginOperationError("Pinned feed update has local changes; save them before updating.")
+        pc._checkout_exact_revision(staged, git, feed_revision)
+        output = f"Updated to feed commit {feed_revision}"
+    else:
+        ok, output = pc._git_pull_plugin_dir(staged)
+        if not ok:
+            raise pc.PluginOperationError(output)
+    revision = pc._git_head_revision(staged, pc._resolve_git_executable())
+    return revision, output
+
+
+def _stage_recorded_source(staged: Path, source: str, previous: str | None,
+                           feed_revision: str | None) -> tuple[Path, str, str]:
+    from hermes_cli import plugins_cmd as pc
+    from hermes_cli.plugins_cmd_install import _ensure_tree_readable
+
+    url, subdir = pc._resolve_git_url(source)
+    revision = pc._clone_plugin_repo(staged, url, feed_revision, subdir)
+    tree = pc._resolve_subdir_within(staged, subdir) if subdir else staged
+    _ensure_tree_readable(tree, staged.parent.parent)
+    output = "Already up to date." if revision == previous else f"Re-installed from {source} at {revision[:8]}"
+    return tree, revision, output
+
+
 def update_plugin(
     target: Path,
     *,
@@ -118,7 +151,7 @@ def update_plugin(
     if catalog_entry is None and record.get("pinned"):
         raise pc.PluginOperationError(f"Plugin '{target.name}' is pinned; reinstall with an explicit --ref to change it.")
     source = catalog_entry.install_identifier if catalog_entry else str(record.get("source") or "")
-    if not source or (catalog_entry is None and not (target / ".git").is_dir()):
+    if not source:
         raise pc.PluginOperationError(f"Plugin '{target.name}' has no owned Git checkout; reinstall from its source.")
     feed_revision = None
     if catalog_entry is None:
@@ -142,6 +175,8 @@ def update_plugin(
     with tempfile.TemporaryDirectory(prefix=".update-", dir=target.parent) as directory:
         staged = Path(directory) / "plugin"
         try:
+            merged = None
+            from_subdir_install = catalog_entry is None and not (target / ".git").exists()
             if catalog_entry:
                 git_url, subdir = pc._resolve_git_url(source)
                 revision = pc._clone_plugin_repo(staged, git_url, catalog_entry.sha)
@@ -163,22 +198,14 @@ def update_plugin(
                 record.pop("catalog_tier", None)
                 from hermes_cli.plugins_cmd_catalog import write_catalog_sidecar_record
                 write_catalog_sidecar_record(staged, catalog_record, revision)
+            elif from_subdir_install:
+                from hermes_cli.plugins_cmd_catalog import _carry_user_files
+                staged, revision, output = _stage_recorded_source(staged, source, record.get("revision"), feed_revision)
+                merged = _carry_user_files(target, staged, None)
             else:
-                # Copy Git metadata and local changes. Autostash only ever touches the copy.
-                shutil.copytree(target, staged, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-                if feed_revision:
-                    git = pc._resolve_git_executable()
-                    status = pc._git_or_raise(git, target, "status", "--porcelain", failure_prefix="Could not inspect plugin edits: ")
-                    if status.stdout.strip():
-                        raise pc.PluginOperationError("Pinned feed update has local changes; save them before updating.")
-                    pc._checkout_exact_revision(staged, git, feed_revision)
-                    output = f"Updated to feed commit {feed_revision}"
-                else:
-                    ok, output = pc._git_pull_plugin_dir(staged)
-                    if not ok:
-                        raise pc.PluginOperationError(output)
-                revision = pc._git_head_revision(staged, pc._resolve_git_executable())
-            merged = carry_user_files(staged) if carry_user_files is not None else None
+                revision, output = _stage_git_checkout(target, staged, feed_revision)
+            if carry_user_files is not None:
+                merged = carry_user_files(staged)
             manifest = pc._read_manifest_for_install(staged)
             installed_name = str(manifest.get("name") or target.name)
             if catalog_entry is None and installed_name != target.name:
@@ -193,13 +220,16 @@ def update_plugin(
             pc._check_manifest_version(manifest, installed_name)
             pc._scan_merged_tree(staged, source, merged, force=force, scan_decision_cb=scan_decision_cb,
                                  reviewed_pin=catalog_entry is not None)
+            if from_subdir_install:
+                from hermes_cli.plugins_cmd_install import _refuse_unavailable_portable_plugin
+                _refuse_unavailable_portable_plugin(installed_name, staged)
             pc._copy_example_files(staged, pc._console())
             _refresh_declared_dependencies(target, staged, manifest, interactive=interactive)
             if tree_digest(target) != before:
                 raise pc.PluginOperationError("Plugin files changed while preparing the update; retry.")
-            record["revision"] = revision
-            if new_target == target and tree_digest(staged) == before:
+            if new_target == target and revision == record.get("revision") and tree_digest(staged) == before:
                 return output
+            record["revision"] = revision
             publish_plugin(
                 staged,
                 new_target,

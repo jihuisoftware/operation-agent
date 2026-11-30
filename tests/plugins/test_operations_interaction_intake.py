@@ -18,6 +18,7 @@ def engagement(tmp_path, monkeypatch):
         topic="互动",
         goal="回复",
         account_id="me",
+        inbox_interval=30,
         enabled=True,
         knowledge=["九点开放"],
         receive={"reply": True, "dm": True},

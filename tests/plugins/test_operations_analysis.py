@@ -106,7 +106,7 @@ def test_full_coverage_more_than_forty_and_model_budget(configured, monkeypatch)
     for i in range(45):
         store.put('source', {'day': day, 'scope_topic': policy['topic'], 'title': str(i), 'url': f'https://example.org/{i}', 'text': f'资料{i}', 'state': 'read'}, str(i))
     prepare_materials(store, policy, day, monkeypatch)
-    policy['model_calls'] = 4  # Three downstream calls reserved, one analysis batch.
+    store.run_options = {'model_calls': 4}  # Three downstream calls reserved, one analysis batch.
     store.configure(policy, 1)
     analytics.analyze(store, policy, day, 2)
     monkeypatch.setattr(industry, 'generate', lambda *args: finding(args[-1]))
@@ -114,7 +114,7 @@ def test_full_coverage_more_than_forty_and_model_budget(configured, monkeypatch)
     report = store.objects('industry_report')[0]
     assert len(store.objects('analytics_report')[0]['evidence']) == 45
     assert len(report['covered_ids']) == 20 and report['pending'] == 25 and result['state'] == 'needs_attention'
-    policy['model_calls'] = 50
+    store.run_options = {'model_calls': 50}
     store.configure(policy, 2)
     industry.analyze(store, policy, day, 3)
     assert store.objects('industry_report')[0]['pending'] == 0

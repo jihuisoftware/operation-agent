@@ -18,7 +18,7 @@ def control(store, body):
         from .workspace_execution import check_running
         check_running(store)
         if not policy['enabled'] or policy['paused']:
-            raise ValueError('请先启用计划或解除全局暂停')
+            raise ValueError('请先启用或恢复当前主题的运营计划')
         from .runtime import ensure_schedule
         from datetime import datetime, UTC
         from .daily_tasks import period
