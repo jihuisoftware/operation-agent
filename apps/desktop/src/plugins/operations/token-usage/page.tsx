@@ -1,8 +1,9 @@
-import { Button, Codicon, formatTimestamp, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, Codicon, formatTimestamp, host, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { useOwnerContext } from '../use-owner-context'
 
+import { BudgetSettings } from './budget-settings'
 import { dimensions, number, periods, queryString, timestamp, useUsage } from './data'
 import { UsageTasks } from './tasks'
 import type { Summary } from './types'
@@ -12,10 +13,10 @@ export function TokenUsagePage({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const bound = useOwnerContext(ctx, owner)
 
-  return <OwnedUsage ctx={bound} key={JSON.stringify(owner)} />
+  return <OwnedUsage ctx={bound} key={JSON.stringify(owner)} owner={owner} />
 }
 
-function OwnedUsage({ ctx }: { ctx: PluginContext }) {
+function OwnedUsage({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwner }) {
   const [period, setPeriod] = useState('day')
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [dimension, setDimension] = useState('module')
@@ -41,6 +42,7 @@ function OwnedUsage({ ctx }: { ctx: PluginContext }) {
   return <main aria-label="Token 用量" className="@container h-full space-y-5 overflow-auto p-5 text-sm">
     <header className="flex flex-wrap items-center gap-3"><Codicon name="pulse" /><h1 className="mr-auto text-xl font-semibold">Token 用量</h1><Button onClick={retry} variant="ghost">刷新</Button><Button disabled={!data || exporting} onClick={() => void download()} variant="outline">{exporting ? '正在导出…' : '导出 CSV'}</Button></header>
     <p className="text-xs text-muted-foreground">当前 Profile 全部业务与 AI 助手；准确用量在模型返回回执后更新。每 5 秒刷新。</p>
+    <BudgetSettings ctx={ctx} owner={owner} />
     <div aria-label="时间范围" className="flex flex-wrap gap-2">{Object.entries(periods).map(([value, label]) => <Button aria-pressed={period === value} key={value} onClick={() => setPeriod(value)} variant={period === value ? 'secondary' : 'ghost'}>{label}</Button>)}</div>
     <div className="flex flex-wrap gap-3">{Object.entries(dimensions).filter(([key]) => key !== 'purpose').map(([key, label]) => <label className="grid gap-1 text-xs" key={key}>{label}<select aria-label={`筛选${label}`} className="max-w-56 rounded border bg-background p-2" onChange={event => setFilters(previous => ({ ...previous, [key]: event.target.value, ...(key === 'business' ? { topic: '' } : {}) }))} value={filters[key] || ''}><option value="">全部</option>{choices?.groups[key].map(item => <option key={item.id} value={item.id || '__unassigned__'}>{key === 'module' ? purposeLabel(item.id) : item.label}{key === 'topic' && `（${item.id.slice(0, 6)}）`}</option>)}</select></label>)}<Button onClick={() => setFilters({})} variant="ghost">清除筛选</Button></div>
     {error && <p role="alert">读取失败，已有数据可能过期：{error}</p>}{exportError && <p role="alert">导出失败：{exportError}</p>}

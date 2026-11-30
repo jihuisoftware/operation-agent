@@ -13,17 +13,17 @@ from plugins.operations.workspaces import Workspaces
 from tests.plugins.operations_support import prepare_materials
 
 
-def configured(tmp_path, calls=10):
+def configured(tmp_path, tokens=1_000_000):
     store = Store(tmp_path / 'operations.db')
     policy = deepcopy(DEFAULT)
-    policy.update(enabled=True, topic='开发实践', goal='分享有依据的经验', model_calls=calls)
+    policy.update(enabled=True, topic='开发实践', goal='分享有依据的经验', model_tokens=tokens)
     policy['modules'].update(research=True, organize=True, analytics=True, industry=True)
     store.configure(policy, 0)
     return store, policy, local_day(policy)
 
 
 def test_industry_resumes_successful_batches_after_restart(tmp_path, monkeypatch):
-    store, policy, day = configured(tmp_path, calls=50)
+    store, policy, day = configured(tmp_path)
     for index in range(45):
         store.put('source', {'day': day, 'scope_topic': policy['topic'], 'title': str(index),
                             'url': f'https://example.org/{index}', 'text': f'资料{index}', 'state': 'read'}, str(index))
@@ -56,7 +56,7 @@ def test_industry_resumes_successful_batches_after_restart(tmp_path, monkeypatch
 def test_industry_retries_failed_batch_and_invalidates_changed_scope(tmp_path, monkeypatch):
     from plugins.operations import analysis_config
     from tests.plugins.operations_support import industry_response
-    store, policy, day = configured(tmp_path, calls=50)
+    store, policy, day = configured(tmp_path)
     for index in range(25):
         store.put('source', {'day': day, 'scope_topic': policy['topic'], 'title': str(index),
                             'url': f'https://example.org/{index}', 'text': f'资料{index}', 'state': 'read'}, str(index))
@@ -151,22 +151,22 @@ def test_debug_report_scopes_all_artifacts_and_counts_failed_calls(tmp_path):
 
 
 def response():
-    return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))])
+    return SimpleNamespace(usage={'total_tokens': 1}, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))])
 
 
 def test_quick_budget_cannot_raise_daily_limit(tmp_path, monkeypatch):
-    store, policy, day = configured(tmp_path, calls=2)
+    store, policy, day = configured(tmp_path, tokens=2)
     store.manual_run_id = 'debug:budget'
     store.run_options = {'quick': True, 'model_calls': 12}
     monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kwargs: response())
     for _ in range(2):
         model.generate(store, policy, day, '测试', {})
-    with pytest.raises(ValueError, match='额度'):
+    with pytest.raises(ValueError, match='Token 预算'):
         model.generate(store, policy, day, '测试', {})
 
 
 def test_quick_budget_is_shared_by_steps_but_not_previous_batches(tmp_path, monkeypatch):
-    store, policy, day = configured(tmp_path, calls=5)
+    store, policy, day = configured(tmp_path, tokens=None)
     store.run_options = {'quick': True, 'model_calls': 2}
     monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kwargs: response())
     store.manual_run_id = 'debug:previous'
@@ -188,6 +188,7 @@ def test_quick_budget_is_shared_by_steps_but_not_previous_batches(tmp_path, monk
 
     store.finish_run(store.current_run_id, 'completed', '完成本轮')
     store.manual_run_id = 'debug:next'
+    model.generate(store, policy, day, '测试', {})
     model.generate(store, policy, day, '测试', {})
     with pytest.raises(ValueError, match='额度'):
         model.generate(store, policy, day, '测试', {})

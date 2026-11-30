@@ -11,7 +11,7 @@ export interface Readiness {
   after?: string
 }
 
-export function PlanReadiness({ rows }: { rows: Record<string, Readiness> }) {
+export function PlanReadiness({ rows, navigate = host.navigate }: { rows: Record<string, Readiness>; navigate?: (path: string) => void }) {
   const selected = Object.entries(rows).filter(([, row]) => row.selected)
 
   return (
@@ -55,7 +55,7 @@ export function PlanReadiness({ rows }: { rows: Record<string, Readiness> }) {
               <span>
                 {moduleLabels[key]}：{row.reasons.join('、')}
               </span>
-              {!['/cron?tab=plan', '/operations/workspaces?view=plan'].includes(row.action) && <Button onClick={() => host.navigate(row.action)} size="inline" variant="link">
+              {!['/cron?tab=plan', '/operations/workspaces?view=plan'].includes(row.action) && <Button onClick={() => navigate(row.action)} size="inline" variant="link">
                 去完善
               </Button>}
             </div>

@@ -53,7 +53,7 @@ one-off at the call site.
   Core navigation consumes contribution preferences and the registered activity indicators.
 - **Tasks group running, upcoming and history, including the scoped operations ledger.** Upcoming steps keep their independent cancellation;
   cancelling a pending occurrence does not undo a started step. Ordinary Cron tasks remain manageable.
-- **One configuration editor.** Home links to the current topic plan in 业务与主题. Browsing the directory preserves selection. Opening a plan selects its topic.
+- **One configuration editor.** Home links to the current topic plan in 业务与主题. Browsing the directory preserves selection. The directory and business summary open topic plans in a dialog and preserve the underlying selection. Direct plan routes select their topic.
   Common and advanced controls progressively disclose detail. Shared model budgets and profile-wide pause belong to the directory settings.
   Missing account/assets/knowledge block their modules, not saving the whole plan. Preserve saved settings.
 - **Separate selection, readiness and execution.** Never present “selected” as “ready” or a submitted

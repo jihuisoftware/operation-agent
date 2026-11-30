@@ -246,20 +246,17 @@ def available(store, policy, now):
 def usage(store, day, policy):
     from .collection_ledger import budget
     from .model_budget_ledger import totals
+    from .model_budget_settings import effective_topic_limit
 
     with store.connection() as db:
-        calls = db.execute(
-            "SELECT count(*) FROM events WHERE kind='model_call' AND json_extract(data,'$.day')=? AND coalesce(json_extract(data,'$.quota_exempt'),0)=0",
-            (day,),
-        ).fetchone()[0]
         tokens = totals(store, db, day)["tokens"]
-    by_token = policy["model_budget_mode"] == "tokens"
+        limit = effective_topic_limit(db, policy)
     return {
         "source": budget(store, day),
         "source_limit": policy["limits"]["source"],
-        "model": tokens if by_token else calls,
-        "model_limit": policy["model_tokens"] if by_token else policy["model_calls"],
-        "unit": "Token" if by_token else "次",
+        "model": tokens,
+        "model_limit": limit,
+        "unit": "Token",
     }
 
 
@@ -302,7 +299,7 @@ def today(store, now=None):
         and not choose_topic(store, policy, day)
     )
     allowance = usage(store, day, policy)
-    if allowance["model"] >= allowance["model_limit"]:
+    if allowance["model_limit"] is not None and allowance["model"] >= allowance["model_limit"]:
         for stage in ("organize", "industry", "topics", "content"):
             if policy["modules"][stage]:
                 reasons.setdefault(stage, []).append(

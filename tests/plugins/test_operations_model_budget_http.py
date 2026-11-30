@@ -28,3 +28,35 @@ def test_budget_http_persists_shared_settings_and_rejects_foreign_scope(tmp_path
         reloaded = client.get(base + '/policy', params=scope).json()['policy']
         assert (reloaded['model_budget_mode'], reloaded['model_tokens'], reloaded['model_calls']) == ('tokens', 20000, 200)
         assert client.get(base + '/model-budget', params=scope).json()['config'] == body['config']
+        unlimited = {'version': saved.json()['version'], 'config': {'tokens': None}}
+        assert client.put(base + '/model-budget', params=scope, json=unlimited).status_code == 200
+        assert client.get(base + '/model-budget', params=scope).json()['config']['tokens'] is None
+
+
+def test_topic_budget_requires_correct_scope_and_does_not_change_siblings(tmp_path, monkeypatch):
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    (tmp_path / 'config.yaml').write_text('{}')
+    from hermes_cli import web_server
+    with TestClient(web_server.app) as client:
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+        base = '/api/plugins/operations'
+        url = base + '/model-budget/topic'
+        first = client.post(base + '/workspaces', json={'action': 'create', 'name': '甲'}).json()
+        second = client.post(base + '/workspaces', json={'action': 'create', 'name': '乙'}).json()
+        shared = client.get(base + '/model-budget', params=second).json()
+        sibling = client.get(url, params=second).json()
+        assert client.get(url).status_code >= 400
+        assert client.get(url, params={**first, 'topic_id': second['topic_id']}).status_code == 404
+        before = client.get(url, params=first).json()
+        for limit in (0, None, 2_500_000):
+            body = {'version': before['version'], 'config': {'tokens': limit}}
+            saved = client.put(url, params=first, json=body)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()['config'] == body['config']
+            assert client.put(url, params=first, json=body).status_code == 400
+            before = saved.json()
+        assert client.get(url, params=second).json() == sibling
+        assert client.get(base + '/model-budget', params=second).json() == shared
+        assert client.post(base + '/workspaces', json={'action': 'archive', 'kind': 'topics', 'id': first['topic_id']}).status_code == 200
+        assert client.get(url, params=first).json() == before
+        assert client.put(url, params=first, json=before).status_code == 409

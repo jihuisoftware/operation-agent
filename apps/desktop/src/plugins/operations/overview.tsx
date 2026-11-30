@@ -16,8 +16,9 @@ import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
 import { Empty, Open, Region, ReportTime, overviewRoutes as routes, RunState, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
-import { currentWorkspaceLink, workspaceLink, UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
 import { useOwnerContext } from './use-owner-context'
+import { UNVERIFIED_HISTORY_PATH, workspaceLink } from './workspace-navigation'
+import { WorkspacePage } from './workspace-page'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
 import { WorkspaceSummary } from './workspace-summary'
 
@@ -25,16 +26,20 @@ export function OverviewPage({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const [params] = useSearchParams()
 
-  return <OwnedOverview ctx={ctx} key={JSON.stringify(owner)} owner={owner} tab={params.get('tab') || ''} />
+  return <WorkspacePage ctx={ctx} owner={owner}>{scoped => (
+    <OwnedOverview ctx={scoped} owner={owner} tab={params.get('tab') || ''} workspaceCtx={ctx} />
+  )}</WorkspacePage>
 }
 
 export function OwnedOverview({
   ctx,
   owner,
+  workspaceCtx = ctx,
   tab = ''
 }: {
   ctx: PluginContext
   owner: CronBlueprintOwner
+  workspaceCtx?: PluginContext
   tab?: string
 }) {
   const { data, error, retry } = useOverview(ctx, owner)
@@ -64,7 +69,7 @@ export function OwnedOverview({
             </Button>
           </div>
         </header>
-        <WorkspaceSummary ctx={bound} />
+        <WorkspaceSummary ctx={workspaceCtx} />
         {error && (
           <p className="text-destructive" role="alert">
             总览更新失败，已显示的数据可能过期。{error}
@@ -115,11 +120,7 @@ function OverviewContent({
             {data.online ? '执行器在线' : '执行器离线'}
           </Badge>
         </div>
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer">目标与规则</summary>
-          <p className="my-2 whitespace-pre-wrap break-words">{data.goal || '选择业务场景，设置主题与目标。'}</p>
-          <Open to={data.scope ? workspaceLink('plan', data.scope) : currentWorkspaceLink('plan', owner)}>编辑目标与规则</Open>
-        </details>
+          <p className="my-2 whitespace-pre-wrap break-words">{"       " + data.goal || '选择业务场景，设置主题与目标。'}</p>
       </section>
       <Metrics data={data} />
       <div className="grid items-start gap-4 @[50rem]:grid-cols-2">
@@ -160,21 +161,7 @@ function OverviewContent({
           </Badge>
         </Region>
       </div>
-      <details className="space-y-2 text-xs text-muted-foreground">
-        <summary className="cursor-pointer">统计口径与更新时间</summary>
-        <p>
-          统计日期 {data.day} · 计划时区 {data.timezone} · 规则版本 {data.version}
-        </p>
-        <p>
-          更新于 <Time value={data.updated_at} />
-          ；页面时间按本机时区显示。
-        </p>
-        <p>发布按平台已发布证据统计，图片与全文一致性单独核对；结果未知的提交不计入成果。互动只计核对成功。所有指标按所示日期统计。</p>
-        <p>待处理覆盖历史，各分类可能指向同一事项；失败记录不表示需要重复执行。</p>
-        <p>
-          排期受调度器、在线状态及规则约束。登录保留最近确认状态，执行前仍核对。费用与平台指标以日报中可获取的数据为准。
-        </p>
-      </details>
+
     </>
   )
 }

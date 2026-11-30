@@ -37,13 +37,19 @@ def receiving(policy, kind):
     return (selected.get(kind, policy['allowed'][kind]) if selected is not None else policy['allowed'][kind]) and policy['modules'][ACTION_MODULE[kind]]
 
 
+def stored_policy(value):
+    result = {**DEFAULT, **value}
+    budget = validate_model_budget(topic_config(value))
+    result.update(model_budget_mode=budget['mode'], model_tokens=budget['tokens'])
+    return result
+
+
 def validate_policy(value):
     if not isinstance(value, dict) or set(value) - set(DEFAULT):
         raise ValueError("未知运营配置字段")
-    result = deepcopy(DEFAULT)
     if value.get('schema_version', 5) != 5:
         raise ValueError('不支持旧运营规则，请重新配置')
-    result.update(value)
+    result = deepcopy(stored_policy(value))
     receive = result['receive']
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or
                                 any(type(v) is not bool for v in receive.values())):
@@ -69,7 +75,6 @@ def validate_policy(value):
     from .daily_tasks import validate
     validate(result)
     _validate_collections(result)
-    validate_model_budget(topic_config(result))
     if result["schema_version"] != 5 or set(result["modules"]) != set(TIMES) or any(type(v) is not bool for v in result["modules"].values()):
         raise ValueError("运营模块格式错误")
     if result["enabled"] and not any(result["modules"].values()):
@@ -91,7 +96,7 @@ def _validate_collections(result):
         public_url(url)
     if set(result["limits"]) != set(LIMITS):
         raise ValueError("每日额度字段不完整")
-    for kind, value in {**result["limits"], "model_calls": result["model_calls"]}.items():
+    for kind, value in result["limits"].items():
         maximum = 10_000 if kind == "source" else 1000
         if type(value) is not int or not 0 <= value <= maximum:
             raise ValueError(f"{kind} 额度必须是 0 到 {maximum} 的整数")

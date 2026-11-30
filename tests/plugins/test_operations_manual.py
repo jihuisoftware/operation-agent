@@ -96,7 +96,7 @@ def test_manual_offline_no_source_and_failure_are_visible_and_pause_wins(store, 
     version, policy = store.policy()
     store.configure({**policy, "paused": True}, version)
     before = len(store.snapshot()["runs"])
-    assert "全局暂停" in tick(store, NOW, request_id="paused")
+    assert "暂停" in tick(store, NOW, request_id="paused")
     assert len(store.snapshot()["runs"]) == before
 
 

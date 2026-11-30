@@ -49,7 +49,7 @@ export default {
       area: ROUTES_AREA,
       title: '运营总览',
       data: { path: '/overview' },
-      render: () => <WorkspacePage ctx={ctx}>{scoped => <OverviewPage ctx={scoped} />}</WorkspacePage>
+      render: () => <OverviewPage ctx={ctx} />
     })
     ctx.register({
       id: 'overview-nav',

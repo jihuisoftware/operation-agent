@@ -64,7 +64,7 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
       if (revision.current !== current) { return }
       manual.current = false
       guest.style.pointerEvents = 'none'
-      onStatus('已结束接管，网页动作按后续排期执行；全局暂停保持原设置')
+      onStatus('已结束接管，网页动作按后续排期执行')
     } catch (reason) {
       if (revision.current === current) { throw reason }
     } finally {

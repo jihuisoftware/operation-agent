@@ -99,7 +99,7 @@ def totals(store, db, day, *, profile=False):
 
 def check(used, limit, label):
     if used['unknown']:
-        raise ValueError(f'{label}存在未确认的 Token 用量，请核对用量或改用次数预算')
+        raise ValueError(f'{label}存在未确认的 Token 用量，请核对用量或调整 Token 上限')
     if used['pending']:
         raise ValueError(f'{label}有模型调用尚未返回 Token 用量，请等待完成')
     if used['tokens'] >= limit:
@@ -107,16 +107,17 @@ def check(used, limit, label):
 
 
 def reserve(store, db, policy, day, identity, exempt):
-    from .model_budget_settings import profile_config, topic_config
+    from .model_budget_settings import effective_topic_limit, profile_config
     from .policy import local_day
     shared_day = day
-    if not exempt and topic_config(policy)['mode'] == 'tokens':
-        check(totals(store, db, day), topic_config(policy)['tokens'], '当前主题')
+    limit = effective_topic_limit(db, policy)
+    if not exempt and limit is not None:
+        check(totals(store, db, day), limit, '当前主题')
     if store.workspace:
         limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
         shared_day = local_day({'timezone': limits.get('_timezone', 'Asia/Shanghai')}, getattr(store, 'execution_now', None))
         shared = profile_config(limits)
-        if not exempt and shared['mode'] == 'tokens':
+        if not exempt and shared['tokens'] is not None:
             check(totals(store, db, shared_day, profile=True), shared['tokens'], '全部主题共享')
     db.execute(f'INSERT INTO {prefix(store)}model_budget_usage VALUES (?,?,?,?,?,0,?)',
                (identity, topic_id(store), day, shared_day, 'pending', int(exempt)))

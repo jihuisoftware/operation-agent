@@ -1,11 +1,11 @@
 import { Button, host, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { type BlueprintCatalog, moduleLabels } from './blueprint-types'
+import { ArchivedPlan } from './archived-plan'
 import { LibraryPage } from './library-page'
+import { PlanDialogButton } from './plan-dialog'
 import { PlanEditor } from './plan-editor'
-import { SharedModelBudget } from './shared-model-budget'
 import { useOwnerContext } from './use-owner-context'
 import { currentWorkspaceLink, guardWorkspaceChange, workspaceLink, WORKSPACES_PATH } from './workspace-navigation'
 import { WorkspacePage } from './workspace-page'
@@ -14,7 +14,6 @@ import {
   loadWorkspaces,
   type OperationScope,
   ownerKey,
-  scopedContext,
   type WorkspaceBusiness,
   type WorkspaceCatalog,
   type WorkspaceTopic
@@ -46,7 +45,7 @@ function TopicPlan({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
         返回业务与主题
       </Button>
       {topic?.archived || business?.archived ? (
-        <ArchivedPlan ctx={ctx} owner={owner} />
+        <ArchivedPlan ctx={ctx} scope={state?.selected} />
       ) : (
         <PlanEditor ctx={ctx} owner={owner} />
       )}
@@ -89,58 +88,9 @@ export function TopicHistory({ ctx }: { ctx: PluginContext }) {
   )
 }
 
-function ArchivedPlan({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwner }) {
-  const [plan, setPlan] = useState<BlueprintCatalog | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let live = true
-    void ctx.rest<BlueprintCatalog>('/blueprints').then(
-      result => {
-        if (live) setPlan(result)
-      },
-      reason => {
-        if (live) setError(String(reason))
-      }
-    )
-    return () => {
-      live = false
-    }
-  }, [ctx])
-  const scope = useValue($workspaces)[ownerKey(owner)]?.selected
-  return (
-    <section className="space-y-3 p-4">
-      <h2>已归档主题 · 只读</h2>
-      {error && <p role="alert">{error}</p>}
-      {plan && (
-        <>
-          <p>{plan.policy.goal || '尚未设置目标'}</p>
-          <p>
-            运营场景 ·{' '}
-            {plan.templates.find(t => t.id === plan.policy.business_theme)?.title ||
-              plan.policy.business_subtype ||
-              '自定义'}
-          </p>
-          <ul>
-            {Object.keys(plan.policy.modules)
-              .filter(key => plan.policy.modules[key])
-              .map(key => (
-                <li key={key}>
-                  {moduleLabels[key] || key}
-                </li>
-              ))}
-          </ul>
-        </>
-      )}
-      <Button onClick={() => host.navigate(workspaceLink('history', scope))}>查看运营历史</Button>
-    </section>
-  )
-}
-
 function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwner }) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const bound = useOwnerContext(ctx, owner)
-  const [query, setQuery] = useState('')
-  const [archived, setArchived] = useState(false)
   const [busy, setBusy] = useState(false)
   const mounted = useRef(false)
   const saving = useRef(false)
@@ -171,14 +121,6 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
       if (mounted.current) setBusy(false)
     }
   }
-  const [params] = useSearchParams()
-  const writable = catalog?.topics.find(
-    t => !t.archived && !catalog.businesses.find(b => b.id === t.business_id)?.archived
-  )
-  const budget = useMemo(
-    () => writable && scopedContext(ctx, owner, { business_id: writable.business_id, topic_id: writable.id }),
-    [ctx, owner, writable]
-  )
   if (!catalog)
     return (
       <p role="status">
@@ -189,46 +131,21 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
   return (
     <main aria-label="业务与主题" className="h-full space-y-4 overflow-auto p-5">
       <h1 className="text-xl font-semibold">业务与主题</h1>
-      <input
-        aria-label="搜索业务或主题"
-        className="rounded border bg-background p-2"
-        onChange={e => setQuery(e.target.value)}
-        placeholder="搜索业务或主题"
-        value={query}
-      />
-      <label className="ml-3">
-        <input checked={archived} onChange={e => setArchived(e.target.checked)} type="checkbox" /> 查看已归档
-      </label>
       {(error || state.error) && <p role="alert">{error || state.error}</p>}
       <fieldset className="space-y-3" disabled={busy}>
         <WorkspaceAction body={{ action: 'create' }} manage={manage} owner={owner} title="新建业务" />
-        {catalog.businesses
-          .filter(b => archived || !b.archived)
-          .map(b => (
-            <BusinessGroup
-              key={b.id}
-              business={b}
-              catalog={catalog}
-              owner={owner}
-              manage={manage}
-              query={query.trim().toLocaleLowerCase()}
-              archived={archived}
-              summaries={rows}
-              selected={state.selected}
-              openPlan={open}
-            />
-          ))}
-        <details open={params.get('view') === 'settings' || undefined}>
-          <summary>全部业务设置</summary>
-          <WorkspaceAction
-            body={{ action: catalog.paused ? 'resume' : 'pause', kind: 'profile' }}
-            impact="此操作影响当前 Profile 下全部业务。"
-            manage={manage}
+        {catalog.businesses.map(b => (
+          <BusinessGroup
+            key={b.id}
+            business={b}
+            catalog={catalog}
+            ctx={ctx}
             owner={owner}
-            title={catalog.paused ? '恢复全部运营' : '暂停全部运营'}
+            manage={manage}
+            summaries={rows}
+            selected={state.selected}
           />
-          {budget && <SharedModelBudget ctx={budget} />}
-        </details>
+        ))}
       </fieldset>
     </main>
   )
@@ -239,11 +156,9 @@ interface BusinessGroupProps {
   catalog: WorkspaceCatalog
   manage: Manage
   owner: CronBlueprintOwner
-  archived: boolean
-  query: string
   summaries: SummaryRow[]
   selected?: OperationScope
-  openPlan: (scope: OperationScope) => void
+  ctx: PluginContext
 }
 
 function BusinessGroup({
@@ -251,20 +166,11 @@ function BusinessGroup({
   catalog,
   owner,
   manage,
-  archived,
-  query,
   summaries,
   selected,
-  openPlan
+  ctx
 }: BusinessGroupProps) {
-  const matchesBusiness = business.name.toLocaleLowerCase().includes(query)
-  const topics = catalog.topics.filter(
-    t =>
-      t.business_id === business.id &&
-      (archived || !t.archived) &&
-      (matchesBusiness || t.name.toLocaleLowerCase().includes(query))
-  )
-  if (!matchesBusiness && !topics.length) return null
+  const topics = catalog.topics.filter(topic => topic.business_id === business.id)
   return (
     <details className="space-y-2 rounded border p-3" open>
       <summary className="cursor-pointer">
@@ -277,13 +183,13 @@ function BusinessGroup({
       {topics.map(t => (
         <TopicRow
           key={t.id}
+          ctx={ctx}
           topic={t}
           business={business}
           owner={owner}
           manage={manage}
           selected={selected?.topic_id === t.id}
           summary={summaries.find(row => row.id === t.id)}
-          openPlan={openPlan}
         />
       ))}
     </details>
@@ -298,22 +204,28 @@ function topicStatus(summary?: SummaryRow) {
   return summary.version ? '已保存' : '待配置'
 }
 
-interface TopicRowProps extends Pick<BusinessGroupProps, 'business' | 'manage' | 'owner' | 'openPlan'> {
+interface TopicRowProps extends Pick<BusinessGroupProps, 'business' | 'manage' | 'owner' | 'ctx'> {
   topic: WorkspaceTopic
   selected: boolean
   summary?: SummaryRow
 }
 
-function TopicRow({ topic, business, owner, manage, selected, summary, openPlan }: TopicRowProps) {
+function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: TopicRowProps) {
   const readonly = !!(topic.archived || business.archived)
   return (
     <div className="flex flex-wrap items-center gap-2 border-t py-2">
       <span>{topic.name}</span>
       {selected && <strong>当前主题</strong>}
       <span>{readonly ? '已归档' : topicStatus(summary)}</span>
-      <Button onClick={() => openPlan({ business_id: business.id, topic_id: topic.id })} size="sm">
-        {readonly ? '查看只读详情' : '打开运营计划'}
-      </Button>
+      {readonly ? (
+        <Button onClick={() => guardWorkspaceChange(owner, () => host.navigate(workspaceLink('plan', {
+          business_id: business.id, topic_id: topic.id
+        })))} size="sm">查看只读详情</Button>
+      ) : (
+        <PlanDialogButton businessId={business.id} ctx={ctx} name={topic.name} owner={owner} topicId={topic.id}>
+          打开运营计划1
+        </PlanDialogButton>
+      )}
       {!readonly && (
         <details>
           <summary>主题管理</summary>

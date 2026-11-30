@@ -83,11 +83,33 @@ def test_account_shared_claim_and_pause_boundary(tmp_path):
     with pytest.raises(ValueError, match='暂停'):
         check_running(a)
     check_running(b)
-    directory.update_state('profile', None, 'pause')
-    with pytest.raises(ValueError, match='暂停'):
-        check_running(b)
+    for action in ('pause', 'resume'):
+        with pytest.raises(ValueError):
+            directory.update_state('profile', None, action)
+    directory.update_state('businesses', first['business_id'], 'resume')
+    check_running(a)
+    check_running(b)
 
 
+@pytest.mark.parametrize('legacy_pause', [True, False])
+def test_existing_profile_pause_becomes_independent_business_pauses(tmp_path, legacy_pause):
+    directory = Workspaces(tmp_path)
+    first = directory.create('甲')
+    second = directory.create('乙')
+    directory.update_state('businesses', second['business_id'], 'pause')
+    with directory.connection() as db:
+        db.execute("INSERT INTO preferences VALUES ('paused',?)", ('true' if legacy_pause else 'false',))
+
+    upgraded = Workspaces(tmp_path)
+    a = upgraded.resolve(first['business_id'], first['topic_id'])
+    b = upgraded.resolve(second['business_id'], second['topic_id'])
+    assert upgraded.blocked(a) is legacy_pause
+    assert upgraded.blocked(b)
+    upgraded.update_state('businesses', first['business_id'], 'resume')
+    assert not Workspaces(tmp_path).blocked(a)
+    assert upgraded.blocked(b)
+    new = upgraded.create('新业务')
+    assert not upgraded.blocked(upgraded.resolve(new['business_id'], new['topic_id']))
 
 
 def test_topic_rename_keeps_organized_evidence_and_references(tmp_path):

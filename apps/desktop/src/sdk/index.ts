@@ -125,7 +125,7 @@ import { desktopSettings } from './settings'
 import { spellcheckHost } from './spellcheck'
 import { $viewport, type ViewportRect } from './viewport'
 
-export { COVER_DESIGNER_AREA, CoverDesignerPanels, type CoverDesignerContribution, type CoverDesignerProps } from './cover-designer'
+export { COVER_DESIGNER_AREA, type CoverDesignerContribution, CoverDesignerPanels, type CoverDesignerProps } from './cover-designer'
 export { CRON_BLUEPRINTS_AREA, type CronBlueprintContribution, type CronBlueprintOwner } from './cron'
 /** The plugin authoring contract (`HermesPlugin`, `PluginContext`, `ctx.*` door types). */
 export type * from './plugin-contract'
@@ -1742,7 +1742,7 @@ export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 export { Separator } from '@/components/ui/separator'
 export { Skeleton } from '@/components/ui/skeleton'
 export { Switch } from '@/components/ui/switch'
-export { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+export { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 export { Textarea } from '@/components/ui/textarea'
 export { Tip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 export type { GatewayEventListener } from '@/contrib/events'

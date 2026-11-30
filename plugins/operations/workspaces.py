@@ -43,13 +43,18 @@ class Workspaces:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone() and db.execute('PRAGMA user_version').fetchone()[0] != 1:
                 raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
             from .storage_schema import ready
-            if ready(db, SCHEMA) and db.execute('SELECT 1 FROM topics').fetchone():
-                return
-            db.executescript(SCHEMA)
-            db.execute('PRAGMA user_version=1')
-            db.execute('BEGIN IMMEDIATE')
-            if not db.execute('SELECT 1 FROM topics').fetchone():
-                self._bootstrap(db)
+            if not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone():
+                db.executescript(SCHEMA)
+                db.execute('PRAGMA user_version=1')
+                db.execute('BEGIN IMMEDIATE')
+                if not db.execute('SELECT 1 FROM topics').fetchone():
+                    self._bootstrap(db)
+            if db.execute("SELECT 1 FROM preferences WHERE id='paused'").fetchone():
+                # Preserve an operator's stop on upgrade. Recheck inside the write transaction
+                # so a concurrent startup cannot re-pause a business after it was resumed.
+                db.execute("UPDATE businesses SET paused=1 WHERE paused=0 AND EXISTS "
+                           "(SELECT 1 FROM preferences WHERE id='paused' AND data='true')")
+                db.execute("DELETE FROM preferences WHERE id='paused'")
 
     @contextmanager
     def connection(self):
@@ -78,7 +83,6 @@ class Workspaces:
             return {'businesses': [dict(r) for r in db.execute('SELECT * FROM businesses ORDER BY rowid')],
                     'topics': [dict(r) for r in db.execute('SELECT id,business_id,name,archived FROM topics ORDER BY rowid')],
                     'accounts': [dict(r) for r in db.execute('SELECT * FROM accounts')],
-                    'paused': bool(db.execute("SELECT 1 FROM preferences WHERE id='paused' AND data='true'").fetchone()),
                     'selection': json.loads(selection[0]) if selection else None}
 
     def resolve(self, business=None, topic=None):
@@ -130,7 +134,7 @@ class Workspaces:
 
     def blocked(self, scope):
         current = self.resolve(scope['business_id'], scope['id'])
-        return bool(current['archived'] or current['business_archived'] or current['paused'] or self.catalog()['paused'])
+        return bool(current['archived'] or current['business_archived'] or current['paused'])
 
     def rename(self, kind, identity, name):
         name = str(name).strip()
@@ -149,10 +153,8 @@ class Workspaces:
     def update_state(self, kind, identity, action):
         if action not in {'pause', 'resume', 'archive'}:
             raise ValueError('未知操作')
-        if kind == 'profile' and action != 'archive':
-            with self.connection() as db:
-                db.execute("INSERT OR REPLACE INTO preferences VALUES ('paused',?)", (json.dumps(action == 'pause'),))
-            return
+        if kind not in {'businesses', 'topics'}:
+            raise ValueError('请选择具体业务或主题')
         entries = [t for t in self.catalog()['topics'] if (t['business_id'] if kind == 'businesses' else t['id']) == identity]
         if not entries:
             raise ValueError('记录不存在')
@@ -164,8 +166,6 @@ class Workspaces:
             if kind == 'topics' and action != 'archive':
                 version, policy = store.policy()
                 store.configure({**policy, 'paused': action == 'pause'}, version)
-        if kind not in {'businesses', 'topics'}:
-            raise ValueError('未知类型')
         with self.connection() as db:
             field = 'archived' if action == 'archive' else 'paused'
             if kind == 'businesses' or field == 'archived':

@@ -85,7 +85,7 @@ def test_model_failure_reuses_english_names_without_retry_or_user_policy_changes
     first = collection.collect(store, policy, '2026-11-01')
     collection.collect(store, policy, '2026-11-01')
     assert len(tried) == 1 and any(q['query'] == 'RAG' for q in first['queries'])
-    store.configure({**policy, 'model_calls': 0, 'goal': '仅查英文'}, 1)
+    store.configure({**policy, 'model_tokens': 0, 'goal': '仅查英文'}, 1)
     result = collection.collect(store, store.policy()[1], '2026-11-02')
     assert result['queries'] and all(q['language'] == 'en' for q in result['queries'])
     assert len(tried) == 1

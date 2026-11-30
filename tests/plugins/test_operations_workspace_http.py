@@ -11,6 +11,8 @@ def test_scoped_http_requires_an_unambiguous_workspace(tmp_path, monkeypatch):
         base = '/api/plugins/operations'
         first = client.post(base + '/workspaces', json={'action': 'create', 'name': '甲'}).json()
         second = client.post(base + '/workspaces', json={'action': 'create', 'name': '乙'}).json()
+        for action in ('pause', 'resume'):
+            assert client.post(base + '/workspaces', json={'action': action, 'kind': 'profile'}).status_code == 400
         for scope in (first, second):
             assert client.get(base + '/policy', params=scope).status_code == 200
         assert client.get(base + '/policy', params={'business_id': first['business_id'], 'topic_id': second['topic_id']}).status_code == 404

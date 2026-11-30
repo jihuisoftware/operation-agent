@@ -5,7 +5,7 @@ import type { BlueprintCatalog, BlueprintPreview } from './blueprint-types'
 import { withTopicDefaults } from './business-config'
 import { initialPlan } from './plan-config'
 import type { Policy } from './types'
-import { $workspaceDirty, $workspaces, ownerKey, scopeKey, updateTopicName } from './workspace-state'
+import { $workspaceDirty, $workspaces, type OperationScope, ownerKey, scopeKey, updateTopicName } from './workspace-state'
 
 export function replacesSavedValue(change: BlueprintPreview['changes'][number]): boolean {
   if (['enabled', 'paused'].includes(change.field)) {
@@ -29,7 +29,7 @@ function planChanged(draft: Policy, saved: Policy) {
   return JSON.stringify(withTopicDefaults(draft)) !== JSON.stringify(withTopicDefaults(saved))
 }
 
-export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner) {
+export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, editorScope?: OperationScope) {
   const [catalog, setCatalog] = useState<BlueprintCatalog | null>(null)
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [preview, setPreview] = useState<BlueprintPreview | null>(null)
@@ -41,21 +41,26 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner) {
   const inFlight = useRef(false)
   const canSaveSettings = Boolean(catalog && policy && (catalog.version === 0 || planChanged(policy, catalog.policy)))
 
-  const scope = useRef($workspaces.get()[ownerKey(owner)]?.selected).current
+  const scope = useRef(editorScope ?? $workspaces.get()[ownerKey(owner)]?.selected).current
   const key = scope && scopeKey(owner, scope)
   const live = useRef(true)
   const edits = useRef({ plan: false, review: false })
   const markDirty = (part: 'plan' | 'review', dirty: boolean) => {
     edits.current[part] = dirty
-    if (key && live.current) $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: edits.current.plan || edits.current.review })
+    if (key && live.current) {
+      const dirty = edits.current.plan || edits.current.review
+      $workspaceDirty.set({ ...$workspaceDirty.get(), [ownerKey(owner)]: dirty ? key : undefined })
+    }
   }
   useEffect(() => {
     live.current = true
     return () => {
       live.current = false
-      if (key) $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: false })
+      if (key && $workspaceDirty.get()[ownerKey(owner)] === key) {
+        $workspaceDirty.set({ ...$workspaceDirty.get(), [ownerKey(owner)]: undefined })
+      }
     }
-  }, [key])
+  }, [key, owner])
   useEffect(() => {
     let disposed = false
     void ctx

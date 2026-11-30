@@ -175,7 +175,7 @@ def run_task(store, identity, task, version, *, mode="normal", external_actions=
     if current != version:
         raise HTTPException(409, "规则已变更，请刷新调试页")
     if not policy["enabled"] or policy["paused"] or not policy["modules"][module]:
-        raise HTTPException(400, "请先启用对应模块并解除全局暂停")
+        raise HTTPException(400, "请确认主题计划和对应模块已启用，若计划已暂停请先恢复")
     day = local_day(policy)
     if policy["deadline"] and day > policy["deadline"][:10] and task != "report":
         raise HTTPException(400, "运营目标已超过期限")

@@ -85,7 +85,7 @@ def _tick(store, now, *, one_stage=False):
     if not policy["enabled"]:
         return "运营已暂停"
     if policy["paused"]:
-        return "运营已全局暂停"
+        return "主题运营计划已暂停"
     from .readiness import refresh
     readiness = refresh(store, now)
     day = local_day(policy, now)

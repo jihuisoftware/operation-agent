@@ -5,7 +5,7 @@ import hashlib
 from zoneinfo import ZoneInfo
 
 from .modules import TIMES, ACTION_MODULE
-from .policy import validate_policy, now_iso
+from .policy import stored_policy, validate_policy, now_iso
 from .store import encoded
 from .scenarios import SCENARIOS
 from .business_themes import BUSINESS_THEMES
@@ -83,7 +83,7 @@ def catalog(store):
     from .readiness import refresh, model_setup
     return {"model_ready": model_setup(), "readiness": refresh(store), "version": version, "policy": policy, "online": online, "templates": templates,
             "schedule_state": schedule, "timeline": rows, "next_at": min((r["next_at"] for r in rows), default=None) if policy["enabled"] and not policy["paused"] and schedule == "ready" else None,
-            "draft": drafts[0] if drafts else None,
+            "draft": {**drafts[0], "policy": stored_policy(drafts[0]["policy"])} if drafts else None,
             "assets": [{"id": a["id"], "name": a["name"], "revoked": a.get("revoked", False)} for a in assets]}
 
 

@@ -29,7 +29,7 @@ def test_incremental_batches_resume_and_downstream_only_receives_organized_evide
     store, policy, day = configured
     with pytest.raises(organization.StageSkipped, match='整理资料'):
         topics.generate_topics(store, policy, day, 1)
-    policy['model_calls'] = 4  # One batch + three downstream calls.
+    store.run_options = {'model_calls': 4}  # One batch + three downstream calls.
     store.configure(policy, 1)
     calls = []
     def generate(*args):
@@ -38,7 +38,9 @@ def test_incremental_batches_resume_and_downstream_only_receives_organized_evide
     monkeypatch.setattr(organization, 'generate', generate)
     first = organization.organize(store, policy, day, 2)
     assert first['organized'] == 4 and first['pending'] == 6
-    organization.organize(Store(store.path), policy, day, 2)
+    reopened = Store(store.path)
+    reopened.run_options = store.run_options
+    organization.organize(reopened, policy, day, 2)
     organization.organize(store, policy, day, 2)
     organization.organize(store, policy, day, 2)
     assert [len(call['sources']) for call in calls] == [4, 4, 2]
@@ -82,12 +84,12 @@ def test_invalid_references_are_skipped_and_changed_source_or_topic_cannot_reuse
 def test_zero_budget_and_next_day_resume_keep_unfinished_sources_visible(configured, monkeypatch):
     from datetime import date, timedelta
     store, policy, day = configured
-    policy['model_calls'] = 0
+    policy['model_tokens'] = 0
     store.configure(policy, 1)
     monkeypatch.setattr(organization, 'generate', lambda *args: pytest.fail('零额度不能调用模型'))
     outcome = organization.organize(store, policy, day, 2)
     assert outcome['pending'] == 10 and outcome['organized'] == 0
-    policy['model_calls'] = 10
+    policy['model_tokens'] = 1_000_000
     store.configure(policy, 2)
     tomorrow = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
     prepare_materials(store, policy, tomorrow, monkeypatch)
@@ -104,7 +106,7 @@ def test_zero_budget_and_next_day_resume_keep_unfinished_sources_visible(configu
 
 def test_partial_response_saves_valid_rows_and_only_retries_missing_within_budget(configured, monkeypatch):
     store, policy, day = configured
-    policy['model_calls'] = 5  # Two preparation calls; three reserved for downstream.
+    store.run_options = {'model_calls': 5}  # Two preparation calls; three reserved for downstream.
     store.configure(policy, 1)
     calls = []
     omitted = []
