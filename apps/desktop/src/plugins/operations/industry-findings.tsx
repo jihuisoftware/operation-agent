@@ -3,6 +3,8 @@ import { useRef, useState } from 'react'
 
 import type { AnalysisReport, Finding } from './analysis-types'
 
+import { SourcePagination } from './source-pagination'
+
 const PAGE_SIZE = 16
 
 interface IndustryFindingsProps {
@@ -54,11 +56,9 @@ export function IndustryFindings({ findings, evidenceItems, onSource }: Industry
         </details>
       </article>)}
       {['趋势', '需求', '竞争', '产品价格', '机会', '风险'].filter(d => !findings.some(f => f.dimension === d)).map(d => <p className="text-xs text-muted-foreground" key={d}>{d}：证据不足</p>)}
-      <nav aria-label="分析结论分页" className="flex items-center gap-3">
-        <Button disabled={page === 1} onClick={() => changePage(page - 1)} variant="outline">上一页</Button>
-        <span aria-live="polite" className="text-xs text-muted-foreground">共 {findings.length} 条 · 第 {page} 页</span>
-        <Button disabled={offset + PAGE_SIZE >= findings.length} onClick={() => changePage(page + 1)} variant="outline">下一页</Button>
-      </nav>
+      <p className="text-xs text-muted-foreground">共 {findings.length} 条</p>
+      <SourcePagination key={page} label="分析结论分页" page={page}
+        totalPages={Math.max(1, Math.ceil(findings.length / PAGE_SIZE))} onPageChange={changePage} />
     </div>
   )
 }

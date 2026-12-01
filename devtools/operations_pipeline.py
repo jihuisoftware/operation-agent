@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from plugins.operations.policy import local_day, now_iso
 
-EXTERNAL = {"publish", "comment", "reply", "dm", "follow"}
+EXTERNAL = {"publish", "comment", "reply", "follow"}
 DEPENDENCIES = {"organize": "research", "industry": "analytics", "topics": "organize", "content": "topics", "publish": "content"}
 
 

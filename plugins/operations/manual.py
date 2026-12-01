@@ -5,7 +5,7 @@ from .modules import TIMES, EXTERNAL
 from .policy import local_day
 
 LABELS = {"research": "信息采集", "organize": "资料整理与归类", "analytics": "数据分析", "industry": "行业分析", "topics": "选题策划", "content": "内容生产", "publish": "图文发布",
-          "comments": "评论互动", "dm": "私信回复", "follow": "条件回关", "report": "运营日报"}
+          "comments": "评论互动", "dm": "收到通知处理", "follow": "条件回关", "report": "运营日报"}
 
 
 def cron_execution(store):

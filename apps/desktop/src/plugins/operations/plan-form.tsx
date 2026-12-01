@@ -120,7 +120,7 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         <p className="text-xs text-muted-foreground">模型根据运营网页中的控件逐步发布，每次选择都会调用模型。</p>
       )}
       <ModuleFields onChange={change} policy={policy} />
-      {['publish', 'comments', 'dm', 'follow'].some(name => policy.modules[name]) && (
+      {['publish', 'comments', 'follow'].some(name => policy.modules[name]) && (
         <AccountSelection onChange={change} policy={policy} />
       )}
       <ReceivePermissions change={change} policy={policy} />
@@ -152,7 +152,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
   const sources = { reply: policy.allowed.reply, dm: policy.allowed.dm, follow: policy.allowed.follow, ...policy.receive }
 
   return <div className="space-y-2">
-    {(['reply', 'dm', 'follow'] as const).filter(kind => policy.modules[kind === 'reply' ? 'comments' : kind]).map(kind => {
+    {(['reply', 'follow'] as const).filter(kind => policy.modules[kind === 'reply' ? 'comments' : kind]).map(kind => {
       const label = {reply: '评论', dm: '私信', follow: '关注'}[kind]
 
       return <div className="flex flex-wrap gap-4" key={kind}>

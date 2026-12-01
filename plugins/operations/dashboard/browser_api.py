@@ -16,9 +16,10 @@ def interrupted(body: dict):
 
 def checked(fn):
     from ..batch_cancellation import BatchCancelled
+    from ..execution_pause import ExecutionPaused
     try:
         return fn()
-    except BatchCancelled as exc:
+    except (BatchCancelled, ExecutionPaused) as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -95,3 +96,9 @@ def storage_settings(body: dict):
 def cleanup_evidence():
     from plugins.operations.evidence_storage import cleanup
     return checked(lambda: cleanup(Store()))
+
+
+@router.post('/worker/message-review-check')
+def message_review_check(body: dict):
+    from ..message_review import check_execution
+    return checked(lambda: check_execution(Store(), body['command_id'], body['worker'], body.get('submitting') is True))

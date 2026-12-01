@@ -1,0 +1,66 @@
+import { Button } from '@hermes/plugin-sdk'
+
+export const reviewStates = { generate: '等待 AI 生成', review: '待审核', verify: '待核验', done: '已处理' }
+export type FlowState = keyof typeof reviewStates
+const names = { like: '点赞评论', reply: '回复评论', follow: '回关' }
+export interface Proposal {
+  actions: (keyof typeof names)[]
+  reply: string
+  reason: string
+}
+interface ReviewProps {
+  canRetry?: boolean
+  stage: FlowState
+  proposal?: Proposal
+  busy: boolean
+  readOnly?: boolean
+  change: (operation: string) => Promise<void>
+}
+
+export function MessageReview({ canRetry, stage, proposal, busy, readOnly, change }: ReviewProps) {
+  return (
+    <section className="space-y-2">
+      {proposal && (
+        <>
+          <p>
+            AI 方案 ·{' '}
+            {proposal.actions
+              .map(action => names[action])
+              .join('、') || '不做处理'}
+          </p>
+          {proposal.reply && <p className="whitespace-pre-wrap">拟回复：{proposal.reply}</p>}
+          <p className="text-muted-foreground">{proposal.reason}</p>
+        </>
+      )}
+      {!readOnly && (
+        <div className="flex flex-wrap gap-2">
+          {stage === 'generate' && (
+            <Button disabled={busy} onClick={() => void change('generate')}>
+              生成 AI 方案
+            </Button>
+          )}
+          {stage === 'review' && (
+            <>
+              <Button disabled={busy} onClick={() => void change('approve')}>
+                {proposal?.actions.length ? '通过并执行' : '通过并标记已处理'}
+              </Button>
+              <Button disabled={busy} onClick={() => void change('reject')} variant="outline">
+                退回方案
+              </Button>
+            </>
+          )}
+          {stage === 'verify' && proposal && (
+            <>
+              <Button disabled={busy} onClick={() => void change('verify_review')} variant="outline">
+                重新核验
+              </Button>
+              {canRetry && <Button disabled={busy} onClick={() => void change('retry_review')} variant="outline">
+                重新执行
+              </Button>}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

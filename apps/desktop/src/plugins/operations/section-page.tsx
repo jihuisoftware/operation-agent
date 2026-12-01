@@ -79,6 +79,32 @@ export function SectionPage(props: SectionProps) {
   return <SectionContent {...props} />
 }
 
+interface SectionHeaderProps {
+  section: Section
+  tab: string
+  selectTab: (key: string) => void
+}
+
+function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
+  const config = sections[section]
+  return (
+    <header className="flex flex-wrap items-center gap-2 p-4">
+      <Codicon name={config.icon} />
+      <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
+      {section === 'interactions' && (
+        <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'comment' ? 'messages' : 'comment')}>
+          {tab === 'comment' ? '返回消息列表' : '主动评论'}
+        </Button>
+      )}
+      {section === 'content' && (
+        <Button onClick={() => host.navigate('/artifacts')} variant="ghost">
+          成果文件
+        </Button>
+      )}
+    </header>
+  )
+}
+
 function SectionContent({ ctx, section }: SectionProps) {
   const owner = useValue(host.state.requestOwner)
 
@@ -88,39 +114,32 @@ function SectionContent({ ctx, section }: SectionProps) {
   const config = sections[section]
   const tab = config.tabs.some(([key]) => params.get('tab') === key) ? params.get('tab')! : config.tabs[0][0]
 
+  const selectTab = (key: string) =>
+    setParams(previous => {
+      const next = new URLSearchParams(previous)
+      next.set('tab', key)
+
+      for (const field of ['record', 'selected', 'action', 'before', 'page', 'source', 'state']) { next.delete(field) }
+
+      return next
+    })
+
   return (
     <main className="flex h-full min-w-0 flex-col" key={JSON.stringify(owner)}>
-      <header className="flex flex-wrap items-center gap-2 p-4">
-        <Codicon name={config.icon} />
-        <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
-        {section === 'content' && (
-          <Button onClick={() => host.navigate('/artifacts')} variant="ghost">
-            成果文件
-          </Button>
-        )}
-      </header>
-      <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
+      <SectionHeader section={section} tab={tab} selectTab={selectTab} />
+      {section !== 'interactions' && <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
         {config.tabs.map(([key, label]) => (
           <Button
             aria-pressed={tab === key}
             key={key}
-            onClick={() =>
-              setParams(previous => {
-                const next = new URLSearchParams(previous)
-                next.set('tab', key)
-
-                for (const field of ['record', 'selected', 'action', 'before', 'source', 'state']) { next.delete(field) }
-
-                return next
-              })
-            }
+            onClick={() => selectTab(key)}
             size="sm"
             variant={tab === key ? 'secondary' : 'ghost'}
           >
             {label}
           </Button>
         ))}
-      </nav>
+      </nav>}
       <div className="min-h-0 flex-1 overflow-auto">
         <Suspense
           fallback={

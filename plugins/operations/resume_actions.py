@@ -77,7 +77,7 @@ def _continue_action(store, row, data, policy, day, version):
 
 
 def continue_actions(store, task, policy, day, version):
-    if not getattr(store, 'resume_attempt', 0) or task not in KINDS:
+    if task == 'dm' or not getattr(store, 'resume_attempt', 0) or task not in KINDS:
         return None
     pause = load(store, identity(store))
     original_run = (pause or {}).get('run_id')

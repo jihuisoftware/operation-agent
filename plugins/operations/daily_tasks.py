@@ -208,7 +208,7 @@ def candidates(store, policy, now):
     inbox = [
         stage
         for stage, kind in INBOX.items()
-        if policy["modules"][stage] and scan_enabled(store, policy, kind)
+        if policy["modules"][stage] and (stage == "dm" or scan_enabled(store, policy, kind))
     ]
     with store.connection() as db:
         last = dict(

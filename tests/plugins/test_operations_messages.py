@@ -31,63 +31,25 @@ def scan(store, kind, p, version):
     return workflow.interact(store, p, local_day(p), version, kinds=(kind,))
 
 
-def test_inbound_only_without_model_then_handle_blocks_manual_batch(tmp_path, monkeypatch):
+def test_notification_stage_never_opens_private_chats(tmp_path, monkeypatch):
     store = Store(tmp_path / "topic.db")
-    p, v = configured(store, "dm", send=False)
-    entries = [
-        {"id": "m", "inbound": True, "text": "问题"},
-        {"id": "out", "inbound": False},
-        {"text": "缺少标识"},
-    ]
-    calls = []
-    monkeypatch.setattr(
-        workflow, "browser", lambda _, operation, payload: calls.append(operation) or {"items": entries}
-    )
-    monkeypatch.setattr(workflow, "generate", lambda *_: pytest.fail("只收不发或已办结不应调用模型"))
-    scan(store, "dm", p, v)
-    scan(store, "dm", p, v)
-    (row,) = messages.listing(store, state="attention")["items"]
-    assert calls == ["inbox", "inbox"] and row["state"] == "manual" and row["target"] == "m"
-    req = {"operation": "take", "revision": row["revision"]}
-    assert message_actions.change(store, row["id"], req) == message_actions.change(store, row["id"], req)
-    with pytest.raises(messages.Conflict):
-        message_actions.change(store, row["id"], {"operation": "handle", "revision": row["revision"]})
-    current = messages.detail(store, row["id"])
-    message_actions.change(store, row["id"], {"operation": "handle", "revision": current["revision"]})
-    p, v = configured(store, "dm")
+    p,v = configured(store, "dm", send=True)
+    monkeypatch.setattr(workflow, "browser", lambda *_: pytest.fail("通知处理不能访问私信"))
+    monkeypatch.setattr(workflow, "generate", lambda *_: pytest.fail("没有通知不调用模型"))
+    assert "没有新的" in scan(store, "dm", p, v)
     store.manual_run_id = "manual-repeat"
-    scan(store, "dm", p, v)
-    assert messages.listing(store)["items"][0]["state"] == "handled"
+    assert "没有新的" in scan(store, "dm", p, v)
     assert not store.snapshot()["actions"]
-    p["receive"]["dm"] = False
-    v = store.configure(p, v)
-    from plugins.operations.outcomes import StageSkipped
-
-    with pytest.raises(StageSkipped):
-        scan(store, "dm", p, v)
-    assert len(calls) == 3
 
 
-def test_risky_and_unsupported_dm_both_visible_once(tmp_path, monkeypatch):
+def test_legacy_private_history_is_not_in_notification_view(tmp_path, monkeypatch):
     store = Store(tmp_path / "topic.db")
-    p, v = configured(store, "dm")
-    entries = [
-        {"id": "refund", "text": "退款", "inbound": True},
-        {"id": "hours", "text": "几点开门", "inbound": True},
-    ]
-    monkeypatch.setattr(workflow, "browser", lambda *_: {"items": entries})
-    monkeypatch.setattr(
-        workflow, "generate", lambda *_: {"actions": [{"id": "hours", "text": "通宵", "knowledge_ids": [0]}]}
-    )
-    for _ in range(2):
-        scan(store, "dm", p, v)
-    page = messages.listing(store, state="attention")
-    assert page["total"] == 2
-    assert {row["reason"] for row in page["items"]} == {
-        "交易承诺、争议或敏感资料需人工处理",
-        "私信回复超出已确认知识，需人工处理",
-    }
-    assert attention.listing(store, "inbox")["total"] == 2 and not store.snapshot()["actions"]
+    p,v = configured(store, "dm")
+    messages.read_items(store,"dm","me",[{"id":"past","inbound":True,"text":"历史私信"}],auto=False,day=local_day(p))
+    monkeypatch.setattr(workflow, "generate", lambda *_: pytest.fail("不能处理历史私信"))
+    scan(store, "dm", p,v)
+    assert messages.listing(store,account_view=True)["total"]==0
+    assert messages.listing(store)["total"]==1
 
 
 def test_two_topics_one_owner_and_transfer_never_sends(tmp_path):
@@ -113,38 +75,20 @@ def test_two_topics_one_owner_and_transfer_never_sends(tmp_path):
     assert moved["state"] == "manual" and moved["history"][-1]["request"]["from"] == source.scope["id"]
 
 
-def test_pending_model_retry_and_action_receipt_fence(tmp_path, monkeypatch):
+def test_proposal_generation_failure_can_retry_without_sending(tmp_path, monkeypatch):
     store = Store(tmp_path / "topic.db")
-    p, v = configured(store, "reply")
-    entry = {"id": "r", "text": "几点开放"}
-
-    def browser(store, kind, payload, action_id=None):
-        if kind == "inbox":
-            return {"items": [entry]}
-        cmd = store.claim("test")
-        assert cmd["kind"] == "interact" and cmd["payload"]["target"] == "r"
-        store.acknowledge(cmd["id"], "test", {"state": "unknown", "evidence": "提交后断线"})
-        return {"state": "unknown"}
-
-    monkeypatch.setattr(workflow, "browser", browser)
-
+    p,v = configured(store, "dm")
+    messages.read_items(store,"reply","me",[{"id":"r","text":"几点开门"}],auto=False,day=local_day(p))
     def offline(*_):
-        raise TimeoutError("模拟模型超时")
-
-    monkeypatch.setattr(workflow, "generate", offline)
+        raise TimeoutError("模型超时")
+    monkeypatch.setattr(workflow,"generate",offline)
     with pytest.raises(TimeoutError):
-        scan(store, "reply", p, v)
-    (row,) = messages.listing(store)["items"]
-    assert row["state"] == "auto"
-    monkeypatch.setattr(workflow, "generate", lambda *_: {"actions": [{"id": "r", "text": "九点开放"}]})
-    scan(store, "reply", p, v)
-    result = messages.detail(store, row["id"])
-    assert result["state"] == "verify" and result["receipt"]["evidence"] == "提交后断线"
-    with pytest.raises(messages.Conflict):
-        message_actions.change(store, row["id"], {"revision": row["revision"], "operation": "take"})
-    store.manual_run_id = "retry"
-    scan(store, "reply", p, v)
-    assert len(store.snapshot()["actions"]) == 1
+        scan(store,"dm",p,v)
+    assert messages.listing(store,state="flow_generate")["total"]==1
+    monkeypatch.setattr(workflow,"generate",lambda *_: {"actions":["reply"],"reply":"九点开门","reason":"已有资料"})
+    scan(store,"dm",p,v)
+    assert messages.listing(store,state="flow_review")["total"]==1
+    assert store.claim("worker") is None
 
 
 def test_legacy_duplicate_never_reopens_on_scan(tmp_path):
@@ -193,32 +137,19 @@ def test_take_and_send_are_mutually_exclusive(tmp_path):
     assert len(store.snapshot()["actions"]) == int(sent)
 
 
-def test_quota_defers_messages_and_confirmed_receipt_ends_reply(tmp_path, monkeypatch):
-    store = Store(tmp_path / "quota.db")
-    p, v = configured(store, "reply")
-    p["limits"]["reply"] = 1
-    v = store.configure(p, v)
-    entries = [{"id": "a", "text": "问题一"}, {"id": "b", "text": "问题二"}]
-
-    def browser(store, operation, payload, action_id=None):
-        if operation == "inbox":
-            return {"items": entries}
-        cmd = store.claim("desktop")
-        result = {"state": "confirmed", "evidence": "平台显示新增回复"}
-        store.acknowledge(cmd["id"], "desktop", result)
-        return result
-
-    monkeypatch.setattr(workflow, "browser", browser)
-    monkeypatch.setattr(
-        workflow,
-        "generate",
-        lambda *_: {"actions": [{"id": item["id"], "text": "九点开放"} for item in entries]},
-    )
-    scan(store, "reply", p, v)
-    assert {r["target"]: r["state"] for r in messages.listing(store)["items"]} == {"a": "replied", "b": "auto"}
-    monkeypatch.setattr(workflow, "generate", lambda *_: pytest.fail("额度用尽时不应重复生成"))
-    scan(store, "reply", p, v)
-    assert len(store.snapshot()["actions"]) == 1
+def test_approved_notifications_obey_daily_quota(tmp_path,monkeypatch):
+    from plugins.operations.message_review import decide
+    store=Store(tmp_path/"quota.db")
+    p,v=configured(store,"reply")
+    p["limits"]["reply"]=1
+    v=store.configure(p,v)
+    messages.read_items(store,"reply","me",[{"id":k,"text":"问题"} for k in ("a","b")],auto=False,day=local_day(p))
+    monkeypatch.setattr(workflow,"generate",lambda *_: {"actions":["reply"],"reply":"答复","reason":"已有资料"})
+    scan(store,"dm",p,v)
+    first,second=messages.listing(store,state="flow_review")["items"]
+    decide(store,first["id"],{"operation":"approve","revision":first["revision"]})
+    with pytest.raises(ValueError,match="额度"):
+        decide(store,second["id"],{"operation":"approve","revision":second["revision"]})
 
 
 def test_api_filters_and_conflicts_are_scoped(tmp_path, monkeypatch):
@@ -227,7 +158,7 @@ def test_api_filters_and_conflicts_are_scoped(tmp_path, monkeypatch):
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     store = Store()
-    item = {"id": "abc", "text": "你好"}
+    item = {"id": "abc", "text": "你好", "inbound": True}
     messages.read_items(store, "reply", "acct", [item], auto=False, day="2026-11-26")
     params = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]}
     other = store.workspace.create("其他业务")
@@ -243,31 +174,68 @@ def test_api_filters_and_conflicts_are_scoped(tmp_path, monkeypatch):
         )
         row = page["items"][0]
         assert client.get(url + "/" + row["id"], params=other).status_code == 404
-        req = {"operation": "take", "revision": row["revision"]}
-        assert client.post(url + "/" + row["id"], params=params, json=req).status_code == 200
-        assert (
-            client.post(url + "/" + row["id"], params=params, json={**req, "operation": "handle"}).status_code
-            == 409
-        )
-        assert client.get(url, params={**params, "state": "working"}).json()["total"] == 1
+        req = {"operation": "approve", "revision": row["revision"]}
+        assert client.post(url + "/" + row["id"], params=params, json=req).status_code == 409
+        assert client.get(url, params={**params, "state":"flow_generate"}).json()["total"]==1
 
 
-def test_pending_message_retried_after_leaving_viewport_without_blind_send(tmp_path, monkeypatch):
-    store = Store(tmp_path / "retry.db")
-    policy, version = configured(store, "reply")
-    messages.read_items(store, "reply", "me", [{"id": "m", "text": "原文"}], auto=True, day=local_day(policy))
-    monkeypatch.setattr(
-        workflow,
-        "browser",
-        lambda store, kind, payload: {"items": []} if kind == "inbox" else pytest.fail("目标不在页面"),
-    )
-    seen = []
+def test_repeated_debug_uses_stored_notifications_without_regenerating(tmp_path,monkeypatch):
+    store=Store(tmp_path/"debug.db")
+    p,v=configured(store,"reply")
+    messages.read_items(store,"follow","me",[{"id":"fan","follows_me":True}],auto=False,day=local_day(p))
+    messages.read_items(store,"reaction","me",[{"id":"like","text":"赞了笔记"}],auto=False,day=local_day(p))
+    calls=[]
+    def propose(*args):
+        calls.append(args[-1]["kind"])
+        return {"actions":[],"reply":"","reason":"无需操作"}
+    monkeypatch.setattr(workflow,"generate",propose)
+    for _ in range(2):
+        scan(store,"dm",p,v)
+    assert calls==["follow"] and messages.listing(store,state="flow_review")["total"]==1
 
-    def propose(store, p, day, prompt, data):
-        seen.extend(item["id"] for item in data["candidates"])
-        return {"actions": [{"id": "m", "text": "九点开放"}]}
 
-    monkeypatch.setattr(workflow, "generate", propose)
-    scan(store, "reply", policy, version)
-    (row,) = messages.listing(store, state="attention")["items"]
-    assert seen == ["m"] and "重新定位" in row["reason"] and not store.snapshot()["actions"]
+def test_message_api_shares_reads_by_bound_account_but_keeps_handling_with_owner(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from hermes_cli import web_server
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    source = Store()
+    directory = source.workspace
+    origin = {"business_id": source.scope["business_id"], "topic_id": source.scope["id"]}
+    peer = directory.create("第二个主题", business=origin["business_id"])
+    other = directory.create("独立业务")
+    with directory.connection() as db:
+        db.execute("UPDATE accounts SET identity='acct' WHERE id=?", (source.scope["account"],))
+    messages.read_items(source, "reply", "acct", [{"id": "m", "text": "几点开门", "inbound": True}], auto=False, day="2026-11-27")
+    url = "/api/plugins/operations/messages"
+    with TestClient(web_server.app) as client:
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+        page = client.get(url, params={**peer, "source": "reply", "state": "attention"}).json()
+        assert page["total"] == 1
+        row, = page["items"]
+        path = url + "/" + row["id"]
+        detail = client.get(path, params=peer).json()
+        assert detail["text"] == "几点开门" and detail["owner_topic"] == source.scope["name"]
+        assert detail["read_only"] and not client.get(path, params=origin).json()["read_only"]
+        assert client.post(path, params=peer, json={"revision": row["revision"], "operation": "take"}).status_code == 404
+        assert client.get(url, params=other).json()["total"] == 0
+        assert client.get(path, params=other).status_code == 404
+        with directory.connection() as db:
+            db.execute("UPDATE accounts SET identity='replacement' WHERE id=?", (source.scope["account"],))
+        assert client.get(path, params=peer).status_code == 404
+        assert client.get(url, params=peer).json()["total"] == 0
+
+
+def test_numbered_notification_pages_preserve_order_filters_and_cursor_consumers(tmp_path):
+    store = Store(tmp_path / "paged.db")
+    items = [{"id": str(i), "text": str(i), "platform_time_sort": 100} for i in range(27)]
+    messages.read_items(store, "reply", "me", items, auto=False, day="2026-12-01")
+    first = messages.listing(store, account_view=True)
+    rest = messages.listing(store, before=first["next"], account_view=True)
+    pages = [messages.listing(store, page=n, account_view=True) for n in (1, 2, 99)]
+    assert [p["page"] for p in pages] == [1, 2, 3]
+    assert all(p["total_pages"] == 3 for p in pages)
+    assert [len(p["items"]) for p in pages] == [10, 10, 7]
+    assert [row for p in pages for row in p["items"]] == first["items"] + rest["items"]
+    empty = messages.listing(store, kind="follow", page=3, account_view=True)
+    assert (empty["page"], empty["total_pages"], empty["items"]) == (1, 1, [])

@@ -22,7 +22,7 @@ TEMPLATES = [
     {"id": "content", "title": "图文内容生产", "category": "内容与发布", "description": "结合来源和授权素材生成草稿；缺图片时保留待完善版本。", "output": "内容版本与自动质量检查", "modules": ["content"]},
     {"id": "publish", "title": "小红书图文发布", "category": "内容与发布", "description": "使用已选定的内容版本，提交前核对账号、素材和规则。", "output": "发布回执、外部链接与异常记录", "modules": ["publish"]},
     {"id": "comments", "title": "评论互动", "category": "账号互动", "description": "回复自己笔记的评论，或在相关笔记下发表有内容的评论。", "output": "评论与回复的执行证据", "modules": ["comments"]},
-    {"id": "dm", "title": "收到私信处理", "category": "账号互动", "description": "仅依据已确认知识回应收到的私信，不确定的问题转待处理。", "output": "回复记录与待处理咨询", "modules": ["dm"]},
+    {"id": "dm", "title": "收到通知处理", "category": "账号互动", "description": "对已接收的评论和关注通知生成待审核方案。", "output": "通知待审核方案", "modules": ["dm"]},
     {"id": "follow", "title": "条件回关", "category": "账号互动", "description": "核对已关注本账号、尚未回关且符合配置条件的对象。", "output": "候选名单、判断依据与回关结果", "modules": ["follow"]},
     {"id": "report", "title": "运营日报与复盘", "category": "日报复盘", "description": "依据持久化记录汇总成果、失败、消耗和次日建议。", "output": "可导出的 Markdown 日报", "modules": ["report"]},
 ]
@@ -38,12 +38,11 @@ def requirements(policy, module, assets):
     actions = [a for a, m in ACTION_MODULE.items() if m == module]
     from .policy import receiving
     receive = any(receiving(policy, a) for a in actions if a in ('reply', 'dm', 'follow'))
-    if module != 'publish' and actions and not receive and not any(policy["allowed"][a] for a in actions):
+    if module not in ('dm','publish') and actions and not receive and not any(policy["allowed"][a] for a in actions):
         missing.append("选择并授权至少一个对应动作")
     if module == "publish" and not any(a.get("authorized") and not a.get("revoked") for a in assets):
         missing.append("上传获授权图片")
-    if module == "dm" and not policy["knowledge"] and not (receive and policy.get("receive") is not None):
-        missing.append("补充已确认的回复知识")
+
     if module == "follow" and not policy["follow_terms"] and not (receive and policy.get("receive") is not None):
         missing.append("填写回关匹配条件")
     return missing

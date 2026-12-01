@@ -26,41 +26,6 @@ it.each([
   expect(Object.fromEntries(query)).toMatchObject({ tab: 'messages', [key]: value, business_id: 'b', topic_id: 't' })
 })
 
-it('takes a message using its displayed revision and keeps local handling separate from sending', async () => {
-  let state = 'manual'
-  const row = () => ({
-    id: 'msg',
-    kind: 'dm',
-    account: 'me',
-    text: '有货吗',
-    reason: '等待人工',
-    state,
-    revision: state === 'manual' ? '1:' : '2:',
-    created: '2026-11-26T01:00:00Z'
-  })
-  const rest = vi.fn(async (path: string, options?: { method?: string }) => {
-    if (options?.method === 'POST') {
-      state = 'working'
-      return { ok: true }
-    }
-    if (path === '/messages/msg') return row()
-    return { total: 1, items: [row()], next: null }
-  })
-  render(
-    <MemoryRouter initialEntries={['/interactions?tab=messages&record=msg']}>
-      <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
-    </MemoryRouter>
-  )
-  fireEvent.click(await screen.findByRole('button', { name: '人工接手' }))
-  await waitFor(() =>
-    expect(rest).toHaveBeenCalledWith(
-      '/messages/msg',
-      expect.objectContaining({ method: 'POST', body: { operation: 'take', revision: '1:', target_topic: '' } })
-    )
-  )
-  expect(await screen.findByText(/私信 · 人工处理中/)).toBeTruthy()
-})
-
 it('redirects the former review tab to scoped task history and retains its selected action', async () => {
   const { Route, Routes } = await import('react-router')
   const ctx = { rest: vi.fn() } as unknown as PluginContext
@@ -72,15 +37,216 @@ it('redirects the former review tab to scoped task history and retains its selec
   expect(ctx.rest).not.toHaveBeenCalled()
 })
 
-it('shows why operator follow is disabled while ignoring stays available for receive-only notices', async () => {
-  const row = {id:'fan',kind:'follow',target:'u',account:'me',state:'manual',revision:'1:',text:'简介',created:'2026-11-26T01:00:00Z',
-    matching_terms:[],follow_disabled_reason:'该动作未授权',follows_me:true}
-  const rest = vi.fn(async (path:string, options?: {method?:string}) => options?.method === 'POST' ? {ok:true} :
-    path === '/messages/fan' ? row : {total:1,items:[row],next:null})
+it('shows a follow proposal for review and requires approval for a no-op', async () => {
+  let stage = 'review'
+  const msg = () => ({id:'fan',kind:'follow',target:'u',account:'me',state:'review_pending',flow_state:stage,
+    proposal:{actions:[],reason:'无需回关',reply:''},revision:'2:',text:'简介',created:'2026-11-26T01:00:00Z'})
+  const rest = vi.fn(async (path:string, options?: {method?: string}) => {
+    if (options?.method === 'POST') { stage = 'done'; return {ok:true} }
+    return path === '/messages/fan' ? msg() : {total:1,items:[msg()],next:null}
+  })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=follow&record=fan']}>
     <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/></MemoryRouter>)
-  expect((await screen.findByRole('button',{name:'按规则回关'}) as HTMLButtonElement).disabled).toBe(true)
-  expect(screen.getByText('该动作未授权')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'忽略'}))
-  await waitFor(()=>expect(rest).toHaveBeenCalledWith('/messages/fan',expect.objectContaining({method:'POST',body:{operation:'ignore',revision:'1:',target_topic:''}})))
+  fireEvent.click(await screen.findByRole('button',{name:'通过并标记已处理'}))
+  await waitFor(()=>expect(rest).toHaveBeenCalledWith('/messages/fan',expect.objectContaining({body:{operation:'approve',revision:'2:'}})))
+  expect(await screen.findByText(/新增关注 · 已处理/)).toBeTruthy()
+})
+
+it('shows a shared message with its handling topic and keeps handling in that topic', async () => {
+  const row = { id: 'shared', kind: 'reply', account: 'acct', text: '开门时间', state: 'manual',
+    revision: '1:', created: '2026-11-27T01:00:00Z', read_only: true, owner_topic: '主题甲' }
+  const rest = vi.fn(async (path: string) => path === '/messages/shared' ? row : { total: 1, items: [row], next: null })
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: /主题甲.*开门时间/ }))
+  expect(await screen.findByText('此消息由「主题甲」处理，可切换到该主题办理。')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '人工接手' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '标记已处理' })).toBeNull()
+})
+
+it('offers the three notification sources and filters likes separately from private messages', async () => {
+  const rest = vi.fn(async () => ({ total: 0, items: [], next: null }))
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  const source = await screen.findByLabelText('来源')
+  expect([...source.querySelectorAll('option')].map(option => option.textContent)).toEqual(['全部', '评论和 @', '赞和收藏', '新增关注'])
+  fireEvent.change(source, { target: { value: 'reaction' } })
+  await waitFor(() => expect(rest.mock.calls.some(call => String(call).includes('source=reaction'))).toBe(true))
+})
+
+it('switches status from the top navigation and restores passive notifications under all', async () => {
+  const review = { id: '1', kind: 'reply', state: 'review_pending', flow_state: 'review', text: '一条评论' }
+  const like = { id: '2', kind: 'reaction', text: '一个赞' }
+  const rest = vi.fn(async (path: string) => {
+    const query = new URL(path, 'http://local').searchParams
+    const items = query.get('state') === 'flow_review' ? [review] : [like, review]
+    return { total: items.length, items, next: null }
+  })
+  render(<MemoryRouter initialEntries={['/interactions?platform=zhihu']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  await screen.findByRole('button', { name: /一个赞/ })
+  fireEvent.click(screen.getByRole('button', { name: '待审核' }))
+  await screen.findByRole('button', { name: /一条评论/ })
+  expect(screen.queryByRole('button', { name: /一个赞/ })).toBeNull()
+  expect(screen.getByRole('button', { name: '待审核', pressed: true })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '全部' }))
+  await screen.findByRole('button', { name: /一个赞/ })
+  expect(screen.getByRole('button', { name: '全部', pressed: true })).toBeTruthy()
+  expect((screen.getByLabelText('平台') as HTMLSelectElement).value).toBe('zhihu')
+})
+
+it('filters the display independently of the checked sync platforms', async () => {
+  const rest = vi.fn(async (path: string) => path.startsWith('/messages?')
+    ? { total: 0, items: [], next: null } : { follow: 2, reaction: 1, reply: 0 })
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.change(await screen.findByLabelText('平台'), { target: { value: 'xiaohongshu' } })
+  await waitFor(() => expect(rest.mock.calls.some(([path]) => path.includes('platform=xiaohongshu'))).toBe(true))
+  fireEvent.click(screen.getByLabelText('选择拉取平台'))
+  fireEvent.click(screen.getByRole('checkbox', { name: '小红书' }))
+  const receive = screen.getByRole('button', { name: '接收平台通知' }) as HTMLButtonElement
+  expect(receive.disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox', { name: '知乎' }))
+  fireEvent.click(receive)
+  await screen.findByText(/知乎 · 评论和 @ 0 条/)
+  expect(rest.mock.calls.filter(([path]) => path === '/messages/sync-notifications')).toEqual([
+    ['/messages/sync-notifications', expect.objectContaining({ body: { platform: 'zhihu' } })]
+  ])
+})
+
+it('receives both checked platforms even when the first reports an error', async () => {
+  const rest = vi.fn(async (path: string, options?: { body: { platform: string } }) => {
+    if (path.startsWith('/messages?')) return { total: 0, items: [], next: null }
+    if (options?.body.platform === 'xiaohongshu') throw new Error('网页暂不可用')
+    return { follow: 0, reaction: 1, reply: 2 }
+  })
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+  fireEvent.click(screen.getByRole('checkbox', { name: '知乎' }))
+  fireEvent.click(screen.getByRole('button', { name: '接收平台通知' }))
+  await screen.findByText(/小红书接收失败.*知乎 · 评论和 @ 2 条/)
+  expect(rest.mock.calls.filter(([path]) => path === '/messages/sync-notifications')
+    .map(([, options]) => options?.body.platform)).toEqual(['xiaohongshu', 'zhihu'])
+})
+
+it('generates pending notifications across pages for the chosen platform and opens review', async () => {
+  const calls: string[] = []
+  const message = (id: string, kind = 'reply', read_only = false) => ({
+    id, revision: '1:', flow_state: 'generate', platform: 'zhihu', kind, read_only
+  })
+  const rest = vi.fn(async (path: string, options?: { body?: {operation: string; revision: string} }) => {
+    if (options?.body) {
+      expect(options.body).toEqual({operation: 'generate', revision: '1:'})
+      calls.push(path)
+      return {ok:true}
+    }
+    const q = new URL(path, 'http://local').searchParams
+    if (q.get('state') !== 'flow_generate') return {items:[], total:0, next:null}
+    expect(q.get('platform')).toBe('zhihu')
+    return q.get('before') === '0'
+      ? {items:[message('one'), message('peer','reply',true), message('passive','reaction')], total:4, next:'10:2'}
+      : {items:[message('two','follow')], total:4, next:null}
+  })
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages&platform=zhihu']}>
+    <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/><Address/>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'一键互动生成'}))
+  await screen.findByText('已生成 2 条互动方案，请审核。')
+  expect(calls).toEqual(['/messages/one','/messages/two'])
+  await waitFor(() => expect(screen.getByLabelText('地址').textContent).toContain('state=flow_review'))
+})
+
+it('expands details beneath the selected message and keeps the summaries in order', async () => {
+  const items = ['第一条', '第二条', '第三条'].map((text, i) => ({
+    id: String(i), kind: 'reaction', text, state: 'manual', created: '', account: 'me'
+  }))
+  const rest = vi.fn(async (path: string) =>
+    path.startsWith('/messages?') ? {items, total:3, next:null} : items[Number(path.split('/').at(-1))])
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  const first = await screen.findByRole('button', {name:/第一条/})
+  const second = screen.getByRole('button', {name:/第二条/})
+  const third = screen.getByRole('button', {name:/第三条/})
+  fireEvent.click(second)
+  const detail = await screen.findByRole('article')
+  await screen.findByText('平台账号 · me')
+  expect(second.parentElement?.contains(detail)).toBe(true)
+  expect(screen.getAllByText('第二条')).toHaveLength(1)
+  expect(second.compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(detail.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(second)
+  await waitFor(() => expect(screen.queryByRole('article')).toBeNull())
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(second.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it('approves the current topic’s pending proposals across pages only after batch confirmation', async () => {
+  const row = (id: string, extra = {}) => ({
+    id, kind: 'reply', revision: '2:', flow_state: 'review', state: 'review_pending', ...extra
+  })
+  const approve = vi.fn()
+  const rest = vi.fn(async (path: string, options?: {body?: unknown}) => {
+    if (options?.body) { approve(path, options.body); return {ok:true} }
+    const q = new URL(path, 'http://local').searchParams
+    if (q.get('state') !== 'flow_review') return {items:[], total:0, next:null}
+    expect(q.get('platform')).toBe('zhihu')
+    return q.get('before') === '0'
+      ? {items:[row('first'), row('other', {read_only:true}), row('queued', {state:'review_queued'})], total:6, next:'2'}
+      : {items:[row('like', {kind:'reaction'}), row('first'), row('last', {kind:'follow'})], total:6, next:null}
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  try {
+    render(<MemoryRouter initialEntries={['/interactions?platform=zhihu']}>
+      <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions" />
+    </MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', {name:'一键执行'}))
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('2 条待审核方案')))
+    expect(approve).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', {name:'一键执行'}))
+    await screen.findByText(/已批准 2 条方案/)
+    expect(approve.mock.calls).toEqual([
+      ['/messages/first', {operation:'approve', revision:'2:'}],
+      ['/messages/last', {operation:'approve', revision:'2:'}]
+    ])
+  } finally {
+    confirm.mockRestore()
+  }
+})
+
+it('jumps to a numbered message page and resets to the first page after filtering', async () => {
+  const rest = vi.fn(async (path: string) => {
+    const q = new URL(path, 'http://local').searchParams
+    const page = Number(q.get('page'))
+    return {items: [{id: String(page), kind:'reaction', text:'当前消息页 ' + page}],
+      total:21, page, total_pages:3, next:null}
+  })
+  render(<MemoryRouter initialEntries={['/interactions']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', {name:'末页'}))
+  await screen.findByText('当前消息页 3')
+  expect(screen.getByText('第 3 页 / 共 3 页')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('跳转页码'), {target:{value:'2'}})
+  fireEvent.click(screen.getByRole('button', {name:'跳转'}))
+  await screen.findByText('当前消息页 2')
+  fireEvent.change(screen.getByLabelText('来源'), {target:{value:'reaction'}})
+  await screen.findByText('当前消息页 1')
+})
+
+it('only offers retry when verification has found an unfinished action', async () => {
+  const { MessageReview } = await import('./message-review')
+  const props = { stage: 'verify' as const, busy: false, proposal: { actions: ['like' as const], reason: '', reply: '' }, change: vi.fn() }
+  const view = render(<MessageReview {...props} />)
+  expect(screen.getByRole('button', { name: '重新核验' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '重新执行' })).toBeNull()
+  view.rerender(<MessageReview {...props} canRetry />)
+  fireEvent.click(screen.getByRole('button', { name: '重新执行' }))
+  expect(props.change).toHaveBeenCalledWith('retry_review')
 })

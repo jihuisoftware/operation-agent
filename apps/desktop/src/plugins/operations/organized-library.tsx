@@ -3,6 +3,10 @@ import { useEffect, useState } from 'react'
 
 import { ReferencePreview } from './source-image-preview'
 
+import { SourcePagination } from './source-pagination'
+
+const PAGE_SIZE = 24
+
 interface Material {
   id: string
   source_id: string
@@ -46,10 +50,10 @@ export function OrganizedLibrary({
   const [search, setSearch] = useState(initialQuery)
   const [query, setQuery] = useState(initialQuery)
   const [category, setCategory] = useState(initialCategory)
-  const [pages, setPages] = useState([0])
+  const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
-  const cursor = pages[pages.length - 1]
+  const cursor = (page - 1) * PAGE_SIZE
   useEffect(() => {
     let disposed = false
     let busy = false
@@ -67,6 +71,7 @@ export function OrganizedLibrary({
         )
 
         if (!disposed) {
+          setPage(current => Math.min(current, Math.max(1, Math.ceil(next.matching / PAGE_SIZE))))
           setData(next)
           setError('')
         }
@@ -139,7 +144,7 @@ export function OrganizedLibrary({
             onSubmit={event => {
               event.preventDefault()
               setQuery(search.trim())
-              setPages([0])
+              setPage(1)
             }}
           >
             <Input
@@ -159,7 +164,7 @@ export function OrganizedLibrary({
               aria-pressed={!category}
               onClick={() => {
                 setCategory('')
-                setPages([0])
+                setPage(1)
               }}
               variant="ghost"
             >
@@ -171,7 +176,7 @@ export function OrganizedLibrary({
                 key={name}
                 onClick={() => {
                   setCategory(name)
-                  setPages([0])
+                  setPage(1)
                 }}
                 variant="ghost"
               >
@@ -190,29 +195,9 @@ export function OrganizedLibrary({
               <MaterialCard ctx={ctx} key={row.id} row={row} />
             ))}
           </div>
-          <div className="flex items-center gap-3">
-            <Button
-              disabled={pages.length === 1}
-              onClick={() => setPages(value => value.slice(0, -1))}
-              variant="outline"
-            >
-              上一页
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              共 {data.matching} 条 · 第 {pages.length} 页
-            </span>
-            <Button
-              disabled={data.next_cursor === null}
-              onClick={() => {
-                if (data.next_cursor !== null) {
-                  setPages(value => [...value, data.next_cursor!])
-                }
-              }}
-              variant="outline"
-            >
-              下一页
-            </Button>
-          </div>
+          <p className="text-xs text-muted-foreground">共 {data.matching} 条</p>
+          <SourcePagination key={page} label="整理资料分页" page={page}
+            totalPages={Math.max(1, Math.ceil(data.matching / PAGE_SIZE))} onPageChange={setPage} />
         </>
       )}
     </section>

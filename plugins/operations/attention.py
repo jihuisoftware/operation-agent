@@ -63,6 +63,8 @@ def handle_inbox(store, identity):
     except KeyError:
         record = None
     if record:
+        if record['kind'] in ('reply','follow','reaction') or record['state'].startswith('review_'):
+            raise ValueError('请在消息处理页审核 AI 方案')
         if record['state'] != 'handled':
             change(store, record['id'], {'revision': record['revision'], 'operation': 'handle'})
         return {'state': 'handled'}

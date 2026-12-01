@@ -1,0 +1,175 @@
+"""Notification plans require an exact operator decision and per-action evidence."""
+
+import pytest
+
+from plugins.operations import messages, message_review
+from plugins.operations.store import Store
+
+
+def prepare(tmp_path, monkeypatch, kind, actions, *, store=None):
+    store = store or Store(tmp_path / "topic.db")
+    version, policy = store.policy()
+    policy.update(topic="答疑", enabled=True, paused=False, goal="回答问题")
+    policy["modules"].update(comments=True, follow=True)
+    store.configure(policy, version)
+    messages.read_items(
+        store,
+        kind,
+        "me",
+        [{"id": "incoming", "text": "问题", "follows_me": True}],
+        auto=False,
+        day="2026-11-30",
+    )
+    (row,) = messages.listing(store)["items"]
+    monkeypatch.setattr(
+        "plugins.operations.workflow.generate",
+        lambda *a: {
+            "actions": actions,
+            "reply": "答复" if "reply" in actions else "",
+            "reason": "建议",
+        },
+    )
+    return store, row["id"]
+
+
+def decide(store, ident, op):
+    revision = messages.detail(store, ident)["revision"]
+    return message_review.decide(store, ident, {"operation": op, "revision": revision})
+
+
+@pytest.mark.parametrize(
+    "kind,actions",
+    [
+        ("reply", []),
+        ("follow", []),
+        ("follow", ["follow"]),
+        ("reply", ["reply"]),
+        ("reply", ["like"]),
+        ("reply", ["like", "reply"]),
+    ],
+)
+def test_review_lifecycle(tmp_path, monkeypatch, kind, actions):
+    store, ident = prepare(tmp_path, monkeypatch, kind, actions)
+    assert messages.detail(store, ident)["flow_state"] == "generate"
+    decide(store, ident, "generate")
+    assert messages.listing(store, state="flow_review")["total"] == 1
+    assert store.claim("worker") is None
+    decide(store, ident, "reject")
+    assert messages.detail(store, ident)["flow_state"] == "generate"
+    decide(store, ident, "generate")
+    rev = messages.detail(store, ident)["revision"]
+    version, policy = store.policy()
+    policy["goal"] = "更新后的运营目标"
+    approval_version = store.configure(policy, version)
+    decide(store, ident, "approve")
+    with pytest.raises(messages.Conflict):
+        message_review.decide(store, ident, {"revision": rev, "operation": "approve"})
+    cmd = store.claim("worker")
+    if actions:
+        assert (
+            cmd["kind"] == "message_review"
+            and cmd["payload"]["proposal"]["actions"] == actions
+        )
+        assert cmd["payload"]["policy_version"] == approval_version
+        assert cmd["payload"]["proposal"]["reply"] == ("答复" if "reply" in actions else "")
+        assert messages.detail(store, ident)["state"] == "review_queued"
+        message_review.check_execution(store, cmd["id"], "worker", submitting=True)
+        assert messages.listing(store, state="flow_verify")["total"] == 1
+        store.acknowledge(
+            cmd["id"],
+            "worker",
+            {"state": "confirmed", "verified": {a: "回执" for a in actions[:-1]}},
+        )
+        assert messages.detail(store, ident)["flow_state"] == "verify"
+        decide(store, ident, "verify_review")
+        cmd = store.claim("worker")
+        assert cmd["payload"]["verify_only"]
+        store.acknowledge(
+            cmd["id"],
+            "worker",
+            {"state": "confirmed", "verified": {a: "已核实" for a in actions}},
+        )
+    else:
+        assert cmd is None
+    assert messages.listing(store, state="flow_done")["total"] == 1
+
+
+def test_reactions_are_informational(tmp_path, monkeypatch):
+    store, ident = prepare(tmp_path, monkeypatch, "reaction", [])
+    assert messages.detail(store, ident)["flow_state"] is None
+    assert messages.listing(store, state="flow_generate")["total"] == 0
+    with pytest.raises(ValueError):
+        decide(store, ident, "generate")
+
+
+def test_old_follow_plan_can_wait_until_follow_is_enabled_again(tmp_path, monkeypatch):
+    store, ident = prepare(tmp_path, monkeypatch, "follow", ["follow"])
+    decide(store, ident, "generate")
+    version, policy = store.policy()
+    policy["modules"]["follow"] = False
+    version = store.configure(policy, version)
+    with pytest.raises(ValueError, match="模块"):
+        decide(store, ident, "approve")
+    assert store.claim("worker") is None
+    policy["modules"]["follow"] = True
+    store.configure(policy, version)
+    decide(store, ident, "approve")
+    assert store.claim("worker")["payload"]["proposal"]["actions"] == ["follow"]
+
+
+def test_manual_retry_preserves_verified_actions_and_prevents_overlapping_commands(tmp_path, monkeypatch):
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like", "reply"])
+    decide(store, ident, "generate")
+    decide(store, ident, "approve")
+    first = store.claim("worker")
+    message_review.check_execution(store, first["id"], "worker", submitting=True)
+    with pytest.raises(messages.Conflict):
+        decide(store, ident, "retry_review")
+    store.acknowledge(first["id"], "worker", {"state": "unknown", "verified": {"reply": "回复成功"}})
+    assert not messages.detail(store, ident)["can_retry"]
+    with pytest.raises(messages.Conflict):
+        decide(store, ident, "retry_review")
+    decide(store, ident, "verify_review")
+    check = store.claim("worker")
+    store.acknowledge(check["id"], "worker", {"state": "unknown", "error": "网页超时"})
+    assert not messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "verify_review")
+    check = store.claim("worker")
+    store.acknowledge(check["id"], "worker", {"state": "failed", "not_applied": ["like"]})
+    assert messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "retry_review")
+    with pytest.raises(messages.Conflict):
+        decide(store, ident, "retry_review")
+    retry = store.claim("worker")
+    assert retry["payload"]["proposal"] == first["payload"]["proposal"]
+    assert retry["payload"]["verify_only"] is False
+    assert retry["payload"]["previously_verified"] == {"reply": "回复成功"}
+    store.acknowledge(retry["id"], "worker", {"state": "confirmed", "verified": {"like": "已赞"}})
+    assert messages.detail(store, ident)["flow_state"] == "done"
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_explicit_verify_checks_account_after_a_previous_browser_block(tmp_path, monkeypatch, logged_in):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from plugins.operations import execution_pause, workflow
+    from plugins.operations.dashboard.message_api import router
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=Store())
+    decide(store, ident, "generate")
+    decide(store, ident, "approve")
+    first = store.claim("worker")
+    message_review.check_execution(store, first["id"], "worker", submitting=True)
+    store.acknowledge(first["id"], "worker", {"state": "unknown", "verified": {}})
+    execution_pause.pause(store, {"error_code": "BROWSER_UNAVAILABLE", "error": "旧的数据库繁忙回执"})
+    monkeypatch.setattr(workflow, "browser", lambda *args: {"state": "logged_in" if logged_in else "unknown", "account_id": "me"})
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        result = client.post("/messages/" + ident, json={"operation": "verify_review", "revision": messages.detail(store, ident)["revision"]})
+    if logged_in:
+        assert result.status_code == 200, result.text
+        assert store.claim("worker")["payload"]["verify_only"]
+    else:
+        assert result.status_code == 409, result.text
+        assert execution_pause.block(store)

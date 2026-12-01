@@ -1,10 +1,13 @@
-import { Button, formatTimestamp, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { ActionManager } from './management'
+import { MessageBatchActions, type BatchOperation } from './message-batch-actions'
+import { MessageReview, reviewStates, type FlowState, type Proposal } from './message-review'
+import { PlatformAppIcon } from './platform-app-icon'
+import { SourcePagination } from './source-pagination'
 import type { RecordRow } from './types'
-import { $workspaces, ownerKey } from './workspace-state'
 
 const states: Record<string, string> = {
   attention: '待人工和人工处理中',
@@ -18,9 +21,21 @@ const states: Record<string, string> = {
   ignored: '已忽略',
   handled: '已处理',
   archived: '历史记录（只读）',
-  transferred: '已转交'
+  transferred: '本主题已转交'
 }
+const statusTabs = [['', '全部'], ...Object.entries(reviewStates).map(([key, label]) => ['flow_' + key, label])]
+const sources: Record<string, string> = { reply: '评论和 @', reaction: '赞和收藏', follow: '新增关注' }
+const platforms = { xiaohongshu: '小红书', zhihu: '知乎' } as const
+type Platform = keyof typeof platforms
+const platformIds = Object.keys(platforms) as Platform[]
+
 interface Message {
+  can_retry?: boolean
+  flow_state?: FlowState | null
+  proposal?: Proposal
+  platform?: Platform
+  read_only?: boolean
+  owner_topic?: string
   id: string
   kind: string
   target: string
@@ -30,7 +45,7 @@ interface Message {
   reply: string
   state: string
   revision: string
-  created: string
+  platform_time?: string
   matching_terms?: string[]
   follow_disabled_reason?: string
   follows_me?: boolean
@@ -43,33 +58,61 @@ interface Message {
 interface Page {
   items: Message[]
   total: number
-  next: number | null
+  page: number
+  total_pages: number
 }
 
 export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [params, setParams] = useSearchParams()
-  const source = params.get('source') || '',
-    state = params.get('state') || '',
+  const platform = params.get('platform') || ''
+  const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
+    state = statusFilter(params.get('state')),
     selected = params.get('record') || ''
-  const before = params.get('before') || '0'
+  const pageNumber = params.get('page') || '1'
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
+  const [batch, setBatch] = useState<BatchOperation | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [pullPlatforms, setPullPlatforms] = useState<Platform[]>(['xiaohongshu'])
+  const [notice, setNotice] = useState('')
   const refresh = () => setRevision(n => n + 1)
+  const receive = async () => {
+    setSyncing(true)
+    setNotice('')
+    try {
+      const results: string[] = []
+      for (const id of pullPlatforms) {
+        try {
+          const counts = await ctx.rest<Record<string, number>>('/messages/sync-notifications', {
+            method: 'POST', body: { platform: id }, timeoutMs: 420000
+          })
+          results.push(platforms[id] + ' · ' + Object.entries(sources).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
+        } catch (reason) {
+          results.push(platforms[id] + '接收失败 · ' + String(reason))
+        }
+        setNotice(results.join('；'))
+      }
+    } finally {
+      setSyncing(false)
+      refresh()
+    }
+  }
   const navigate = (key: string, value: string) =>
     setParams(previous => {
       const next = new URLSearchParams(previous)
       if (key !== 'record') next.delete('record')
-      if (key !== 'before' && key !== 'record') next.delete('before')
+      next.delete('before')
+      if (key !== 'record' && key !== 'page') next.delete('page')
       if (value) next.set(key, value)
       else next.delete(key)
       return next
-    })
+    }, { preventScrollReset: key === 'record' })
+  useEffect(() => { setPage(undefined) }, [ctx, platform, source, state, pageNumber])
   useEffect(() => {
     let live = true
-    setPage(undefined)
     setError('')
-    void ctx.rest<Page>('/messages?' + new URLSearchParams({ source, state, before })).then(
+    void ctx.rest<Page>('/messages?' + new URLSearchParams({ platform, source, state, page: pageNumber })).then(
       value => {
         if (live) setPage(value)
       },
@@ -80,89 +123,159 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     return () => {
       live = false
     }
-  }, [ctx, source, state, before, revision])
+  }, [ctx, platform, source, state, pageNumber, revision])
+
+  const waiting = page?.items.some(row => ['review_queued', 'review_verify'].includes(row.state))
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setRevision(n => n + 1)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [waiting])
 
   return (
     <section aria-label="消息处理" className="space-y-3 p-4">
+      <nav aria-label="消息状态" className="flex flex-wrap gap-2">
+        {statusTabs.map(([value, label]) => (
+          <Button key={value} aria-pressed={state === value} disabled={!!batch} size="sm"
+            variant={state === value ? 'secondary' : 'ghost'} onClick={() => navigate('state', value)}>
+            {label}
+          </Button>
+        ))}
+      </nav>
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto font-semibold">消息处理 {page && `（${page.total}）`}</h2>
         <label>
-          来源{' '}
-          <select value={source} onChange={e => navigate('source', e.target.value)}>
+          平台{' '}
+          <select disabled={!!batch} value={platform} onChange={e => navigate('platform', e.target.value)}>
             <option value="">全部</option>
-            <option value="reply">收到的评论</option>
-            <option value="dm">收到的私信</option>
-            <option value="follow">关注通知</option>
+            {platformIds.map(id => <option key={id} value={id}>{platforms[id]}</option>)}
           </select>
         </label>
         <label>
-          状态{' '}
-          <select value={state} onChange={e => navigate('state', e.target.value)}>
+          来源{' '}
+          <select disabled={!!batch} value={source} onChange={e => navigate('source', e.target.value)}>
             <option value="">全部</option>
-            {Object.entries(states).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
+            {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
-        <Button size="sm" variant="outline" onClick={refresh}>
-          刷新
-        </Button>
-      </header>
-      {error && <p role="alert">{error}</p>}
-      {!page && !error && <p role="status">正在读取消息…</p>}
-      {selected && (
-        <MessageDetail
-          key={selected}
-          ctx={ctx}
-          id={selected}
-          revision={revision}
-          saved={() => {
-            navigate('record', '')
+        <div className="inline-flex items-center gap-0.5">
+          <Button className="rounded-r-none" disabled={!!batch || syncing || !pullPlatforms.length} size="sm" onClick={() => void receive()}>{syncing ? '正在接收…' : '接收平台通知'}</Button>
+          <details className="relative">
+            <Button asChild className="rounded-l-none" size="icon-xs">
+              <summary aria-label="选择拉取平台" title="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true" className="h-2 w-3 bg-white [clip-path:polygon(0_0,100%_0,50%_100%)]" />
+              </summary>
+            </Button>
+            <fieldset aria-label="拉取平台" disabled={syncing} className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow">
+              {platformIds.map(id => <label key={id} className="flex items-center gap-2">
+                <input type="checkbox" checked={pullPlatforms.includes(id)} onChange={event => {
+                  const checked = event.target.checked
+                  setPullPlatforms(previous => checked ? [...previous, id] : previous.filter(value => value !== id))
+                }} />
+                {platforms[id]}
+              </label>)}
+            </fieldset>
+          </details>
+        </div>
+        <MessageBatchActions
+          busy={batch}
+          complete={(operation, count) => {
+            if (operation === 'generate' && count > 0) navigate('state', 'flow_review')
             refresh()
           }}
+          ctx={ctx}
+          disabled={syncing}
+          platform={platform}
+          report={setNotice}
+          setBusy={setBatch}
+          source={source}
         />
-      )}
-      {page?.items.length === 0 && <p>当前没有符合条件的消息。</p>}
-      {page?.items.map(row => (
-        <button
-          className="block w-full rounded border p-3 text-left"
-          key={row.id}
-          onClick={() => navigate('record', selected === row.id ? '' : row.id)}
-        >
-          <span className="text-sm font-medium">
-            {({ dm: '私信', reply: '评论', follow: '关注通知' } as Record<string, string>)[row.kind] || '历史消息'} · {states[row.state]}
-          </span>
-          <span className="ml-3 text-xs text-muted-foreground">{row.kind === 'follow' && '首次发现 '}{formatTimestamp(row.created)}</span>
-          <p className="line-clamp-2">{row.text || '历史记录缺少原文'}</p>
-        </button>
-      ))}
-      {page?.next && <Button onClick={() => navigate('before', String(page.next))}>更早消息</Button>}
-      {before !== '0' && (
-        <Button variant="ghost" onClick={() => navigate('before', '')}>
-          返回最新
-        </Button>
-      )}
+      </header>
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+      {!page && !error && <p role="status">正在读取消息…</p>}
+      {page && <MessageRows items={page.items} selected={selected} toggle={id => navigate('record', id)}
+        detail={selected ? <MessageDetail embedded={page.items.some(row => row.id === selected)} key={selected} ctx={ctx} id={selected} revision={revision} saved={refresh} /> : null} />}
+      {page && <SourcePagination label="互动消息分页" key={page.page} page={page.page} totalPages={page.total_pages}
+        onPageChange={value => navigate('page', String(value))} />}
     </section>
   )
 }
 
+interface MessageRowsProps {
+  items: Message[]
+  selected: string
+  toggle: (id: string) => void
+  detail: ReactNode
+}
+
+function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
+  return <>
+    {selected && !items.some(row => row.id === selected) && detail}
+    {items.length === 0 && <p>当前没有符合条件的消息。</p>}
+    {items.map(row => (
+      <div key={row.id} className="rounded border">
+        <button
+          className="block w-full rounded p-3 text-left"
+          aria-expanded={selected === row.id}
+          onClick={() => toggle(selected === row.id ? '' : row.id)}
+        >
+          <span className="inline-flex items-center gap-1.5 align-middle text-sm font-medium">
+            <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
+            <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
+            {sources[row.kind] || '历史通知'}{messageStatus(row) && ' · ' + messageStatus(row)}
+          </span>
+          {row.platform_time && <span className="ml-3 text-xs text-muted-foreground">{row.platform_time}</span>}
+          {row.read_only && <span className="ml-3 text-xs text-muted-foreground">由「{row.owner_topic}」处理</span>}
+          <p className={selected === row.id ? 'whitespace-pre-wrap' : 'line-clamp-2'}>{row.text || '历史记录缺少原文'}</p>
+        </button>
+        {selected === row.id && detail}
+      </div>
+    ))}
+  </>
+}
+
+function statusFilter(value: string | null) {
+  if (!value) return ''
+  if (Object.keys(reviewStates).some(key => value === 'flow_' + key)) return value
+  const previous: Record<string, FlowState> = {
+    attention: 'generate', auto: 'generate', manual: 'generate', working: 'generate', sending: 'verify',
+    verify: 'verify', followed: 'done', replied: 'done', handled: 'done', ignored: 'done'
+  }
+  return previous[value] ? 'flow_' + previous[value] : ''
+}
+
+function messageStatus(row: Message) {
+  if (row.kind === 'reaction') return ''
+  return row.flow_state ? reviewStates[row.flow_state] : states[row.state]
+}
+
+function statusPrefix(row: Message) {
+  const label = messageStatus(row)
+  return label ? label + ' · ' : ''
+}
+
+function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
+  if (!row.flow_state || !['reply','follow'].includes(row.kind)) return null
+  return <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only || row.state === 'review_queued'} stage={row.flow_state} />
+}
+
 function MessageDetail({
+  embedded,
   ctx,
   id,
   revision,
   saved
 }: {
+  embedded: boolean
   ctx: PluginContext
   id: string
   revision: number
   saved: () => void
 }) {
-  const owner = useValue(host.state.requestOwner)
-  const directory = useValue($workspaces)[ownerKey(owner)]
   const [row, setRow] = useState<Message>()
-  const [target, setTarget] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef(false)
@@ -174,7 +287,6 @@ function MessageDetail({
   }, [])
   useEffect(() => {
     let live = true
-    setRow(undefined)
     setError('')
     void ctx.rest<Message>('/messages/' + encodeURIComponent(id)).then(
       r => {
@@ -194,7 +306,9 @@ function MessageDetail({
     try {
       await ctx.rest('/messages/' + encodeURIComponent(row.id), {
         method: 'POST',
-        body: { operation, revision: row.revision, target_topic: target }
+        ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
+        ...(operation === 'verify_review' ? { timeoutMs: 900000 } : {}),
+        body: { operation, revision: row.revision }
       })
       if (active.current) saved()
     } catch (e) {
@@ -203,41 +317,35 @@ function MessageDetail({
       if (active.current) setBusy(false)
     }
   }
-  const business = directory?.catalog?.businesses.find(b => b.id === directory.selected?.business_id)
-  const targets =
-    directory?.catalog?.topics.filter(
-      t =>
-        !t.archived &&
-        t.id !== directory.selected?.topic_id &&
-        directory.catalog?.businesses.some(
-          b => !b.archived && b.account === business?.account && b.id === t.business_id
-        )
-    ) || []
   return (
-    <article className="space-y-2 rounded border p-4">
+    <article aria-label="消息详情" className={embedded ? 'space-y-2 px-3 pb-3' : 'space-y-2 rounded border p-3'}>
+      {!row && !error && <p role="status">正在读取详情…</p>}
       {error && <p role="alert">{error}</p>}
       {row && (
         <>
-          <h3 className="font-medium">
-            {states[row.state]} · {row.account || '历史账号未知'}
-          </h3>
-          <p className="whitespace-pre-wrap">{row.text || '历史记录缺少原文'}</p>
+          {embedded ? (
+            <p className="text-sm text-muted-foreground">平台账号 · {row.account || '历史账号未知'}</p>
+          ) : (
+            <>
+              <h3 className="flex items-center gap-1.5 font-medium">
+                <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
+                <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
+                {statusPrefix(row)}{row.account || '历史账号未知'}
+              </h3>
+              {row.platform_time && <p className="text-xs text-muted-foreground">{row.platform_time}</p>}
+              <p className="whitespace-pre-wrap">{row.text || '历史记录缺少原文'}</p>
+            </>
+          )}
+          {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
+          <ReviewPanel row={row} busy={busy} change={change} />
           <FollowerFacts row={row} />
-          {row.reason && <p>处理原因 · {row.reason}</p>}
+          {row.reason && row.kind !== 'reaction' && <p>处理原因 · {row.reason}</p>}
           {row.reply && (
             <p>
               {row.state === 'replied' ? '已回复' : '拟回复'} · {row.reply}
             </p>
           )}
-          {row.action_id && (
-            <details>
-              <summary>平台回执</summary>
-              <pre className="whitespace-pre-wrap">{JSON.stringify(row.receipt, null, 2)}</pre>
-            </details>
-          )}
-          {row.state === 'verify' && row.action && (
-            <ActionManager ctx={ctx} rows={[row.action]} refresh={async () => saved()} onError={setError} />
-          )}
+          <MessageReceipt ctx={ctx} row={row} saved={saved} onError={setError} />
           {!!row.history?.length && (
             <details>
               <summary>处理记录</summary>
@@ -246,7 +354,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
+                      { retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string
                       >
@@ -257,30 +365,6 @@ function MessageDetail({
               ))}
             </details>
           )}
-          {['auto', 'manual', 'working'].includes(row.state) && (
-            <fieldset disabled={busy} className="flex flex-wrap gap-2">
-              <FollowActions row={row} change={change} />
-              {row.state !== 'working' && <Button onClick={() => void change('take')}>人工接手</Button>}
-              {row.kind !== 'follow' && <Button variant="outline" onClick={() => void change('handle')}>
-                标记已处理
-              </Button>}
-              {!row.action_id && targets.length > 0 && (
-                <>
-                  <select aria-label="转交主题" value={target} onChange={e => setTarget(e.target.value)}>
-                    <option value="">选择共用账号的主题</option>
-                    {targets.map(t => (
-                      <option key={t.id} value={t.id}>
-                        {directory?.catalog?.businesses.find(b => b.id === t.business_id)?.name} / {t.name}
-                      </option>
-                    ))}
-                  </select>
-                  <Button disabled={!target} onClick={() => void change('transfer')}>
-                    转交
-                  </Button>
-                </>
-              )}
-            </fieldset>
-          )}
         </>
       )}
     </article>
@@ -288,20 +372,31 @@ function MessageDetail({
 }
 
 
-function FollowerFacts({ row }: { row: Message }) {
-  if (row.kind !== 'follow') return null
-  return <div className="text-sm">
-    <p>首次发现 {formatTimestamp(row.created)} · 平台用户 {row.target || '未知'}</p>
-    <p>{row.state === 'followed' || row.already_following ? '已回关' : row.follows_me ? '对方已关注本账号' : '旧记录缺少关系证据'}</p>
-    <p>匹配条件 · {row.matching_terms?.join('、') || '无匹配项'}</p>
-  </div>
+interface ReceiptProps {
+  ctx: PluginContext
+  row: Message
+  saved: () => void
+  onError: (error: string) => void
 }
 
-function FollowActions({ row, change }: { row: Message; change: (operation: string) => Promise<void> }) {
-  if (row.kind !== 'follow') return null
+function MessageReceipt({ ctx, row, saved, onError }: ReceiptProps) {
+  if (row.read_only || !row.action_id) return null
   return <>
-    <Button disabled={Boolean(row.follow_disabled_reason)} onClick={() => void change('follow')}>按规则回关</Button>
-    <Button variant="outline" onClick={() => void change('ignore')}>忽略</Button>
-    {row.follow_disabled_reason && <span className="text-sm">{row.follow_disabled_reason}</span>}
+    <details>
+      <summary>平台回执</summary>
+      <pre className="whitespace-pre-wrap">{JSON.stringify(row.receipt, null, 2)}</pre>
+    </details>
+    {row.state === 'verify' && row.action && (
+      <ActionManager ctx={ctx} rows={[row.action]} refresh={async () => saved()} onError={onError} />
+    )}
   </>
+}
+
+function FollowerFacts({ row }: { row: Message }) {
+  if (row.kind !== 'follow' || row.platform === 'zhihu') return null
+  return <div className="text-sm">
+    <p>平台用户 {row.target || '未知'}</p>
+    <p>{row.state === 'followed' || row.already_following ? '已回关' : row.follows_me ? '对方已关注本账号' : '旧记录缺少关系证据'}</p>
+    {!row.read_only && <p>匹配条件 · {row.matching_terms?.join('、') || '无匹配项'}</p>}
+  </div>
 }

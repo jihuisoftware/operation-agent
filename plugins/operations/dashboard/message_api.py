@@ -1,8 +1,9 @@
-"""Private, topic-bound received-message workbench."""
+"""Shared account inbox, with operations scoped to the handling topic."""
 
 from fastapi import APIRouter, HTTPException
 
 from .. import messages
+from ..execution_pause import ExecutionPaused
 from ..message_actions import change
 from ..store import Store
 from .request_errors import checked_resource
@@ -11,20 +12,44 @@ router = APIRouter(prefix="/messages")
 
 
 @router.get("")
-def listing(source: str = "", state: str = "", before: int = 0):
-    return checked_resource(lambda: messages.listing(Store(), source, state, before))
+def listing(source: str = "", state: str = "", before: str = "0", platform: str = "", page: int | None = None):
+    return checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform, page=page))
 
 
 @router.get("/{identity:path}")
 def detail(identity: str):
-    return checked_resource(lambda: messages.detail(Store(), identity))
+    def notification():
+        row = messages.detail(Store(), identity, account_view=True)
+        if row["kind"] not in ("reply", "follow", "reaction"):
+            raise KeyError("消息处理页只展示平台通知")
+        return row
+    return checked_resource(notification)
+
+
+@router.post("/sync-notifications")
+def sync_notifications(body: dict | None = None):
+    from ..notification_intake import sync
+    from ..outcomes import StageSkipped
+    try:
+        return checked_resource(lambda: sync(Store(), platform=(body or {}).get("platform", "xiaohongshu")))
+    except (ExecutionPaused, StageSkipped) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/{identity}")
 def update(identity: str, body: dict):
     try:
-        return change(Store(), identity, body)
-    except messages.Conflict as exc:
+        from ..message_review import decide
+        store = Store()
+        if body.get('operation') in ('generate', 'approve', 'reject', 'verify_review', 'retry_review'):
+            return decide(store, identity, body)
+        row = messages.detail(store, identity)
+        if row["kind"] == "dm":
+            raise ValueError("私信不属于平台通知")
+        if row["kind"] in ("reaction", "follow", "reply") or row["state"].startswith("review_"):
+            raise ValueError("此类通知使用 AI 方案审核流程")
+        return change(store, identity, body)
+    except (messages.Conflict, ExecutionPaused) as exc:
         raise HTTPException(409, str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

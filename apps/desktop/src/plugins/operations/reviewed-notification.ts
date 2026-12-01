@@ -1,0 +1,115 @@
+import { type BrowserExecution, BrowserExecutionError } from './browser-execution'
+import { navigateGuest } from './browser-navigation'
+import { SCRIPT_MS, READINESS_MS } from './browser-timeouts'
+import { waitForRead } from './browser-wait'
+import { inspectLoginPage } from './login-page'
+import { notificationPage, readNotificationRow } from './notification-page'
+import { reviewedRow, type ReviewAction, type ReviewPhase, type ReviewTarget } from './reviewed-notification-page'
+import type { Api, BrowserCommand, Guest } from './types'
+import { zhihuAccount, zhihuSources, zhihuTab } from './zhihu-notifications'
+
+export async function executeReviewed(
+  command: BrowserCommand,
+  guest: Guest,
+  api: Api,
+  worker: string,
+  execution: BrowserExecution,
+  sleep: (ms: number) => Promise<unknown>
+) {
+  const payload = command.payload
+  const verified: Partial<Record<ReviewAction, string>> = { ...payload.previously_verified }
+  const check = async (submitting = false) => {
+    execution.assert()
+    try {
+      await api('/worker/message-review-check', { command_id: command.id, worker, submitting })
+    } catch (error) {
+      execution.assert()
+      throw new BrowserExecutionError(String(error), 'REVIEW_CHECK_FAILED')
+    }
+    execution.assert()
+  }
+  const run = <T>(code: string): Promise<T> =>
+    execution.wait(() => guest.executeJavaScript(code), SCRIPT_MS, true, '核对原通知')
+  const wait = (read: () => Promise<boolean>) => waitForRead(read, Boolean, READINESS_MS, false, sleep, execution)
+  try {
+    await check()
+    const zhihu = payload.platform === 'zhihu'
+    const url = zhihu ? 'https://www.zhihu.com/notifications' : 'https://www.xiaohongshu.com/notification'
+    await navigateGuest(guest, url, sleep, execution, true)
+    const identity = zhihu
+      ? '(() => (' + zhihuAccount.toString() + ')(false))'
+      : '(() => (' + inspectLoginPage.toString() + ')("xiaohongshu").account_id)'
+    if (zhihu) await run('(' + zhihuAccount.toString() + ')(true)')
+    await wait(async () => (await run<string>(identity + '()')) === payload.account_id)
+    const source = payload.source as 'reply' | 'follow'
+    await wait(() =>
+      zhihu
+        ? run('(' + zhihuTab.toString() + ')(' + JSON.stringify(zhihuSources[source]) + ',true)')
+        : run(
+            '(' +
+              notificationPage.toString() +
+              ')(' +
+              JSON.stringify(source) +
+              ',true,(' +
+              readNotificationRow.toString() +
+              ')).ready'
+          )
+    )
+    const target: ReviewTarget = {
+      platform: payload.platform,
+      account: payload.account_id,
+      target: payload.target,
+      key: payload.item.notification_key,
+      reply: payload.proposal.reply,
+      source
+    }
+    const step = (action: ReviewAction, phase: ReviewPhase) =>
+      run<boolean | null>(
+        '(' +
+          reviewedRow.toString() +
+          ')(' +
+          [
+            JSON.stringify(target),
+            JSON.stringify(action),
+            JSON.stringify(phase),
+            '(' + readNotificationRow.toString() + ')',
+            identity
+          ].join(',') +
+          ')'
+      )
+    const notApplied: ReviewAction[] = []
+    for (const action of payload.proposal.actions as ReviewAction[]) {
+      await check()
+      if (verified[action]) continue
+      if (payload.verify_only) {
+        const observed = await step(action, 'verify')
+        if (observed === null) return { state: 'unknown', verified, error: '原通知未提供明确的执行结果' }
+        if (observed) verified[action] = '平台原通知已确认'
+        else notApplied.push(action)
+        continue
+      }
+      if (!(await step(action, 'observe'))) {
+        if (action === 'reply') await step(action, 'prepare')
+        await check(true)
+        await execution.submission()
+        const acknowledged = await step(action, 'commit')
+        if (acknowledged) {
+          verified[action] = '平台已确认该动作'
+          continue
+        }
+      }
+      await wait(async () => (await step(action, 'observe')) === true)
+      verified[action] = '平台原通知已确认'
+    }
+    if (notApplied.length) {
+      return { state: 'failed', verified, not_applied: notApplied, error: '核验结果：平台显示动作未完成，可重新执行' }
+    }
+    return { state: 'confirmed', verified, evidence: '批准动作均已核验' }
+  } catch (error) {
+    const failure = execution.failure(error)
+    if (failure.error_code === 'REVIEW_CHECK_FAILED' && !failure.submitted) {
+      return { ...failure, state: 'failed', verified }
+    }
+    return { ...failure, verified }
+  }
+}

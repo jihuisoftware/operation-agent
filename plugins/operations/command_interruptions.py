@@ -9,6 +9,8 @@ from .store import encoded
 def dispatch_state(db, command):
     if command['worker'] is None:
         return 'not_started'
+    if command['kind'] == 'message_review':
+        return 'read_only' if json.loads(command['payload']).get('verify_only') else 'submission_started'
     if command['kind'] not in {'publish', 'interact'}:
         return 'read_only'
     # A claimed write without a terminal receipt is not proof of non-submission.
@@ -32,6 +34,9 @@ def expire(store, db):
         if cancelled:
             result = cancellation_receipt(db, command, result)
         db.execute('UPDATE commands SET state=?,result=? WHERE id=?', ('unknown' if uncertain else 'cancelled' if cancelled else 'interrupted', encoded(result), command['id']))
+        if command['kind'] == 'message_review':
+            from .message_review import accept_receipt
+            accept_receipt(store, db, command, result)
         if command['action_id']:
             db.execute('UPDATE actions SET state=?,result=? WHERE id=?', ('unknown' if uncertain else 'cancelled' if cancelled else 'blocked', encoded(result), command['action_id']))
         release_account(store, db, command['id'], command['worker'])

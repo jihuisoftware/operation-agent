@@ -4,4 +4,4 @@ TIMES = {"research": ["09:00"], "organize": ["09:10"], "analytics": ["09:12"], "
          "comments": ["11:00", "15:00", "19:00"], "dm": ["11:00", "15:00", "19:00"],
          "follow": ["11:00", "15:00", "19:00"], "report": ["21:00"]}
 ACTION_MODULE = {"publish": "publish", "comment": "comments", "reply": "comments", "dm": "dm", "follow": "follow"}
-EXTERNAL = frozenset({"publish", "comments", "dm", "follow"})
+EXTERNAL = frozenset({"publish", "comments", "follow"})

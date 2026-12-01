@@ -6,8 +6,8 @@ import { bindScopeRoute, chooseScope, ownerKey, type WorkspaceCatalog } from './
 
 export function useWorkspaceRouting(ctx: PluginContext, owner: CronBlueprintOwner, catalog?: WorkspaceCatalog) {
   const [params, setParams] = useSearchParams()
-  const query = params.toString()
-  const key = ownerKey(owner) + ':' + query
+  const business = params.get('business_id'), topic = params.get('topic_id')
+  const key = JSON.stringify([ownerKey(owner), business, topic])
   const [resolved, setResolved] = useState<{ key: string; error?: string } | null>(null)
   const loaded = Boolean(catalog)
   const [previousOwner, setPreviousOwner] = useState(ownerKey(owner))
@@ -38,10 +38,7 @@ export function useWorkspaceRouting(ctx: PluginContext, owner: CronBlueprintOwne
     let disposed = false
 
     const resolve = async () => {
-      const values = new URLSearchParams(query)
-      const business = values.get('business_id'), topic = values.get('topic_id')
-
-      if (values.has('business_id') || values.has('topic_id')) {
+      if (business !== null || topic !== null) {
         // The server is authoritative; do not default a malformed link to another scope.
         if (!business || !topic) { throw new Error('链接缺少业务或主题归属') }
         await ctx.rest('/policy?' + new URLSearchParams({ business_id: business, topic_id: topic }), { owner })
@@ -55,7 +52,7 @@ export function useWorkspaceRouting(ctx: PluginContext, owner: CronBlueprintOwne
     void resolve().catch(reason => { if (!disposed) { setResolved({ key, error: String(reason) }) } })
 
     return () => { disposed = true }
-  }, [ctx, owner, query, key, loaded, changedOwner, setParams])
+  }, [ctx, owner, business, topic, key, loaded, changedOwner])
 
   return { ready: resolved?.key === key, error: resolved?.key === key ? resolved.error : '' }
 }

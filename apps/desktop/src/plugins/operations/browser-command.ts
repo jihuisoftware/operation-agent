@@ -7,6 +7,9 @@ import { BACKEND_MS } from './browser-timeouts'
 import { createBrowserTrace } from './browser-trace'
 import type { Api, BrowserCommand, Guest } from './types'
 
+import { executeReviewed } from './reviewed-notification'
+import { receiveZhihu } from './zhihu-notifications'
+
 export interface ActiveBrowserExecution { pending: Promise<unknown> | null; worker?: string; context?: BrowserExecution | null }
 
 export async function runBrowserCommand(command: BrowserCommand, guest: Guest, api: Api, worker: string,
@@ -28,6 +31,18 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
     }
 
     context.assert()
+
+    if (command.payload.kind === 'dm' || (command.kind === 'message_review' && command.payload.source === 'dm')) {
+      return { state: 'blocked', submitted: false, error: '互动仅处理通知，历史私信任务已停止' }
+    }
+
+    if (command.kind === 'message_review') {
+      return executeReviewed(command, guest, api, worker, context, sleep)
+    }
+
+    if (command.kind === 'account' && command.payload.readonly_inventory === 'zhihu_notifications') {
+      return receiveZhihu(command, guest, api, context, sleep)
+    }
 
     return trace.step('execution', () => executeBrowser(command, guest, api, sleep, trace, worker, context))
   }, Math.max(1, command.expires * 1000 - Date.now()))
