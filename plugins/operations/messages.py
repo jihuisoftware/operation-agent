@@ -238,25 +238,20 @@ def query(store, kind="", state="", platform=""):
     return " FROM " + projection(store) + " WHERE topic=?" + condition, [owner(store), owner(store), *args]
 
 
-def listing(store, kind="", state="", before=0, *, account_view=False, platform=""):
-    from .message_time import ordered_page
+def listing(store, kind="", state="", before=0, *, account_view=False, platform="", page=None):
+    from .message_time import listing_page
     initialize(store)
     if state == "transferred":
         from .message_actions import transfers
 
-        return transfers(store, kind, before, platform, notifications_only=account_view)
+        return transfers(store, kind, before, platform, notifications_only=account_view, page=page)
     source, args = (account_query if account_view else query)(store, kind, state, platform)
     if account_view:
         source += " AND kind IN ('reply','follow','reaction','zhihu:reply','zhihu:follow','zhihu:reaction')"
     with store.connection() as db:
         db.execute("BEGIN")
-        total = db.execute("SELECT count(*)" + source, args).fetchone()[0]
-        rows, cursor = ordered_page(db, source, args, before)
-    return {
-        "total": total,
-        "items": [present(r) for r in rows],
-        "next": cursor,
-    }
+        rows, info = listing_page(db, source, args, before, page)
+    return {**info, "items": [present(r) for r in rows]}
 
 
 def present(row, detailed=False):

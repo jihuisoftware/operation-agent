@@ -11,8 +11,8 @@ router = APIRouter(prefix="/messages")
 
 
 @router.get("")
-def listing(source: str = "", state: str = "", before: str = "0", platform: str = ""):
-    return checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform))
+def listing(source: str = "", state: str = "", before: str = "0", platform: str = "", page: int | None = None):
+    return checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform, page=page))
 
 
 @router.get("/{identity:path}")

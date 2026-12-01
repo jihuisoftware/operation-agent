@@ -219,3 +219,23 @@ it('approves the current topic’s pending proposals across pages only after bat
     confirm.mockRestore()
   }
 })
+
+it('jumps to a numbered message page and resets to the first page after filtering', async () => {
+  const rest = vi.fn(async (path: string) => {
+    const q = new URL(path, 'http://local').searchParams
+    const page = Number(q.get('page'))
+    return {items: [{id: String(page), kind:'reaction', text:'当前消息页 ' + page}],
+      total:21, page, total_pages:3, next:null}
+  })
+  render(<MemoryRouter initialEntries={['/interactions']}>
+    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', {name:'末页'}))
+  await screen.findByText('当前消息页 3')
+  expect(screen.getByText('第 3 页 / 共 3 页')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('跳转页码'), {target:{value:'2'}})
+  fireEvent.click(screen.getByRole('button', {name:'跳转'}))
+  await screen.findByText('当前消息页 2')
+  fireEvent.change(screen.getByLabelText('来源'), {target:{value:'reaction'}})
+  await screen.findByText('当前消息页 1')
+})

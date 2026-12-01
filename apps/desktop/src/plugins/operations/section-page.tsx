@@ -119,7 +119,7 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'selected', 'action', 'before', 'source', 'state']) { next.delete(field) }
+      for (const field of ['record', 'selected', 'action', 'before', 'page', 'source', 'state']) { next.delete(field) }
 
       return next
     })

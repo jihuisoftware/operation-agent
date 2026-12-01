@@ -86,8 +86,8 @@ def transfer_target(store, db, row, topic):
     return topic
 
 
-def transfers(store, kind, before, platform="", *, notifications_only=False):
-    from .message_time import ordered_page
+def transfers(store, kind, before, platform="", *, notifications_only=False, page=None):
+    from .message_time import listing_page
     if kind not in ("", "dm", "reply", "follow", "reaction"):
         raise ValueError("未知消息类型")
     if platform not in ("", "zhihu", "xiaohongshu"):
@@ -101,12 +101,10 @@ def transfers(store, kind, before, platform="", *, notifications_only=False):
         params.append(platform)
     with store.connection() as db:
         db.execute("BEGIN")
-        total = db.execute("SELECT count(*)" + match, params).fetchone()[0]
-        rows, cursor = ordered_page(db, match, params, before, payload="data", tie="id")
+        rows, info = listing_page(db, match, params, before, page, payload="data", tie="id")
     return {
         "items": [{**json.loads(r["data"]), "id": "transfer-" + str(r["id"])} for r in rows],
-        "total": total,
-        "next": cursor,
+        **info,
     }
 
 

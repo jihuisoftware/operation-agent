@@ -57,7 +57,7 @@ def observation_time():
     return datetime.now(ZoneInfo("Asia/Shanghai"))
 
 
-def ordered_page(db, source, args, before, *, payload="item", tie="cursor"):
+def ordered_page(db, source, args, before, *, payload="item", tie="cursor", limit=25, offset=0):
     # The secondary key disambiguates dates/times shared by many events. Unknowns sort last.
     clock = f"COALESCE(json_extract({payload}, '$.platform_time_sort'), -1)"
     condition = ""
@@ -76,6 +76,20 @@ def ordered_page(db, source, args, before, *, payload="item", tie="cursor"):
         condition = f" AND ({clock}, {tie}) < (?, ?)"
         values.extend(boundary)
     rows = db.execute(f"SELECT *, {clock} AS sort_time" + source + condition +
-                      f" ORDER BY sort_time DESC, {tie} DESC LIMIT 26", values).fetchall()
-    cursor = f"{rows[24]['sort_time']}:{rows[24][tie]}" if len(rows) > 25 else None
-    return rows[:25], cursor
+                      f" ORDER BY sort_time DESC, {tie} DESC LIMIT ? OFFSET ?", (*values, limit + 1, offset)).fetchall()
+    cursor = f"{rows[limit - 1]['sort_time']}:{rows[limit - 1][tie]}" if len(rows) > limit else None
+    return rows[:limit], cursor
+
+def listing_page(db, source, args, before, page, *, payload="item", tie="cursor"):
+    total = db.execute("SELECT count(*)" + source, args).fetchone()[0]
+    info = {"total": total}
+    if page is None:
+        rows, cursor = ordered_page(db, source, args, before, payload=payload, tie=tie)
+    else:
+        size = 10
+        pages = max(1, (total + size - 1) // size)
+        current = min(max(1, page), pages)
+        info.update(page=current, total_pages=pages)
+        rows, cursor = ordered_page(db, source, args, 0, payload=payload, tie=tie,
+                                    limit=size, offset=(current - 1) * size)
+    return rows, {**info, "next": cursor}

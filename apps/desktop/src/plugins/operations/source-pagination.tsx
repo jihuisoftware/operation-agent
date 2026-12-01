@@ -1,19 +1,21 @@
 import { Button, Input } from '@hermes/plugin-sdk'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 interface SourcePaginationProps {
+  label?: string
   page: number
   totalPages: number
   onPageChange: (page: number) => void
 }
 
-export function SourcePagination({ page, totalPages, onPageChange }: SourcePaginationProps) {
+export function SourcePagination({ label = "来源素材分页", page, totalPages, onPageChange }: SourcePaginationProps) {
+  const id = useId()
   const [target, setTarget] = useState(String(page))
   const value = Number(target)
   const valid = target.trim() !== '' && Number.isInteger(value) && value >= 1 && value <= totalPages
 
   return (
-    <nav aria-label="来源素材分页" className="flex flex-wrap items-center gap-3 pb-6">
+    <nav aria-label={label} className="flex flex-wrap items-center gap-3 pb-6">
       <Button disabled={page <= 1} onClick={() => onPageChange(1)} variant="outline">
         首页
       </Button>
@@ -39,13 +41,13 @@ export function SourcePagination({ page, totalPages, onPageChange }: SourcePagin
           }
         }}
       >
-        <label className="text-sm" htmlFor="source-page-number">
+        <label className="text-sm" htmlFor={id}>
           跳至
         </label>
         <Input
           aria-label="跳转页码"
           className="w-20"
-          id="source-page-number"
+          id={id}
           max={totalPages}
           min={1}
           onChange={event => setTarget(event.target.value)}

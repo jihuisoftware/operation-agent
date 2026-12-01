@@ -224,3 +224,18 @@ def test_message_api_shares_reads_by_bound_account_but_keeps_handling_with_owner
             db.execute("UPDATE accounts SET identity='replacement' WHERE id=?", (source.scope["account"],))
         assert client.get(path, params=peer).status_code == 404
         assert client.get(url, params=peer).json()["total"] == 0
+
+
+def test_numbered_notification_pages_preserve_order_filters_and_cursor_consumers(tmp_path):
+    store = Store(tmp_path / "paged.db")
+    items = [{"id": str(i), "text": str(i), "platform_time_sort": 100} for i in range(27)]
+    messages.read_items(store, "reply", "me", items, auto=False, day="2026-12-01")
+    first = messages.listing(store, account_view=True)
+    rest = messages.listing(store, before=first["next"], account_view=True)
+    pages = [messages.listing(store, page=n, account_view=True) for n in (1, 2, 99)]
+    assert [p["page"] for p in pages] == [1, 2, 3]
+    assert all(p["total_pages"] == 3 for p in pages)
+    assert [len(p["items"]) for p in pages] == [10, 10, 7]
+    assert [row for p in pages for row in p["items"]] == first["items"] + rest["items"]
+    empty = messages.listing(store, kind="follow", page=3, account_view=True)
+    assert (empty["page"], empty["total_pages"], empty["items"]) == (1, 1, [])

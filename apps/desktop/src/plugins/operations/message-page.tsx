@@ -6,6 +6,7 @@ import { ActionManager } from './management'
 import { MessageBatchActions, type BatchOperation } from './message-batch-actions'
 import { MessageReview, reviewStates, type FlowState, type Proposal } from './message-review'
 import { PlatformAppIcon } from './platform-app-icon'
+import { SourcePagination } from './source-pagination'
 import type { RecordRow } from './types'
 
 const states: Record<string, string> = {
@@ -56,7 +57,8 @@ interface Message {
 interface Page {
   items: Message[]
   total: number
-  next: string | null
+  page: number
+  total_pages: number
 }
 
 export function MessagePage({ ctx }: { ctx: PluginContext }) {
@@ -65,7 +67,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
     state = statusFilter(params.get('state')),
     selected = params.get('record') || ''
-  const before = params.get('before') || '0'
+  const pageNumber = params.get('page') || '1'
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -99,16 +101,17 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     setParams(previous => {
       const next = new URLSearchParams(previous)
       if (key !== 'record') next.delete('record')
-      if (key !== 'before' && key !== 'record') next.delete('before')
+      next.delete('before')
+      if (key !== 'record' && key !== 'page') next.delete('page')
       if (value) next.set(key, value)
       else next.delete(key)
       return next
     }, { preventScrollReset: key === 'record' })
-  useEffect(() => { setPage(undefined) }, [ctx, platform, source, state, before])
+  useEffect(() => { setPage(undefined) }, [ctx, platform, source, state, pageNumber])
   useEffect(() => {
     let live = true
     setError('')
-    void ctx.rest<Page>('/messages?' + new URLSearchParams({ platform, source, state, before })).then(
+    void ctx.rest<Page>('/messages?' + new URLSearchParams({ platform, source, state, page: pageNumber })).then(
       value => {
         if (live) setPage(value)
       },
@@ -119,7 +122,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     return () => {
       live = false
     }
-  }, [ctx, platform, source, state, before, revision])
+  }, [ctx, platform, source, state, pageNumber, revision])
 
   const waiting = page?.items.some(row => ['review_queued', 'review_verify'].includes(row.state))
   useEffect(() => {
@@ -156,13 +159,14 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
             {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
-        <div className="inline-flex items-center">
-          <Button disabled={!!batch || syncing || !pullPlatforms.length} size="sm" onClick={() => void receive()}>{syncing ? '正在接收…' : '接收平台通知'}</Button>
+        <div className="inline-flex items-center gap-0.5">
+          <Button className="rounded-r-none" disabled={!!batch || syncing || !pullPlatforms.length} size="sm" onClick={() => void receive()}>{syncing ? '正在接收…' : '接收平台通知'}</Button>
           <details className="relative">
-            <summary aria-label="选择拉取平台" title="选择拉取平台"
-              className="flex size-6 cursor-pointer list-none items-center justify-center rounded text-xs [&::-webkit-details-marker]:hidden">
-              <span aria-hidden="true">▾</span>
-            </summary>
+            <Button asChild className="rounded-l-none" size="icon-xs">
+              <summary aria-label="选择拉取平台" title="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true" className="h-2 w-3 bg-white [clip-path:polygon(0_0,100%_0,50%_100%)]" />
+              </summary>
+            </Button>
             <fieldset aria-label="拉取平台" disabled={syncing} className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow">
               {platformIds.map(id => <label key={id} className="flex items-center gap-2">
                 <input type="checkbox" checked={pullPlatforms.includes(id)} onChange={event => {
@@ -193,12 +197,8 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       {!page && !error && <p role="status">正在读取消息…</p>}
       {page && <MessageRows items={page.items} selected={selected} toggle={id => navigate('record', id)}
         detail={selected ? <MessageDetail embedded={page.items.some(row => row.id === selected)} key={selected} ctx={ctx} id={selected} revision={revision} saved={refresh} /> : null} />}
-      {page?.next && <Button onClick={() => navigate('before', String(page.next))}>更早消息</Button>}
-      {before !== '0' && (
-        <Button variant="ghost" onClick={() => navigate('before', '')}>
-          返回最新
-        </Button>
-      )}
+      {page && <SourcePagination label="互动消息分页" key={page.page} page={page.page} totalPages={page.total_pages}
+        onPageChange={value => navigate('page', String(value))} />}
     </section>
   )
 }
