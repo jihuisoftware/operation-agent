@@ -11,10 +11,10 @@ def generate(args, **kwargs):
     if not isinstance(ticket, str) or not re.fullmatch(r'cover-[a-zA-Z0-9_-]{1,100}', ticket):
         raise ValueError('无效的封面任务')
     folder = plugin_data_dir('cover-designer') / 'exchange' / ticket
-    spec = json.loads((folder / 'request.json').read_text(encoding='utf-8'))
+    spec = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
     if spec['phase'] == 'design':
         from .design_agent import select
-        return json.dumps({'ticket': ticket, **select(spec['brief'])}, ensure_ascii=False)
+        return json.dumps({'ticket': ticket, **select(spec['brief'], folder / 'input' if (folder / 'input').is_file() else None)}, ensure_ascii=False)
     if spec['phase'] == 'template':
         from .cover_renderer import render
         from .cover_variants import cover_font

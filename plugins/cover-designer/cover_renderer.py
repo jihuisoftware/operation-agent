@@ -25,7 +25,6 @@ def common(draw, spec, path, colors, *, dark=False):
     draw.rounded_rectangle((72, 76, 106, 110), radius=8, fill=color)
     label(draw, spec['eyebrow'], path, (126, 76), color, 32)
     draw.line((72, 1310, 1008, 1310), fill=color, width=2)
-    label(draw, '内容笔记', path, (72, 1340), color, 24)
 
 
 def subtitle(draw, spec, path, y, color, width=896, x=80):

@@ -54,6 +54,11 @@ def normalized(value, article_title, *, strict=False):
     if strict and (len(words) > 3 or any(len(word) > LIMITS['keyword'] for word in words)):
         raise ValueError('封面关键词最多 3 项，每项不超过 12 字')
     result['keywords'] = list(dict.fromkeys(word[:LIMITS['keyword']] for word in words))[:3]
+    return {**result, **layout(value, article_title, strict=strict)}
+
+
+def layout(value, article_title, *, strict):
+    result = {}
     inferred = 'comparison' if '对比' in article_title else 'checklist' if any(word in article_title for word in ('步骤', '清单', '教程', '指南')) else 'editorial'
     for key, choices, default in (('template', TEMPLATES, inferred), ('palette', PALETTES, 'pink' if value.get('template') == 'cartoon' else 'blue'), ('size', ('normal', 'large'), 'normal')):
         chosen = value.get(key, default)

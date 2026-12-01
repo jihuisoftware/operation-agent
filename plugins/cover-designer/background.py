@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def generate(prompt, *, aspect_ratio='landscape'):
-    future = _POOL.submit(copy_context().run, _generate, prompt, aspect_ratio)
+    future = _POOL.submit(copy_context().run, _generate, prompt + '\n仅绘制底图，不添加文字、标题、字幕、标语或标签。', aspect_ratio)
     try:
         return future.result(timeout=360)
     except TimeoutError as exc:

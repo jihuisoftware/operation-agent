@@ -36,7 +36,6 @@ def torn_oval(draw, center, radius, angle, seed):
 
 def paper_collage(draw, spec, path, colors):
     from .cover_xiaohongshu import paper, tint
-    from .cover_typography import font_at
     paper(draw, tint(colors['accent'], .9))
     for center, radius, angle, seed in (
         ((465, 665), (385, 380), 25, 17), ((645, 650), (355, 370), -20, 19),
@@ -45,7 +44,6 @@ def paper_collage(draw, spec, path, colors):
         torn_oval(draw, center, radius, angle, seed)
     draw.ellipse((742, 226, 876, 360), fill=tint(colors['accent'], .64))
     draw.ellipse((753, 237, 865, 349), outline=tint(colors['accent'], .15), width=2)
-    draw.text((809, 293), '随手记', font=font_at(path, 24), fill=colors['ink'], anchor='mm')
 
 
 def highlighter(draw, spec, path, colors):

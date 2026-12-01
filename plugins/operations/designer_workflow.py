@@ -39,18 +39,26 @@ def design_cover(store, job):
     from .writing_document import project
     draft = check_current(store, job)
     policy = store.policy()[1]
-    body = project(draft['document'])['body'] if job['kind'] == 'writing' else draft['body']
-    referenced = set(draft.get('asset_ids', []))
+    manuscript = project(draft['document']) if job['kind'] == 'writing' else draft
+    body = manuscript['body']
+    ordered = manuscript.get('asset_ids', [])
+    referenced = set(ordered)
     if draft.get('cover_asset_id'):
         referenced.add(draft['cover_asset_id'])
     from .model_inputs import assets
     existing = assets([a for a in store.objects('asset') if a['id'] in referenced and a.get('authorized') and not a.get('revoked')]) if referenced else []
     brief = {'existing_images': existing[:18], **job['spec'], 'body': job.get('excerpt') or body[:6000], 'audience': policy.get('audience'), 'channel': '小红书',
              'has_background': bool(job.get('background')), 'image_model': not no_image_model() and not (job['automatic'] and policy.get('image_mode') == 'basic')}
+    available = {a['id'] for a in existing}
+    originals = {a['id'] for a in existing if not any(a.get(key) for key in
+                 ('generated_typography', 'designer_cover', 'generated_magazine'))}
+    reference = (job.get('background') or next((key for key in ordered if key in originals), None)
+                 or next((key for key in [draft.get('cover_asset_id'), *ordered] if key in available), None))
+    brief['topic'] = policy.get('topic', '')
     job['rounds'] = []
     for _ in range(3):
         check_current(store, job)
-        choice = model_step(store, job, 'design', brief)
+        choice = model_step(store, job, 'design', brief, asset_bytes(store, reference) if reference else None)
         job.update(design=choice['design'], panel=choice['panel'])
         check_current(store, job)
         prompt = choice.get('background_prompt')
@@ -65,7 +73,7 @@ def design_cover(store, job):
             raise ValueError('候选封面没有变化，请人工核对上一轮意见')
         check_current(store, job)
         try:
-            review = model_step(store, job, 'review', {'title': brief['title'], 'body': brief['body'][:1500]},
+            review = model_step(store, job, 'review', {'title': brief['title'], 'subtitle': brief.get('subtitle', ''), 'body': brief['body'][:1500]},
                                 asset_bytes(store, asset))['review']
         except Exception as exc:
             logging.getLogger(__name__).exception('Cover candidate review failed for %s', job['id'])

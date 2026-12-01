@@ -70,7 +70,6 @@ def printed(draw, spec, path, colors):
     draw.line((130, 1210, 950, 1210), fill=tint(colors['accent'], .7), width=2)
     draw.ellipse((820, 180, 950, 310), fill=tint(colors['accent'], .64))
     draw.ellipse((830, 190, 940, 300), outline=colors['accent'], width=2)
-    draw.text((885, 245), '随手记', font=font_at(path, 24), fill=colors['ink'], anchor='mm')
 
 
 def doodle(draw, spec, path, colors):

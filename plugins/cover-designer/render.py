@@ -24,6 +24,19 @@ def compose(folder, spec):
     with Image.open(folder / 'input') as picture:
         image = ImageOps.fit(ImageOps.exif_transpose(picture).convert('RGB'), (1080, 1440),
                              centering=(spec['x'], spec['y']))
+    design = spec['design']
+    if design['template'] in ('cartoon', 'xiaohongshu'):
+        from .cover_renderer import render
+        from .cover_variants import cover_font
+        from io import BytesIO
+        # Keep the chosen template intact as a framed card, leaving the photograph visible.
+        raw, _ = render(design, cover_font(design) or spec['font_path'])
+        with Image.open(BytesIO(raw)) as card:
+            tile = ImageOps.expand(card.resize((594, 792), Image.Resampling.LANCZOS), border=8, fill='white')
+        y = 48 if spec.get('panel') == 'top' else image.height - tile.height - 48
+        image.paste(tile, (48, y))
+        image.save(folder / 'cover.jpg', quality=92)
+        return
     path = spec['font_path']
     panel = Image.new('RGBA', image.size)
     draw = ImageDraw.Draw(panel)
