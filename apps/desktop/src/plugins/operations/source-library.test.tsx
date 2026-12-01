@@ -25,6 +25,18 @@ it('shows recorded source metadata without placeholders or stray separators', as
   expect(screen.getByText(/此来源没有采集到图片/)).toBeTruthy()
 })
 
+it('shows the article excerpt and topic on each card, with attribution only when supplied', async () => {
+  const base = { state: 'read', scope_topic: '小户型收纳', excerpt: '来自原文的段落', summary: '整理摘要' }
+  const items = [{ ...base, id: 'a', title: '玄关整理', author: '  ' }, { ...base, id: 'b', title: '厨房整理', author: '李明' }]
+  const rest = vi.fn(async () => ({ items, topic: '收纳', total: 2, selected_count: 0, page: 1, total_pages: 1 }))
+  render(<SourceLibrary ctx={{ rest } as unknown as PluginContext} />)
+  const [anonymous, attributed] = (await screen.findAllByRole('article')).map(card => within(card))
+  expect(anonymous.getByText('来自原文的段落')).toBeTruthy()
+  expect(anonymous.getByText('小户型收纳')).toBeTruthy()
+  expect(anonymous.queryByText(/作者/)).toBeNull()
+  expect(attributed.getByText('李明')).toBeTruthy()
+})
+
 it('jumps directly to the last, first and entered page and resets search to page one', async () => {
   const rest = vi.fn(async (path: string) => {
     const params = new URL(path, 'http://localhost').searchParams

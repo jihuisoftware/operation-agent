@@ -112,7 +112,7 @@ export function SourceDetail({
       }}
       open
     >
-      <DialogContent className="max-h-[85vh] space-y-4 overflow-auto sm:max-w-4xl">
+      <DialogContent className="sm:max-w-4xl" bodyClassName="gap-4">
         <DialogHeader>
           <DialogTitle>{source?.title || '读取图文详情'}</DialogTitle>
           <DialogDescription>原始来源、参考图片和内容引用记录</DialogDescription>
@@ -141,7 +141,7 @@ export function SourceDetail({
               <p className="text-xs text-muted-foreground">此来源没有采集到图片，已保留正文。</p>
             )}
             {source.summary && <p className="rounded-lg bg-muted/30 p-3">{source.summary}</p>}
-            <div className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words select-text">
+            <div className="whitespace-pre-wrap break-words select-text">
               {source.text || source.error || '未取得正文'}
             </div>
             <CopyButton label="复制来源图文记录" text={() => JSON.stringify(source, null, 2)}>

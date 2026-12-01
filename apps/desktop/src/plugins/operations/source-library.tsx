@@ -147,22 +147,19 @@ export function SourceLibrary({
           {!data.items.length && <p>暂无匹配的来源；信息采集完成后会自动显示。</p>}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
             {data.items.map(source => (
-              <article className="min-w-0 space-y-3 rounded-xl bg-muted/20 p-4" key={source.id}>
+              <article className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/20 p-4" key={source.id}>
                 <ReferencePreview ctx={ctx} image={source.images?.find(image => image.id)} />
-                <div className="flex flex-wrap gap-2">
-                  <Badge variant={source.state === 'read' ? 'success' : 'muted'}>
-                    {source.state === 'read' ? '已采集' : '未取得正文'}
-                  </Badge>
+                <h3 className="line-clamp-2 min-h-[2lh] font-medium">{source.title}</h3>
+                <p className="line-clamp-2 break-words text-sm text-muted-foreground">
+                  {source.excerpt || source.summary || source.error || '暂无正文'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="muted">{source.scope_topic?.trim() || '历史资料'}</Badge>
+                  {source.author?.trim() && <span className="truncate text-xs text-muted-foreground">{source.author.trim()}</span>}
                   {source.selected && <Badge>已选复用</Badge>}
+                  {source.state !== 'read' && <Badge variant="muted">未取得正文</Badge>}
                 </div>
-                <h3 className="line-clamp-2 font-medium">{source.title}</h3>
-                <p className="line-clamp-3 text-sm text-muted-foreground">
-                  {source.summary || source.excerpt || source.error || '暂无正文'}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {source.author || '作者未提供'} · {source.scope_topic || '历史资料'}
-                </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="mt-auto flex flex-wrap gap-2">
                   <Button onClick={() => setSelected(source.id)} variant="outline">
                     查看图文
                   </Button>
