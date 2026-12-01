@@ -30,6 +30,7 @@ type Platform = keyof typeof platforms
 const platformIds = Object.keys(platforms) as Platform[]
 
 interface Message {
+  can_retry?: boolean
   flow_state?: FlowState | null
   proposal?: Proposal
   platform?: Platform
@@ -258,7 +259,7 @@ function statusPrefix(row: Message) {
 
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
   if (!row.flow_state || !['reply','follow'].includes(row.kind)) return null
-  return <MessageReview busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only || row.state === 'review_queued'} stage={row.flow_state} />
+  return <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only || row.state === 'review_queued'} stage={row.flow_state} />
 }
 
 function MessageDetail({
@@ -306,6 +307,7 @@ function MessageDetail({
       await ctx.rest('/messages/' + encodeURIComponent(row.id), {
         method: 'POST',
         ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
+        ...(operation === 'verify_review' ? { timeoutMs: 900000 } : {}),
         body: { operation, revision: row.revision }
       })
       if (active.current) saved()
@@ -352,7 +354,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
+                      { retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string
                       >

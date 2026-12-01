@@ -281,10 +281,11 @@ def present(row, detailed=False):
         url=item.get("url", ""),
         revision=f"{row['revision']}:{row['delivery'] or ''}",
     )
-    from .message_review import display_state, review_record
+    from .message_review import display_state, review_record, retry_available
     result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
     if detailed and row["status"] in ("review_pending", "review_queued", "review_verify", "handled"):
         result["proposal"] = review_record(row) or None
+        result["can_retry"] = retry_available(row)
     if "read_only" in row.keys():
         result.update(read_only=bool(row["read_only"]), owner_topic=row["owner_topic"])
     if row["kind"] == "follow":

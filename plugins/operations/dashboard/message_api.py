@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from .. import messages
+from ..execution_pause import ExecutionPaused
 from ..message_actions import change
 from ..store import Store
 from .request_errors import checked_resource
@@ -28,7 +29,6 @@ def detail(identity: str):
 @router.post("/sync-notifications")
 def sync_notifications(body: dict | None = None):
     from ..notification_intake import sync
-    from ..execution_pause import ExecutionPaused
     from ..outcomes import StageSkipped
     try:
         return checked_resource(lambda: sync(Store(), platform=(body or {}).get("platform", "xiaohongshu")))
@@ -41,7 +41,7 @@ def update(identity: str, body: dict):
     try:
         from ..message_review import decide
         store = Store()
-        if body.get('operation') in ('generate', 'approve', 'reject', 'verify_review'):
+        if body.get('operation') in ('generate', 'approve', 'reject', 'verify_review', 'retry_review'):
             return decide(store, identity, body)
         row = messages.detail(store, identity)
         if row["kind"] == "dm":
@@ -49,7 +49,7 @@ def update(identity: str, body: dict):
         if row["kind"] in ("reaction", "follow", "reply") or row["state"].startswith("review_"):
             raise ValueError("此类通知使用 AI 方案审核流程")
         return change(store, identity, body)
-    except messages.Conflict as exc:
+    except (messages.Conflict, ExecutionPaused) as exc:
         raise HTTPException(409, str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

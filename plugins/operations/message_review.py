@@ -139,7 +139,7 @@ def generate_plan(store, ident, revision):
     return {"ok": True}
 
 
-def command_for(store, db, row, proposal, version, verify):
+def command_for(store, db, row, proposal, verify):
     from .workspace_execution import check_running, charge
     from .readiness import web_block_reason
 
@@ -151,17 +151,12 @@ def command_for(store, db, row, proposal, version, verify):
     policy = json.loads(cfg["data"])
     kind = row["kind"].split(":")[-1]
     module = {"reply": "comments", "follow": "follow"}[kind]
-    if (
-        cfg["version"] != version
-        or not policy["enabled"]
-        or policy["paused"]
-        or not policy["modules"].get(module)
-    ):
+    if not policy["enabled"] or policy["paused"] or not policy["modules"].get(module):
         raise ValueError("当前计划或模块已变更，请重新核对")
     item = json.loads(row["item"])
     command = uuid.uuid4().hex
     payload = {
-        "policy_version": version,
+        "policy_version": cfg["version"],
         "message_id": row["id"],
         "account_id": row["account"],
         "platform": "zhihu" if row["kind"].startswith("zhihu:") else "xiaohongshu",
@@ -170,7 +165,7 @@ def command_for(store, db, row, proposal, version, verify):
         "item": item,
         "proposal": proposal,
         "verify_only": verify,
-        "previously_verified": verified_since_approval(row) if verify else {},
+        "previously_verified": verified_since_approval(row) if row["status"] == "review_verify" else {},
     }
     if not verify:
         day = local_day(policy)
@@ -199,16 +194,28 @@ def decide(store, ident, body):
     if operation == "generate":
         return generate_plan(store, ident, revision)
     initialize(store)
+    if operation == "verify_review":
+        from .execution_pause import block
+        from .execution_preflight import recoverable, verify_for_start
+        with store.connection() as db:
+            row = expected(store, db, ident, revision, ("review_verify",))
+            previous = block(store, db)
+        # An explicit read-only recheck can probe the XHS account before queueing.
+        # Release the DB connection while Desktop collects the probe receipt.
+        if not row["kind"].startswith("zhihu:") and previous and recoverable(previous):
+            verify_for_start(store, store.policy()[0])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        verify = operation == "verify_review"
+        followup = operation in ("verify_review", "retry_review")
         row = expected(
             store,
             db,
             ident,
             revision,
-            ("review_verify",) if verify else ("review_pending",),
+            ("review_verify",) if followup else ("review_pending",),
         )
+        if operation == "retry_review" and not retry_available(row):
+            raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
         if operation == "reject":
             update(
                 store,
@@ -220,15 +227,13 @@ def decide(store, ident, body):
             )
             return {"ok": True}
         proposal = review_record(row)
-        if operation == "approve" and store.policy()[0] != proposal["version"]:
-            raise messages.Conflict("运营规则已变化，请退回并重新生成方案")
         plan = choices(row["kind"], proposal)
         if not plan["actions"]:
             update(
                 store, db, row, "handled", {"event": "approved"}, "已审核通过：不做处理"
             )
             return {"ok": True}
-        if verify:
+        if followup:
             last = json.loads(row["history"])[-1].get("command")
             if (
                 last
@@ -237,18 +242,27 @@ def decide(store, ident, body):
                     (last, time.time()),
                 ).fetchone()
             ):
-                raise messages.Conflict("网页执行中，请稍后核验")
-        version = store.policy()[0] if verify else proposal["version"]
-        command = command_for(store, db, row, plan, version, verify)
+                raise messages.Conflict("已有网页任务正在执行，请稍后再试")
+        event, reason = {
+            "approve": ("approved", "审核已通过，等待执行与核验"),
+            "verify_review": ("verify_requested", "等待平台逐项核验"),
+            "retry_review": ("retry_requested", "等待重新执行并核验"),
+        }[operation]
+        command = command_for(store, db, row, plan, operation == "verify_review")
         update(
             store,
             db,
             row,
-            "review_verify" if verify else "review_queued",
-            {"event": "verify_requested" if verify else "approved", "command": command},
-            "等待平台逐项核验" if verify else "审核已通过，等待执行与核验",
+            "review_verify" if followup else "review_queued",
+            {"event": event, "command": command},
+            reason,
         )
     return {"ok": True}
+
+
+def retry_available(row):
+    history = json.loads(row["history"])
+    return bool(row["status"] == "review_verify" and history and history[-1].get("retry_available") is True)
 
 
 def verified_since_approval(row):
@@ -300,12 +314,15 @@ def accept_receipt(store, db, command, result):
         and result.get("submitted") is False
     ):
         status = "review_pending"
+    remaining = [action for action in payload["proposal"]["actions"] if action not in evidence]
+    can_retry = bool(payload["verify_only"] and result.get("state") == "failed" and remaining
+                     and result.get("not_applied") == remaining)
     update(
         store,
         db,
         row,
         status,
-        {"event": "checked", "command": command["id"], "evidence": evidence},
+        {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry},
         reason,
     )
 
@@ -347,9 +364,10 @@ def check_execution(store, command_id, worker, submitting=False):
         ):
             raise messages.Conflict("审核已过期或执行已结束")
         check_running(store, web=True, db=db)
-        version, policy = store.policy()
+        cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+        policy = json.loads(cfg["data"])
         if (
-            version != payload["policy_version"]
+            cfg["version"] != payload["policy_version"]
             or not policy["enabled"]
             or policy["paused"]
         ):

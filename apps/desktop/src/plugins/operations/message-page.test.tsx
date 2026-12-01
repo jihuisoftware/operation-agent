@@ -239,3 +239,14 @@ it('jumps to a numbered message page and resets to the first page after filterin
   fireEvent.change(screen.getByLabelText('来源'), {target:{value:'reaction'}})
   await screen.findByText('当前消息页 1')
 })
+
+it('only offers retry when verification has found an unfinished action', async () => {
+  const { MessageReview } = await import('./message-review')
+  const props = { stage: 'verify' as const, busy: false, proposal: { actions: ['like' as const], reason: '', reply: '' }, change: vi.fn() }
+  const view = render(<MessageReview {...props} />)
+  expect(screen.getByRole('button', { name: '重新核验' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '重新执行' })).toBeNull()
+  view.rerender(<MessageReview {...props} canRetry />)
+  fireEvent.click(screen.getByRole('button', { name: '重新执行' }))
+  expect(props.change).toHaveBeenCalledWith('retry_review')
+})

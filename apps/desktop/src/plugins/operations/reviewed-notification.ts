@@ -1,4 +1,4 @@
-import type { BrowserExecution } from './browser-execution'
+import { type BrowserExecution, BrowserExecutionError } from './browser-execution'
 import { navigateGuest } from './browser-navigation'
 import { SCRIPT_MS, READINESS_MS } from './browser-timeouts'
 import { waitForRead } from './browser-wait'
@@ -20,7 +20,12 @@ export async function executeReviewed(
   const verified: Partial<Record<ReviewAction, string>> = { ...payload.previously_verified }
   const check = async (submitting = false) => {
     execution.assert()
-    await api('/worker/message-review-check', { command_id: command.id, worker, submitting })
+    try {
+      await api('/worker/message-review-check', { command_id: command.id, worker, submitting })
+    } catch (error) {
+      execution.assert()
+      throw new BrowserExecutionError(String(error), 'REVIEW_CHECK_FAILED')
+    }
     execution.assert()
   }
   const run = <T>(code: string): Promise<T> =>
@@ -59,7 +64,7 @@ export async function executeReviewed(
       source
     }
     const step = (action: ReviewAction, phase: ReviewPhase) =>
-      run<boolean>(
+      run<boolean | null>(
         '(' +
           reviewedRow.toString() +
           ')(' +
@@ -72,10 +77,18 @@ export async function executeReviewed(
           ].join(',') +
           ')'
       )
+    const notApplied: ReviewAction[] = []
     for (const action of payload.proposal.actions as ReviewAction[]) {
       await check()
-      if (payload.verify_only && verified[action]) continue
-      if (!(await step(action, 'observe')) && !payload.verify_only) {
+      if (verified[action]) continue
+      if (payload.verify_only) {
+        const observed = await step(action, 'verify')
+        if (observed === null) return { state: 'unknown', verified, error: '原通知未提供明确的执行结果' }
+        if (observed) verified[action] = '平台原通知已确认'
+        else notApplied.push(action)
+        continue
+      }
+      if (!(await step(action, 'observe'))) {
         if (action === 'reply') await step(action, 'prepare')
         await check(true)
         await execution.submission()
@@ -85,11 +98,18 @@ export async function executeReviewed(
           continue
         }
       }
-      await wait(() => step(action, 'observe'))
+      await wait(async () => (await step(action, 'observe')) === true)
       verified[action] = '平台原通知已确认'
+    }
+    if (notApplied.length) {
+      return { state: 'failed', verified, not_applied: notApplied, error: '核验结果：平台显示动作未完成，可重新执行' }
     }
     return { state: 'confirmed', verified, evidence: '批准动作均已核验' }
   } catch (error) {
-    return { ...execution.failure(error), verified }
+    const failure = execution.failure(error)
+    if (failure.error_code === 'REVIEW_CHECK_FAILED' && !failure.submitted) {
+      return { ...failure, state: 'failed', verified }
+    }
+    return { ...failure, verified }
   }
 }

@@ -44,3 +44,20 @@ it('rejects ambiguous or wrong-account notifications before interacting', async 
   await expect(read('commit')).rejects.toThrow('唯一')
   expect(click).not.toHaveBeenCalled()
 })
+
+it('distinguishes explicit negative, unknown and confirmed like evidence without clicking', async () => {
+  const button = document.querySelector('button')!
+  button.className = 'action-like'
+  button.removeAttribute('aria-label')
+  button.removeAttribute('aria-pressed')
+  const click = vi.fn()
+  button.onclick = click
+  const verify = () => reviewedRow(task, 'like', 'verify', readNotificationRow, () => 'me')
+  expect(await verify()).toBeNull()
+  button.innerHTML = '<svg class="like-icon"><use href="#like_b"/></svg>'
+  expect(await verify()).toBe(false)
+  button.querySelector('use')!.setAttribute('href', '#liked')
+  expect(await verify()).toBe(true)
+  expect(await reviewedRow(task, 'reply', 'verify', readNotificationRow, () => 'me')).toBeNull()
+  expect(click).not.toHaveBeenCalled()
+})

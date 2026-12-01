@@ -9,7 +9,7 @@ export interface ReviewTarget {
   reply: string
 }
 export type ReviewAction = 'like' | 'reply' | 'follow'
-export type ReviewPhase = 'observe' | 'prepare' | 'commit'
+export type ReviewPhase = 'observe' | 'verify' | 'prepare' | 'commit'
 
 // Serialized into the platform page. Every mutation re-locates a unique notification.
 export async function reviewedRow(
@@ -98,6 +98,7 @@ export async function reviewedRow(
       .some(
         el => (el.dataset.authorId === task.account || el.matches('.my-reply,.self-reply')) && text(el) === task.reply
       )
+    if (phase === 'verify' && !sent) return null
     if (sent || phase === 'observe') return sent
     const editor = () =>
       unique(
@@ -166,14 +167,13 @@ export async function reviewedRow(
       (xhsLike && href.endsWith('#liked')) ||
       positive.test(label(control)) ||
       (action === 'like' && control.getAttribute('aria-pressed') === 'true')
+    const negative = action === 'follow'
+      ? /^(回关|关注|关注他|关注她)$/.test(label(control))
+      : /^(点赞|赞|赞同)$/.test(label(control)) || control.getAttribute('aria-pressed') === 'false' ||
+        (xhsLike && href.endsWith('#like_b'))
+    if (phase === 'verify' && !confirmed && !negative) return null
     if (phase === 'commit' && !confirmed) {
-      if (
-        action === 'like' &&
-        !/^(点赞|赞|赞同)$/.test(label(control)) &&
-        control.getAttribute('aria-pressed') !== 'false' &&
-        !(xhsLike && href.endsWith('#like_b'))
-      )
-        throw new Error('无法确认当前点赞状态')
+      if (!negative) throw new Error('无法确认当前操作状态')
       control.click()
     }
     return confirmed
