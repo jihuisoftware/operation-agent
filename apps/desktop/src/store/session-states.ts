@@ -1,3 +1,5 @@
+import { type StoredTile, toStored } from './session-tile-storage'
+import { isPluginChatOrigin, type PluginChatOrigin } from './plugin-chat-origin'
 /**
  * MULTI-SESSION VIEW STATE — the reactive face of the per-runtime session
  * cache (`sessionStateByRuntimeIdRef` in use-session-state-cache).
@@ -1158,6 +1160,7 @@ export type SplitDir = 'bottom' | 'left' | 'right' | 'top'
 export type TileDock = 'center' | SplitDir
 
 export interface SessionTile {
+  chatOrigin?: PluginChatOrigin
   /** Stored session id — the durable identity (runtime ids are ephemeral). */
   storedSessionId: string
   /** Dock against `anchor` on adoption (default right; center = stack). */
@@ -1186,6 +1189,7 @@ export interface SessionTile {
 }
 
 export interface SessionTileWorkspaceScope {
+  chatOrigin?: PluginChatOrigin
   ownerProfile?: string
   ownerRoute?: SessionOwnerRoute
   workspaceMode: WorkspaceMode
@@ -1199,34 +1203,6 @@ export interface SessionTileWorkspaceScope {
 const TILES_KEY = 'hermes.desktop.sessionTiles.v2'
 const LEGACY_TILES_KEY = 'hermes.desktop.sessionTiles.v1'
 const BOTS_TILE_BUCKET = '__bots_workspace__'
-
-/** Persisted placement — `dir` + strip slot (`before`) + dock `anchor` so a
- *  restart / profile swap re-adopts tiles in the same order, not all stacked
- *  right of workspace. */
-type StoredTile = Pick<
-  SessionTile,
-  | 'anchor'
-  | 'before'
-  | 'dir'
-  | 'ownerProfile'
-  | 'ownerRoute'
-  | 'storedSessionId'
-  | 'workspaceMode'
-  | 'workspaceOwnerKey'
-  | 'workspaceTabTitle'
->
-
-const toStored = (t: SessionTile): StoredTile => ({
-  anchor: t.anchor,
-  before: t.before,
-  dir: t.dir,
-  ...(t.ownerProfile ? { ownerProfile: t.ownerProfile } : {}),
-  ...(t.ownerRoute ? { ownerRoute: t.ownerRoute } : {}),
-  storedSessionId: t.storedSessionId,
-  ...(t.workspaceMode ? { workspaceMode: t.workspaceMode } : {}),
-  ...(t.workspaceOwnerKey ? { workspaceOwnerKey: t.workspaceOwnerKey } : {}),
-  ...(t.workspaceTabTitle ? { workspaceTabTitle: t.workspaceTabTitle } : {})
-})
 
 function parseTileList(value: unknown): StoredTile[] {
   return Array.isArray(value)
@@ -1262,6 +1238,7 @@ function parseTileList(value: unknown): StoredTile[] {
                       : {})
                   }
                 : undefined,
+            ...(isPluginChatOrigin(raw.chatOrigin) && { chatOrigin: raw.chatOrigin }),
             storedSessionId: raw.storedSessionId,
             workspaceMode: raw.workspaceMode === 'bots' ? 'bots' : 'sessions',
             workspaceOwnerKey:
@@ -2366,6 +2343,7 @@ export function openSessionTile(
         // draft runtime is otherwise orphan-reaped the moment the pruner
         // closes the unpinned socket (the resume/reclaim flicker loop,
         // #93892 shape).
+        chatOrigin: workspaceScope.chatOrigin,
         ownerProfile: workspaceScope.ownerProfile,
         ownerRoute: workspaceScope.ownerRoute,
         storedSessionId,
@@ -2598,6 +2576,7 @@ export function focusedSessionWorkspaceScope(): SessionTileWorkspaceScope {
 
     if (tile?.workspaceMode === 'bots') {
       return {
+        ...(tile.chatOrigin ? { chatOrigin: tile.chatOrigin } : {}),
         ...(tile.ownerRoute ? { ownerRoute: tile.ownerRoute } : {}),
         workspaceMode: 'bots',
         ...(tile.workspaceOwnerKey ? { workspaceOwnerKey: tile.workspaceOwnerKey } : {}),
@@ -2921,6 +2900,7 @@ export function reopenLastClosedTile(): void {
       openSessionTile(storedSessionId, tile.dir, tile.anchor, tile.before, {
         workspaceMode: tile.workspaceMode ?? 'sessions',
         workspaceOwnerKey: tile.workspaceOwnerKey,
+        chatOrigin: tile.chatOrigin,
         workspaceTabTitle: tile.workspaceTabTitle,
         ownerRoute: tile.ownerRoute
       })

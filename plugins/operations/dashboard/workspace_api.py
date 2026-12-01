@@ -31,7 +31,7 @@ async def request_scope(request: Request):
         directory = Workspaces()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/workspaces', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    if not business and not topic and request.url.path.endswith(('/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
         yield
         return
     try:
@@ -57,7 +57,7 @@ def selection(body: dict):
     directory = Workspaces()
     try:
         scope = directory.resolve(body['business_id'], body['topic_id'])
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(404, str(exc)) from exc
     with directory.connection() as db:
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('selection',?)", (json.dumps({'business_id': scope['business_id'], 'topic_id': scope['id']}),))
@@ -69,6 +69,9 @@ def manage(body: dict):
     directory = Workspaces()
     try:
         action = body.get('action')
+        if action == 'create' and not body.get('business_id'):
+            from ..business_folders import create
+            return create(directory, body)
         if action == 'create':
             return directory.create(body.get('name', ''), business=body.get('business_id'), category=body.get('category', ''), copy_topic=body.get('copy_topic'))
         if action == 'rename':
@@ -81,7 +84,7 @@ def manage(body: dict):
         else:
             raise ValueError('未知业务管理操作')
         return directory.catalog()
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -137,7 +140,7 @@ def reference(body: dict):
     from ..workspace_topics import reference_source
     try:
         return reference_source(Store(), body['source_topic_id'], body['source_id'])
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -147,7 +150,7 @@ def transfer_inbox(body: dict):
     from ..workspace_inbox import transfer
     try:
         return transfer(Store(), body)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -156,5 +159,5 @@ def revalidate_account(body: dict):
     from ..wake_revalidation import revalidate
     try:
         return revalidate(Workspaces(), body)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc

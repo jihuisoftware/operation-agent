@@ -12,12 +12,12 @@ router = APIRouter()
 
 @router.get("/assets/{identity}")
 def asset(identity: str, thumbnail: bool = False):
-    from plugins.plugin_storage import plugin_data_dir
+    from ..publication_snapshot import asset_bytes
     store = Store()
     row = next((a for a in store.objects("asset") if a["id"] == identity and not a.get("revoked")), None)
     if not row:
         raise HTTPException(404, "素材不存在或已撤回")
-    data = (plugin_data_dir("operations") / "assets" / row["file"]).read_bytes()
+    data = asset_bytes(row, store)
     if thumbnail:
         from plugins.operations.asset_views import thumbnail_data
         return checked(lambda: thumbnail_data(row['name'], data))
@@ -44,7 +44,7 @@ def export_content(identity: str):
     from io import BytesIO
     import json
     from zipfile import ZipFile
-    from plugins.plugin_storage import plugin_data_dir
+    from ..publication_snapshot import asset_bytes
     store = Store()
     content = next((c for c in store.objects("content") if c["id"] == identity), None)
     if not content:
@@ -60,5 +60,5 @@ def export_content(identity: str):
         archive.writestr("sources.json", json.dumps(sources, ensure_ascii=False, indent=2))
         for index, asset_id in enumerate(content["asset_ids"]):
             row = assets[asset_id]
-            archive.write(plugin_data_dir("operations") / "assets" / row["file"], f"images/{index + 1}-{row['file']}")
+            archive.writestr(f"images/{index + 1}-{row['file']}", asset_bytes(row, store))
     return {"data": base64.b64encode(buffer.getvalue()).decode()}

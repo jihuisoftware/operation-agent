@@ -1,3 +1,4 @@
+import { reportTileError, type TileCreateOptions, tileRequestId } from './tile-create'
 import { mergeUsage } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
@@ -51,7 +52,6 @@ import {
   $gatewaySwapTarget,
   $newChatProfile,
   $profiles,
-  type AgentProfileRoute,
   ensureGatewayAgent,
   ensureGatewayProfile,
   isLegacyNewChatProfile,
@@ -991,15 +991,7 @@ export function useSessionActions({
   const openNewSessionTile = useCallback(
     async (
       dir: TileDock = 'right',
-      options?: {
-        anchor?: string
-        before?: null | string
-        cwd?: null | string
-        listed?: boolean
-        profile?: string
-        route?: AgentProfileRoute | null
-        workspaceScope?: SessionTileWorkspaceScope
-      }
+      options?: TileCreateOptions
     ) => {
       const listed = options?.listed ?? true
 
@@ -1099,7 +1091,7 @@ export function useSessionActions({
             options?.route === null || defaultTarget?.route === null,
             workspaceScope.workspaceMode !== 'bots'
           )),
-          request_id: crypto.randomUUID()
+          request_id: tileRequestId(options)
         }
 
         // Same lease chain as createBackendSessionForSend: owner socket held
@@ -1144,7 +1136,7 @@ export function useSessionActions({
             : requestGateway('session.close', { session_id: created.session_id })
 
           await closeCreated.catch(() => undefined)
-          notify({ kind: 'error', title: copy.sessionUnavailable, message: copy.createSessionFailed })
+          reportTileError(options, new Error(copy.createSessionFailed), copy.sessionUnavailable)
 
           return
         }
@@ -1189,7 +1181,7 @@ export function useSessionActions({
           broadcastSessionsChanged()
         }
       } catch (error) {
-        notifyError(error, copy.createSessionFailed)
+        reportTileError(options, error, copy.createSessionFailed)
       }
     },
     [copy, requestGateway, updateSessionState]

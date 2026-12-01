@@ -1,3 +1,5 @@
+import { $newSessionTabAction } from '@/components/pane-shell/tree/new-session-tab'
+import type { PluginChatDraft } from '@/store/plugin-chat-origin'
 /**
  * Real-featureset wiring for the contrib (layout tree) root — the minimal
  * subset of DesktopController's hook chain that makes the REAL surfaces work:
@@ -25,7 +27,7 @@ import { NotificationStack } from '@/components/notifications'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
 import { firstRunIntro } from '@/components/onboarding/first-run/kickoff'
 import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
-import { $newSessionTabAction, registerPaneCloser } from '@/components/pane-shell/tree/store'
+import { registerPaneCloser } from '@/components/pane-shell/tree/store'
 import {
   $workspaceMode,
   $workspaceNewSessionTarget,
@@ -962,7 +964,14 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   // falls THROUGH to the ordinary session rather than refusing: the main strip
   // carries plain session tabs alongside bot chats, so a "+" there must never
   // be dead just because the sidebar's current selection has nowhere to route.
-  const openNewSessionTab = useCallback(() => {
+  const openNewSessionTab = useCallback((draft?: PluginChatDraft) => {
+    if (draft) {
+      return openNewSessionTile('center', {
+        listed: false, route: draft.route, cwd: draft.cwd ?? null, requestId: draft.requestId,
+        workspaceScope: { workspaceMode: 'sessions', ownerRoute: draft.route, chatOrigin: draft.origin }
+      })
+    }
+
     const workspaceOwnerKey = $workspaceOwnerKey.get()
     const workspaceNewSessionTarget = $workspaceNewSessionTarget.get()
 

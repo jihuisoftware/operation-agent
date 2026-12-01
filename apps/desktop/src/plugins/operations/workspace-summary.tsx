@@ -1,6 +1,7 @@
 import { Badge, Button, Codicon, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { TopicChats } from './topic-chats'
 import { PlanDialogButton } from './plan-dialog'
 import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
@@ -109,6 +110,7 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
         <p className="flex gap-4 text-muted-foreground"><span><Codicon name="library" /> {row.counts.source || 0} 条资料</span><span><Codicon name="file-media" /> {row.counts.content || 0} 篇内容</span><span><Codicon name="report" /> {row.counts.report || 0} 份日报</span></p>
         {row.running.map(run => <p key={run.stage}><Codicon name="loading" spinning /> {run.detail}</p>)}
         <div className="flex flex-wrap items-center gap-2">
+          <TopicChats archived={archived} ctx={ctx} label={[business?.name, row.name].filter(Boolean).join(' / ')} owner={owner} scope={{ business_id: row.business_id, topic_id: row.id }} />
           <PlanDialogButton archived={archived} businessId={row.business_id} ctx={ctx} name={row.name} owner={owner} topicId={row.id} variant="ghost">
             打开运营计划
           </PlanDialogButton>

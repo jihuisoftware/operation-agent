@@ -5,7 +5,7 @@ import type { AnalysisApi, BusinessConfig, Dataset, Sharing, Template } from './
 import { BusinessSharing, defaultSharing } from './business-sharing'
 import { ChoiceField, choices } from './configuration-choices'
 
-interface Upload { upload_id: string; sheet: string; sheets: string[]; headers: string[]; sample: Record<string, string>[]; suggestions: Record<string, Record<string, string>> }
+export interface Upload { upload_id: string; sheet: string; sheets: string[]; headers: string[]; sample: Record<string, string>[]; suggestions: Record<string, Record<string, string>> }
 interface Preview { valid: number; invalid: number; errors: { row: number; error: string }[]; model_sample: unknown[]; sample: unknown[]; preview_token: string }
 
 async function fileBase64(file: File) {
@@ -19,9 +19,9 @@ async function fileBase64(file: File) {
   })
 }
 
-export function BusinessImport({ api, templates, dataset, saved }: { api: AnalysisApi; templates: Record<string, Template>; dataset?: Dataset; saved: () => void }) {
-  const [upload, setUpload] = useState<Upload | null>(null)
-  const [config, setConfig] = useState<BusinessConfig>(dataset?.config || { template: 'sales', mapping: {}, date_format: '%Y-%m-%d', semantics: 'increment', currency: 'CNY', definition: '', dedupe: false })
+export function BusinessImport({ api, templates, dataset, saved, initialUpload }: { initialUpload?: Upload; api: AnalysisApi; templates: Record<string, Template>; dataset?: Dataset; saved: () => void }) {
+  const [upload, setUpload] = useState<Upload | null>(initialUpload ?? null)
+  const [config, setConfig] = useState<BusinessConfig>(dataset?.config || { template: 'sales', mapping: initialUpload?.suggestions.sales || {}, date_format: '%Y-%m-%d', semantics: 'increment', currency: 'CNY', definition: '', dedupe: false })
   const [sharing, setSharing] = useState<Sharing>(dataset?.sharing || defaultSharing)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [exclude, setExclude] = useState(false)
@@ -48,6 +48,7 @@ export function BusinessImport({ api, templates, dataset, saved }: { api: Analys
   return <section aria-label="导入业务数据" className="space-y-5">
     <h3 className="font-medium">{dataset ? `导入到 ${dataset.name}` : '导入业务数据'} · 文件 → 字段匹配 → 检查并保存</h3>
     {error && <p className="text-destructive" role="alert">{error}</p>}
+    {!initialUpload && <p className="text-xs text-muted-foreground">上传后，设备上的原件仍在原处。工作文件夹中的敏感表格可在「业务文件」里移入系统保管区。</p>}
     <label className="grid gap-2">选择 CSV / Excel<Input accept=".csv,.xlsx" disabled={busy} onChange={e => { const file = e.target.files?.[0];
 
         if (file) { void act(() => selectFile(file)) } }} type="file" /></label>

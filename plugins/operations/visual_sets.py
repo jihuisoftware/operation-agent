@@ -124,7 +124,7 @@ def asset_bytes(store, identity):
     data = json.loads(row[0]) if row else {}
     if not data.get('authorized') or data.get('revoked'):
         raise ValueError('组图素材已撤回，请重新选择')
-    return load({**data, 'id': identity})
+    return load({**data, 'id': identity}, store)
 
 
 def plugin_cover(store, record, content):

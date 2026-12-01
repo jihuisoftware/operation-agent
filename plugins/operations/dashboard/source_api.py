@@ -18,17 +18,18 @@ def catalog(q: str = Query(default="", max_length=200), cursor: int = Query(defa
 
 @router.get("/images/{identity}")
 def image(identity: str):
-    from plugins.operations.source_media import directory
+    from ..folder_files import verified_bytes
     store = Store()
     with store.connection() as db:
-        row = db.execute("SELECT data FROM objects WHERE kind='source_image' AND id=?", (identity,)).fetchone()
+        row = db.execute("SELECT data FROM objects WHERE kind='source_image' AND id IN (?,?)", (identity,'reference-image:'+identity)).fetchone()
     if not row:
         raise HTTPException(404, "参考图片不存在")
     data = json.loads(row[0])
-    path = directory(store) / data["file"]
-    if not path.is_file():
-        raise HTTPException(404, "参考图片文件已不可用")
-    return {"mime": data["mime"], "data": base64.b64encode(path.read_bytes()).decode(), "authorized": False}
+    try:
+        raw = verified_bytes(store, 'source_image', identity, data['file'])
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"mime": data["mime"], "data": base64.b64encode(raw).decode(), "authorized": False}
 
 
 @router.get("/collection-report")

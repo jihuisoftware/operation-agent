@@ -104,6 +104,8 @@ def repair_sources(store, policy, day, sources):
     allowance = _allowance(store)
     for source in sources:
         old_text = source.get('text', '')
+        if source.get('folder_file'):
+            continue  # A local snapshot can only be updated by explicitly importing the file again.
         needs_fetch = requires_repair(source)
         if not old_text or (not needs_fetch and (source.get('document_version') == DOCUMENT_VERSION or clean_text(old_text) == old_text)):
             continue

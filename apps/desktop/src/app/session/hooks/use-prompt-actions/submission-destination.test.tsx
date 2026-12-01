@@ -5,7 +5,7 @@ import { zh as en } from '@/i18n/zh'
 import { createClientSessionState } from '@/lib/chat-runtime'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $connection, $sessions } from '@/store/session'
-import { $sessionStates } from '@/store/session-states'
+import { $sessionStates, $sessionTiles } from '@/store/session-states'
 
 import { useSlashCommand } from './slash'
 import { captureSubmissionDestination } from './submission-destination'
@@ -30,9 +30,9 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function setup() {
-  const activeSessionIdRef = { current: 'runtime-a' as string | null }
-  const selectedStoredSessionIdRef = { current: 'stored-a' as string | null }
+function setup(storedId = 'stored-a', runtimeId = 'runtime-a') {
+  const activeSessionIdRef = { current: runtimeId as string | null }
+  const selectedStoredSessionIdRef = { current: storedId as string | null }
 
   const requestGateway = vi.fn(
     async (_method: string, params?: Record<string, unknown>) =>
@@ -49,10 +49,10 @@ function setup() {
     copy: en.desktop,
     createBackendSessionForSend: vi.fn(async () => null),
     getRoutedStoredSessionId: () => null,
-    getRuntimeIdForStoredSession: () => 'runtime-a',
+    getRuntimeIdForStoredSession: () => runtimeId,
     getRouteToken: () => 'same-route',
     requestGateway: requestGateway as GatewayRequest,
-    runtimeIdByStoredSessionIdRef: { current: new Map([['stored-a', 'runtime-a']]) },
+    runtimeIdByStoredSessionIdRef: { current: new Map([[storedId, runtimeId]]) },
     resumeStoredSession: vi.fn(),
     syncAttachmentsForSubmit: vi.fn(async (sessionId: string) => ({ sessionId, attachments: [] })),
     updateSessionState: vi.fn((_sid, updater) => updater(state))
@@ -79,6 +79,33 @@ afterEach(() => {
 })
 
 describe('submission intent destinations', () => {
+  it('prepares the first message on its tile owner, retains input on failure and sends the context once', async () => {
+    const { deps } = setup('topic-root', 'topic-runtime')
+    const route = { connectionId: 'remote', profile: 'work' }
+    const origin = { label: '业务 / 主题', pluginId: 'operations', preparePath: '/topic-chats/prepare?topic_id=t&business_id=b' }
+    const original = window.hermesDesktop
+    const api = vi.fn().mockRejectedValueOnce(new Error('保存归属失败')).mockResolvedValue({ context: '主题：冷萃' })
+    window.hermesDesktop = { ...original, api } as never
+    $sessionTiles.set([{ storedSessionId: 'topic-root', runtimeId: 'topic-runtime', ownerRoute: route, chatOrigin: origin }])
+    const hook = renderHook(() => useSubmitPrompt(deps))
+    try {
+      await act(async () => expect(await hook.result.current('讨论选题')).toBe(false))
+      expect(wire.request.mock.calls.some(call => call.includes('prompt.submit'))).toBe(false)
+      await act(async () => expect(await hook.result.current('讨论选题')).toBe(true))
+      expect(api).toHaveBeenCalledWith(expect.objectContaining({ ...route,
+        path: '/api/plugins/operations/topic-chats/prepare?topic_id=t&business_id=b',
+        body: expect.objectContaining({ session_id: 'topic-root' }) }))
+      const prompts = () => wire.request.mock.calls.filter(call => call.includes('prompt.submit'))
+      expect(prompts()[0]).toContainEqual(expect.objectContaining({ text: '讨论选题\n\n【对话背景 · 业务 / 主题】\n主题：冷萃' }))
+      await act(async () => expect(await hook.result.current('继续')).toBe(true))
+      expect(prompts().at(-1)).toContainEqual(expect.objectContaining({ text: '继续' }))
+      expect(api).toHaveBeenCalledTimes(2)
+    } finally {
+      window.hermesDesktop = original
+      $sessionTiles.set([])
+    }
+  })
+
   // N7 (ported from #135061): two panes in one window are enough. The owner replays a known
   // submission id as `terminal`, so a new message adopting the uncertain send's id would vanish.
   it('separate mounted composers submit identical text as distinct intents while an explicit retry retains its payload', async () => {

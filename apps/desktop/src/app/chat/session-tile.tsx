@@ -592,7 +592,10 @@ export function SessionTilePane({ storedSessionId }: { storedSessionId: string }
     )
   }
 
-  return <TileChat runtimeId={runtimeId} storedSessionId={storedSessionId} view={view} />
+  const chat = <TileChat runtimeId={runtimeId} storedSessionId={storedSessionId} view={view} />
+  if (!tile?.chatOrigin) return chat
+  return <div className="flex h-full flex-col"><p className="px-4 py-1 text-xs text-muted-foreground">{tile.chatOrigin.label}</p>
+    <div className="min-h-0 flex-1">{chat}</div></div>
 }
 
 // ---------------------------------------------------------------------------

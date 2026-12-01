@@ -17,6 +17,8 @@ def synchronize(store):
         for row in imports:
             db.execute("INSERT OR IGNORE INTO directory.resources VALUES (?,'asset',?,?,?)", (business, row['id'], row['data'], row['created']))
         for row in mirrors:
+            from .folder_files import image_record_key
+            image_record_key(db, 'asset', row['id'], {})
             db.execute("INSERT INTO objects VALUES (?,'asset',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", (row['id'], row['data'], row['created']))
         changed = policy != json.loads(current['data'])
         if changed:
@@ -98,3 +100,10 @@ def save_uploaded_asset(store, identity):
 def _save_asset_row(store, db, identity):
     row = db.execute("SELECT * FROM objects WHERE id=? AND kind='asset'", (identity,)).fetchone()
     db.execute("INSERT OR REPLACE INTO directory.resources VALUES (?,'asset',?,?,?)", (store.scope['business_id'], identity, row['data'], row['created']))
+    from .folder_files import queue
+    data = json.loads(row['data'])
+    if data.get('revoked') or not data.get('authorized'):
+        db.execute("DELETE FROM directory.business_files WHERE business_id=? AND topic='' AND kind='asset' AND record=? AND state='pending'",
+                   (store.scope['business_id'],identity))
+    else:
+        queue(store, db, 'asset', identity, data)

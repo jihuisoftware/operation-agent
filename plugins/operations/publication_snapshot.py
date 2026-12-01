@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import uuid
 from .policy import now_iso
 from .store import encoded
@@ -43,15 +42,9 @@ def read(store, action_id):
     raise ValueError('发布快照不存在')
 
 
-def asset_bytes(row):
-    from plugins.plugin_storage import plugin_data_dir
-    filename = row.get('file', '')
-    if not filename or Path(filename).name != filename:
-        raise ValueError('素材文件不存在')
-    raw = (plugin_data_dir('operations') / 'assets' / filename).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != row['id']:
-        raise ValueError('素材文件校验失败')
-    return raw
+def asset_bytes(row, store=None):
+    from .folder_files import verified_bytes
+    return verified_bytes(store, 'asset', row['id'], row.get('file', ''))
 
 
 def image(store, action_id, asset_id):
@@ -59,4 +52,4 @@ def image(store, action_id, asset_id):
     asset = next((a for a in snapshot['assets'] if a['id'] == asset_id), None)
     if not asset:
         raise ValueError('图片不属于此最终稿')
-    return {'name': asset['name'], 'data': base64.b64encode(asset_bytes(asset)).decode()}
+    return {'name': asset['name'], 'data': base64.b64encode(asset_bytes(asset, store)).decode()}

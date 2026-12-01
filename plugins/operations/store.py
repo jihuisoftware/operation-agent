@@ -9,7 +9,7 @@ import uuid
 
 from plugins.plugin_storage import plugin_db
 from .collection_failures import INDEXES as COLLECTION_FAILURE_INDEXES
-from .policy import DEFAULT, local_day, now_iso, permitted, validate_policy
+from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL);
@@ -165,7 +165,13 @@ class Store:
             data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
         identity = identity or uuid.uuid4().hex
         with self.connection() as db:
-            changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (identity, kind, encoded(data), now_iso())).rowcount
+            from .folder_files import image_record_key, queue
+            key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
+            changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            pending = changed and kind != 'asset' and queue(self, db, kind, identity, data)
+        if pending:
+            from .folder_files import flush
+            flush(self, kind, identity)
         if changed and self.current_run_id:
             from .progress import saved
             saved(self, kind, identity, data)
@@ -518,12 +524,18 @@ class Store:
             raise ValueError("无法验证图片文件") from exc
         directory = plugin_data_dir("operations") / "assets"
         directory.mkdir(exist_ok=True)
-        (directory / (digest + suffix)).write_bytes(content)
+        from utils import atomic_write_bytes
+        atomic_write_bytes(directory / (digest + suffix), content)
         identity = self.put("asset", {"name": Path(filename).name, "file": digest + suffix,
                                      "authorized": True, "sha256": digest, **(cover_metadata or {})}, digest)
         if cover_metadata is not None:
             from .workspace_resources import save_generated_cover
-            return identity if save_generated_cover(self, identity, cover_metadata) else None
-        from .workspace_resources import save_uploaded_asset
-        save_uploaded_asset(self, identity)
+            if not save_generated_cover(self, identity, cover_metadata):
+                return None
+        else:
+            from .workspace_resources import save_uploaded_asset
+            save_uploaded_asset(self, identity)
+        if self.workspace:
+            from .folder_files import flush
+            flush(self, 'asset', identity)
         return identity

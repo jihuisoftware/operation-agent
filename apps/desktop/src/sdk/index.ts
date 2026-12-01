@@ -1,3 +1,5 @@
+import { $newSessionTabAction } from '@/components/pane-shell/tree/new-session-tab'
+import type { PluginChatOrigin } from '@/store/plugin-chat-origin'
 /** Pane, status bar and titlebar slots; see `./areas` for the mount rules. */
 export * from './areas'
 /**
@@ -30,7 +32,6 @@ import { openSession, type OpenSessionIntent } from '@/app/open-session'
 import { syncWorkspaceRoute } from '@/app/routes'
 import type { ClientSessionState } from '@/app/types'
 import {
-  $newSessionTabAction,
   $paneVisible,
   adoptContributedPanes,
   registerPaneCloser,
@@ -311,6 +312,7 @@ export interface PluginOpenSessionOptions {
 }
 
 export interface PluginNewChatOptions {
+  firstMessage?: { cwd?: string; origin: PluginChatOrigin; requestId: string }
   workspaceMode?: WorkspaceMode
   workspaceOwnerKey?: string
 }
@@ -511,6 +513,17 @@ async function awaitProfileActivation(
 }
 
 export const host = {
+  pickProjectFolder: async () => (await import('@/store/projects')).pickProjectFolder(),
+  openProject: async (id: string, owner: { connectionId: string | null; profile: string | null }) => {
+    const { enterProject, refreshProjectTree, refreshProjects } = await import('@/store/projects')
+    const { setSidebarGrouping } = await import('@/store/layout')
+    await Promise.all([refreshProjects(), refreshProjectTree()])
+    const current = $apiRequestScope.get()
+    if (owner.connectionId !== current.connectionId || owner.profile !== current.profile) return
+    setSidebarGrouping('project')
+    enterProject(id)
+    window.location.hash = '#/'
+  },
   state: {
     /** Atomic owner for a plugin's background REST work; pass to ctx.rest({owner}). */
     requestOwner: readonlyAtom($apiRequestScope),
@@ -1215,7 +1228,12 @@ export const host = {
   /** Start a fresh chat draft, optionally pointed at another profile (its
    *  backend spins up in the background — same door the sidebar's per-profile
    *  "+" uses). */
-  newChat: (profile?: null | string | PluginProfileRoute, options: PluginNewChatOptions = {}): void => {
+  newChat: (profile?: null | string | PluginProfileRoute, options: PluginNewChatOptions = {}): void | Promise<void> => {
+    if (options.firstMessage) {
+      const open = $newSessionTabAction.get()
+      if (!open || !profile || typeof profile === 'string') throw new Error('无法打开指定配置空间的对话')
+      return open({ ...options.firstMessage, route: profile })
+    }
     if (options.workspaceMode === 'bots') {
       if (!profile || typeof profile === 'string' || !options.workspaceOwnerKey) {
         notify({ kind: 'error', message: 'Select a Bot before starting another chat.' })

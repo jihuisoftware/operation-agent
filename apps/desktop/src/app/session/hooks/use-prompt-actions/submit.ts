@@ -1,3 +1,5 @@
+import { buildContextText, submissionAttachments, uploadedImages } from './composer-context'
+import { prepareTileText, retireAcceptedSubmission } from './tile-chat-origin'
 import type { PromptSubmitResult } from '@hermes/shared'
 import { type MutableRefObject, useCallback } from 'react'
 
@@ -235,18 +237,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
     async (rawText: string, options?: SubmitTextOptions) => {
       const usingComposerAttachments = !options?.attachments
 
-      // Drop undefined/null holes a session switch or draft restore can leave in
-      // the attachments array (same bug class as AttachmentList #49624). Without
-      // this, the sibling iterations below (a.kind / a.label / a.refText, and the
-      // sync step) throw "Cannot read properties of undefined (reading 'refText')"
-      // and break the chat surface.
-      const attachments = (options?.attachments ?? scope.readAttachments()).filter((a): a is ComposerAttachment =>
-        Boolean(a)
-      )
-
-      const titlePreview = attachments.find(
-        a => typeof a.titlePreview === 'string' && a.titlePreview.trim()
-      )?.titlePreview
+      const { attachments, titlePreview } = submissionAttachments(options?.attachments ?? scope.readAttachments())
 
       // Freeze `@terminal:` chips into transport text before send. Queue drains
       // already carry frozen transport (tokens stripped at enqueue) — never
@@ -284,23 +275,6 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
       // Images use their bounded base64 thumbnail so the optimistic bubble
       // renders inline without embedding the full source — see optimisticAttachmentRef.
       let attachmentRefs = attachments.map(optimisticAttachmentRef).filter((r): r is string => Boolean(r))
-
-      const buildContextText = (atts: ComposerAttachment[]): string => {
-        // atts may be the post-sync array, which can reintroduce holes; filter
-        // before touching a.refText / a.kind.
-        const present = atts.filter((a): a is ComposerAttachment => Boolean(a))
-
-        const contextRefs = present
-          .map(a => a.refText)
-          .filter(Boolean)
-          .join('\n')
-
-        // Terminal fences live inside visibleText (frozen above / at enqueue).
-        return (
-          [contextRefs, visibleText].filter(Boolean).join('\n\n') ||
-          (present.some(a => a.kind === 'image') ? 'What do you see in this image?' : '')
-        )
-      }
 
       // Queue drains fire on the busy→false settle edge, where busyRef (synced
       // from $busy by a separate effect) may still read true — honoring it would
@@ -367,6 +341,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
       // after a restart (no verdict yet) is gated too. No-op for non-cron
       // sessions. If the user moved to another chat meanwhile, drop the send
       // rather than route it on a stale target — the draft stays.
+      const tile = $sessionTiles.get().find(item => item.storedSessionId === targetStoredSessionId)
       if (cronRunWriteGateApplies(targetStoredSessionId)) {
         const viewBeforeGate = selectedStoredSessionIdRef.current
 
@@ -1065,7 +1040,8 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
         // Images keep their inline bounded thumbnail — see optimisticAttachmentRef.
         attachmentRefs = syncedAttachments.map(optimisticAttachmentRef).filter((r): r is string => Boolean(r))
         rewriteOptimistic(liveSessionId, syncedAttachments)
-        const text = retained?.text ?? buildContextText(syncedAttachments)
+        const plainText = buildContextText(visibleText, syncedAttachments)
+        const text = retained?.text ?? await prepareTileText(tile, plainText, submissionId)
 
         // No pre-send stale-transcript guard (removed on main, fcfc5c66ede):
         // windows on one backend share the live session and turns are
@@ -1076,9 +1052,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           displayText: options?.displayText
         })
 
-        const imageAttachments = syncedAttachments
-          .filter(attachment => attachment.kind === 'image' && attachment.mime)
-          .map(attachment => ({ path: attachment.path!, mime: attachment.mime! }))
+        const imageAttachments = uploadedImages(syncedAttachments)
 
         const submitParams = (targetId: string) => ({
           session_id: targetId,
@@ -1327,7 +1301,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
         // The gateway admitted it: a failed journal retirement (ENOSPC/EIO) must not report a
         // delivered prompt as failed and invite a resend. The identity is tombstoned first, so the
         // stale entry is never adopted again — not after a reload either.
-        await removePreparedSubmission(retryKey, prepared.id).catch(error => console.warn('[prepared-submission-retire]', error))
+        await retireAcceptedSubmission(retryKey, prepared.id, tile)
 
         // The prompt is now accepted. Report the EXACT identity it landed on
         // (recovered id included) so a caller that must prove delivery — the

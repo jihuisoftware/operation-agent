@@ -35,7 +35,7 @@ def validate(store, content, *, require_assets=True):
     validate_content(content, sources, assets, require_assets=require_assets)
     for asset in assets:
         if asset['id'] in content['asset_ids']:
-            asset_bytes(asset)
+            asset_bytes(asset, store)
     from .organization import material_id
     signatures = content.get('organization_ids')
     if signatures and any(material_id(store.policy()[1], row) not in signatures for row in sources if row['id'] in content['source_ids']):

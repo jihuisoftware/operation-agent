@@ -110,6 +110,8 @@ def create(store, identity, body):
             value['cover_origin'] = 'user_selected' if job['mode'] == 'upload' else 'designer'
         from .content_edits import write
         write(db, identity, current, value)
+        from .folder_files import queue, flush
+        pending = queue(store, db, 'content', identity, value)
         result = {'id': identity, 'updated_in_place': True, 'original_schedule_retained': False,
                   'detail': '已更新原内容，原审核与排期已失效；请重新审核后安排发布'}
         if body.get('designer_job_id'):
@@ -117,6 +119,8 @@ def create(store, identity, body):
             job['applied'] = result
             save(db, job)
         db.execute("INSERT INTO objects VALUES (?,'content_version_request',?,?)", (key, encoded({'digest': digest, 'result': result}), now_iso()))
+    if pending:
+        flush(store, 'content', identity)
     return result
 
 

@@ -11,7 +11,7 @@ def objects(store, kind, day=None, *, limit=None):
         from .messages import inbox_records
         return inbox_records(store, day, limit)
     with store.connection() as db:
-        return [{**json.loads(row['data']), 'id': row['id']} for row in db.execute(
+        return [{**json.loads(row['data']), 'id': row['id'].removeprefix('reference-image:') if kind == 'source_image' else row['id']} for row in db.execute(
             "SELECT id,data FROM objects WHERE kind=? AND (? IS NULL OR json_extract(data,'$.day')=?) ORDER BY created DESC LIMIT ?",
             (kind, day, day, -1 if limit is None else limit))]
 

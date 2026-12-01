@@ -20,9 +20,9 @@ def compare(original, remote):
             'similarity': round(max(0, 1 - difference), 4), 'reference_only': True}
 
 
-def reference(asset, raw):
+def reference(asset, raw, store=None):
     try:
-        return compare(asset_bytes(asset), raw)
+        return compare(asset_bytes(asset, store), raw)
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         return {'reference_only': True, 'error': type(exc).__name__}
 

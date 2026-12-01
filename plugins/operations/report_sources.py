@@ -2,6 +2,12 @@
 import json
 
 
+def _label(source):
+    if source.get('folder_file'):
+        return f"{source['title']}（业务文件：{source['folder_file']}）"
+    return f"[{source['title']}]({source['url']})"
+
+
 def source_lines(scope, actions):
     sources = scope.objects('source')
     collection_runs = scope.objects('collection_run')
@@ -28,14 +34,14 @@ def source_lines(scope, actions):
         lines.append("\n### 今日新增来源")
         for source in new_sources:
             summary = source.get("summary") or ("原文已记录" if source.get("text") else source.get("error") or "未取得正文")
-            lines.append(f"- [{source['title']}]({source['url']}) · {source['state']} · {summary}")
+            lines.append(f"- {_label(source)} · {source['state']} · {summary}")
     if reused:
         lines.append("\n### 历史资料复用")
         for source in reused:
             summary = source.get("summary") or ("原文已记录" if source.get("text") else source.get("error") or "未取得正文")
-            lines.append(f"- [{source['title']}]({source['url']}) · 既有资料 · {source['state']} · {summary}")
+            lines.append(f"- {_label(source)} · 既有资料 · {source['state']} · {summary}")
     unavailable = [source for source in sources if source.get('state') == 'unavailable']
     if unavailable:
         lines.append('\n### 读取失败的来源')
-        lines.extend(f"- [{source['title']}]({source['url']}) · {source.get('error') or '未取得正文'}" for source in unavailable)
+        lines.extend(f"- {_label(source)} · {source.get('error') or '未取得正文'}" for source in unavailable)
     return lines, len(sources)

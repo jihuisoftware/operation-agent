@@ -212,13 +212,14 @@ describe('host.connections', () => {
 describe('host workspace scope', () => {
   afterEach(async () => {
     host.setWorkspaceScope('sessions')
-    const tree = await import('@/components/pane-shell/tree/store')
+    const tree = await import('@/components/pane-shell/tree/new-session-tab')
     tree.$newSessionTabAction.set(null)
-    tree.removeTreePane('plugin-workspace:scope-test')
+    const { removeTreePane } = await import('@/components/pane-shell/tree/store')
+    removeTreePane('plugin-workspace:scope-test')
   })
 
   it('uses the shared tab action for an exact Bot owner without moving Sessions', async () => {
-    const tree = await import('@/components/pane-shell/tree/store')
+    const tree = await import('@/components/pane-shell/tree/new-session-tab')
     const { $workspaceNewSessionTarget } = await import('@/components/pane-shell/workspace-scope')
     const opened: string[] = []
 
@@ -229,7 +230,7 @@ describe('host workspace scope', () => {
       targetProfile: 'writer'
     }
 
-    tree.$newSessionTabAction.set(() => opened.push('tab'))
+    tree.$newSessionTabAction.set(() => { opened.push('tab') })
     host.newChat(route, { workspaceMode: 'bots', workspaceOwnerKey: 'bot:connection-b::writer' })
 
     expect(opened).toEqual(['tab'])

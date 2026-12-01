@@ -1,4 +1,5 @@
 """Scope validation is enforced on reads, exports and writes by the private API."""
+import uuid
 from starlette.testclient import TestClient
 
 
@@ -9,8 +10,8 @@ def test_scoped_http_requires_an_unambiguous_workspace(tmp_path, monkeypatch):
     with TestClient(web_server.app) as client:
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
         base = '/api/plugins/operations'
-        first = client.post(base + '/workspaces', json={'action': 'create', 'name': '甲'}).json()
-        second = client.post(base + '/workspaces', json={'action': 'create', 'name': '乙'}).json()
+        first = client.post(base + '/workspaces', json={'action': 'create', 'name': '甲', 'folder': str(tmp_path.parent / (tmp_path.name + '-甲')), 'request_id': str(uuid.uuid4())}).json()
+        second = client.post(base + '/workspaces', json={'action': 'create', 'name': '乙', 'folder': str(tmp_path.parent / (tmp_path.name + '-乙')), 'request_id': str(uuid.uuid4())}).json()
         for action in ('pause', 'resume'):
             assert client.post(base + '/workspaces', json={'action': action, 'kind': 'profile'}).status_code == 400
         for scope in (first, second):

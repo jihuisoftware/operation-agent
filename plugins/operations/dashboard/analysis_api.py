@@ -1,7 +1,7 @@
 """Authenticated plugin endpoints; profile scope is bound by the existing host."""
 from fastapi import APIRouter
 
-from .request_errors import checked
+from .request_errors import checked, checked_resource
 from ..store import Store
 from .. import analysis_config, analysis_runs, analysis_views, business_store
 
@@ -71,3 +71,17 @@ def report(identity: str):
 @router.get('/reports/{identity}/export')
 def export(identity: str, format: str = 'markdown', public: bool = False):
     return checked(lambda: analysis_views.export(Store(), identity, format, public))
+
+
+@router.post('/reports/{identity}/save-public-file')
+def save_public_file(identity: str):
+    import hashlib
+    from ..business_folders import component
+    from ..folder_library import location, put_file
+    def save():
+        store = Store()
+        result = analysis_views.export(store, identity, 'markdown', public=True)
+        data = result['content'].encode()
+        name = f"主题/{store.scope['id']}/公开材料/" + component(result['name'])
+        return {'path': put_file(location(store), name, data, hashlib.sha256(data).hexdigest())}
+    return checked_resource(save)

@@ -2,7 +2,7 @@ import { type CronBlueprintOwner, type PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 export interface OperationScope { business_id: string; topic_id: string }
-export interface WorkspaceBusiness { id: string; name: string; category: string; archived: number; paused: number; account: string }
+export interface WorkspaceBusiness { folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number }
 export interface WorkspaceCatalog { businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }

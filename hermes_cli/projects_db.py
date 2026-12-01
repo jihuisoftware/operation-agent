@@ -236,13 +236,14 @@ def create_project(
         folder_paths.insert(0, primary)
     if primary is None and folder_paths:
         primary = folder_paths[0]
-    existing = find_by_primary_path(conn, primary) if primary and not allow_duplicate_path else None
-    if existing is not None:
-        raise ValueError(
-            f"folder already belongs to project '{existing.slug}' ({existing.id}); "
-            "switch to it instead of creating a duplicate"
-        )
-    with write_txn(conn):
+    # A caller binding a project to another local record can own the outer transaction.
+    with (contextlib.nullcontext() if conn.in_transaction else write_txn(conn)):
+        existing = find_by_primary_path(conn, primary) if primary and not allow_duplicate_path else None
+        if existing is not None:
+            raise ValueError(
+                f"folder already belongs to project '{existing.slug}' ({existing.id}); "
+                "switch to it instead of creating a duplicate"
+            )
         conn.execute(
             "INSERT INTO projects (id, slug, name, description, icon, color, board_slug,  primary_path, created_at, archived) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",

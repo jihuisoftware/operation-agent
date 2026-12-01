@@ -40,6 +40,7 @@ interface AnalysisResultsProps {
 
 export function AnalysisResults({ report, view, api, onSource, heading }: AnalysisResultsProps) {
   const [error, setError] = useState('')
+  const [savedFile, setSavedFile] = useState('')
   const [publicExport, setPublicExport] = useState(false)
 
   const exportReport = async (format: string) => {
@@ -67,7 +68,10 @@ export function AnalysisResults({ report, view, api, onSource, heading }: Analys
     {report.findings && <IndustryFindings
       findings={findings} evidenceItems={report.evidence} onSource={onSource}
     />}
-    <div className="flex flex-wrap items-center gap-2"><Button onClick={() => setPublicExport(!publicExport)} variant="outline">导出范围：{publicExport ? '可公开材料' : '内部报告'}</Button><Button onClick={() => void exportReport('markdown')} variant="outline">导出 Markdown</Button>{report.sources && <Button onClick={() => void exportReport('csv')} variant="outline">导出图表 CSV</Button>}</div>
+    <div className="flex flex-wrap items-center gap-2"><Button onClick={() => setPublicExport(!publicExport)} variant="outline">导出范围：{publicExport ? '可公开材料' : '内部报告'}</Button><Button onClick={() => void exportReport('markdown')} variant="outline">导出 Markdown</Button>{report.sources && <Button onClick={() => void exportReport('csv')} variant="outline">导出图表 CSV</Button>}
+      {publicExport && <Button onClick={() => void api<{path:string}>(`/reports/${report.id}/save-public-file`,{}).then(r => setSavedFile(r.path)).catch(reason => setError(String(reason)))} variant="outline">保存可公开材料到业务文件夹</Button>}
+    </div>
+    {savedFile && <p role="status">{savedFile}</p>}
     {error && <p className="text-destructive" role="alert">{error}</p>}
   </section>
 }

@@ -12,6 +12,7 @@ const TopicsPanel = lazy(() => import('./topics-panel').then(m => ({ default: m.
 const AnalysisPage = lazy(() => import('./analysis-page').then(m => ({ default: m.AnalysisPage })))
 const LibraryPage = lazy(() => import('./library-page').then(m => ({ default: m.LibraryPage })))
 const ContentLibrary = lazy(() => import('./content-library').then(m => ({ default: m.ContentLibrary })))
+const BusinessFiles = lazy(() => import('./business-files').then(m => ({ default: m.BusinessFiles })))
 const BusinessPage = lazy(() => import('./business-page').then(m => ({ default: m.BusinessPage })))
 export const sections = {
   materials: {
@@ -21,7 +22,8 @@ export const sections = {
       ['sources', '采集来源'],
       ['organized', '整理分类'],
       ['assets', '图片素材'],
-      ['business', '业务数据']
+      ['business', '业务数据'],
+      ['files', '业务文件']
     ]
   },
   analysis: {
@@ -173,7 +175,7 @@ function SectionContent({ ctx, section }: SectionProps) {
             <TopicsPanel ctx={bound} />
           ) : tab === 'writing' ? (<WritingList ctx={bound} />) : section === 'content' ? (
             <ContentLibrary ctx={bound} key={params.toString()} record={params.get('record') || ''} tab={tab} />
-          ) : tab === 'business' ? (
+          ) : tab === 'files' ? <BusinessFiles ctx={bound} /> : tab === 'business' ? (
             <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
           ) : (
             <LibraryPage

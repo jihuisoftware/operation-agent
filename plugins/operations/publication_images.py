@@ -51,7 +51,7 @@ def inspect_image(store, payload, asset, url):
     digest = hashlib.sha256(raw).hexdigest()
     if digest == asset['id']:
         return {'hash': digest}
-    result = {'asset_id': asset['id'], **reference(asset, raw)}
+    result = {'asset_id': asset['id'], **reference(asset, raw, store)}
     try:
         identity, data = screenshot(thumbnail(raw))
         store.put('browser_evidence', {'image': data, 'action_id': payload.get('verification_action_id'), 'purpose': 'image_comparison'}, identity)

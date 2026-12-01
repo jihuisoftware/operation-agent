@@ -1,3 +1,4 @@
+import { $newSessionTabAction } from '@/components/pane-shell/tree/new-session-tab'
 /**
  * Group node renderer — a ZONE: header strip (tabs when stacked, minimize
  * chevron) + the active pane's content, resolved from the contribution
@@ -50,7 +51,6 @@ import {
   $dropHint,
   $hiddenTreePanes,
   $narrowViewport,
-  $newSessionTabAction,
   $panesWithCloser,
   $treeDragging,
   $treePaneEpochs,

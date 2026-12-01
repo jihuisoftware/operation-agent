@@ -122,7 +122,7 @@ def submit(store, identity, body):
             parent = db.execute("SELECT data FROM objects WHERE id=? AND kind='content'", (origin['content_id'],)).fetchone()
             if not parent or fingerprint(json.loads(parent[0])) != origin['content_revision']:
                 raise drafts.DraftConflict('原稿已变化，请重新核对')
-        content_id = origin.get('content_id') if last or not data.get('copied_from') else None
+        content_id = origin.get('content_id') if last or not (data.get('copied_from') or data.get('folder_revision')) else None
         updated = bool(content_id)
         if content_id:
             from .content_edits import write
@@ -138,4 +138,9 @@ def submit(store, identity, body):
         current['origin'] = {**origin, 'content_id': content_id, 'content_revision': fingerprint(content)}
         current['last_submission'] = result
         drafts.store_draft(db, current)
-        return drafts.remember(db, request_key, digest, result)
+        from .folder_files import queue, flush
+        pending = queue(store, db, 'content', content_id, content)
+        drafts.remember(db, request_key, digest, result)
+    if pending:
+        flush(store, 'content', content_id)
+    return result

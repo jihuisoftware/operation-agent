@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router'
 
 import { ArchivedPlan } from './archived-plan'
 import { LibraryPage } from './library-page'
+import { TopicChats } from './topic-chats'
+import { FolderControls, FolderForm } from './business-folder-controls'
 import { PlanDialogButton } from './plan-dialog'
 import { PlanEditor } from './plan-editor'
 import { useOwnerContext } from './use-owner-context'
@@ -133,7 +135,7 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
       <h1 className="text-xl font-semibold">业务与主题</h1>
       {(error || state.error) && <p role="alert">{error || state.error}</p>}
       <fieldset className="space-y-3" disabled={busy}>
-        <WorkspaceAction body={{ action: 'create' }} manage={manage} owner={owner} title="新建业务" />
+        <FolderForm ctx={ctx} owner={owner} save={body => manage({ ...body, action: 'create' })} title="新建业务" />
         {catalog.businesses.map(b => (
           <BusinessGroup
             key={b.id}
@@ -179,6 +181,8 @@ function BusinessGroup({
           {business.archived ? '（已归档）' : business.paused ? '（已暂停）' : ''}
         </h2>
       </summary>
+      {topics[0] && <FolderControls business={business} ctx={ctx} owner={owner} refresh={() => loadWorkspaces(ctx,owner)}
+        scope={{business_id:business.id,topic_id:(topics.find(t => !t.archived) || topics[0]).id}} />}
       {!business.archived && <BusinessActions business={business} catalog={catalog} manage={manage} owner={owner} />}
       {topics.map(t => (
         <TopicRow
@@ -217,6 +221,7 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
       <span>{topic.name}</span>
       {selected && <strong>当前主题</strong>}
       <span>{readonly ? '已归档' : topicStatus(summary)}</span>
+      <TopicChats archived={readonly} ctx={ctx} label={business.name + ' / ' + topic.name} owner={owner} scope={{ business_id: business.id, topic_id: topic.id }} />
       {readonly ? (
         <Button onClick={() => guardWorkspaceChange(owner, () => host.navigate(workspaceLink('plan', {
           business_id: business.id, topic_id: topic.id
@@ -235,12 +240,7 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
             owner={owner}
             title="复制配置为新主题"
           />
-          <WorkspaceAction
-            body={{ action: 'create', copy_topic: topic.id }}
-            manage={manage}
-            owner={owner}
-            title="复制配置为新业务"
-          />
+          <FolderForm ctx={ctx} owner={owner} save={body => manage({ ...body, action:'create', copy_topic:topic.id })} title="复制配置为新业务" />
           <WorkspaceAction
             body={{ action: 'archive', kind: 'topics', id: topic.id }}
             impact={`归档「${business.name} / ${topic.name}」后保留只读历史。`}

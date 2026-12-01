@@ -1,4 +1,5 @@
 """Daily source settings preserve usage and respect topic/Profile boundaries."""
+import uuid
 import pytest
 from starlette.testclient import TestClient
 
@@ -49,7 +50,7 @@ def test_private_settings_endpoint_requires_auth_and_owning_topic(tmp_path, monk
     with TestClient(web_server.app) as client:
         assert client.get(path).status_code in (401, 403)
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
-        scope = client.post('/api/plugins/operations/workspaces', json={'action': 'create', 'name': '采集设置'}).json()
+        scope = client.post('/api/plugins/operations/workspaces', json={'action': 'create', 'name': '采集设置', 'folder': str(tmp_path.parent / (tmp_path.name + '-采集设置')), 'request_id': str(uuid.uuid4())}).json()
         initial = client.get(path, params=scope).json()
         saved = client.put(path, params=scope, json={'version': initial['version'], 'limit': 500})
         assert saved.status_code == 200 and saved.json()['limit'] == 500
