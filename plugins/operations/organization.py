@@ -33,7 +33,10 @@ def material_id(policy, source):
         evidence.extend((source['organization_protocol'], source.get('author'), source.get('text_revision')))
     if source.get('document_version') or source.get('truncated') or len(source['text']) > 6000:
         evidence.append('complete-document-v2')
-    return 'organized:' + hashlib.sha256(encoded(evidence).encode()).hexdigest()
+    identity = 'organized:' + hashlib.sha256(encoded(evidence).encode()).hexdigest()
+    # Existing reports and drafts refer to the signature from before image URLs were removed.
+    alias = source.get('image_migration_signature')
+    return alias['original'] if alias and alias['localized'] == identity else identity
 
 
 def materials(store, policy, day, *, include_history=False):

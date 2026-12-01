@@ -91,3 +91,22 @@ def admit_read(db, topic, url, claim, expected_source):
 def release_read(db, topic, url, token):
     return db.execute('DELETE FROM collection_read_claims WHERE topic=? AND url=? AND token=?',
                       (topic, url, token)).rowcount
+
+
+def read_heartbeat(store, policy, url, token):
+    if not token:
+        return None
+    renewed = time.monotonic()
+
+    def renew():
+        nonlocal renewed
+        if time.monotonic() - renewed < 60:
+            return
+        check(store, policy)
+        with store.connection() as db:
+            updated = db.execute('UPDATE collection_read_claims SET expires=? WHERE topic=? AND url=? AND token=?',
+                                 (time.time() + 600, policy['topic'], url, token))
+            if not updated.rowcount:
+                raise ValueError('采集读取租约已变化，停止下载图片')
+        renewed = time.monotonic()
+    return renew

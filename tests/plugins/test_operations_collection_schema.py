@@ -42,3 +42,21 @@ def test_open_old_index_and_resume_collection(tmp_path, existing_author):
     updated = history[old['url']]
     assert (updated['source_id'], updated['title'], updated['author'], updated['published_at']) == (
         'new', '新版', '新署名', '2026-11-25')
+
+
+def test_reopen_removes_empty_failures_and_preserves_individual_attempts(tmp_path):
+    store = Store(tmp_path / 'legacy.db')
+    day = '2026-11-20'
+    failed = {'day': day, 'url': 'https://example.org/a', 'state': 'unavailable', 'text': '', 'attempts': 2}
+    store.put('source', failed, 'logged')
+    for attempt in (1, 2):
+        store.event('source_attempt', {**failed, 'source_id': 'logged', 'attempt': attempt})
+    store.put('source', {**failed, 'attempts': 1, 'error': 'timeout', 'url': 'https://example.org/b'}, 'interrupted')
+    store.put('source', {**failed, 'state': 'read', 'text': '有效正文'}, 'article')
+    for _ in range(2):
+        reopened = Store(store.path)
+        assert [row['id'] for row in reopened.objects('source')] == ['article']
+        with reopened.connection() as db:
+            attempts = db.execute("SELECT json_extract(data,'$.source_id'),json_extract(data,'$.attempt'),"
+                                  "json_extract(data,'$.error') FROM events WHERE kind='source_attempt' ORDER BY id")
+            assert [tuple(row) for row in attempts] == [('logged', 1, None), ('logged', 2, None), ('interrupted', 1, 'timeout')]

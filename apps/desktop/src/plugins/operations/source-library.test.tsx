@@ -1,5 +1,5 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { SourceLibrary } from './source-library'
@@ -21,7 +21,20 @@ it('shows recorded source metadata without placeholders or stray separators', as
   expect(screen.getByText('正文语言：中文')).toBeTruthy()
   expect(screen.getByText('检索 · 小户型收纳')).toBeTruthy()
   expect(screen.getByText(/正文已截取/)).toBeTruthy()
-  expect(screen.getByText(/仅保留原图链接/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /复制原图链接/ })).toBeNull()
+  expect(screen.getByText(/此来源没有采集到图片/)).toBeTruthy()
+})
+
+it('shows the article excerpt and topic on each card, with attribution only when supplied', async () => {
+  const base = { state: 'read', scope_topic: '小户型收纳', excerpt: '来自原文的段落', summary: '整理摘要' }
+  const items = [{ ...base, id: 'a', title: '玄关整理', author: '  ' }, { ...base, id: 'b', title: '厨房整理', author: '李明' }]
+  const rest = vi.fn(async () => ({ items, topic: '收纳', total: 2, selected_count: 0, page: 1, total_pages: 1 }))
+  render(<SourceLibrary ctx={{ rest } as unknown as PluginContext} />)
+  const [anonymous, attributed] = (await screen.findAllByRole('article')).map(card => within(card))
+  expect(anonymous.getByText('来自原文的段落')).toBeTruthy()
+  expect(anonymous.getByText('小户型收纳')).toBeTruthy()
+  expect(anonymous.queryByText(/作者/)).toBeNull()
+  expect(attributed.getByText('李明')).toBeTruthy()
 })
 
 it('jumps directly to the last, first and entered page and resets search to page one', async () => {
@@ -78,7 +91,8 @@ it('shows saved picture/text material and pins historical evidence without publi
   fireEvent.click(screen.getByRole('button', { name: '查看图文' }))
   expect(await screen.findByText('完整原始正文')).toBeTruthy()
   expect(screen.queryByText(/作者：|发布时间：|采集时间：|正文语言：|发现依据：/)).toBeNull()
-  expect(screen.getByText('参考图片 · 尚未授权公开发布')).toBeTruthy()
+  expect(screen.queryByText('参考图片 · 尚未授权公开发布')).toBeNull()
+  expect(screen.queryByRole('button', { name: /查看全部图片/ })).toBeNull()
   expect(screen.getByText('内容版本一 · 2026-11-01')).toBeTruthy()
   expect(rest.mock.calls.every(([path]) => path.startsWith('/sources'))).toBe(true)
 })
@@ -95,4 +109,43 @@ it('searches and pages through historical sources while showing retrieval failur
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '收纳' } })
   fireEvent.click(screen.getByRole('button', { name: '搜索' }))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/sources?q=%E6%94%B6%E7%BA%B3&page=1'))
+})
+
+
+it('folds the source gallery to two rows as its width changes', async () => {
+  let resizeGallery: ((width: number) => void) | undefined
+  class GalleryObserver {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (target.getAttribute('aria-label') === '资料图片') {
+        resizeGallery = width => this.callback(
+          [{ target, contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver
+        )
+      }
+    }
+    disconnect() {}
+    unobserve() {}
+  }
+  vi.stubGlobal('ResizeObserver', GalleryObserver)
+  try {
+    const images = Array.from({ length: 8 }, (_, index) => ({ id: String(index), state: 'saved' }))
+    const rest = vi.fn(async (path: string) => path.startsWith('/sources/images/')
+      ? { mime: 'image/png', data: 'abc' }
+      : { id: 's', title: '图片资料', url: 'https://example.org', text: '正文', images })
+    render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="s" onClose={vi.fn()} />)
+    const gallery = within(await screen.findByRole('list', { name: '资料图片' }))
+    expect(resizeGallery).toBeDefined()
+    act(() => resizeGallery!(650))
+    expect(gallery.getAllByRole('listitem')).toHaveLength(6)
+    fireEvent.click(screen.getByRole('button', { name: '查看全部图片（共 8 张）' }))
+    expect(gallery.getAllByRole('listitem')).toHaveLength(8)
+    act(() => resizeGallery!(320))
+    fireEvent.click(screen.getByRole('button', { name: '收起图片' }))
+    expect(gallery.getAllByRole('listitem')).toHaveLength(2)
+    act(() => resizeGallery!(900))
+    expect(gallery.getAllByRole('listitem')).toHaveLength(8)
+    expect(screen.queryByRole('button', { name: /查看全部图片|收起图片/ })).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

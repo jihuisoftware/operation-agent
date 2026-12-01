@@ -6,7 +6,7 @@ import uuid
 
 import httpx
 
-from .collection_ledger import budget, check, check_persisted, load, release_read, reserve, save, write
+from .collection_ledger import budget, check, check_persisted, load, read_heartbeat, release_read, reserve, save, write
 from .collection_candidates import candidates
 from .collection_language import language
 from .collection_revisit import snapshot, observation, ordered, save_observation
@@ -34,6 +34,8 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
     if error:
         extract_cache_invalidate(url)
     projection = prepared(text, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
+    images = capture(store, image_urls(page, candidate, url, text), url,
+                     heartbeat=read_heartbeat(store, policy, url, claim)) if projection['text'] else []
     text, digest = projection['text'], projection['fingerprint']
     if not text and not error:
         error = '页面仅有登录或导航内容，未取得正文'
@@ -46,7 +48,7 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
               'error': error, 'error_hint': failure_hint(error) if error else None, 'summary': '', 'fingerprint': digest, 'attempts': attempt,
               'truncated': page.get('truncated', False), 'original_chars': page.get('original_chars', len(text)),
               'is_new': bool(text and not prior_id), 'previous_source_id': prior_id, 'scope_topic': policy['topic'],
-              'images': capture(store, image_urls(page, candidate, url, text), url) if text else [], **projection}
+              'images': images, **projection}
     outcome, unchanged = observation(last, digest)
     from .organization_reuse import RULE
     record.update(organization_protocol=RULE, origins=candidate.get('origins', []), document_language=language(text),
@@ -54,7 +56,7 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
                   previous_url_source_id=last['source_id'] if last else None)
     if getattr(store, 'debug_id', None):
         record['debug_id'] = store.debug_id
-    identity = previous['id'] if previous else hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
+    identity = hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
     if previous and previous.get('text'):
         identity = hashlib.sha256(encoded([day, url, attempt, record['feed_updated']]).encode()).hexdigest()
     with store.connection() as db:
@@ -62,14 +64,15 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
         check_persisted(db, policy)
         if claim and not release_read(db, policy['topic'], url, claim):
             raise ValueError('采集读取租约已变化，未覆盖更新的正文')
-        write(store, db, 'source', identity, record)
         if text:
+            write(store, db, 'source', identity, record)
             save_observation(db, record, identity, unchanged)
-    if store.current_run_id:
+        store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,
+                          'attempt': attempt, 'state': record['state'], 'error': error,
+                          'source_id': identity if text else None, 'duplicate_of': prior_id})
+    if text and store.current_run_id:
         from .progress import saved
         saved(store, 'source', identity, record)
-    store.event('source_attempt', {'day': day, 'source_id': identity, 'url': url, 'attempt': attempt,
-                                   'state': record['state'], 'error': error, 'duplicate_of': prior_id})
     if digest:
         fingerprints.setdefault(digest, identity)
     return record

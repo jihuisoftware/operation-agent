@@ -1,5 +1,5 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { OrganizedLibrary } from './organized-library'
@@ -16,15 +16,43 @@ it('shows classified evidence and filters without starting work or external acti
   const rest = vi.fn(async (_path: string) => data('厨房资料'))
   render(<OrganizedLibrary ctx={{ rest } as unknown as PluginContext} />)
   expect(await screen.findByText('厨房资料')).toBeTruthy()
-  expect(screen.getByText('效果未独立验证')).toBeTruthy()
-  expect(screen.getByText('作者认为更方便')).toBeTruthy()
-  expect(screen.getByRole('button', { name: '复制完整整理记录' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '方法教程 · 1' }))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/organized-sources?q=&category=%E6%96%B9%E6%B3%95%E6%95%99%E7%A8%8B&cursor=0'))
   fireEvent.change(await screen.findByRole('searchbox'), { target: { value: '厨房' } })
   fireEvent.click(screen.getByRole('button', { name: '搜索' }))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/organized-sources?q=%E5%8E%A8%E6%88%BF&category=%E6%96%B9%E6%B3%95%E6%95%99%E7%A8%8B&cursor=0'))
   expect(rest.mock.calls.every(call => call.length === 1)).toBe(true)
+})
+
+it('opens the selected material and returns focus after either dismissal', async () => {
+  const catalog = data('厨房资料')
+  const second = { ...catalog.items[0], id: 'organized:2', title: '客厅资料', summary: '客厅收纳摘要', url: 'https://example.org/living-room' }
+  catalog.items.push(second)
+  render(<OrganizedLibrary ctx={{ rest: async () => catalog } as unknown as PluginContext} />)
+  const card = (await screen.findByRole('heading', { name: second.title })).closest('article')!
+  const trigger = within(card).getByRole('button', { name: '查看整理详情与来源' })
+  expect(within(card).getByText(second.summary)).toBeTruthy()
+  expect(screen.queryByText(second.opinions[0])).toBeNull()
+
+  fireEvent.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: second.title })
+  const detail = within(dialog)
+  expect(detail.getByRole('heading', { name: '文章摘要' })).toBeTruthy()
+  expect(detail.getByText(second.summary)).toBeTruthy()
+  expect(detail.queryByText(catalog.items[0].summary)).toBeNull()
+  expect(detail.getByText(second.facts[0])).toBeTruthy()
+  expect(detail.getByText(second.opinions[0])).toBeTruthy()
+  expect(detail.getByText(second.uncertainties[0])).toBeTruthy()
+  expect(detail.getByText(second.url, { exact: false })).toBeTruthy()
+  expect(detail.getByRole('button', { name: '复制完整整理记录' })).toBeTruthy()
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  fireEvent.click(trigger)
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '关闭' }))
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('discards old profile responses after the owning context changes', async () => {

@@ -8,7 +8,8 @@ import time
 import uuid
 
 from plugins.plugin_storage import plugin_db
-from .policy import DEFAULT, stored_policy, local_day, now_iso, permitted, validate_policy
+from .collection_failures import INDEXES as COLLECTION_FAILURE_INDEXES
+from .policy import DEFAULT, local_day, now_iso, permitted, validate_policy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL);
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, token TEXT NOT NULL, exp
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-"""
+""" + COLLECTION_FAILURE_INDEXES
 
 
 def encoded(value):
@@ -147,12 +148,15 @@ class Store:
         return version
 
     def event(self, kind, data):
+        with self.connection() as db:
+            self.write_event(db, kind, data)
+
+    def write_event(self, db, kind, data):
         from .run_scope import annotate
         data = annotate(self, data)
         if self.scope:
             data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
-        with self.connection() as db:
-            db.execute("INSERT INTO events(at,kind,data) VALUES (?,?,?)", (now_iso(), kind, encoded(data)))
+        db.execute("INSERT INTO events(at,kind,data) VALUES (?,?,?)", (now_iso(), kind, encoded(data)))
 
     def put(self, kind, data, identity=None):
         from .run_scope import annotate

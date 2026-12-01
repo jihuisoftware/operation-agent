@@ -31,14 +31,17 @@ def source_rows(store, policy, window):
 
 def sources_summary(store, policy, window):
     counts, previous, categories, keywords, platforms, trend = Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
+    from .collection_failures import failure_counts
+    with store.connection() as db:
+        for current, total in failure_counts(db, store.scope, policy['topic'], window):
+            (counts if current else previous)['failed'] = total
     evidence = []
     seen = set()
     for source, organized in source_rows(store, policy, window):
         period = counts if source['day'] >= window['start'] else previous
-        period['collected'] += 1
         if not source.get('text'):
-            period['failed'] += 1
             continue
+        period['collected'] += 1
         signature = (source['day'] >= window['start'], fingerprint(source['text']))
         if signature in seen:
             continue

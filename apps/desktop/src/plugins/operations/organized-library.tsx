@@ -1,5 +1,8 @@
-import { Badge, Button, Codicon, CopyButton, formatTimestamp, Input, type PluginContext } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import {
+  Badge, Button, Codicon, CopyButton, Dialog, DialogContent, DialogHeader, DialogTitle,
+  DialogTrigger, formatTimestamp, Input, type PluginContext
+} from '@hermes/plugin-sdk'
+import { useEffect, useRef, useState } from 'react'
 
 import { ReferencePreview } from './source-image-preview'
 
@@ -205,6 +208,8 @@ export function OrganizedLibrary({
 }
 
 function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const title = row.title || '未命名来源'
   const groups: [string, string[]][] = [
     ['事实陈述（未独立核实）', row.facts],
     ['作者观点', row.opinions],
@@ -212,48 +217,68 @@ function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
   ]
 
   return (
-    <article className="space-y-3 rounded-lg bg-muted/20 p-4">
+    <article className="row-span-6 grid min-w-0 grid-rows-subgrid gap-y-3 rounded-lg bg-muted/20 p-4">
       <ReferencePreview ctx={ctx} image={row.images?.find(image => image.id)} />
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap content-start items-start gap-2">
         <Badge>{row.category}</Badge>
         <Badge>{row.relevant ? '供后续分析' : '不相关 · 不用于生产'}</Badge>
       </div>
-      <h3 className="font-medium">{row.title || '未命名来源'}</h3>
-      <p className="text-sm">{row.summary}</p>
-      <div className="flex flex-wrap gap-2">
+      <h3 className="line-clamp-2 h-[2lh] break-words font-medium">{title}</h3>
+      <p className="line-clamp-3 h-[3lh] break-words text-sm">{row.summary}</p>
+      <div className="flex h-9 flex-wrap content-start gap-x-2 gap-y-1 overflow-hidden text-xs leading-4 text-muted-foreground">
         {row.keywords.map(word => (
-          <span className="text-xs text-muted-foreground" key={word}>
+          <span className="max-w-full truncate" key={word}>
             #{word}
           </span>
         ))}
       </div>
-      <details className="text-sm">
-        <summary className="cursor-pointer">查看整理详情与来源</summary>
-        <div className="mt-3 space-y-3 select-text">
-          {groups.map(([name, values]) => (
-            <div key={name}>
-              <h4 className="font-medium">{name}</h4>
-              {values.length ? (
-                <ul className="list-disc pl-5">
-                  {values.map((value, index) => (
-                    <li key={index}>{value}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted-foreground">未提取到内容</p>
-              )}
-            </div>
-          ))}
-          {row.text_truncated && <p>正文较长，本次整理覆盖前 6,000 字；其余内容仍在原始资料中。</p>}
-          <p className="break-all">原始链接：{row.url}</p>
-          <p className="text-xs text-muted-foreground">
-            来源日期 {row.source_day} · 整理于 {formatTimestamp(row.created)}
-          </p>
-          <CopyButton label="复制完整整理记录" text={() => JSON.stringify(row, null, 2)}>
-            复制完整整理记录
-          </CopyButton>
-        </div>
-      </details>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button className="justify-self-start" variant="outline">查看整理详情与来源</Button>
+        </DialogTrigger>
+        <DialogContent
+          aria-describedby={undefined}
+          className="sm:max-w-2xl"
+          onOpenAutoFocus={event => {
+            event.preventDefault()
+            titleRef.current?.focus()
+          }}
+        >
+          <DialogHeader className="pr-7">
+            <DialogTitle className="break-words" ref={titleRef} tabIndex={-1}>{title}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 break-words text-sm select-text">
+            {row.summary && (
+              <div>
+                <h4 className="font-medium">文章摘要</h4>
+                <p>{row.summary}</p>
+              </div>
+            )}
+            {groups.map(([name, values]) => (
+              <div key={name}>
+                <h4 className="font-medium">{name}</h4>
+                {values.length ? (
+                  <ul className="list-disc pl-5">
+                    {values.map((value, index) => (
+                      <li key={index}>{value}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-muted-foreground">未提取到内容</p>
+                )}
+              </div>
+            ))}
+            {row.text_truncated && <p>正文较长，本次整理覆盖前 6,000 字；其余内容仍在原始资料中。</p>}
+            <p className="break-all">原始链接：{row.url}</p>
+            <p className="text-xs text-muted-foreground">
+              来源日期 {row.source_day} · 整理于 {formatTimestamp(row.created)}
+            </p>
+            <CopyButton label="复制完整整理记录" text={() => JSON.stringify(row, null, 2)}>
+              复制完整整理记录
+            </CopyButton>
+          </div>
+        </DialogContent>
+      </Dialog>
     </article>
   )
 }

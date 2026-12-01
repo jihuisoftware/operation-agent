@@ -49,6 +49,9 @@ def snapshot(store, topic, day):
                             "AND json_extract(data,'$.day')=? AND coalesce(json_extract(data,'$.scope_topic'),?)=? "
                             "ORDER BY created,rowid", (day, topic, topic)):
             previous[canonical_url(r['url'])] = dict(r)
+        for url, attempts in db.execute("SELECT json_extract(data,'$.url'),json_extract(data,'$.attempts') "
+                                        "FROM objects WHERE kind='collection_attempt' AND json_extract(data,'$.day')=?", (day,)):
+            previous.setdefault(url, {})['attempts'] = attempts
     return history, previous, fingerprints
 
 
