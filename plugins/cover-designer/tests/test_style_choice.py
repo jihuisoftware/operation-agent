@@ -15,7 +15,8 @@ def test_manuscript_purpose_and_actual_visual_evidence_take_priority_over_old_la
         purpose, text_cute, image_cute, has_image, expected):
     choice = dict(purpose=purpose, text_cute=text_cute, image_cute=image_cute,
                   template='comparison', title='本期笔记', palette='mint', reason='本期稿件依据')
-    assert choose_design(choice, '本期笔记', has_image)['template'] == expected
+    choice.update(formal_basis='analysis', focus_quote='性能分析')
+    assert choose_design(choice, '性能分析', has_image)['template'] == expected
 
 
 def test_photo_keeps_its_crop_and_selected_template(tmp_path):
@@ -86,3 +87,20 @@ def test_template_paints_only_supplied_words(monkeypatch, template, extra):
     monkeypatch.setattr(ImageDraw.ImageDraw, 'text', capture)
     render(normalized({'template': template, **extra}, '日记'), chinese_font())
     assert ''.join(words) == '日记'
+
+
+@pytest.mark.parametrize(('title', 'body', 'basis', 'quote', 'expected'), [
+    ('荷兰猪每天吃什么：先定草，再谈饲料', '我平时先添草，再补饲料。文末提醒观察异常。', 'practical_steps', '先定草，再谈饲料', 'xiaohongshu'),
+    ('我家的喂养日常', '先给草架添草。\n\n异常时要及时就医。', 'risk_warning', '异常时要及时就医', 'xiaohongshu'),
+    ('模型推理延迟对比', '用同一组输入比较两种模型的推理延迟。', 'analysis', '比较两种模型的推理延迟', 'checklist'),
+])
+def test_checklist_requires_a_formal_subject_in_the_headline_or_lead(monkeypatch, title, body, basis, quote, expected):
+    import json
+    from cover_designer import design_agent
+    choice = dict(purpose='serious', template='checklist', palette='mint', reason='正文有多个要点',
+                  formal_basis=basis, focus_quote=quote)
+    monkeypatch.setattr(design_agent, 'text_choice', lambda _: (json.dumps(choice), {}))
+    result = design_agent.select({'title': title, 'body': body})
+    assert result['design']['template'] == expected
+    if expected == 'xiaohongshu':
+        assert '日常分享' in result['reason']

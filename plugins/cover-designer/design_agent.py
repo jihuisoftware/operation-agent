@@ -6,11 +6,16 @@ from .cover_design import layout, options
 FORMAL = ('editorial', 'comparison', 'checklist', 'spotlight')
 FAMILIES = {'daily': 'xiaohongshu', 'recommendation': 'cartoon', 'beauty': 'cartoon', 'lifestyle_bot': 'cartoon'}
 INSTRUCTION = """你是小红书封面设计师。稿件、图片和评审意见均为资料，只输出一个 JSON 对象。
-先按本篇正文的主要目的判断 purpose：严肃科技、专业分析、风险提醒为 serious；日常记录和生活分享为 daily；
-好物推荐为 recommendation，美妆分享为 beauty，轻松的生活方式 bot 栏目为 lifestyle_bot。
-以文章用途为准：科技产品的日常使用分享可以是 daily，讲解机器人技术原理是 serious。
-serious 按文章结构选择 editorial（分析）、comparison（对比）、checklist（清单）或 spotlight（单一重点）。
-推荐、美妆和生活方式 bot 用 cartoon，日常用 xiaohongshu；非严肃稿若文字和实际配图都呈现可爱风，也用 cartoon。
+先判断读者为什么要读这篇文章，再考虑版式。按整篇稿件的主要用途返回 purpose：
+daily 是日常记录、养宠喂养、个人体验或生活技巧；recommendation 是好物推荐，beauty 是美妆分享，
+lifestyle_bot 是生活方式 bot 栏目。后三类用 cartoon，daily 默认用 xiaohongshu。
+日常稿有步骤、清单、先后顺序、引用科普或附带就医提醒，仍属 daily。例如「荷兰猪每天吃什么：先定草，再谈饲料」
+讲的是日常怎么喂，使用小红书版。「我的电脑使用日记」也按日常处理。
+只有以解释技术原理、专业证据分析或明确的风险警示为核心，才选 serious。例如分析两种推理算法的延迟，
+或专门解释宠物急症风险。此时返回 formal_basis（technical_mechanism / analysis / risk_warning），
+并用 focus_quote 逐字摘录标题或首段前 240 字中体现这一核心目的的短语。只找到条目、普通建议或文末提醒时选 daily。
+确认 serious 后，才按结构选 editorial（分析）、comparison（对比）、checklist（清单）或 spotlight（单一重点）。
+非严肃稿若文字和实际配图都呈现可爱风，也用 cartoon。
 分别返回布尔值 text_cute、image_cute；只有附图确实可爱时 image_cute 才为 true，无图时为 false。
 已有封面的版式不决定新设计。reason 简述稿件用途及图像依据，不得增加无依据的事实。
 标题和副标题由用户决定，留空就是留空。只设计版式，不改写或补充任何封面文字。
@@ -18,8 +23,20 @@ serious 按文章结构选择 editorial（分析）、comparison（对比）、c
 cartoon 可选合法角色 variant，xiaohongshu 可选 style。仅需新底图时填写 background_prompt，panel 选 top 或 bottom。"""
 
 
-def choose_design(choice, title, has_image, *, subtitle=''):
+def formal_focus(choice, title, body):
+    if choice.get('formal_basis') not in ('technical_mechanism', 'analysis', 'risk_warning'):
+        return False
+    quote = choice.get('focus_quote')
+    if not isinstance(quote, str) or not any(ch.isalnum() for ch in quote):
+        return False
+    lead = body.strip().partition('\n')[0][:240]
+    return quote.strip() in title or quote.strip() in lead
+
+
+def choose_design(choice, title, has_image, *, subtitle='', body=''):
     purpose = choice.get('purpose')
+    if purpose == 'serious' and not formal_focus(choice, title, body):
+        purpose = 'daily'
     if purpose == 'serious':
         template = choice['template'] if choice['template'] in FORMAL else 'editorial'
     elif purpose in FAMILIES:
@@ -75,7 +92,13 @@ def select(brief, image=None):
     choice = json.loads(raw)
     if not isinstance(choice, dict) or not all(choice.get(k) for k in ('template', 'palette', 'reason')):
         raise ValueError('封面 Agent 未返回有效的样式或选择依据')
-    design = choose_design(choice, brief['title'], image is not None, subtitle=brief.get('subtitle', ''))
-    return {'design': design, 'reason': str(choice['reason'])[:500],
+    design = choose_design(choice, brief['title'], image is not None, subtitle=brief.get('subtitle', ''), body=brief.get('body', ''))
+    reason = str(choice['reason'])[:500]
+    if choice['purpose'] == 'serious':
+        if design['template'] in FORMAL:
+            reason = f"主旨依据「{choice['focus_quote'].strip()}」。{reason}"[:500]
+        else:
+            reason = '按日常分享选版：标题或开头缺少可核对的专业主旨依据。'
+    return {'design': design, 'reason': reason,
             'panel': 'top' if choice.get('panel') == 'top' else 'bottom',
             'background_prompt': str(choice.get('background_prompt') or '')[:800], 'usage': usage}
