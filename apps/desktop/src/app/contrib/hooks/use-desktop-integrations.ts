@@ -48,7 +48,7 @@ import type { SessionInfo } from '@/types/hermes'
 import { requestComposerFocus, requestComposerInsert } from '../../chat/composer/focus'
 import { appViewForPath, isOverlayView, NEW_CHAT_ROUTE, routeSessionId, sessionRoute } from '../../routes'
 
-import { initialLanding } from './initial-landing'
+import { initialLanding, openLaunchHome } from './initial-landing'
 import { resolveRememberedSessionId } from './remembered-session'
 
 type RememberedSession = Pick<SessionInfo, '_lineage_root_id' | 'id' | 'parent_session_id' | 'profile' | 'source'>
@@ -147,7 +147,7 @@ export function useDesktopIntegrations({
           return
         }
 
-        if (!resumeLastSession) {
+        if (openLaunchHome(navigate, resumeLastSession)) {
           restoredRef.current = true
 
           return

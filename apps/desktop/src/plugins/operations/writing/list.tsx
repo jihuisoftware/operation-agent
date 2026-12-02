@@ -1,20 +1,29 @@
-import { Button, host, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, host, useValue, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { openWriter, writingPath } from './navigation'
+import { draftListRevision } from './workspace'
+import { locallySavedDrafts } from './journal'
+import { $workspaces, ownerKey, scopeKey } from '../workspace-state'
 import { base } from './types'
 interface Summary {
   id: string
   title: string
   updated: string
   revision: number
+  local?: boolean
   content_id?: string
 }
 
-interface Props { ctx: PluginContext }
+interface Props { ctx: PluginContext; compact?: boolean; selected?: string | null }
 
-export function WritingList({ ctx }: Props) {
-  const [rows, setRows] = useState<Summary[]>([]),
+export function WritingList({ ctx, compact, selected }: Props) {
+  const owner = useValue(host.state.requestOwner)
+  const scope = useValue($workspaces)[ownerKey(owner)]?.selected
+  const scopeId = scope && scopeKey(owner, scope)
+  const [local, setLocal] = useState<Summary[]>([])
+  const updates = useValue(draftListRevision)
+  const [rows, setRows] = useState<Summary[] | null>(null),
     [error, setError] = useState(''),
     [before, setBefore] = useState(''),
     [next, setNext] = useState(''),
@@ -41,7 +50,19 @@ export function WritingList({ ctx }: Props) {
     return () => {
       live = false
     }
-  }, [ctx, before, revision])
+  }, [ctx, before, revision, updates])
+
+  useEffect(() => {
+    let live = true
+    if (scopeId && !before) {
+      void locallySavedDrafts(scopeId).then(values => { if (live) setLocal(values) }).catch(() => { if (live) setLocal([]) })
+    }
+    return () => { live = false }
+  }, [scopeId, before, updates, revision])
+  const visible = before || !local.length ? rows : [
+    ...(rows || []), ...local.filter(item => !rows?.some(row => row.id === item.id))
+  ].sort((a,b) => b.updated.localeCompare(a.updated))
+  const open = (row: Summary) => host.navigate(writingPath((row.local ? 'new=' : 'draft=') + encodeURIComponent(row.id)))
 
   const action = async (row: Summary, copy: boolean) => {
     setBusy(true)
@@ -67,37 +88,48 @@ export function WritingList({ ctx }: Props) {
     }
   }
 
-  return (
-    <div className="space-y-4 p-4">
-      <div className="flex gap-2">
-        <Button onClick={() => openWriter()}>手动写稿</Button>
-        <Button onClick={() => setRevision(n => n + 1)} variant="outline">
-          刷新草稿
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">写作草稿支持长文和自动保存，提交审核后才生成正式版本。</p>
-      {error && <p role="alert">{error}</p>}
-      {rows.map(row => (
-        <article className="flex flex-wrap items-center gap-3 border-b py-4" key={row.id}>
-          <div className="mr-auto">
-            <h2>{row.title || '未命名草稿'}</h2>
-            <p className="text-xs text-muted-foreground">
-              {new Date(row.updated).toLocaleString('zh-CN')}
-              {row.content_id ? ' · 已提交过审核' : ''}
-            </p>
-          </div>
-          <Button onClick={() => host.navigate(writingPath(`draft=${row.id}`))}>继续编辑</Button>
-          <Button disabled={busy} onClick={() => void action(row, true)} variant="outline">
-            另存副本
-          </Button>
-          <Button disabled={busy} onClick={() => void action(row, false)} variant="ghost">
-            归档
-          </Button>
-        </article>
-      ))}
-      {!rows.length && !error && <p>暂无写作草稿</p>}
-      {next && <Button onClick={() => setBefore(next)}>更早草稿</Button>}
-      {before && <Button onClick={() => setBefore('')}>返回最新</Button>}
+  if (compact) return <nav aria-label="创作草稿" className="space-y-1 p-2">
+    <div className="flex items-center justify-between px-2 py-1">
+      <h2 className="text-xs font-medium text-muted-foreground">最近草稿</h2>
+      <Button aria-label="新建文章" title="新建文章" size="icon-xs" variant="ghost" onClick={() => {setBefore(''); openWriter()}}>＋</Button>
     </div>
+    {error && <p role="alert">{error}</p>}
+    {visible?.map(row => <button key={row.id} aria-current={row.id === selected ? 'page' : undefined}
+      className="block w-full rounded px-3 py-2 text-left hover:bg-muted/50 aria-[current=page]:bg-secondary"
+      onClick={() => open(row)}>
+      <span className="block truncate text-sm font-medium">{row.title || '未命名草稿'}</span>
+      <time className="text-xs text-muted-foreground" dateTime={row.updated}>{new Date(row.updated).toLocaleString('zh-CN')}</time>
+    </button>)}
+    {next && <Button onClick={() => setBefore(next)} variant="ghost">更早草稿</Button>}
+    {before && <Button onClick={() => setBefore('')} variant="ghost">返回最新</Button>}
+  </nav>
+
+  return (
+    <main className="mx-auto w-full max-w-4xl space-y-8 px-6 py-8 sm:px-10">
+      <header className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight">写作草稿</h1>
+        <Button onClick={() => openWriter()}>新建文章</Button>
+      </header>
+      <section aria-label="最近草稿">
+        <div className="flex items-center justify-between border-b pb-2">
+          <h2 className="font-medium">最近草稿</h2>
+          <Button size="sm" variant="ghost" onClick={() => setRevision(n => n + 1)}>刷新</Button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {visible?.map(row => (
+          <article className="flex flex-wrap items-center gap-2 border-b py-4" key={row.id}>
+            <button className="mr-auto min-w-0 flex-1 text-left" onClick={() => open(row)}>
+              <span className="block truncate font-medium hover:underline">{row.title || '未命名草稿'}</span>
+              <span className="text-xs text-muted-foreground">{new Date(row.updated).toLocaleString('zh-CN')}{row.content_id ? ' · 已提交过审核' : ''}</span>
+            </button>
+            <Button disabled={busy || row.local} onClick={() => void action(row, true)} size="sm" variant="ghost">另存副本</Button>
+            <Button disabled={busy || row.local} onClick={() => void action(row, false)} size="sm" variant="ghost">归档</Button>
+          </article>
+        ))}
+        {!error && !visible?.length && <p className="py-12 text-center text-sm text-muted-foreground">{rows ? '暂无草稿' : '正在读取草稿…'}</p>}
+        {next && <Button onClick={() => setBefore(next)}>更早草稿</Button>}
+        {before && <Button onClick={() => setBefore('')} variant="ghost">返回最新</Button>}
+      </section>
+    </main>
   )
 }

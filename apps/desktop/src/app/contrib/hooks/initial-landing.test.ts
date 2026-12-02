@@ -26,3 +26,15 @@ it('waits for contributed home and preserves remembered navigation', () => {
     dispose()
   }
 })
+
+it('uses the operations launch destination for a returning primary window', async () => {
+  const {openLaunchHome} = await import('./initial-landing')
+  const dispose = registry.registerMany([
+    {id:'launch-test',area:SIDEBAR_NAV_PREFS_AREA,data:{home:'/create',homeOnLaunch:true}}
+  ])
+  const navigate = vi.fn()
+  try {
+    expect(openLaunchHome(navigate,true)).toBe(true)
+    expect(navigate).toHaveBeenCalledWith('/create',{replace:true})
+  } finally {dispose()}
+})

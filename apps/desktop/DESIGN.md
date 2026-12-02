@@ -45,9 +45,9 @@ one-off at the call site.
 
 ## Information architecture
 
-- **Operations home is the fresh-start surface.** A plugin contributes the landing route;
-  existing users retain their remembered page. Background completion never changes navigation.
-- **Six primary destinations:** 首页, 任务, 资料, 分析, 内容, 互动. The single-line workspace
+- **Creation is the primary window’s cold-start surface.** Open a fresh editor on ordinary launch.
+  During that window’s lifetime, returning to 创作 restores the editor for the current topic. Explicit deep links keep their destination.
+- **Seven primary destinations:** 首页, 任务, 资料, 分析, 内容, 互动, 创作. The single-line workspace
   picker above them opens the business/topic directory. The footer keeps AI 助手 and 账号
   alongside 更多, which contains 设置, Token 用量, 扩展工具 and development-only 任务调试.
   Core navigation consumes contribution preferences and the registered activity indicators.

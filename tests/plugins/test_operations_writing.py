@@ -152,3 +152,21 @@ def test_pending_image_and_revoked_asset_block_submit_but_not_saving(tmp_path, m
     with pytest.raises(ValueError):
         submission.submit(store, identity, request(expected_revision=3, version=0))
     assert not store.objects('content')
+
+
+def test_first_save_is_atomic_and_legacy_empty_drafts_are_filtered(tmp_path):
+    store = Store(tmp_path / 'drafts.db')
+    legacy = drafts.create(store, request())
+    data = drafts.fields(drafts.detail(store, legacy['id']))
+    empty = request(id='scratch', first_save={**data, 'title':'  ', 'document':from_plain('　\n')})
+    with pytest.raises(ValueError, match='再保存'):
+        drafts.create(store, empty)
+    assert drafts.listing(store)['items'] == []
+    assert len(store.objects('writing_draft')) == 1
+    body = request(id='scratch', first_save={**data, 'document':from_plain('只有正文')})
+    ack = drafts.create(store, body)
+    assert drafts.create(store, body) == ack
+    assert [r['id'] for r in drafts.listing(store)['items']] == ['scratch']
+    with pytest.raises(ValueError, match='再保存'):
+        drafts.save(store, 'scratch', request(**data, expected_revision=ack['revision']))
+    assert drafts.detail(store, 'scratch')['document'] == from_plain('只有正文')

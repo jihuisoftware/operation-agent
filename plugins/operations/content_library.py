@@ -23,6 +23,8 @@ def summaries(rows):
     for row in rows:
         value = dict(row)
         value.pop('cursor', None)
+        if 'manuscript_json' in value:
+            value['content_revision'] = fingerprint(json.loads(value.pop('manuscript_json')))
         value['asset_ids'] = json.loads(value.pop('assets') or '[]')
         value['release'] = json.loads(value.pop('release_json') or 'null')
         value['automatic_review'] = json.loads(value.pop('automatic_review_json', None) or 'null')
@@ -43,13 +45,13 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
         condition = NEEDS_WORK if filter == 'needs_work' else ('1=1' if record else FILTERS[filter])
         if filter == 'needs_work':
             counts['needs_work'] = db.execute("SELECT count(*) FROM objects c WHERE c.kind='content' AND " + NEEDS_WORK).fetchone()[0]
-        fields = ("c.rowid AS cursor,c.id,c.created,json_extract(c.data,'$.title') AS title,"
+        fields = ("c.rowid AS cursor,c.id,c.created,c.data AS manuscript_json,(SELECT version FROM settings WHERE id=1) AS policy_version,json_extract(c.data,'$.title') AS title,"
                   "substr(json_extract(c.data,'$.body'),1,140) AS excerpt,json_extract(c.data,'$.asset_ids') AS assets,"
                   "json_extract(c.data,'$.day') AS basis_day,json_extract(c.data,'$.parent_content_id') AS parent_content_id,"
                   "json_extract(c.data,'$.manual_revision') AS manual_revision,a.id AS publication_action_id,a.state AS publication_state,"
                   "json_extract(c.data,'$.quality.pass') AS quality_pass,substr(json_extract(c.data,'$.quality.reason'),1,240) AS quality_reason,"
                   "json_extract(c.data,'$.cover_error') AS cover_error,json_extract(c.data,'$.automatic_review') AS automatic_review_json,"
-                  "CASE WHEN r.id IS NOT NULL THEN json_object('state',json_extract(r.data,'$.state'),'publish_at',json_extract(r.data,'$.publish_at'),"
+                  "CASE WHEN r.id IS NOT NULL THEN json_object('revision',json_extract(r.data,'$.revision'),'state',json_extract(r.data,'$.state'),'publish_at',json_extract(r.data,'$.publish_at'),"
                   "'reviewer',json_extract(r.data,'$.reviewer'),'account_id',json_extract(r.data,'$.account_id'),'detail',substr(json_extract(r.data,'$.detail'),1,300)) END AS release_json")
         rows = db.execute('SELECT ' + (fields if compact else 'c.rowid AS cursor,c.*') + ' ' + JOIN + ' AND ' + condition +
                           " AND (?='' OR c.id=?) AND (?=0 OR c.rowid<?) ORDER BY c.rowid DESC LIMIT ?",

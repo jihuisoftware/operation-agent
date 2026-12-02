@@ -68,6 +68,14 @@ def fields(body):
     return value
 
 
+def has_content(value):
+    def meaningful(node):
+        if node.get('type') == 'image' and node.get('attrs', {}).get('assetId'):
+            return True
+        return bool(node.get('text', '').strip()) or any(map(meaningful, node.get('content', [])))
+    return bool(value['title'].strip() or value.get('cover_asset_id') or meaningful(value['document']))
+
+
 def input_digest(data):
     return hashlib.sha256(encoded({name: data[name] for name in ('title', 'document', 'document_version', 'source_ids', 'original', 'cover_asset_id')}).encode()).hexdigest()
 
@@ -80,6 +88,7 @@ def check_revision(data, body):
 
 
 def store_draft(db, data):
+    data['has_content'] = has_content(data)
     db.execute("INSERT INTO objects VALUES (?,'writing_draft',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                (key(data['id']), encoded(data), data['created']))
 
@@ -101,11 +110,20 @@ def create(store, body):
             raise DraftConflict('草稿标识已存在，请重新打开或另存副本')
         from .writing_origin import initial
         data = initial(db, body)
+        if 'first_save' in body:
+            if body.get('from_content') or body.get('copy_from'):
+                raise ValueError('新稿保存不能更改原稿依据')
+            if not isinstance(body['first_save'], dict):
+                raise ValueError('草稿格式无效')
+            value = fields(body['first_save'])
+            if not has_content(value):
+                raise ValueError('请填写标题、正文或添加图片后再保存')
+            data.update(value)
         stamp = now_iso()
         data.update(id=identity, revision=1, created=stamp, updated=stamp, archived=False)
         data['input_digest'] = input_digest(data)
         store_draft(db, data)
-        return remember(db, receipt, digest, acknowledgment(data))
+        return remember(db, receipt, digest, {**acknowledgment(data), 'policy_version': db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]})
 
 
 def save(store, identity, body):
@@ -118,6 +136,8 @@ def save(store, identity, body):
             return previous
         data = read(db, identity)
         check_revision(data, body)
+        if not has_content(value):
+            raise ValueError('请填写标题、正文或添加图片后再保存')
         if body.get('designer_job_id'):
             from .designer_apply import verified
             from .designer_jobs import read as read_job
@@ -149,11 +169,12 @@ def archive(store, identity, body):
 
 def listing(store, before=''):
     with store.connection() as db:
+        db.create_function('writing_has_content', 1, lambda raw: has_content(json.loads(raw)))
         rows = db.execute("SELECT json_extract(data,'$.id') AS id,json_extract(data,'$.title') AS title,"
             "json_extract(data,'$.updated') AS updated,json_extract(data,'$.revision') AS revision,"
             "json_extract(data,'$.last_submission.content_id') AS content_id "
             "FROM objects WHERE kind='writing_draft' AND json_extract(data,'$.archived')=0 "
-            "AND (?='' OR json_extract(data,'$.updated')||id<?) ORDER BY json_extract(data,'$.updated') DESC,id DESC LIMIT 31", (before, before)).fetchall()
+            "AND coalesce(json_extract(data,'$.has_content'),writing_has_content(data)) AND (?='' OR json_extract(data,'$.updated')||id<?) ORDER BY json_extract(data,'$.updated') DESC,id DESC LIMIT 31", (before, before)).fetchall()
     page = [dict(row) for row in rows[:30]]
     return {'items': page, 'next': page[-1]['updated'] + key(page[-1]['id']) if len(rows) > 30 else None}
 

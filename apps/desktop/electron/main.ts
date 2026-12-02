@@ -345,6 +345,7 @@ import { createLocalBackendLifecycle, waitForTeardown } from './local-backend-li
 import { resolveIpcFileReadPath, resolveMediaStreamFile, resolvePreviewTargetPath } from './local-read-path'
 import { localSkinProfileKey, readLocalSkinPayload } from './local-skin'
 import { ACTIVE_LOG_POLL_MS, planLogRotation, reclaimActiveLogIfOversized } from './log-rotation'
+import { holdForDocumentSave, holdQuitForDocuments } from './document-save'
 import { registerMachineProfile } from './machine-profile'
 import { createMainProcessLagWatchdog } from './main-process-lag-watchdog'
 import { activateWindow, ensureMainWindow, shouldQuitOnLastChatClosed } from './main-window-lifecycle'
@@ -18052,6 +18053,8 @@ function registerChatWindow(window: BrowserWindow) {
       return
     }
 
+    if (holdForDocumentSave(event, [window], () => { if (!window.isDestroyed()) window.close() })) return
+
     const work = mergeActiveWork(activeWorkByWebContents.values())
 
     if (!shouldGuardWindowClose(work, isQuittingForHandoff, IS_MAC, hasOtherChatWindows(window))) {
@@ -18066,18 +18069,9 @@ function registerChatWindow(window: BrowserWindow) {
   })
 }
 
-// Last-surface fallback (#130810), run when a chat window OR a popped-out
-// Browser window closes: popped-out Browser windows are user-visible surfaces
-// too, so they keep the app alive — and closing the last one must quit.
 function quitIfNoSurfaceLeft() {
-  if (
-    shouldQuitOnLastChatClosed({
-      platform: process.platform,
-      isQuittingForHandoff,
-      remainingChatWindows: chatWindows.size + browserWindows.size,
-      quitInProgress
-    })
-  ) {
+  const remainingChatWindows = chatWindows.size + browserWindows.size
+  if (shouldQuitOnLastChatClosed({ platform: process.platform, isQuittingForHandoff, remainingChatWindows, quitInProgress })) {
     app.quit()
   }
 }
@@ -18086,7 +18080,7 @@ app.on('before-quit', event => {
   // Runs ahead of every teardown below, so "Keep Running" leaves the app
   // exactly as it was: a held quit is not a quit in progress, and the
   // overlay-suppression latch must not leak into the next close (#130810).
-  if (heldQuitForActiveWork(event)) {
+  if (holdQuitForDocuments(event, chatWindows, heldQuitForActiveWork)) {
     appQuitting = false
     quitInProgress = false
 

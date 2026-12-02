@@ -118,3 +118,20 @@ it('restores the previous cover after refusal so ordinary autosave cannot apply 
   expect(rest.mock.calls[1][1].body).toMatchObject({ cover_asset_id: '', title: '继续编辑' })
   controller.dispose()
 })
+
+it('keeps a blank new editor and unsaved typing out of the draft collection until first save', async () => {
+  vi.useFakeTimers()
+  const rest = vi.fn().mockResolvedValue({revision:1, updated:'now', policy_version:4})
+  const controller = writer({rest} as unknown as PluginContext, 'scratch', {draft:{...draft,revision:0},dirty:false})
+  controller.edit({title:'　 ',document:{type:'doc',content:[{type:'bulletList',content:[]}]}})
+  await controller.save()
+  controller.edit({title:'开始写作'})
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(rest).not.toHaveBeenCalled()
+  await controller.save()
+  expect(rest).toHaveBeenCalledOnce()
+  expect(rest).toHaveBeenCalledWith('/content/writing-drafts',expect.objectContaining({method:'POST',
+    body:expect.objectContaining({id:'d',first_save:expect.objectContaining({title:'开始写作'})})}))
+  expect(controller.state.get().draft.revision).toBe(1)
+  controller.dispose()
+})

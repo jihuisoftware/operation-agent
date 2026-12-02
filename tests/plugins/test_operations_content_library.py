@@ -27,7 +27,12 @@ def test_filtering_precedes_paging_and_compact_lists_exclude_full_evidence(tmp_p
     next_page = listing(store, before=int(page['next']), filter='drafts', compact=True)
     assert len(page['content']) == 24
     assert not {row['id'] for row in page['content']} & {row['id'] for row in next_page['content']}
-    assert len(detail(store, 'scheduled')['content']['body']) > 140
+    complete = detail(store, 'scheduled')['content']
+    summary = result['content'][0]
+    assert len(complete['body']) > 140
+    assert summary['content_revision'] == complete['content_revision']
+    assert summary['policy_version'] == complete['policy_version']
+    assert summary['release']['revision'] == complete['release']['revision']
 
 
 @pytest.mark.parametrize(('state', 'filter'), [('failed', 'failed'), ('cancelled', 'failed'), ('submitted', 'needs_attention'), ('executing', 'in_progress'), ('published', 'published')])

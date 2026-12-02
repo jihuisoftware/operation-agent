@@ -11,20 +11,41 @@ interface Props {
   refresh: () => Promise<unknown>
 }
 
-export function ContentReview({ ctx, row, refresh }: Props) {
+export function ApproveContent({ctx, row, refresh}: Props) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const approve = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const release = row.release as {revision?: number} | undefined
+      await ctx.rest(`/content/${encodeURIComponent(row.id)}/approve`, {method:'POST', body:{
+        expected_revision: release?.revision ?? 0, version: row.policy_version, content_revision: row.content_revision
+      }})
+      await refresh()
+    } catch (reason) { setError(String(reason)) }
+    finally { setBusy(false) }
+  }
+  return <div className="space-y-1 text-right">
+    <Button disabled={busy || !row.content_revision || !(row.asset_ids as string[] | undefined)?.length}
+      onClick={() => void approve()} size="sm">{busy ? '正在审核…' : '审核通过'}</Button>
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+  </div>
+}
+
+export function ContentReview({ ctx, row, refresh, showApprove = true }: Props & {showApprove?: boolean}) {
   const visual = row.visual_check as { reason?: string; issues?: string[] } | undefined
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const release = row.release as { reviewer?: string; state: string; publish_at: string; revision: number; detail?: string; waiting?: PublicationWait } | null
 
-  const submit = async (operation: 'approve' | 'cancel-schedule') => {
+  const cancelSchedule = async () => {
     setPending(true)
     setError('')
 
     try {
-      await ctx.rest(`/content/${row.id}/${operation}`, { method: 'POST', body: {
-        expected_revision: release?.revision || 0,
-        ...(operation === 'approve' ? { version: row.policy_version, content_revision: row.content_revision } : {})
+      await ctx.rest(`/content/${row.id}/cancel-schedule`, { method: 'POST', body: {
+        expected_revision: release?.revision || 0
       } })
       await refresh()
     } catch (reason) { setError(String(reason)) } finally { setPending(false) }
@@ -38,8 +59,8 @@ export function ContentReview({ ctx, row, refresh }: Props) {
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
     {release && ['scheduled','waiting_slot'].includes(release.state)
       ? <><p>{release.reviewer === 'automatic' ? '自动审核通过' : '人工审核通过'} · {release.publish_at ? formatTimestamp(release.publish_at) : '等待账号自动排期'}</p>
-          <Button disabled={pending} onClick={() => void submit('cancel-schedule')} variant="outline">取消排期</Button></>
-      : <Button disabled={pending || !(row.asset_ids as string[] | undefined)?.length} onClick={() => void submit('approve')}>审核通过</Button>}
+          <Button disabled={pending} onClick={() => void cancelSchedule()} variant="outline">取消排期</Button></>
+      : showApprove && <ApproveContent ctx={ctx} row={row} refresh={refresh} />}
     {row.visual_error && row.cover_origin === 'generated_typography' ? (
       <p className="text-sm">当前使用本地文字封面。杂志组图尚未完成：{String(row.visual_error)}</p>
     ) : null}
@@ -70,6 +91,5 @@ export function GenerateContent({ ctx, refresh }: Pick<Props, 'ctx' | 'refresh'>
   }
 
   return <div className="space-y-2"><Button disabled={pending} onClick={() => void generate()}>生成图文</Button>
-    <p className="text-sm text-muted-foreground">按主题设置生成正文与配图，完成后进入人工审核或自动排期。手写稿仍需人工审核。</p>
     {notice && <p role="status">{notice}</p>}</div>
 }

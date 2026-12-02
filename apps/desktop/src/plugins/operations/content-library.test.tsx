@@ -21,17 +21,41 @@ it('loads summaries first, fetches full evidence only when opened, and leaves id
   await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
   expect(rest).toHaveBeenCalledTimes(1)
   vi.useRealTimers()
-  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-  expect(await screen.findByRole('dialog', { name: '编辑稿件' })).toBeTruthy()
-  const body = await screen.findByRole('textbox', { name: '正文' })
-  expect((body as HTMLTextAreaElement).value).toBe('完整正文只在展开后读取')
-  fireEvent.change(body, { target: { value: '更新后的正文' } })
-  fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/versions', {
-    method: 'POST', body: expect.objectContaining({ content_revision: 'fp', body: '更新后的正文' })
-  }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  fireEvent.click(screen.getByRole('button', { name: '编辑文章' }))
+  expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/create?from_content=one'))
+  navigate.mockRestore()
+  fireEvent.click(screen.getByRole('button', { name: '展开全文和图片' }))
+  expect(await screen.findByText('完整正文只在展开后读取')).toBeTruthy()
+  expect(screen.queryByText('引用来源')).toBeNull()
+  expect(screen.queryByText('完整依据与版本记录')).toBeNull()
+  expect(screen.getByText(/稿件时间/).querySelector('time')?.dateTime).toBe(content.created)
   expect(rest).toHaveBeenCalledWith('/content/one/details')
+})
+
+it('shows only cited sources and keeps day-only evidence at its recorded precision', async () => {
+  const rest = vi.fn(async (path: string) => path.startsWith('/library/')
+    ? { compact: true, content: [content], actions: [], counts, has_active: false }
+    : { content: {id: content.id, day:'2026-12-02', source_ids:['used']}, assets:[],
+        sources:[{id:'used', title:'引用文章'},{id:'unused',title:'其他文章'}] })
+  render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
+  fireEvent.click(await screen.findByRole('button', {name:'展开全文和图片'}))
+  fireEvent.click(await screen.findByText('引用来源'))
+  expect(screen.getByText('引用文章')).toBeTruthy()
+  expect(screen.queryByText('其他文章')).toBeNull()
+  expect(screen.getByText(/依据日期：2026-12-02/).querySelector('time')).toBeNull()
+})
+
+it('approves the version on the collapsed card without opening the article', async () => {
+  const row = {...content, asset_ids:['cover'], content_revision:'displayed', policy_version:4, release:{revision:2,state:'cancelled'}}
+  const rest = vi.fn(async (path:string) => path.startsWith('/library/')
+    ? {compact:true, content:[row], actions:[], counts, has_active:false} : {})
+  render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
+  fireEvent.click(await screen.findByRole('button', {name:'审核通过'}))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/approve', {
+    method:'POST', body:{expected_revision:2,version:4,content_revision:'displayed'}
+  }))
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false)
 })
 
 it('sends the publication-state filter to the server rather than hiding rows after paging', async () => {
@@ -55,7 +79,7 @@ it('opens a source-bound writing copy for a failed publication', () => {
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   render(<ContentEditor assets={[]} ctx={{} as PluginContext} onError={vi.fn()} refresh={async () => {}} rows={[{ id: 'old', title: '原稿', publication_state: 'failed' }]} sources={[]} />)
   fireEvent.click(screen.getByRole('button', { name: '打开独立写稿页' }))
-  expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/content/write?from_content=old&new='))
+  expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/create?from_content=old&new='))
   navigate.mockRestore()
 })
 
@@ -67,7 +91,7 @@ it('keeps manual writing available when the review queue is empty', async () => 
   await screen.findByText('暂无待审核稿件，可以生成图文或选择其他分类。')
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   fireEvent.click(screen.getByRole('button', { name: '手动写稿' }))
-  expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/content/write?new='))
+  expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/create?new='))
   expect(rest.mock.calls.every(([path]) => path.startsWith('/library/') || path === '/policy')).toBe(true)
   navigate.mockRestore()
 })
@@ -147,4 +171,77 @@ it('fills missing draft covers across pages from the refresh toolbar', async () 
   expect(rest.mock.calls.map(([path]) => path).filter(path => path.endsWith('/generate-cover'))).toEqual([
     '/content/one/generate-cover', '/content/two/generate-cover'
   ])
+})
+
+it('previews a replacement before applying it to the same scheduled manuscript', async () => {
+  const row = { ...content, policy_version: 4, content_revision: 'original', release: {state: 'scheduled', revision: 3},
+    asset_ids: ['old-cover', 'body-image'] }
+  const rest = vi.fn(async (path: string) => {
+    if (path.startsWith('/library/')) return {compact:true, content:[row], actions:[], counts, has_active:false}
+    if (path.endsWith('/details')) return {content:row}
+    if (path === '/assets') return {id:'replacement'}
+    return {}
+  })
+  render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="pending" />)
+  fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
+  const file = new File(['image'], 'cover.png', {type:'image/png'})
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  try {
+    fireEvent.change(screen.getByLabelText('选择封面图片'), {target:{files:[file]}})
+    await screen.findByAltText('新封面预览')
+    expect(rest.mock.calls.every(([path]) => path !== '/assets')).toBe(true)
+    fireEvent.click(await screen.findByRole('button', {name:'更换并重新审核'}))
+    await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/versions', {
+      method:'POST', body:expect.objectContaining({asset_ids:['replacement','body-image'], expected_release_revision:3, content_revision:'original'})
+    }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  } finally { createUrl.mockRestore(); revokeUrl.mockRestore() }
+})
+
+it('opens cover design in the editor with the originating list page and card', async () => {
+  const rest = vi.fn(async (path: string) => path.startsWith('/library/')
+    ? {compact:true, content:[content], actions:[], counts, has_active:false} : {content})
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const previous = window.location.hash
+  try {
+    window.location.hash = '/content?tab=needs_work'
+    render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="needs_work" initialCursor="50" />)
+    fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
+    fireEvent.click(screen.getByRole('button', {name:'设计封面'}))
+    const link = new URL(navigate.mock.calls[0][0], 'http://local')
+    expect(link.pathname).toBe('/create')
+    expect(link.searchParams.get('panel')).toBe('cover')
+    expect(link.searchParams.get('from_content')).toBe(content.id)
+    expect(Object.fromEntries(new URLSearchParams(link.searchParams.get('return')!))).toEqual({
+      tab:'needs_work', before:'50', focus:content.id
+    })
+  } finally { window.location.hash = previous; navigate.mockRestore() }
+})
+
+it('previews distinct AI covers and applies only the chosen candidate', async () => {
+  const row = {...content, content_revision:'original', policy_version:2}
+  const requests: string[] = []
+  const applied: string[] = []
+  const rest = vi.fn(async (path:string, options?: {body?: {request_id:string}}) => {
+    if (path.startsWith('/library/')) return {compact:true, content:[row], actions:[], counts, has_active:false}
+    if (path.endsWith('/details')) return {content:row}
+    if (path === '/cover-designer') {
+      requests.push(options!.body!.request_id)
+      return {id:'job-' + requests.length, state:'completed', asset_id:'image-' + requests.length}
+    }
+    if (path.startsWith('/assets/')) return {name:path.split('?')[0], data:'AAAA', mime:'image/png'}
+    if (path.endsWith('/apply')) applied.push(path)
+    return {}
+  })
+  render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
+  fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
+  fireEvent.click(await screen.findByRole('button', {name:'AI 生成封面'}))
+  await screen.findByAltText('/assets/image-1')
+  fireEvent.click(screen.getByRole('button', {name:'换一换'}))
+  await screen.findByAltText('/assets/image-2')
+  expect(new Set(requests).size).toBe(2)
+  expect(applied).toEqual([])
+  fireEvent.click(screen.getByRole('button', {name:'应用封面'}))
+  await waitFor(() => expect(applied).toEqual(['/cover-designer/job-2/apply']))
 })

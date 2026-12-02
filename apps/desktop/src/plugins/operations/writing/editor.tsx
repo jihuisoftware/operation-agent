@@ -13,21 +13,24 @@ import { useEffect } from 'react'
 import type { Writer } from './controller'
 import { ImageDrag } from './image-drag'
 import { cleanPaste, mediaNodes, uploadImages } from './media'
+import { selections } from './editor-position'
 import { Toolbar } from './toolbar'
 
 interface Props {
+  viewKey?: string
   controller: Writer
   ctx: PluginContext
   disabled: boolean
 }
 
-export function WritingEditor({ controller, ctx, disabled }: Props) {
-  return <DocumentEditor bindImages={controller.bindImages} compose={controller.composition}
+export function WritingEditor({ controller, ctx, disabled, viewKey }: Props) {
+  return <DocumentEditor viewKey={viewKey} bindImages={controller.bindImages} compose={controller.composition}
     ctx={ctx} disabled={disabled} document={controller.state.get().draft.document}
     onChange={document => controller.edit({ document })} session={controller} />
 }
 
 interface DocumentProps {
+  viewKey?: string
   document: JSONContent
   session: Writer | string
   onChange: (document: JSONContent) => void
@@ -37,7 +40,7 @@ interface DocumentProps {
   disabled: boolean
 }
 
-export function DocumentEditor({ document, session, onChange, compose, bindImages, ctx, disabled }: DocumentProps) {
+export function DocumentEditor({ document, session, onChange, compose, bindImages, ctx, disabled, viewKey }: DocumentProps) {
   const editor = useEditor(
     {
       extensions: [
@@ -53,6 +56,14 @@ export function DocumentEditor({ document, session, onChange, compose, bindImage
         ...mediaNodes(ctx)
       ],
       content: document,
+      onCreate: ({editor}) => {
+        const range = viewKey && selections.get(viewKey)
+        if (range && range.to <= editor.state.doc.content.size) editor.commands.setTextSelection(range)
+      },
+      onSelectionUpdate: ({editor}) => {
+        const {from, to} = editor.state.selection
+        if (viewKey) selections.set(viewKey, {from, to})
+      },
       onUpdate: ({ editor: current }) => onChange(current.getJSON()),
       editorProps: {
         attributes: { 'aria-label': '正文编辑器', class: 'writing-document' },
