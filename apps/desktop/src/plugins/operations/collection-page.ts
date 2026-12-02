@@ -13,8 +13,20 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
     ? `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(payload.keyword)}` : payload.url
 
   await navigate(target)
-  const result: CollectionResult = await waitForRead(() => read('collection', { target, account_id: payload.account_id, limit: payload.limit || 1 }),
-    value => value.ready || Boolean(value.error), READINESS_MS, false, sleep, execution)
+  let latest: CollectionResult = {}
+  let result: CollectionResult
+
+  try {
+    result = await waitForRead(async () => {
+      latest = await read('collection', { target, account_id: payload.account_id, limit: payload.limit || 1 })
+
+      return latest
+    }, value => value.ready || Boolean(value.error), READINESS_MS, false, sleep, execution)
+  } catch (error) {
+    // A rendered result list that never carries signed links is a search-side defect, not a note one.
+    if (search && latest.code === 'SEARCH_UNAVAILABLE' && latest.reason) { throw new BrowserReadinessError(latest.reason, 'SEARCH_UNAVAILABLE') }
+    throw error
+  }
 
   if (result.error && search) {
     // The search action itself failed: that is a retrieval outage, not one note being restricted.
@@ -76,7 +88,9 @@ export function collectionPage(target: string, limit: number) {
     const empty = /暂无(?:相关)?(?:笔记|结果)|没有找到相关/.test(document.querySelector('.empty-container,.search-empty,.empty-result')?.textContent || '')
 
     if (!notes.size && !empty) {
-      return { error: '搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试', code: 'SEARCH_UNAVAILABLE' }
+      // Cards may still be hydrating; keep polling until the readiness deadline, then report it
+      // as a search-side problem instead of parking on the first bare cover link.
+      return { ready: false, code: 'SEARCH_UNAVAILABLE', reason: '搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试' }
     }
 
     return { ready: notes.size > 0 || empty, urls: [...notes.values()] }
