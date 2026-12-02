@@ -48,7 +48,6 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       <ContentReview showApprove={showApprove} ctx={ctx} refresh={changed} row={data.content} />
       {data.action && <ActionManager ctx={ctx} onError={setError} refresh={changed} rows={[data.action]} />}
       {!embedded && data.content.id && <Button onClick={() => openWriter(data.content.id)} variant="outline">编辑内容</Button>}
-      {typeof data.content.parent_content_id === 'string' && <Button onClick={() => host.navigate(`/content?tab=drafts&record=${encodeURIComponent(String(data.content.parent_content_id))}`)} variant="link">查看上一版本</Button>}
       {cited.length > 0 && <details><summary className="cursor-pointer">引用来源</summary>
         {cited.map(row => <p className="break-all text-sm" key={row.id}>{String(row.title || row.id)}{row.url ? ' · ' + row.url : ''}</p>)}
       </details>}

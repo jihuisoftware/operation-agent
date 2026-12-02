@@ -12,6 +12,16 @@ from plugins.operations.workspace_execution import sync_actions
 from tests.plugins.test_operations import enable
 
 
+def approved_action(store, target, title, body):
+    from plugins.operations.content_release import fingerprint
+    content = {'id':target, 'title':title, 'body':body}
+    store.put('content', content, target)
+    store.put('content_release', {'content_id':target,'content_revision':fingerprint(content),'account_id':'me',
+              'account_scope':store.scope['account'] if store.scope else '', 'version':store.policy()[0],
+              'reviewer':'human','revision':1,'publish_at':'2020-01-01T00:00:00Z','state':'scheduled'}, 'content-release:' + target)
+    return {'kind':'publish','target':target,'account_id':'me','release_revision':1,'content':content}
+
+
 def environment(tmp_path, monkeypatch, shared=False):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     (tmp_path / 'config.yaml').write_text('development:\n  operations_debug: true\n')
@@ -25,8 +35,7 @@ def environment(tmp_path, monkeypatch, shared=False):
         enable(previous)
     previous.manual_run_id = 'debug:historical'
     yesterday = (date.fromisoformat(local_day(policy)) - timedelta(days=1)).isoformat()
-    action = previous.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'old-manuscript',
-        'content': {'title': '旧稿', 'body': '旧正文'}}, previous.policy()[0], yesterday)
+    action = previous.reserve_action(approved_action(previous, 'old-manuscript','旧稿','旧正文'), previous.policy()[0], yesterday)
     with previous.connection() as db:
         db.execute("UPDATE actions SET state='unknown' WHERE id=?", (action,))
         db.execute("UPDATE commands SET state='done',result=? WHERE action_id=?", (json.dumps({'state': 'unknown'}), action))
@@ -48,8 +57,7 @@ def test_selected_publish_probes_account_then_admits_only_independent_content(tm
         return {'state': 'logged_in', 'account_id': 'me'}
     def publish(store, _policy, day, version, **_kwargs):
         target = 'old-manuscript' if same_content else 'new-manuscript'
-        store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': target,
-                              'content': {'title': target, 'body': '本次正文'}}, version, day)
+        store.reserve_action(approved_action(store, target, '旧稿' if same_content else target, '旧正文' if same_content else '本次正文'), version, day)
         return {'state': 'queued', 'evidence': '模拟平台，仅创建命令'}
     monkeypatch.setattr(workflow, 'browser', browser)
     monkeypatch.setattr(workflow, 'publish', publish)
@@ -105,7 +113,7 @@ def test_proved_unsubmitted_replay_does_not_bypass_pending_copy_guard(tmp_path, 
     store = Store(tmp_path / 'replay.db')
     version, policy = enable(store, limits={**store.policy()[1]['limits'], 'publish': 10})
     day = local_day(policy)
-    data = {'kind': 'publish', 'account_id': 'me', 'target': 'original', 'content': {'title': '原稿', 'body': '正文'}}
+    data = approved_action(store, 'original', '原稿', '正文')
     store.manual_run_id = 'debug:original'
     original = store.reserve_action(data, version, day)
     with store.connection() as db:

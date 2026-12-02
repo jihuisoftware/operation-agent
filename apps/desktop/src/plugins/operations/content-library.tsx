@@ -2,6 +2,7 @@ import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/pl
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { AssetImage } from './asset-image'
+import { PublishNow } from './schedule-actions'
 import { QuickCover } from './quick-cover'
 import { ContentPreview } from './content-preview'
 import { ApproveContent, GenerateContent } from './content-review'
@@ -19,7 +20,6 @@ interface Summary extends RecordRow {
   quality_pass?: boolean | number
   cover_error?: string
   quality_reason?: string
-  automatic_review?: { approved: boolean; reason: string; scores: { text: number | null; visual: number | null } }
   release?: { reviewer?: string; state: string; publish_at?: string; account_id?: string; detail?: string; waiting?: PublicationWait }
 }
 interface Catalog {
@@ -53,12 +53,12 @@ function label(row: Summary) {
   return '待审核'
 }
 
-function ContentToolbar({ counts, restricted, refresh, showAll, children }: { children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh: () => Promise<unknown>; showAll: () => void }) {
+function ContentToolbar({ counts, restricted, refresh, showAll, children }: { children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh?: () => Promise<unknown>; showAll: () => void }) {
   return <div className="flex flex-wrap items-center gap-3 text-sm">
     {counts && <p className="mr-auto text-muted-foreground">{counts.needs_work !== undefined && `待完善 ${counts.needs_work} · `}待审核 {counts.drafts} · 已排期 {counts.pending} · 发布记录 {counts.published}</p>}
     {restricted && <Button onClick={showAll} variant="outline">查看全部记录</Button>}
     {children}
-    <Button onClick={() => void refresh()} variant="outline">刷新内容</Button>
+    {refresh && <Button onClick={() => void refresh()} variant="outline">刷新内容</Button>}
   </div>
 }
 
@@ -119,7 +119,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
   const showAll = () => { setRecordFilter(''); setCursor(''); setSelected(null); setData(null); setRevision(value => value + 1) }
 
   return <div ref={list} className="space-y-4 p-4">
-    <ContentToolbar counts={data?.counts} refresh={refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()}>
+    <ContentToolbar counts={data?.counts} refresh={tab === 'pending' ? undefined : refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()}>
       {tab === 'drafts' && <GenerateCoversButton ctx={ctx} record={recordFilter} refresh={refresh} />}
     </ContentToolbar>
     {tab === 'drafts' && <div className="flex flex-wrap items-start gap-2"><Button onClick={() => openWriter('', {cursor})}>手动写稿</Button><GenerateContent ctx={ctx} refresh={refresh} /></div>}
@@ -158,7 +158,8 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
         refresh={refresh} showApprove={!approve}
         snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release])} />}
     </CardSummary>
-    <div className="flex justify-end px-4 pb-3">
+    <div className="flex items-start justify-end gap-2 px-4 pb-3">
+      {tab === 'pending' && editable && !approve && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
       {approve ? <ApproveContent ctx={ctx} row={row} refresh={refresh} /> :
         <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggle}>
           {expanded ? '收起详情' : editable ? '查看或调整排期' : '查看发布结果'}
@@ -184,7 +185,6 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
           <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
           {(row.quality_pass === false || row.quality_pass === 0) && <p className="text-sm">自动检查待完善：{row.quality_reason}</p>}
           {row.cover_error && <p className="text-sm">待补封面 · {row.cover_error}</p>}
-          <CardMetadata row={row} />
           <PublicationWaiting waiting={row.release?.waiting} />
           {row.release?.detail && <p className="text-sm">{row.release.detail}</p>}
         </div>
@@ -204,15 +204,4 @@ function CardCover({ctx, asset, editable, onCover}: {
       <span aria-hidden="true"><Codicon name="file-media" /></span>换封面
     </Button>}
   </div>
-}
-
-
-function CardMetadata({ row }: { row: Summary }) {
-  if (!row.parent_content_id && !row.release?.account_id && !row.automatic_review) return null
-  return <details className="space-y-1 text-xs text-muted-foreground">
-    <summary className="cursor-pointer">稿件信息</summary>
-          {Boolean(row.parent_content_id) && <p className="text-xs text-muted-foreground">{row.manual_revision ? '人工编辑版本' : '自动修订版本'} · 原稿已保留</p>}
-          {row.release?.account_id && <p className="text-xs">发布账号：{row.release.account_id}</p>}
-          {row.automatic_review && <p className="text-sm">{row.release?.state === 'scheduled' ? (row.release.reviewer === 'automatic' ? '自动审核排期' : '人工审核排期') : row.automatic_review.reason} · 正文 {row.automatic_review.scores.text ?? '未评分'} · 图片 {row.automatic_review.scores.visual ?? '未评分'}</p>}
-  </details>
 }

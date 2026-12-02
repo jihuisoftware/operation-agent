@@ -44,7 +44,7 @@ def test_review_reads_middle_evidence_and_does_not_treat_unpublished_drafts_as_r
     assert content.check_content(store, policy, day, 1, draft, [source, *other])['pass'] is True
 
 
-def test_failed_review_revises_and_rechecks_without_mutating_parent_or_repeating_work(tmp_path, monkeypatch):
+def test_failed_review_revises_in_place_and_rechecks_without_repeating_work(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
     calls = []
     def generate(*args):
@@ -64,7 +64,9 @@ def test_failed_review_revises_and_rechecks_without_mutating_parent_or_repeating
     assert outcome['ready'] is True and outcome['revision_count'] == 1
     rows = {row['id']: row for row in store.objects('content')}
     revised = rows[outcome['content_id']]
-    parent = rows[revised['parent_content_id']]
+    assert len(rows) == 1
+    assert revised['revision_root_id'] == revised['id']
+    parent = store.objects('content_edit_history')[0]['content']
     assert parent['body'] == '这些文章都是今天发布的。' and parent['quality']['pass'] is False
     assert revised['body'] != parent['body']
     assert revised['asset_ids'] != parent['asset_ids']
@@ -86,7 +88,7 @@ def test_revision_cap_survives_new_calls_and_never_forces_review_to_pass(tmp_pat
     monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': False, 'reason': '证据不足'})
     result = content.produce_content(store, policy, day, 1)
     assert not result['ready'] and result['revision_count'] == 2
-    assert len(calls) == 3 and len(store.objects('content')) == 3
+    assert len(calls) == 3 and len(store.objects('content')) == 1
     assert not content.produce_content(store, policy, day, 1)['ready']
     assert len(calls) == 3
     assert all(not row['ready'] for row in store.objects('content'))
@@ -124,7 +126,7 @@ def test_interrupted_recheck_resumes_saved_revision_without_generating_it_again(
     monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': True, 'reason': '已确认'})
     result = content.produce_content(store, policy, day, 1)
     assert result['content_id'] == saved['id'] and result['ready']
-    assert len(calls) == 2 and len(store.objects('content')) == 2
+    assert len(calls) == 2 and len(store.objects('content')) == 1
 
 
 def test_rule_change_during_revision_does_not_save_new_content(tmp_path, monkeypatch):

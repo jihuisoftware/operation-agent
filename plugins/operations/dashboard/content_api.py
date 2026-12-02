@@ -74,3 +74,17 @@ def cancel(identity: str, body: dict):
         return content_release.cancel(Store(), identity, body['expected_revision'])
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post('/{identity}/reschedule')
+def reschedule(identity: str, body: dict):
+    from ..manual_schedule import change
+    from .request_errors import checked_resource
+    return checked_resource(lambda: change(Store(), identity, body))
+
+
+@router.post('/{identity}/publish-now')
+def publish_now(identity: str, body: dict):
+    from ..manual_schedule import publish_now as dispatch
+    from .request_errors import checked_resource
+    return checked_resource(lambda: dispatch(Store(), identity, body))

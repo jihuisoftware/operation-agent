@@ -56,3 +56,15 @@ def test_direct_version_link_can_inspect_an_acted_parent_without_adding_it_to_re
         db.execute("INSERT INTO actions VALUES ('old','2026-11-08',0,'publish','target','published',?,'{}','2026-11-08')", (json.dumps({'content': {'id': 'parent'}}),))
     assert not listing(store, filter='drafts', compact=True)['content']
     assert listing(store, filter='drafts', record='parent', compact=True)['content'][0]['publication_action_id'] == 'old'
+
+
+def test_legacy_auto_revisions_leave_only_latest_actionable_manuscript(tmp_path):
+    store = Store(tmp_path / 'library.db')
+    for identity in ('original', 'child', 'independent'):
+        draft(store, identity, title='同名文章', state='needs_review')
+    store.put('content_revision_attempt', {'parent_content_id':'original', 'content_id':'child', 'state':'completed'})
+    store.put('content_revision_attempt', {'parent_content_id':'independent', 'state':'failed'})
+    for tab in ('drafts', 'needs_work'):
+        result = listing(store, filter=tab, compact=True)
+        assert {r['id'] for r in result['content']} == {'child', 'independent'}
+        assert result['counts'][tab] == 2

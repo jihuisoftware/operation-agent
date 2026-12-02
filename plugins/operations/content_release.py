@@ -69,6 +69,8 @@ def review(store, identity, body, *, automatic=None):
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise ValueError('规则已变化，请重新审核')
         current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+        from .revision_lineage import require_current
+        require_current(db, identity)
         if fingerprint(current) != body['content_revision']:
             raise ValueError('稿件已变化，请重新审核')
         from .analysis_publication import check
@@ -132,10 +134,23 @@ def cancel(store, identity, revision):
     return value
 
 
+def debug_publication(action):
+    return action.get('kind') == 'publish' and bool(action.get('debug_authorization') or
+            str(action.get('manual_run_id', '')).startswith('debug:'))
+
+
+def requires_review(action):
+    return bool(action.get('release_revision', action.get('human_review'))) or debug_publication(action)
+
+
 def authorization(store, db, action, version, policy):
     if action['kind'] != 'publish':
         return False
+    if not action.get('release_revision', action.get('human_review')):
+        return False
     value = load(db, action['content']['id'])
+    if debug_publication(action) and (not value or value.get('reviewer') != 'human' or value['state'] != 'scheduled'):
+        return False
     if not value or value['state'] not in {'scheduled', 'paused', 'needs_attention'} or value['version'] != version or action.get('release_revision', action.get('human_review')) != value['revision']:
         return False
     row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (action['content']['id'],)).fetchone()

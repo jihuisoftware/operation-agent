@@ -2,25 +2,24 @@
 
 from datetime import datetime, UTC, timedelta
 import json
-from .account_calendar import allocation, account_key
+from .account_calendar import allocation, account_key, human_approval_matches
 from .content_release import fingerprint, load, sources_unchanged
-from .policy import now_iso
+from .policy import now_iso, stored_policy
 from .store import encoded
 
 
-def inspect(store, identity, stamp, db):
-    desired = datetime.fromisoformat(stamp)
-    if desired.tzinfo is None or desired <= datetime.now(UTC):
-        raise ValueError("请指定带时区的未来发送时间")
+def checked_release(store, identity, db):
     release = load(db, identity)
     if not release or release["state"] not in ("scheduled", "waiting_slot"):
         raise ValueError("只可调整未执行排期")
     version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-    policy = json.loads(raw)
-    if release["version"] != version or release["account_scope"] != account_key(
-        store, db
-    ):
-        raise ValueError("账号或规则变化，请先重新审核")
+    policy = stored_policy(json.loads(raw))
+    if release["account_scope"] != (account_key(store, db) if store.workspace else ""):
+        raise ValueError("关联账号已变化，请重新审核")
+    if release["version"] != version:
+        if not human_approval_matches(release, policy):
+            raise ValueError("审核所依据的运营规则已变化，请重新审核")
+        release["version"] = version
     post = db.execute(
         "SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)
     ).fetchone()
@@ -35,6 +34,16 @@ def inspect(store, identity, stamp, db):
         (identity,),
     ).fetchone():
         raise ValueError("稿件已有发布动作，不能改期")
+    from .revision_lineage import require_current
+    require_current(db, identity)
+    return release, policy
+
+
+def inspect(store, identity, stamp, db):
+    desired = datetime.fromisoformat(stamp)
+    if desired.tzinfo is None or desired <= datetime.now(UTC):
+        raise ValueError("请指定带时区的未来发送时间")
+    release, policy = checked_release(store, identity, db)
     proposed, reason = allocation(
         store, db, policy, desired - timedelta(microseconds=1), release
     )
@@ -54,7 +63,7 @@ def apply(store, identity, target):
         db.execute("BEGIN IMMEDIATE")
         if inspect(store, identity, target["after"], db) != target:
             raise ValueError("排期已变化，请重新确认")
-        value = load(db, identity)
+        value, _ = checked_release(store, identity, db)
         value.update(
             state="scheduled",
             publish_at=target["after"],

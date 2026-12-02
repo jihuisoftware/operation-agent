@@ -2,6 +2,7 @@
 import json
 import time
 
+from .revision_lineage import CURRENT
 from .attention import CONTENT as NEEDS_WORK
 from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
@@ -14,8 +15,8 @@ STATES = {
 JOIN = ("FROM objects c LEFT JOIN objects r ON r.id='content-release:'||c.id AND r.kind='content_release' "
         "LEFT JOIN actions a ON a.rowid=(SELECT max(x.rowid) FROM actions x WHERE x.kind='publish' "
         "AND json_extract(x.data,'$.content.id')=c.id AND " + action_match("x") + ") WHERE c.kind='content'")
-FILTERS = {'drafts': "a.id IS NULL AND COALESCE(json_extract(r.data,'$.state'),'') NOT IN ('scheduled','waiting_slot')",
-           'pending': "a.id IS NULL AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot')", '': '1=1'}
+FILTERS = {'drafts': CURRENT + " AND a.id IS NULL AND COALESCE(json_extract(r.data,'$.state'),'') NOT IN ('scheduled','waiting_slot')",
+           'pending': "a.id IS NULL AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot')", '': CURRENT}
 
 
 def summaries(rows):
@@ -42,7 +43,7 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
         counts['published'] = db.execute("SELECT count(*) FROM actions WHERE kind='publish'").fetchone()[0]
         if filter == 'published':
             return publications(db, before, record, status, size, compact, counts)
-        condition = NEEDS_WORK if filter == 'needs_work' else ('1=1' if record else FILTERS[filter])
+        condition = NEEDS_WORK if filter == 'needs_work' else (CURRENT if record and filter != 'pending' else FILTERS[filter])
         if filter == 'needs_work':
             counts['needs_work'] = db.execute("SELECT count(*) FROM objects c WHERE c.kind='content' AND " + NEEDS_WORK).fetchone()[0]
         fields = ("c.rowid AS cursor,c.id,c.created,c.data AS manuscript_json,(SELECT version FROM settings WHERE id=1) AS policy_version,json_extract(c.data,'$.title') AS title,"

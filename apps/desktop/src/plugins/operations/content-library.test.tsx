@@ -140,7 +140,8 @@ it('shows an overdue executor wait and removes it after a refreshed heartbeat', 
   expect(screen.getByText(release.waiting.detail)).toBeTruthy()
   expect(screen.getByText(/执行器最后连接/)).toBeTruthy()
   online = true
-  fireEvent.click(screen.getByRole('button', { name: '刷新内容' }))
+  expect(screen.queryByRole('button', { name: '刷新内容' })).toBeNull()
+  fireEvent.focus(window)
   expect(await screen.findByText('已排期')).toBeTruthy()
   expect(screen.queryByText(release.waiting.detail)).toBeNull()
 })
@@ -244,4 +245,16 @@ it('previews distinct AI covers and applies only the chosen candidate', async ()
   expect(applied).toEqual([])
   fireEvent.click(screen.getByRole('button', {name:'应用封面'}))
   await waitFor(() => expect(applied).toEqual(['/cover-designer/job-2/apply']))
+})
+
+it('publishes only the selected scheduled card on an explicit click', async () => {
+  const row = {...content, content_revision:'abc', release:{state:'scheduled', revision:2, publish_at:'2028-01-02T02:00:00Z'}}
+  const rest = vi.fn(async (path: string) => path.startsWith('/library/') ? {compact:true,content:[row],actions:[],counts,has_active:false} : {detail:'已提交'})
+  render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="pending" />)
+  const publish = await screen.findByRole('button', {name:'立即发布'})
+  expect(screen.getByRole('button',{name:'查看或调整排期'}).compareDocumentPosition(publish) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  fireEvent.click(publish)
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/publish-now', expect.objectContaining({
+    method:'POST',body:{content_revision:'abc',expected_revision:2}
+  })))
 })

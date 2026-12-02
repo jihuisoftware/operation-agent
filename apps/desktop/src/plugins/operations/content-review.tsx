@@ -2,6 +2,7 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { type PublicationWait, PublicationWaiting } from './publication-waiting'
+import { Reschedule } from './schedule-actions'
 import { ContentReviewDecision } from './review-policy'
 import type { RecordRow } from './types'
 
@@ -59,7 +60,10 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: Props &
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
     {release && ['scheduled','waiting_slot'].includes(release.state)
       ? <><p>{release.reviewer === 'automatic' ? '自动审核通过' : '人工审核通过'} · {release.publish_at ? formatTimestamp(release.publish_at) : '等待账号自动排期'}</p>
-          <Button disabled={pending} onClick={() => void cancelSchedule()} variant="outline">取消排期</Button></>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={pending} onClick={() => void cancelSchedule()} variant="outline">取消排期</Button>
+            <Reschedule ctx={ctx} row={row} refresh={refresh} />
+          </div></>
       : showApprove && <ApproveContent ctx={ctx} row={row} refresh={refresh} />}
     {row.visual_error && row.cover_origin === 'generated_typography' ? (
       <p className="text-sm">当前使用本地文字封面。杂志组图尚未完成：{String(row.visual_error)}</p>

@@ -12,9 +12,11 @@ def fingerprint(data, version, analysis):
 
 
 def pending(store, day, signature):
+    from .revision_lineage import SUPERSEDED_IDS
     with store.connection() as db:
         protected = {row[0] for row in db.execute("SELECT json_extract(data,'$.content_id') FROM objects WHERE kind='content_release' AND json_extract(data,'$.state')!='cancelled'")}
         protected.update(row[0] for row in db.execute("SELECT json_extract(data,'$.content.id') FROM actions WHERE kind='publish'"))
+        protected.update(row[0] for row in db.execute(SUPERSEDED_IDS))
     candidates = [row for row in store.objects('content', day) if row.get('production_input') == signature and row['id'] not in protected]
     if getattr(store,'daily_writing',False):
         candidates = [row for row in candidates if not row.get('debug_id') and row.get('draft_mode')!='new_variant']
@@ -62,6 +64,7 @@ def review(store, policy, day, version, draft, sources):
 
 def save_review(store, version, draft, quality):
     from .content_revision import REVIEW_VERSION
+    from .content_release import fingerprint
     ready = quality.get('pass') is True and bool(draft.get('asset_ids')) and (not draft.get('visual_required') or (draft.get('visual_review') or {}).get('pass') is True)
     updated = {**draft, 'quality': quality, 'ready': ready, 'review_pending': False, 'review_version': REVIEW_VERSION,
                'state': 'pending_review' if ready else 'needs_material' if not draft.get('asset_ids') else 'needs_review'}
@@ -71,6 +74,8 @@ def save_review(store, version, draft, quality):
         if current != version:
             raise ValueError('检查期间规则已变更，草稿已保留，请按新规则重新执行')
         stored = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (draft['id'],)).fetchone()[0])
+        if fingerprint(stored) != fingerprint(draft):
+            raise ValueError('检查期间稿件已变化，请重新检查')
         updated = {**stored, **updated}
         db.execute("UPDATE objects SET data=? WHERE kind='content' AND id=?", (encoded(updated), draft['id']))
         from .daily_tasks import record_draft
