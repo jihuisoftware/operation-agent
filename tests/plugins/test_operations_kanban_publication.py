@@ -1,0 +1,147 @@
+"""A claimed board card hands off to the topic ledger and receives embedded-worker receipts."""
+from datetime import datetime
+import io
+import json
+import os
+
+import pytest
+from PIL import Image
+
+from hermes_cli import kanban_db as kb
+from hermes_cli.kanban_db_connect import connect_closing
+from plugins.operations import content_release, login_status, workspace_broker
+from plugins.operations.workspaces import Workspaces
+
+
+@pytest.fixture
+def card(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_KANBAN_HOME", str(tmp_path))
+    kb.init_db()
+    with connect_closing() as db:
+        task = kb.create_task(db, title="用内嵌窗口发小红书", assignee="default")
+        claim = kb.claim_task(db, task)
+        with kb.write_txn(db):
+            kb._append_event(db, task, "worker_bound", {"pid": os.getpid(), "claim_lock": claim.claim_lock},
+                             run_id=claim.current_run_id)
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(image, "PNG")
+    (workspace / "cover.png").write_bytes(image.getvalue())
+    for key, value in {"TASK": task, "DB": kb.kanban_db_path(), "BOARD": "default",
+                       "CLAIM_LOCK": claim.claim_lock, "RUN_ID": claim.current_run_id,
+                       "WORKSPACE": workspace}.items():
+        monkeypatch.setenv("HERMES_KANBAN_" + key, str(value))
+    directory = Workspaces()
+    store = directory.store()
+    store.put("source", {"text": "官方活动日期", "url": "", "title": "活动公告"}, "source")
+    return task, directory, store
+
+
+def handoff(store, **changes):
+    from plugins.operations.kanban_publication import handle
+    return json.loads(handle({"action": "submit", "business_id": store.scope["business_id"],
+                              "topic_id": store.scope["id"], "title": "冬季游戏活动", "text": "活动介绍",
+                              "cover": "cover.png", "source_ids": ["source"], **changes}))
+
+
+def comments(task):
+    with connect_closing() as db:
+        return [r[0] for r in db.execute("SELECT body FROM task_comments WHERE task_id=? ORDER BY id", (task,))]
+
+
+@pytest.mark.parametrize("changed_login", [None, "other", "logged_out"])
+def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypatch, changed_login):
+    task, directory, store = card
+    account = store.scope["account"]
+    version, policy = store.policy()
+    policy.update(enabled=True, topic="游戏", goal="发布游戏推荐", account_id="owner")
+    policy["modules"]["publish"] = True
+    store.configure(policy, version)
+
+    def poll():
+        return workspace_broker.poll(directory, account, "desktop", True)
+
+    poll()
+
+    def login(identity):
+        login_status.observe(store, {"platform": "xiaohongshu", "worker": "desktop",
+                                    "state": "logged_out" if identity == "logged_out" else "logged_in", "account_id": identity})
+    login("owner")
+    result = handoff(store)
+    assert handoff(store)["draft_id"] == result["draft_id"]
+    content, = store.objects("content")
+    assert content["require_operator_release"] and content["asset_ids"]
+    assert not store.objects("content_release")
+    approval = {"version": store.policy()[0], "expected_revision": 0,
+                "content_revision": content_release.fingerprint(content)}
+    if changed_login:
+        login(changed_login)
+        poll()
+        reason = "登录" if changed_login == "logged_out" else "账号不一致"
+        assert reason in comments(task)[-1]
+        with pytest.raises(ValueError, match=reason):
+            content_release.review(store, content["id"], approval)
+        assert not store.objects("content_release")
+        return
+    release = content_release.review(store, content["id"], approval)
+    assert release["account_id"] == "owner"
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands WHERE kind='publish'").fetchone()
+    from plugins.operations import publication_plan, service
+    from plugins.operations.store import Store
+    monkeypatch.setattr(Store, "execution_now", datetime.fromisoformat(release["publish_at"]), raising=False)
+    original = Store.command
+    submitted = []
+
+    def embedded_worker(self, identity):
+        command = workspace_broker.poll(directory, account, "desktop", False)["command"]
+        assert command["id"] == identity and command["kind"] == "publish"
+        assert command["payload"]["account_id"] == "owner"
+        assert command["payload"]["content"]["id"] == content["id"]
+        self.acknowledge(identity, "desktop", {"state": "submitted", "evidence": "模拟平台已接收"})
+        receipt = original(self, identity)
+        submitted.append(receipt["action_id"])
+        return receipt
+
+    monkeypatch.setattr(Store, "command", embedded_worker)
+    assert publication_plan.publish_due(store, store.execution_now)
+    poll()
+    assert "待核对" in comments(task)[-1]
+    service.resolve_action(store, submitted[0], "published", "人工核对模拟作品")
+    assert not publication_plan.publish_due(store, store.execution_now)
+    poll()
+    poll()
+    assert sum("已发布" in c for c in comments(task)) == 1
+    assert handoff(store)["state"] == "published"
+
+
+def test_unclaimed_or_ambiguous_handoff_never_selects_another_account(card, monkeypatch):
+    _, directory, store = card
+    other = directory.create("其他业务")
+    with pytest.raises(ValueError):
+        handoff(store, business_id=None, topic_id=None)
+    with pytest.raises(ValueError):
+        handoff(store, cover="../cover.png")
+    draft = handoff(store, source_ids=[])
+    assert draft["draft_id"] and not store.objects("content")
+    with pytest.raises(ValueError):
+        handoff(directory.store(other["business_id"], other["topic_id"]), source_ids=[])
+    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", "9999")
+    with pytest.raises(ValueError, match="执行权"):
+        handoff(store)
+
+
+def test_publisher_is_discoverable_in_a_dispatched_workers_toolset(card, tmp_path):
+    from hermes_cli.plugins import PluginManager
+    from tools.registry import registry
+    from toolsets import resolve_toolset
+
+    (tmp_path / "config.yaml").write_text("plugins:\n  enabled: [operations]\n", encoding="utf-8")
+    manager = PluginManager()
+    manager.discover_and_load()
+    entry = registry.get_entry("operations_kanban_publication", scope=manager.scope_key)
+    assert entry and entry.name in resolve_toolset("kanban")
+    topics = json.loads(entry.handler({"action": "topics"}))
+    assert [t["id"] for t in topics] == [card[2].scope["id"]]

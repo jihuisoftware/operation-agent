@@ -88,6 +88,14 @@ def model_policy(store, policy, kind):
 
 def reservation_policy(store, db, policy, action, version):
     action.pop('debug_authorization', None)
+    target = (action.get('content') or {}).get('kanban_target') if action['kind'] == 'publish' else None
+    if target:
+        from .kanban_receipts import account_problem
+        if not action.get('release_revision', action.get('human_review')):
+            raise ValueError('看板稿件等待人工审核与排期')
+        problem = account_problem(db, store.scope['business_id'], target, action['account_id'])
+        if problem:
+            raise ValueError(problem)
     grant = current_grant(store, db, version, action['kind'], policy)
     if action['kind'] == 'publish' and action.get('release_revision', action.get('human_review')):
         from .content_release import authorization

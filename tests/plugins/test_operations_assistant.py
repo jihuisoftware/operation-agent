@@ -42,6 +42,9 @@ def test_real_plugin_handler_and_versioned_metadata(manager, monkeypatch):
     tools = {}
 
     class Ctx:
+        def register_system_prompt_section(self, *args):
+            pass
+
         def register_cli_command(self, **kwargs):
             pass
 

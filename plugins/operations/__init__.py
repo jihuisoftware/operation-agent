@@ -5,7 +5,9 @@ import json
 def register(ctx):
     from .cli import configure, main
     from .assistant_tools import register as register_assistant
+    from .kanban_publication import register as register_kanban_publication
     register_assistant(ctx)
+    register_kanban_publication(ctx)
     ctx.register_cli_command(name="ops", help="每日自动运营", setup_fn=configure, handler_fn=main)
     ctx.register_tool(
         name="operations_status", toolset="operations",
