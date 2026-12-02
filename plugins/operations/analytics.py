@@ -9,7 +9,9 @@ from .policy import now_iso
 
 def valid(store, report, policy, day):
     config = settings(store)
-    if report['scope_topic'] != policy['topic'] or report['config_version'] != config['version'] or report['window'] != window(config['config'], day):
+    with store.connection() as db:
+        same_topic = db.execute('SELECT ? COLLATE ops_topic=?', (report['scope_topic'], policy['topic'])).fetchone()[0]
+    if not same_topic or report['config_version'] != config['version'] or report['window'] != window(config['config'], day):
         return False
     active = {d['id']: d for d in datasets(store) if d['active'] and d['scope_topic'] == policy['topic']}
     expected = {d['id']: d['version'] for d in report['datasets']}
@@ -42,7 +44,7 @@ def latest(store, kind, policy, day):
     config = settings(store)
     period = window(config['config'], day)
     with store.connection() as db:
-        rows = db.execute("SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.scope_topic')=? "
+        rows = db.execute("SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                           "AND json_extract(data,'$.config_version')=? AND json_extract(data,'$.window.start')=? "
                           "AND json_extract(data,'$.window.end')=? ORDER BY created DESC",
                           (kind, policy['topic'], config['version'], period['start'], period['end'])).fetchall()

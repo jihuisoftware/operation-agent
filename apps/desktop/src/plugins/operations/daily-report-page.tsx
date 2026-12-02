@@ -11,6 +11,7 @@ interface Version { id: string; created: string; kind: 'daily' | 'manual' | 'deb
 interface Evidence { id: string; source: string; value: number; content_id: string; title?: string }
 interface Daily extends RecordRow {
   day: string
+  revisions?: { id:string; markdown:string; reason:string; actor:string; at:string }[]
   headline?: string
   blockers?: { title: string; detail: string }[]
   follow_up?: { id: string; kind: string; state: string }[]
@@ -71,6 +72,10 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
           </select>
         </label>
       </div>
+      {row.revisions?.map(revision => <details key={revision.id}>
+        <summary>修订 · {formatTimestampMinute(revision.at)} · {revision.actor}</summary>
+        <p>{revision.reason}</p><p className="whitespace-pre-wrap">{revision.markdown}</p>
+      </details>)}
       {row.headline && <p className="text-base font-medium">{row.headline}</p>}
       {Boolean(row.blockers?.length) && <section><h2 className="font-semibold">生成时需处理</h2>
         <ul>{row.blockers?.map((b, i) => <li key={i}>{b.title} · {b.detail}</li>)}</ul>

@@ -15,7 +15,7 @@ def catalog(store):
     with store.connection() as db:
         rows = db.execute("SELECT id,kind,json_extract(data,'$.created') AS created,json_extract(data,'$.detail') AS detail, "
                           "json_extract(data,'$.state') AS state,json_extract(data,'$.window') AS window "
-                          "FROM objects WHERE kind IN ('analytics_report','industry_report') AND json_extract(data,'$.scope_topic')=? "
+                          "FROM objects WHERE kind IN ('analytics_report','industry_report') AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                           "ORDER BY created DESC LIMIT 60", (policy['topic'],)).fetchall()
         runs = [dict(r) for r in db.execute("SELECT * FROM runs WHERE stage IN ('analytics','industry') ORDER BY started DESC LIMIT 30")]
         batches = [json.loads(r[0]) for r in db.execute('SELECT data FROM business_batches ORDER BY rowid DESC LIMIT 30')]
@@ -33,6 +33,9 @@ def detail(store, identity):
     _, policy = store.policy()
     referenced = {identity for f in report.get('findings', []) for identity in f['evidence_ids']}
     report['evidence'] = [e for e in report.get('evidence', []) if e['id'] in referenced]
+    with store.connection() as db:
+        report['revisions']=[json.loads(r[0]) for r in db.execute(
+            "SELECT data FROM objects WHERE kind='report_revision' AND json_extract(data,'$.parent')=? ORDER BY rowid DESC",(identity,))]
     report['current'] = valid(store, report, policy, local_day(policy))
     return report
 

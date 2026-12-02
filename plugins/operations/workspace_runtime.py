@@ -17,6 +17,9 @@ def dispatch(now=None):
     if topics:
         start = cursor % len(topics)
         topics = topics[start:] + topics[:start]
+        # Stable sorting preserves rotation among equal priorities. Every topic still gets a turn.
+        if len(topics)>1:
+            topics.sort(key=lambda t: -directory.store(t['business_id'],t['id']).policy()[1]['priority'])
     results = []
     for topic in topics:
         with bind_scope(topic['business_id'], topic['id']):

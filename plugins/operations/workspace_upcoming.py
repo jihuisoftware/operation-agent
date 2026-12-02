@@ -20,6 +20,7 @@ def queue_due(store, policy, now):
 
 def pending(store):
     from .upcoming import item
+    from .assistant_flow import eligible, queue_view
     _, policy = store.policy()
     with store.connection() as db:
         requests = db.execute("SELECT id FROM directory.requests WHERE topic_id=? AND state IN ('pending','running') ORDER BY rowid", (store.scope['id'],)).fetchall()
@@ -29,6 +30,8 @@ def pending(store):
             day = json.loads(batch[0])['day'] if batch else local_day(policy)
             slot = 'manual:' + request['id']
             done = {r[0]: r[1] for r in db.execute('SELECT stage,state FROM runs WHERE day=? AND slot=?', (day, slot))}
-            rows.extend({**item(day, stage, slot, None, done.get(stage, 'pending')), 'batch_id': request['id']} for stage, enabled in policy['modules'].items()
-                        if enabled and done.get(stage, 'pending') in {'pending', 'cancelled'})
+            view = queue_view(store, day, slot)
+            order = policy['modules'] if view.workflow_nodes is None else [n['id'] for n in eligible(view, day)]
+            rows.extend({**item(day, stage, slot, None, done.get(stage, 'pending')), 'batch_id': request['id']} for stage in order
+                        if policy['modules'].get(stage, stage.startswith('custom_')) and done.get(stage, 'pending') in {'pending', 'cancelled'})
     return rows

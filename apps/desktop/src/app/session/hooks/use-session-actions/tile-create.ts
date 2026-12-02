@@ -3,6 +3,7 @@ import type { AgentProfileRoute } from '@/store/profile'
 import type { SessionTileWorkspaceScope } from '@/store/session-states'
 
 export interface TileCreateOptions {
+  toolsets?: string[]
   anchor?: string
   before?: null | string
   cwd?: null | string
@@ -13,7 +14,11 @@ export interface TileCreateOptions {
   workspaceScope?: SessionTileWorkspaceScope
 }
 
-export function tileRequestId(options?: TileCreateOptions) {
+export function tileCreateFields(options?: TileCreateOptions) {
+  return { ...options?.toolsets && {toolsets:options.toolsets}, request_id:tileRequestId(options) }
+}
+
+function tileRequestId(options?: TileCreateOptions) {
   return options?.requestId ?? crypto.randomUUID()
 }
 

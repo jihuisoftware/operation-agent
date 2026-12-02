@@ -77,19 +77,19 @@ def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_sour
 
 def admit_read(db, topic, url, claim, expected_source):
     now = time.time()
-    live = db.execute('SELECT 1 FROM collection_read_claims WHERE topic=? AND url=? AND expires>?', (topic, url, now)).fetchone()
+    live = db.execute('SELECT 1 FROM collection_read_claims WHERE topic=ops_topic_key(?) AND url=? AND expires>?', (topic, url, now)).fetchone()
     if live:
         return False
     if claim:
-        row = db.execute('SELECT source_id FROM collection_urls WHERE topic=? AND url=?', (topic, url)).fetchone()
+        row = db.execute('SELECT source_id FROM collection_urls WHERE topic=ops_topic_key(?) AND url=?', (topic, url)).fetchone()
         if expected_source is not _ANY_SOURCE and (row[0] if row else None) != expected_source:
             return False
-        db.execute('INSERT OR REPLACE INTO collection_read_claims VALUES (?,?,?,?)', (topic, url, claim, now + 600))
+        db.execute('INSERT OR REPLACE INTO collection_read_claims VALUES (ops_topic_key(?),?,?,?)', (topic, url, claim, now + 600))
     return True
 
 
 def release_read(db, topic, url, token):
-    return db.execute('DELETE FROM collection_read_claims WHERE topic=? AND url=? AND token=?',
+    return db.execute('DELETE FROM collection_read_claims WHERE topic=ops_topic_key(?) AND url=? AND token=?',
                       (topic, url, token)).rowcount
 
 
@@ -104,7 +104,7 @@ def read_heartbeat(store, policy, url, token):
             return
         check(store, policy)
         with store.connection() as db:
-            updated = db.execute('UPDATE collection_read_claims SET expires=? WHERE topic=? AND url=? AND token=?',
+            updated = db.execute('UPDATE collection_read_claims SET expires=? WHERE topic=ops_topic_key(?) AND url=? AND token=?',
                                  (time.time() + 600, policy['topic'], url, token))
             if not updated.rowcount:
                 raise ValueError('采集读取租约已变化，停止下载图片')

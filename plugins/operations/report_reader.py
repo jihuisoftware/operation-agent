@@ -56,4 +56,6 @@ def reader(store, *, day='', record=''):
             if 'effect_review' not in report and '- 可比较数据不足，不推断优劣' in report['markdown'].splitlines():
                 report['effect_review'] = {'suggestions': [], 'reason': '生成日报时可比较数据不足'}
             report['markdown'] = markdown(db, report, report['markdown'])
+            report['revisions']=[{'id':r['id'],**json.loads(r['data'])} for r in db.execute(
+                "SELECT id,data FROM objects WHERE kind='report_revision' AND json_extract(data,'$.parent')=? ORDER BY rowid DESC",(report['id'],))]
         return {'days': days, 'versions': versions, 'report': report}

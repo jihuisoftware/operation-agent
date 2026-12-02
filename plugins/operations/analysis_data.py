@@ -15,7 +15,7 @@ def source_rows(store, policy, window):
     while True:
         guard(store, policy)
         with store.connection() as db:
-            rows = db.execute("SELECT rowid,id,data FROM objects WHERE rowid>? AND kind='source' AND json_extract(data,'$.scope_topic')=? "
+            rows = db.execute("SELECT rowid,id,data FROM objects WHERE rowid>? AND kind='source' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                               "AND json_extract(data,'$.day') BETWEEN ? AND ? ORDER BY rowid LIMIT 250",
                               (cursor, policy['topic'], window['previous_start'], window['end'])).fetchall()
             pairs = []

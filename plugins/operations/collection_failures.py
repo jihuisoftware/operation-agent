@@ -34,6 +34,6 @@ def failure_counts(db, scope, topic, window):
     # Topic databases retain their ownership ID when the user renames the topic.
     return db.execute(f"""SELECT json_extract(data,'$.day')>=?, count(*) FROM events
         WHERE {FAILED_ATTEMPT} AND json_extract(data,'$.day') BETWEEN ? AND ?
-        AND (json_extract(data,'$.topic_id')=? OR coalesce(json_extract(data,'$.scope_topic'),?)=?)
+        AND (json_extract(data,'$.topic_id')=? OR coalesce(json_extract(data,'$.scope_topic'),?) COLLATE ops_topic=?)
         GROUP BY 1""", (window['start'], window['previous_start'], window['end'],
                         scope['id'] if scope else None, topic, topic))

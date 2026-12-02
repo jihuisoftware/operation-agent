@@ -93,9 +93,9 @@ def _finish_repair(store, policy, day, source, projection, token):
         db.execute("INSERT OR IGNORE INTO objects VALUES (?,'source_revision',?,?)",
                    (archive, encoded({**source, 'source_id': source['id'], 'archived_at': now_iso()}), now_iso()))
         write(store, db, 'source', source['id'], updated)
-        db.execute('UPDATE collection_urls SET digest=? WHERE topic=? AND source_id=?',
+        db.execute('UPDATE collection_urls SET digest=? WHERE topic=ops_topic_key(?) AND source_id=?',
                    (updated['fingerprint'], policy['topic'], source['id']))
-        db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (?,?,?)',
+        db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (ops_topic_key(?),?,?)',
                    (policy['topic'], updated['fingerprint'], source['id']))
     store.event('source_repaired', {'day': day, 'source_id': source['id'], 'revision': projection['text_revision']})
 

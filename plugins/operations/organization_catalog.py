@@ -19,7 +19,7 @@ def catalog(store, query='', category='', cursor=0):
                       'source_day': source.get('day')})
     import json
     with store.connection() as db:
-        record = db.execute("SELECT data FROM objects WHERE kind='organization' AND json_extract(data,'$.scope_topic')=? "
+        record = db.execute("SELECT data FROM objects WHERE kind='organization' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                             "ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()
     latest = json.loads(record[0]) if record else None
     counts_keys = ('added', 'reused', 'awaiting_document', 'pending')

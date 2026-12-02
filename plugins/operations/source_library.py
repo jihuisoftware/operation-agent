@@ -11,7 +11,7 @@ def pins(store, topic):
     with store.connection() as db:
         return {row[0] for row in db.execute(
             "SELECT json_extract(data,'$.source_id') FROM objects WHERE kind='source_pin' "
-            "AND json_extract(data,'$.scope_topic')=? AND json_extract(data,'$.enabled')=1", (topic,))}
+            "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? AND json_extract(data,'$.enabled')=1", (topic,))}
 
 
 def available_sources(store, policy, day, *, include_history=False):
@@ -43,7 +43,7 @@ def reuse(store, identity, body):
         row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
         if not row or not json.loads(row[0]).get("text"):
             raise ValueError("来源不存在或未取得正文，不能用于选题")
-        key = "source-pin:" + hashlib.sha256(encoded([topic, identity]).encode()).hexdigest()
+        key = "source-pin:" + hashlib.sha256(encoded([db.execute('SELECT ops_topic_key(?)',(topic,)).fetchone()[0], identity]).encode()).hexdigest()
         data = {"source_id": identity, "scope_topic": topic, "enabled": body["enabled"], "updated": now_iso()}
         db.execute("INSERT OR REPLACE INTO objects VALUES (?, 'source_pin', ?, ?)", (key, encoded(data), now_iso()))
     return data
@@ -65,7 +65,7 @@ def catalog(store, query="", cursor=0, *, page=None):
             rows = db.execute("SELECT rowid,id,data FROM objects WHERE " + condition +
                               " ORDER BY rowid DESC LIMIT 25 OFFSET ?", (query, query, (page - 1) * 24)).fetchall()
     with store.connection() as db:
-        latest = db.execute("SELECT data FROM objects WHERE kind='collection_run' AND json_extract(data,'$.scope_topic')=? ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()
+        latest = db.execute("SELECT data FROM objects WHERE kind='collection_run' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()
     items = []
     for row in rows[:24]:
         item = json.loads(row["data"])

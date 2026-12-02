@@ -3,14 +3,14 @@ from .policy import now_iso
 from .store import encoded
 
 
-def control(store, body):
+def control(store, body, *, approved_queues=None):
     version, policy = store.policy()
     if body.get('version') != version:
         raise ValueError('配置已变更，请刷新后再操作')
     action = body.get('action')
     if action in {'pause', 'resume'}:
         policy.update(paused=action == 'pause', enabled=True)
-        version = store.configure(policy, version, activation=True)
+        version = store.configure(policy, version, activation=True, approved_queues=approved_queues)
         from .runtime import ensure_schedule
         ensure_schedule(store)
         return {'version': version}

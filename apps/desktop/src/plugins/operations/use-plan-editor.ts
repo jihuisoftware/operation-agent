@@ -61,12 +61,27 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
       }
     }
   }, [key, owner])
+  const loadedVersion = useRef<number | null>(null)
+  const [serverRevision, setServerRevision] = useState(0)
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent).detail !== ownerKey(owner)) return
+      setServerRevision(v => v+1)
+    }
+    window.addEventListener('operations-settings-updated',refresh)
+    return () => window.removeEventListener('operations-settings-updated',refresh)
+  },[owner])
   useEffect(() => {
     let disposed = false
     void ctx
       .rest<BlueprintCatalog>('/blueprints')
       .then(value => {
         if (!disposed) {
+          if (edits.current.plan || edits.current.review) {
+            if (value.version !== loadedVersion.current) setNotice('服务器设置已更新，请保留本地草稿并核对版本后保存')
+            return
+          }
+          loadedVersion.current = value.version
           setCatalog(value)
           setPolicy(initialPlan(value))
         }
@@ -80,7 +95,7 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
     return () => {
       disposed = true
     }
-  }, [ctx])
+  }, [serverRevision, ctx])
   useEffect(() => {
     if (!policy || !catalog) {
       return
@@ -154,6 +169,7 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
       const current = await ctx.rest<BlueprintCatalog>('/blueprints')
       retry.current = null
       setPreview(null)
+      loadedVersion.current = current.version
       setCatalog(current)
       setPolicy(current.policy)
       markDirty('plan', false)

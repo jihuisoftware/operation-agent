@@ -54,6 +54,7 @@ export interface Finding {
   evidence_ids: string[]; visibility: string
 }
 export interface AnalysisReport extends ReportSummary {
+  revisions?: { at:string; actor:string; reason:string; markdown:string }[]
   current: boolean
   scope_topic: string
   sources?: { counts: Record<string, number>; previous: Record<string, number>; categories: Record<string, number>; keywords: Record<string, number>; platforms: Record<string, number>; trend: Record<string, number> }

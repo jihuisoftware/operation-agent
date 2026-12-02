@@ -15,14 +15,14 @@ def report(store):
         def records(kind):
             return [json.loads(r[0]) for r in db.execute(
                 "SELECT data FROM objects WHERE kind=? AND json_extract(data,'$.day') BETWEEN ? AND ? "
-                "AND json_extract(data,'$.scope_topic')=?", (kind, start, end, topic))]
+                "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=?", (kind, start, end, topic))]
         batches = [b for b in records('collection_run') if not b.get('debug_id')]
         attempts = sum(b.get('attempted', 0) for b in batches)
         added = sum(b.get('new', 0) for b in batches)
         rows = records('organized_source')
         relevant = {r['source_id'] for r in rows if r.get('relevant') and not r.get('debug_id')}
         documents = db.execute("SELECT id,json_extract(data,'$.fingerprint') FROM objects WHERE kind='source' "
-                               "AND json_extract(data,'$.day') BETWEEN ? AND ? AND json_extract(data,'$.scope_topic')=? "
+                               "AND json_extract(data,'$.day') BETWEEN ? AND ? AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                                "AND json_extract(data,'$.debug_id') IS NULL", (start, end, topic))
         relevant_documents = {digest or identity for identity, digest in documents if identity in relevant}
         known = {term for b in batches for q in b.get('queries', []) for term in q.get('keywords', [q['keyword']])}
@@ -37,7 +37,7 @@ def report(store):
         calls = db.execute("SELECT count(*) FROM events e JOIN runs r ON r.id=json_extract(e.data,'$.run_id') "
                            "WHERE e.kind='model_call' AND r.stage='organize' AND r.day BETWEEN ? AND ? "
                            "AND json_extract(e.data,'$.debug_id') IS NULL AND r.slot NOT LIKE 'debug:%'", (start, end)).fetchone()[0]
-        overdue = sum(not db.execute('SELECT 1 FROM collection_urls WHERE topic=? AND url=? AND last_day>=?',
+        overdue = sum(not db.execute('SELECT 1 FROM collection_urls WHERE topic=ops_topic_key(?) AND url=? AND last_day>=?',
                                      (topic, url, end)).fetchone() for url in fixed)
     return {'start': start, 'end': end, 'attempted': attempts, 'new': added,
             'new_per_100': round(100 * added / attempts, 1) if attempts else None,

@@ -87,6 +87,8 @@ def review(store, identity, body, *, automatic=None):
                  'version': version, 'account_id': who, 'account_scope': scope, 'state': 'scheduled',
                  'publish_at': None, 'reviewed_at': now.isoformat(), 'reviewer': 'human'}
         if automatic is not None:
+            if current.get('require_operator_release'):
+                raise ValueError('该稿件等待用户确认发布')
             from .automatic_review import authorize_decision
             authorize_decision(db, current, automatic)
             if (automatic.get('account_id'), automatic.get('account_scope')) != (who, scope):
@@ -99,6 +101,13 @@ def review(store, identity, body, *, automatic=None):
             if scope != account_key(store,db):
                 raise ValueError('关联账号已变化，请重新审核')
         assign(store, db, policy, now, value)
+        if 'confirmed_sources' in body and source_signatures != body['confirmed_sources']:
+            raise ValueError('资料依据已变化，请重新确认')
+        confirmed = body.get('confirmed_target')
+        if confirmed is not None and any(value.get(k) != confirmed.get(k) for k in ('account_id','account_scope','publish_at')):
+            raise ValueError('账号或发送时段已变化，请重新确认')
+        if confirmed is not None:
+            value['confirmed_target'] = confirmed
         value['source_signatures'] = source_signatures
         if not sources_unchanged(db, value, policy):
             raise ValueError('审核期间来源已变化，请刷新后重新核对')

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from plugins.operations.dashboard import (
     analysis_api,
+    assistant_api,
     asset_api,
     browser_api,
     collection_settings_api,
@@ -32,6 +33,7 @@ router = APIRouter(dependencies=[Depends(workspace_api.scope_dependency)])
 
 for routes in (
     workspace_api.router,
+    assistant_api.router,
     library_api.router,
     analysis_api.router,
     source_api.router,

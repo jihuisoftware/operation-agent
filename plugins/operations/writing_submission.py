@@ -62,6 +62,8 @@ def build(store, data, version, policy):
                        ready=bool(content['asset_ids']), state='pending_review' if content['asset_ids'] else 'needs_material', quality={'pass': None, 'reason': '手写稿件，等待人工审核'})
     if data['origin']['kind'] == 'original' and not data['original']:
         content.pop('authorship', None)
+    if data.get('folder_revision') or data.get('assistant_authored'):
+        content['require_operator_release']=True
     content.update(editor_document=data['document'], editor_document_version=data['document_version'], writing_draft_id=data['id'])
     return content
 

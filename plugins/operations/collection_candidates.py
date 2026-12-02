@@ -94,7 +94,7 @@ def candidates(store, policy, day, stats, history, *, discover=True):
     save(store, 'collection_queue', queue_key(policy, day), {'day': day, 'scope_topic': policy['topic'], 'items': [
         r for r in urls.values() if any(o['seen'] == day for o in r['origins'])]})
     with store.connection() as db:
-        db.execute("DELETE FROM objects WHERE kind='collection_queue' AND json_extract(data,'$.scope_topic')=? "
+        db.execute("DELETE FROM objects WHERE kind='collection_queue' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                    "AND json_extract(data,'$.day')<?", (policy['topic'], cutoff))
     return urls
 
@@ -107,7 +107,7 @@ def record_rediscoveries(store, topic, day, urls, history):
             if not prior or prior['origins'] == row['origins']:
                 continue
             origins = encoded(row['origins'])
-            changed = db.execute('UPDATE collection_urls SET origins=? WHERE topic=? AND url=? AND source_id=?',
+            changed = db.execute('UPDATE collection_urls SET origins=? WHERE topic=ops_topic_key(?) AND url=? AND source_id=?',
                                  (origins, topic, url, prior['source_id'])).rowcount
             if changed and prior['last_day'] == day:
                 db.execute("UPDATE objects SET data=json_set(data,'$.origins',json(?)) WHERE id=? AND kind='source'",

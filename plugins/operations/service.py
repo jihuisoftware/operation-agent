@@ -18,12 +18,16 @@ def resolve_action(store, identity, state, evidence):
     return result
 
 
-def retry_action(store, identity):
+def retry_action(store, identity, *, expected=None):
     from . import messages
     messages.initialize(store)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM actions WHERE id=?", (identity,)).fetchone()
+        if expected:
+            from .assistant_scope import fingerprint
+            if not row or fingerprint(dict(row))!=expected:
+                raise ValueError('动作已变化，请重新核对')
         if not row or row["state"] != "confirmed_not_published":
             raise ValueError("只有人工确认未执行成功的动作才能重新执行；未知结果先核对")
         cfg = db.execute("SELECT * FROM settings WHERE id=1").fetchone()

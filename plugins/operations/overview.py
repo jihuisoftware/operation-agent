@@ -77,4 +77,4 @@ def _counts(db, day):
 def _analysis(store, policy):
     with store.connection() as db:
         return [dict(r) for r in db.execute("SELECT id,kind,json_extract(data,'$.created') AS created,json_extract(data,'$.detail') AS detail "
-                "FROM objects WHERE kind IN ('analytics_report','industry_report') AND json_extract(data,'$.scope_topic')=? ORDER BY created DESC LIMIT 2", (policy['topic'],))]
+                "FROM objects WHERE kind IN ('analytics_report','industry_report') AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC LIMIT 2", (policy['topic'],))]

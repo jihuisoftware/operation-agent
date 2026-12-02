@@ -26,6 +26,8 @@ def schedule_one(store, identity, now=None):
         return None
     now = now or getattr(store, 'execution_now', None) or datetime.now(UTC)
     draft = manuscript(store, identity)
+    if draft.get('require_operator_release'):
+        return None
     decision = draft.get('automatic_review') or {}
     version, policy = store.policy()
     if not policy['enabled'] or policy['paused'] or not policy['modules']['publish']:
@@ -76,6 +78,9 @@ def defer_for_capacity(store, release, policy, now):
             return False
         current = load(db, release['content_id'])
         if current and current['revision'] == release['revision'] and current['state'] == 'scheduled':
-            assign(store, db, policy, now, current)
+            if current.get('confirmed_target'):
+                current.update(state='needs_attention', detail='已确认时段额度不足，请重新确认发布时间')
+            else:
+                assign(store, db, policy, now, current)
             db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(current), 'content-release:' + release['content_id']))
     return True

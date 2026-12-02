@@ -31,7 +31,7 @@ async def request_scope(request: Request):
         directory = Workspaces()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    if not business and not topic and request.url.path.endswith(('/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
         yield
         return
     try:

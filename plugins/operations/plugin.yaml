@@ -4,5 +4,10 @@ description: "每日目标、信息来源、运营规则、执行记录与日报
 author: "dm + Hermes Agent"
 provides_tools:
   - operations_status
+  - operations_inspect
+  - operations_configure
+  - operations_control
+  - operations_workflow
+  - operations_revise
 provides_cli:
   - ops

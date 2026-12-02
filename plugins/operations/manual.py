@@ -56,8 +56,13 @@ def run(store, now, request_id, *, one_stage=False):
         if store.online():
             from .recovery import reconcile_pending
             reconcile_pending(store, policy, day)
-        for stage in TIMES:
-            if not policy["modules"][stage]:
+        from .assistant_flow import eligible
+        nodes = getattr(store,'workflow_nodes',None)
+        order = [n['id'] for n in nodes] if nodes is not None else list(TIMES)
+        for stage in order:
+            if nodes is not None and stage not in {n['id'] for n in eligible(store,day)}:
+                continue
+            if not policy['modules'].get(stage,stage.startswith('custom_')):
                 continue
             identity = store.start_run(day, stage, slot, version)
             if not identity:
@@ -67,7 +72,7 @@ def run(store, now, request_id, *, one_stage=False):
                 held = web_block_reason(db) if stage in EXTERNAL else ''
             if held:
                 store.finish_run(identity, "skipped", held)
-            elif store.run_options and not readiness[stage]["ready"]:
+            elif store.run_options and stage in readiness and not readiness[stage]["ready"]:
                 store.finish_run(identity, "skipped", "；".join(readiness[stage]["reasons"]))
             elif stage in EXTERNAL and not store.online():
                 store.finish_run(identity, "skipped", "桌面执行器离线，未执行网页动作")
@@ -80,7 +85,7 @@ def run(store, now, request_id, *, one_stage=False):
             if one_stage:
                 with store.connection() as db:
                     done = {r[0] for r in db.execute('SELECT stage FROM runs WHERE slot=?', (slot,))}
-                if any(policy['modules'][key] and key not in done for key in TIMES):
+                if any(policy['modules'].get(key,key.startswith('custom_')) and key not in done for key in order):
                     return '手动批次执行中'
                 break
         return summary(store, day, slot)
@@ -96,7 +101,7 @@ def summary(store, day, slot):
     counts = {state: sum(r["state"] == state for r in rows) for state in states}
     lines = ["手动运营：" + "，".join(f"{label} {counts[state]}" for state, label in states.items() if counts[state]),
              "忽略排期；同一批次重试不重复执行。"]
-    lines.extend(f"- {LABELS[r['stage']]}：{states.get(r['state'], r['state'])}；{r['detail']}" for r in rows)
+    lines.extend(f"- {LABELS.get(r['stage'],r['stage'])}：{states.get(r['state'], r['state'])}；{r['detail']}" for r in rows)
     lines.extend(_external_summary(store, slot))
     if not rows:
         lines.append("未选择执行模块")

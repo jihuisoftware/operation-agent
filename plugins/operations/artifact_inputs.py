@@ -51,7 +51,7 @@ def topic(store, policy, day):
         raise ValueError('原批次的选题快照缺失，请发起新批次')
     with store.connection() as db:
         row = db.execute("SELECT id,data FROM objects WHERE kind='topic_selection' AND json_extract(data,'$.day')=? "
-                         "AND json_extract(data,'$.scope_topic')=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
+                         "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
     selected = {**json.loads(row['data']), 'id': row['id']} if row else None
     if encoded(selected) != encoded(store.resume_artifacts['selected_topic_snapshot']):
         raise ValueError('手动选题已变化，请发起新批次；不会用新选择替换原批次')

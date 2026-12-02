@@ -10,6 +10,8 @@ import json
 import sqlite3
 import uuid
 
+from .assistant_scope import SCHEMA as CHAT_SCHEMA
+
 ACTIVE_SCOPE = ContextVar('operations_scope', default=None)
 
 SCHEMA = """
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS account_holds(account_id TEXT PRIMARY KEY,worker TEXT
 CREATE TABLE IF NOT EXISTS requests(id TEXT NOT NULL,topic_id TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',PRIMARY KEY(topic_id,id));
 CREATE TABLE IF NOT EXISTS scheduled_queue(topic_id TEXT NOT NULL,stage TEXT NOT NULL,due TEXT NOT NULL,PRIMARY KEY(topic_id,stage));
 CREATE TABLE IF NOT EXISTS resources(business_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(business_id,kind,id));
-"""
+""" + CHAT_SCHEMA
 
 
 class Workspaces:
@@ -54,6 +56,9 @@ class Workspaces:
                 db.execute('BEGIN IMMEDIATE')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)
+            if not db.execute("SELECT 1 FROM preferences WHERE id='assistant_cutoff'").fetchone():
+                from .policy import now_iso
+                db.execute("INSERT OR IGNORE INTO preferences VALUES ('assistant_cutoff',?)", (json.dumps(now_iso()),))
             upgrade_business_files(db)
             if db.execute("SELECT 1 FROM preferences WHERE id='paused'").fetchone():
                 # Preserve an operator's stop on upgrade. Recheck inside the write transaction
@@ -142,6 +147,10 @@ class Workspaces:
         current = self.resolve(scope['business_id'], scope['id'])
         return bool(current['archived'] or current['business_archived'] or current['paused'])
 
+    def blocked_by_archive(self, topic):
+        row = self.resolve(topic['business_id'],topic['id'])
+        return row['archived'] or row['business_archived']
+
     def rename(self, kind, identity, name):
         name = str(name).strip()
         if kind not in {'businesses', 'topics'} or not name or len(name) > 120:
@@ -151,7 +160,8 @@ class Workspaces:
             if not topic:
                 raise ValueError('记录不存在')
             from .workspace_topics import rename_topic
-            rename_topic(self, topic, name)
+            if not self.blocked_by_archive(topic):
+                return rename_topic(self, topic, name)
         with self.connection() as db:
             if not db.execute(f'UPDATE {kind} SET name=? WHERE id=?', (name, identity)).rowcount:
                 raise ValueError('记录不存在')

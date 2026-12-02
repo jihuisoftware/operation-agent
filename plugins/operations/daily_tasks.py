@@ -129,7 +129,7 @@ def material_state(store, day, policy):
             """SELECT kind,id,json_extract(data,'$.text_revision'),json_extract(data,'$.fingerprint'),
             json_extract(data,'$.authorized'),json_extract(data,'$.revoked'),json_extract(data,'$.enabled')
             FROM objects WHERE kind IN ('source','organized_source','analytics_report','industry_report','task','asset','source_pin')
-            AND (json_extract(data,'$.scope_topic') IS NULL OR json_extract(data,'$.scope_topic')=?)
+            AND (json_extract(data,'$.scope_topic') IS NULL OR json_extract(data,'$.scope_topic') COLLATE ops_topic=?)
             AND (kind!='asset' OR (coalesce(json_extract(data,'$.generated_typography'),0)=0
             AND coalesce(json_extract(data,'$.generated_magazine'),0)=0 AND coalesce(json_extract(data,'$.designer_cover'),0)=0
             AND coalesce(json_extract(data,'$.designer_background'),0)=0 AND coalesce(json_extract(data,'$.generated_visual_art'),0)=0))

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), version
 CREATE TABLE IF NOT EXISTS topic_model_budget (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, tokens INTEGER, explicit INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS objects (id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS objects_kind_created ON objects(kind,created DESC);
+CREATE TABLE IF NOT EXISTS assistant_command_birth(id TEXT PRIMARY KEY,created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_fingerprints (topic TEXT NOT NULL, digest TEXT NOT NULL, source_id TEXT NOT NULL,
  PRIMARY KEY(topic,digest));
 CREATE TABLE IF NOT EXISTS collection_read_claims (topic TEXT NOT NULL, url TEXT NOT NULL, token TEXT NOT NULL,
@@ -41,6 +42,8 @@ CREATE TABLE IF NOT EXISTS platform_login_evidence (platform TEXT NOT NULL, work
 CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, token TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands BEGIN
+ INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
 """ + COLLECTION_FAILURE_INDEXES
@@ -83,6 +86,8 @@ class Store:
         try:
             if self.workspace:
                 db.execute('ATTACH DATABASE ? AS directory', (str(self.workspace.path),))
+            from .assistant_settings import install_labels
+            install_labels(db, self.scope)
             with db:
                 yield db
         finally:
@@ -93,7 +98,7 @@ class Store:
             row = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
             return row["version"], stored_policy(json.loads(row["data"]))
 
-    def configure(self, value, expected_version, *, request_id=None, request_hash=None, first_run=None, activation=False):
+    def configure(self, value, expected_version, *, request_id=None, request_hash=None, first_run=None, activation=False, approved_queues=None):
         if self.workspace and (self.scope['archived'] or self.scope['business_archived']):
             raise ValueError('已归档主题配置为只读')
         policy = validate_policy(value)
@@ -109,13 +114,25 @@ class Store:
             row = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
             if row[0] != expected_version:
                 raise ValueError("配置已变更，请刷新后重新保存")
+            if approved_queues is not None:
+                from .assistant_commands import queue_impact
+                if approved_queues != queue_impact(db,approved_queues['since']):
+                    raise ValueError('排队操作已变化，请重新确认影响范围')
             previous = stored_policy(json.loads(row['data']))
+            from .assistant_settings import FIELDS, save as save_metadata
+            if not first_run and all(
+                previous[k] == policy[k] for k in previous.keys() - FIELDS
+            ):
+                version=save_metadata(db,self,previous,policy,expected_version)
+                if request_id:
+                    db.execute("INSERT INTO objects VALUES (?,'application',?,?)",
+                               ('apply:'+request_id,encoded({'version':version,'hash':request_hash}),now_iso()))
+                return version
             from .model_budget_settings import sync_legacy_topic
             sync_legacy_topic(db, previous, policy)
             if self.workspace:
                 if previous['topic'] != policy['topic']:
-                    from .workspace_topics import rename_metadata
-                    rename_metadata(db, previous['topic'], policy['topic'])
+                    db.execute('INSERT OR IGNORE INTO directory.assistant_aliases VALUES (?,?)',(self.scope['id'], previous['topic']))
                 from .model_budget_settings import single_topic, synchronize
                 if single_topic(db):
                     synchronize(db, policy)
@@ -140,11 +157,10 @@ class Store:
             if first_run is not None:
                 db.execute("INSERT INTO objects VALUES (?, 'quick_run', ?, ?)",
                            ('quick:' + request_id, encoded({'version': version, 'options': first_run, 'activation_boundary': first_activation, 'state': 'pending', 'created': now_iso()}), now_iso()))
+            if self.workspace:
+                db.execute('UPDATE directory.topics SET name=? WHERE id=?', (policy['topic'] or '未设置主题', self.scope['id']))
         from .progress import sync_plan
         sync_plan(self)
-        if self.workspace:
-            with self.workspace.connection() as db:
-                db.execute('UPDATE topics SET name=? WHERE id=?', (policy['topic'] or '未设置主题', self.scope['id']))
         return version
 
     def event(self, kind, data):
@@ -161,6 +177,8 @@ class Store:
     def put(self, kind, data, identity=None):
         from .run_scope import annotate
         data = annotate(self, data)
+        if kind=='content' and getattr(self,'assistant_draft_request',None):
+            data['require_operator_release']=True
         if self.scope:
             data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
         identity = identity or uuid.uuid4().hex
@@ -391,7 +409,8 @@ class Store:
                 return None
             if row["action_id"]:
                 action = db.execute("SELECT * FROM actions WHERE id=?", (row["action_id"],)).fetchone()
-                if action["version"] != policy["version"] or action["state"] != "queued":
+                from .assistant_settings import compatible
+                if not compatible(db,action["version"],policy["version"]) or action["state"] != "queued":
                     db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (row["id"],))
                     return None
                 from .debug_authorization import may_dispatch

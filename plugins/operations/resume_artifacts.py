@@ -8,7 +8,7 @@ def capture(store, db, day, policy, previous=None, *, batch=None):
     result = dict(previous or {})
     for kind, field in FIELDS.items():
         rows = db.execute("SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.day')=? "
-                          "AND json_extract(data,'$.scope_topic')=? ORDER BY created DESC,rowid DESC", (kind, day, policy['topic'])).fetchall()
+                          "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC,rowid DESC", (kind, day, policy['topic'])).fetchall()
         for row in rows:
             data = json.loads(row['data'])
             owner = batch or store.manual_run_id
@@ -17,7 +17,7 @@ def capture(store, db, day, policy, previous=None, *, batch=None):
             result[field] = row['id']
             break
     selected = db.execute("SELECT id,data FROM objects WHERE kind='topic_selection' AND json_extract(data,'$.day')=? "
-                          "AND json_extract(data,'$.scope_topic')=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
+                          "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
     result.setdefault('selected_topic_snapshot', {**json.loads(selected['data']), 'id': selected['id']} if selected else None)
     return result
 

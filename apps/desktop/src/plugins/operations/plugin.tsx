@@ -1,3 +1,6 @@
+import { COMPOSER_AREAS } from '@hermes/plugin-sdk'
+import { AssistantCards } from './assistant-cards'
+import { registerAssistantRefresh } from './assistant-refresh'
 import { TodayTasks } from './today-tasks'
 import {
   CRON_BLUEPRINTS_AREA,
@@ -40,6 +43,8 @@ export default {
   name: '每日自动运营',
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
+    registerAssistantRefresh(ctx)
+    ctx.register({id:'assistant-cards',area:COMPOSER_AREAS.top,render:()=> <AssistantCards ctx={ctx} />})
     ctx.onDispose(onProfileCacheChange(change => { void changeProfile(change).catch(error => console.error('写作草稿恢复副本更新失败', error)) }))
     ctx.register({ id: 'writing', area: ROUTES_AREA, title: '写作草稿', data: { path: '/content/write' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <WritingPage ctx={scoped} />}</WorkspacePage> })
     ctx.register({ id: 'interruption', area: ROUTES_AREA, title: '原始执行记录', data: { path: '/operations-interruption' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <PauseDetailsPage ctx={scoped} />}</WorkspacePage> })

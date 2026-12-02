@@ -99,7 +99,7 @@ def sync_actions(store, db):
         db.execute('UPDATE directory.account_actions SET state=(SELECT state FROM main.actions WHERE id=action_id) WHERE topic_id=? AND action_id IN (SELECT id FROM main.actions)', (store.scope['id'],))
 
 
-def link_account(directory, business, account):
+def link_account(directory, business, account, *, expected=None):
     from .workspaces import Workspaces
     assert isinstance(directory, Workspaces)
     catalog = directory.catalog()
@@ -115,6 +115,8 @@ def link_account(directory, business, account):
                 if topic_db.execute("SELECT 1 FROM actions WHERE state IN ('queued','executing','submitted','unknown')").fetchone():
                     raise ValueError('请先处理当前账号的未完成动作')
         old = db.execute('SELECT account FROM businesses WHERE id=?', (business,)).fetchone()
+        if expected is not None and (not old or old[0] != expected):
+            raise ValueError('业务关联账号已变化，请重新确认')
         if old and db.execute('SELECT 1 FROM account_leases WHERE account_id=? AND expires>?', (old[0], time.time())).fetchone():
             raise ValueError('当前网页仍在执行任务，请完成后再关联账号')
         if not db.execute('UPDATE businesses SET account=? WHERE id=?', (account, business)).rowcount:

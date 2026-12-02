@@ -149,6 +149,8 @@ def checked_draft(value, sources, assets):
 
 
 def variant_key(store, base):
+    if getattr(store, "assistant_draft_request", None):
+        return hashlib.sha256(encoded(["assistant-draft", store.assistant_draft_request, base]).encode()).hexdigest()
     if getattr(store, "draft_mode", "reuse") == "new_variant":
         return hashlib.sha256(encoded(["debug-variant", store.debug_id, base]).encode()).hexdigest()
     return base

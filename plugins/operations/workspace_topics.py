@@ -1,5 +1,4 @@
 """Metadata-only renames and explicit source references within one business."""
-import json
 
 
 def rename_topic(directory, scope, name):
@@ -8,32 +7,6 @@ def rename_topic(directory, scope, name):
         return  # Archive labels may change; their historical rule snapshots remain immutable.
     version, policy = store.policy()
     store.configure({**policy, 'topic': name}, version)
-
-
-def rename_metadata(db, old, name):
-    # Keep immutable rule snapshots; update only lookup labels in the same save transaction.
-    for row in db.execute("SELECT id,kind,data FROM objects WHERE kind!='policy'").fetchall():
-        data = json.loads(row['data'])
-        if row['kind'] == 'source':
-            data.setdefault('original_topic_label', old)
-        replace_label(data, old, name)
-        db.execute('UPDATE objects SET data=? WHERE id=?', (json.dumps(data, ensure_ascii=False), row['id']))
-    for row in db.execute('SELECT id,data FROM business_datasets').fetchall():
-        data = json.loads(row['data'])
-        replace_label(data, old, name)
-        db.execute('UPDATE business_datasets SET data=? WHERE id=?', (json.dumps(data, ensure_ascii=False), row['id']))
-
-
-def replace_label(value, old, name):
-    if isinstance(value, dict):
-        if value.get('scope_topic') == old:
-            value.setdefault('original_topic_label', old)
-            value['scope_topic'] = name
-        for child in value.values():
-            replace_label(child, old, name)
-    elif isinstance(value, list):
-        for child in value:
-            replace_label(child, old, name)
 
 
 def reference_source(store, source_topic, identity):

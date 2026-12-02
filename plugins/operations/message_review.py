@@ -346,6 +346,7 @@ def generate_visible(store, account, kind, visible):
 
 
 def check_execution(store, command_id, worker, submitting=False):
+    from .assistant_settings import compatible
     """Recheck ownership, approval and plan revision immediately before each platform operation."""
     from .workspace_execution import check_running
 
@@ -370,7 +371,7 @@ def check_execution(store, command_id, worker, submitting=False):
         cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         policy = json.loads(cfg["data"])
         if (
-            cfg["version"] != payload["policy_version"]
+            not compatible(db,payload["policy_version"],cfg["version"])
             or not policy["enabled"]
             or policy["paused"]
         ):

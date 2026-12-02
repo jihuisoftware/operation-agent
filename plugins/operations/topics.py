@@ -83,7 +83,7 @@ def catalog(store, policy=None, day=None):
         for kind in ("brief", "topic_selection"):
             row = db.execute(
                 "SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.day')=? "
-                "AND json_extract(data,'$.scope_topic')=? "
+                "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                 "ORDER BY created DESC,rowid DESC LIMIT 1", (kind, day, policy["topic"])).fetchone()
             rows[kind] = {**json.loads(row["data"]), "id": row["id"]} if row else None
     brief = rows["brief"]

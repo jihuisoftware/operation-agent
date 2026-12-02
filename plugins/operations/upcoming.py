@@ -15,10 +15,14 @@ def upcoming(store, now=None):
     now = (now or datetime.now(UTC)).astimezone(ZoneInfo(policy['timezone']))
     from .readiness import refresh
     readiness = refresh(store, now)
-    from .daily_tasks import available
-    steps = [{**item(day, stage, slot, None), 'readiness': readiness[stage]}
-             for day, stage, slot in available(store, policy, now)] if policy['enabled'] else []
-    steps.extend(report_occurrences(policy, now))
+    from .assistant_flow import daily_steps, queue_view
+    steps = [{**item(day, stage, slot, None), 'readiness': readiness.get(stage, {'ready': True})}
+             for day, stage, slot in daily_steps(store, policy, now)] if policy['enabled'] else []
+    for occurrence in report_occurrences(policy, now):
+        day = occurrence['day']
+        nodes = queue_view(store, day, 'day:' + day).workflow_nodes
+        if nodes is None or any(n['id'] == 'report' for n in nodes):
+            steps.append(occurrence)
     manual = pending_manual(store)
     running, steps, manual = queue_snapshot(store, now.date(), steps, manual)
     return {'version': version, 'topic': policy['topic'], 'paused': policy['paused'] or bool(store.workspace and store.workspace.blocked(store.scope)),
@@ -66,8 +70,9 @@ def queue_snapshot(store, day, steps, manual):
 
 
 def item(day, stage, slot, due, state='pending', execution_id=None):
+    title, intent = STEPS.get(stage, (stage, '执行主题流程中的自定义步骤'))[:2]
     return {'day': day, 'stage': stage, 'slot': slot, 'due': due, 'state': state,
-            'title': STEPS[stage][0], 'intent': STEPS[stage][1], 'execution_id': execution_id}
+            'title': title, 'intent': intent, 'execution_id': execution_id}
 
 
 def pending_manual(store):

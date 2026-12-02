@@ -66,10 +66,17 @@ def tick(store=None, now=None, *, request_id=None, scheduled=False):
     try:
         from .progress import bind
         bind(store, now, request_id)
+        from .assistant_retry import drain as drain_retry
+        retry=drain_retry(store,now) if not request_id else None
+        if retry is not None:
+            return retry
         from .quick_start import drain
         quick = drain(store, now)
         if quick is not None:
             return quick
+        from .assistant_flow import pin
+        day = local_day(store.policy()[1], now)
+        pin(store, day, 'manual:' + request_id if request_id else 'day:' + day)
         if request_id:
             return run(store, now, request_id, one_stage=scheduled)
         return _tick(store, now, one_stage=scheduled)
@@ -100,11 +107,13 @@ def _tick(store, now, *, one_stage=False):
     from .automatic_schedule import schedule_pending
     schedule_pending(store, now)
     from .publication_plan import publish_due
-    if publish_due(store, now) and one_stage:
+    from .assistant_flow import eligible, daily_steps
+    nodes = getattr(store, 'workflow_nodes', None)
+    permits_publish = nodes is None or any(node['id']=='publish' for node in eligible(store,day))
+    if permits_publish and publish_due(store, now) and one_stage:
         return '本轮已处理审核排期'
-    from .daily_tasks import available
-    for scheduled_day, stage, slot in available(store, policy, now):
-        if not readiness[stage]['ready'] or (stage in EXTERNAL and not store.online()):
+    for scheduled_day, stage, slot in daily_steps(store, policy, now):
+        if (stage in readiness and not readiness[stage]['ready']) or (stage in EXTERNAL and not store.online()):
             continue
         identity = store.start_run(scheduled_day, stage, slot, version)
         if identity:
@@ -127,6 +136,7 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
     from .analysis_runs import AnalysisCancelled
     from .execution_pause import ExecutionPaused
     try:
+        node = next((n for n in getattr(store,'workflow_nodes',None) or [] if n['id']==stage),None)
         from .plan_controls import check_cancelled
         check_cancelled(store)
         if stage in EXTERNAL:
@@ -148,6 +158,14 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         if stage == 'comments' and getattr(store, 'daily_slot', None):
             kinds = ('comment',) if store.daily_slot == 'daily:outreach' else ('reply',)
             handlers[stage] = partial(workflow.interact, kinds=kinds)
+        if node:
+            from .assistant_flow import CUSTOM, execute_custom, previous_outputs
+            store.flow_inputs = [] if node['type'] in CUSTOM else previous_outputs(store,node)
+            store.event('workflow_step', {'run_id':identity,'batch':store.workflow_batch,'node':stage,'workflow_version':store.workflow_version})
+            if node['type'] in CUSTOM:
+                result = execute_custom(store,policy,day,node)
+                store.finish_run(identity,'completed',result)
+                return
         from .resume_actions import continue_actions
         continued = continue_actions(store, stage, policy, day, version)
         if continued is not None:
@@ -176,3 +194,5 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         logging.getLogger(__name__).exception("Operations stage failed: %s", stage)
         store.finish_run(identity, "failed", str(exc)[:1500])
         store.event("stage_error", {"day": day, "stage": stage, "run_id": identity, "error": str(exc)[:1500]})
+    finally:
+        store.flow_inputs = []

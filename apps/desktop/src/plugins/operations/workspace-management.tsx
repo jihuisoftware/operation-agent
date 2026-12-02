@@ -6,6 +6,7 @@ import { ArchivedPlan } from './archived-plan'
 import { LibraryPage } from './library-page'
 import { TopicChats } from './topic-chats'
 import { FolderControls, FolderForm } from './business-folder-controls'
+import { ManagerChat } from './manager-chat'
 import { PlanDialogButton } from './plan-dialog'
 import { PlanEditor } from './plan-editor'
 import { useOwnerContext } from './use-owner-context'
@@ -186,6 +187,7 @@ function BusinessGroup({
           {business.archived ? '（已归档）' : business.paused ? '（已暂停）' : ''}
         </h2>
       </summary>
+      <ManagerChat business={business} ctx={ctx} owner={owner} />
       {topics[0] && <FolderControls business={business} ctx={ctx} owner={owner} refresh={() => loadWorkspaces(ctx,owner)}
         scope={{business_id:business.id,topic_id:(topics.find(t => !t.archived) || topics[0]).id}} />}
       {!business.archived && <BusinessActions business={business} catalog={catalog} manage={manage} owner={owner} />}

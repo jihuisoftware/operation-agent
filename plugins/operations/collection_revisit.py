@@ -13,7 +13,8 @@ INTERVALS = (1, 3, 7, 14)
 def _bootstrap(db, topic):
     from hashlib import sha256
     from .policy import now_iso
-    key = 'collection-index-v1:' + sha256(topic.encode()).hexdigest()
+    stable_label = db.execute('SELECT ops_topic_key(?)', (topic,)).fetchone()[0]
+    key = 'collection-index-v1:' + sha256(stable_label.encode()).hexdigest()
     if db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
         return
     db.execute('BEGIN IMMEDIATE')
@@ -22,17 +23,17 @@ def _bootstrap(db, topic):
     # Stream legacy snapshots only once, newest first. Earlier reads establish fingerprint history,
     # but cannot prove a streak of unchanged observations.
     for row in db.execute("SELECT id,data FROM objects WHERE kind='source' "
-                          "AND coalesce(json_extract(data,'$.scope_topic'),?)=? ORDER BY created DESC,rowid DESC", (topic, topic)):
+                          "AND coalesce(json_extract(data,'$.scope_topic'),?) COLLATE ops_topic=? ORDER BY created DESC,rowid DESC", (topic, topic)):
         r = json.loads(row['data'])
         if not r.get('text') or not r.get('day') or not r.get('url'):
             continue
         url = canonical_url(r['url'])
         digest = r.get('fingerprint') or fingerprint(r['text'])
         next_day = (date.fromisoformat(r['day']) + timedelta(days=1)).isoformat()
-        db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (?,?,?)', (topic, digest, row['id']))
+        db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (ops_topic_key(?),?,?)', (topic, digest, row['id']))
         db.execute('INSERT OR IGNORE INTO collection_urls '
                    '(topic,url,last_day,next_day,digest,unchanged,source_id,feed_updated,origins,title,author,published_at) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                   'VALUES (ops_topic_key(?),?,?,?,?,?,?,?,?,?,?,?)',
                    (topic, url, r['day'], next_day, digest, 0, row['id'], r.get('feed_updated'), encoded(r.get('origins', [])),
                     r.get('title'), r.get('author'), r.get('published_at')))
 
@@ -41,12 +42,12 @@ def snapshot(store, topic, day):
     with store.connection() as db:
         _bootstrap(db, topic)
         history = {r['url']: {**dict(r), 'origins': json.loads(r['origins'])} for r in db.execute(
-            'SELECT * FROM collection_urls WHERE topic=?', (topic,))}
-        fingerprints = dict(db.execute('SELECT digest,source_id FROM collection_fingerprints WHERE topic=?', (topic,)))
+            'SELECT * FROM collection_urls WHERE topic=ops_topic_key(?)', (topic,))}
+        fingerprints = dict(db.execute('SELECT digest,source_id FROM collection_fingerprints WHERE topic=ops_topic_key(?)', (topic,)))
         previous = {}
         for r in db.execute("SELECT id,json_extract(data,'$.url') AS url,length(json_extract(data,'$.text')) AS text,"
                             "coalesce(json_extract(data,'$.attempts'),0) AS attempts FROM objects WHERE kind='source' "
-                            "AND json_extract(data,'$.day')=? AND coalesce(json_extract(data,'$.scope_topic'),?)=? "
+                            "AND json_extract(data,'$.day')=? AND coalesce(json_extract(data,'$.scope_topic'),?) COLLATE ops_topic=? "
                             "ORDER BY created,rowid", (day, topic, topic)):
             previous[canonical_url(r['url'])] = dict(r)
         for url, attempts in db.execute("SELECT json_extract(data,'$.url'),json_extract(data,'$.attempts') "
@@ -66,11 +67,11 @@ def observation(prior, current):
 def save_observation(db, record, identity, unchanged):
     day = date.fromisoformat(record['day'])
     next_day = (day + timedelta(days=INTERVALS[unchanged])).isoformat()
-    db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (?,?,?)',
+    db.execute('INSERT OR IGNORE INTO collection_fingerprints VALUES (ops_topic_key(?),?,?)',
                (record['scope_topic'], record['fingerprint'], identity))
     db.execute('INSERT OR REPLACE INTO collection_urls '
                    '(topic,url,last_day,next_day,digest,unchanged,source_id,feed_updated,origins,title,author,published_at) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                   'VALUES (ops_topic_key(?),?,?,?,?,?,?,?,?,?,?,?)',
                (record['scope_topic'], record['url'], record['day'], next_day, record['fingerprint'], unchanged,
                 identity, record.get('feed_updated'), encoded(record['origins']),
                 record['title'], record.get('author'), record.get('published_at')))

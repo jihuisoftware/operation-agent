@@ -1,4 +1,4 @@
-import { reportTileError, type TileCreateOptions, tileRequestId } from './tile-create'
+import { reportTileError, type TileCreateOptions, tileCreateFields } from './tile-create'
 import { mergeUsage } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
@@ -1091,7 +1091,7 @@ export function useSessionActions({
             options?.route === null || defaultTarget?.route === null,
             workspaceScope.workspaceMode !== 'bots'
           )),
-          request_id: tileRequestId(options)
+          ...tileCreateFields(options)
         }
 
         // Same lease chain as createBackendSessionForSend: owner socket held

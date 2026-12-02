@@ -38,6 +38,8 @@ def prepare(body: FirstMessage, business_id: str, topic_id: str):
         scope = directory.resolve(business_id, topic_id)
         if scope['archived'] or scope['business_archived']:
             raise HTTPException(409, '已归档主题只能查看历史对话')
+        if links.execute('SELECT 1 FROM assistant_chats WHERE session_id=?',(body.session_id,)).fetchone():
+            raise HTTPException(409, '此会话已绑定业务或管理范围')
         existing = links.execute('SELECT * FROM topic_chats WHERE session_id=?', (body.session_id,)).fetchone()
         if existing and existing['topic_id'] != topic_id:
             raise HTTPException(409, '会话已属于其他主题')

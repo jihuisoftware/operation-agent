@@ -56,6 +56,8 @@ export function AnalysisResults({ report, view, api, onSource, heading }: Analys
     <header className="space-y-2">
       {heading && <h2 className="font-semibold">{heading}</h2>}
       <div className="flex flex-wrap items-center gap-2"><Badge variant={report.current ? 'success' : 'warn'}>{report.current ? '当前范围有效' : '历史结果 · 不供自动生产引用'}</Badge><span className="text-xs text-muted-foreground">生成时间 {formatTimestamp(report.created)} · 模型调用 {report.model_calls}</span></div><p>{report.detail}</p><p className="text-xs text-muted-foreground">{report.window.start}～{report.window.end} · 前期 {report.window.previous_start}～{report.window.previous_end}</p></header>
+    {report.revisions?.map(r=><details key={r.at}><summary>修订 · {formatTimestamp(r.at)} · {r.actor}</summary>
+      <p>{r.reason}</p><p className="whitespace-pre-wrap">{r.markdown}</p></details>)}
     {report.sources && <>
       <div className="grid gap-3 sm:grid-cols-3">{[['read', '去重可读来源', '条'], ['organized', '已整理资料', '条'], ['failed', '读取失败次数', '次']].map(([key, label, unit]) => <div className="space-y-2 bg-muted/30 p-4" key={key}><Codicon name="graph" /><p>{label}</p><strong className="text-2xl">{report.sources!.counts[key] || 0}</strong><p className="text-xs text-muted-foreground">前期 {report.sources!.previous[key] || 0} {unit}</p></div>)}</div>
       <p className="text-xs text-muted-foreground">采集量是样本覆盖，不代表行业规模。不同币种、平台及指标口径分别展示。</p>

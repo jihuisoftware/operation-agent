@@ -967,7 +967,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   const openNewSessionTab = useCallback((draft?: PluginChatDraft) => {
     if (draft) {
       return openNewSessionTile('center', {
-        listed: false, route: draft.route, cwd: draft.cwd ?? null, requestId: draft.requestId,
+        listed: false, route: draft.route, cwd: draft.cwd ?? null, toolsets: draft.toolsets, requestId: draft.requestId,
         workspaceScope: { workspaceMode: 'sessions', ownerRoute: draft.route, chatOrigin: draft.origin }
       })
     }

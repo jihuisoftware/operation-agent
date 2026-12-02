@@ -28,7 +28,7 @@ INSTRUCTION = (
 
 
 def material_id(policy, source):
-    evidence = [source.get('original_topic_label', policy['topic']), source['id'], source['text'], source.get('url'), source.get('title'), source.get('published_at')]
+    evidence = [source.get('original_topic_label', source.get('scope_topic', policy['topic'])), source['id'], source['text'], source.get('url'), source.get('title'), source.get('published_at')]
     if source.get('organization_protocol'):
         evidence.extend((source['organization_protocol'], source.get('author'), source.get('text_revision')))
     if source.get('document_version') or source.get('truncated') or len(source['text']) > 6000:

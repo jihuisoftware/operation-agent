@@ -32,6 +32,7 @@ export async function prepareChatText(text: string, sessionId: string, submissio
 }
 
 export interface PluginChatDraft {
+  toolsets?: string[]
   cwd?: string
   origin: PluginChatOrigin
   route: PluginProfileRoute

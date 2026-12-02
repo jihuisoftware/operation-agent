@@ -5,7 +5,7 @@ from .policy import now_iso
 from .store import encoded
 
 
-def resolve(store, identity, state, evidence):
+def resolve(store, identity, state, evidence, *, actor='本机操作员', expected=None):
     if state not in {'published', 'confirmed', 'confirmed_not_published', 'failed'} or not isinstance(evidence, str) or not evidence.strip():
         raise ValueError('请选择核对结果并填写证据或说明')
     if len(evidence) > 8000:
@@ -20,10 +20,13 @@ def resolve(store, identity, state, evidence):
             raise ValueError('该动作当前不能人工核对')
         if (row['kind'] == 'publish' and state == 'confirmed') or (row['kind'] != 'publish' and state == 'published'):
             raise ValueError('核对结果与动作类型不匹配')
+        from .assistant_scope import fingerprint
+        if expected and fingerprint(dict(row)) != expected:
+            raise ValueError('核验记录已变化，请刷新')
         previous = json.loads(row['result'])
         command = db.execute("SELECT id FROM commands WHERE action_id=? AND kind='publish' ORDER BY rowid DESC LIMIT 1", (identity,)).fetchone()
         conclusion = {'id': uuid.uuid4().hex, 'action_id': identity, 'state': state,
-                      'evidence': evidence.strip(), 'actor': '本机操作员', 'at': now_iso(), 'previous_state': row['state'], 'command_id': command[0] if command else None}
+                      'evidence': evidence.strip(), 'actor': actor, 'at': now_iso(), 'previous_state': row['state'], 'command_id': command[0] if command else None}
         history = {**conclusion, 'previous_result': previous}
         db.execute("INSERT INTO objects VALUES (?, 'manual_conclusion', ?, ?)",
                    (conclusion['id'], encoded(history), conclusion['at']))

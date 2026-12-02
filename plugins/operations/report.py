@@ -21,8 +21,10 @@ def append_daily_progress(store, day, lines):
     return {}
 
 
-def daily_report(store, day, delayed=False):
+def daily_report(store, day, delayed=False, *, revision_id=None):
     identity = f"report:{day}" + (f":manual:{store.manual_run_id}" if store.manual_run_id else "")
+    if revision_id:
+        identity += ':revision:' + revision_id
     attempt = getattr(store, 'resume_attempt', 0)
     if attempt:
         identity += f':resume:{attempt}'
@@ -133,7 +135,7 @@ def daily_report(store, day, delayed=False):
     data.update(_reading_summary(execution_runs, actions, daily_numbers, len(delivered)))
     data['effect_review'] = feedback
     data.update(daily_numbers)
-    identity = store.put("report", data, identity)
+    identity = store.put('report_recalculation' if revision_id else 'report', data, identity)
     return {"id": identity, **data}
 
 
