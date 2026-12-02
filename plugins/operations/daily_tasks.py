@@ -339,6 +339,8 @@ def today(store, now=None):
     local, open_now = period(policy, now)
     done, used = manuscripts(store, day)
     with store.connection() as db:
+        from .topic_summary import current_blocker
+        blocker = current_blocker(store, db, policy, now)
         runs = [
             dict(r)
             for r in db.execute(
@@ -410,5 +412,6 @@ def today(store, now=None):
             for r in queue
         ],
     }
+    daily["blocker"] = blocker
     daily["guidance"] = guidance(daily, policy, slots, setup, budget_reason)
     return daily

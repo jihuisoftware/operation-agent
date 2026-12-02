@@ -47,13 +47,14 @@ class Workspaces:
         with self.connection() as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone() and db.execute('PRAGMA user_version').fetchone()[0] != 1:
                 raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
-            from .storage_schema import ready
+            from .storage_schema import ready, upgrade_business_files
             if not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone():
                 db.executescript(SCHEMA)
                 db.execute('PRAGMA user_version=1')
                 db.execute('BEGIN IMMEDIATE')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)
+            upgrade_business_files(db)
             if db.execute("SELECT 1 FROM preferences WHERE id='paused'").fetchone():
                 # Preserve an operator's stop on upgrade. Recheck inside the write transaction
                 # so a concurrent startup cannot re-pause a business after it was resumed.

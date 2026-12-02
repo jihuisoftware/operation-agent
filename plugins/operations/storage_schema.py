@@ -14,6 +14,21 @@ def ready(db, schema, namespace='main'):
     return expected <= names(db, namespace)
 
 
+def upgrade_business_files(db):
+    def columns():
+        return {row[1] for row in db.execute("PRAGMA table_info(business_files)")}
+
+    additions = {"payload": "BLOB", "original": "TEXT"}
+    if additions.keys() <= columns():
+        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    present = columns()
+    for name, datatype in additions.items():
+        if name not in present:
+            db.execute(f"ALTER TABLE business_files ADD COLUMN {name} {datatype}")
+
+
 def _missing_url_metadata(db):
     present = {row[1] for row in db.execute('PRAGMA table_info(collection_urls)')}
     return [name for name in ('title', 'author', 'published_at') if name not in present]

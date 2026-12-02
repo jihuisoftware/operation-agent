@@ -83,6 +83,10 @@ def guidance(daily, policy, slots, setup, budget_reason):
     if not daily["open"]:
         return {"status": "等待下一运营时段", "actions": []}
 
+    blocker = daily.get('blocker')
+    if blocker and blocker['kind'] in {'files', 'folder', 'providers'}:
+        return {'status':blocker['detail'], 'actions':[action(blocker['kind'], blocker['stage'], blocker['detail'])]}
+
     actions = setup_actions(setup)
     status = "等待后台推进今日任务"
     if policy["modules"]["content"] and daily["completed"] < daily["goal"]:

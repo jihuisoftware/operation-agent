@@ -4,18 +4,7 @@ import { useEffect, useState } from 'react'
 import { moduleLabels } from './blueprint-types'
 import { type OperationScope, scopePath } from './workspace-state'
 
-const destinations = {
-  topic_status: ['查看主题运行状态', '/overview?section=workspace-summary'],
-  business: ['管理当前业务', '/operations/workspaces'],
-  deadline: ['调整截止日期', '/operations/workspaces?view=plan&planTab=operations'],
-  topics: ['去选题', '/content?tab=topics'],
-  login: ['去登录', '/accounts'],
-  account: ['查看账号', '/accounts'],
-  assets: ['查看素材', '/materials?tab=assets'],
-  sources: ['查看来源', '/materials?tab=sources'],
-  plan: ['查看运营计划', '/operations/workspaces?view=plan'],
-  budget: ['查看模型额度', '/token-usage']
-} as const
+import { destinations } from './task-destinations'
 
 interface DailyAction {
   kind: keyof typeof destinations | 'continue'
@@ -35,6 +24,7 @@ interface Run {
   detail: string
 }
 interface Daily {
+  blocker?: DailyAction | null
   guidance?: Guidance
   scope?: OperationScope
   version: number
@@ -200,6 +190,7 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
             timeZone: data.timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
           })}（{data.timezone}）</p>}
           {primary && actionButton(primary)}
+          {data.blocker?.kind === 'task_detail' && actionButton(data.blocker)}
         </header>
         {sections.map(s => (
           <section className="space-y-1" key={s.title}>

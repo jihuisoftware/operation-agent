@@ -90,19 +90,8 @@ def manage(body: dict):
 
 @router.get('/workspaces/summary')
 def summary():
-    directory = Workspaces()
-    items = []
-    for topic in directory.catalog()['topics']:
-        store = directory.store(topic['business_id'], topic['id'])
-        version, policy = store.policy()
-        with store.connection() as db:
-            counts = {r[0]: r[1] for r in db.execute('SELECT kind,count(*) FROM objects GROUP BY kind')}
-            running = [dict(r) for r in db.execute("SELECT * FROM runs WHERE state='running'")]
-            latest = db.execute('SELECT * FROM runs ORDER BY started DESC LIMIT 1').fetchone()
-            debug_running = db.execute("SELECT count(*) FROM objects WHERE kind='debug_run' AND json_extract(data,'$.state')='running'").fetchone()[0]
-        items.append({**topic, 'business_paused': bool(store.scope['paused']), 'business_archived': bool(store.scope['business_archived']),
-                      'version': version, 'enabled': policy['enabled'], 'paused': policy['paused'] or directory.blocked(store.scope), 'counts': counts, 'running': running, 'debug_running': debug_running, 'latest': dict(latest) if latest else None})
-    return {'items': items}
+    from ..topic_summary import summary as workspace_summary
+    return workspace_summary(Workspaces())
 
 
 @router.post('/workspaces/worker/poll')

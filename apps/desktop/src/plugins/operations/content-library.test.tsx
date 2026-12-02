@@ -43,6 +43,14 @@ it('sends the publication-state filter to the server rather than hiding rows aft
   await waitFor(() => expect(rest).toHaveBeenCalledWith(expect.stringContaining('status=failed')))
 })
 
+it('opens unverified history using the server filter on the first read', async () => {
+  const rest = vi.fn(async () => ({ compact: true, content: [], actions: [], counts, has_active: false }))
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="unverified" tab="published" />)
+  await screen.findByText('当前筛选下暂无发布记录。')
+  expect(screen.getByRole('button', { name: '待核验' }).getAttribute('aria-pressed')).toBe('true')
+  expect(rest.mock.calls[0]).toEqual([expect.stringContaining('status=unverified')])
+})
+
 it('opens a source-bound writing copy for a failed publication', () => {
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   render(<ContentEditor assets={[]} ctx={{} as PluginContext} onError={vi.fn()} refresh={async () => {}} rows={[{ id: 'old', title: '原稿', publication_state: 'failed' }]} sources={[]} />)

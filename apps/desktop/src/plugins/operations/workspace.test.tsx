@@ -376,7 +376,8 @@ it('opens the overview system-schedule link with the summary expanded across bus
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces') return catalog
     if (path === '/workspaces/summary') return { items: catalog.topics.map(t => ({
-      ...t, version: 2, enabled: true, paused: false, counts: {}, running: []
+      ...t, version: 2, enabled: true, paused: false, counts: {source: 9}, running: [], unverified: {count:2,oldest_day:'2026-11-07'},
+      blocker:{kind:'providers',stage:'topics',detail:'模型凭据不可用',at:null}
     })) }
     throw new Error('总览离线')
   })
@@ -385,5 +386,12 @@ it('opens the overview system-schedule link with the summary expanded across bus
   expect(summary.open).toBe(true)
   expect(await within(summary).findByText('甲业务 / 同名主题')).toBeTruthy()
   expect(within(summary).getByText('乙业务 / 同名主题')).toBeTruthy()
+  const card = within(within(summary).getByText('乙业务 / 同名主题').closest('article')!)
+  fireEvent.click(card.getByRole('button', { name: /9 条采集来源/ }))
+  expect(host.navigate).toHaveBeenLastCalledWith('/materials?tab=sources&business_id=b&topic_id=two')
+  fireEvent.click(card.getByRole('button', { name: /待核验发布 2 条/ }))
+  expect(host.navigate).toHaveBeenLastCalledWith('/content?tab=published&status=unverified&business_id=b&topic_id=two')
+  fireEvent.click(card.getByRole('button', { name: '检查模型配置' }))
+  expect(host.navigate).toHaveBeenLastCalledWith('/settings?tab=providers&business_id=b&topic_id=two')
   expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
 })

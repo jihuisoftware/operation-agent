@@ -106,6 +106,11 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
     void loadWorkspaces(ctx, owner)
   }, [ctx, owner])
   const catalog = state?.catalog
+  const [params] = useSearchParams()
+  const focusBusiness = params.get('focus') === 'folder' ? params.get('business_id') : null
+  useEffect(() => {
+    if (catalog && focusBusiness) document.getElementById('business-folder-' + focusBusiness)?.scrollIntoView?.({block:'center'})
+  }, [catalog, focusBusiness])
   const { rows, error } = useWorkspaceSummary(bound, catalog)
   const open = (scope: OperationScope) => guardWorkspaceChange(owner, () => host.navigate(workspaceLink('plan', scope)))
   const manage: Manage = async body => {
@@ -174,7 +179,7 @@ function BusinessGroup({
 }: BusinessGroupProps) {
   const topics = catalog.topics.filter(topic => topic.business_id === business.id)
   return (
-    <details className="space-y-2 rounded border p-3" open>
+    <details className="space-y-2 rounded border p-3" id={'business-folder-' + business.id} open>
       <summary className="cursor-pointer">
         <h2 className="inline font-medium">
           {business.name}
@@ -202,6 +207,7 @@ function BusinessGroup({
 
 function topicStatus(summary?: SummaryRow) {
   if (!summary) return ''
+  if (summary.unavailable) return '状态暂不可用'
   if (summary.running.length) return '执行中'
   if (summary.paused) return '已暂停'
   if (summary.enabled) return '已启用'
@@ -228,7 +234,7 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
         })))} size="sm">查看只读详情</Button>
       ) : (
         <PlanDialogButton businessId={business.id} ctx={ctx} name={topic.name} owner={owner} topicId={topic.id}>
-          打开运营计划1
+          打开运营计划
         </PlanDialogButton>
       )}
       {!readonly && (

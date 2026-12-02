@@ -34,7 +34,7 @@ interface Catalog {
 const states: Record<string, string> = { queued: '等待发布', executing: '正在发布', submitted: '已提交待核对', unknown: '结果待核对',
   published: '已发布', confirmed: '已核对成功', failed: '发布失败', cancelled: '已取消', blocked: '需要处理', confirmed_not_published: '已确认未发布' }
 
-const filters = [['all', '全部'], ['in_progress', '进行中'], ['needs_attention', '待核对 / 待处理'], ['published', '已发布'], ['failed', '失败 / 取消']]
+const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified', '待核验'], ['needs_attention', '待核对 / 待处理'], ['published', '已发布'], ['failed', '失败 / 取消']]
 const emptyMessages: Record<string, string> = { needs_work: '当前没有待完善的稿件。', pending: '暂无已排期稿件，审核通过后会显示在这里。', published: '当前筛选下暂无发布记录。', drafts: '暂无待审核稿件，可以生成图文或选择其他分类。' }
 
 function label(row: Summary) {
@@ -72,11 +72,15 @@ function emptyMessage(tab: string, record: string) {
   return record ? '未找到指定记录，可返回全部内容。' : emptyMessages[tab]
 }
 
-export function ContentLibrary({ ctx, tab, record = '' }: { ctx: PluginContext; tab: string; record?: string }) {
+function initialPublicationStatus(value?: string | null) {
+  return filters.find(([id]) => id === value)?.[0] ?? 'all'
+}
+
+export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all' }: { initialStatus?: string | null; ctx: PluginContext; tab: string; record?: string }) {
   const [data, setData] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState('')
-  const [status, setStatus] = useState('all')
+  const [status, setStatus] = useState(() => initialPublicationStatus(initialStatus))
   const [recordFilter, setRecordFilter] = useState(record)
   const [selected, setSelected] = useState<string | null>(record || null)
   const opener = useRef<HTMLButtonElement | null>(null)

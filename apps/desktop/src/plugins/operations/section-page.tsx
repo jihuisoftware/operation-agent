@@ -121,7 +121,7 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'selected', 'action', 'before', 'page', 'source', 'state']) { next.delete(field) }
+      for (const field of ['record', 'selected', 'action', 'status', 'before', 'page', 'source', 'state']) { next.delete(field) }
 
       return next
     })
@@ -174,7 +174,7 @@ function SectionContent({ ctx, section }: SectionProps) {
           ) : tab === 'topics' ? (
             <TopicsPanel ctx={bound} />
           ) : tab === 'writing' ? (<WritingList ctx={bound} />) : section === 'content' ? (
-            <ContentLibrary ctx={bound} key={params.toString()} record={params.get('record') || ''} tab={tab} />
+            <ContentLibrary ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
           ) : tab === 'files' ? <BusinessFiles ctx={bound} /> : tab === 'business' ? (
             <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
           ) : (

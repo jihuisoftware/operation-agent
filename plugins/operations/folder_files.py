@@ -2,6 +2,7 @@
 
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -95,7 +96,7 @@ def queue(store, db, kind, identity, data):
 
 
 def immutable_file(store, kind, filename):
-    if Path(filename).name != filename or not filename:
+    if not isinstance(filename, str) or not filename or Path(filename).name != filename:
         raise ValueError("文件记录无效")
     if kind == "source_image":
         from .source_media import directory
@@ -185,6 +186,29 @@ def put_file(root, relative, raw, digest):
         temporary.unlink(missing_ok=True)
 
 
+def pending_bytes(store, row):
+    if row["payload"] is not None:
+        return row["payload"]
+    kind, record = row["kind"], row["record"]
+    if row["original"]:
+        return immutable_file(store, kind, row["original"]).read_bytes()
+    # Older pending rows only contain the identity and expected digest.
+    with store.connection() as db:
+        objects = db.execute("""SELECT data FROM objects WHERE kind=? AND id IN (?,?)
+            UNION ALL SELECT json_extract(data,'$.content') FROM objects
+            WHERE ?='content' AND kind='content_edit_history' AND json_extract(data,'$.content_id')=?""",
+            (kind, record, 'reference-image:' + record if kind == 'source_image' else record, kind, record)).fetchall()
+        if kind == 'asset':
+            shared = db.execute("SELECT data FROM directory.resources WHERE business_id=? AND kind='asset' AND id=?",
+                                (store.scope['business_id'], record)).fetchall()
+            objects = shared or objects
+    for obj in objects:
+        info = description(store, kind, record, json.loads(obj[0]))
+        if info and info[2] == row["digest"]:
+            return info[3] if info[3] is not None else immutable_file(store, kind, info[4]).read_bytes()
+    raise ValueError("原记录已缺失或版本不匹配，无法恢复待写文件")
+
+
 def flush(store, kind, identity):
     business = store.scope["business_id"]
     topic = "" if kind == "asset" else store.scope["id"]
@@ -195,14 +219,11 @@ def flush(store, kind, identity):
             AND record=? AND state='pending'""",
             (business, topic, kind, identity),
         ).fetchall()
+        errors = []
         for row in rows:
             try:
                 root = online(binding(store.workspace, business))
-                raw = (
-                    row["payload"]
-                    if row["payload"] is not None
-                    else immutable_file(store, kind, row["original"]).read_bytes()
-                )
+                raw = pending_bytes(store, row)
                 if hashlib.sha256(raw).hexdigest() != row["digest"]:
                     raise ValueError("原文件校验失败")
                 path = put_file(root, row["relative"], raw, row["digest"])
@@ -215,8 +236,8 @@ def flush(store, kind, identity):
                     "UPDATE business_files SET detail=? WHERE rowid=?",
                     (str(exc), row["rowid"]),
                 )
-                return str(exc)
-    return ""
+                errors.append(str(exc))
+    return "；".join(dict.fromkeys(errors))
 
 
 def pending_writes(store):
@@ -229,7 +250,10 @@ def pending_writes(store):
 
 
 def retry_pending(store):
+    errors = []
     for kind, record in pending_writes(store):
         error = flush(store, kind, record)
         if error:
-            raise ValueError(error)
+            errors.append(f"{record}：{error}")
+    if errors:
+        raise ValueError("；".join(errors))

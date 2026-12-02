@@ -8,7 +8,7 @@ from .content_edits import action_match, latest_action
 from .publication_status import PLATFORM_PUBLISHED_SQL
 
 STATES = {
-    'all': (), 'in_progress': ('queued', 'executing'), 'needs_attention': ('submitted', 'unknown', 'blocked'),
+    'unverified': ('submitted', 'unknown'), 'all': (), 'in_progress': ('queued', 'executing'), 'needs_attention': ('submitted', 'unknown', 'blocked'),
     'published': ('published', 'confirmed'), 'failed': ('failed', 'cancelled', 'confirmed_not_published'),
 }
 JOIN = ("FROM objects c LEFT JOIN objects r ON r.id='content-release:'||c.id AND r.kind='content_release' "
