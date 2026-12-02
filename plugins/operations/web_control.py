@@ -6,14 +6,16 @@ import time
 HOLD_TTL = 15
 
 
-def account_state(db, account, prefix='directory.'):
+def account_state(db, account, prefix='directory.', *, cleanup=True):
     cutoff = time.time() - HOLD_TTL
-    db.execute(f'DELETE FROM {prefix}account_holds WHERE account_id=? AND seen<=?', (account, cutoff))
-    db.execute(f'UPDATE {prefix}accounts SET held=0 WHERE id=? AND held!=0 AND NOT EXISTS '
-               f'(SELECT 1 FROM {prefix}account_holds WHERE account_id=?)', (account, account))
+    if cleanup:
+        db.execute(f'DELETE FROM {prefix}account_holds WHERE account_id=? AND seen<=?', (account, cutoff))
+        db.execute(f'UPDATE {prefix}accounts SET held=0 WHERE id=? AND held!=0 AND NOT EXISTS '
+                   f'(SELECT 1 FROM {prefix}account_holds WHERE account_id=?)', (account, account))
     row = db.execute(f'SELECT a.held,a.conflict,h.worker FROM {prefix}accounts a '
-                     f'LEFT JOIN {prefix}account_holds h ON h.account_id=a.id WHERE a.id=?', (account,)).fetchone()
-    return {'held': bool(row['held']), 'worker': row['worker'], 'conflict': row['conflict']}
+                     f'LEFT JOIN {prefix}account_holds h ON h.account_id=a.id AND h.seen>? '
+                     'WHERE a.id=?', (cutoff, account)).fetchone()
+    return {'held': bool(row['held'] and row['worker']), 'worker': row['worker'], 'conflict': row['conflict']}
 
 
 def account_heartbeat(db, account, worker, takeover=None, prefix='directory.'):
@@ -75,7 +77,8 @@ def state(store, db, worker):
 
 
 def reason_for_account(db, account, prefix='directory.'):
-    current = account_state(db, account, prefix)
+    # A caller holding a read snapshot cannot upgrade to a writer during a concurrent heartbeat.
+    current = account_state(db, account, prefix, cleanup=not db.in_transaction)
     if current['conflict']:
         return '账号与已有账号重复，请先处理账号关联'
     return '网页正在人工接管，自动网页操作已暂停' if current['held'] else ''

@@ -140,6 +140,21 @@ def test_manual_retry_preserves_verified_actions_and_prevents_overlapping_comman
     decide(store, ident, "retry_review")
     with pytest.raises(messages.Conflict):
         decide(store, ident, "retry_review")
+    interrupted = store.claim("worker")
+    store.acknowledge(interrupted["id"], "worker", {"state": "failed", "submitted": False, "dispatch_state": "read_only"})
+    assert messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "retry_review")
+    unliked = store.claim("worker")
+    store.acknowledge(unliked["id"], "worker", {"state": "failed", "not_applied": ["like"], "submitted": True})
+    assert messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "retry_review")
+    uncertain = store.claim("worker")
+    store.acknowledge(uncertain["id"], "worker", {"state": "unknown", "submitted": True})
+    assert not messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "verify_review")
+    check = store.claim("worker")
+    store.acknowledge(check["id"], "worker", {"state": "failed", "not_applied": ["like"]})
+    decide(store, ident, "retry_review")
     retry = store.claim("worker")
     assert retry["payload"]["proposal"] == first["payload"]["proposal"]
     assert retry["payload"]["verify_only"] is False
@@ -173,3 +188,33 @@ def test_explicit_verify_checks_account_after_a_previous_browser_block(tmp_path,
     else:
         assert result.status_code == 409, result.text
         assert execution_pause.block(store)
+
+
+@pytest.mark.parametrize("lease", ["none", "active", "expired"])
+def test_worker_precheck_reads_takeover_while_directory_has_a_writer(tmp_path, monkeypatch, lease):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from plugins.operations import readiness
+    from plugins.operations.dashboard.browser_api import router
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=Store())
+    decide(store, ident, "generate")
+    decide(store, ident, "approve")
+    command = store.claim("desktop")
+    if lease != "none":
+        readiness.takeover(store, "operator", True)
+    if lease == "expired":
+        with store.workspace.connection() as db:
+            db.execute("UPDATE account_holds SET seen=0 WHERE worker='operator'")
+
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client, store.workspace.connection() as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        result = client.post("/worker/message-review-check",
+                             json={"command_id": command["id"], "worker": "desktop", "submitting": False})
+        if lease == "active":
+            assert result.status_code == 400 and "人工接管" in result.text
+        else:
+            assert result.status_code == 200, result.text

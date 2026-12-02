@@ -81,7 +81,7 @@ export async function executeReviewed(
     for (const action of payload.proposal.actions as ReviewAction[]) {
       await check()
       if (verified[action]) continue
-      if (payload.verify_only) {
+      if (payload.verify_only || notApplied.length) {
         const observed = await step(action, 'verify')
         if (observed === null) return { state: 'unknown', verified, error: '原通知未提供明确的执行结果' }
         if (observed) verified[action] = '平台原通知已确认'
@@ -98,8 +98,11 @@ export async function executeReviewed(
           continue
         }
       }
-      await wait(async () => (await step(action, 'observe')) === true)
-      verified[action] = '平台原通知已确认'
+      const observed = await waitForRead(() => step(action, 'verify'), value => value === true,
+        READINESS_MS, true, sleep, execution)
+      if (observed === null) return { state: 'unknown', verified, error: '等待平台回执超时，尚未确认执行结果，请重新核验' }
+      if (observed) verified[action] = '平台原通知已确认'
+      else notApplied.push(action)
     }
     if (notApplied.length) {
       return { state: 'failed', verified, not_applied: notApplied, error: '核验结果：平台显示动作未完成，可重新执行' }
