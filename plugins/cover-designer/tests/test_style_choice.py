@@ -104,3 +104,17 @@ def test_checklist_requires_a_formal_subject_in_the_headline_or_lead(monkeypatch
     assert result['design']['template'] == expected
     if expected == 'xiaohongshu':
         assert '日常分享' in result['reason']
+
+
+def test_repeated_model_design_uses_another_visual_variant_without_changing_copy(monkeypatch):
+    import json
+    from cover_designer import design_agent
+    choice = {'purpose': 'daily', 'template': 'xiaohongshu', 'palette': 'mint', 'reason': '日常',
+              'style': 'soft'}
+    monkeypatch.setattr(design_agent, 'text_choice', lambda prompt: (json.dumps(choice), {}))
+    brief = {'title': '今天的小事', 'avoid_designs': []}
+    for _ in range(4):
+        design = design_agent.select(brief)['design']
+        assert design not in brief['avoid_designs']
+        assert design['title'] == brief['title'] and design['template'] == 'xiaohongshu'
+        brief['avoid_designs'].append(design)

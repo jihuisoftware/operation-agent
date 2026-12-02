@@ -94,6 +94,8 @@ def admit(store, body, automatic):
         job = dict(id=key, kind=body['kind'], origin_id=body['origin_id'], revision=revision, version=version,
                    mode=body['mode'], spec=spec, digest=digest, state='queued', automatic=automatic, charged=False,
                    pid=proc.pid, process_started=proc.create_time(), day=local_day(json.loads(raw_policy)))
+        if body.get('quick_preview') is True and job['mode'] == 'ai' and not automatic:
+            job['quick_preview'] = True
         if body.get('excerpt'):
             job['excerpt'] = str(body['excerpt'])[:6000]
         if job['kind'] == 'content':

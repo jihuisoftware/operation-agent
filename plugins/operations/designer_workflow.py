@@ -33,6 +33,21 @@ def model_step(store, job, phase, brief, image=None):
         settle(store, budget, response, None, 0)
 
 
+def previous_previews(store, job):
+    if not job.get('quick_preview'):
+        return {}
+    import json
+    with store.connection() as db:
+        rows = db.execute(
+            "SELECT json_extract(data,'$.asset_id'),json_extract(data,'$.design') FROM objects WHERE kind=? "
+            "AND json_extract(data,'$.kind')=? AND json_extract(data,'$.origin_id')=? "
+            "AND json_extract(data,'$.revision')=? AND json_extract(data,'$.state')='completed' "
+            "AND json_extract(data,'$.design') IS NOT NULL ORDER BY rowid DESC",
+            (jobs.KIND, job['kind'], job['origin_id'], job['revision']),
+        ).fetchall()
+    return {asset: json.loads(design) for asset, design in rows}
+
+
 def design_cover(store, job):
     from .template_fallback import no_image_model
     from .visual_sets import asset_bytes
@@ -55,8 +70,14 @@ def design_cover(store, job):
     reference = (job.get('background') or next((key for key in ordered if key in originals), None)
                  or next((key for key in [draft.get('cover_asset_id'), *ordered] if key in available), None))
     brief['topic'] = policy.get('topic', '')
+    previous = previous_previews(store, job)
+    excluded = set(previous)
+    if job.get('quick_preview') and ordered:
+        excluded.add(ordered[0])
+    if previous:
+        brief['avoid_designs'] = list(previous.values())[:20]
     job['rounds'] = []
-    for _ in range(3):
+    for attempt in range(3):
         check_current(store, job)
         choice = model_step(store, job, 'design', brief, asset_bytes(store, reference) if reference else None)
         job.update(design=choice['design'], panel=choice['panel'])
@@ -69,6 +90,11 @@ def design_cover(store, job):
             with store.connection() as db:
                 jobs.save(db, job)
         asset = engine.render(store, job)
+        if asset in excluded:
+            brief.setdefault('avoid_designs', []).append(job['design'])
+            if attempt == 2:
+                raise ValueError('这次没有生成不同的封面，请再试一次')
+            continue
         if any(r['asset_id'] == asset for r in job['rounds']):
             raise ValueError('候选封面没有变化，请人工核对上一轮意见')
         check_current(store, job)

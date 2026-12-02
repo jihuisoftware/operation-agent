@@ -1,7 +1,7 @@
 """Choose a cover family by manuscript purpose, then design within that family."""
 import json
 
-from .cover_design import layout, options
+from .cover_design import PALETTES, layout, options, variations
 
 FORMAL = ('editorial', 'comparison', 'checklist', 'spotlight')
 FAMILIES = {'daily': 'xiaohongshu', 'recommendation': 'cartoon', 'beauty': 'cartoon', 'lifestyle_bot': 'cartoon'}
@@ -17,7 +17,7 @@ lifestyle_bot 是生活方式 bot 栏目。后三类用 cartoon，daily 默认�
 确认 serious 后，才按结构选 editorial（分析）、comparison（对比）、checklist（清单）或 spotlight（单一重点）。
 非严肃稿若文字和实际配图都呈现可爱风，也用 cartoon。
 分别返回布尔值 text_cute、image_cute；只有附图确实可爱时 image_cute 才为 true，无图时为 false。
-已有封面的版式不决定新设计。reason 简述稿件用途及图像依据，不得增加无依据的事实。
+如有 avoid_designs，请改变构图、配色或角色以明显区别于这些候选，保持稿件用途和文案。已有封面的版式不决定新设计。reason 简述稿件用途及图像依据，不得增加无依据的事实。
 标题和副标题由用户决定，留空就是留空。只设计版式，不改写或补充任何封面文字。
 返回 purpose、text_cute、image_cute、template、palette、size(normal/large)、reason。
 cartoon 可选合法角色 variant，xiaohongshu 可选 style。仅需新底图时填写 background_prompt，panel 选 top 或 bottom。"""
@@ -79,6 +79,21 @@ def text_choice(prompt):
         agent.close()
 
 
+def different_design(design, previous):
+    def appearance(spec):
+        return tuple(spec.get(key) for key in ('template', 'palette', 'style', 'variant'))
+
+    used = {appearance(spec) for spec in previous}
+    if appearance(design) not in used:
+        return design
+    for palette in [design['palette'], *PALETTES]:
+        for variant in variations(design):
+            candidate = {**variant, 'palette': palette}
+            if appearance(candidate) not in used:
+                return candidate
+    return design
+
+
 def select(brief, image=None):
     prompt = json.dumps({'options': options(), 'brief': brief}, ensure_ascii=False)
     if image is None:
@@ -93,6 +108,8 @@ def select(brief, image=None):
     if not isinstance(choice, dict) or not all(choice.get(k) for k in ('template', 'palette', 'reason')):
         raise ValueError('封面 Agent 未返回有效的样式或选择依据')
     design = choose_design(choice, brief['title'], image is not None, subtitle=brief.get('subtitle', ''), body=brief.get('body', ''))
+    if brief.get('avoid_designs'):
+        design = different_design(design, brief['avoid_designs'])
     reason = str(choice['reason'])[:500]
     if choice['purpose'] == 'serious':
         if design['template'] in FORMAL:
