@@ -383,11 +383,13 @@ it('treats a search page that lands on the platform 404 as a retrieval outage, n
   expect(result.error).toContain('搜索结果页无法访问')
 })
 
-it('keeps waiting for signed cards and then names the missing token instead of opening bare links', async () => {
+it.each(['unsigned', 'delayed', 'loading', 'logout', 'paused'] as const)('handles a pending collection search: %s', async mode => {
   const home = 'https://www.xiaohongshu.com'
   const id = 'abc123abc123abc123abc123'
+  const signed = `${home}/search_result/${id}?xsec_token=signed&xsec_source=pc_search`
   const events = new EventTarget()
   let url = ''
+  let held = false
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -396,19 +398,29 @@ it('keeps waiting for signed cards and then names the missing token instead of o
       url = next
       vi.stubGlobal('location', new URL(url))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
-      if (next.includes('keyword=')) {
+      if (mode !== 'loading' && next.includes('keyword=')) {
         document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/explore/${id}">封面</a></section>`)
       }
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
-  const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const api = (async () => ({ version: 1, web_held: held, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
   const pending = executeBrowser({ id: 'collection-bare-links', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(url).toContain('/search_result?keyword=')
+  if (mode === 'delayed') { document.querySelector('.note-item')!.insertAdjacentHTML('beforeend', `<a href="${signed}">笔记</a>`) }
+  if (mode === 'logout') { document.body.innerHTML = '<div class="login-container">手机登录 获取验证码</div>' }
+  if (mode === 'paused') { held = true }
   await vi.runAllTimersAsync()
   const result = await pending
 
-  expect(result).toMatchObject({ state: 'blocked', error_code: 'SEARCH_UNAVAILABLE' })
-  expect(result.error).toContain('xsec_token')
+  if (mode === 'delayed') {
+    expect(result.urls).toEqual([signed])
+  } else {
+    const expected = { unsigned: 'SEARCH_UNAVAILABLE', loading: 'PAGE_NOT_READY', logout: 'AUTH_REQUIRED', paused: 'CONTROL_PAUSED' }
+    expect(result).toMatchObject({ state: 'blocked', error_code: expected[mode] })
+    expect(result.error.includes('xsec_token')).toBe(mode === 'unsigned')
+  }
 })

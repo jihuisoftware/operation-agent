@@ -13,19 +13,14 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
     ? `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(payload.keyword)}` : payload.url
 
   await navigate(target)
-  let latest: CollectionResult = {}
-  let result: CollectionResult
-
-  try {
-    result = await waitForRead(async () => {
-      latest = await read('collection', { target, account_id: payload.account_id, limit: payload.limit || 1 })
-
-      return latest
-    }, value => value.ready || Boolean(value.error), READINESS_MS, false, sleep, execution)
-  } catch (error) {
-    // A rendered result list that never carries signed links is a search-side defect, not a note one.
-    if (search && latest.code === 'SEARCH_UNAVAILABLE' && latest.reason) { throw new BrowserReadinessError(latest.reason, 'SEARCH_UNAVAILABLE') }
-    throw error
+  const result: CollectionResult = await waitForRead(
+    () => read('collection', { target, account_id: payload.account_id, limit: payload.limit || 1 }),
+    value => value.ready || Boolean(value.error), READINESS_MS, search, sleep, execution
+  )
+  // On a search timeout, waitForRead returns the last observation. Interruptions still throw.
+  if (search && !result.ready && !result.error) {
+    if (result.missingToken) { throw new BrowserReadinessError('搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试', 'SEARCH_UNAVAILABLE') }
+    throw new BrowserReadinessError('等待小红书搜索结果加载超时，请刷新搜索结果后重试')
   }
 
   if (result.error && search) {
@@ -70,14 +65,17 @@ export function collectionPage(target: string, limit: number) {
       return { error: '当前页面与任务的搜索词不一致', code: 'SEARCH_UNAVAILABLE' }
     }
     const notes = new Map<string, string>()
+    let noteLinkCount = 0
 
     for (const section of document.querySelectorAll('section.note-item')) {
       // Search cards render a bare /explore/<id> cover link first and the signed
       // /search_result/<id>?xsec_token=... link after it. Only the signed link can be
       // opened again; the bare link answers 300031 on restricted notes.
-      const url = Array.from(section.querySelectorAll<HTMLAnchorElement>('a[href]'))
+      const links = Array.from(section.querySelectorAll<HTMLAnchorElement>('a[href]'))
         .map(anchor => new URL(anchor.getAttribute('href')!, here))
-        .filter(link => link.origin === here.origin && noteId(link.pathname) && link.searchParams.get('xsec_token'))
+        .filter(link => link.origin === here.origin && noteId(link.pathname))
+      noteLinkCount += links.length
+      const url = links.filter(link => link.searchParams.get('xsec_token'))
         .sort((a, b) => Number(b.pathname.startsWith('/search_result/')) - Number(a.pathname.startsWith('/search_result/')))
         .at(0)
       const id = url && noteId(url.pathname)
@@ -88,9 +86,7 @@ export function collectionPage(target: string, limit: number) {
     const empty = /暂无(?:相关)?(?:笔记|结果)|没有找到相关/.test(document.querySelector('.empty-container,.search-empty,.empty-result')?.textContent || '')
 
     if (!notes.size && !empty) {
-      // Cards may still be hydrating; keep polling until the readiness deadline, then report it
-      // as a search-side problem instead of parking on the first bare cover link.
-      return { ready: false, code: 'SEARCH_UNAVAILABLE', reason: '搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试' }
+      return { ready: false, missingToken: noteLinkCount > 0 }
     }
 
     return { ready: notes.size > 0 || empty, urls: [...notes.values()] }
