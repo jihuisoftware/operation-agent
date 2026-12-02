@@ -5,6 +5,7 @@ import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
+import { collectionPage, readCollection } from './collection-page'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
 import { inspectLoginPage } from './login-page'
@@ -102,13 +103,21 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     const identity = await confirmLogin(
       () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')})`), '网页脚本：登录识别', sleep),
-      () => guest.getURL(), execution, operation === 'account', sleep
+      () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep
     )
 
     if (operation === 'account') { return identity }
 
     execution.observe(identity.state, identity.account_id)
     execution.assert()
+
+    if (operation === 'collection') {
+      if (identity.state !== 'logged_in' || !data.account_id || identity.account_id !== data.account_id) {
+        throw new BrowserExecutionError('未确认当前页面的采集账号，请检查内嵌窗口', 'BROWSER_UNAVAILABLE')
+      }
+      return pageScript(guest, execution, () => evaluateGuest(guest,
+        `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`), '读取小红书笔记资料', sleep)
+    }
 
     if (operation === 'ready') {
       return pageScript(guest, execution, () => evaluateGuest(
@@ -212,6 +221,9 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (command.kind === 'account') {
       if (!payload.readonly_inventory) { return identity }
+      if (payload.readonly_inventory === 'xiaohongshu_collection') {
+        return await readCollection(payload, initial.policy.modules.research, navigate, page, execution, sleep)
+      }
       if (payload.readonly_inventory === 'notifications') {
         return trace.step('inventory', async () => ({
           ...identity, ...await readNotifications(payload.notification_source, identity.account_id, guest, execution, navigate, locations.reply, sleep)

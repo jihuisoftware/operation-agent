@@ -133,7 +133,8 @@ def test_unclaimed_or_ambiguous_handoff_never_selects_another_account(card, monk
         handoff(store)
 
 
-def test_publisher_is_discoverable_in_a_dispatched_workers_toolset(card, tmp_path):
+@pytest.mark.parametrize("tool", ["operations_kanban_publication", "operations_kanban_collection"])
+def test_operations_tools_are_discoverable_in_a_dispatched_workers_toolset(card, tmp_path, tool):
     from hermes_cli.plugins import PluginManager
     from tools.registry import registry
     from toolsets import resolve_toolset
@@ -141,7 +142,132 @@ def test_publisher_is_discoverable_in_a_dispatched_workers_toolset(card, tmp_pat
     (tmp_path / "config.yaml").write_text("plugins:\n  enabled: [operations]\n", encoding="utf-8")
     manager = PluginManager()
     manager.discover_and_load()
-    entry = registry.get_entry("operations_kanban_publication", scope=manager.scope_key)
+    entry = registry.get_entry(tool, scope=manager.scope_key)
     assert entry and entry.name in resolve_toolset("kanban")
     topics = json.loads(entry.handler({"action": "topics"}))
     assert [t["id"] for t in topics] == [card[2].scope["id"]]
+
+
+@pytest.mark.parametrize("action", ["search", "read"])
+def test_embedded_collection_card(card, monkeypatch, action):
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.store import Store
+    task, directory, store = card
+    destination = {'business_id': store.scope['business_id'], 'topic_id': store.scope['id']}
+    account = store.scope['account']
+    version, policy = store.policy()
+    policy.update(enabled=True, topic='游戏', goal='收集游戏资料', account_id='owner')
+    policy['modules']['research'] = True
+    store.configure(policy, version)
+    note = 'https://www.xiaohongshu.com/explore/abc123abc123abc123abc123'
+    request = {'action': action, 'keyword': '独立游戏', 'url': note + '?xsec_token=example', **destination}
+    assert json.loads(handle(request))['state'] == 'blocked'
+    assert '离线' in comments(task)[-1]
+    workspace_broker.poll(directory, account, 'desktop', True)
+    original, operations = Store.command, []
+
+    def login(state, identity):
+        login_status.observe(store, {'platform': 'xiaohongshu', 'worker': 'desktop', 'state': state, 'account_id': identity})
+
+    login('logged_in', 'owner')
+
+    def worker(self, command_id):
+        command = workspace_broker.poll(directory, account, 'desktop', False)['command']
+        assert command['id'] == command_id and command['kind'] == 'account'
+        payload = command['payload']
+        assert payload['readonly_inventory'] == 'xiaohongshu_collection' and payload['account_id'] == 'owner'
+        operations.append(payload['operation'])
+        if payload['operation'] == 'search':
+            assert payload['keyword'] == '独立游戏'
+            data = {'urls': [note + '?xsec_token=example']}
+        else:
+            assert payload['url'] == note + '?xsec_token=example'
+            data = {'url': note, 'title': '推荐', 'text': '测试笔记的正文'}
+        self.acknowledge(command_id, 'desktop', {**data, 'account_id': 'owner'})
+        return original(self, command_id)
+
+    monkeypatch.setattr(Store, 'command', worker)
+    collected = json.loads(handle(request))
+    assert collected['state'] == 'completed', collected
+    source, = collected['sources']
+    saved = next(item for item in store.objects('source') if item['id'] == source['id'])
+    assert saved['text'] == '测试笔记的正文' and saved['url'] == note and saved['title'] == '推荐'
+    assert saved['origins'][0]['task_id'] == task and '已保存' in comments(task)[-1]
+    read = {**destination, 'action': 'read', 'url': note}
+    repeated = json.loads(handle(read))
+    assert repeated['sources'][0]['existing'] and operations == (['search', 'read'] if action == 'search' else ['read'])
+    login('verification', '')
+    assert json.loads(handle(read))['state'] == 'blocked' and '验证' in comments(task)[-1]
+    login('logged_in', 'other')
+    assert json.loads(handle(read))['state'] == 'blocked' and '原账号' in comments(task)[-1]
+
+
+def collection_card(store, task):
+    version, policy = store.policy()
+    policy.update(enabled=True, topic='游戏', goal='收集游戏资料', account_id='owner')
+    policy['modules']['research'] = True
+    store.configure(policy, version)
+    login_status.observe(store, {'platform': 'xiaohongshu', 'worker': 'desktop', 'state': 'logged_in', 'account_id': 'owner'})
+    return {'business_id': store.scope['business_id'], 'topic_id': store.scope['id'], 'action': 'search',
+            'keyword': '独立游戏', 'limit': 2}
+
+
+def test_search_collects_signed_entry_and_skips_restricted_note(card, monkeypatch):
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.store import Store
+    task, directory, store = card
+    workspace_broker.poll(directory, store.scope['account'], 'desktop', True)
+    request = collection_card(store, task)
+    restricted = 'https://www.xiaohongshu.com/search_result/def123def123def123def123?xsec_token=old'
+    signed = 'https://www.xiaohongshu.com/search_result/abc123abc123abc123abc123?xsec_token=tok'
+    payloads = []
+    original = Store.command
+
+    def worker(self, command_id):
+        command = workspace_broker.poll(directory, store.scope['account'], 'desktop', False)['command']
+        payload = command['payload']
+        payloads.append(payload)
+        if payload['operation'] == 'search':
+            data = {'urls': [restricted, signed]}
+        elif '/search_result/def123' in payload['url']:
+            data = {'state': 'unavailable', 'reason': '这篇小红书笔记平台侧不可访问（300031）'}
+        else:
+            data = {'url': signed.split('?')[0], 'title': '可用笔记', 'text': '测试笔记的正文'}
+        self.acknowledge(command_id, 'desktop', {**data, 'account_id': 'owner'})
+        return original(self, command_id)
+
+    monkeypatch.setattr(Store, 'command', worker)
+    result = json.loads(handle(request))
+    assert result['state'] == 'completed', result
+    assert [source['title'] for source in result['sources']] == ['可用笔记']
+    assert result['skipped'][0]['url'].endswith('/explore/def123def123def123def123')
+    assert '300031' in result['skipped'][0]['reason']
+    reads = [payload for payload in payloads if payload['operation'] == 'read']
+    assert reads[0]['url'] == restricted and reads[0]['fallback_url'] == \
+        'https://www.xiaohongshu.com/search_result?keyword=%E7%8B%AC%E7%AB%8B%E6%B8%B8%E6%88%8F'
+    assert reads[1]['url'] == signed
+    comment = comments(task)[-1]
+    assert '跳过：这篇小红书笔记平台侧不可访问（300031）' in comment and '已保存：可用笔记' in comment
+
+
+def test_search_outage_is_reported_apart_from_a_restricted_note(card, monkeypatch):
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.store import Store
+    task, directory, store = card
+    workspace_broker.poll(directory, store.scope['account'], 'desktop', True)
+    request = collection_card(store, task)
+    payloads = []
+    original = Store.command
+
+    def worker(self, command_id):
+        command = workspace_broker.poll(directory, store.scope['account'], 'desktop', False)['command']
+        payloads.append(command['payload'])
+        self.acknowledge(command_id, 'desktop', {'error': '小红书搜索结果页无法访问', 'error_code': 'SEARCH_UNAVAILABLE'})
+        return original(self, command_id)
+
+    monkeypatch.setattr(Store, 'command', worker)
+    result = json.loads(handle(request))
+    assert result['state'] == 'blocked'
+    assert result['detail'] == '小红书搜索整体不可用：小红书搜索结果页无法访问'
+    assert [payload['operation'] for payload in payloads] == ['search']
+    assert '小红书搜索整体不可用' in comments(task)[-1]
