@@ -239,13 +239,16 @@ def slot_states(store, policy, now, retry):
     from .collection_ledger import load
 
     current_day = local_day(policy, now)
+    from .model_auth import released_run
+    from .upstream_retry import requested
+    version = store.policy()[0]
     seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
     with store.connection() as db:
         for day, stage, slot in candidates(store, policy, now):
             if day == current_day and slot == seeded.get(stage):
                 continue
             prior = db.execute(
-                "SELECT state,slot,detail FROM runs WHERE day=? AND stage=? AND slot=?", (day, stage, slot)
+                "SELECT id,state,slot,detail,version FROM runs WHERE day=? AND stage=? AND slot=?", (day, stage, slot)
             ).fetchone()
             if not prior:
                 yield day, stage, slot, "ready", ""
@@ -253,14 +256,18 @@ def slot_states(store, policy, now, retry):
             if stage not in INTERNAL:
                 continue
             attempts = db.execute(
-                "SELECT state,slot,detail FROM runs WHERE day=? AND stage=? AND slot GLOB ? ORDER BY rowid",
+                "SELECT id,state,slot,detail,version FROM runs WHERE day=? AND stage=? AND slot GLOB ? ORDER BY rowid",
                 (day, stage, slot + ":retry:*"),
             ).fetchall()
             last = attempts[-1] if attempts else prior
             if last["state"] == "interrupted":
                 yield day, stage, slot + f":retry:{len(attempts) + 1}", "ready", last["detail"]
+            elif last["state"] in ("failed","needs_attention") and last["version"] == version and released_run(store,db,last["id"]):
+                yield day, stage, slot + ":retry:" + last["id"], "ready", last["detail"]
             elif last["state"] == "failed":
-                if retry and not any(row["slot"].endswith(":" + retry) for row in attempts):
+                if stage == "organize" and requested(db, day, version, slot, last['id']):
+                    yield day, stage, slot + ":retry:" + last['id'], "ready", last["detail"]
+                elif retry and not any(row["slot"].endswith(":" + retry) for row in attempts):
                     yield day, stage, slot + ":retry:" + retry, "ready", last["detail"]
                 else:
                     yield day, stage, slot, "failed", last["detail"]
@@ -412,6 +419,8 @@ def today(store, now=None):
             for r in queue
         ],
     }
+    from .upstream_retry import target
+    daily["upstream_retry"] = target(store, policy, day, slots) if open_now and daily["enabled"] else None
     daily["blocker"] = blocker
     daily["guidance"] = guidance(daily, policy, slots, setup, budget_reason)
     return daily

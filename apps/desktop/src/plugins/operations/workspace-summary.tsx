@@ -10,7 +10,7 @@ import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './works
 export interface SummaryRow {
   unavailable?: boolean
   waiting_window?: boolean
-  blocker?: { kind: 'files' | 'folder' | 'providers' | 'task_detail'; stage: string; detail: string; at?: string | null } | null
+  blocker?: { kind: 'verify_model' | 'files' | 'folder' | 'providers' | 'task_detail'; stage: string; detail: string; at?: string | null } | null
   unverified?: { count: number; oldest_day: string | null }
   version: number;
   id: string; business_id: string; name: string; enabled: boolean; paused: boolean; archived: number

@@ -105,3 +105,14 @@ def cancel_first_run(body: dict):
 def plan_control(body: dict):
     from plugins.operations.plan_controls import control
     return checked(lambda: control(Store(), body))
+
+
+@router.post('/plan/verify-model')
+def verify_model(body: dict):
+    from ..model_auth import verify
+    from ..model_errors import ModelServiceUnavailable
+    from fastapi import HTTPException
+    try:
+        return checked(lambda: verify(Store(),body.get('lane'),body.get('version')))
+    except ModelServiceUnavailable as exc:
+        raise HTTPException(409,str(exc)) from exc

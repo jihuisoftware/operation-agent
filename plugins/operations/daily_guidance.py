@@ -84,9 +84,15 @@ def guidance(daily, policy, slots, setup, budget_reason):
         return {"status": "等待下一运营时段", "actions": []}
 
     blocker = daily.get('blocker')
-    if blocker and blocker['kind'] in {'files', 'folder', 'providers'}:
-        return {'status':blocker['detail'], 'actions':[action(blocker['kind'], blocker['stage'], blocker['detail'])]}
+    if blocker and blocker['kind'] in {'verify_model', 'providers', 'files', 'folder'}:
+        detail = blocker['detail']
+        if daily.get('upstream_retry'):
+            detail = '选题等待资料整理。' + detail
+        return {'status':detail, 'actions':[{**blocker,'detail':detail}]}
 
+    if daily.get('upstream_retry'):
+        retry=daily['upstream_retry']
+        return {'status':retry['detail'], 'actions':[retry, *setup_actions(setup)]}
     actions = setup_actions(setup)
     status = "等待后台推进今日任务"
     if policy["modules"]["content"] and daily["completed"] < daily["goal"]:

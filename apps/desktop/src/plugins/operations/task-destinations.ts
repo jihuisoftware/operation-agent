@@ -1,4 +1,5 @@
 export const destinations = {
+  verify_model: ['去今日任务验证', '/cron?tab=today'],
   files: ['查看待写文件', '/materials?tab=files'],
   folder: ['重新定位文件夹', '/operations/workspaces?focus=folder'],
   providers: ['检查模型配置', '/settings?tab=providers'],

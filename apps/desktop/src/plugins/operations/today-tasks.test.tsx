@@ -107,3 +107,15 @@ it('opens one counted manuscript directly and keeps a missing historical manuscr
   expect(screen.getByRole('button', { name: '指南修订版' })).toBeTruthy()
   expect(screen.getByText('旧稿 · 仅有历史成稿记录')).toBeTruthy()
 })
+
+it('submits only the identified upstream failure for a targeted retry', async () => {
+  const action = { kind: 'retry_organize', stage:'organize', failed_id:'failed-run', day:daily.day, detail:'选题等待资料整理' }
+  const rest = vi.fn(async (path: string) => path === '/plan/control' ? {detail:'已安排重试'} :
+    {...daily, guidance:{status:action.detail, actions:[action]}})
+  render(<TodayTasks ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByRole('button', {name:'重试资料整理'}))
+  await screen.findByText('已安排重试')
+  expect(rest).toHaveBeenCalledWith('/plan/control',expect.objectContaining({
+    body:expect.objectContaining({action:'retry_organize',version:daily.version,day:daily.day,failed_id:'failed-run'})
+  }))
+})

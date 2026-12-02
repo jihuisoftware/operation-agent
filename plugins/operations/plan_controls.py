@@ -14,6 +14,9 @@ def control(store, body):
         from .runtime import ensure_schedule
         ensure_schedule(store)
         return {'version': version}
+    if action == 'retry_organize':
+        from .upstream_retry import enqueue
+        return enqueue(store,body)
     if action == 'run':
         from .workspace_execution import check_running
         check_running(store)

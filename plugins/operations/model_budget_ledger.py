@@ -44,7 +44,8 @@ def initialize(store):
     with store.connection() as db:
         from .storage_schema import ready
         from .model_budget_recovery import OWNER_SCHEMA
-        schema = (SCHEMA + OWNER_SCHEMA).format(prefix=name)
+        from .model_auth import SCHEMA as AUTH_SCHEMA
+        schema = (SCHEMA + OWNER_SCHEMA + AUTH_SCHEMA).format(prefix=name)
         if not ready(db, schema, 'directory' if store.workspace else 'main'):
             db.executescript(schema)
         imported = {row[0] for row in db.execute(f'SELECT topic_id FROM {name}model_budget_imports')}
@@ -133,18 +134,20 @@ def marker(context):
         return db.execute('SELECT coalesce(max(rowid),0) FROM token_usage_calls WHERE task_id=?', (context['task_id'],)).fetchone()[0]
 
 
-def settle(store, identity, response, context, after):
+def settle(store, identity, response, context, after, *, auth_refused=False):
     rows = []
     if context:
         from agent.token_ledger import connection
         with connection(context['path']) as db:
-            rows = db.execute('SELECT state,total_tokens FROM token_usage_calls WHERE task_id=? AND rowid>?', (context['task_id'], after)).fetchall()
+            rows = db.execute('SELECT state,total_tokens,error_type FROM token_usage_calls WHERE task_id=? AND rowid>?', (context['task_id'], after)).fetchall()
     if rows:
-        confirmed = all(row['state'] == 'confirmed' and row['total_tokens'] is not None for row in rows)
+        confirmed = all((row['state'] == 'confirmed' and row['total_tokens'] is not None)
+                        or (auth_refused and row['state'] == 'failed' and row['error_type'] == 'AuthenticationError')
+                        for row in rows)
         tokens = sum(row['total_tokens'] or 0 for row in rows)
     else:
         tokens = known_tokens(getattr(response, 'usage', None))
-        confirmed = tokens is not None
+        confirmed = tokens is not None or auth_refused
     with store.connection() as db:
         db.execute(f'UPDATE {prefix(store)}model_budget_usage SET state=?,tokens=? WHERE id=?',
                    ('confirmed' if confirmed else 'unknown', tokens or 0, identity))

@@ -7,7 +7,10 @@ import { type OperationScope, scopePath } from './workspace-state'
 import { destinations } from './task-destinations'
 
 interface DailyAction {
-  kind: keyof typeof destinations | 'continue'
+  kind: keyof typeof destinations | 'continue' | 'retry_organize'
+  lane?: string
+  failed_id?: string
+  day?: string
   stage: string
   detail: string
 }
@@ -120,14 +123,14 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
     }
   }, [ctx, revision])
 
-  async function resume() {
+  async function resume(action?: DailyAction) {
     if (!data) {return}
     setBusy(true)
 
     try {
-      const receipt = await ctx.rest<{ detail?: string }>('/plan/control', {
+      const receipt = await ctx.rest<{ detail?: string }>(action?.kind === 'verify_model' ? '/plan/verify-model' : '/plan/control', {
         method: 'POST',
-        body: { action: 'run', version: data.version, request_id: crypto.randomUUID() },
+        body: { action: action?.kind ?? 'run', version: data.version, request_id: crypto.randomUUID(), ...(action && {day:action.day, failed_id:action.failed_id,lane:action.lane}) },
         timeoutMs: 1_800_000
       })
 
@@ -153,6 +156,15 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
   }
 
   function actionButton(action: DailyAction) {
+    if (action.kind === 'retry_organize') {
+      return <Button disabled={busy} onClick={() => void resume(action)}>重试资料整理</Button>
+    }
+    if (action.kind === 'verify_model' || action.kind === 'providers') {
+      return <>
+        <Button disabled={busy} onClick={() => void resume({ ...action, kind: 'verify_model', lane: action.lane ?? 'text' })}>验证并继续</Button>
+        <Button onClick={() => go(destinations.providers[1])} variant="link">检查模型配置</Button>
+      </>
+    }
     if (action.kind === 'continue') {
       return <Button disabled={busy} onClick={() => void resume()}>{busy ? '正在提交…' : '继续今日任务'}</Button>
     }

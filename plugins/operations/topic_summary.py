@@ -41,6 +41,14 @@ def folder_blocker(store, db):
     return None
 
 
+def legacy_model_rejection(stage, detail):
+    # Legacy ledger rows have no typed origin. On mixed web/model stages require
+    # the provider token diagnostic, not a website's HTTP authorization status.
+    if stage not in {"organize", "industry", "analytics", "topics", "content", "report"} and "该令牌状态不可用" not in detail:
+        return False
+    return bool(re.search(r"(?i)(?:error code|http|status(?: code)?)[: =]+401\b|\b401 unauthorized", detail))
+
+
 def current_blocker(store, db, policy, now):
     local, opened = period(policy, now)
     day = local.date().isoformat()
@@ -58,6 +66,10 @@ def current_blocker(store, db, policy, now):
         problem = folder_blocker(store, db)
         if problem:
             return problem
+    from .model_auth import active, verified_since
+    auth = active(store, db)
+    if auth:
+        return auth
     rows = db.execute(
         """SELECT stage,state,detail,coalesce(ended,started) AS at FROM runs
         WHERE day=? AND slot NOT LIKE 'debug:%' ORDER BY rowid DESC""",
@@ -71,18 +83,7 @@ def current_blocker(store, db, policy, now):
         seen.add(stage)
         if state not in ("failed", "needs_attention", "interrupted"):
             continue
-        if re.search(
-            r"(?i)(?:error code|http|status(?: code)?)[: =]+401\b|\b401 unauthorized",
-            detail or "",
-        ) and stage in {
-            "research",
-            "organize",
-            "industry",
-            "analytics",
-            "topics",
-            "content",
-            "report",
-        }:
+        if legacy_model_rejection(stage, detail or "") and not verified_since(store, db, at):
             return {
                 "kind": "providers",
                 "stage": stage,

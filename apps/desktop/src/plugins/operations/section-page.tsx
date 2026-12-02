@@ -126,6 +126,13 @@ function SectionContent({ ctx, section }: SectionProps) {
       return next
     })
 
+  const selectPublicationStatus = (value: string) => setParams(previous => {
+    const next = new URLSearchParams(previous)
+    for (const key of ['record', 'selected', 'action', 'before', 'page', 'status']) next.delete(key)
+    if (value !== 'all') next.set('status', value)
+    return next
+  })
+
   return (
     <main className="flex h-full min-w-0 flex-col" key={JSON.stringify(owner)}>
       <SectionHeader section={section} tab={tab} selectTab={selectTab} />
@@ -174,7 +181,7 @@ function SectionContent({ ctx, section }: SectionProps) {
           ) : tab === 'topics' ? (
             <TopicsPanel ctx={bound} />
           ) : tab === 'writing' ? (<WritingList ctx={bound} />) : section === 'content' ? (
-            <ContentLibrary ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
+            <ContentLibrary onStatusChange={selectPublicationStatus} ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
           ) : tab === 'files' ? <BusinessFiles ctx={bound} /> : tab === 'business' ? (
             <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
           ) : (

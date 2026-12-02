@@ -76,7 +76,7 @@ function initialPublicationStatus(value?: string | null) {
   return filters.find(([id]) => id === value)?.[0] ?? 'all'
 }
 
-export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all' }: { initialStatus?: string | null; ctx: PluginContext; tab: string; record?: string }) {
+export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', onStatusChange }: { onStatusChange?: (value:string)=>void; initialStatus?: string | null; ctx: PluginContext; tab: string; record?: string }) {
   const [data, setData] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState('')
@@ -119,13 +119,14 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all' }:
   const showAll = () => { setRecordFilter(''); setCursor(''); setSelected(null); setData(null); setRevision(value => value + 1) }
 
   return <div className="space-y-4 p-4">
-    <ContentToolbar counts={data?.counts} refresh={refresh} restricted={Boolean(recordFilter)} showAll={showAll}>
+    <ContentToolbar counts={data?.counts} refresh={refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()}>
       {tab === 'drafts' && <GenerateCoversButton ctx={ctx} record={recordFilter} refresh={refresh} />}
     </ContentToolbar>
     {tab === 'drafts' && <GenerateContent ctx={ctx} refresh={refresh} />}
     {tab === 'drafts' && <Button onClick={() => openWriter()} variant="outline">手动写稿</Button>}
     {tab === 'published' && <div aria-label="发布状态筛选" className="flex flex-wrap gap-2">{filters.map(([value, title]) => <Button aria-pressed={status === value} key={value} onClick={() => {
-      setStatus(value); showAll()
+      if (onStatusChange) onStatusChange(value)
+      else {setStatus(value); showAll()}
     }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{title}</Button>)}</div>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">正在加载内容…</p>}
