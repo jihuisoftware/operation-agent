@@ -118,3 +118,26 @@ def test_repeated_model_design_uses_another_visual_variant_without_changing_copy
         assert design not in brief['avoid_designs']
         assert design['title'] == brief['title'] and design['template'] == 'xiaohongshu'
         brief['avoid_designs'].append(design)
+
+
+@pytest.mark.parametrize('decision', ['use_first', 'design_new'])
+def test_visual_designer_can_choose_existing_photo_or_separate_cover(tmp_path, monkeypatch, decision):
+    import json
+    from PIL import Image
+    from cover_designer import design_agent, review
+
+    photo = tmp_path / 'article.png'
+    Image.new('RGB', (40, 60), 'green').save(photo)
+    brief = {'title': '荷兰猪的草架', 'body': '观察吃草时的姿势', 'choose_first_image': True}
+
+    def vision(image, instruction, prompt):
+        assert image == photo and json.loads(prompt)['brief'] == brief
+        result = {'cover_choice': decision, 'reason': '根据首图的构图判断'}
+        if decision == 'design_new':
+            result.update(purpose='daily', template='xiaohongshu', palette='mint')
+        return json.dumps(result), {'total_tokens': 12}
+
+    monkeypatch.setattr(review, 'vision_choice', vision)
+    result = design_agent.select(brief, photo)
+    assert result['cover_choice'] == decision and result['usage']['total_tokens'] == 12
+    assert ('design' in result) == (decision == 'design_new')

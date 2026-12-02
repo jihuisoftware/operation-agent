@@ -4,11 +4,11 @@ from .content_release import fingerprint, load
 from .store import encoded
 
 
-def verified(store, db, job):
+def verified(store, db, job, *, retained_images=()):
     draft = jobs.current(db, job)
     if job['state'] != 'completed':
         raise ValueError(job.get('error') or '候选封面尚未完成')
-    for asset in {job['asset_id'], job.get('background')} - {None}:
+    for asset in {job['asset_id'], job.get('background'), *retained_images} - {None}:
         if not db.execute("SELECT 1 FROM objects WHERE id=? AND kind='asset' AND json_extract(data,'$.authorized')=1 "
                           "AND coalesce(json_extract(data,'$.revoked'),0)=0", (asset,)).fetchone():
             raise ValueError('素材已撤回，请重新选择')
@@ -71,16 +71,20 @@ def automatic(store, draft, policy, version, *, template_only=False):
     guard(store, policy, version, draft)
     if draft.get('asset_ids') and (draft.get('cover_origin') == 'user_selected' or draft.get('designer_applied_title') == draft['title']):
         return draft
-    from .designer_workflow import candidate
+    from .designer_workflow import article_images, candidate
+    images = article_images(draft)
     job = candidate(store, 'content', draft['id'], fingerprint(draft), draft['title'], automatic=True, previous=draft.get('designer_background_job'))
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        current = verified(store, db, job)
+        current = verified(store, db, job, retained_images=images)
         release = load(db, draft['id'])
         if (release and release['state'] != 'cancelled') or db.execute(
                 "SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?", (draft['id'],)).fetchone():
             raise ValueError('稿件已有排期或发布记录，候选封面已保留')
-        current.update(asset_ids=[job['asset_id'], *current.get('asset_ids', [])[1:]], cover_origin='designer', designer_required=True,
+        if current.get('state') == 'needs_material' and current.get('cover_error'):
+            current.update(state='needs_review', ready=False, review_pending=True)
+        origin = 'article_image' if job.get('cover_choice') == 'use_first' else 'designer'
+        current.update(asset_ids=list(dict.fromkeys([job['asset_id'], *images])), cover_origin=origin, designer_required=True,
                        designer_background_job=job['id'], designer_applied_title=draft['title'], cover_error='', visual_required=False if template_only else current.get('visual_required', False))
         if current['asset_ids'] == [job['asset_id']] and job.get('rounds'):
             from .visual_review import remember_cover

@@ -132,9 +132,10 @@ def produce_content(store, policy, day, version):
     if any(current_ids.get(row['id']) != row['organization_id'] for row in evidence if row['id'] in content['source_ids']):
         raise StageSkipped('写稿期间引用资料已变化，请按最新资料重新生成')
     validate_content(content, current_sources, [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')])
-    content['visual_required'] = policy.get('image_mode', 'magazine') == 'magazine'
-    content['designer_required'] = not content['visual_required']
-    content['asset_ids'] = []
+    content['visual_required'] = not content['asset_ids'] and policy.get('image_mode', 'magazine') == 'magazine'
+    content['designer_required'] = True
+    if content['asset_ids']:
+        content['cover_origin'] = 'article_image'
     cited = [row for row in source_evidence if row['id'] in content['source_ids']]
     content['organization_ids'] = [row['organization_id'] for row in cited]
     content['organized_evidence'] = cited

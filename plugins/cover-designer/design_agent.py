@@ -95,16 +95,29 @@ def different_design(design, previous):
 
 
 def select(brief, image=None):
+    instruction = INSTRUCTION
+    choose_first = brief.get('choose_first_image') is True
+    if choose_first:
+        if image is None:
+            raise ValueError('判断文章首图需要实际图片')
+        instruction += ('\n附图是文章的第一张正文配图。结合标题、正文、缩略图主体清晰度、构图和主题代表性，'
+                        '决定是否直接使用原图作封面。适合时仅返回 cover_choice="use_first" 和具体 reason，'
+                        '原图无需带标题文字。不适合时返回 cover_choice="design_new"、具体 reason 和完整设计方案。')
     prompt = json.dumps({'options': options(), 'brief': brief}, ensure_ascii=False)
     if image is None:
         raw, usage = text_choice(prompt)
     else:
         from .review import vision_choice
-        raw, usage = vision_choice(image, INSTRUCTION, prompt)
+        raw, usage = vision_choice(image, instruction, prompt)
     raw = raw.strip()
     if raw.startswith('```') and raw.endswith('```'):
         raw = raw.partition('\n')[2][:-3]
     choice = json.loads(raw)
+    if choose_first:
+        if not isinstance(choice, dict) or choice.get('cover_choice') not in ('use_first', 'design_new') or not isinstance(choice.get('reason'), str) or not choice['reason'].strip():
+            raise ValueError('封面 Agent 未明确首图判断及理由')
+        if choice['cover_choice'] == 'use_first':
+            return {'cover_choice': 'use_first', 'reason': choice['reason'].strip()[:500], 'usage': usage}
     if not isinstance(choice, dict) or not all(choice.get(k) for k in ('template', 'palette', 'reason')):
         raise ValueError('封面 Agent 未返回有效的样式或选择依据')
     design = choose_design(choice, brief['title'], image is not None, subtitle=brief.get('subtitle', ''), body=brief.get('body', ''))
@@ -116,6 +129,6 @@ def select(brief, image=None):
             reason = f"主旨依据「{choice['focus_quote'].strip()}」。{reason}"[:500]
         else:
             reason = '按日常分享选版：标题或开头缺少可核对的专业主旨依据。'
-    return {'design': design, 'reason': reason,
+    return {**({'cover_choice': 'design_new'} if choose_first else {}), 'design': design, 'reason': reason,
             'panel': 'top' if choice.get('panel') == 'top' else 'bottom',
             'background_prompt': str(choice.get('background_prompt') or '')[:800], 'usage': usage}

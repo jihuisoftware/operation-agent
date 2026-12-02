@@ -115,6 +115,10 @@ def revise(store, policy, day, version, draft, sources):
              'quality': {'pass': False, 'reason': '修订版本已保存，等待复检'}, 'parent_content_id': draft['id'],
              'revision_root_id': attempt['root_id'], 'revision_index': attempt['revision'], 'revision_reason': draft['quality'],
              'organized_evidence': evidence, 'organization_ids': [row['organization_id'] for row in evidence]}
+    if draft.get('designer_required') and (draft['body'] != proposed['body'] or draft['title'] != proposed['title']):
+        from .designer_workflow import article_images
+        if article_images(draft):
+            child.pop('designer_applied_title', None)
     child['id'] = store.put('content', child)
     finish(store, attempt, state='completed', content_id=child['id'])
     return child, ''

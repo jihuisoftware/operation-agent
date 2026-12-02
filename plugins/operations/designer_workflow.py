@@ -4,7 +4,7 @@ import logging
 from types import SimpleNamespace
 
 from . import designer_jobs as jobs, designer_render as engine
-from .policy import local_day
+from .policy import local_day, now_iso
 from .store import encoded
 
 
@@ -48,6 +48,11 @@ def previous_previews(store, job):
     return {asset: json.loads(design) for asset, design in rows}
 
 
+def article_images(draft):
+    images = draft.get('asset_ids', [])
+    return images if draft.get('cover_origin') == 'article_image' else images[1:]
+
+
 def design_cover(store, job):
     from .template_fallback import no_image_model
     from .visual_sets import asset_bytes
@@ -70,6 +75,7 @@ def design_cover(store, job):
     reference = (job.get('background') or next((key for key in ordered if key in originals), None)
                  or next((key for key in [draft.get('cover_asset_id'), *ordered] if key in available), None))
     brief['topic'] = policy.get('topic', '')
+    body_images = article_images(draft) if job['automatic'] and job['kind'] == 'content' else []
     previous = previous_previews(store, job)
     excluded = set(previous)
     if job.get('quick_preview') and ordered:
@@ -79,7 +85,19 @@ def design_cover(store, job):
     job['rounds'] = []
     for attempt in range(3):
         check_current(store, job)
-        choice = model_step(store, job, 'design', brief, asset_bytes(store, reference) if reference else None)
+        choose_first = bool(body_images and attempt == 0)
+        brief['choose_first_image'] = choose_first
+        image = body_images[0] if choose_first else reference
+        choice = model_step(store, job, 'design', brief, asset_bytes(store, image) if image else None)
+        if choose_first:
+            decision = choice.get('cover_choice')
+            if decision not in ('use_first', 'design_new'):
+                raise ValueError('封面设计未返回首图判断')
+            job.update(cover_choice=decision, choice_reason=choice['reason'])
+            if decision == 'use_first':
+                check_current(store, job)
+                job.update(state='completed', asset_id=image, background=None)
+                return
         job.update(design=choice['design'], panel=choice['panel'])
         check_current(store, job)
         prompt = choice.get('background_prompt')
@@ -130,12 +148,41 @@ def candidate(store, kind, identity, revision, title, *, automatic, purpose='', 
     result = jobs.start(store, {'kind': kind, 'origin_id': identity, 'request_id': key, 'version': version,
                                 'revision': revision, 'title': title, 'subtitle': subtitle, 'excerpt': manuscript_body[:6000], 'mode': 'reuse' if reuse else 'ai', 'previous': previous},
                         automatic=automatic, synchronous=True)
+    if automatic and kind == 'content' and result['state'] == 'failed':
+        result = title_fallback(store, result)
     if result['state'] != 'completed':
         raise ValueError(result.get('error') or '封面设计尚未完成')
     from .designer_apply import verified
     with store.connection() as db:
         verified(store, db, result)
     return result
+
+def title_fallback(store, failed):
+    """A separate, local-only result keeps the failed artwork and its review intact."""
+    from .batch_cancellation import check
+    from .workspace_execution import check_running
+
+    key = 'designer-template:' + failed['digest']
+    with store.connection() as db:
+        if db.execute('SELECT 1 FROM objects WHERE id=? AND kind=?', (key, jobs.KIND)).fetchone():
+            return jobs.read(db, key)
+    draft = check_current(store, failed)
+    title = draft['title']
+    design = {'title': title, 'subtitle': '', 'eyebrow': '', 'keywords': [], 'template': 'xiaohongshu',
+              'style': 'soft', 'variant': 'frame', 'size': 'normal', 'palette': 'pink'}
+    job = {**failed, 'id': key, 'digest': key.split(':', 1)[1], 'mode': 'template', 'design': design,
+           'panel': 'bottom', 'background': None, 'parent_job': failed['id'], 'charged': False,
+           'image_calls': 0, 'rounds': [], 'state': 'completed', 'template_fallback': failed.get('error', '')}
+    job.pop('error', None)
+    job['asset_id'] = engine.render(store, job)
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        check(store, db=db)
+        check_running(store, db=db)
+        jobs.current(db, failed)
+        db.execute('INSERT OR IGNORE INTO objects VALUES (?,?,?,?)', (key, jobs.KIND, encoded(job), now_iso()))
+        return jobs.read(db, key)
+
 
 def prior_background(store, kind, identity, revision, previous, automatic):
     with store.connection() as db:

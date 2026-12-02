@@ -29,7 +29,7 @@ def review(store, policy, day, version, draft, sources):
     while True:
         with store.connection() as db:
             template_only = draft.get('visual_required') and no_image_model() and unstarted(db, draft)
-        if (draft.get('designer_required') or template_only or
+        if (draft.get('designer_required') or (draft.get('cover_origin') == 'article_image' and not draft.get('manual')) or template_only or
                 (not draft.get('visual_required') and not draft.get('asset_ids'))):
             from .designer_apply import automatic
             try:
