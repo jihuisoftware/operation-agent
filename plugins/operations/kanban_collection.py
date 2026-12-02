@@ -194,7 +194,7 @@ def handle(args, **kwargs):
             detail = (f'搜索可用，但 {len(skipped)} 篇候选笔记均平台侧不可访问（300031），未采集'
                       if skipped else '小红书搜索没有匹配的笔记')
         elif args['action'] == 'read' and not sources and skipped:
-            detail = skipped[0]['reason']
+            state, detail = 'blocked', skipped[0]['reason']
         else:
             detail = '采集完成'
             if skipped:

@@ -271,3 +271,29 @@ def test_search_outage_is_reported_apart_from_a_restricted_note(card, monkeypatc
     assert result['detail'] == '小红书搜索整体不可用：小红书搜索结果页无法访问'
     assert [payload['operation'] for payload in payloads] == ['search']
     assert '小红书搜索整体不可用' in comments(task)[-1]
+
+
+def test_read_of_a_restricted_note_reports_300031_without_saving(card, monkeypatch):
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.store import Store
+    task, directory, store = card
+    workspace_broker.poll(directory, store.scope['account'], 'desktop', True)
+    version, policy = store.policy()
+    policy.update(enabled=True, topic='游戏', goal='收集游戏资料', account_id='owner')
+    policy['modules']['research'] = True
+    store.configure(policy, version)
+    login_status.observe(store, {'platform': 'xiaohongshu', 'worker': 'desktop', 'state': 'logged_in', 'account_id': 'owner'})
+    original = Store.command
+
+    def worker(self, command_id):
+        workspace_broker.poll(directory, store.scope['account'], 'desktop', False)
+        self.acknowledge(command_id, 'desktop', {'state': 'unavailable', 'reason': '这篇小红书笔记平台侧不可访问（300031）',
+                                                 'account_id': 'owner'})
+        return original(self, command_id)
+
+    monkeypatch.setattr(Store, 'command', worker)
+    result = json.loads(handle({'action': 'read', 'url': 'https://www.xiaohongshu.com/explore/abc123abc123abc123abc123',
+                                'business_id': store.scope['business_id'], 'topic_id': store.scope['id']}))
+    assert result['state'] == 'blocked' and '300031' in result['detail']
+    assert not result['sources'] and not [item for item in store.objects('source') if 'abc123abc123abc123abc123' in str(item.get('url'))]
+    assert '跳过：这篇小红书笔记平台侧不可访问（300031）' in comments(task)[-1]
