@@ -194,11 +194,13 @@ def decide(store, ident, body):
     if operation == "generate":
         return generate_plan(store, ident, revision)
     initialize(store)
-    if operation == "verify_review":
+    if operation in ("verify_review", "retry_review"):
         from .execution_pause import block
         from .execution_preflight import recoverable, verify_for_start
         with store.connection() as db:
             row = expected(store, db, ident, revision, ("review_verify",))
+            if operation == "retry_review" and not retry_available(row):
+                raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
             previous = block(store, db)
         # An explicit read-only recheck can probe the XHS account before queueing.
         # Release the DB connection while Desktop collects the probe receipt.
@@ -281,11 +283,10 @@ def accept_receipt(store, db, command, result):
         f"SELECT * FROM {table(store)} WHERE id=? AND topic=?",
         (payload["message_id"], owner(store)),
     ).fetchone()
-    if (
-        not row
-        or row["status"] not in ("review_queued", "review_verify")
-        or json.loads(row["history"])[-1].get("command") != command["id"]
-    ):
+    if not row or row["status"] not in ("review_queued", "review_verify"):
+        return
+    request = json.loads(row["history"])[-1]
+    if request.get("command") != command["id"]:
         return
     reported = result.get("verified", {})
     evidence = dict(payload.get("previously_verified", {}))
@@ -315,8 +316,10 @@ def accept_receipt(store, db, command, result):
     ):
         status = "review_pending"
     remaining = [action for action in payload["proposal"]["actions"] if action not in evidence]
-    can_retry = bool(payload["verify_only"] and result.get("state") == "failed" and remaining
-                     and result.get("not_applied") == remaining)
+    retry = request.get("event") == "retry_requested"
+    confirmed_absent = result.get("state") == "failed" and result.get("not_applied") == remaining
+    can_retry = bool(remaining and ((retry or payload["verify_only"]) and confirmed_absent
+                                    or retry and result.get("submitted") is False))
     update(
         store,
         db,

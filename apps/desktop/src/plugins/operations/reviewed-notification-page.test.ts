@@ -61,3 +61,14 @@ it('distinguishes explicit negative, unknown and confirmed like evidence without
   expect(await reviewedRow(task, 'reply', 'verify', readNotificationRow, () => 'me')).toBeNull()
   expect(click).not.toHaveBeenCalled()
 })
+
+it('clicks the XHS heart wrapper that owns the toggle and leaves a confirmed like alone', async () => {
+  document.querySelector('button')!.outerHTML = '<div class="actions"><div class="action-like"><span class="like-wrapper"><svg class="like-icon"><use href="#like_b"/></svg></span></div></div>'
+  const heart = document.querySelector<HTMLElement>('.like-wrapper')!
+  const click = vi.fn(() => heart.querySelector('use')!.setAttribute('href', '#liked'))
+  heart.onclick = click
+  await read('commit')
+  expect(await read('observe')).toBe(true)
+  await read('commit')
+  expect(click).toHaveBeenCalledTimes(1)
+})

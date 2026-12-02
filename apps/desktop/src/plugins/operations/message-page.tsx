@@ -307,7 +307,7 @@ function MessageDetail({
       await ctx.rest('/messages/' + encodeURIComponent(row.id), {
         method: 'POST',
         ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
-        ...(operation === 'verify_review' ? { timeoutMs: 900000 } : {}),
+        ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
         body: { operation, revision: row.revision }
       })
       if (active.current) saved()

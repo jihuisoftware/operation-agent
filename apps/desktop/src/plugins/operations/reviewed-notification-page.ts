@@ -174,7 +174,9 @@ export async function reviewedRow(
     if (phase === 'verify' && !confirmed && !negative) return null
     if (phase === 'commit' && !confirmed) {
       if (!negative) throw new Error('无法确认当前操作状态')
-      control.click()
+      const wrapper = xhsLike ? symbol?.closest<HTMLElement>('.like-wrapper') : null
+      const button = wrapper && control.contains(wrapper) ? wrapper : control
+      unique([button]).click()
     }
     return confirmed
   }
