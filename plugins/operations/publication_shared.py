@@ -43,7 +43,8 @@ def charge_key(store, db, action, identity, account, day, previous):
     shared_day = budget_day(store, day, limits)
     used = db.execute("SELECT coalesce(sum(amount),0) FROM directory.charges WHERE day=? AND kind='publish' AND account_id=?", (shared_day, account)).fetchone()[0]
     default = store.scope['id'] + ':' + identity
-    if not 0 < used <= limits['publish']:
+    from .account_calendar import action_limit
+    if not 0 < used <= action_limit(store, db, 'publish', limits):
         return default
     candidates = [{**row, 'topic_id': store.scope['id']} for row in rows(db, action)] + previous
     for row in candidates:

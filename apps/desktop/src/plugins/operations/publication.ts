@@ -44,7 +44,7 @@ export async function resolvePublication(io: PublicationIO, payload: Record<stri
   if (!target || !isNote(target)) {
     if (!baseline || baseline.account_id !== payload.account_id) { return { ...pending, evidence: '缺少提交前笔记列表，不能把历史笔记认作本次发布' } }
 
-    const found = await io.trace.step('discover', async () => {
+    let found = await io.trace.step('discover', async () => {
       await io.navigate(`https://www.xiaohongshu.com/user/profile/${encodeURIComponent(payload.account_id)}`)
       const list = await waitForRead(() => io.read('notes', payload), r => r.ready && r.notes.some((n: { id: string }) => !baseline.ids.includes(n.id)), READINESS_MS, true, io.sleep, io.execution)
 
@@ -54,9 +54,21 @@ export async function resolvePublication(io: PublicationIO, payload: Record<stri
       return { candidates }
     })
 
+    let checked: string[] = []
+    let sawTitle = false
+    if (!found.candidates.length) {
+      const manager = await io.trace.step('platform_status', () => discoverInManager(io, payload, baseline))
+      found = manager
+      checked = manager.checked
+      sawTitle = manager.sawTitle
+    }
+
     if (found.candidates.length !== 1) {
-      return { ...pending, error_code: found.candidates.length ? 'AMBIGUOUS_PUBLICATION' : 'PUBLICATION_NOT_VISIBLE',
-        evidence: found.candidates.length ? '出现多个相似新笔记，等待人工核对，未重复发布' : '暂未发现目标新笔记，等待后续只读核对', candidate_count: found.candidates.length }
+      const evidence = sawTitle && !found.candidates.length ? '创作中心找到同标题记录，系统将继续核对笔记身份' : found.candidates.length ? '发现多个相似候选，系统将继续核对笔记身份' :
+        checked.length ? '创作中心已检查' + checked.join('、') + '；尚未定位到可验证的目标笔记' :
+        '尚未获得可识别的目标笔记，系统将继续只读核对'
+      return {...pending, error_code:sawTitle || found.candidates.length ? 'AMBIGUOUS_PUBLICATION' : 'PUBLICATION_NOT_VISIBLE',
+        evidence, candidate_count:found.candidates.length, manager_filters:checked}
     }
 
     target = found.candidates[0].url
@@ -98,6 +110,28 @@ export async function resolvePublication(io: PublicationIO, payload: Record<stri
       publication: { execution: 'verified', platform, content },
       evidence: content === 'mismatch' ? '实际笔记与批准内容不一致，保留原笔记并转待处理' : `作者与全文已核对；${images.evidence}；平台状态：${platform}` }
   })
+}
+
+async function discoverInManager(io: PublicationIO, payload: Record<string, any>, baseline: PublicationBaseline) {
+  await io.navigate('https://creator.xiaohongshu.com/new/note-manager?source=official')
+  const read = () => io.read('manager_discover', {...payload, baseline})
+  const first = await waitForRead(read, r => r.ready, READINESS_MS, true, io.sleep, io.execution)
+  let sawTitle = first.title_matches > 0
+  const checked: string[] = []
+  const candidates = new Map<string, {id:string;url:string}>()
+  for (const item of first.candidates || []) candidates.set(item.id, item)
+  for (const [filter, label] of [['published','已发布'], ['reviewing','审核中'], ['rejected','未通过']]) {
+    const selection = await io.read('manager_select_filter', {filter})
+    if (!selection?.selected) continue
+    // The selected tab changes before its list finishes repainting.
+    await (io.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))))(700)
+    const list = await waitForRead(read, r => r.ready, 5000, true, io.sleep, io.execution)
+    if (!list.ready) continue
+    checked.push(label)
+    sawTitle ||= list.title_matches > 0
+    for (const item of list.candidates || []) candidates.set(item.id, item)
+  }
+  return {checked, sawTitle, candidates:[...candidates.values()]}
 }
 
 function normalizePrefix(body: string, title: string) {

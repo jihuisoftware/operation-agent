@@ -1,5 +1,5 @@
 import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { RecordRow } from './types'
 
@@ -14,8 +14,10 @@ interface FinalSnapshot {
   sources: { id: string; title?: string; url?: string }[]
 }
 interface Detail {
+  state?: string
+  can_retry?: boolean
   issue: { kind: string; title: string; help: string }
-  tracking: { state?: string; next_check_at?: string; attempts?: number }
+  tracking: { state?: string; next_check_at?: string; attempts?: number; checked_at?: string }
   snapshot: FinalSnapshot
   manual_history: { id: string; state: string; evidence: string; actor: string; at: string; previous_result: unknown }[]
 }
@@ -32,6 +34,9 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
+  const observed = useRef('')
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
   const result = typeof row.result === 'string' ? JSON.parse(row.result) : row.result || {}
 
   useEffect(() => {
@@ -45,7 +50,15 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
       try {
         const next = await ctx.rest<Detail>(`/actions/${row.id}/detail`, { owner })
 
-        if (active) { setDetail(next); setError('') }
+        if (active) {
+          setDetail(next)
+          setError('')
+          const stamp = next.tracking.checked_at || ''
+          if (stamp && stamp !== observed.current) {
+            observed.current = stamp
+            if (stamp !== result.last_check?.at || next.state !== row.state) await refreshRef.current()
+          }
+        }
       } catch (reason) { if (active) { setError(String(reason)) } }
       finally { loading = false }
     }
@@ -67,6 +80,16 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
     finally { setBusy(false) }
   }
 
+  const retry = async () => {
+    setBusy(true)
+    try {
+      await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner})
+      setRevision(n => n + 1)
+      await refresh()
+    } catch (reason) { setError(String(reason)) }
+    finally { setBusy(false) }
+  }
+
   const diagnostic = async () => {
     setBusy(true)
 
@@ -81,11 +104,12 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
   return <div className="space-y-3">
     {error && <p role="alert">{error}</p>}
     {detail && <>
-      <div className="flex items-center gap-2"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
+      <div role="status" className="flex items-center gap-2"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
       <p className="text-sm text-muted-foreground">{detail.issue.help}</p>
       {detail.tracking.next_check_at && <p>{detail.tracking.state === 'checking' ? '正在只读核对' : detail.tracking.state === 'queued' ? '只读核对已排队' : `下次核对：${formatTimestamp(detail.tracking.next_check_at)}`} · 已核对 {detail.tracking.attempts || 0} 次</p>}
       <div className="flex flex-wrap gap-2">
         {['unknown', 'submitted'].includes(String(row.state)) && <Button disabled={busy || ['queued', 'checking'].includes(detail.tracking.state || '')} onClick={() => void check()}>立即核对（不重发）</Button>}
+        {detail.can_retry && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}
         {detail.issue.kind === 'login' && <Button onClick={() => host.navigate('/accounts')}>处理登录</Button>}
         <Button disabled={busy} onClick={() => void diagnostic()}>导出诊断包</Button>
       </div>

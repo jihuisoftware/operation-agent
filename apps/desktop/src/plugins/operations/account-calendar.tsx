@@ -14,7 +14,6 @@ interface Calendar {
   timezone: string
   slots: string[]
   limit: number
-  shared_limit?: number
   queue?: QueuedDraft[]
   revision: number
 }
@@ -58,7 +57,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
           slots: times.split(/[、，,\s]+/).filter(Boolean)
         }
       })
-      setCalendar({ ...next, queue: calendar.queue, shared_limit: calendar.shared_limit })
+      setCalendar({ ...next, queue: calendar.queue })
       setTimes(next.slots.join('、'))
       setNotice('账号发布排期已保存')
     } catch (error) {
@@ -93,8 +92,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
           <Button onClick={() => void save()}>保存账号排期</Button>
         </fieldset>
       )}
-      {calendar?.shared_limit != null && calendar.limit > calendar.shared_limit &&
-        <p role="status">当前共享发布上限为每账号每日 {calendar.shared_limit} 篇。排期同时检查主题和共享额度。</p>}
+      {calendar && <p className="text-sm text-muted-foreground">同一账号的所有主题共用此上限；每个主题还受其运营计划中的图文发布上限约束。</p>}
       {calendar?.queue?.map(draft => (
         <p key={draft.content_id}>
           <Button

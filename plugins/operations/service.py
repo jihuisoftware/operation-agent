@@ -28,7 +28,10 @@ def retry_action(store, identity, *, expected=None):
             from .assistant_scope import fingerprint
             if not row or fingerprint(dict(row))!=expected:
                 raise ValueError('动作已变化，请重新核对')
-        if not row or row["state"] != "confirmed_not_published":
+        from .publication_attempts import retryable
+        known_failure = (row and row['kind'] == 'publish' and row['state'] in {'failed', 'blocked'}
+                         and retryable(db, dict(row)))
+        if not row or (row["state"] != "confirmed_not_published" and not known_failure):
             raise ValueError("只有人工确认未执行成功的动作才能重新执行；未知结果先核对")
         cfg = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
         policy, action = json.loads(cfg["data"]), json.loads(row["data"])
@@ -47,10 +50,16 @@ def retry_action(store, identity, *, expected=None):
         day = local_day(policy)
         count = db.execute("SELECT count(*) FROM actions WHERE day=? AND kind=? AND id!=? AND state!='cancelled'",
                            (day, row["kind"], identity)).fetchone()[0]
-        if count >= policy["limits"][row["kind"]]:
+        from .account_calendar import action_limit
+        limit = min(policy["limits"][row["kind"]], action_limit(store, db, row["kind"], policy["limits"]))
+        if count >= limit:
             raise ValueError("达到每日额度")
         from .action_admission import check_replay
         check_replay(store, db, action, identity)
+        from .execution_pause import clear_expiry
+        held = clear_expiry(store, db)
+        if held:
+            raise ValueError(held)
         from .publication_snapshot import capture
         action = capture(db, action, cfg['version'], policy)
         db.execute('UPDATE actions SET data=? WHERE id=?', (encoded(action), identity))

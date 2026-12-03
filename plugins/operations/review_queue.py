@@ -33,7 +33,7 @@ def schedule(db, identity, result, *, initial=False, now=None):
         reason = 'reviewing'
     if publication.get('content') == 'mismatch' or publication.get('platform') == 'rejected':
         reason = 'mismatch' if publication.get('content') == 'mismatch' else 'rejected'
-    done = result.get('state') in {'published', 'confirmed'}
+    done = result.get('state') in {'published', 'confirmed', 'failed'}
     first = previous.get('started_at') or now.isoformat()
     overdue = (now - datetime.fromisoformat(first)).total_seconds() > 7 * 86400
     attention = reason in {'mismatch', 'rejected'} or overdue or (attempts >= 8 and reason != 'reviewing')
@@ -52,7 +52,7 @@ def schedule(db, identity, result, *, initial=False, now=None):
     return data
 
 
-def queue(db, row, version, *, now=None, force=False):
+def queue(db, row, version, *, now=None, force=False, store=None):
     now = now or datetime.now(UTC)
     identity = row['id']
     current = load(db, identity)
@@ -60,6 +60,12 @@ def queue(db, row, version, *, now=None, force=False):
                           "AND json_extract(payload,'$.verification_action_id')=?", (identity,)).fetchone()
     if existing:
         return existing[0]
+    from .publication_precheck import conclude
+    if conclude(db, row):
+        if store is not None:
+            from .workspace_execution import sync_actions
+            sync_actions(store, db)
+        return None
     if not force and current:
         if current['state'] != 'active' or datetime.fromisoformat(current['next_check_at']) > now:
             return None
@@ -99,6 +105,13 @@ def accept(db, command, result):
     merged = merge(previous, result, checked_at)
     if merged.get('state') not in {'published', 'confirmed', 'submitted', 'unknown'}:
         merged['state'] = row['state']
+    observed = result.get('publication') or {}
+    if (not result.get('error') and result.get('evidence') and result.get('note_id')
+            and observed == {'execution': 'verified', 'platform': 'rejected', 'content': 'matched'}):
+        last = db.execute("SELECT id FROM commands WHERE kind='publish' AND action_id=? ORDER BY rowid DESC LIMIT 1",
+                          (identity,)).fetchone()
+        if last:
+            merged.update(state='failed', rejected_command_id=last['id'], error_code='PLATFORM_REJECTED')
     merged.update(verified_at=checked_at, verified_by='page')
     db.execute('UPDATE actions SET state=?,result=? WHERE id=?', (merged['state'], encoded(merged), identity))
     schedule(db, identity, merged)
@@ -117,7 +130,7 @@ def request_check(store, identity):
         action = json.loads(row['data'])
         if policy['account_id'] and action['account_id'] != policy['account_id']:
             raise ValueError('当前配置账号与动作不匹配')
-        return {'command_id': queue(db, row, cfg['version'], force=True)}
+        return {'command_id': queue(db, row, cfg['version'], force=True, store=store)}
 
 
 def mark_running(db, command):

@@ -36,7 +36,7 @@ def account_key(store, db):
     return "local"
 
 
-def settings(store, db, policy):
+def saved_calendar(store, db):
     key = "publish-calendar:" + account_key(store, db)
     row = db.execute(
         "SELECT data FROM directory.preferences WHERE id=?"
@@ -44,8 +44,21 @@ def settings(store, db, policy):
         else "SELECT data FROM objects WHERE id=?",
         (key,),
     ).fetchone()
-    if row:
-        return json.loads(row[0])
+    return json.loads(row[0]) if row else None
+
+
+def action_limit(store, db, kind, limits):
+    if kind == 'publish':
+        calendar = saved_calendar(store, db)
+        if calendar:
+            return calendar['limit']
+    return limits[kind]
+
+
+def settings(store, db, policy):
+    calendar = saved_calendar(store, db)
+    if calendar:
+        return calendar
     limits = (
         json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
         if store.workspace
@@ -208,7 +221,10 @@ def allocation(store, db, policy, now, release, *, requested=None):
         or (store.workspace and store.workspace.blocked(store.scope))
     ):
         return None, "发布已暂停，等待恢复"
-    if (not config["slots"] and requested is None) or not config["limit"] or not policy["limits"]["publish"]:
+    selected_limit = config["limit"] if config["revision"] else None
+    if not policy["limits"]["publish"]:
+        return None, "运营计划中本主题的每日图文发布上限为 0"
+    if (not config["slots"] and requested is None) or not config["limit"]:
         return None, "等待设置可用的发布时段或额度"
     own = [r for r in entries(db) if r["content_id"] != release["content_id"]]
     account = account_key(store, db)
@@ -234,6 +250,7 @@ def allocation(store, db, policy, now, release, *, requested=None):
         shared = json.loads(
             db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0]
         )
+        shared_limit = shared["publish"] if selected_limit is None else selected_limit
         shared_zone = ZoneInfo(shared.get("_timezone", policy["timezone"]))
         shared_days = Counter(s.astimezone(shared_zone).date() for s in stamps(own + others_list))
         for charged_day, count in db.execute(
@@ -241,7 +258,7 @@ def allocation(store, db, policy, now, release, *, requested=None):
             (account,),
         ):
             shared_days[datetime.fromisoformat(charged_day).date()] += count
-    from .automatic_schedule import capacity
+    from .automatic_schedule import topic_capacity
 
     slots = (datetime.fromisoformat(f"{local.date() + timedelta(days=offset)}T{clock}").replace(tzinfo=zone)
              for offset in range(366) for clock in config["slots"])
@@ -254,15 +271,19 @@ def allocation(store, db, policy, now, release, *, requested=None):
             or utc.astimezone(zone).replace(tzinfo=None) != slot.replace(tzinfo=None)
         ):
             continue
-        if store.workspace and shared_days[slot.astimezone(shared_zone).date()] >= shared["publish"]:
+        if store.workspace and shared_days[slot.astimezone(shared_zone).date()] >= shared_limit:
             if requested is not None:
-                return None, f"该账号 {slot.astimezone(shared_zone):%Y-%m-%d} 的共享发布额度已满（每日 {shared['publish']} 篇）"
+                return None, f"该账号 {slot.astimezone(shared_zone):%Y-%m-%d} 的共享发布额度已满（每日 {shared_limit} 篇）"
             continue
         topic_day = slot.astimezone(topic_zone).date()
-        if account_days[day] < config["limit"] and topic_days[topic_day] < capacity(
-            store, policy, topic_day.isoformat(), db, at=slot
-        ):
+        if account_days[day] >= config["limit"]:
+            if requested is not None:
+                return None, f"该账号 {day} 的发布额度已满（每日 {config['limit']} 篇）"
+            continue
+        if topic_days[topic_day] < topic_capacity(policy, topic_day.isoformat(), db):
             return utc.isoformat(), ""
+        if requested is not None:
+            return None, f"本主题 {topic_day} 的图文发布额度已满（每日 {policy['limits']['publish']} 篇）"
     return None, "当前可排日期额度已满，等待下一个可用时段"
 
 

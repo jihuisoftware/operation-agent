@@ -32,7 +32,6 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>正在读取完整稿件…</p>}
     {data && <>
-      {!embedded && <h3 className="font-semibold">{String(data.content.title || '发布稿件')}</h3>}
       <p className="text-sm">目标账号：{String(data.content.target_account || '请先确认发布账号')} · <ManuscriptTime row={data.content} /></p>
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>

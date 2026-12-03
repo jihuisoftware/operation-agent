@@ -90,3 +90,54 @@ it.each(['<div class="uploading"></div>', ''])('waits for image upload/processin
   container.querySelector('.uploading')?.remove()
   expect(xhsReady({ phase: 'post', payload: { content } })).toEqual({ ready: true })
 })
+
+it('reports a transient upload race before any click and submits once after processing completes', () => {
+  const element = control()
+  const clicked = vi.fn()
+  element.addEventListener('publish', clicked)
+  vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(100)
+  document.body.insertAdjacentHTML('beforeend', '<div class="image-list img-container" aria-busy="true"><img></div>')
+  const content = {...payload, asset_ids:['cover'], report_upload_pending:true}
+  expect(xhsReady({phase:'publish',payload:content}).ready).toBe(false)
+  expect(xhsPage({operation:'commit-post',payload:content})).toMatchObject({state:'upload_pending',submitted:false})
+  expect(clicked).not.toHaveBeenCalled()
+  document.querySelector('.img-container')!.setAttribute('aria-busy','false')
+  expect(xhsPage({operation:'commit-post',payload:content})).toMatchObject({state:'submitted'})
+  expect(clicked).toHaveBeenCalledTimes(1)
+})
+
+it('refuses a submit control the page covers and names the cover', () => {
+  const element = control()
+  const published = vi.fn()
+  element.addEventListener('publish', published)
+  const overlay = document.createElement('div')
+  overlay.textContent = '图片可以编辑啦，快来试试吧'
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => overlay })
+  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
+    left: 100, top: 100, right: 180, bottom: 130, width: 80, height: 30, x: 100, y: 100, toJSON: () => ({})
+  } as DOMRect)
+  expect(xhsReady({ phase: 'publish', payload }).ready).toBe(false)
+  expect(() => xhsPage({ operation: 'commit-post', payload })).toThrow('发布控件被遮挡：图片可以编辑啦，快来试试吧')
+  expect(published).not.toHaveBeenCalled()
+})
+
+it('records which element it submitted so a no-op click is diagnosable', () => {
+  control()
+  const result = xhsPage({ operation: 'commit-post', payload }) as { state: string; target: { tag: string; rect: number[] } }
+  expect(result.state).toBe('submitted')
+  expect(result.target.tag).toBe('xhs-publish-btn')
+  expect(result.target.rect).toHaveLength(4)
+})
+
+it('dismisses only the image-editing tip, leaving unrelated confirmations alone', () => {
+  vi.stubGlobal('location',new URL('https://creator.xiaohongshu.com/publish/publish'))
+  try {
+    document.body.insertAdjacentHTML('beforeend','<div><strong>图片可以编辑啦，快来试试吧</strong><button>我知道了</button></div><button>我知道了</button>')
+    const [tip,other] = document.querySelectorAll('button')
+    const dismissed = vi.fn(), unrelated = vi.fn()
+    tip.addEventListener('click',dismissed);other.addEventListener('click',unrelated)
+    expect(xhsPage({operation:'dismiss-image-tip',payload:{}})).toEqual({dismissed:true})
+    expect(dismissed).toHaveBeenCalledOnce()
+    expect(unrelated).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})

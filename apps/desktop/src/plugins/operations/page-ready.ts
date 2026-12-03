@@ -33,18 +33,20 @@ export function xhsReady(request: { phase: string; payload: Record<string, any> 
       : view.rows.some(row => view.identifier(row) === payload.target), reason: '目标条目尚未加载或无法核对身份' }
   }
 
+  const assetsReady = (ids: string[]) => !/上传中|上传失败|正在上传/.test(body) &&
+    all('.img-container .uploading,.img-container[aria-busy="true"]').length === 0 &&
+    all('[class*="upload"] img,[class*="image-list"] img').filter(e => (e as HTMLImageElement).naturalWidth > 0).length >= ids.length
   const handlers: Record<string, () => boolean> = {
-    publish: () => publishControl(false, payload.title).ready,
+    'assets-settled': () => assetsReady(payload.asset_ids),
+    publish: () => publishControl(false, payload.title).ready && assetsReady(payload.asset_ids || []),
     label: () => all('button,[role="button"],a,span').some(element => element.textContent?.trim() === payload.label),
     upload: () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input => /image|\.(png|jpe?g|webp)/i.test(input.accept)),
     post: () => {
       if (/上传失败/.test(body)) { throw new Error('图片上传失败') }
 
-      return !/上传中|正在上传/.test(body) &&
-        all('.img-container .uploading,.img-container[aria-busy="true"]').length === 0 &&
+      return assetsReady(payload.content.asset_ids) &&
         all('input[placeholder*="标题"],textarea[placeholder*="标题"]').length === 1 &&
-        all('[contenteditable="true"],textarea[placeholder*="正文"]').length === 1 &&
-        all('[class*="upload"] img,[class*="image-list"] img').filter(image => (image as HTMLImageElement).naturalWidth > 0).length >= payload.content.asset_ids.length
+        all('[contenteditable="true"],textarea[placeholder*="正文"]').length === 1
     },
   }
 

@@ -104,3 +104,22 @@ it.each(['published', 'reviewing', 'mismatch', 'ambiguous', 'image_unavailable',
 
   if (mode === 'mismatch') { expect(f.records.some(r => r.phase === 'failed' && r.screenshot)).toBe(true) }
 })
+
+it('discovers a new note from creator management when the public profile misses it', async () => {
+  const {resolvePublication} = await import('./publication')
+  const read = vi.fn(async (op:string) => {
+    if (op === 'notes') return {ready:true, notes:[]}
+    if (op === 'manager_select_filter') return {selected:true}
+    if (op === 'manager_discover') return {ready:true, candidates:[{id:'new',url:'https://www.xiaohongshu.com/explore/new'}]}
+    if (op === 'inspect') return {ready:true,id:'new',checks:{title:true,author:true,body:true},images:[],platform:'reviewing'}
+    throw Error(op)
+  })
+  const result = resolvePublication({read, navigate:vi.fn(), images: async()=>({state:'matched',evidence:'一致'}),
+    trace:{step:(_name:string,fn:()=>Promise<unknown>)=>fn()} as unknown as ReturnType<typeof createBrowserTrace>},
+    {account_id:'me',content:{title:'目标'}},{state:'unknown'},{account_id:'me',ids:['old'],captured_at:''})
+  await vi.runAllTimersAsync()
+  expect(await result).toMatchObject({state:'submitted',note_id:'new',publication:{platform:'reviewing'}})
+  for (const filter of ['published','reviewing','rejected']) {
+    expect(read).toHaveBeenCalledWith('manager_select_filter', {filter})
+  }
+})
