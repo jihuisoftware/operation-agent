@@ -68,8 +68,8 @@ def run(store, now, request_id, *, one_stage=False):
             if not identity:
                 continue
             with store.connection() as db:
-                from .readiness import web_block_reason
-                held = web_block_reason(db) if stage in EXTERNAL else ''
+                from .web_control import task_conflict
+                held = task_conflict(db) if stage in EXTERNAL else ''
             if held:
                 store.finish_run(identity, "skipped", held)
             elif store.run_options and stage in readiness and not readiness[stage]["ready"]:

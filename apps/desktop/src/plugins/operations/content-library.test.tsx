@@ -266,6 +266,15 @@ it('retries a manually confirmed failure directly from its collapsed publication
     : {})
   render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
   fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
-  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', { method: 'POST', body: {} }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', { method: 'POST', body: {}, timeoutMs: expect.any(Number) }))
   expect(rest.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false)
+})
+
+it('offers direct retry for an unlocated post without a manual resolution request', async () => {
+  const rest = vi.fn(async () => ({ compact: true, content: [], counts, actions: [{...content,
+    publication_state: 'unknown', check_failed: true, can_retry: true }] }))
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+  expect(await screen.findByText('未发布：未找到目标笔记')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', {name: '重新发布'}))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', expect.objectContaining({method: 'POST'})))
 })

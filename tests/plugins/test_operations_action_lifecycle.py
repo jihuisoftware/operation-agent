@@ -385,3 +385,37 @@ def test_old_checking_tracker_uses_finished_negative_receipt_once(tmp_path):
     assert first['tracking']['checked_at'] == '2026-12-03T07:40:57+00:00'
     assert detail(store, identity)['tracking'] == first['tracking']
     assert request_check(store, identity)['command_id'] != verify['id']
+
+
+@pytest.mark.parametrize('observed', ['me', 'other'])
+def test_republish_rechecks_interrupted_browser_before_queueing(tmp_path, monkeypatch, observed):
+    from plugins.operations.execution_pause import block
+    store, _ = setup_store(tmp_path)
+    action = {'kind': 'publish', 'account_id': 'me', 'target': 'upload',
+              'content': {'title': '初稿', 'body': '正文', 'asset_ids': [], 'source_ids': []}}
+    identity = store.reserve_action(action, 1)
+    first = store.claim('desktop')
+    store.acknowledge(first['id'], 'desktop', {'state': 'blocked', 'error_code': 'BROWSER_UNAVAILABLE',
+                      'error': '网页执行窗口中断', 'submitted': False, 'dispatch_state': 'read_only'})
+    assert block(store)['cause_command_id'] == first['id']
+    probes = []
+    def inspect(owner, kind, payload):
+        assert kind == 'account' and payload['resume_probe']
+        probes.append(kind)
+        with owner.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+        return {'state': 'logged_in', 'account_id': observed}
+    monkeypatch.setattr('plugins.operations.workflow.browser', inspect)
+    if observed == 'me':
+        command = service.retry_action(store, identity)
+        assert store.claim('desktop')['id'] == command and not block(store)
+        with pytest.raises(ValueError):
+            service.retry_action(store, identity)
+    else:
+        with pytest.raises(ValueError, match='账号'):
+            service.retry_action(store, identity)
+        assert block(store)
+        with store.connection() as db:
+            assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+    assert probes == ['account']

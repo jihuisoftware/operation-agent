@@ -68,7 +68,7 @@ PLATFORM_PUBLISHED_SQL = """(
 )"""
 
 
-# Classify the search outcome for display, independently of delivery and retry authorization.
+# Use the same complete, unambiguous search evidence for display and an explicit retry.
 def _checked_manager_tabs(path):
     return " AND ".join(f"json_extract(result,'{path}[{index}]')='{label}'"
                         for index, label in enumerate(('已发布', '审核中', '未通过')))
@@ -91,6 +91,11 @@ CHECK_FAILED_SQL = f"""(
 
 # IS NOT TRUE also admits old receipts with missing (SQL NULL) evidence fields.
 UNVERIFIED_PUBLICATION_SQL = f"(state IN ('submitted','unknown') AND {PLATFORM_PUBLISHED_SQL} IS NOT TRUE AND {CHECK_FAILED_SQL} IS NOT TRUE)"
+
+
+def unlocated_publication(db, identity):
+    return bool(db.execute(f"SELECT 1 FROM actions WHERE id=? AND kind='publish' AND {CHECK_FAILED_SQL}",
+                           (identity,)).fetchone())
 
 
 def platform_published(action):

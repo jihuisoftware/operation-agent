@@ -1,8 +1,11 @@
 """A publish decision belongs to one running worker and the saved plan version."""
+import base64
+from io import BytesIO
 import json
 import time
 
 import pytest
+from PIL import Image
 
 from plugins.operations import model
 from plugins.operations.policy import validate_policy
@@ -22,19 +25,29 @@ def test_saved_publish_method_controls_worker_decision(tmp_path, monkeypatch):
     version = store.configure(policy, version)
     with store.connection() as db:
         db.execute("INSERT INTO commands VALUES ('c', NULL, 'publish', ?, 'running', 'owner', ?, '{}')",
-                   (json.dumps({'policy_version': version}), time.time() + 60))
+                   (json.dumps({'policy_version': version, 'content': {'asset_ids': ['image'], 'body': ''}}), time.time() + 60))
     calls = []
-    def generate(store, policy, day, instruction, data):
-        calls.append(data)
-        return {'action': 'entry'}
+    response = {'action': 'click', 'x': 401, 'y': 100}
+    def generate(store, policy, day, instruction, data, **kwargs):
+        calls.append(kwargs['image_parts'])
+        return response
     monkeypatch.setattr(model, 'generate', generate)
-    body = {'command_id': 'c', 'worker': 'owner', 'controls': ['entry'], 'turn': 1}
+    buf = BytesIO()
+    Image.new('RGB', (100, 80)).save(buf, 'PNG')
+    image = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+    body = {'command_id': 'c', 'worker': 'owner', 'screenshot': image, 'turn': 1}
     with pytest.raises(ValueError, match='当前执行窗口'):
         choose(store, {**body, 'worker': 'other'})
-    assert choose(store, body) == {'action': 'entry'}
+    with pytest.raises(ValueError):
+        choose(store, {**body, 'screenshot': 'broken'})
+    assert choose(store, body) == response
+    assert calls == [[{'type': 'image_url', 'image_url': {'url': image}}]]
     with pytest.raises(ValueError, match='已请求过'):
         choose(store, body)
+    response['x'] = 1000
+    with pytest.raises(ValueError, match='坐标'):
+        choose(store, {**body, 'turn': 2})
     store.configure({**policy, 'publish_method': 'normal'}, version)
     with pytest.raises(ValueError, match='规则已变更'):
         choose(store, {**body, 'turn': 2})
-    assert len(calls) == 1
+    assert len(calls) == 2

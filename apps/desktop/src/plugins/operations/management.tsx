@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { ActionEvidence, PublicationStatus } from './action-evidence'
 import { ActionInspector } from './action-inspector'
 import type { RecordRow } from './types'
@@ -48,14 +49,14 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   const isPublication = row.kind === 'publish'
   const resolutions: Record<string, string> = isPublication ? publicationResolutions : interactionResolutions
   const note = evidence.trim() || (isPublication ? '人工核对：' + resolutions[resolution] : '')
-  const stateLabel = isPublication && row.check_failed ? '核对失败：未找到目标笔记'
+  const stateLabel = isPublication && row.check_failed ? '未发布：未找到目标笔记'
     : isPublication && state === 'confirmed_not_published' ? '人工确认发布失败' : states[state] || state
 
   const execute = async (operation: string) => {
     setPending(true)
 
     try {
-      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
+      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', ...(operation === 'retry' && isPublication ? {timeoutMs: PUBLICATION_RETRY_MS} : {}), body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
       await refresh()
     } catch (error) {
       onError(String(error))

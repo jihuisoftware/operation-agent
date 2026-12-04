@@ -117,7 +117,7 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         value={policy.publish_method ?? 'normal'}
       />
       {policy.publish_method === 'computer_use' && (
-        <p className="text-xs text-muted-foreground">模型根据运营网页中的控件逐步发布，每次选择都会调用模型。</p>
+        <p className="text-xs text-muted-foreground">每步将当前发布页截图发送给已配置的视觉模型，由模型选择操作和位置。上传和填写使用已审核稿件。</p>
       )}
       <ModuleFields onChange={change} policy={policy} />
       {['publish', 'comments', 'follow'].some(name => policy.modules[name]) && (

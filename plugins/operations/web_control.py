@@ -76,19 +76,43 @@ def state(store, db, worker):
     return {'held': bool(holds), 'owned': any(data['worker'] == worker for _, data in holds)}
 
 
-def reason_for_account(db, account, prefix='directory.'):
+def reason_for_account(db, account, prefix='directory.', *, include_hold=True):
     # A caller holding a read snapshot cannot upgrade to a writer during a concurrent heartbeat.
     current = account_state(db, account, prefix, cleanup=not db.in_transaction)
     if current['conflict']:
         return '账号与已有账号重复，请先处理账号关联'
-    return '网页正在人工接管，自动网页操作已暂停' if current['held'] else ''
+    return '网页正在人工接管，自动网页操作已暂停' if include_hold and current['held'] else ''
 
 
-def block_reason(db):
+def block_reason(db, *, include_hold=True):
     if any(row[1] == 'directory' for row in db.execute('PRAGMA database_list')):
         account = db.execute('SELECT b.account FROM directory.businesses b JOIN main.ownership o ON o.business_id=b.id').fetchone()
-        return reason_for_account(db, account[0]) if account else ''
-    return '网页正在人工接管，自动网页操作已暂停' if legacy_holds(db) else ''
+        return reason_for_account(db, account[0], include_hold=include_hold) if account else ''
+    return '网页正在人工接管，自动网页操作已暂停' if include_hold and legacy_holds(db) else ''
+
+
+def task_conflict(db):
+    """A manual lease can be released at task start; an account identity conflict cannot."""
+    return block_reason(db, include_hold=False)
+
+
+def release_for_task(store, db=None):
+    """Hand this account back once, at admission; later manual interruptions still win."""
+    if db is None:
+        with store.connection() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            return release_for_task(store, connection)
+    policy = json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0])
+    if not policy['enabled'] or policy['paused'] or (store.workspace and store.workspace.blocked(store.scope)):
+        return
+    if store.workspace:
+        account = scope_account(store, db)
+        control = account_state(db, account)
+        if control['conflict']:
+            return
+        if control['held']:
+            account_takeover(db, account, control['worker'], False)
+    db.execute("DELETE FROM objects WHERE kind='web_hold'")
 
 
 def validate_intent(value):

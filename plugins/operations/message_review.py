@@ -143,6 +143,8 @@ def command_for(store, db, row, proposal, verify):
     from .workspace_execution import check_running, charge
     from .readiness import web_block_reason
 
+    from .web_control import release_for_task
+    release_for_task(store, db)
     check_running(store, web=True, db=db)
     block = web_block_reason(db)
     if block:

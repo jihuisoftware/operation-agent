@@ -17,7 +17,7 @@ def action_for(row):
 
 
 def eligibility(store, db, row, policy):
-    from .readiness import web_block_reason
+    from .web_control import task_conflict
 
     action = action_for(row)
     terms = matching_follow_terms(policy, action["item"])
@@ -25,7 +25,7 @@ def eligibility(store, db, row, policy):
         return terms, "此记录已有处理结论或外部动作"
     if row["slot"] != messages.slot_for(store, db):
         return terms, "主题关联账号已变更"
-    reason = permitted(policy, action) or web_block_reason(db)
+    reason = permitted(policy, action) or task_conflict(db)
     if reason:
         return terms, reason
     if policy['deadline'] and local_day(policy) > policy['deadline'][:10]:
@@ -84,6 +84,8 @@ def request(store, identity, revision):
         _, reason = eligibility(store, db, row, policy)
         if reason:
             raise ValueError(reason)
+        from .web_control import release_for_task
+        release_for_task(store, db)
         action = action_for(row)
     action["operator_follow_revision"] = revision
     from .execution_pause import ExecutionPaused

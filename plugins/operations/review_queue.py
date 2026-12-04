@@ -62,7 +62,13 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     existing = db.execute("SELECT id FROM commands WHERE kind='verify' AND state IN ('queued','running') "
                           "AND json_extract(payload,'$.verification_action_id')=?", (identity,)).fetchone()
     if existing:
+        if force and store is not None:
+            from .web_control import release_for_task
+            release_for_task(store, db)
         return existing[0]
+    from .publication_status import unlocated_publication
+    if not force and unlocated_publication(db, identity):
+        return None
     from .publication_precheck import conclude
     if conclude(db, row):
         if store is not None:
@@ -80,6 +86,9 @@ def queue(db, row, version, *, now=None, force=False, store=None):
         event = db.execute("SELECT data FROM events WHERE kind='browser_step' AND json_extract(data,'$.action_id')=? "
                            "AND json_extract(data,'$.name')='baseline' AND json_extract(data,'$.phase')='completed' ORDER BY id DESC LIMIT 1", (identity,)).fetchone()
         baseline = json.loads(event[0]).get('result') if event else None
+    if store is not None:
+        from .web_control import release_for_task
+        release_for_task(store, db)
     command = uuid.uuid4().hex
     payload = {**json.loads(row['data']), 'policy_version': version, 'result_url': result.get('url'),
                'previous_result': result, 'baseline': baseline, 'verification_action_id': identity,
