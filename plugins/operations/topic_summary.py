@@ -5,7 +5,7 @@ import re
 import sqlite3
 
 from .business_folders import binding, online
-from .content_library import STATES
+from .publication_status import UNVERIFIED_PUBLICATION_SQL
 from .daily_tasks import period
 from .manual import LABELS
 
@@ -115,8 +115,7 @@ def topic_row(directory, topic, now):
             "SELECT count(*) FROM objects WHERE kind='debug_run' AND json_extract(data,'$.state')='running'"
         ).fetchone()[0]
         pending, oldest = db.execute(
-            "SELECT count(*),min(day) FROM actions WHERE kind='publish' AND state IN (?,?)",
-            STATES["unverified"],
+            f"SELECT count(*),min(day) FROM actions WHERE kind='publish' AND {UNVERIFIED_PUBLICATION_SQL}"
         ).fetchone()
         blocker = current_blocker(store, db, policy, now)
     return {

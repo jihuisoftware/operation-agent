@@ -68,6 +68,10 @@ PLATFORM_PUBLISHED_SQL = """(
 )"""
 
 
+# IS NOT TRUE also admits old receipts with missing (SQL NULL) evidence fields.
+UNVERIFIED_PUBLICATION_SQL = f"(state IN ('submitted','unknown') AND {PLATFORM_PUBLISHED_SQL} IS NOT TRUE)"
+
+
 def platform_published(action):
     """Publication evidence only; this does not approve content or authorize another submission."""
     if action['state'] in {'published', 'confirmed'}:

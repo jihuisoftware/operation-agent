@@ -55,6 +55,9 @@ def schedule(db, identity, result, *, initial=False, now=None):
 def queue(db, row, version, *, now=None, force=False, store=None):
     now = now or datetime.now(UTC)
     identity = row['id']
+    from .review_recovery import reconcile
+    if reconcile(db, identity):
+        row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
     current = load(db, identity)
     existing = db.execute("SELECT id FROM commands WHERE kind='verify' AND state IN ('queued','running') "
                           "AND json_extract(payload,'$.verification_action_id')=?", (identity,)).fetchone()
@@ -89,19 +92,26 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     return command
 
 
-def accept(db, command, result):
+def accept(db, command, result, *, recovered_at=None):
     from .publication_observations import merge, previous_facts
     payload = json.loads(command['payload'])
     identity = payload.get('verification_action_id')
     if not identity:
         return
     row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
-    if not row or row['state'] not in {'submitted', 'unknown'} or fingerprint(json.loads(row['result'])) != payload.get('verification_revision'):
+    if not row or row['state'] not in {'submitted', 'unknown'}:
         return  # A later human decision always wins over an in-flight read.
+    tracking = load(db, identity)
+    if tracking.get('command_id') != command['id']:
+        return
+    if not recovered_at and fingerprint(json.loads(row['result'])) != payload.get('verification_revision'):
+        if tracking.get('state') in ('queued', 'checking'):
+            save(db, identity, {**tracking, 'state': 'needs_attention', 'next_check_at': None})
+        return
     previous = previous_facts(db, row)
     if not result.get('error') and result.get('state') in {'submitted', 'published', 'confirmed'}:
         previous = {k: v for k, v in previous.items() if k not in {'error', 'error_code'}}
-    checked_at = now_iso()
+    checked_at = recovered_at or now_iso()
     merged = merge(previous, result, checked_at)
     if merged.get('state') not in {'published', 'confirmed', 'submitted', 'unknown'}:
         merged['state'] = row['state']
@@ -114,7 +124,7 @@ def accept(db, command, result):
             merged.update(state='failed', rejected_command_id=last['id'], error_code='PLATFORM_REJECTED')
     merged.update(verified_at=checked_at, verified_by='page')
     db.execute('UPDATE actions SET state=?,result=? WHERE id=?', (merged['state'], encoded(merged), identity))
-    schedule(db, identity, merged)
+    schedule(db, identity, merged, now=datetime.fromisoformat(checked_at))
 
 
 def request_check(store, identity):

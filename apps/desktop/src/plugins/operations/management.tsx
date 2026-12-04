@@ -27,6 +27,9 @@ const states: Record<string, string> = {
 
 const kinds: Record<string, string> = { publish: '图文发布', comment: '主动评论', reply: '评论回复', dm: '私信处理', follow: '回关' }
 
+const publicationResolutions = { published: '确认发布成功', confirmed_not_published: '确认发布失败' }
+const interactionResolutions = { confirmed_not_published: '确认未执行成功', confirmed: '确认已成功', failed: '确认失败，暂不重试' }
+
 export function ActionManager({ rows, ...props }: ManagementProps & { rows: RecordRow[] }) {
   return (
     <div className="grid gap-3">
@@ -42,12 +45,16 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   const [resolution, setResolution] = useState('confirmed_not_published')
   const [pending, setPending] = useState(false)
   const state = String(row.state)
+  const isPublication = row.kind === 'publish'
+  const resolutions: Record<string, string> = isPublication ? publicationResolutions : interactionResolutions
+  const note = evidence.trim() || (isPublication ? '人工核对：' + resolutions[resolution] : '')
+  const stateLabel = isPublication && state === 'confirmed_not_published' ? '人工确认发布失败' : states[state] || state
 
   const execute = async (operation: string) => {
     setPending(true)
 
     try {
-      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence } })
+      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
       await refresh()
     } catch (error) {
       onError(String(error))
@@ -59,7 +66,7 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   return (
     <article className="grid gap-2 rounded border p-3">
       <strong>
-        {kinds[String(row.kind)] || String(row.kind)} · {states[state] || state}
+        {kinds[String(row.kind)] || String(row.kind)} · {stateLabel}
       </strong>
       <p className="break-all text-xs">
         动作 {row.id} · 规则 v{String(row.version)} · {String(row.day)}
@@ -77,20 +84,18 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
             onChange={e => setResolution(e.target.value)}
             value={resolution}
           >
-            <option value="confirmed_not_published">确认未执行成功</option>
-            <option value={row.kind === 'publish' ? 'published' : 'confirmed'}>确认已成功</option>
-            <option value="failed">确认失败，暂不重试</option>
+            {Object.entries(resolutions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           <input
             aria-label="核对证据"
             className="border bg-transparent p-2"
             onChange={e => setEvidence(e.target.value)}
-            placeholder="结果链接或核对说明"
+            placeholder={isPublication ? '结果链接或核对说明（选填）' : '结果链接或核对说明'}
             value={evidence}
           />
-          <button disabled={pending || !evidence.trim()} onClick={() => void execute('resolve')}>
+          <Button type="button" size="sm" disabled={pending || !note} onClick={() => void execute('resolve')}>
             保存人工核对
-          </button>
+          </Button>
           </details>
         </>
       )}

@@ -35,7 +35,7 @@ def test_filtering_precedes_paging_and_compact_lists_exclude_full_evidence(tmp_p
     assert summary['release']['revision'] == complete['release']['revision']
 
 
-@pytest.mark.parametrize(('state', 'filter'), [('failed', 'failed'), ('cancelled', 'failed'), ('submitted', 'needs_attention'), ('executing', 'in_progress'), ('published', 'published')])
+@pytest.mark.parametrize(('state', 'filter'), [('failed', 'failed'), ('cancelled', 'failed'), ('submitted', 'unverified'), ('unknown', 'unverified'), ('blocked', 'failed'), ('confirmed_not_published', 'failed'), ('executing', 'in_progress'), ('published', 'published')])
 def test_acted_manuscripts_belong_to_publication_records_not_review_queue(tmp_path, state, filter):
     store = Store(tmp_path / 'library.db')
     draft(store, 'content')
@@ -46,6 +46,10 @@ def test_acted_manuscripts_belong_to_publication_records_not_review_queue(tmp_pa
     result = listing(store, filter='published', status=filter, compact=True)
     assert [row['id'] for row in result['actions']] == ['action']
     assert result['actions'][0]['publication_state'] == state
+    assert result['actions'][0]['can_retry'] == (state == 'confirmed_not_published')
+    if filter in ('failed', 'unverified'):
+        other = 'failed' if filter == 'unverified' else 'unverified'
+        assert not listing(store, filter='published', status=other, compact=True)['actions']
     assert detail(store, 'action', publication=True)['action']['id'] == 'action'
 
 

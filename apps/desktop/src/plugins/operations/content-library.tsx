@@ -16,6 +16,8 @@ interface Summary extends RecordRow {
   excerpt?: string
   created: string
   asset_ids: string[]
+  can_retry?: boolean
+  platform_published?: number
   publication_state?: string
   quality_pass?: boolean | number
   cover_error?: string
@@ -32,15 +34,15 @@ interface Catalog {
 }
 
 const states: Record<string, string> = { queued: '等待发布', executing: '正在发布', submitted: '已提交待核对', unknown: '结果待核对',
-  published: '已发布', confirmed: '已核对成功', failed: '发布失败', cancelled: '已取消', blocked: '需要处理', confirmed_not_published: '已确认未发布' }
+  published: '已发布', confirmed: '已核对成功', failed: '发布失败', cancelled: '已取消', blocked: '发布受阻', confirmed_not_published: '人工确认发布失败' }
 
-const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified', '待核验'], ['needs_attention', '待核对 / 待处理'], ['published', '已发布'], ['failed', '失败 / 取消']]
+const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified', '待核验'], ['published', '已发布'], ['failed', '失败 / 取消']]
 const emptyMessages: Record<string, string> = { needs_work: '当前没有待完善的稿件。', pending: '暂无已排期稿件，审核通过后会显示在这里。', published: '当前筛选下暂无发布记录。', drafts: '暂无待审核稿件，可以生成图文或选择其他分类。' }
 
 function label(row: Summary) {
   const status = row.publication as { platform?: string } | null
 
-  if (['submitted', 'unknown'].includes(row.publication_state || '') && status?.platform === 'published') {
+  if (['submitted', 'unknown'].includes(row.publication_state || '') && status?.platform === 'published' && row.platform_published !== 0) {
     return row.verification_stale ? '此前确认发布 · 待复核' : '平台已发布 · 内容待核对'
   }
 
@@ -159,6 +161,7 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
         snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release])} />}
     </CardSummary>
     <div className="flex items-start justify-end gap-2 px-4 pb-3">
+      {tab === 'published' && !expanded && row.can_retry && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} />}
       {tab === 'pending' && editable && !approve && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
       {approve ? <ApproveContent ctx={ctx} row={row} refresh={refresh} /> :
         <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggle}>
@@ -191,6 +194,23 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
       </div>
 }
 
+
+function RetryPublication({ ctx, id, refresh }: { ctx: PluginContext; id: string; refresh: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function retry() {
+    setBusy(true)
+    setError('')
+    try {
+      await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {} })
+      await refresh()
+    } catch (reason) { setError(String(reason)) } finally { setBusy(false) }
+  }
+  return <div>
+    <Button disabled={busy} size="sm" onClick={() => void retry()}>重新发布</Button>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
 
 function CardCover({ctx, asset, editable, onCover}: {
   ctx: PluginContext; asset?: string; editable: boolean; onCover: () => void

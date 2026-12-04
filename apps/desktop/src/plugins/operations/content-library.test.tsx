@@ -63,6 +63,7 @@ it('sends the publication-state filter to the server rather than hiding rows aft
   render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" />)
   await screen.findByText('当前筛选下暂无发布记录。')
   expect(screen.queryByRole('button', { name: '生成待审图文' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '待核对 / 待处理' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '失败 / 取消' }))
   await waitFor(() => expect(rest).toHaveBeenCalledWith(expect.stringContaining('status=failed')))
 })
@@ -257,4 +258,14 @@ it('publishes only the selected scheduled card on an explicit click', async () =
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/publish-now', expect.objectContaining({
     method:'POST',body:{content_revision:'abc',expected_revision:2}
   })))
+})
+
+it('retries a manually confirmed failure directly from its collapsed publication card', async () => {
+  const rest = vi.fn(async (path: string) => path.startsWith('/library/')
+    ? { compact: true, actions: [{ ...content, publication_state: 'confirmed_not_published', can_retry: true }], counts }
+    : {})
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+  fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', { method: 'POST', body: {} }))
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false)
 })

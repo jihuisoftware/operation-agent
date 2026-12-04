@@ -51,14 +51,22 @@ def conclude(db, row):
     if facts.get('platform') in ('published','reviewing') or facts.get('execution') == 'verified':
         return False
     command = stopped_before_click(db, row)
+    code = 'UPLOAD_NOT_READY'
+    message = '发布前图片校验未通过，本次未点击发布'
     if not command:
-        return False
+        from .publication_attempts import submission_evidence, unsent_receipt
+        commands = db.execute("SELECT * FROM commands WHERE action_id=? AND kind='publish'", (row['id'],)).fetchall()
+        if (submission_evidence(result) or not commands
+                or not all(command_unsent(db, item) for item in commands)
+                or not any(unsent_receipt(json.loads(item['result'])) for item in commands)):
+            return False
+        code = 'NOT_SUBMITTED'
+        message = '执行回执确认发布前已停止，本次未提交'
     from .policy import now_iso
     from .review_queue import schedule
     from .store import encoded
-    message = '发布前图片校验未通过，本次未点击发布'
     result.update(state='failed', error=message, evidence=message, submitted=False, dispatch_state='not_started',
-                  error_code='UPLOAD_NOT_READY', verified_at=now_iso(), verified_by='execution_trace',
+                  error_code=code, verified_at=now_iso(), verified_by='execution_trace',
                   publication={'execution':'not_submitted','platform':'unknown','content':'unknown'})
     result['last_check'] = {'at':result['verified_at'], 'state':'failed', 'error_code':'UPLOAD_NOT_READY',
                             'publication':result['publication'], 'evidence':message}

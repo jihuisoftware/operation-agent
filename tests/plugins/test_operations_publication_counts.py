@@ -21,6 +21,9 @@ def test_published_platform_receipt_counts_even_when_cdn_image_check_is_pending(
 
     from plugins.operations.content_library import listing
     assert [row['id'] for row in listing(store, filter='published', status='published')['actions']] == ['visible']
+    pending = listing(store, filter='published', status='unverified', compact=True)
+    assert {row['id'] for row in pending['actions']} == {'review', 'unknown'}
+    assert result['pending']['unverified'] == 2
     from plugins.operations.publication_status import platform_published, complete
     with store.connection() as db:
         rows = [dict(row) for row in db.execute('SELECT * FROM actions')]
