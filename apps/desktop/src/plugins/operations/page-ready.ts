@@ -1,8 +1,8 @@
 import { xhsInteractionDom } from './interaction-dom'
-import { xhsPublishControl } from './publish-control'
+import { xhsImagesReady, xhsPublishControl } from './publish-control'
 
 /** Read-only readiness checks, serialized into the same isolated execution page. */
-export function xhsReady(request: { phase: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom) {
+export function xhsReady(request: { phase: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom, imagesReady = xhsImagesReady) {
   const { phase, payload } = request
 
   const visible = (element: Element) => {
@@ -33,9 +33,7 @@ export function xhsReady(request: { phase: string; payload: Record<string, any> 
       : view.rows.some(row => view.identifier(row) === payload.target), reason: '目标条目尚未加载或无法核对身份' }
   }
 
-  const assetsReady = (ids: string[]) => !/上传中|上传失败|正在上传/.test(body) &&
-    all('.img-container .uploading,.img-container[aria-busy="true"]').length === 0 &&
-    all('[class*="upload"] img,[class*="image-list"] img').filter(e => (e as HTMLImageElement).naturalWidth > 0).length >= ids.length
+  const assetsReady = (ids: string[]) => !/上传中|上传失败|正在上传/.test(body) && imagesReady(ids.length)
   const handlers: Record<string, () => boolean> = {
     'assets-settled': () => assetsReady(payload.asset_ids),
     publish: () => publishControl(false, payload.title).ready && assetsReady(payload.asset_ids || []),

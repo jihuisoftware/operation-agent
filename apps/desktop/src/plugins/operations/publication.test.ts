@@ -36,10 +36,10 @@ function fixture(mode: 'published' | 'reviewing' | 'mismatch' | 'ambiguous' | 'i
       } else if (next.includes('/note-manager')) {
         document.body.innerHTML = `<article class="note-card" ${mode === 'manager_cover' ? '' : 'data-note-id="new"'}><span class="note-card__title">测试图文</span><img src="https://sns.xhscdn.com/cover.png"><span>${mode === 'reviewing' ? '审核中' : mode === 'manager_unknown' ? '浏览 1' : '已发布'}</span></article>`
       } else {
-        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><div class="image-list"></div><button id="submit">发布</button>'
+        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><div class="image-list img-preview-area"></div><button id="submit">发布</button>'
         const upload = document.querySelector('input[type=file]')!
         Object.defineProperty(upload, 'files', { writable: true, value: [] })
-        upload.addEventListener('change', () => { document.querySelector('.image-list')!.innerHTML = '<img src="cover.png">' })
+        upload.addEventListener('change', () => { document.querySelector('.image-list')!.innerHTML = '<div class="img-container"><img src="cover.png"></div>' })
         document.querySelector('#submit')!.addEventListener('click', () => { sends++; document.body.innerHTML = '<p>发布成功</p>' })
       }
 

@@ -38,7 +38,7 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
       } else if (next.includes('/explore')) {
         document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a><button class="publish-btn">＋</button></nav>'
       } else {
-        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><button id="submit">发布</button><div class="image-list"></div>'
+        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><button id="submit">发布</button><div class="image-list img-preview-area"></div>'
         const upload = document.querySelector<HTMLInputElement>('input[type=file]')!
         Object.defineProperty(upload, 'files', { writable: true, value: [] })
         upload.addEventListener('change', () => {

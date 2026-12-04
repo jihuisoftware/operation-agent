@@ -38,7 +38,7 @@ it('uses the publish event of the closed-shadow control after validating the exa
   element.addEventListener('save', saved)
   expect(element.shadowRoot).toBeNull()
   expect(xhsReady({ phase: 'publish', payload })).toEqual({ ready: true })
-  expect(xhsPage({ operation: 'commit-post', payload })).toEqual({ state: 'submitted' })
+  expect(xhsPage({ operation: 'commit-post', payload })).toMatchObject({ state: 'submitted', target: { tag: 'xhs-publish-btn' } })
   expect(published).toHaveBeenCalledOnce()
   expect(saved).not.toHaveBeenCalled()
 })
@@ -75,20 +75,34 @@ it.each(['disabled', 'loading', 'duplicate', 'changed'] as const)('refuses a cus
   expect(published).not.toHaveBeenCalled()
 })
 
-it.each(['<div class="uploading"></div>', ''])('waits for image upload/processing even when the local thumbnail is already decoded: %s', spinner => {
+it.each(['<div class="uploading"></div>', '<div class="mask hover-mask prerender" hidden></div>', ''])('waits for image upload/processing even when the local thumbnail is already decoded: %s', spinner => {
   control()
   vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(100)
   const container = document.createElement('div')
-  container.className = 'image-list img-container'
+  container.className = 'img-container'
   container.setAttribute('aria-busy', String(!spinner))
   container.innerHTML = `<img src="blob:preview">${spinner}`
-  document.body.append(container)
+  document.body.insertAdjacentHTML('beforeend', '<div class="img-preview-area image-list"></div>')
+  document.querySelector('.img-preview-area')!.append(container)
   const content = { ...payload, asset_ids: ['cover'] }
   expect(xhsReady({ phase: 'post', payload: { content } })).toEqual({ ready: false })
   expect(() => xhsPage({ operation: 'commit-post', payload: content })).toThrow('图片尚未完成上传或处理')
   container.setAttribute('aria-busy', 'false')
-  container.querySelector('.uploading')?.remove()
+  container.querySelector('.uploading,.prerender')?.remove()
   expect(xhsReady({ phase: 'post', payload: { content } })).toEqual({ ready: true })
+})
+
+it('requires exactly the approved image cards, independent of decorative thumbnails', () => {
+  control()
+  vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(100)
+  const content = { ...payload, asset_ids: ['first', 'second'], report_upload_pending: true }
+  document.body.insertAdjacentHTML('beforeend', '<div class="upload-help"><img></div><div class="img-preview-area"></div>')
+  const area = document.querySelector('.img-preview-area')!
+  for (const ready of [false, true, false]) {
+    area.insertAdjacentHTML('beforeend', '<div class="img-container"><img></div>')
+    expect(xhsReady({ phase: 'assets-settled', payload: content }).ready).toBe(ready)
+    expect(xhsPage({ operation: 'validate-post', payload: content })).toMatchObject({ ready })
+  }
 })
 
 it('reports a transient upload race before any click and submits once after processing completes', () => {
@@ -96,7 +110,7 @@ it('reports a transient upload race before any click and submits once after proc
   const clicked = vi.fn()
   element.addEventListener('publish', clicked)
   vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(100)
-  document.body.insertAdjacentHTML('beforeend', '<div class="image-list img-container" aria-busy="true"><img></div>')
+  document.body.insertAdjacentHTML('beforeend', '<div class="img-preview-area"><div class="img-container" aria-busy="true"><img></div></div>')
   const content = {...payload, asset_ids:['cover'], report_upload_pending:true}
   expect(xhsReady({phase:'publish',payload:content}).ready).toBe(false)
   expect(xhsPage({operation:'commit-post',payload:content})).toMatchObject({state:'upload_pending',submitted:false})

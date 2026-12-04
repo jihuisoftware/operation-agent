@@ -13,7 +13,7 @@ import { xhsPage } from './page'
 import { xhsReady } from './page-ready'
 import { publicationBaseline, resolvePublication, submissionReceipt } from './publication'
 import { publicationPage } from './publication-page'
-import { xhsPublishControl } from './publish-control'
+import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 
@@ -113,7 +113,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (operation === 'ready') {
       return pageScript(guest, execution, () => evaluateGuest(
         guest,
-        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
       ), `网页脚本：${data.phase}就绪`, sleep)
     }
 
@@ -127,7 +127,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (data.kind === 'follow') data = { ...data, follow_terms: initial.policy.follow_terms }
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
-      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
     ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction'].includes(operation) ? check : undefined)
   }
 

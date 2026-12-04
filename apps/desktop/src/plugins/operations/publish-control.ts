@@ -80,3 +80,16 @@ export function xhsPublishControl(submit = false, expectedTitle?: string) {
 
   return submit ? { ready: enabled, target: describe(element) } : { ready: enabled }
 }
+
+/** Serialized into the guest for both readiness polling and the final pre-submit check. */
+export function xhsImagesReady(expected: number) {
+  const cards = Array.from(document.querySelectorAll<HTMLElement>(
+    '.img-preview-area .img-container,.publish-page-content-media .img-container'
+  )).filter(card => !card.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(card).visibility === 'visible' &&
+    Boolean(card.offsetWidth || card.offsetHeight || card.getClientRects().length))
+
+  return cards.length === expected && cards.every(card =>
+    (card.querySelector('img')?.naturalWidth ?? 0) > 0 && card.getAttribute('aria-busy') !== 'true' &&
+    !card.querySelector('.mask.failed,.uploading,.prerender')
+  )
+}
