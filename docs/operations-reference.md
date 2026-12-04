@@ -352,7 +352,7 @@ token_saving:
 
 ### 开发定位与交接
 
-开始改动时，按[功能代码导航](../docs/code-map.md)定位入口，再读取适用的开发约束和相关函数。跨会话继续任务时，先核对[当前交接记录](../docs/dev-handoff.md)与工作树；每个可验收阶段结束后更新记录。聚焦阅读、测试日志处理和交接格式见[开发工作流](../docs/development-workflow.md)。
+开始改动时，按[功能代码导航](../docs/code-map.md)定位入口，再读取适用的开发约束和相关函数。跨会话继续任务时，在[任务交接目录](handoffs/)中找到对应记录并核对工作树，每个可验收阶段结束后更新该任务文件。聚焦阅读、测试日志处理和交接格式见[开发工作流](../docs/development-workflow.md)。
 
 ### 验证改动
 
@@ -403,7 +403,7 @@ scripts/build-bundle.sh
 | [可选技能目录](../optional-skills/README.md) | 运营技能保留范围、清理清单与按需安装边界 |
 | [插件范围](../plugins/README.md) | 内置插件去留、运营版外部目录筛选与迁移边界 |
 | [Desktop 代码存量分析](../docs/desktop-code-audit.md) | 退役功能残留、共享能力边界、大文件与建议清理顺序 |
-| [开发工作流](../docs/development-workflow.md)与[任务交接](../docs/dev-handoff.md) | 控制阅读范围、记录验证结果、跨会话恢复工作 |
+| [开发工作流](../docs/development-workflow.md)与[任务交接](handoffs/) | 控制阅读范围、记录验证结果、跨会话恢复工作 |
 | [MVP 方案](../docs/operations-platform-mvp.md) | 业务模型、分阶段任务、审批与发布状态、验收标准 |
 | [小红书技能](../skills/social-media/xiaohongshu/SKILL.md) | 网页控制方法、调用示例与已知边界 |
 | [Desktop 文档](../apps/desktop/README.md) | 桌面开发、连接、Profile 与排错 |

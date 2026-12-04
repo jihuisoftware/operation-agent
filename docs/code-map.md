@@ -90,7 +90,7 @@ Windows x64 恢复：`apps/desktop/platform-policy.cjs`、`scripts/build-bundle.
 | 工具、技能、插件 | `model_tools.py` / `toolsets.py` / `tools/registry.py`；按根路由读取对应 AGENTS；不要为找一个工具读取全部注册表 |
 | 环境、依赖、机器事实 | `pm/`、`hermes_platform/`；按根路由读取对应约束，不直接修改托管环境 |
 
-定位示例和最小验证命令见 [开发工作流](development-workflow.md)。恢复上次工作时看 [任务交接记录](dev-handoff.md)，并先核对工作树。
+定位示例和最小验证命令见 [开发工作流](development-workflow.md)。恢复工作时在[任务交接目录](handoffs/)中定位对应记录，并先核对工作树。
 
 快速首轮与就绪边界：`plugins/operations/quick_start.py`、`readiness.py`、`plan_controls.py`，复用 Store/Cron；私有 HTTP 投影在 `dashboard/library_api.py`。验证：`test_operations_quick_start.py`、`test_operations_quick_http.py`。侧栏底部/首次首页通用机制在 `store/sidebar-nav.ts`、`app/contrib/hooks/initial-landing.ts`；任务页签在 `app/cron/task-sections.tsx`。
 

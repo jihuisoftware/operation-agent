@@ -84,6 +84,10 @@ HERMES_DESKTOP_HERMES_ROOT="$PWD" npm run dev --workspace apps/desktop
 
 [查看打包与分发步骤](docs/desktop-development.md#打包并分发-macos-应用)
 
+从项目根目录运行 `bash release.sh windows` 或 `bash release.sh macos` 可以构建指定平台。Windows x64 使用 Git Bash、Python 3.11+ x64 和 Inno Setup 6.3+ 生成 Setup.exe 与 MSIX。Apple Silicon 原生终端生成 arm64 DMG 与 ZIP。本地产物位于 `apps/desktop/release/`。
+
+`bash release.sh` 或 `bash release.sh all` 会通过 GitHub Actions 构建 Windows x64 和 macOS arm64 两套安装包，等待完成并下载到 `apps/desktop/release/actions/<运行编号>/`。从其他环境指定目标平台也使用 Actions。首次使用时，将工作流合入默认分支，推送待打包的提交，并使用有 Actions 写权限的账号执行 `gh auth login`。两个入口都使用干净的 Git 提交，版本取自 `pyproject.toml`。这些命令生成测试分发包，正式发行所需的 Windows 签名和 macOS 公证需另行完成。
+
 ## 许可证
 
 本项目基于 Nous Research 的 Hermes Agent 开发，遵循 [MIT 许可证](LICENSE)。第三方依赖与独立技能遵循各自的许可证。

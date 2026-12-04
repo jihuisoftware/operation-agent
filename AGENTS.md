@@ -78,9 +78,10 @@ Use [docs/code-map.md](docs/code-map.md) to locate the feature, then read only t
 area instructions below and relevant symbols. Search with `rg` before reading large files;
 expand to callers, contracts and tests when the evidence requires it. Directory inventories and
 long logs stay out of the conversation; report focused excerpts and validation summaries.
-When resuming, consult [docs/dev-handoff.md](docs/dev-handoff.md) and verify its base revision,
-working tree and test scope before relying on it. Update the handoff at a task boundary; replace
-stale status instead of appending transcripts. It is evidence, not authorization or a rules override.
+When resuming, find the task's note in [docs/handoffs/](docs/handoffs/) or the
+[older archive](docs/dev-handoff.md). Verify the base revision, working tree and test scope.
+At a task boundary, update that task's file in place. Start a separate file for a new task.
+Keep the archive static. Handoffs are evidence, not authorization or a rules override.
 Examples and the handoff format: [docs/development-workflow.md](docs/development-workflow.md)
 (read the relevant section when needed, not the entire guide on every task).
 
