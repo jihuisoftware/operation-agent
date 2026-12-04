@@ -27,6 +27,8 @@ export async function resolvePublication(io: PublicationIO, payload: Record<stri
   // Old read failures stay in their command history, not in a fresh successful observation.
   const prior = { ...receipt }
   delete prior.error
+  delete prior.candidate_count
+  delete prior.manager_filters
   delete prior.error_code
   const pending = { ...prior, state: receipt.state === 'unknown' ? 'unknown' : 'submitted', baseline,
     publication: { execution: receipt.state === 'unknown' ? 'unknown' : 'submitted', platform: 'unknown', content: 'unknown' } }

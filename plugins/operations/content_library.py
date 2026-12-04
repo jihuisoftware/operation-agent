@@ -7,7 +7,7 @@ from .attention import CONTENT as NEEDS_WORK
 from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
-from .publication_status import PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
+from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
     'unverified': ('submitted', 'unknown'), 'all': (), 'in_progress': ('queued', 'executing'),
@@ -87,7 +87,9 @@ def publications(db, before, record, status, size, compact, counts):
         state_filter, params = PLATFORM_PUBLISHED_SQL, []
     if status == 'unverified':
         state_filter, params = UNVERIFIED_PUBLICATION_SQL, []
-    fields = (f"{PLATFORM_PUBLISHED_SQL} IS TRUE AS platform_published,"
+    if status == 'failed' and not record:
+        state_filter = f'({state_filter} OR {CHECK_FAILED_SQL})'
+    fields = (f"{PLATFORM_PUBLISHED_SQL} IS TRUE AS platform_published, {CHECK_FAILED_SQL} IS TRUE AS check_failed,"
               "CASE WHEN a.state IN ('failed','blocked') THEN a.result END AS retry_result,"
               "a.rowid AS cursor,a.id,a.created,a.state AS publication_state,a.id AS publication_action_id,"
               "json_extract(a.data,'$.content.id') AS content_id,json_extract(a.data,'$.content.title') AS title,"
@@ -111,7 +113,7 @@ def publications(db, before, record, status, size, compact, counts):
 
 def detail(store, identity, *, publication=False):
     with store.connection() as db:
-        action = db.execute("SELECT * FROM actions WHERE id=? AND kind='publish'", (identity,)).fetchone() if publication else None
+        action = db.execute(f"SELECT *, {CHECK_FAILED_SQL} IS TRUE AS check_failed FROM actions WHERE id=? AND kind='publish'", (identity,)).fetchone() if publication else None
         if publication and not action:
             raise ValueError('发布记录不存在')
         if action:

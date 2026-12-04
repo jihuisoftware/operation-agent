@@ -48,7 +48,8 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   const isPublication = row.kind === 'publish'
   const resolutions: Record<string, string> = isPublication ? publicationResolutions : interactionResolutions
   const note = evidence.trim() || (isPublication ? '人工核对：' + resolutions[resolution] : '')
-  const stateLabel = isPublication && state === 'confirmed_not_published' ? '人工确认发布失败' : states[state] || state
+  const stateLabel = isPublication && row.check_failed ? '核对失败：未找到目标笔记'
+    : isPublication && state === 'confirmed_not_published' ? '人工确认发布失败' : states[state] || state
 
   const execute = async (operation: string) => {
     setPending(true)

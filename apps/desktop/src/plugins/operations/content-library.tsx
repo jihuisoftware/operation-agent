@@ -40,6 +40,7 @@ const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified',
 const emptyMessages: Record<string, string> = { needs_work: '当前没有待完善的稿件。', pending: '暂无已排期稿件，审核通过后会显示在这里。', published: '当前筛选下暂无发布记录。', drafts: '暂无待审核稿件，可以生成图文或选择其他分类。' }
 
 function label(row: Summary) {
+  if (row.check_failed) return '核对失败：未找到目标笔记'
   const status = row.publication as { platform?: string } | null
 
   if (['submitted', 'unknown'].includes(row.publication_state || '') && status?.platform === 'published' && row.platform_published !== 0) {

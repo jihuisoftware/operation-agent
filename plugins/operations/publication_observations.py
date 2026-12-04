@@ -25,7 +25,7 @@ def merge(previous, result, checked_at):
                 times[field] = checked_at
     value.update(publication=status, publication_observed_at=times, publication_inherited=inherited,
                  verification_stale=bool(inherited), last_check={
-                     'at': checked_at, **{key: result[key] for key in ('state', 'publication', 'evidence', 'error', 'error_code') if key in result}})
+                     'at': checked_at, **{key: result[key] for key in ('state', 'publication', 'evidence', 'error', 'error_code', 'candidate_count', 'manager_filters') if key in result}})
     return normalize(value)
 
 
