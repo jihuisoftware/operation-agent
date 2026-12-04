@@ -17,6 +17,7 @@ import { publicationPage } from './publication-page'
 import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
+import { visualPublishAction } from './visual-publish-page'
 
 const HOME = 'https://www.xiaohongshu.com'
 
@@ -133,11 +134,13 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       ), `网页脚本：${operation}`, sleep)
     }
 
-    if (data.kind === 'follow') data = { ...data, follow_terms: initial.policy.follow_terms }
+    if (data.kind === 'follow') { data = { ...data, follow_terms: initial.policy.follow_terms } }
+    const visual = operation.startsWith('visual-') ? ', (' + visualPublishAction.toString() + ')' : ''
+
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
-      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
-    ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction'].includes(operation) ? check : undefined)
+      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()})${visual})`
+    ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation) ? check : undefined)
   }
 
   const navigate = async (url: string) => {
@@ -275,7 +278,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (command.kind === 'publish') {
       baseline = await publicationBaseline(publication, payload)
-      await publishPost(command, initial.policy.publish_method, { execution, api, navigate, clickLabel, page, ready, trace, worker, sleep })
+      await publishPost(command, initial.policy.publish_method, { guest, execution, api, navigate, clickLabel, page, ready, trace, worker, sleep })
       receipt = await trace.step('receipt', () =>
         waitForRead(
           () => page('post-result'),

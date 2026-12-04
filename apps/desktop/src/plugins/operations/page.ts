@@ -1,8 +1,9 @@
 import { xhsInteractionDom } from './interaction-dom'
 import { xhsImagesReady, xhsPublishControl } from './publish-control'
+import type { visualPublishAction } from './visual-publish-page'
 
 /** Runs in the isolated guest. Unknown DOM shapes fail closed and return evidence, never success. */
-export function xhsPage(command: { operation: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom, imagesReady = xhsImagesReady) {
+export function xhsPage(command: { operation: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom, imagesReady = xhsImagesReady, visualAction?: typeof visualPublishAction) {
   const { operation, payload } = command
 
   const visible = (element: Element) => {
@@ -63,8 +64,8 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
   const inventory = () => interactionDom(payload.kind)
   const checkFollow = (root: Element) => {
     const relation = inventory()
-    if (!relation.followsMe(root)) throw new Error('对方关注状态发生变化')
-    if (relation.alreadyFollowing(root)) return true
+    if (!relation.followsMe(root)) {throw new Error('对方关注状态发生变化')}
+    if (relation.alreadyFollowing(root)) {return true}
     const terms: unknown = payload.follow_terms
     if (!Array.isArray(terms) || !terms.some(t => typeof t === 'string' && t.trim() && text(root).toLowerCase().includes(t.trim().toLowerCase()))) {
       throw new Error('当前目标资料不再匹配回关条件')
@@ -109,34 +110,42 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
     }
   }
 
+  const attachImages = (input: HTMLInputElement) => {
+    const transfer = new DataTransfer()
+
+    for (const asset of payload.assets) {
+      const bytes = Uint8Array.from(atob(asset.data), c => c.charCodeAt(0))
+
+      const mime = asset.name.toLowerCase().endsWith('.png')
+        ? 'image/png'
+        : asset.name.toLowerCase().endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg'
+
+      transfer.items.add(new File([bytes], asset.name, { type: mime }))
+    }
+
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+
+    return { count: input.files.length }
+  }
+
+  if (operation === 'visual-viewport') {
+    if (location.origin !== 'https://creator.xiaohongshu.com' || location.pathname !== '/publish/publish') {
+      throw new Error('请在国内图文发布页执行视觉操作')
+    }
+    return { width: innerWidth, height: innerHeight, url: location.href }
+  }
+  if (['visual-act', 'visual-check-submit', 'visual-submit'].includes(operation)) {
+    if (!visualAction || (operation === 'visual-act') === (payload.action === 'submit')) { throw new Error('发布动作类型不匹配') }
+    return visualAction(payload, setText, attachImages, () => {
+      validatePost()
+      if (!publishControl(false, payload.title).ready) { throw new Error('发布控件或稿件预览尚未就绪') }
+    }, operation === 'visual-check-submit')
+  }
+
   const handlers: Record<string, () => unknown> = {
-    'publish-controls': () => {
-      if (location.origin === 'https://www.xiaohongshu.com') {
-        const entries = all('.publish-btn,a[href]').filter(element => {
-          if (element.matches('.publish-btn')) { return true }
-          const url = new URL((element as HTMLAnchorElement).href, location.href)
-
-          return url.origin === 'https://creator.xiaohongshu.com' && url.pathname === '/publish/publish'
-        })
-
-        return entries.length ? ['entry'] : []
-      }
-
-      if (location.origin !== 'https://creator.xiaohongshu.com' || location.pathname !== '/publish/publish') { return [] }
-      const controls: string[] = []
-
-      if (all('button,[role="button"],a,span').some(element => text(element) === '上传图文')) { controls.push('tab') }
-
-      if (Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input =>
-        !input.disabled && /image|\.(png|jpe?g|webp)/i.test(input.accept))) { controls.push('upload') }
-
-      if (all('input[placeholder*="标题"],textarea[placeholder*="标题"]').length === 1 &&
-          all('[contenteditable="true"],textarea[placeholder*="正文"]').length === 1) { controls.push('fill') }
-
-      if (publishControl(false, payload.title).ready) { controls.push('submit') }
-
-      return controls
-    },
     'open-note': () => {
       const matches = items().filter(element => identifier(element) === payload.target)
 
@@ -205,12 +214,12 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       return { ok: true }
     },
     'dismiss-image-tip': () => {
-      if (location.hostname !== 'creator.xiaohongshu.com' || location.pathname !== '/publish/publish') return {dismissed:false}
+      if (location.hostname !== 'creator.xiaohongshu.com' || location.pathname !== '/publish/publish') {return {dismissed:false}}
       const title = '图片可以编辑啦，快来试试吧'
       const heading = all('p,span,div,strong,h3,h4').find(e => text(e) === title && !e.children.length)
-      if (!heading) return {dismissed:false}
+      if (!heading) {return {dismissed:false}}
       for (let panel = heading.parentElement; panel && panel !== document.body; panel = panel.parentElement) {
-        if (panel.querySelector('input,textarea,[contenteditable="true"],xhs-publish-btn') || text(panel).length > 200) break
+        if (panel.querySelector('input,textarea,[contenteditable="true"],xhs-publish-btn') || text(panel).length > 200) {break}
         const buttons = all('button,[role="button"],span,div', panel).filter(e => text(e) === '我知道了' && !e.children.length)
         if (buttons.length === 1) {
           buttons[0].click()
@@ -225,24 +234,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       )
 
       const input = unique(inputs, '图片上传框') as HTMLInputElement
-      const transfer = new DataTransfer()
-
-      for (const asset of payload.assets) {
-        const bytes = Uint8Array.from(atob(asset.data), c => c.charCodeAt(0))
-
-        const mime = asset.name.toLowerCase().endsWith('.png')
-          ? 'image/png'
-          : asset.name.toLowerCase().endsWith('.webp')
-            ? 'image/webp'
-            : 'image/jpeg'
-
-        transfer.items.add(new File([bytes], asset.name, { type: mime }))
-      }
-
-      input.files = transfer.files
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-
-      return { count: input.files.length }
+      return attachImages(input)
     },
     'fill-post': () => {
       const title = unique(all('input[placeholder*="标题"],textarea[placeholder*="标题"]'), '标题')
@@ -255,7 +247,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
     'validate-post': checkedPost,
     'commit-post': () => {
       const check = checkedPost()
-      if (!check.ready) return check
+      if (!check.ready) {return check}
       const control = publishControl(true, payload.title)
       return { state: 'submitted', target: control?.target }
     },
@@ -327,7 +319,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       const root = payload.kind === 'comment' ? document.body : findItem()
 
       if (payload.kind === 'follow') {
-        if (checkFollow(root)) return { state: 'confirmed', evidence: '已在目标用户处确认关注关系' }
+        if (checkFollow(root)) {return { state: 'confirmed', evidence: '已在目标用户处确认关注关系' }}
         button('回关', root).click()
       } else {
         const editor = unique(

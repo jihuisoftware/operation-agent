@@ -25,6 +25,7 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
     getURL: () => url,
+    capturePage: async () => ({ resize: () => ({ toDataURL: () => 'data:image/png;base64,c2NyZWVu' }) }),
     loadURL: vi.fn(async (next: string) => {
       url = next
       vi.stubGlobal('location', new URL(next))
@@ -89,10 +90,13 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
     })
   } as unknown as Guest
 
-  const decide = vi.fn(async (controls: string[]) => ({ action: controls.includes('upload') ? 'upload' : controls[0] }))
+  const decisions = ['click', 'upload', 'title', 'body', 'submit']
+  const decide = vi.fn(async (turn: number) => ({ action: decisions[turn - 1], x: turn * 100, y: 500 }))
 
-  const api = (async (path: string, body?: { controls: string[] }) => {
-    if (path === '/worker/publish-decision') { return decide(body!.controls) }
+  const api = (async (path: string, body?: { screenshot: string; turn: number }) => {
+    if (path === '/worker/publish-decision') { expect(body?.screenshot).toMatch(/^data:image\/png;base64,/);
+
+ return decide(body!.turn) }
 
     if (path === '/policy') {
       return { version: 1, policy: { account_id: '', topic: '测试', enabled: true, paused, publish_method: guided ? 'computer_use' : 'normal' } }
@@ -119,18 +123,28 @@ it.each(['success', 'custom', 'disabled', 'pause', 'disconnect'] as const)('exec
   if (mode === 'success') { expect(result.url).toBe('https://www.xiaohongshu.com/explore/note') }
 })
 
-it.each([false, true])('uses observed publish controls and stops on an invalid model choice: %s', async stop => {
+it.each([false, true])('acts on screenshot coordinates and rejects premature submission: %s', async stop => {
   const test = fixture('success', true)
 
-  if (stop) { test.decide.mockResolvedValueOnce({ action: 'submit' }) }
+  const selectors = ['button', 'input[type=file]', 'input[placeholder="标题"]', 'textarea', '#submit']
+  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  Object.defineProperty(document, 'elementFromPoint', {configurable:true, value:(x:number) => {
+    const index = Math.round(x / innerWidth * 10) - 1
+
+    return document.querySelector(selectors[index] ?? 'body')
+  }})
+
+  if (stop) { test.decide.mockResolvedValueOnce({ action: 'submit', x: 500, y: 500 }) }
   const pending = executeBrowser(test.command, test.guest, test.api, undefined, undefined, 'worker')
   await vi.runAllTimersAsync()
   const result = await pending
-  expect(test.decide.mock.calls[0]).toEqual([['entry']])
+  expect(test.decide.mock.calls[0]).toEqual([1])
   expect(result.state).toBe(stop ? 'blocked' : 'submitted')
   expect(test.submissions()).toBe(stop ? 0 : 1)
 
-  if (!stop) { expect(test.decide.mock.calls.at(-1)).toEqual([['submit']]) }
+  if (!stop) { expect(test.decide).toHaveBeenCalledTimes(5) }
+
+  if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) } else { Reflect.deleteProperty(document, 'elementFromPoint') }
 })
 
 it('opens the actual search card before submitting one comment to the verified note', async () => {
