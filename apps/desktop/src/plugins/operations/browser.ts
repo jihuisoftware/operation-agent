@@ -13,8 +13,8 @@ import { xhsPage } from './page'
 import { xhsReady } from './page-ready'
 import { publicationBaseline, resolvePublication, submissionReceipt } from './publication'
 import { publicationPage } from './publication-page'
-import { xhsPublishControl } from './publish-control'
-import { publishPost } from './publish-post'
+import { xhsImagesReady, xhsPublishControl } from './publish-control'
+import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 
 const HOME = 'https://www.xiaohongshu.com'
@@ -113,7 +113,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (operation === 'ready') {
       return pageScript(guest, execution, () => evaluateGuest(
         guest,
-        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
       ), `网页脚本：${data.phase}就绪`, sleep)
     }
 
@@ -127,7 +127,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (data.kind === 'follow') data = { ...data, follow_terms: initial.policy.follow_terms }
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
-      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
     ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction'].includes(operation) ? check : undefined)
   }
 
@@ -312,6 +312,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 }
 
 function failureReceipt(execution: BrowserExecution, error: unknown, receipt: Record<string, any>, baseline: unknown) {
+  if (error instanceof UploadNotReadyError) {
+    return {state:'failed', submitted:false, dispatch_state:'not_started', error_code:'UPLOAD_NOT_READY',
+      error:error.message, baseline}
+  }
   const result = execution.failure(error)
 
   if (result.submitted && receipt.state && receipt.state !== 'unknown') { result.state = 'submitted' }

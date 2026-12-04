@@ -80,7 +80,7 @@ def submit(store, identity, body):
     if last:
         from .content_release import manuscript
         target = manuscript(store, last['content_id'])
-        expected = last.get('content_revision')
+        expected = (data['origin'].get('content_revision') if data['origin'].get('content_id') == target['id'] else None) or last.get('content_revision')
         if (expected and fingerprint(target) != expected) or (not expected and target.get('edit_revision')):
             raise drafts.DraftConflict('原内容已在其他窗口修改，请重新打开后编辑')
         data['origin'] = {**data['origin'], 'content_id': target['id'], 'content_revision': expected or fingerprint(target)}
@@ -92,7 +92,7 @@ def submit(store, identity, body):
         raise ValueError('；'.join(checked['issues']))
     signature = hashlib.sha256(encoded({'draft': data['input_digest'], 'policy': version}).encode()).hexdigest()
     last = data.get('last_submission')
-    if last and last['signature'] == signature:
+    if last and last['signature'] == signature and last.get('content_revision') == data['origin'].get('content_revision'):
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             drafts.check_revision(drafts.read(db, identity), body)
@@ -110,7 +110,9 @@ def submit(store, identity, body):
             return previous
         current = drafts.read(db, identity)
         drafts.check_revision(current, body)
-        if (current.get('last_submission') or {}).get('signature') == signature:
+        previous_submission = current.get('last_submission') or {}
+        if (previous_submission.get('signature') == signature
+                and previous_submission.get('content_revision') == current['origin'].get('content_revision')):
             return drafts.remember(db, request_key, digest, current['last_submission'])
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise drafts.DraftConflict('提交期间规则已变化，请刷新')
@@ -139,6 +141,7 @@ def submit(store, identity, body):
                   'updated_in_place': updated, 'detail': '已保存到原内容；请重新审核后安排发布' if updated else '已创建待审核内容；尚未授权发布', 'at': now_iso()}
         current['origin'] = {**origin, 'content_id': content_id, 'content_revision': fingerprint(content)}
         current['last_submission'] = result
+        current['updated'] = result['at']
         drafts.store_draft(db, current)
         from .folder_files import queue, flush
         pending = queue(store, db, 'content', content_id, content)

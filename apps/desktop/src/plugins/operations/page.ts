@@ -1,8 +1,8 @@
 import { xhsInteractionDom } from './interaction-dom'
-import { xhsPublishControl } from './publish-control'
+import { xhsImagesReady, xhsPublishControl } from './publish-control'
 
 /** Runs in the isolated guest. Unknown DOM shapes fail closed and return evidence, never success. */
-export function xhsPage(command: { operation: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom) {
+export function xhsPage(command: { operation: string; payload: Record<string, any> }, publishControl = xhsPublishControl, interactionDom = xhsInteractionDom, imagesReady = xhsImagesReady) {
   const { operation, payload } = command
 
   const visible = (element: Element) => {
@@ -93,12 +93,20 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
     if (/上传中|上传失败|正在上传/.test(document.body.innerText)) { throw new Error('图片尚未完成上传') }
 
-    if (all('.img-container .uploading,.img-container[aria-busy="true"]').length) { throw new Error('图片尚未完成上传或处理') }
-    const previews = all('[class*="upload"] img,[class*="image-list"] img').filter(img => (img as HTMLImageElement).naturalWidth > 0)
-
-    if (previews.length < payload.asset_ids.length) { throw new Error('尚未核对全部图片缩略图') }
+    if (!imagesReady(payload.asset_ids.length)) { throw new Error('图片尚未完成上传或处理') }
 
     return { ready: true }
+  }
+
+  function checkedPost() {
+    try { return validatePost() }
+    catch (error) {
+      if (payload.report_upload_pending && error instanceof Error &&
+        ['图片尚未完成上传', '图片尚未完成上传或处理', '尚未核对全部图片缩略图'].includes(error.message)) {
+        return {ready:false, state:'upload_pending', submitted:false}
+      }
+      throw error
+    }
   }
 
   const handlers: Record<string, () => unknown> = {
@@ -196,6 +204,21 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
       return { ok: true }
     },
+    'dismiss-image-tip': () => {
+      if (location.hostname !== 'creator.xiaohongshu.com' || location.pathname !== '/publish/publish') return {dismissed:false}
+      const title = '图片可以编辑啦，快来试试吧'
+      const heading = all('p,span,div,strong,h3,h4').find(e => text(e) === title && !e.children.length)
+      if (!heading) return {dismissed:false}
+      for (let panel = heading.parentElement; panel && panel !== document.body; panel = panel.parentElement) {
+        if (panel.querySelector('input,textarea,[contenteditable="true"],xhs-publish-btn') || text(panel).length > 200) break
+        const buttons = all('button,[role="button"],span,div', panel).filter(e => text(e) === '我知道了' && !e.children.length)
+        if (buttons.length === 1) {
+          buttons[0].click()
+          return {dismissed:true}
+        }
+      }
+      return {dismissed:false}
+    },
     upload: () => {
       const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).filter(input =>
         /image|\.(png|jpe?g|webp)/i.test(input.accept || '')
@@ -229,12 +252,12 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
       return { ok: true }
     },
-    'validate-post': validatePost,
+    'validate-post': checkedPost,
     'commit-post': () => {
-      validatePost()
-      publishControl(true, payload.title)
-
-      return { state: 'submitted' }
+      const check = checkedPost()
+      if (!check.ready) return check
+      const control = publishControl(true, payload.title)
+      return { state: 'submitted', target: control?.target }
     },
     'post-result': () => {
       const body = document.body.innerText || ''

@@ -70,7 +70,7 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
       <ActionEvidence ctx={ctx} row={row} />
       {(['unknown', 'blocked', 'submitted', 'failed'].includes(state) || (row.kind === 'publish' && ['cancelled', 'confirmed_not_published'].includes(state))) && (
         <>
-          <p>查看网页并核实实际结果，再填写证据。结果不明时不要重复执行。</p>
+          <details><summary className="cursor-pointer">补充人工核对记录</summary>
           <select
             aria-label="人工核对结果"
             className="border bg-background"
@@ -91,11 +91,12 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
           <button disabled={pending || !evidence.trim()} onClick={() => void execute('resolve')}>
             保存人工核对
           </button>
+          </details>
         </>
       )}
       {state === 'confirmed_not_published' && (
         <button disabled={pending} onClick={() => void execute('retry')}>
-          按当前规则重新执行
+          {row.kind === 'publish' ? '重新发布' : '按当前规则重新执行'}
         </button>
       )}
       {state === 'queued' && (

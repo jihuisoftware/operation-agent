@@ -270,3 +270,34 @@ def test_scheduled_tick_keeps_original_time_after_quota_change(manuscript):
         saved = content_release.load(db, draft['id'])
     assert (saved['version'], saved['reviewed_version']) == (version, release['version'])
     assert (saved['state'], saved['publish_at'], saved['revision']) == ('scheduled', release['publish_at'], release['revision'])
+
+
+@pytest.mark.parametrize(("topic_limit", "expected"), [(1, 1), (3, 2), (0, 0)])
+def test_publish_now_checks_both_daily_limits(manuscript, monkeypatch, topic_limit, expected):
+    from plugins.operations.account_calendar import configure
+    from plugins.operations.manual_schedule import publish_now
+
+    store, _, _, first = manuscript
+    store.workspace.create('同账号主题', business=store.scope['business_id'])
+    version, policy = store.policy()
+    policy['limits']['publish'] = topic_limit
+    version = store.configure(policy, version)
+    configure(store, {'revision': 0, 'account': store.scope['account'], 'timezone': 'Asia/Shanghai',
+                      'slots': ['10:00'], 'limit': 2})
+    seen = desktop(store, monkeypatch)
+
+    def publish(draft):
+        release = content_release.review(store, draft['id'], {'version': version, 'expected_revision': 0,
+                                         'content_revision': content_release.fingerprint(draft)})
+        return publish_now(store, draft['id'], {'expected_revision': release['revision'],
+                           'content_revision': release['content_revision']})
+
+    for i in range(expected + 1):
+        draft = {**first, 'title': f'稿件{i}', 'id': f'post-{i}'}
+        store.put('content', draft, draft['id'])
+        if i < expected:
+            assert publish(draft)['state'] == 'published'
+        else:
+            with pytest.raises(ValueError, match='额度|上限'):
+                publish(draft)
+    assert len(seen) == expected

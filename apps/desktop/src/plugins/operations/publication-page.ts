@@ -118,6 +118,36 @@ export function publicationPage(request: { operation: string; payload: Record<st
       status_source: statuses.length === 1 ? 'selected_tab' : 'unavailable' }
   }
 
+  const managerTab = () => {
+    if (location.hostname !== 'creator.xiaohongshu.com' || !location.pathname.includes('/note-manager')) return {selected:false}
+    const labels: Record<string,string> = {published:'已发布', reviewing:'审核中', rejected:'未通过'}
+    const label = labels[payload.filter]
+    if (!label) return {selected:false}
+    const controls = Array.from(document.querySelectorAll<HTMLElement>('[role=tab],button,span,div'))
+      .filter(e => visible(e) && !e.closest('.note-card,[data-note-id],[data-noteid]') && text(e) === label)
+    const leaves = controls.filter(e => !controls.some(other => e !== other && e.contains(other)))
+    if (leaves.length !== 1) return {selected:false}
+    leaves[0].click()
+    return {selected:true}
+  }
+
+  const discoverInManager = () => {
+    if (location.hostname !== 'creator.xiaohongshu.com' || !location.pathname.includes('/note-manager')) return {ready:false, candidates:[]}
+    const cards = Array.from(document.querySelectorAll('.note-card,[data-note-id],[data-noteid]')).filter(visible)
+    const candidates = new Map<string, {id:string; title:string; url:string}>()
+    for (const card of cards) {
+      const title = text(card.querySelector('.note-card__title,.note-title,.title'))
+      if (!title || title !== payload.content.title) continue
+      const link = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]')).find(a => noteId(new URL(a.href)))
+      const id = link ? noteId(new URL(link.href)) : card.getAttribute('data-note-id') || card.getAttribute('data-noteid')
+      if (!id || !/^[a-zA-Z0-9_-]+$/.test(id) || payload.baseline.ids.includes(id)) continue
+      candidates.set(id, {id, title, url:link?.href || 'https://www.xiaohongshu.com/explore/' + id})
+    }
+    const titleMatches = cards.filter(card => text(card.querySelector('.note-card__title,.note-title,.title')) === payload.content.title).length
+    return {ready:cards.length > 0 || /暂无笔记|暂无作品|没有找到相关笔记/.test(document.body.innerText),
+      card_count:cards.length, title_matches:titleMatches, candidates:[...candidates.values()]}
+  }
+
   const selectPublished = () => {
     if (location.hostname !== 'creator.xiaohongshu.com' || !location.pathname.includes('/note-manager')) {
       return { selected: false }
@@ -130,7 +160,7 @@ export function publicationPage(request: { operation: string; payload: Record<st
     return { selected: true }
   }
 
-  const readers: Record<string, () => object> = { notes: notesPage, inspect: inspectPage, manager: managerPage, manager_select_published: selectPublished }
+  const readers: Record<string, () => object> = { notes: notesPage, inspect: inspectPage, manager: managerPage, manager_discover: discoverInManager, manager_select_filter: managerTab, manager_select_published: selectPublished }
 
   if (!readers[operation]) { throw new Error('不支持的发布核对步骤') }
 

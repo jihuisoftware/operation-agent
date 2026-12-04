@@ -326,7 +326,9 @@ class Store:
                 from .account_calendar import enforce_limit
                 if not reused:
                     enforce_limit(self, db, policy)
-            if count >= policy["limits"][action["kind"]] and not (reused and 0 < count <= policy["limits"][action["kind"]]):
+            from .account_calendar import action_limit
+            limit = min(policy["limits"][action["kind"]], action_limit(self, db, action["kind"], policy["limits"]))
+            if count >= limit and not (reused and 0 < count <= limit):
                 raise ValueError("达到每日动作额度")
             from .publication_snapshot import capture
             action = capture(db, action, version, policy)

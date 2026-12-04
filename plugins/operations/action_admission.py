@@ -41,10 +41,10 @@ def shared_pending(db, account, action, scope, identity):
 def check_replay(store, db, action, identity):
     """Known-unsubmitted retries still respect another pending copy of the same post."""
     if action['kind'] == 'publish':
-        from .publication_attempts import guard, unsubmitted
+        from .publication_attempts import guard, retryable
         from .publication_shared import history
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
-        if not row or not unsubmitted(db, dict(row)):
+        if not row or not retryable(db, dict(row)):
             raise ValueError('原发布动作未结束或提交证据不明，请先核对')
         guard(db, action, skip=identity)
         history(store, db, action)

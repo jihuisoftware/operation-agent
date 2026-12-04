@@ -170,3 +170,54 @@ def test_first_save_is_atomic_and_legacy_empty_drafts_are_filtered(tmp_path):
     with pytest.raises(ValueError, match='再保存'):
         drafts.save(store, 'scratch', request(**data, expected_revision=ack['revision']))
     assert drafts.detail(store, 'scratch')['document'] == from_plain('只有正文')
+
+
+def test_opening_article_again_resumes_saved_edits_but_copy_stays_separate(cover_manuscript):
+    from concurrent.futures import ThreadPoolExecutor
+    store, _, _, parent = cover_manuscript
+    def open_article(_):
+        return drafts.create(store, request(from_content=parent['id']))['id']
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(open_article, range(2))
+    assert first == second
+    stored = drafts.detail(store, first)
+    drafts.save(store, first, request(**{**drafts.fields(stored), 'title': '我的未提交修改'}, expected_revision=1))
+    copy = drafts.create(store, request(copy_from=first))
+    assert drafts.detail(store, open_article(0))['title'] == '我的未提交修改'
+    assert {r['id'] for r in drafts.listing(store)['items']} == {first, copy['id']}
+    submission.submit(store, first, request(expected_revision=2, version=1))
+    assert open_article(0) == first
+
+
+def test_legacy_drafts_show_only_latest_entry_per_article(tmp_path):
+    store = Store(tmp_path / 'old-drafts.db')
+    with store.connection() as db:
+        from plugins.operations.writing_origin import initial
+        for i in range(36):
+            data = initial(db, {})
+            origin = {'content_id': 'same-article' if i < 35 else 'different-article', 'content_revision': str(i)}
+            data.update(id=f'draft-{i:02d}', title='同名文章', revision=1, archived=False,
+                        created='2026-12-01', updated='2026-12-01', origin=origin)
+            drafts.store_draft(db, data)
+    page = drafts.listing(store)
+    assert [row['id'] for row in page['items']] == ['draft-35', 'draft-34']
+    assert not page['next']
+    assert all('history_count' not in row for row in page['items'])
+
+
+def test_changed_article_refreshes_the_same_draft_and_fences_older_saves(cover_manuscript):
+    import json
+    from plugins.operations.store import encoded
+    store, _, _, parent = cover_manuscript
+    original = drafts.create(store, request(from_content=parent['id']))
+    with store.connection() as db:
+        updated = {**json.loads(db.execute("SELECT data FROM objects WHERE id=?", (parent['id'],)).fetchone()[0]),
+                   'title': '原文新标题'}
+        db.execute("UPDATE objects SET data=? WHERE id=?", (encoded(updated), parent['id']))
+    reopened = drafts.create(store, request(from_content=parent['id']))
+    assert reopened['id'] == original['id'] and reopened['revision'] > original['revision']
+    working = drafts.detail(store, reopened['id'])
+    assert working['title'] == '原文新标题'
+    with pytest.raises(drafts.DraftConflict):
+        drafts.save(store, reopened['id'], request(**drafts.fields(working), expected_revision=original['revision']))
+    assert len(store.objects('writing_draft')) == 1

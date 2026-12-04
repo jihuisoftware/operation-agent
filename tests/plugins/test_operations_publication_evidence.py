@@ -14,6 +14,13 @@ def prepared(path):
     store.configure(policy, 0)
     store.manual_run_id = 'debug:test'
     action = {'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {'title': '测试', 'body': '正文', 'asset_ids': ['cover']}}
+    from plugins.operations.content_release import fingerprint
+    action['content']['id'] = 'approved'
+    store.put('content', action['content'], 'approved')
+    store.put('content_release', {'content_id':'approved', 'content_revision':fingerprint(action['content']),
+        'version':1, 'revision':1, 'state':'scheduled', 'reviewer':'human', 'account_id':'me',
+        'account_scope':store.scope['account'] if store.scope else '', 'publish_at':'2020-01-01T00:00:00Z'}, 'content-release:approved')
+    action['release_revision'] = 1
     identity = store.reserve_action(action, 1)
     return store, identity, store.claim('desktop')
 

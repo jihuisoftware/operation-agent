@@ -50,6 +50,13 @@ it('previews the frozen manuscript lazily and only requests read-only verificati
   expect(screen.getByText('人工核对证据')).toBeTruthy()
 })
 
+it('retries with an explicit empty body so the action route accepts it', async () => {
+  const rest = vi.fn(async (path: string) => path.endsWith('/retry') ? { result: 'command' } : { ...detail, can_retry: true })
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}} row={{ id: 'failed', kind: 'publish', state: 'failed', result: JSON.stringify({}) }} />)
+  fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/failed/retry', { method: 'POST', body: {}, owner: { connectionId: 'local', profile: 'work' } }))
+})
+
 it('discards a late detail response after changing Profile', async () => {
   let finish!: (value: unknown) => void
   const rest = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue({ ...detail, issue: { ...detail.issue, title: '新配置' } })
