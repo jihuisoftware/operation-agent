@@ -48,21 +48,23 @@ def publication_conclusion(state, result):
     if state == 'published':
         return {'kind': 'resolved', 'title': '核对结果：已发布', 'help': (result.get('manual_verification') or {}).get('evidence') or result.get('evidence') or '已确认发布成功。'}
     if state == 'confirmed_not_published':
-        return {'kind': 'resolved', 'title': '核对结果：已确认未发布', 'help': '已归入失败记录，可手动重新发布。'}
+        return {'kind': 'resolved', 'title': '核对结果：确认发布失败', 'help': '已归入失败记录，可手动重新发布。'}
     if state == 'failed':
         reason = ('平台审核未通过' if result.get('error_code') == 'PLATFORM_REJECTED'
                   else result.get('error') or result.get('evidence') or '请查看执行回执。')
         return {'kind': 'failed', 'title': '发布失败', 'help': reason}
     check = result.get('last_check') or {}
     if check.get('error_code') == 'PUBLICATION_NOT_VISIBLE' and not result.get('verification_stale'):
-        return {'kind': 'pending', 'title': '本次核对：未找到目标笔记', 'help':
-                '系统会自动检查创作中心的已发布、审核中和未通过记录，确认后更新结论。'}
+        return {'kind': 'pending', 'title': '核对已结束：未找到目标笔记', 'help':
+                '可再次核对，或在确认平台结果后保存人工结论。'}
     return None
 
 
 def detail(store, identity):
     from .publication_snapshot import read
+    from .review_recovery import reconcile
     with store.connection() as db:
+        reconcile(db, identity)
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
         if not row:
             raise ValueError('动作不存在')

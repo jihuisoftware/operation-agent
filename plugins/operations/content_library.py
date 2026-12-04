@@ -6,11 +6,14 @@ from .revision_lineage import CURRENT
 from .attention import CONTENT as NEEDS_WORK
 from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
-from .publication_status import PLATFORM_PUBLISHED_SQL
+from .publication_attempts import retryable
+from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
-    'unverified': ('submitted', 'unknown'), 'all': (), 'in_progress': ('queued', 'executing'), 'needs_attention': ('submitted', 'unknown', 'blocked'),
-    'published': ('published', 'confirmed'), 'failed': ('failed', 'cancelled', 'confirmed_not_published'),
+    'unverified': ('submitted', 'unknown'), 'all': (), 'in_progress': ('queued', 'executing'),
+    # Older Desktop clients still request the combined filter.
+    'needs_attention': ('submitted', 'unknown', 'blocked'),
+    'published': ('published', 'confirmed'), 'failed': ('failed', 'cancelled', 'blocked', 'confirmed_not_published'),
 }
 JOIN = ("FROM objects c LEFT JOIN objects r ON r.id='content-release:'||c.id AND r.kind='content_release' "
         "LEFT JOIN actions a ON a.rowid=(SELECT max(x.rowid) FROM actions x WHERE x.kind='publish' "
@@ -82,7 +85,13 @@ def publications(db, before, record, status, size, compact, counts):
     params = list(states) if states and not record else []
     if status == 'published' and not record:
         state_filter, params = PLATFORM_PUBLISHED_SQL, []
-    fields = ("a.rowid AS cursor,a.id,a.created,a.state AS publication_state,a.id AS publication_action_id,"
+    if status == 'unverified':
+        state_filter, params = UNVERIFIED_PUBLICATION_SQL, []
+    if status == 'failed' and not record:
+        state_filter = f'({state_filter} OR {CHECK_FAILED_SQL})'
+    fields = (f"{PLATFORM_PUBLISHED_SQL} IS TRUE AS platform_published, {CHECK_FAILED_SQL} IS TRUE AS check_failed,"
+              "CASE WHEN a.state IN ('failed','blocked') THEN a.result END AS retry_result,"
+              "a.rowid AS cursor,a.id,a.created,a.state AS publication_state,a.id AS publication_action_id,"
               "json_extract(a.data,'$.content.id') AS content_id,json_extract(a.data,'$.content.title') AS title,"
               "substr(json_extract(a.data,'$.content.body'),1,140) AS excerpt,json_extract(a.data,'$.content.asset_ids') AS assets,"
               "json_extract(a.result,'$.verified_at') AS checked_at,json_extract(a.result,'$.verification_stale') AS verification_stale,"
@@ -91,13 +100,20 @@ def publications(db, before, record, status, size, compact, counts):
                       " AND (?='' OR id=?) AND (?=0 OR a.rowid<?) ORDER BY a.rowid DESC LIMIT ?",
                       (*params, record, record, before, before, size + 1)).fetchall()
     page = rows[:size]
-    return {'actions': summaries(page) if compact else [dict(r) for r in page], 'counts': counts, 'compact': compact,
+    actions = summaries(page) if compact else [dict(r) for r in page]
+    if compact:
+        for item in actions:
+            receipt = item.pop('retry_result')
+            state = item['publication_state']
+            item['can_retry'] = state == 'confirmed_not_published' or (receipt is not None and retryable(
+                db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}))
+    return {'actions': actions, 'counts': counts, 'compact': compact,
             'has_active': active(db), 'next': str(page[-1]['cursor']) if len(rows) > size else None}
 
 
 def detail(store, identity, *, publication=False):
     with store.connection() as db:
-        action = db.execute("SELECT * FROM actions WHERE id=? AND kind='publish'", (identity,)).fetchone() if publication else None
+        action = db.execute(f"SELECT *, {CHECK_FAILED_SQL} IS TRUE AS check_failed FROM actions WHERE id=? AND kind='publish'", (identity,)).fetchone() if publication else None
         if publication and not action:
             raise ValueError('发布记录不存在')
         if action:

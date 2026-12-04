@@ -333,3 +333,55 @@ def test_legacy_upload_check_failure_is_reconciled_only_with_the_matching_submit
         assert row['state'] == 'failed' and retryable(db, row)
         assert json.loads(row['result'])['submitted'] is False
         assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+
+
+def test_expired_verify_finishes_once_and_retry_receipt_is_visible(tmp_path):
+    from plugins.operations.action_details import detail
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    old = store.claim('desktop')
+    with store.connection() as db:
+        db.execute('UPDATE commands SET expires=? WHERE id=?', (time.time()-1, old['id']))
+    assert store.command(old['id'])['state'] == 'done'
+    assert detail(store, identity)['tracking']['attempts'] == 1
+    new = request_check(store, identity)['command_id']
+    assert new != old['id'] and store.claim('desktop')['id'] == new
+    store.acknowledge(new, 'desktop', {'state':'unknown','error_code':'PUBLICATION_NOT_VISIBLE',
+                                      'publication':{'execution':'submitted','platform':'unknown','content':'unknown'}})
+    view = detail(store, identity)
+    assert view['tracking']['state'] == 'active' and view['tracking']['attempts'] == 2
+
+
+def test_proven_pre_submission_stop_is_failed_without_platform_rejection(tmp_path):
+    store, _ = setup_store(tmp_path)
+    identity = store.reserve_action({'kind':'publish','account_id':'me','target':'stopped',
+                                    'content':{'title':'稿件','asset_ids':[]}}, 1)
+    cmd = store.claim('desktop')
+    store.acknowledge(cmd['id'], 'desktop', {'state':'unknown','submitted':False,'dispatch_state':'read_only'})
+    row = store.snapshot()['actions'][0]
+    assert row['id'] == identity and row['state'] == 'failed'
+    assert json.loads(row['result'])['error_code'] == 'NOT_SUBMITTED'
+
+
+def test_old_checking_tracker_uses_finished_negative_receipt_once(tmp_path):
+    from plugins.operations.action_details import detail
+    from plugins.operations.review_queue import accept, mark_running
+    from plugins.operations.review_recovery import TIMEOUT
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    verify = store.claim('desktop')
+    with store.connection() as db:
+        cmd = db.execute('SELECT * FROM commands WHERE id=?', (verify['id'],)).fetchone()
+        accept(db, cmd, TIMEOUT)
+        mark_running(db, cmd)
+        receipt = {'state':'submitted', 'error_code':'PUBLICATION_NOT_VISIBLE',
+                   'publication':{'execution':'submitted','platform':'unknown','content':'unknown'}}
+        db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(receipt), cmd['id']))
+        db.execute("INSERT INTO events(at,kind,data) VALUES (?,'browser_step',?)", (
+            '2026-12-03T07:40:57+00:00', encoded({'command_id':cmd['id'], 'name':'execution','phase':'failed'})))
+    first = detail(store, identity)
+    assert first['issue']['title'] == '核对已结束：未找到目标笔记'
+    assert first['tracking']['state'] not in ('checking', 'queued')
+    assert first['tracking']['checked_at'] == '2026-12-03T07:40:57+00:00'
+    assert detail(store, identity)['tracking'] == first['tracking']
+    assert request_check(store, identity)['command_id'] != verify['id']
