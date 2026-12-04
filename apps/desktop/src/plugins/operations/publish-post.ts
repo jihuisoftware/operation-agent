@@ -1,9 +1,11 @@
 import { type BrowserExecution } from './browser-execution'
 import { READINESS_MS } from './browser-timeouts'
 import type { BrowserTrace } from './browser-trace'
-import { waitForRead } from './browser-wait'
+import { BrowserReadinessError, waitForRead } from './browser-wait'
 import { computerPublish, type PublishAction } from './computer-publish'
 import type { Api, BrowserCommand, Policy } from './types'
+
+export class UploadNotReadyError extends Error {}
 
 interface PublishIO {
   execution: BrowserExecution
@@ -22,23 +24,47 @@ export async function publishPost(command: BrowserCommand, method: Policy['publi
   const content = command.payload.content
   const editor = 'https://creator.xiaohongshu.com/publish/publish?source=official'
 
+  const waitForImages = async () => {
+    try { await ready('assets-settled', content) }
+    catch (error) {
+      if (error instanceof BrowserReadinessError && error.code === 'PAGE_NOT_READY') {
+        throw new UploadNotReadyError('等待图片上传或处理超时，本次未点击发布')
+      }
+      throw error
+    }
+  }
+
   const upload = async () => {
     const assets = await Promise.all(content.asset_ids.map((id: string) => api(`/assets/${encodeURIComponent(id)}`)))
     await page('upload', { assets })
+    await waitForImages()
     await ready('post')
 
     return { image_count: assets.length }
   }
 
   const fill = async () => {
+    await page('dismiss-image-tip', {})
     await page('fill-post', content)
-    await ready('publish', content)
-
-    return page('validate-post', content)
+    await waitForImages()
+    return page('validate-post', {...content, report_upload_pending:true})
   }
 
   const submit = async () => {
-    return page('commit-post', content)
+    // A local preview may briefly appear before the platform starts processing the image.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await page('dismiss-image-tip', {})
+      await waitForImages()
+      try { await ready('publish', content) }
+      catch (error) {
+        if (error instanceof BrowserReadinessError && attempt > 0) throw new UploadNotReadyError('图片仍在处理，本次未点击发布')
+        throw error
+      }
+      const result = await page('commit-post', {...content, report_upload_pending:true})
+      if (result.state !== 'upload_pending' || result.submitted !== false) return result
+      await (sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))))(500)
+    }
+    throw new UploadNotReadyError('图片仍在处理，本次未点击发布')
   }
 
   if (method === 'computer_use') {

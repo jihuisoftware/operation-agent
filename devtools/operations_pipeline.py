@@ -51,7 +51,7 @@ def dependency_reason(data, task):
     if prior and prior['state'] != 'completed' and not usable_partial:
         return f"依赖步骤「{prior['title']}」未完成，不使用旧产物替代本轮结果"
     if task == 'publish' and not data.get('content_id'):
-        return '没有当前有效的已保存草稿，请先生成并检查内容，或勾选内容生产' if data.get('selected_tasks') is not None and not prior else '本轮没有保存可发布的内容版本'
+        return data.get('publish_skip_reason') or '本轮没有已审核排期的稿件'
     return ''
 
 

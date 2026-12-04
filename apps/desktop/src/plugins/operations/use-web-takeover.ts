@@ -19,23 +19,37 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
   const changing = useRef(false)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
 
-  const send = useCallback((active: boolean) => {
-    const request = () => api('/worker/takeover', { worker, active })
-    queue.current = queue.current.then(request, request)
-
-    return queue.current
+  const send = useCallback((active: boolean, onlyIfIdle = false) => {
+    const request = () => api<{ held: boolean; needs_confirmation?: boolean }>(onlyIfIdle ? '/worker/takeover-if-idle' : '/worker/takeover', { worker, active })
+    const result = queue.current.then(request, request)
+    queue.current = result
+    return result
   }, [api, worker])
 
-  const takeOver = useCallback(async () => {
+  const acquire = useCallback(async (allowInterrupt?: () => boolean) => {
     let current = ++revision.current
     const previous = manual.current
     manual.current = true
     changing.current = true
 
     try {
-      await send(true)
+      if (allowInterrupt) {
+        const result = await send(true, true)
+        if (revision.current !== current) return false
+        if (result.needs_confirmation) {
+          if (!allowInterrupt()) {
+            manual.current = previous
+            return false
+          }
+          await send(true)
+        } else if (!result.held) {
+          throw new Error('未能接管该账号的运营画面')
+        }
+      } else {
+        await send(true)
+      }
 
-      if (revision.current !== current) { return }
+      if (revision.current !== current) { return false }
       changing.current = false
       current = ++revision.current
       execution.current.context?.abort('已进入人工接管，停止当前网页任务', 'CONTROL_PAUSED')
@@ -44,15 +58,19 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
         if (revision.current === current) { onStatus(String(error)) }
       })
 
-      if (revision.current !== current || !manual.current) { return }
+      if (revision.current !== current || !manual.current) { return false }
       guest.style.pointerEvents = 'auto'
       onStatus('网页已接管，完成后点击结束接管')
+      return true
     } catch (reason) {
       if (revision.current === current) { manual.current = previous; throw reason }
+      return false
     } finally {
       if (revision.current === current && changing.current) { changing.current = false; revision.current += 1 }
     }
   }, [send, execution, guest, onStatus])
+
+  const takeOver = useCallback(async () => { await acquire() }, [acquire])
 
   const release = useCallback(async () => {
     const current = ++revision.current
@@ -79,5 +97,5 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
     onStatus(state.owned ? '网页正在人工接管，完成后点击结束接管' : state.held ? '其他窗口正在人工接管' : '接管已结束；如需手动操作，请重新接管')
   }, [guest, onStatus])
 
-  return { manual, revision, takeOver, release, reconcile }
+  return { manual, revision, takeOver, acquire, release, reconcile }
 }

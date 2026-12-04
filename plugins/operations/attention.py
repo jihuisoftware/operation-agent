@@ -4,9 +4,12 @@ from datetime import date
 
 from .policy import local_day, now_iso
 
-CONTENT = "json_extract(c.data,'$.state') IN ('needs_material','needs_review')"
+from .publication_status import UNVERIFIED_PUBLICATION_SQL
+from .revision_lineage import CURRENT
+
+CONTENT = CURRENT + " AND json_extract(c.data,'$.state') IN ('needs_material','needs_review')"
 SOURCES = {
-    'unverified': ('actions', "state IN ('submitted','unknown')"),
+    'unverified': ('actions', f"((kind='publish' AND {UNVERIFIED_PUBLICATION_SQL}) OR (kind!='publish' AND state IN ('submitted','unknown')))"),
     'content': ('objects c', "c.kind='content' AND " + CONTENT),
     'failed_today': ('runs', "day=? AND state='failed'"),
 }

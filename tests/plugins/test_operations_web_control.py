@@ -23,6 +23,20 @@ def configured(tmp_path, monkeypatch):
     return directory, store
 
 
+def test_note_takeover_checks_shared_account_work_before_changing_control(tmp_path, monkeypatch):
+    directory, store = configured(tmp_path, monkeypatch)
+    account = store.scope['account']
+    with directory.connection() as db:
+        db.execute("INSERT INTO account_leases VALUES (?,?,?,?,?)",
+                   (account, 'sibling-topic', 'desktop', 'collection', time.time() + 60))
+    assert readiness.takeover(store, 'viewer', True, only_if_idle=True)['needs_confirmation']
+    with directory.connection() as db:
+        assert not db.execute('SELECT 1 FROM account_holds').fetchone()
+        assert db.execute('SELECT command_id FROM account_leases').fetchone()[0] == 'collection'
+        db.execute('DELETE FROM account_leases WHERE account_id=?', (account,))
+    assert readiness.takeover(store, 'viewer', True, only_if_idle=True) == {'held': True}
+
+
 def test_expired_account_takeover_is_released_without_unpausing_plan(tmp_path, monkeypatch):
     directory, store = configured(tmp_path, monkeypatch)
     readiness.takeover(store, 'closed-window', True)

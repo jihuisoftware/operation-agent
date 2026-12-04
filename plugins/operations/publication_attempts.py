@@ -52,6 +52,12 @@ def command_unsent(db, command):
 
 def manually_cleared(db, action, command, commands):
     verified = json.loads(action['result']).get('manual_verification') or {}
+    if not verified and action.get('id'):
+        # A later interruption rewrites the action receipt; the operator's conclusion lives on
+        # as its own object and still bounds every command that started before it.
+        row = db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY rowid DESC LIMIT 1",
+                         (action['id'],)).fetchone()
+        verified = json.loads(row[0]) if row else {}
     if verified.get('state') != 'confirmed_not_published' or not verified.get('at'):
         return False
     if started(db, command, verified['at']):
@@ -85,7 +91,27 @@ def unsubmitted(db, action):
         return False
     if not commands:
         return unsent_receipt(result) and not submission_evidence(result)
-    return all(command_unsent(db, command) or manually_cleared(db, action, command, commands) for command in commands)
+    from .publication_precheck import precheck_failed
+    # A pre-check failure is the click-never-happened proof: its submit step started and failed
+    # with the upload guard's own error. Retrying such an attempt (the failed-state branch
+    # already trusts the same trace) must not be fenced like a possible submission.
+    return all(command_unsent(db, command) or precheck_failed(db, command)
+               or manually_cleared(db, action, command, commands) for command in commands)
+
+
+def retryable(db, action):
+    if action['state'] == 'failed':
+        result = json.loads(action['result'])
+        if result.get('error_code') == 'UPLOAD_NOT_READY':
+            from .publication_precheck import stopped_before_click
+            if stopped_before_click(db, action):
+                return True
+        rejected = result.get('rejected_command_id')
+        if rejected:
+            last = db.execute("SELECT id,state FROM commands WHERE kind='publish' AND action_id=? ORDER BY rowid DESC LIMIT 1",
+                              (action['id'],)).fetchone()
+            return bool(last and last['id'] == rejected and last['state'] not in {'queued', 'running'})
+    return unsubmitted(db, action)
 
 
 def guard(db, action, *, skip=None, scope=None):

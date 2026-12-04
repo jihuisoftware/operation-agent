@@ -16,7 +16,7 @@ def reconcile_pending(store, policy, day, now=None):
             action = json.loads(row['data'])
             if policy['account_id'] and action['account_id'] != policy['account_id']:
                 continue
-            if queue(db, row, version, now=now):
+            if queue(db, row, version, now=now, store=store):
                 queued += 1
             if queued >= 5:
                 break

@@ -24,6 +24,10 @@ def approval_policy(policy):
     return hashlib.sha256(encoded(retained).encode()).hexdigest()
 
 
+def human_approval_matches(release, policy):
+    return release.get("reviewer") == "human" and release.get("approval_policy") == approval_policy(policy)
+
+
 def account_key(store, db):
     if store.workspace:
         return db.execute(
@@ -32,7 +36,7 @@ def account_key(store, db):
     return "local"
 
 
-def settings(store, db, policy):
+def saved_calendar(store, db):
     key = "publish-calendar:" + account_key(store, db)
     row = db.execute(
         "SELECT data FROM directory.preferences WHERE id=?"
@@ -40,8 +44,21 @@ def settings(store, db, policy):
         else "SELECT data FROM objects WHERE id=?",
         (key,),
     ).fetchone()
-    if row:
-        return json.loads(row[0])
+    return json.loads(row[0]) if row else None
+
+
+def action_limit(store, db, kind, limits):
+    if kind == 'publish':
+        calendar = saved_calendar(store, db)
+        if calendar:
+            return calendar['limit']
+    return limits[kind]
+
+
+def settings(store, db, policy):
+    calendar = saved_calendar(store, db)
+    if calendar:
+        return calendar
     limits = (
         json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
         if store.workspace
@@ -195,7 +212,7 @@ def enforce_limit(store, db, policy):
         raise ValueError("已达到账号每日发布额度")
 
 
-def allocation(store, db, policy, now, release):
+def allocation(store, db, policy, now, release, *, requested=None):
     config = settings(store, db, policy)
     if (
         not policy["enabled"]
@@ -204,7 +221,10 @@ def allocation(store, db, policy, now, release):
         or (store.workspace and store.workspace.blocked(store.scope))
     ):
         return None, "发布已暂停，等待恢复"
-    if not config["slots"] or not config["limit"] or not policy["limits"]["publish"]:
+    selected_limit = config["limit"] if config["revision"] else None
+    if not policy["limits"]["publish"]:
+        return None, "运营计划中本主题的每日图文发布上限为 0"
+    if (not config["slots"] and requested is None) or not config["limit"]:
         return None, "等待设置可用的发布时段或额度"
     own = [r for r in entries(db) if r["content_id"] != release["content_id"]]
     account = account_key(store, db)
@@ -230,6 +250,7 @@ def allocation(store, db, policy, now, release):
         shared = json.loads(
             db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0]
         )
+        shared_limit = shared["publish"] if selected_limit is None else selected_limit
         shared_zone = ZoneInfo(shared.get("_timezone", policy["timezone"]))
         shared_days = Counter(s.astimezone(shared_zone).date() for s in stamps(own + others_list))
         for charged_day, count in db.execute(
@@ -237,26 +258,32 @@ def allocation(store, db, policy, now, release):
             (account,),
         ):
             shared_days[datetime.fromisoformat(charged_day).date()] += count
-    from .automatic_schedule import capacity
+    from .automatic_schedule import topic_capacity
 
-    for offset in range(366):
-        day = local.date() + timedelta(days=offset)
-        for clock in config["slots"]:
-            slot = datetime.fromisoformat(f"{day}T{clock}").replace(tzinfo=zone)
-            utc = slot.astimezone(UTC)
-            if (
-                utc <= now
-                or utc in reserved
-                or utc.astimezone(zone).replace(tzinfo=None) != slot.replace(tzinfo=None)
-            ):
-                continue
-            if store.workspace and shared_days[slot.astimezone(shared_zone).date()] >= shared["publish"]:
-                continue
-            topic_day = slot.astimezone(topic_zone).date()
-            if account_days[day] < config["limit"] and topic_days[topic_day] < capacity(
-                store, policy, topic_day.isoformat(), db, at=slot
-            ):
-                return utc.isoformat(), ""
+    slots = (datetime.fromisoformat(f"{local.date() + timedelta(days=offset)}T{clock}").replace(tzinfo=zone)
+             for offset in range(366) for clock in config["slots"])
+    for slot in (slots if requested is None else (requested.astimezone(zone),)):
+        day = slot.date()
+        utc = slot.astimezone(UTC)
+        if (
+            utc <= now
+            or utc in reserved
+            or utc.astimezone(zone).replace(tzinfo=None) != slot.replace(tzinfo=None)
+        ):
+            continue
+        if store.workspace and shared_days[slot.astimezone(shared_zone).date()] >= shared_limit:
+            if requested is not None:
+                return None, f"该账号 {slot.astimezone(shared_zone):%Y-%m-%d} 的共享发布额度已满（每日 {shared_limit} 篇）"
+            continue
+        topic_day = slot.astimezone(topic_zone).date()
+        if account_days[day] >= config["limit"]:
+            if requested is not None:
+                return None, f"该账号 {day} 的发布额度已满（每日 {config['limit']} 篇）"
+            continue
+        if topic_days[topic_day] < topic_capacity(policy, topic_day.isoformat(), db):
+            return utc.isoformat(), ""
+        if requested is not None:
+            return None, f"本主题 {topic_day} 的图文发布额度已满（每日 {policy['limits']['publish']} 篇）"
     return None, "当前可排日期额度已满，等待下一个可用时段"
 
 
@@ -269,16 +296,28 @@ def drain(store, now):
     version, policy = store.policy()
     with store.connection() as db:
         if not db.execute(
-            "SELECT 1 FROM objects WHERE kind='content_release' AND json_extract(data,'$.state')='waiting_slot' LIMIT 1"
+            "SELECT 1 FROM objects WHERE kind='content_release' AND (json_extract(data,'$.state')='waiting_slot' OR "
+            "(json_extract(data,'$.state')='scheduled' AND json_extract(data,'$.reviewer')='human' AND json_extract(data,'$.version')!=? AND json_extract(data,'$.approval_policy')=?)) LIMIT 1",
+            (version, approval_policy(policy)),
         ).fetchone():
             return
         db.execute("BEGIN IMMEDIATE")
+        from .policy import stored_policy
+        version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+        policy = stored_policy(json.loads(raw))
+        releases = entries(db)
+        for row in releases:
+            if (row["state"] == "scheduled" and row.get("version") != version
+                    and human_approval_matches(row, policy)
+                    and (not row.get("account_scope") or row["account_scope"] == account_key(store, db))):
+                db.execute("UPDATE objects SET data=json_set(data,'$.version',?) WHERE id=?",
+                           (version, "content-release:" + row["content_id"]))
         waiting = sorted(
-            (r for r in entries(db) if r["state"] == "waiting_slot"),
+            (r for r in releases if r["state"] == "waiting_slot"),
             key=lambda r: (r["reviewed_at"], r["content_id"]),
         )
         for row in waiting:
-            if row.get("reviewer") == "human" and row.get("approval_policy") == approval_policy(policy):
+            if human_approval_matches(row, policy):
                 row["version"] = version
             if row.get("version", version) != version:
                 row.update(state="needs_attention", detail="运营规则已变化，请重新审核")

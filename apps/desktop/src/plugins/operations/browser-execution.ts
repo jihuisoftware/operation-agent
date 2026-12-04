@@ -84,7 +84,9 @@ export class BrowserExecution {
   }
 
   block(value: ExecutionBlock | null | undefined) {
-    if (value && !['account', 'verify'].includes(this.command.kind) && !this.controller.signal.aborted && !this.ended) {
+    const collection = this.command.payload.readonly_inventory === 'xiaohongshu_collection'
+
+    if (value && (collection || !['account', 'verify'].includes(this.command.kind)) && !this.controller.signal.aborted && !this.ended) {
       this.inheritedBlock = value
       this.abort(value.error, value.error_code)
     }

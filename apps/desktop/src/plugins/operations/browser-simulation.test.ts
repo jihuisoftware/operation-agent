@@ -38,7 +38,7 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
       } else if (next.includes('/explore')) {
         document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a><button class="publish-btn">＋</button></nav>'
       } else {
-        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><button id="submit">发布</button><div class="image-list"></div>'
+        document.body.innerHTML = '<button>上传图文</button><input type="file" accept="image/png"><input placeholder="标题"><textarea placeholder="正文"></textarea><button id="submit">发布</button><div class="image-list img-preview-area"></div>'
         const upload = document.querySelector<HTMLInputElement>('input[type=file]')!
         Object.defineProperty(upload, 'files', { writable: true, value: [] })
         upload.addEventListener('change', () => {
@@ -249,4 +249,178 @@ it('separates a slow proxy page load from the script execution budget', async ()
   await vi.advanceTimersByTimeAsync(46000)
   expect(await result).toMatchObject({ state: 'logged_in', account_id: 'me' })
   expect(dispatchedWhileLoading).toEqual([false])
+})
+
+it.each(['search', 'read', 'changed-account'] as const)('collects only in the bound embedded session: %s', async mode => {
+  const home = 'https://www.xiaohongshu.com'
+  const path = '/explore/abc123abc123abc123abc123'
+  const events = new EventTarget()
+  let url = ''
+  const guest = {
+    getURL: () => url,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async (next: string) => {
+      url = next
+      vi.stubGlobal('location', new URL(url))
+      const account = mode === 'changed-account' && next.includes(path) ? 'other' : 'me'
+      document.body.innerHTML = `<nav><a href="${home}/user/profile/${account}">我</a></nav>`
+      if (next.includes('keyword=')) {
+        document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${path}?xsec_token=example">笔记</a></section>`)
+      } else if (next.includes(path)) {
+        document.body.insertAdjacentHTML('beforeend', '<h1 id="detail-title">游戏推荐</h1><div id="detail-desc">笔记正文</div>')
+      }
+      events.dispatchEvent(new Event('did-stop-loading'))
+    },
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  } as Guest
+  const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection',
+    operation: mode === 'search' ? 'search' : 'read', keyword: '游戏', url: home + path }
+  const pending = executeBrowser({ id: 'collection', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.runAllTimersAsync()
+  const result = await pending
+
+  if (mode === 'search') { expect(result.urls).toEqual([home + path + '?xsec_token=example']) }
+  if (mode === 'read') { expect(result).toMatchObject({ title: '游戏推荐', text: '笔记正文', account_id: 'me', url: home + path }) }
+  if (mode === 'changed-account') { expect(result).toMatchObject({ state: 'blocked', error_code: 'ACCOUNT_CHANGED' }) }
+})
+
+it('opens search cards through the signed search_result link instead of the bare explore cover link', async () => {
+  const home = 'https://www.xiaohongshu.com'
+  const id = 'abc123abc123abc123abc123'
+  const events = new EventTarget()
+  let url = ''
+  const guest = {
+    getURL: () => url,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async (next: string) => {
+      url = next
+      vi.stubGlobal('location', new URL(url))
+      document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+      if (next.includes('keyword=')) {
+        document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/explore/${id}">封面</a><a href="${home}/search_result/${id}?xsec_token=signed&xsec_source=">笔记</a></section>`)
+      }
+      events.dispatchEvent(new Event('did-stop-loading'))
+    },
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  } as Guest
+  const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
+  const pending = executeBrowser({ id: 'collection-search', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.runAllTimersAsync()
+  const result = await pending
+
+  expect(result.urls).toEqual([`${home}/search_result/${id}?xsec_token=signed&xsec_source=`])
+})
+
+it('reports one restricted note and returns to the search page instead of parking on /404', async () => {
+  const home = 'https://www.xiaohongshu.com'
+  const id = 'abc123abc123abc123abc123'
+  const search = `${home}/search_result?keyword=%E6%B8%B8%E6%88%8F`
+  const events = new EventTarget()
+  let url = ''
+  const guest = {
+    getURL: () => url,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async (next: string) => {
+      url = next
+      vi.stubGlobal('location', new URL(url))
+      document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+      if (next.includes(`/search_result/${id}`)) {
+        url = `${home}/404?source=/404/sec_x?redirectPath=${encodeURIComponent(`${home}/explore/${id}`)}&error_code=300031&error_msg=${encodeURIComponent('当前笔记暂时无法浏览')}`
+        vi.stubGlobal('location', new URL(url))
+        document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav><div class="error-page">当前笔记暂时无法浏览</div>'
+      } else if (next.includes('keyword=')) {
+        document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/search_result/${id}?xsec_token=signed">笔记</a></section>`)
+      }
+      events.dispatchEvent(new Event('did-stop-loading'))
+    },
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  } as Guest
+  const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'read',
+    url: `${home}/search_result/${id}?xsec_token=signed`, fallback_url: search }
+  const pending = executeBrowser({ id: 'collection-read', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.runAllTimersAsync()
+  const result = await pending
+
+  expect(result).toMatchObject({ state: 'unavailable', code: 'NOTE_UNAVAILABLE', account_id: 'me' })
+  expect(result.reason).toContain('300031')
+  expect(guest.getURL()).toBe(search)
+})
+
+it('treats a search page that lands on the platform 404 as a retrieval outage, not a restricted note', async () => {
+  const home = 'https://www.xiaohongshu.com'
+  const events = new EventTarget()
+  let url = ''
+  const guest = {
+    getURL: () => url,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async (next: string) => {
+      url = next
+      vi.stubGlobal('location', new URL(url))
+      document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+      if (next.includes('keyword=')) {
+        url = `${home}/404?source=/404/sec_search&error_code=300031`
+        vi.stubGlobal('location', new URL(url))
+        document.body.innerHTML += '<div class="error-page">当前内容暂时无法浏览</div>'
+      }
+      events.dispatchEvent(new Event('did-stop-loading'))
+    },
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  } as Guest
+  const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
+  const pending = executeBrowser({ id: 'collection-search-404', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.runAllTimersAsync()
+  const result = await pending
+
+  expect(result).toMatchObject({ state: 'blocked', error_code: 'SEARCH_UNAVAILABLE' })
+  expect(result.error).toContain('搜索结果页无法访问')
+})
+
+it.each(['unsigned', 'delayed', 'loading', 'logout', 'paused'] as const)('handles a pending collection search: %s', async mode => {
+  const home = 'https://www.xiaohongshu.com'
+  const id = 'abc123abc123abc123abc123'
+  const signed = `${home}/search_result/${id}?xsec_token=signed&xsec_source=pc_search`
+  const events = new EventTarget()
+  let url = ''
+  let held = false
+  const guest = {
+    getURL: () => url,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async (next: string) => {
+      url = next
+      vi.stubGlobal('location', new URL(url))
+      document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+      if (mode !== 'loading' && next.includes('keyword=')) {
+        document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/explore/${id}">封面</a></section>`)
+      }
+      events.dispatchEvent(new Event('did-stop-loading'))
+    },
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  } as Guest
+  const api = (async () => ({ version: 1, web_held: held, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+  const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
+  const pending = executeBrowser({ id: 'collection-bare-links', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(url).toContain('/search_result?keyword=')
+  if (mode === 'delayed') { document.querySelector('.note-item')!.insertAdjacentHTML('beforeend', `<a href="${signed}">笔记</a>`) }
+  if (mode === 'logout') { document.body.innerHTML = '<div class="login-container">手机登录 获取验证码</div>' }
+  if (mode === 'paused') { held = true }
+  await vi.runAllTimersAsync()
+  const result = await pending
+
+  if (mode === 'delayed') {
+    expect(result.urls).toEqual([signed])
+  } else {
+    const expected = { unsigned: 'SEARCH_UNAVAILABLE', loading: 'PAGE_NOT_READY', logout: 'AUTH_REQUIRED', paused: 'CONTROL_PAUSED' }
+    expect(result).toMatchObject({ state: 'blocked', error_code: expected[mode] })
+    expect(result.error.includes('xsec_token')).toBe(mode === 'unsigned')
+  }
 })

@@ -42,6 +42,7 @@ export function QuickSelection({ tasks, busy, available, onRun }: Props) {
     </div>
     <p className="text-sm">已选 {ordered.length} 项</p>
     {ordered.includes('dm') && <p className="text-sm">为当前主题已接收的评论和 @、新增关注生成 AI 方案，可在「互动 → 待审核」查看。赞和收藏仅展示。</p>}
+    {ordered.includes('publish') && <p className="text-sm">仅发布已人工审核、已排期且到达发布时间的稿件。</p>}
     {mode === 'quick' && ordered.some(id => ['publish','comment'].includes(id)) && <p className="text-sm text-muted-foreground">所选外部动作将直接与生产交互，每种最多执行 1 次；仅对本次选择授权，不改变日常计划。</p>}
     <p className="text-xs text-muted-foreground">快速模式采集仅抽样 1 条来源、检索最多 1 次；两种模式的模型调用次数均不限，仍检查模块、账号、素材、知识、暂停和每日动作额度。勾选“运营日报”才执行业务日报；未勾选时仍保存本批次诊断摘要。</p>
     {!available && <p className="text-sm text-muted-foreground">当前后台尚不支持统一按勾选项目执行，请更新并重启后台后再使用。</p>}

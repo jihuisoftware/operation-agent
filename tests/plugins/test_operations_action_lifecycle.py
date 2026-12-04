@@ -81,14 +81,94 @@ def test_reviewing_continues_beyond_three_checks_and_rejection_stops_with_notice
         assert tracking['state'] == 'active' and tracking['attempts'] == attempt + 1
         reconcile_pending(store, policy, '2026-11-01', now + timedelta(hours=attempt + 2))
     command = store.claim('desktop')
-    store.acknowledge(command['id'], 'desktop', {'state': 'submitted', 'evidence': '审核未通过',
+    store.acknowledge(command['id'], 'desktop', {'state': 'submitted', 'evidence': '审核未通过', 'note_id': 'new',
         'publication': {'execution': 'verified', 'platform': 'rejected', 'content': 'matched'}})
     reconcile_pending(store, policy, '2026-11-01', now + timedelta(days=1))
     assert store.claim('desktop') is None
     with store.connection() as db:
-        assert load(db, identity)['state'] == 'needs_attention'
+        from plugins.operations.publication_attempts import retryable
+        row = dict(db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone())
+        assert row['state'] == 'failed' and retryable(db, row)
+        assert load(db, identity)['state'] == 'done'
         notices = db.execute("SELECT data FROM events WHERE kind='publication_notice'").fetchall()
         assert len(notices) == 1 and json.loads(notices[0][0])['platform'] == 'rejected'
+    assert service.retry_action(store, identity)
+    with pytest.raises(ValueError):
+        service.retry_action(store, identity)
+
+
+def test_expired_undispatched_action_is_retryable_and_drops_its_latch(tmp_path):
+    """A command no desktop ever received must not read as a pending verification."""
+    from plugins.operations.action_details import detail
+    from plugins.operations.execution_pause import block
+    store, _ = setup_store(tmp_path)
+    identity = store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft',
+                                     'content': {'title': '固定标题', 'body': '固定正文', 'asset_ids': [], 'source_ids': []}}, 1)
+    with store.connection() as db:
+        db.execute('UPDATE commands SET expires=? WHERE action_id=?', (time.time() - 1, identity))
+    assert store.claim('desktop') is None
+    assert store.snapshot()['actions'][0]['state'] == 'blocked'
+    assert block(store)['error_code'] == 'COMMAND_EXPIRED'
+    view = detail(store, identity)
+    assert view['can_retry'] is True
+    assert view['issue']['kind'] == 'not_executed' and '可直接重新发布' in view['issue']['title']
+    service.retry_action(store, identity)
+    assert block(store) is None
+    claimed = store.claim('desktop')
+    assert claimed
+    assert claimed['kind'] == 'publish' and claimed['payload']['content']['title'] == '固定标题'
+
+
+def test_blocked_retry_after_a_precheck_stopped_attempt_stays_repeatable(tmp_path):
+    """The reported shape: the upload guard stopped before the click, then a retry the desktop
+    never received. The earlier attempt must not fence the block forever."""
+    from plugins.operations.action_details import detail
+    from plugins.operations.execution_pause import block
+    from plugins.operations.publication_precheck import conclude
+    store, _ = setup_store(tmp_path)
+    content = {'title': '固定标题', 'body': '固定正文', 'asset_ids': [], 'source_ids': []}
+    identity = store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': content}, 1)
+    stopped = store.claim('desktop')
+    assert stopped
+    error = '图片尚未完成上传或处理'
+    for phase in ('started', 'failed'):
+        store.put('browser_step', {'command_id': stopped['id'], 'name': 'submit', 'phase': phase, 'sequence': 7,
+                                   'error': None if phase == 'started' else error}, f'browser-step:{stopped["id"]}:{phase}')
+    store.acknowledge(stopped['id'], 'desktop', {'state': 'unknown', 'submitted': True, 'dispatch_state': 'submission_started',
+                                                 'error': error, 'error_code': 'BROWSER_UNAVAILABLE'})
+    with store.connection() as db:
+        from plugins.operations.publication_precheck import precheck_failed
+        row = dict(db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone())
+        last = dict(db.execute('SELECT rowid,* FROM commands WHERE action_id=? ORDER BY rowid DESC LIMIT 1', (identity,)).fetchone())
+        assert precheck_failed(db, last)
+        assert row['state'] == 'failed' and json.loads(row['result'])['error_code'] == 'UPLOAD_NOT_READY'
+    # The upload failure latches the account until a fresh preflight; the operator starts a new
+    # batch, whose read-only account probe clears it (`execution_preflight.verify_for_start`).
+    from plugins.operations.execution_pause import clear_block
+    with store.connection() as db:
+        clear_block(store, db)
+    undispatched = service.retry_action(store, identity)
+    with store.connection() as db:
+        db.execute('UPDATE commands SET expires=? WHERE id=?', (time.time() - 1, undispatched))
+    assert store.claim('desktop') is None
+    assert store.snapshot()['actions'][0]['state'] == 'blocked'
+    assert block(store)['error_code'] == 'COMMAND_EXPIRED'
+    view = detail(store, identity)
+    assert view['can_retry'] is True and view['issue']['kind'] == 'not_executed'
+    service.retry_action(store, identity)
+    assert block(store) is None
+
+
+def test_expiry_latch_clears_only_for_undispatched_commands(tmp_path):
+    from plugins.operations.execution_pause import block, clear_expiry, set_block
+    store, _ = setup_store(tmp_path)
+    with store.connection() as db:
+        set_block(store, db, {'error_code': 'AUTH_REQUIRED', 'error': '账号已退出，请重新登录后手动继续'})
+        assert clear_expiry(store, db) == '账号已退出，请重新登录后手动继续'
+        assert block(store, db)['error_code'] == 'AUTH_REQUIRED'
+        set_block(store, db, {'error_code': 'COMMAND_EXPIRED', 'submitted': False, 'error': '桌面未接收任务'})
+        assert clear_expiry(store, db) is None
+        assert block(store, db) is None
 
 
 def test_final_snapshot_survives_source_and_policy_edits(tmp_path):
@@ -231,3 +311,77 @@ def test_concurrent_manual_checks_share_one_readonly_command(tmp_path):
     assert ids[0] == ids[1]
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM commands WHERE kind='verify'").fetchone()[0] == 1
+
+
+def test_legacy_upload_check_failure_is_reconciled_only_with_the_matching_submit_trace(tmp_path):
+    from plugins.operations.publication_attempts import retryable
+    store, policy = setup_store(tmp_path)
+    action = {'kind':'publish', 'account_id':'me', 'target':'upload-test', 'content':{'title':'稿件','body':'正文','asset_ids':[],'source_ids':[]}}
+    ident = store.reserve_action(action, 1)
+    cmd = store.claim('desktop')
+    reason = '图片尚未完成上传或处理'
+    store.acknowledge(cmd['id'], 'desktop', {'state':'unknown','submitted':True,'error':reason})
+    check = store.claim('desktop')
+    store.acknowledge(check['id'], 'desktop', {'state':'unknown','error_code':'PUBLICATION_NOT_VISIBLE'})
+    with store.connection() as db:
+        assert db.execute('SELECT state FROM actions WHERE id=?',(ident,)).fetchone()[0] == 'unknown'
+    for phase in ('started','failed'):
+        store.put('browser_step', {'command_id':cmd['id'],'sequence':5,'phase':phase,'name':'submit','error':'Error: ' + reason})
+    reconcile_pending(store, policy, '2026-12-02')
+    with store.connection() as db:
+        row = dict(db.execute('SELECT * FROM actions WHERE id=?',(ident,)).fetchone())
+        assert row['state'] == 'failed' and retryable(db, row)
+        assert json.loads(row['result'])['submitted'] is False
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+
+
+def test_expired_verify_finishes_once_and_retry_receipt_is_visible(tmp_path):
+    from plugins.operations.action_details import detail
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    old = store.claim('desktop')
+    with store.connection() as db:
+        db.execute('UPDATE commands SET expires=? WHERE id=?', (time.time()-1, old['id']))
+    assert store.command(old['id'])['state'] == 'done'
+    assert detail(store, identity)['tracking']['attempts'] == 1
+    new = request_check(store, identity)['command_id']
+    assert new != old['id'] and store.claim('desktop')['id'] == new
+    store.acknowledge(new, 'desktop', {'state':'unknown','error_code':'PUBLICATION_NOT_VISIBLE',
+                                      'publication':{'execution':'submitted','platform':'unknown','content':'unknown'}})
+    view = detail(store, identity)
+    assert view['tracking']['state'] == 'active' and view['tracking']['attempts'] == 2
+
+
+def test_proven_pre_submission_stop_is_failed_without_platform_rejection(tmp_path):
+    store, _ = setup_store(tmp_path)
+    identity = store.reserve_action({'kind':'publish','account_id':'me','target':'stopped',
+                                    'content':{'title':'稿件','asset_ids':[]}}, 1)
+    cmd = store.claim('desktop')
+    store.acknowledge(cmd['id'], 'desktop', {'state':'unknown','submitted':False,'dispatch_state':'read_only'})
+    row = store.snapshot()['actions'][0]
+    assert row['id'] == identity and row['state'] == 'failed'
+    assert json.loads(row['result'])['error_code'] == 'NOT_SUBMITTED'
+
+
+def test_old_checking_tracker_uses_finished_negative_receipt_once(tmp_path):
+    from plugins.operations.action_details import detail
+    from plugins.operations.review_queue import accept, mark_running
+    from plugins.operations.review_recovery import TIMEOUT
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    verify = store.claim('desktop')
+    with store.connection() as db:
+        cmd = db.execute('SELECT * FROM commands WHERE id=?', (verify['id'],)).fetchone()
+        accept(db, cmd, TIMEOUT)
+        mark_running(db, cmd)
+        receipt = {'state':'submitted', 'error_code':'PUBLICATION_NOT_VISIBLE',
+                   'publication':{'execution':'submitted','platform':'unknown','content':'unknown'}}
+        db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(receipt), cmd['id']))
+        db.execute("INSERT INTO events(at,kind,data) VALUES (?,'browser_step',?)", (
+            '2026-12-03T07:40:57+00:00', encoded({'command_id':cmd['id'], 'name':'execution','phase':'failed'})))
+    first = detail(store, identity)
+    assert first['issue']['title'] == '核对已结束：未找到目标笔记'
+    assert first['tracking']['state'] not in ('checking', 'queued')
+    assert first['tracking']['checked_at'] == '2026-12-03T07:40:57+00:00'
+    assert detail(store, identity)['tracking'] == first['tracking']
+    assert request_check(store, identity)['command_id'] != verify['id']

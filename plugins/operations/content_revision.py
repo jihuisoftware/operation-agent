@@ -68,6 +68,32 @@ def revised_cover(store, parent, proposed, *, regenerate_magazine=True):
     return with_candidate(store, proposed, parent, replace=replace)
 
 
+def replace_revision(store, draft, proposed, version):
+    from .content_edits import write
+    from .content_release import fingerprint, load
+    from .folder_files import flush, queue
+    from .revision_lineage import require_current
+    identity = draft['id']
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        require_current(db, identity)
+        current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+        if fingerprint(current) != fingerprint(draft) or db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0] != version:
+            raise ValueError('稿件或规则已变化，请刷新后修订')
+        if (load(db, identity) or {}).get('state') not in (None, 'cancelled') or db.execute(
+                "SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?", (identity,)).fetchone():
+            raise ValueError('稿件已排期或已有发布记录，停止修订')
+        # Preserve the attempt counter, provenance and any manual release requirement.
+        inherited = ('auto_revision_attempts', 'require_operator_release', 'authorship', 'scope_topic',
+                     'business_id', 'topic_id', 'debug_id', 'run_id', 'manual_run_id')
+        value = {**{k: current[k] for k in inherited if k in current}, **proposed, 'id': identity}
+        write(db, identity, current, value)
+        pending_file = queue(store, db, 'content', identity, value)
+    if pending_file:
+        flush(store, 'content', identity)
+    return value
+
+
 def revise(store, policy, day, version, draft, sources):
     from .content import validate_content, public_history
     from . import content_writer
@@ -112,9 +138,17 @@ def revise(store, policy, day, version, draft, sources):
     evidence = [row for row in draft.get('organized_evidence', []) if row['id'] in proposed['source_ids']]
     child = {**proposed, **inputs.fields(draft, ('analysis_context', 'selected_topic', 'production_input', 'writing_outline_id', 'draft_mode', 'cover_origin', 'visual_required', 'designer_required', 'designer_background_job', 'designer_applied_title', 'template_fallback', 'review_policy_revision')),
              'day': day, 'version': version, 'created': now_iso(), 'ready': False, 'state': 'needs_review', 'review_pending': True,
-             'quality': {'pass': False, 'reason': '修订版本已保存，等待复检'}, 'parent_content_id': draft['id'],
+             'quality': {'pass': False, 'reason': '修订版本已保存，等待复检'},
              'revision_root_id': attempt['root_id'], 'revision_index': attempt['revision'], 'revision_reason': draft['quality'],
              'organized_evidence': evidence, 'organization_ids': [row['organization_id'] for row in evidence]}
-    child['id'] = store.put('content', child)
+    if draft.get('designer_required') and (draft['body'] != proposed['body'] or draft['title'] != proposed['title']):
+        from .designer_workflow import article_images
+        if article_images(draft):
+            child.pop('designer_applied_title', None)
+    try:
+        child = replace_revision(store, draft, child, version)
+    except ValueError as exc:
+        finish(store, attempt, state='failed', error=str(exc))
+        raise
     finish(store, attempt, state='completed', content_id=child['id'])
     return child, ''

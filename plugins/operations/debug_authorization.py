@@ -88,12 +88,22 @@ def model_policy(store, policy, kind):
 
 def reservation_policy(store, db, policy, action, version):
     action.pop('debug_authorization', None)
+    target = (action.get('content') or {}).get('kanban_target') if action['kind'] == 'publish' else None
+    if target:
+        from .kanban_receipts import account_problem
+        if not action.get('release_revision', action.get('human_review')):
+            raise ValueError('看板稿件等待主题审核与排期')
+        problem = account_problem(db, store.scope['business_id'], target, action['account_id'])
+        if problem:
+            raise ValueError(problem)
     grant = current_grant(store, db, version, action['kind'], policy)
-    if action['kind'] == 'publish' and action.get('release_revision', action.get('human_review')):
+    from .content_release import requires_review
+    if action['kind'] == 'publish' and (requires_review(action) or getattr(store, 'debug_id', None)):
         from .content_release import authorization
         if not authorization(store, db, action, version, policy):
             raise ValueError('稿件尚未审核、未到发布时间或审核已失效')
-        return {**policy, 'allowed': {**policy['allowed'], 'publish': True}}
+        if not getattr(store, 'debug_id', None):
+            return {**policy, 'allowed': {**policy['allowed'], 'publish': True}}
     if not grant:
         batch = getattr(store, 'debug_id', None)
         row = db.execute("SELECT data FROM objects WHERE id=? AND kind='debug_run'", (batch,)).fetchone() if batch else None
@@ -113,7 +123,8 @@ def may_dispatch(store, db, command, action, version, policy):
     if command['kind'] not in {'publish', 'interact'}:
         return True
     data = json.loads(action['data'])
-    if data.get('release_revision', data.get('human_review')):
+    from .content_release import requires_review
+    if requires_review(data):
         from .content_release import authorization
         if not authorization(store, db, data, version, policy):
             db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (command['id'],))

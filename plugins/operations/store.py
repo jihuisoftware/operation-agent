@@ -326,7 +326,9 @@ class Store:
                 from .account_calendar import enforce_limit
                 if not reused:
                     enforce_limit(self, db, policy)
-            if count >= policy["limits"][action["kind"]] and not (reused and 0 < count <= policy["limits"][action["kind"]]):
+            from .account_calendar import action_limit
+            limit = min(policy["limits"][action["kind"]], action_limit(self, db, action["kind"], policy["limits"]))
+            if count >= limit and not (reused and 0 < count <= limit):
                 raise ValueError("达到每日动作额度")
             from .publication_snapshot import capture
             action = capture(db, action, version, policy)
@@ -442,8 +444,12 @@ class Store:
             db.execute('BEGIN IMMEDIATE')
         from .review_queue import accept
         expired = db.execute("SELECT * FROM commands WHERE kind='verify' AND state IN ('queued','running') AND expires<?", (time.time(),)).fetchall()
+        from .review_recovery import TIMEOUT
+        from .workspace_execution import release_account
         for command in expired:
-            accept(db, command, {'state': 'unknown', 'error': '只读核对超时', 'evidence': '等待重新连接后核对'})
+            db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(TIMEOUT), command['id']))
+            accept(db, command, TIMEOUT)
+            release_account(self, db, command['id'], command['worker'])
         from .command_interruptions import expire
         expire(self, db)
         from .workspace_execution import sync_actions

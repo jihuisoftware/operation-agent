@@ -7,7 +7,7 @@ import type { Guest } from './types'
 function noteIdentity(url: URL) {
   if (url.origin !== 'https://www.xiaohongshu.com') { return undefined }
 
-  return url.pathname.match(/^\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/([a-f\d]{24})\/?$/i)?.[1].toLowerCase()
+  return url.pathname.match(/^\/(?:explore|search_result|discovery\/item|user\/profile\/[^/]+)\/([a-f\d]{24})\/?$/i)?.[1].toLowerCase()
 }
 
 function matchesDocument(actual: string, target: URL) {

@@ -14,6 +14,8 @@ from plugins.operations.store import Store
 def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("development:\n  operations_debug: true\n")
+    from tests.plugins.operations_support import install_test_designer
+    install_test_designer(monkeypatch)
     store = Store()
     policy = deepcopy(DEFAULT)
     policy.update(enabled=True, topic="步行", goal="路线资料", account_id="me",
@@ -55,7 +57,9 @@ def environment(tmp_path, monkeypatch):
 
 def model(**kwargs):
     data = json.loads(kwargs["messages"][1]["content"])
-    if data.get('task') == 'industry_analysis':
+    if 'allowed' in data and 'message' in data:
+        result = {'actions': [], 'reply': '', 'reason':'留给人工审核'}
+    elif data.get('task') == 'industry_analysis':
         from tests.plugins.operations_support import industry_response as finding
         result = finding(data)
     elif data.get("task") == "organize_sources":
@@ -67,7 +71,7 @@ def model(**kwargs):
         result = {"pass": True, "reason": "来源一致"}
     elif "assets" in data:
         assert data["selected_topic"]["title"] == "步行路线"
-        result = {"title": "步行路线", "body": "开放时间为九点。", "asset_ids": ["image"], "source_ids": [data["sources"][0]["id"]]}
+        result = {"title": "步行路线", "body": "开放时间为九点。", "asset_ids": [a["id"] for a in data["assets"][:1]], "source_ids": [data["sources"][0]["id"]]}
     else:
         result = {"topics": [{"title": "步行路线", "reason": "有来源", "source_ids": [data["sources"][0]["id"]]}]}
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))], usage=None)
@@ -85,18 +89,15 @@ def test_complete_pipeline_persists_lineage_receipts_and_report_without_replay(e
     monkeypatch.setattr(debug.workflow, "produce", produce)
     body = {"task": "pipeline", "tasks": list(debug.TASKS), "version": 1, "request_id": "full"}
     result = debug.execute(body)
-    assert result["state"] == "completed", result["detail"]
-    assert [p["kind"] for p in submitted] == ["publish", "comment", "reply", "dm", "follow"]
-    assert submitted[0]["content"]["id"] == result["content_id"]
-    assert submitted[0]["content"]["selected_topic"]["title"] == "步行路线"
+    assert next(step for step in result['steps'] if step['id'] == 'publish')['state'] == 'skipped'
+    assert not any(p.get('kind') == 'publish' for p in submitted)
     assert debug.execute(body) == result
-    assert len(submitted) == 5
     detail = debug.detail(result["id"])
     assert {e["data"]["step_id"] for e in detail["events"] if e["kind"] == "pipeline_step_end"} == set(debug.TASKS)
     assert all(s["started"] and s["ended"] and s["duration_ms"] >= 0 for s in result["steps"])
     assert len({s["run_id"] for s in result["steps"]}) == len(debug.TASKS)
     assert all(a["result"]["evidence"] == "模拟页面回执" for a in detail["actions"])
-    assert "已核对成功 5 次" in store.objects("report")[0]["markdown"]
+    assert "已核对成功 1 次" in store.objects("report")[0]["markdown"]
     assert store.policy()[0] == 1
 
 
@@ -110,7 +111,7 @@ def test_unverified_receipt_is_not_a_pipeline_pass_and_is_kept_in_report(environ
     monkeypatch.setattr(Store, "acknowledge", acknowledge)
     result = debug.execute({"task": "pipeline", "tasks": list(debug.TASKS), "version": 1, "request_id": "unknown"})
     assert result["state"] == "needs_attention"
-    assert result["external_actions"] == {"total": 5, "confirmed": 0}
+    assert result["external_actions"] == {"total": 1, "confirmed": 0}
     assert "已核对成功 0 次" in store.objects("report")[0]["markdown"]
     assert all(a["state"] == "submitted" for a in debug.detail(result["id"])["actions"])
 
@@ -122,7 +123,7 @@ def test_failed_topics_blocks_old_content_publish_but_independent_steps_and_repo
     from agent import auxiliary_client
     def fail_topics(**kwargs):
         data = json.loads(kwargs["messages"][1]["content"])
-        if "candidates" not in data and data.get('task') not in ('organize_sources', 'industry_analysis'):
+        if "candidates" not in data and "allowed" not in data and data.get('task') not in ('organize_sources', 'industry_analysis'):
             raise ValueError("选题模型不可用")
         return model(**kwargs)
     monkeypatch.setattr(auxiliary_client, "call_llm", fail_topics)
@@ -132,7 +133,7 @@ def test_failed_topics_blocks_old_content_publish_but_independent_steps_and_repo
     assert steps["topics"]["state"] == "failed"
     assert steps["content"]["state"] == steps["publish"]["state"] == "skipped"
     assert steps["report"]["state"] == "completed"
-    assert {p["kind"] for p in submitted} == {"comment", "reply", "dm", "follow"}
+    assert {p["kind"] for p in submitted} == {"comment"}
     assert "ValueError: 选题模型不可用" in str(debug.detail(result["id"])["events"])
     assert "选题模型不可用" in store.objects("report")[0]["markdown"]
 
@@ -186,7 +187,7 @@ def test_quick_pipeline_covers_internal_modules_but_respects_disabled_external_m
     steps = {step["id"]: step for step in result["steps"]}
     assert all("模块未启用" not in steps[key]["detail"] for key in internal)
     assert all(steps[key]["state"] == "completed" for key in internal)
-    assert all("模块未启用" in steps[key]["detail"] for key in ("publish", "comment", "reply", "dm", "follow"))
+    assert all("模块未启用" in steps[key]["detail"] for key in ("publish", "comment", "reply", "follow"))
     assert steps["report"]["state"] == "completed"
     assert not submitted
     assert store.run_options is None
@@ -218,7 +219,7 @@ def test_debug_pipeline_finishes_model_stages_after_daily_budget_is_exhausted(en
     events = debug.detail(result['id'])['events']
     assert len([event for event in events if event['kind'] == 'model_call']) > 12
     if mode == 'quick':
-        assert {row['kind'] for row in submitted} == {'publish', 'comment', 'reply', 'dm', 'follow'}
+        assert {row['kind'] for row in submitted} == {'comment'}
     with store.workspace.connection() as db:
         assert db.execute("SELECT sum(amount) FROM charges WHERE kind='model'").fetchone()[0] == 1
     assert store.policy() == (2, policy)
@@ -256,9 +257,9 @@ def test_quick_live_pipeline_executes_once_without_enabling_standing_permissions
     monkeypatch.setattr(debug.DebugStore, 'command', checked_consume)
     body = {'task': 'pipeline', 'tasks': list(debug.TASKS), 'mode': 'quick', 'external_actions': 'execute_once', 'version': 2, 'request_id': 'live-once'}
     result = debug.execute(body)
-    assert result['state'] == 'completed', result['detail']
-    assert [row['kind'] for row in submitted] == ['publish', 'comment', 'reply', 'dm', 'follow']
-    assert debug.execute(body) == result and len(submitted) == 5
+    assert result['state'] == 'needs_attention', result['detail']
+    assert [row['kind'] for row in submitted] == ['comment']
+    assert debug.execute(body) == result and len(submitted) == 1
     assert store.policy() == (2, policy)
     actions = debug.detail(result['id'])['actions']
     assert all(row['data'].get('debug_authorization') for row in actions)
@@ -268,7 +269,7 @@ def test_quick_live_pipeline_executes_once_without_enabling_standing_permissions
         debug.execute({**body, 'mode': 'normal', 'external_actions': None})
 
 
-def test_ended_quick_grant_cannot_dispatch_a_late_command(environment, monkeypatch):
+def test_quick_grant_cannot_queue_unreviewed_post(environment, monkeypatch):
     store, submitted = environment
     version, policy = store.policy()
     policy['allowed'] = {kind: False for kind in policy['allowed']}
@@ -278,37 +279,21 @@ def test_ended_quick_grant_cannot_dispatch_a_late_command(environment, monkeypat
     monkeypatch.setattr(debug.workflow, 'browser', lambda *args, **kwargs: {'state': 'submitted', 'evidence': '模拟等待派发'})
     result = debug.execute({'task': 'publish', 'mode': 'quick', 'external_actions': 'execute_once', 'version': 2, 'request_id': 'late'})
     actions = debug.detail(result['id'])['actions']
-    assert len(actions) == 1
+    assert not actions
     assert store.claim('late-worker') is None
-    with store.connection() as db:
-        assert db.execute('SELECT state FROM actions WHERE id=?', (actions[0]['id'],)).fetchone()[0] == 'cancelled'
     assert store.policy() == (2, policy)
 
 
-def test_text_draft_gets_original_cover_and_debug_can_publish(environment):
+def test_text_draft_with_generated_cover_still_waits_for_approval(environment):
     store, submitted = environment
     with store.connection() as db:
         db.execute("DELETE FROM objects WHERE kind='asset'")
     with store.workspace.connection() as db:
         db.execute("DELETE FROM resources WHERE kind='asset'")
-    # Keep the real production/checking services but return an unillustrated draft.
-    from agent import auxiliary_client
-    from unittest.mock import patch
-
-    def text_only(**kwargs):
-        result = model(**kwargs)
-        data = json.loads(kwargs['messages'][1]['content'])
-        if 'assets' in data and 'content' not in data:
-            content = json.loads(result.choices[0].message.content)
-            content['asset_ids'] = []
-            result.choices[0].message.content = json.dumps(content)
-        return result
-
-    with patch.object(auxiliary_client, 'call_llm', text_only):
-        result = debug.execute({'task': 'pipeline', 'tasks': list(debug.TASKS), 'mode': 'quick', 'external_actions': 'execute_once', 'version': 1, 'request_id': 'draft-without-image'})
+    result = debug.execute({'task': 'pipeline', 'tasks': list(debug.TASKS), 'mode': 'quick', 'external_actions': 'execute_once', 'version': 1, 'request_id': 'draft-without-image'})
     steps = {step['id']: step for step in result['steps']}
     assert steps['content']['state'] == 'completed'
     assert steps['content']['result']['content_id'] and steps['content']['result']['ready']
-    assert steps['publish']['state'] == 'completed'
-    assert store.objects('content')[0]['cover_origin'] == 'generated_typography'
-    assert sum(row['kind'] == 'publish' for row in submitted) == 1
+    assert steps['publish']['state'] == 'skipped'
+    assert store.objects('content')[0]['cover_origin'] in ('generated_typography','designer')
+    assert sum(row['kind'] == 'publish' for row in submitted) == 0

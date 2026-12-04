@@ -7,17 +7,22 @@ from .content_release import manuscript, load, review
 from .automatic_review import decision_current
 
 
-def capacity(store, policy, day, db, *, at=None):
-    limit = policy['limits']['publish']
+def topic_capacity(policy, day, db):
     used = db.execute("SELECT count(DISTINCT coalesce(json_extract(data,'$.publication_reservation_id'),id)) FROM actions WHERE kind='publish' AND day=? AND state!='cancelled'", (day,)).fetchone()[0]
-    remaining = max(0, limit - used)
+    return max(0, policy['limits']['publish'] - used)
+
+
+def capacity(store, policy, day, db, *, at=None):
+    remaining = topic_capacity(policy, day, db)
     if store.workspace:
+        from .account_calendar import saved_calendar
+        calendar = saved_calendar(store, db)
         limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
         account = store.scope['account'] if 'account' in store.scope else store.workspace.resolve(store.scope['business_id'], store.scope['id'])['account']
         instant = at or datetime.fromisoformat(day + 'T12:00:00').replace(tzinfo=ZoneInfo(policy['timezone']))
         shared_day = instant.astimezone(ZoneInfo(limits.get('_timezone', 'Asia/Shanghai'))).date().isoformat()
         charged = db.execute("SELECT coalesce(sum(amount),0) FROM directory.charges WHERE day=? AND kind='publish' AND account_id=?", (shared_day, account)).fetchone()[0]
-        remaining = min(remaining, max(0, limits['publish'] - charged))
+        remaining = min(remaining, max(0, (calendar['limit'] if calendar else limits['publish']) - charged))
     return remaining
 
 
@@ -55,6 +60,8 @@ def schedule_pending(store, now):
     settings = get(store)
     if settings['mode'] == 'manual':
         return
+    from .kanban_review import review_next
+    review_next(store, settings)
     with store.connection() as db:
         rows = db.execute("SELECT id FROM objects c WHERE kind='content' "
             "AND json_extract(data,'$.automatic_review.approved')=1 "

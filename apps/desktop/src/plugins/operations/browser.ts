@@ -5,6 +5,7 @@ import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
+import { collectionPage, readCollection } from './collection-page'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
 import { inspectLoginPage } from './login-page'
@@ -13,8 +14,8 @@ import { xhsPage } from './page'
 import { xhsReady } from './page-ready'
 import { publicationBaseline, resolvePublication, submissionReceipt } from './publication'
 import { publicationPage } from './publication-page'
-import { xhsPublishControl } from './publish-control'
-import { publishPost } from './publish-post'
+import { xhsImagesReady, xhsPublishControl } from './publish-control'
+import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 
 const HOME = 'https://www.xiaohongshu.com'
@@ -102,7 +103,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     const identity = await confirmLogin(
       () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')})`), '网页脚本：登录识别', sleep),
-      () => guest.getURL(), execution, operation === 'account', sleep
+      () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep
     )
 
     if (operation === 'account') { return identity }
@@ -110,10 +111,18 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     execution.observe(identity.state, identity.account_id)
     execution.assert()
 
+    if (operation === 'collection') {
+      if (identity.state !== 'logged_in' || !data.account_id || identity.account_id !== data.account_id) {
+        throw new BrowserExecutionError('未确认当前页面的采集账号，请检查内嵌窗口', 'BROWSER_UNAVAILABLE')
+      }
+      return pageScript(guest, execution, () => evaluateGuest(guest,
+        `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`), '读取小红书笔记资料', sleep)
+    }
+
     if (operation === 'ready') {
       return pageScript(guest, execution, () => evaluateGuest(
         guest,
-        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
       ), `网页脚本：${data.phase}就绪`, sleep)
     }
 
@@ -127,7 +136,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (data.kind === 'follow') data = { ...data, follow_terms: initial.policy.follow_terms }
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
-      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}))`
+      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
     ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction'].includes(operation) ? check : undefined)
   }
 
@@ -212,6 +221,9 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (command.kind === 'account') {
       if (!payload.readonly_inventory) { return identity }
+      if (payload.readonly_inventory === 'xiaohongshu_collection') {
+        return await readCollection(payload, initial.policy.modules.research, navigate, page, execution, sleep)
+      }
       if (payload.readonly_inventory === 'notifications') {
         return trace.step('inventory', async () => ({
           ...identity, ...await readNotifications(payload.notification_source, identity.account_id, guest, execution, navigate, locations.reply, sleep)
@@ -312,6 +324,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 }
 
 function failureReceipt(execution: BrowserExecution, error: unknown, receipt: Record<string, any>, baseline: unknown) {
+  if (error instanceof UploadNotReadyError) {
+    return {state:'failed', submitted:false, dispatch_state:'not_started', error_code:'UPLOAD_NOT_READY',
+      error:error.message, baseline}
+  }
   const result = execution.failure(error)
 
   if (result.submitted && receipt.state && receipt.state !== 'unknown') { result.state = 'submitted' }

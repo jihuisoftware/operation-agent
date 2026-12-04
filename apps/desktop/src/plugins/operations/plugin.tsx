@@ -34,7 +34,7 @@ import { WorkspacePage } from './workspace-page'
 import { WorkspaceNavigationGuard } from './workspace-navigation-guard'
 import { WorkspacePicker } from './workspace-picker'
 import { changeProfile } from './writing/journal'
-import { WritingPage } from './writing/page'
+import { CreationPage, LegacyWriter } from './writing/page'
 
 declare const __OPERATIONS_DEBUG__: boolean
 
@@ -46,7 +46,9 @@ export default {
     registerAssistantRefresh(ctx)
     ctx.register({id:'assistant-cards',area:COMPOSER_AREAS.top,render:()=> <AssistantCards ctx={ctx} />})
     ctx.onDispose(onProfileCacheChange(change => { void changeProfile(change).catch(error => console.error('写作草稿恢复副本更新失败', error)) }))
-    ctx.register({ id: 'writing', area: ROUTES_AREA, title: '写作草稿', data: { path: '/content/write' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <WritingPage ctx={scoped} />}</WorkspacePage> })
+    ctx.register({ id: 'writing', area: ROUTES_AREA, title: '写作草稿', data: { path: '/content/write' }, render: () => <LegacyWriter /> })
+    ctx.register({ id: 'creation', area: ROUTES_AREA, title: '创作', data: { path: '/create' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <CreationPage ctx={scoped} />}</WorkspacePage> })
+    ctx.register({ id: 'creation-nav', area: SIDEBAR_NAV_AREA, data: { path: '/create', label: '创作', codicon: 'edit' } satisfies SidebarNavContribution })
     ctx.register({ id: 'interruption', area: ROUTES_AREA, title: '原始执行记录', data: { path: '/operations-interruption' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <PauseDetailsPage ctx={scoped} />}</WorkspacePage> })
     ctx.register({ id: 'workspace-picker', area: SIDEBAR_TOP_AREA, render: () => <WorkspacePicker ctx={ctx} /> })
     ctx.register({
@@ -84,7 +86,8 @@ export default {
       id: 'navigation-order',
       area: SIDEBAR_NAV_PREFS_AREA,
       data: {
-        home: '/overview',
+        home: '/create',
+        homeOnLaunch: true,
         hide: ['upcoming', 'activity', 'artifacts'],
         order: [
           'operations:overview-nav',
@@ -93,6 +96,7 @@ export default {
           'operations:analysis-nav',
           'operations:content-nav',
           'operations:interactions-nav',
+          'operations:creation-nav',
           'new-session',
           'operations:accounts-nav',
           'operations:settings-nav',

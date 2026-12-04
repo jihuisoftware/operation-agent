@@ -68,6 +68,31 @@ PLATFORM_PUBLISHED_SQL = """(
 )"""
 
 
+# Classify the search outcome for display, independently of delivery and retry authorization.
+def _checked_manager_tabs(path):
+    return " AND ".join(f"json_extract(result,'{path}[{index}]')='{label}'"
+                        for index, label in enumerate(('已发布', '审核中', '未通过')))
+
+
+CHECK_FAILED_SQL = f"""(
+    state IN ('submitted','unknown')
+    AND coalesce(json_extract(result,'$.publication.platform'),'unknown')='unknown'
+    AND json_extract(result,'$.last_check.error_code')='PUBLICATION_NOT_VISIBLE'
+    AND json_extract(result,'$.last_check.error') IS NULL
+    AND (
+        (json_extract(result,'$.last_check.candidate_count')=0
+         AND {_checked_manager_tabs('$.last_check.manager_filters')})
+        OR (json_type(result,'$.last_check.manager_filters') IS NULL
+            AND json_extract(result,'$.last_check.evidence')='创作中心已检查已发布、审核中、未通过；尚未定位到可验证的目标笔记'
+            AND json_extract(result,'$.candidate_count')=0
+            AND {_checked_manager_tabs('$.manager_filters')})
+    )
+)"""
+
+# IS NOT TRUE also admits old receipts with missing (SQL NULL) evidence fields.
+UNVERIFIED_PUBLICATION_SQL = f"(state IN ('submitted','unknown') AND {PLATFORM_PUBLISHED_SQL} IS NOT TRUE AND {CHECK_FAILED_SQL} IS NOT TRUE)"
+
+
 def platform_published(action):
     """Publication evidence only; this does not approve content or authorize another submission."""
     if action['state'] in {'published', 'confirmed'}:

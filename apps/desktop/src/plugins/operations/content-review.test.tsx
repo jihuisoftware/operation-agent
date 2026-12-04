@@ -51,3 +51,15 @@ it('shows an approved draft waiting for an account slot', () => {
   expect(screen.getByText('等待设置可用的发布时段或额度')).toBeTruthy()
   expect(screen.queryByRole('button',{name:'审核通过'})).toBeNull()
 })
+
+it('edits a release time with its original revision and a zoned timestamp', async () => {
+  const rest = vi.fn().mockResolvedValue({})
+  render(<ContentReview ctx={{rest} as unknown as PluginContext} refresh={async () => {}}
+    row={{id:'draft',content_revision:'abc',release:{state:'scheduled',revision:4,publish_at:'2028-01-04T02:00:00Z'}}} />)
+  fireEvent.click(screen.getByRole('button', {name:'修改排期时间'}))
+  fireEvent.change(screen.getByLabelText('发布时间（本地时间）'), {target:{value:'2028-01-05T18:15'}})
+  fireEvent.click(screen.getByRole('button', {name:'保存排期'}))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/draft/reschedule', {method:'POST',body:{
+    expected_revision:4,content_revision:'abc',publish_at:new Date('2028-01-05T18:15').toISOString()
+  }}))
+})

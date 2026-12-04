@@ -41,7 +41,8 @@ def charge(store, db, day, kind, *, identity=None, account=''):
         return
     if kind != 'model':
         used = db.execute('SELECT COALESCE(sum(amount),0) FROM directory.charges WHERE day=? AND kind=? AND account_id=?', (day, kind, account)).fetchone()[0]
-        if used >= limits[kind]:
+        from .account_calendar import action_limit
+        if used >= action_limit(store, db, kind, limits):
             raise ValueError('达到账号共享额度' if account else '达到 Profile 每日总额度')
     db.execute('INSERT INTO directory.charges VALUES (?,?,?,?,?,?)', (identity, day, kind, 1, store.scope['id'], account))
 

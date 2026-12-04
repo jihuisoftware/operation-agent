@@ -7,8 +7,22 @@ def issue(row):
     result = json.loads(row['result']) if isinstance(row['result'], str) else row['result']
     status = result.get('publication', {})
     error = str(result.get('error', ''))
+    if row['kind'] == 'publish':
+        conclusion = publication_conclusion(row['state'], result)
+        if conclusion:
+            return conclusion
     if row['state'] in {'published', 'confirmed', 'cancelled', 'confirmed_not_published'}:
         return {'kind': 'resolved', 'title': '处理完成', 'help': '可查看最终稿、原始回执与人工核对历史。'}
+    if result.get('error_code') == 'COMMAND_EXPIRED' and result.get('submitted') is False:
+        # Nothing reached the platform: the receipt proves the desktop never started (or only
+        # read), so this is not a pending verification and must not read as one.
+        publish = row['kind'] == 'publish'
+        if result.get('dispatch_state') == 'read_only':
+            return {'kind': 'not_executed', 'title': '本次读取中断，未提交',
+                    'help': '网页读取中断，没有任何提交；' + ('可直接重新发布。' if publish else '可重新发起该动作。')}
+        return {'kind': 'not_executed', 'title': '本次未执行，可直接重新发布' if publish else '本次未执行',
+                'help': '桌面没有接收任务，网页一次也没打开，没有任何提交；'
+                        + ('恢复执行窗口后可直接重新发布。' if publish else '可重新发起该动作。')}
     if status.get('content') == 'mismatch':
         return {'kind': 'mismatch', 'title': '内容不一致', 'help': '对比最终稿与页面核对结果，确认差异后再人工处理；不会自动重发。'}
     if status.get('platform') == 'rejected':
@@ -30,18 +44,38 @@ def issue(row):
     return {'kind': 'pending', 'title': '等待核对结果', 'help': '结果不明时只检查原动作，不重新发布。'}
 
 
+def publication_conclusion(state, result):
+    if state == 'published':
+        return {'kind': 'resolved', 'title': '核对结果：已发布', 'help': (result.get('manual_verification') or {}).get('evidence') or result.get('evidence') or '已确认发布成功。'}
+    if state == 'confirmed_not_published':
+        return {'kind': 'resolved', 'title': '核对结果：确认发布失败', 'help': '已归入失败记录，可手动重新发布。'}
+    if state == 'failed':
+        reason = ('平台审核未通过' if result.get('error_code') == 'PLATFORM_REJECTED'
+                  else result.get('error') or result.get('evidence') or '请查看执行回执。')
+        return {'kind': 'failed', 'title': '发布失败', 'help': reason}
+    check = result.get('last_check') or {}
+    if check.get('error_code') == 'PUBLICATION_NOT_VISIBLE' and not result.get('verification_stale'):
+        return {'kind': 'pending', 'title': '核对已结束：未找到目标笔记', 'help':
+                '可再次核对，或在确认平台结果后保存人工结论。'}
+    return None
+
+
 def detail(store, identity):
     from .publication_snapshot import read
+    from .review_recovery import reconcile
     with store.connection() as db:
+        reconcile(db, identity)
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
         if not row:
             raise ValueError('动作不存在')
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
+        from .publication_attempts import retryable
+        can_retry = row['kind'] == 'publish' and row['state'] in {'failed', 'blocked'} and retryable(db, dict(row))
     explanation = issue(dict(row))
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
         from .publication_attempts import unsubmitted
         with store.connection() as db:
             if not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
-    return {'issue': explanation, 'tracking': tracking, 'snapshot': read(store, identity), 'manual_history': history}
+    return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking, 'snapshot': read(store, identity), 'manual_history': history}

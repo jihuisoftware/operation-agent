@@ -96,27 +96,23 @@ def resolve_account(store, policy):
 
 
 def publish(store, policy, day, version, *, content_id=None):
-    from .content import check_content, validate_content, content_digest
+    from .content import content_digest
+    from .content_release import validate
     from .publication_plan import choose
     content, release = choose(store, policy, day, content_id)
-    sources = [s for s in store.objects("source") if s["id"] in content.get("source_ids", []) and s.get("text")]
-    assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
-    validate_content(content, sources, assets, require_assets=True)
-    if release:
-        from .content_release import validate
-        validate(store, content)
-    else:
-        quality = check_content(store, policy, day, version, content, sources)
-        if quality.get("pass") is not True:
-            raise StageSkipped("草稿未通过自动检查：" + str(quality.get("reason", "依据不足")))
-    account = release['account_id'] if release else resolve_account(store, policy)
-    action = {"kind": "publish", "account_id": account, "target": content_digest(content), "content": content}
-    if release:
-        action['release_revision'] = release['revision']
+    validate(store, content)
+    action = {"kind": "publish", "account_id": release['account_id'], "target": content_digest(content),
+              "content": content, "release_revision": release['revision']}
     identity = store.reserve_action(action, version, day)
     if not identity:
         raise StageSkipped("本次发布尝试已有记录，请查看原任务状态；不会重复派发")
-    return browser(store, "publish", action, identity)
+    result = browser(store, "publish", action, identity)
+    if getattr(store, 'debug_id', None):
+        from .publication_plan import finish_release
+        from .outcomes import describe
+        state, detail = describe('publish', result)
+        finish_release(store, release, state, detail, store.current_run_id)
+    return result
 
 
 def interact(store, policy, day, version, *, kinds=("comment", "reply", "dm", "follow")):

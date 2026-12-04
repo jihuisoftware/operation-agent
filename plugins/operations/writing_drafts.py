@@ -68,6 +68,14 @@ def fields(body):
     return value
 
 
+def has_content(value):
+    def meaningful(node):
+        if node.get('type') == 'image' and node.get('attrs', {}).get('assetId'):
+            return True
+        return bool(node.get('text', '').strip()) or any(map(meaningful, node.get('content', [])))
+    return bool(value['title'].strip() or value.get('cover_asset_id') or meaningful(value['document']))
+
+
 def input_digest(data):
     return hashlib.sha256(encoded({name: data[name] for name in ('title', 'document', 'document_version', 'source_ids', 'original', 'cover_asset_id')}).encode()).hexdigest()
 
@@ -80,12 +88,20 @@ def check_revision(data, body):
 
 
 def store_draft(db, data):
+    data['has_content'] = has_content(data)
     db.execute("INSERT INTO objects VALUES (?,'writing_draft',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                (key(data['id']), encoded(data), data['created']))
 
 
 def acknowledgment(data):
     return {name: data.get(name) for name in ('id', 'revision', 'updated', 'input_digest', 'last_submission', 'cover_asset_id')}
+
+
+# A copy or imported file has its own editing history. After its first submission
+# it belongs to its own manuscript and can be reopened from that article.
+ARTICLE_ID = """COALESCE(json_extract(data,'$.last_submission.content_id'),
+    CASE WHEN json_extract(data,'$.copied_from') IS NULL AND NOT COALESCE(json_extract(data,'$.folder_revision'),0)
+         THEN json_extract(data,'$.origin.content_id') END)"""
 
 
 def create(store, body):
@@ -101,11 +117,42 @@ def create(store, body):
             raise DraftConflict('草稿标识已存在，请重新打开或另存副本')
         from .writing_origin import initial
         data = initial(db, body)
+        if 'first_save' in body:
+            if body.get('from_content') or body.get('copy_from'):
+                raise ValueError('新稿保存不能更改原稿依据')
+            if not isinstance(body['first_save'], dict):
+                raise ValueError('草稿格式无效')
+            value = fields(body['first_save'])
+            if not has_content(value):
+                raise ValueError('请填写标题、正文或添加图片后再保存')
+            data.update(value)
+        if body.get('from_content') and not body.get('copy_from'):
+            origin = data['origin']
+            existing = db.execute(
+                f"SELECT data FROM objects WHERE kind='writing_draft' AND json_extract(data,'$.archived')=0 "
+                f"AND {ARTICLE_ID}=? "
+                "ORDER BY json_extract(data,'$.updated') DESC,id DESC LIMIT 1",
+                (origin['content_id'],),
+            ).fetchone()
+            if existing:
+                draft = json.loads(existing[0])
+                if draft['origin'].get('content_revision') != origin['content_revision']:
+                    submitted = draft.get('last_submission') or {}
+                    if (draft['revision'] != 1 and submitted.get('revision') != draft['revision']
+                            and draft.get('origin_input_digest') != draft['input_digest']):
+                        raise DraftConflict('原文已变化，写作草稿中有独立修改，请先在草稿列表中处理')
+                    # Refresh this working copy in place and invalidate stale autosaves.
+                    draft.update(data, revision=draft['revision'] + 1, updated=now_iso())
+                    draft['input_digest'] = draft['origin_input_digest'] = input_digest(draft)
+                    store_draft(db, draft)
+                saved = acknowledgment(draft)
+                saved['policy_version'] = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
+                return remember(db, receipt, digest, saved)
         stamp = now_iso()
         data.update(id=identity, revision=1, created=stamp, updated=stamp, archived=False)
         data['input_digest'] = input_digest(data)
         store_draft(db, data)
-        return remember(db, receipt, digest, acknowledgment(data))
+        return remember(db, receipt, digest, {**acknowledgment(data), 'policy_version': db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]})
 
 
 def save(store, identity, body):
@@ -118,6 +165,8 @@ def save(store, identity, body):
             return previous
         data = read(db, identity)
         check_revision(data, body)
+        if not has_content(value):
+            raise ValueError('请填写标题、正文或添加图片后再保存')
         if body.get('designer_job_id'):
             from .designer_apply import verified
             from .designer_jobs import read as read_job
@@ -149,11 +198,22 @@ def archive(store, identity, body):
 
 def listing(store, before=''):
     with store.connection() as db:
-        rows = db.execute("SELECT json_extract(data,'$.id') AS id,json_extract(data,'$.title') AS title,"
-            "json_extract(data,'$.updated') AS updated,json_extract(data,'$.revision') AS revision,"
-            "json_extract(data,'$.last_submission.content_id') AS content_id "
-            "FROM objects WHERE kind='writing_draft' AND json_extract(data,'$.archived')=0 "
-            "AND (?='' OR json_extract(data,'$.updated')||id<?) ORDER BY json_extract(data,'$.updated') DESC,id DESC LIMIT 31", (before, before)).fetchall()
+        db.create_function('writing_has_content', 1, lambda raw: has_content(json.loads(raw)))
+        rows = db.execute(f"""
+            WITH drafts AS (
+                SELECT id AS storage_id,json_extract(data,'$.id') AS id,json_extract(data,'$.title') AS title,
+                       json_extract(data,'$.updated') AS updated,json_extract(data,'$.revision') AS revision,
+                       json_extract(data,'$.last_submission.content_id') AS content_id,
+                       COALESCE('article:' || {ARTICLE_ID},objects.id) AS family
+                FROM objects WHERE kind='writing_draft' AND json_extract(data,'$.archived')=0
+                AND coalesce(json_extract(data,'$.has_content'),writing_has_content(data))
+            ), ranked AS (
+                SELECT *,row_number() OVER (PARTITION BY family ORDER BY updated DESC,storage_id DESC) AS position FROM drafts
+            )
+            SELECT id,title,updated,revision,content_id FROM ranked
+            WHERE position=1 AND (?='' OR updated||storage_id<?)
+            ORDER BY updated DESC,storage_id DESC LIMIT 31
+        """, (before, before)).fetchall()
     page = [dict(row) for row in rows[:30]]
     return {'items': page, 'next': page[-1]['updated'] + key(page[-1]['id']) if len(rows) > 30 else None}
 

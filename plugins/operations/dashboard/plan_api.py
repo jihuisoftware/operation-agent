@@ -16,7 +16,9 @@ def account_calendar():
     with store.connection() as db:
         import json
         shared = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])['publish'] if store.workspace else None
-        return {**settings(store,db,policy), 'account': account_key(store,db), 'queue':queue(store,db), 'shared_limit':shared}
+        calendar = settings(store, db, policy)
+        return {**calendar, 'account': account_key(store,db), 'queue':queue(store,db),
+                'shared_limit': calendar['limit'] if calendar['revision'] else shared}
 
 
 @router.put('/account/publication-calendar')

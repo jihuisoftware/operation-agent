@@ -121,14 +121,14 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'selected', 'action', 'status', 'before', 'page', 'source', 'state']) { next.delete(field) }
+      for (const field of ['record', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) { next.delete(field) }
 
       return next
     })
 
   const selectPublicationStatus = (value: string) => setParams(previous => {
     const next = new URLSearchParams(previous)
-    for (const key of ['record', 'selected', 'action', 'before', 'page', 'status']) next.delete(key)
+    for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) next.delete(key)
     if (value !== 'all') next.set('status', value)
     return next
   })
@@ -180,8 +180,8 @@ function SectionContent({ ctx, section }: SectionProps) {
             />
           ) : tab === 'topics' ? (
             <TopicsPanel ctx={bound} />
-          ) : tab === 'writing' ? (<WritingList ctx={bound} />) : section === 'content' ? (
-            <ContentLibrary onStatusChange={selectPublicationStatus} ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
+          ) : tab === 'writing' ? <WritingList ctx={bound} /> : section === 'content' ? (
+            <ContentLibrary initialCursor={params.get('before')} focusId={params.get('focus')} onStatusChange={selectPublicationStatus} ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
           ) : tab === 'files' ? <BusinessFiles ctx={bound} /> : tab === 'business' ? (
             <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
           ) : (

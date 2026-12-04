@@ -44,7 +44,7 @@ def test_review_reads_middle_evidence_and_does_not_treat_unpublished_drafts_as_r
     assert content.check_content(store, policy, day, 1, draft, [source, *other])['pass'] is True
 
 
-def test_failed_review_revises_and_rechecks_without_mutating_parent_or_repeating_work(tmp_path, monkeypatch):
+def test_failed_review_revises_in_place_and_rechecks_without_repeating_work(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
     calls = []
     def generate(*args):
@@ -64,7 +64,9 @@ def test_failed_review_revises_and_rechecks_without_mutating_parent_or_repeating
     assert outcome['ready'] is True and outcome['revision_count'] == 1
     rows = {row['id']: row for row in store.objects('content')}
     revised = rows[outcome['content_id']]
-    parent = rows[revised['parent_content_id']]
+    assert len(rows) == 1
+    assert revised['revision_root_id'] == revised['id']
+    parent = store.objects('content_edit_history')[0]['content']
     assert parent['body'] == '这些文章都是今天发布的。' and parent['quality']['pass'] is False
     assert revised['body'] != parent['body']
     assert revised['asset_ids'] != parent['asset_ids']
@@ -86,7 +88,7 @@ def test_revision_cap_survives_new_calls_and_never_forces_review_to_pass(tmp_pat
     monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': False, 'reason': '证据不足'})
     result = content.produce_content(store, policy, day, 1)
     assert not result['ready'] and result['revision_count'] == 2
-    assert len(calls) == 3 and len(store.objects('content')) == 3
+    assert len(calls) == 3 and len(store.objects('content')) == 1
     assert not content.produce_content(store, policy, day, 1)['ready']
     assert len(calls) == 3
     assert all(not row['ready'] for row in store.objects('content'))
@@ -124,7 +126,7 @@ def test_interrupted_recheck_resumes_saved_revision_without_generating_it_again(
     monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': True, 'reason': '已确认'})
     result = content.produce_content(store, policy, day, 1)
     assert result['content_id'] == saved['id'] and result['ready']
-    assert len(calls) == 2 and len(store.objects('content')) == 2
+    assert len(calls) == 2 and len(store.objects('content')) == 1
 
 
 def test_rule_change_during_revision_does_not_save_new_content(tmp_path, monkeypatch):
@@ -173,3 +175,54 @@ def test_low_budget_preserves_draft_without_starting_revision(tmp_path, monkeypa
     assert not result['ready'] and result['revision_count'] == 0
     assert '额度不足' in result['reason']
     assert len(calls) == 1 and not store.objects('content_revision_attempt')
+
+
+@pytest.mark.parametrize("decision", ["use_first", "design_new"])
+def test_ai_selects_cover_from_the_actual_first_picture(tmp_path, monkeypatch, decision):
+    from io import BytesIO
+    from PIL import Image
+    from plugins.operations import content_release, designer_workflow
+    store, policy, day = configured(tmp_path, monkeypatch)
+    ids, pictures = [], []
+    for color in ("blue", "red"):
+        image = BytesIO()
+        Image.new("RGB", (12, 16), color).save(image, format="PNG")
+        pictures.append(image.getvalue())
+        ids.append(store.add_asset(color + ".png", pictures[-1], True))
+    mock_content_model(monkeypatch, lambda *_: {'title': '图文', 'body': '正文',
+                       'source_ids': ['source'], 'asset_ids': ids})
+    calls = []
+    def model_step(owner, job, phase, brief, image=None):
+        if phase == "review":
+            return {"review": {"pass": True, "issues": []}}
+        calls.append(image)
+        assert brief['choose_first_image'] and brief['body'] == '正文'
+        return {"cover_choice": decision, "reason": "首图构图判断", "panel": "bottom",
+                "design": {"template": "editorial", "title": "图文"}}
+    monkeypatch.setattr(designer_workflow, "model_step", model_step)
+    monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': True, 'reason': '通过'})
+    result = content.produce_content(store, policy, day, 1)
+    saved = content_release.manuscript(store, result['content_id'])
+    if decision == "use_first":
+        assert saved["asset_ids"] == ids
+    else:
+        assert saved["asset_ids"][0] not in ids and saved["asset_ids"][1:] == ids
+    assert content.produce_content(store, policy, day, 1)['content_id'] == saved['id']
+    assert calls == [pictures[0]]
+
+
+def test_rejected_duplicate_cover_gets_local_title_cover(tmp_path, monkeypatch):
+    from plugins.operations import designer_workflow, content_release
+    store, policy, day = configured(tmp_path, monkeypatch)
+    mock_content_model(monkeypatch, lambda *_: {'title': '荷兰猪吃草怎么安排', 'body': '正文',
+                       'source_ids': ['source'], 'asset_ids': []})
+    monkeypatch.setattr(content, 'check_content', lambda *_: {'pass': True, 'reason': '通过'})
+    monkeypatch.setattr(designer_workflow, 'model_step', lambda _store, job, phase, *_: (
+        {'design': {'title': '上轮候选', 'template': 'editorial'}, 'reason': '排版', 'panel': 'bottom'}
+        if phase == 'design' else {'review': {'pass': False, 'issues': ['断行'], 'reason': '标题断行'}}))
+    result = content.produce_content(store, policy, day, 1)
+    draft = content_release.manuscript(store, result['content_id'])
+    assert result['ready'] and len(draft['asset_ids']) == 1
+    failed = next(job for job in store.objects('designer_cover_job') if job['state'] == 'failed')
+    assert draft['asset_ids'][0] != failed['rounds'][0]['asset_id']
+    assert not store.objects('automatic_visual_review')

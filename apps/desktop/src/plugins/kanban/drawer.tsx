@@ -55,6 +55,7 @@ import {
   uploadAttachment,
   useKanbanScope
 } from './api'
+import { CollectedNoteLinks } from './collected-notes'
 import { TaskEditing } from './task-editing'
 import { ModelOverrideField, overridePatch } from './model-override'
 import {
@@ -125,6 +126,7 @@ function eventText(event: KanbanEvent, k: KanbanText): { detail?: string; label:
         str('reason') === 'parent_reopened' ? k.evtParentReopened(str('parent') ?? '') : (str('reason') ?? undefined)
     }),
     assigned: () => ({ label: str('assignee') ? k.evtAssignedTo(str('assignee')!) : k.evtUnassigned }),
+    collection_receipt: () => ({ label: '已关联采集笔记' }),
     commented: () => ({ label: k.evtCommentBy(str('author') ?? k.someone) }),
     claimed: () => ({ label: str('source_status') === 'review' ? k.evtClaimedReview : k.evtClaimedWorker }),
     spawned: () => ({ label: k.evtWorkerStarted, detail: p.pid != null ? `pid ${p.pid}` : undefined }),
@@ -153,9 +155,9 @@ function fallbackEvent(kind: string, payload: Record<string, unknown>) {
 // rendering them raw left `**Goal:**` and backticks literal. Same renderer as
 // chat. `media={false}`: kanban text is not session-scoped, so `MEDIA:` paths
 // must not be resolved against the active gateway.
-function TaskMarkdown({ text }: { text: string }) {
+function TaskMarkdown({ text, receipt }: { text: string; receipt?: string }) {
   return (
-    <div className="min-w-0 [&_.aui-md>:first-child]:mt-0 [&_.aui-md>:last-child]:mb-0" data-selectable-text="true">
+    <div className="min-w-0 [&_.aui-md>:first-child]:mt-0 [&_.aui-md>:last-child]:mb-0" data-collection-receipt={receipt} data-selectable-text="true">
       <MessageTextContent media={false} text={text} />
     </div>
   )
@@ -637,7 +639,7 @@ function FeedTabs({
                     <span className="font-medium text-(--ui-text-secondary)">{comment.author}</span>
                     <span className="text-[0.625rem] text-(--ui-text-quaternary)">{ago(comment.created_at)}</span>
                   </div>
-                  <TaskMarkdown text={comment.body} />
+                  <TaskMarkdown receipt={comment.author === '运营采集' ? String(comment.id) : comment.author === detail.task.assignee ? '' : undefined} text={comment.body} />
                 </li>
               ))}
             </ul>
@@ -1063,6 +1065,7 @@ export function TaskDrawer({
               <Loader type="lemniscate-bloom" />
             </div>
           ) : (
+            <CollectedNoteLinks onOpened={onClose} comments={detail.comments} key={JSON.stringify([scope, slug, task.id])} task={task.id}>
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1 overflow-y-auto px-5 pb-5">
                 <div className="flex flex-col gap-5">
@@ -1097,13 +1100,13 @@ export function TaskDrawer({
 
                   {task.result && (
                     <Section label={k.result}>
-                      <TaskMarkdown text={task.result} />
+                      <TaskMarkdown receipt="" text={task.result} />
                     </Section>
                   )}
 
                   {task.latest_summary && !isAdminSummary(task.latest_summary) && (
                     <Section label={k.latestSummary}>
-                      <TaskMarkdown text={task.latest_summary} />
+                      <TaskMarkdown receipt="" text={task.latest_summary} />
                     </Section>
                   )}
 
@@ -1125,6 +1128,7 @@ export function TaskDrawer({
                 uploadPending={uploadMut.isPending}
               />
             </div>
+            </CollectedNoteLinks>
           )}
         </div>
       </DialogContent>

@@ -119,3 +119,24 @@ def test_blueprint_preview_apply_and_drafts_follow_host_profile_scope(tmp_path, 
         assert client.post(path + "/apply?profile=work", json=body).status_code == 200
         assert client.get(path).json()["draft"] is None
         assert client.get(path + "?profile=work").json()["draft"]["policy"]["topic"] == "仅保存草稿"
+
+
+def test_action_operations_reach_the_service_without_a_request_body(tmp_path, monkeypatch):
+    """`retry`/`cancel` carry no fields: an absent body must not fail as 422 before the handler.
+
+    The Desktop inspector's 重新发布 button posts no body; a required `body: dict` turned that
+    click into Pydantic's `{"type":"missing","loc":["body"]}` and `retry_action` never ran.
+    """
+    home = tmp_path / "home"
+    home.mkdir(parents=True)
+    (home / "config.yaml").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    from hermes_cli import web_server
+    with TestClient(web_server.app) as client:
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+        retry = client.post("/api/plugins/operations/actions/missing/retry")
+        assert retry.status_code == 400, retry.text
+        assert "重新执行" in retry.json()["detail"]
+        cancel = client.post("/api/plugins/operations/actions/missing/cancel")
+        assert cancel.status_code == 400, cancel.text
+        assert "不能假定取消成功" in cancel.json()["detail"]

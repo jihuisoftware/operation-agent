@@ -68,6 +68,32 @@ def clear_block(store, db):
         db.execute("DELETE FROM objects WHERE id=? AND kind='execution_block'", (key,))
 
 
+def clear_expiry(store, db=None):
+    """Drop the account latch when its only cause is a command no desktop ever received.
+
+    A ``COMMAND_EXPIRED`` receipt with ``submitted`` False proves nothing was dispatched, so
+    re-queueing is safe. Keeping the latch makes every later publish command expire the same
+    way: ``Store.claim`` hands out only account/verify work while a block is set. Login,
+    verification, browser and suspend latches still hold and are reported back as text.
+    """
+    if db is None:
+        with store.connection() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            return clear_expiry(store, connection)
+    held = block(store, db)
+    if not held:
+        return None
+    if held.get('error_code') != 'COMMAND_EXPIRED' or held.get('submitted') is not False:
+        return held.get('error') or '网页执行已暂停，请先处理账号后继续'
+    clear_block(store, db)
+    for row in db.execute("SELECT id,data FROM objects WHERE kind='execution_pause'").fetchall():
+        data = json.loads(row[1])
+        if data.get('state') == 'paused' and data.get('error_code') == 'COMMAND_EXPIRED':
+            data.update(state='cleared', cleared_at=now_iso())
+            db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(data), row[0]))
+    return None
+
+
 def identity(store, payload=None):
     if payload is not None:
         if payload.get('resume_key'):

@@ -128,3 +128,26 @@ export async function changeProfile(change: { connectionId: string; profile: str
     }
   })
 }
+
+// A first save made offline has no server list row until its request is replayed.
+export async function locallySavedDrafts(scope: string) {
+  const db = await database()
+  const prefix = JSON.stringify([JSON.stringify([scope]).slice(0, -1) + ',']).slice(0, -2)
+  try {
+    const entries = await new Promise<Entry[]>((resolve, reject) => {
+      const request = db.transaction('copies').objectStore('copies').getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const summaries = new Map<string, {id:string; title:string; revision:number; updated:string; local:true}>()
+    for (const {value, at} of entries.sort((a,b) => a.at - b.at)) {
+      const {draft, pending} = value
+      if (draft.revision || pending?.expected_revision !== 0) {
+        summaries.delete(draft.id)
+      } else {
+        summaries.set(draft.id, {id:draft.id, title:pending.fields.title, revision:0, updated:new Date(at).toISOString(), local:true})
+      }
+    }
+    return [...summaries.values()]
+  } finally { db.close() }
+}

@@ -59,7 +59,7 @@ def evaluate(store, draft, settings, *, recheck=False, failure=None):
         if draft.get('version') != version and not recheck:
             raise ValueError('运营规则已变化，请按当前规则重新生成或人工审核')
         validate(store, draft)
-        if recheck:
+        if recheck or draft.get('kanban_target'):
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
         if text.get('pass') is True:
             visual = for_content(store, draft)

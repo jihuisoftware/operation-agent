@@ -1,4 +1,4 @@
-"""Human approval authorizes exactly one version; debug can review and publish once."""
+"""Human approval authorizes exactly one version; debug requires an already approved, due version."""
 from tests.plugins.operations_support import mock_content_model
 from copy import deepcopy
 from datetime import datetime, UTC, timedelta
@@ -118,10 +118,21 @@ def test_debug_reviews_and_publishes_without_granting_normal_automation(manuscri
     if mode == 'quick':
         body['external_actions'] = 'execute_once'
     result = execute(body)
+    assert result['state'] == 'skipped', result
+    assert not seen and not store.objects('content_release')
+    due, _, approval = approve(store, draft)
+    result = execute({**body, 'request_id':'not-due'})
+    assert result['state'] == 'skipped' and not seen
+    monkeypatch.setattr(Store, 'execution_now', due + timedelta(seconds=1), raising=False)
+    ready = {**body, 'request_id':'approved-due'}
+    result = execute(ready)
     assert result['state'] == 'completed', result
     assert len(seen) == 1 and seen[0]['payload']['content']['id'] == draft['id']
-    assert execute(body) == result and len(seen) == 1
-    assert not store.objects('content_release') and not store.policy()[1]['allowed']['publish']
+    assert seen[0]['payload']['release_revision'] == approval['revision']
+    assert store.objects('content_release')[0]['state'] == 'published'
+    assert seen[0]['payload']['debug_authorization']
+    assert execute(ready) == result and len(seen) == 1
+    assert not store.policy()[1]['allowed']['publish']
 
 
 def test_review_http_requires_authentication_and_owning_topic(manuscript, monkeypatch):
@@ -169,3 +180,124 @@ def test_unknown_scheduled_result_requires_manual_reconciliation_before_retry(ma
     command = service.retry_action(store, identity)
     assert store.claim('test-desktop')['id'] == command
     assert len(store.snapshot()['actions']) == 1
+
+def test_legacy_debug_publish_and_automatic_schedule_cannot_use_debug_permission(manuscript):
+    from plugins.operations.publication_plan import scheduled_release
+    from plugins.operations.outcomes import StageSkipped
+    store, policy, _, draft = manuscript
+    due, _, release = approve(store, draft)
+    store.execution_now = due + timedelta(seconds=1)
+    action = {'kind':'publish','account_id':'me','content':draft,'manual_run_id':'debug:old'}
+    with store.connection() as db:
+        assert not content_release.authorization(store, db, action, 1, policy)
+        db.execute("UPDATE objects SET data=json_set(data,'$.reviewer','automatic') WHERE id=?", ('content-release:' + draft['id'],))
+        assert not content_release.authorization(store, db, {**action,'release_revision':release['revision']}, 1, policy)
+    with pytest.raises(StageSkipped, match='人工审核'):
+        scheduled_release(store, human_only=True)
+
+
+def test_manual_reschedule_keeps_approval_and_rejects_stale_updates(manuscript):
+    from plugins.operations.manual_schedule import change
+    store, _, _, draft = manuscript
+    due, _, release = approve(store, draft)
+    new_time = due + timedelta(days=1, minutes=17)
+    body = {'expected_revision': release['revision'], 'content_revision': release['content_revision'],
+            'publish_at': new_time.isoformat()}
+    updated = change(store, draft['id'], body)
+    assert datetime.fromisoformat(updated['publish_at']) == new_time
+    assert updated['reviewer'] == release['reviewer'] and updated['revision'] == release['revision'] + 1
+    with pytest.raises(ValueError, match='变化'):
+        change(store, draft['id'], body)
+    assert not store.objects('publication_snapshot')
+
+
+def test_publish_now_targets_only_the_selected_approved_post(manuscript, monkeypatch):
+    from plugins.operations.manual_schedule import publish_now
+    store, _, _, draft = manuscript
+    _, _, release = approve(store, draft)
+    body = {'expected_revision': release['revision'], 'content_revision': release['content_revision']}
+    with pytest.raises(ValueError, match='离线'):
+        publish_now(store, draft['id'], body)
+    other = {**draft, 'id': 'another-due-post', 'title': '另一篇已到期的稿件'}
+    store.put('content', other, other['id'])
+    approve(store, other)
+    with store.connection() as db:
+        earlier = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+        db.execute("UPDATE objects SET data=json_set(data,'$.publish_at',?) WHERE id=?",
+                   (earlier, 'content-release:' + other['id']))
+    seen = desktop(store, monkeypatch)
+    result = publish_now(store, draft['id'], body)
+    assert result['state'] == 'published'
+    assert [c['payload']['content']['id'] for c in seen] == [draft['id']]
+    with pytest.raises(ValueError):
+        publish_now(store, draft['id'], body)
+    assert len(seen) == 1
+
+
+def test_quota_change_keeps_human_schedule_but_enforces_shared_quota(manuscript):
+    from plugins.operations.manual_schedule import change
+    store, policy, _, draft = manuscript
+    due, _, release = approve(store, draft)
+    store.workspace.create('同账号主题', business=store.scope['business_id'])
+    updated_policy = deepcopy(policy)
+    updated_policy['limits']['publish'] += 1
+    version = store.configure(updated_policy, 1)
+    body = {'expected_revision': release['revision'], 'content_revision': release['content_revision'],
+            'publish_at': (due + timedelta(days=2)).isoformat()}
+    with store.connection() as db:
+        account = store.scope['account']
+        db.execute("INSERT INTO directory.charges VALUES (?,?,'publish',1,?,?)",
+                   ('other', local_day(policy, due + timedelta(days=2)), store.scope['id'], account))
+    with pytest.raises(ValueError, match='共享发布额度'):
+        change(store, draft['id'], body)
+    body['publish_at'] = (due + timedelta(days=3)).isoformat()
+    moved = change(store, draft['id'], body)
+    assert moved['reviewed_version'] == release['version'] and moved['version'] == version
+    store.configure({**updated_policy, 'goal': '不同的目标'}, version)
+    with pytest.raises(ValueError, match='重新审核'):
+        change(store, draft['id'], {**body, 'expected_revision': moved['revision']})
+
+
+def test_scheduled_tick_keeps_original_time_after_quota_change(manuscript):
+    from plugins.operations.account_calendar import drain
+    store, policy, _, draft = manuscript
+    due, _, release = approve(store, draft)
+    updated = deepcopy(policy)
+    updated['limits']['publish'] += 1
+    version = store.configure(updated, 1)
+    drain(store, due - timedelta(minutes=1))
+    with store.connection() as db:
+        saved = content_release.load(db, draft['id'])
+    assert (saved['version'], saved['reviewed_version']) == (version, release['version'])
+    assert (saved['state'], saved['publish_at'], saved['revision']) == ('scheduled', release['publish_at'], release['revision'])
+
+
+@pytest.mark.parametrize(("topic_limit", "expected"), [(1, 1), (3, 2), (0, 0)])
+def test_publish_now_checks_both_daily_limits(manuscript, monkeypatch, topic_limit, expected):
+    from plugins.operations.account_calendar import configure
+    from plugins.operations.manual_schedule import publish_now
+
+    store, _, _, first = manuscript
+    store.workspace.create('同账号主题', business=store.scope['business_id'])
+    version, policy = store.policy()
+    policy['limits']['publish'] = topic_limit
+    version = store.configure(policy, version)
+    configure(store, {'revision': 0, 'account': store.scope['account'], 'timezone': 'Asia/Shanghai',
+                      'slots': ['10:00'], 'limit': 2})
+    seen = desktop(store, monkeypatch)
+
+    def publish(draft):
+        release = content_release.review(store, draft['id'], {'version': version, 'expected_revision': 0,
+                                         'content_revision': content_release.fingerprint(draft)})
+        return publish_now(store, draft['id'], {'expected_revision': release['revision'],
+                           'content_revision': release['content_revision']})
+
+    for i in range(expected + 1):
+        draft = {**first, 'title': f'稿件{i}', 'id': f'post-{i}'}
+        store.put('content', draft, draft['id'])
+        if i < expected:
+            assert publish(draft)['state'] == 'published'
+        else:
+            with pytest.raises(ValueError, match='额度|上限'):
+                publish(draft)
+    assert len(seen) == expected

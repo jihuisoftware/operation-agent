@@ -3,7 +3,7 @@ import { atom } from 'nanostores'
 
 import { journal, type Pending, type Recovery } from './journal'
 import { rejectedCover } from './designer-save'
-import { base, type Draft, type Fields, fields } from './types'
+import { base, type Draft, type Fields, fields, hasDraftContent } from './types'
 interface State extends Recovery {
   status: string
   conflict: boolean
@@ -13,7 +13,7 @@ interface State extends Recovery {
 export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   const state = atom<State>({
     ...initial,
-    status: initial.dirty ? '有本机恢复内容，等待同步' : '已保存',
+    status: initial.draft.revision === 0 ? '未保存' : initial.dirty ? '有本机恢复内容，等待同步' : '已保存',
     conflict: false,
     error: ''
   })
@@ -55,6 +55,8 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
 
       const current = state.get()
 
+      if (!current.pending && !hasDraftContent(current.draft)) return
+
       const pending: Pending = current.pending || {
         fields: fields(current.draft),
         expected_revision: current.draft.revision,
@@ -65,16 +67,13 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       await persist().catch(() => undefined)
 
       try {
-        const ack = await ctx.rest<Partial<Draft>>(`${base}/${current.draft.id}`, {
-          method: 'PUT',
-          body: { ...pending.fields, expected_revision: pending.expected_revision, request_id: pending.request_id, designer_job_id: pending.designer_job_id }
-        })
+        const ack = await savePending(ctx, current.draft.id, pending)
 
         const latest = state.get().draft
         const dirty = JSON.stringify(fields(latest)) !== JSON.stringify(pending.fields)
         retries = 0
         patch({
-          draft: { ...latest, revision: ack.revision!, updated: ack.updated! },
+          draft: { ...latest, revision: ack.revision!, updated: ack.updated!, policy_version: ack.policy_version ?? latest.policy_version },
           pending: undefined,
           dirty,
           status: dirty ? '等待保存' : '已保存'
@@ -121,7 +120,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   const schedule = () => {
     clearTimeout(timer)
 
-    if (!disposed && !composing) {
+    if (!disposed && !composing && state.get().draft.revision > 0) {
       timer = setTimeout(() => {
         void save().catch(() => undefined)
       }, 2000)
@@ -131,6 +130,16 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   return {
     state,
     save,
+    checkpoint: persist,
+    async flush() {
+      composing = false
+      try {
+        await save()
+      } catch {
+        // An offline or conflicted draft can safely leave once IndexedDB commits it.
+        await persist()
+      }
+    },
     async applyDesignerCover(assetId: string, jobId: string) {
       const current = state.get()
       const draft = { ...current.draft, cover_asset_id: assetId }
@@ -157,7 +166,10 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       replaceImages(ids)
     },
     edit(value: Partial<Fields>) {
-      patch({ draft: { ...state.get().draft, ...value }, dirty: true, status: '等待保存' })
+      const draft = {...state.get().draft, ...value}
+      const meaningful = hasDraftContent(draft)
+      patch({draft, dirty: Boolean(draft.revision || meaningful || state.get().pending),
+        status: draft.revision && meaningful ? '等待保存' : '未保存'})
       void persist().catch(() => undefined)
       schedule()
     },
@@ -199,6 +211,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     async copy() {
       const current = state.get()
 
+      if (!current.draft.revision) await save()
       return ctx.rest<{ id: string }>(base, {
         method: 'POST',
         body: { copy_from: current.draft.id, local: fields(current.draft), request_id: crypto.randomUUID() }
@@ -207,9 +220,19 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     dispose() {
       disposed = true
       clearTimeout(timer)
-      void persist().catch(() => undefined)
+      if (state.get().draft.revision || state.get().dirty) void persist().catch(() => undefined)
     }
   }
 }
 
 export type Writer = ReturnType<typeof writer>
+
+function savePending(ctx: PluginContext, id: string, pending: Pending) {
+  if (pending.expected_revision === 0) {
+    return ctx.rest<Partial<Draft>>(base, {method:'POST',
+      body:{id, request_id:pending.request_id, first_save:pending.fields}})
+  }
+  return ctx.rest<Partial<Draft>>(`${base}/${id}`, {method:'PUT',
+    body:{...pending.fields, expected_revision:pending.expected_revision,
+      request_id:pending.request_id, designer_job_id:pending.designer_job_id}})
+}

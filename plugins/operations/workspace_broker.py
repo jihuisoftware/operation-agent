@@ -4,6 +4,7 @@ import time
 
 
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False):
+    from . import kanban_receipts
     catalog = directory.catalog()
     businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account}
     topics = [t for t in catalog['topics'] if t['business_id'] in businesses and not t['archived']]
@@ -32,6 +33,8 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False):
                 reports.append({**dict(report), 'record_id': report['id'], 'id': topic['id'] + ':' + report['id'], 'scope': scope, 'label': label})
             for row in db.execute("SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10"):
                 notices.append({**json.loads(row['data']), 'id': topic['id'] + ':' + str(row['id']), 'scope': scope, 'label': label})
+            changed = kanban_receipts.changed(db)
+        kanban_receipts.sync(store, changed)
         if command or (directory.blocked(store.scope) and not wake_only):
             continue
         claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only)

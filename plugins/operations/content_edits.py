@@ -31,6 +31,8 @@ def write(db, identity, current, value):
         release.update(state='cancelled', revision=release['revision'] + 1,
                        detail='内容已修改，原审核与排期已失效；请重新审核并设置发布时间')
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(release), 'content-release:' + identity))
+    if current.get('kanban_target'):
+        value.update(kanban_target=current['kanban_target'], require_operator_release=True)
     value.pop('parent_content_id', None)
     if current.get('parent_content_id'):
         value['parent_content_id'] = current['parent_content_id']

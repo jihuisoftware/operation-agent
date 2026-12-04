@@ -1,5 +1,6 @@
+import { isSecondaryWindow } from '@/store/windows'
 import { registry } from '@/contrib/registry'
-import { contributedHome, SIDEBAR_NAV_PREFS_AREA } from '@/store/sidebar-nav'
+import { contributedHome, SIDEBAR_NAV_PREFS_AREA, type SidebarNavPrefsContribution } from '@/store/sidebar-nav'
 
 interface Landing {
   route: string | null
@@ -26,4 +27,15 @@ export function initialLanding({ route, routeSession, last, sessionCount, pendin
   navigate(home, { replace: true })
 
   return true
+}
+
+export function openLaunchHome(navigate: Landing['navigate'], resumeLastSession: boolean) {
+  const path = contributedHome(registry.getArea(SIDEBAR_NAV_PREFS_AREA).filter(
+    contribution => (contribution.data as SidebarNavPrefsContribution)?.homeOnLaunch
+  ))
+  if (path && !isSecondaryWindow()) {
+    navigate(path, {replace:true})
+    return true
+  }
+  return !resumeLastSession
 }

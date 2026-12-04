@@ -100,21 +100,15 @@ def test_unselected_prerequisites_use_valid_materials_without_adding_steps(selec
                 (result['id'], len(result['id']) + 1, result['id'] + ':'))} == {'topics'}
 
 
-def test_publish_only_binds_existing_draft_and_grants_only_publish(selected_environment, monkeypatch):
+def test_publish_only_skips_ready_draft_even_with_one_time_grant(selected_environment, monkeypatch):
     store, calls, submitted = selected_environment
-    original_id = ready_draft(store)
-    original = workflow.publish
-    def publish(active, policy, day, version, *, content_id=None):
-        store.put('content', {'day': day, 'version': version, 'title': '后来的草稿', 'body': '不能替换原版本',
-                              'ready': True, 'source_ids': ['existing-source'], 'asset_ids': ['image']}, 'later-draft')
-        return original(active, policy, day, version, content_id=content_id)
-    monkeypatch.setattr(workflow, 'publish', publish)
+    ready_draft(store)
     result = debug.execute(request('publish-only', ['publish']))
     assert [step['id'] for step in result['steps']] == ['publish']
-    assert result['steps'][0]['state'] == 'completed'
-    assert len(submitted) == 1 and submitted[0]['content']['id'] == original_id
+    assert result['steps'][0]['state'] == 'skipped'
+    assert '人工审核' in result['steps'][0]['detail']
+    assert not submitted and not calls
     assert [row['actions'] for row in store.objects('debug_action_grant')] == [['publish']]
-    assert len(calls) == 1  # The existing draft still undergoes publication-time quality review.
 
 
 def test_failed_selected_prerequisite_cannot_fall_back_to_old_ready_draft(selected_environment, monkeypatch):
