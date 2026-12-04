@@ -25,7 +25,7 @@ export function TaskHelp({ task, busy, version, browserCheck, api }: { task: str
     <ul className="list-inside list-disc space-y-1">{guide.checks.map(check => <li key={check}>{check}</li>)}</ul>
     <Button onClick={() => host.navigate(guide.path)} variant="outline">{guide.destination}</Button>
     {hasExternalActions([task]) && <><LiveViewButton /><Button onClick={() => host.navigate('/accounts')} variant="ghost">检查登录账号</Button>
-      <p className="text-sm text-muted-foreground">需要手动查看网页时，在运营画面中选择“人工接管网页”；处理后结束接管，再手动继续。</p>
+      <p className="text-sm text-muted-foreground">需要手动查看网页时，在运营画面中选择“人工接管网页”；下一次网页任务启动时会自动结束接管。</p>
       {browserCheck && <BrowserCheck busy={busy} onCheck={() => api('/debug/browser-check', { version, request_id: crypto.randomUUID() })} />}</>}
   </section>
 }

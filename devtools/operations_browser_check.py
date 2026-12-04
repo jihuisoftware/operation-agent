@@ -21,11 +21,8 @@ def check(body):
     if not store.lease(token):
         raise HTTPException(409, '已有任务执行中，本次只读检查未开始')
     try:
-        from plugins.operations.readiness import web_block_reason
-        with store.connection() as db:
-            held = web_block_reason(db)
-        if held:
-            raise HTTPException(409, held)
+        from plugins.operations.web_control import release_for_task
+        release_for_task(store)
         result = browser(store, 'account', {'resume_probe': True, 'readonly_inventory': 'comment',
                                          'keywords': policy['keywords']})
         if result.get('probe') != 'account_and_search' or result.get('state') != 'logged_in':

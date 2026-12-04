@@ -1,6 +1,7 @@
 import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
+import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { AssetImage } from './asset-image'
 import { PublishNow } from './schedule-actions'
 import { QuickCover } from './quick-cover'
@@ -40,7 +41,7 @@ const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified',
 const emptyMessages: Record<string, string> = { needs_work: '当前没有待完善的稿件。', pending: '暂无已排期稿件，审核通过后会显示在这里。', published: '当前筛选下暂无发布记录。', drafts: '暂无待审核稿件，可以生成图文或选择其他分类。' }
 
 function label(row: Summary) {
-  if (row.check_failed) return '核对失败：未找到目标笔记'
+  if (row.check_failed) return '未发布：未找到目标笔记'
   const status = row.publication as { platform?: string } | null
 
   if (['submitted', 'unknown'].includes(row.publication_state || '') && status?.platform === 'published' && row.platform_published !== 0) {
@@ -203,12 +204,12 @@ function RetryPublication({ ctx, id, refresh }: { ctx: PluginContext; id: string
     setBusy(true)
     setError('')
     try {
-      await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {} })
+      await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {}, timeoutMs: PUBLICATION_RETRY_MS })
       await refresh()
     } catch (reason) { setError(String(reason)) } finally { setBusy(false) }
   }
   return <div>
-    <Button disabled={busy} size="sm" onClick={() => void retry()}>重新发布</Button>
+    <Button disabled={busy} size="sm" onClick={() => void retry()}>{busy ? '正在检查并重新排队…' : '重新发布'}</Button>
     {error && <p role="alert">{error}</p>}
   </div>
 }

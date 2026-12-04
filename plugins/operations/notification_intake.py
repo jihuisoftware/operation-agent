@@ -51,15 +51,17 @@ def sync(store, *, platform="xiaohongshu"):
         raise ValueError("请选择小红书或知乎")
     version, policy = store.policy()
     check_running(store)
-    retry = retry_account(store, policy, platform)
-    if not retry:
-        check_running(store, web=True)
     if not policy["enabled"] or policy["paused"]:
         raise ValueError("请启用当前主题计划并解除暂停，再接收平台通知")
     token = uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError("当前主题有任务在运行，请在任务完成后接收")
     try:
+        from .web_control import release_for_task
+        release_for_task(store)
+        retry = retry_account(store, policy, platform)
+        if not retry:
+            check_running(store, web=True)
         if platform == "zhihu":
             return receive_zhihu(store, policy, version)
         account = retry or resolve_account(store, policy)

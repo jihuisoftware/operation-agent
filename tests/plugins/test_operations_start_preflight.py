@@ -112,19 +112,20 @@ def test_new_click_can_probe_without_changing_uncertain_action_records(configure
         assert db.execute('SELECT state FROM actions WHERE id=?', ('outstanding',)).fetchone()[0] == state
 
 
-def test_new_click_preserves_manual_takeover_and_old_auth_block(configured, monkeypatch):
+def test_new_click_releases_manual_takeover_and_checks_old_auth_block(configured, monkeypatch):
     from plugins.operations.execution_preflight import verify_for_start
     from plugins.operations.readiness import takeover, web_block_reason
     store, policy = configured
     old = new_attempt(store, policy)
     takeover(store, 'desktop', True)
-    monkeypatch.setattr(workflow, 'browser', lambda *args, **kwargs: pytest.fail('人工接管期间不得导航探测'))
-    with pytest.raises(execution_pause.ExecutionPaused) as paused:
-        verify_for_start(store, 1)
-    assert paused.value.result['error_code'] == 'CONTROL_PAUSED'
-    assert execution_pause.block(store) == old
-    with store.connection() as db:
-        assert '人工接管' in web_block_reason(db)
+    def inspect(owner, kind, payload):
+        with owner.connection() as db:
+            assert not web_block_reason(db)
+        assert execution_pause.block(owner) == old and kind == 'account'
+        return {'state': 'logged_in', 'account_id': 'me'}
+    monkeypatch.setattr(workflow, 'browser', inspect)
+    assert verify_for_start(store, 1)['account_id'] == 'me'
+    assert not execution_pause.block(store)
 
 
 def test_probe_cannot_clear_a_new_negative_observation(configured, monkeypatch):

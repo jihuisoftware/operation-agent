@@ -54,5 +54,5 @@ def test_full_unsuccessful_lookup_moves_old_and_new_receipts_to_failure_view(tmp
     assert {r['id'] for r in rows('unverified')} == {'partial', 'timeout', 'ambiguous', 'reviewing'}
     failed = rows('failed')
     assert {r['id'] for r in failed} == {'old', 'new'}
-    assert all(r['check_failed'] and not r['can_retry'] for r in failed)
+    assert all(r['check_failed'] and r['can_retry'] for r in failed)
     assert detail(store, 'old', publication=True)['action']['check_failed']

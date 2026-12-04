@@ -154,6 +154,8 @@ def prepare(store, key, body):
     try:
         from .resume_validation import check
         check(store, data)
+        from .web_control import release_for_task
+        release_for_task(store)
         from .workflow import browser
         identity = browser(store, 'account', {'resume_probe': True})
         if identity.get('state') != 'logged_in' or not identity.get('account_id'):

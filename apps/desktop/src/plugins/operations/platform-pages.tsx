@@ -156,7 +156,7 @@ export function PlatformLoginPage({ owner, platform, visible, worker, api, takeO
       release={() => run(async () => { await release(); setStatus('已结束接管，网页动作按后续排期执行') })}
       reopen={() => run(async () => { await takeOver(); await reopen() })}
       status={status}
-      takeOver={() => run(async () => { await takeOver(); setStatus('网页已接管，完成后点击结束接管') })}
+      takeOver={() => run(async () => { await takeOver(); setStatus('网页已接管，开始网页任务时会自动结束接管') })}
     />
     <div className="min-h-0 flex-1" ref={container} />
   </PlatformPageFrame>

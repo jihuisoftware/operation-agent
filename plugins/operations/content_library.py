@@ -105,7 +105,7 @@ def publications(db, before, record, status, size, compact, counts):
         for item in actions:
             receipt = item.pop('retry_result')
             state = item['publication_state']
-            item['can_retry'] = state == 'confirmed_not_published' or (receipt is not None and retryable(
+            item['can_retry'] = bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
                 db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}))
     return {'actions': actions, 'counts': counts, 'compact': compact,
             'has_active': active(db), 'next': str(page[-1]['cursor']) if len(rows) > size else None}

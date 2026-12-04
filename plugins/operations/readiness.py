@@ -59,7 +59,8 @@ def conditions(store, policy):
     assets = store.objects('asset')
     login = next(p for p in catalog(store)['platforms'] if p['id'] == 'xiaohongshu')
     with store.connection() as db:
-        held = web_block_reason(db)
+        from .web_control import task_conflict
+        held = task_conflict(db)
         present = {r[0] for r in db.execute("SELECT DISTINCT kind FROM objects WHERE json_extract(data,'$.scope_topic') COLLATE ops_topic=?", (policy['topic'],))}
     upstream = {'organize': 'source', 'topics': 'organized_source', 'content': 'organized_source', 'publish': 'content', 'industry': 'analytics_report'}
     rows = {}

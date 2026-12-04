@@ -88,3 +88,26 @@ def test_legacy_hold_expires_after_its_window_disappears(tmp_path):
         db.execute("UPDATE objects SET data=json_set(data,'$.seen',?),created='2000-01-01T00:00:00+00:00' WHERE kind='web_hold'", (time.time() - 3600,))
         db.execute('UPDATE workers SET seen=?', (time.time() - 3600,))
         assert not readiness.web_held(db)
+
+
+def test_due_verification_releases_only_its_account_and_stale_heartbeat_cannot_retake(tmp_path, monkeypatch):
+    from plugins.operations.review_queue import request_check
+    from plugins.operations import web_control
+    import json
+    directory, store = configured(tmp_path, monkeypatch)
+    other = directory.create('另一业务')
+    peer = directory.store(other['business_id'], other['topic_id'])
+    readiness.takeover(store, 'viewer', True)
+    readiness.takeover(peer, 'another', True)
+    with store.connection() as db:
+        db.execute("INSERT INTO actions VALUES ('post','2026-12-04',1,'publish','draft','unknown',?,'{}','2026-12-04')",
+                   (json.dumps({'account_id': 'me'}),))
+    readiness.conditions(store, store.policy()[1])
+    with store.connection() as db:
+        assert web_control.state(store, db, 'viewer')['owned']
+    command = request_check(store, 'post')['command_id']
+    stale = poll(directory, store.scope['account'], 'viewer', True, takeover=True)
+    assert stale['takeover'] == {'held': False, 'owned': False}
+    assert poll(directory, store.scope['account'], 'viewer', False, takeover=False)['command']['id'] == command
+    with peer.connection() as db:
+        assert web_control.state(peer, db, 'another')['owned']

@@ -71,8 +71,10 @@ def detail(store, identity):
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
         from .publication_attempts import retryable
-        can_retry = row['kind'] == 'publish' and row['state'] in {'failed', 'blocked'} and retryable(db, dict(row))
+        can_retry = row['kind'] == 'publish' and row['state'] != 'confirmed_not_published' and retryable(db, dict(row), operator=True)
     explanation = issue(dict(row))
+    if can_retry and row['state'] in ('submitted', 'unknown'):
+        explanation = {'kind': 'failed', 'title': '未发布：未找到目标笔记', 'help': '本次已检查已发布、审核中和未通过列表，可直接重新发布。'}
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
         from .publication_attempts import unsubmitted
         with store.connection() as db:

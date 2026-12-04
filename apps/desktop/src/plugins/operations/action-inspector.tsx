@@ -1,6 +1,7 @@
 import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
+import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import type { RecordRow } from './types'
 
 interface FinalSnapshot {
@@ -83,7 +84,7 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
   const retry = async () => {
     setBusy(true)
     try {
-      await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner})
+      await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner, timeoutMs: PUBLICATION_RETRY_MS})
       setRevision(n => n + 1)
       await refresh()
     } catch (reason) { setError(String(reason)) }

@@ -99,7 +99,10 @@ def unsubmitted(db, action):
                or manually_cleared(db, action, command, commands) for command in commands)
 
 
-def retryable(db, action):
+def retryable(db, action, *, operator=False):
+    if operator and action['state'] in ('submitted', 'unknown'):
+        from .publication_status import unlocated_publication
+        return unlocated_publication(db, action['id'])
     if action['state'] == 'failed':
         result = json.loads(action['result'])
         if result.get('error_code') == 'UPLOAD_NOT_READY':

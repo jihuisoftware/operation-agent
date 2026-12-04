@@ -60,7 +60,7 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
 
       if (revision.current !== current || !manual.current) { return false }
       guest.style.pointerEvents = 'auto'
-      onStatus('网页已接管，完成后点击结束接管')
+      onStatus('网页已接管，开始网页任务时会自动结束接管')
       return true
     } catch (reason) {
       if (revision.current === current) { manual.current = previous; throw reason }
@@ -94,7 +94,7 @@ export function useWebTakeover({ api, guest, worker, execution, onStatus }: Prop
     if (!state || changing.current || observedRevision !== revision.current || state.owned === manual.current) { return }
     manual.current = state.owned
     guest.style.pointerEvents = state.owned ? 'auto' : 'none'
-    onStatus(state.owned ? '网页正在人工接管，完成后点击结束接管' : state.held ? '其他窗口正在人工接管' : '接管已结束；如需手动操作，请重新接管')
+    onStatus(state.owned ? '网页正在人工接管，开始网页任务时会自动结束接管' : state.held ? '其他窗口正在人工接管' : '接管已结束；如需手动操作，请重新接管')
   }, [guest, onStatus])
 
   return { manual, revision, takeOver, acquire, release, reconcile }

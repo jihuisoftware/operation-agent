@@ -19,6 +19,16 @@ def resolve_action(store, identity, state, evidence):
 
 
 def retry_action(store, identity, *, expected=None):
+    from .execution_preflight import RetryProbe, verify_for_retry
+    result = _queue_retry(store, identity, expected)
+    if isinstance(result, RetryProbe):
+        # Release the action transaction while the Desktop claims the read-only account command.
+        verify_for_retry(store, result)
+        return _queue_retry(store, identity, result.revision, checked_version=result.version)
+    return result
+
+
+def _queue_retry(store, identity, expected, *, checked_version=None):
     from . import messages
     messages.initialize(store)
     with store.connection() as db:
@@ -29,11 +39,17 @@ def retry_action(store, identity, *, expected=None):
             if not row or fingerprint(dict(row))!=expected:
                 raise ValueError('动作已变化，请重新核对')
         from .publication_attempts import retryable
-        known_failure = (row and row['kind'] == 'publish' and row['state'] in {'failed', 'blocked'}
-                         and retryable(db, dict(row)))
+        known_failure = (row and row['kind'] == 'publish'
+                         and retryable(db, dict(row), operator=True))
         if not row or (row["state"] != "confirmed_not_published" and not known_failure):
             raise ValueError("只有人工确认未执行成功的动作才能重新执行；未知结果先核对")
         cfg = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
+        if checked_version is not None:
+            from .workspace_execution import check_running
+            from .readiness import web_block_reason
+            check_running(store, db=db)
+            if cfg['version'] != checked_version or web_block_reason(db):
+                raise ValueError('账号核对期间规则或网页接管状态已变化，请刷新后重试')
         policy, action = json.loads(cfg["data"]), json.loads(row["data"])
         if not messages.can_reserve(store, db, action, retry_id=identity):
             raise ValueError('消息已由人工办理或转交')
@@ -55,14 +71,28 @@ def retry_action(store, identity, *, expected=None):
         if count >= limit:
             raise ValueError("达到每日额度")
         from .action_admission import check_replay
-        check_replay(store, db, action, identity)
+        check_replay(store, db, action, identity, operator=True)
+        if checked_version is None:
+            from .web_control import release_for_task
+            release_for_task(store, db)
         from .execution_pause import clear_expiry
         held = clear_expiry(store, db)
         if held:
+            if checked_version is None and row['kind'] == 'publish':
+                from .execution_preflight import interrupted_publish_probe
+                probe = interrupted_publish_probe(store, db, row, cfg['version'], action['account_id'])
+                if probe:
+                    return probe
             raise ValueError(held)
         from .publication_snapshot import capture
         action = capture(db, action, cfg['version'], policy)
         db.execute('UPDATE actions SET data=? WHERE id=?', (encoded(action), identity))
+        if row['state'] in ('unknown', 'submitted'):
+            # Preserve the observed attempt. A prior in-flight check must not resolve a later attempt.
+            from .review_queue import load, save
+            store.write_event(db, 'unlocated_publication_retried', {'action_id': identity, 'receipt': json.loads(row['result'])})
+            db.execute("UPDATE commands SET state='cancelled' WHERE kind='verify' AND state='queued' AND json_extract(payload,'$.verification_action_id')=?", (identity,))
+            save(db, identity, {**load(db, identity), 'command_id': None, 'state': 'done', 'next_check_at': None})
         payload = {**action, "policy_version": cfg["version"]}
         db.execute("UPDATE actions SET state='queued',version=?,day=? WHERE id=?", (cfg["version"], day, identity))
         command = uuid.uuid4().hex
