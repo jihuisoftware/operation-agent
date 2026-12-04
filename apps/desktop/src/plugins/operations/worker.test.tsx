@@ -2,6 +2,7 @@ import { host, type PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { openCollectedNote } from './collected-note-navigation'
 import { executeBrowser } from './browser'
 import { $loginRequest } from './login-state'
 import { $operationsBrowserActivity, $showOperationsBrowser } from './state'
@@ -82,6 +83,36 @@ it('takes over before returning from the creator page and keeps the same account
   expect(guest.loadURL).toHaveBeenCalledWith('https://www.xiaohongshu.com/explore')
   expect(container.querySelector('webview')).toBe(guest)
   expect(guest.getAttribute('partition')).toBe(partition)
+})
+
+it.each(['idle', 'cancel', 'confirm'])('opens a collected note in the mounted operations dock: %s', async mode => {
+  vi.useFakeTimers()
+  vi.stubGlobal('crypto', { randomUUID: () => 'worker', subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(mode === 'confirm')
+  const opened = vi.fn()
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path.startsWith('/worker/takeover-if-idle?')) return mode === 'idle' ? { held: true } : { needs_confirmation: true }
+    return { held: true }
+  })
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  const guest = container.querySelector('webview') as Guest
+  const partition = guest.getAttribute('partition')
+  const url = 'https://www.xiaohongshu.com/search_result/abc123abc123abc123abc123?xsec_token=signed'
+  guest.loadURL = vi.fn(async () => {})
+  const request = { owner: workerOwner, url, opened, current: () => true }
+  expect(() => openCollectedNote({ ...request, owner: { ...workerOwner, account_id: 'other' } })).toThrow('尚未就绪')
+  await act(async () => { openCollectedNote(request); await vi.advanceTimersByTimeAsync(1) })
+  expect(confirm).toHaveBeenCalledTimes(mode === 'idle' ? 0 : 1)
+  expect(rest.mock.calls.filter(([path]) => path.startsWith('/worker/takeover?'))).toHaveLength(mode === 'confirm' ? 1 : 0)
+  expect($showOperationsBrowser.get()).toBe(mode !== 'cancel')
+  expect(opened).toHaveBeenCalledTimes(mode === 'cancel' ? 0 : 1)
+  if (mode === 'cancel') expect(guest.loadURL).not.toHaveBeenCalled()
+  else expect(guest.loadURL).toHaveBeenCalledWith(url)
+  expect(container.querySelector('webview')).toBe(guest)
+  expect(guest.getAttribute('partition')).toBe(partition)
+  confirm.mockRestore()
 })
 
 it('keeps the hidden guest mounted and heartbeats without claiming another task while busy', async () => {

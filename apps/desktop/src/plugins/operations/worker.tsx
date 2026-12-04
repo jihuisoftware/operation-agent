@@ -7,6 +7,7 @@ import type { ExecutionBlock } from './browser-execution'
 import { type BrowserPower, createBrowserPower } from './browser-power'
 import { BACKEND_MS, workerRequestTimeout } from './browser-timeouts'
 import { BrowserToolbar } from './browser-toolbar'
+import { useCollectedNoteNavigation } from './collected-note-navigation'
 import { createExecutionClock } from './execution-clock'
 import { $loginNavigation, $loginNavigationOwner, type LoginObservation, sameLoginOwner } from './login-state'
 import { PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
@@ -94,7 +95,9 @@ function Worker({
     { owner: scope, method: method || (body ? 'POST' : 'GET'), body, timeoutMs: 15000 }
   ), [ctx, scope])
 
-  const { manual, revision: controlRevision, takeOver, release, reconcile } = useWebTakeover({ api: loginApi, guest, worker, execution, onStatus: setStatus })
+  const { manual, revision: controlRevision, takeOver, acquire, release, reconcile } = useWebTakeover({ api: loginApi, guest, worker, execution, onStatus: setStatus })
+
+  useCollectedNoteNavigation(scope, guest, pages.select, acquire)
 
   // Command scope is a server-issued request token, never a mirror of the selected UI scope.
 

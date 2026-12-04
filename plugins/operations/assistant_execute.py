@@ -10,7 +10,7 @@ from .policy import local_day, now_iso, validate_policy
 from . import assistant_settings, assistant_flow
 
 
-def writing_copy(store, data, key):
+def writing_copy(store, data, key, *, kanban_link=None):
     from . import writing_drafts as drafts
     from .writing_origin import initial
     from .writing_document import from_plain
@@ -18,6 +18,12 @@ def writing_copy(store, data, key):
     identity = uuid.uuid5(uuid.NAMESPACE_URL, key).hex
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if kanban_link:
+            link = {**kanban_link, "draft": identity}
+            db.execute("INSERT OR IGNORE INTO directory.preferences VALUES (?,?)", (key, encoded(link)))
+            bound = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id=?", (key,)).fetchone()[0])
+            if bound["topic"] != store.scope["id"]:
+                raise ValueError("此卡片已交给其他主题，不能重复提交")
         if db.execute(
             "SELECT 1 FROM objects WHERE id=?", (drafts.key(identity),)
         ).fetchone():
@@ -50,6 +56,9 @@ def writing_copy(store, data, key):
             assistant_authored=True,
             input_digest=drafts.input_digest(value),
         )
+        if kanban_link:
+            value["kanban_target"] = link["target"]
+            db.execute("INSERT INTO objects VALUES (?, 'kanban_publication', ?, ?)", (key, encoded(link), stamp))
         drafts.store_draft(db, value)
     return {
         "draft_id": identity,

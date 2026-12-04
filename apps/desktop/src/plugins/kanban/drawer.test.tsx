@@ -93,6 +93,29 @@ function openDrawer() {
   )
 }
 
+it('opens a collected result in the bound account webview and leaves unrelated links alone', async () => {
+  const openNote = vi.fn()
+  const receive = (event: Event) => { event.preventDefault(); openNote((event as CustomEvent).detail) }
+  window.addEventListener('operations-open-collected-note', receive, { once: true })
+  const id = 'abc123abc123abc123abc123'
+  const url = 'https://www.xiaohongshu.com/explore/' + id
+  const signed = 'https://www.xiaohongshu.com/search_result/' + id + '?xsec_token=example'
+  const ordinary = 'https://example.org/guide'
+  const openExternal = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('hermesDesktop', { openExternal })
+  detail = { ...legacyDetail, comments: [{ id: 7, author: '运营采集', created_at: 0, body: '已保存：活动页 ' + url + '\n[参考](' + ordinary + ')' }] }
+  openDrawer()
+  await waitFor(() => expect(document.querySelector(`a[href="${url}"]`)).toBeTruthy())
+  fireEvent.click(document.querySelector(`a[href="${ordinary}"]`)!, { ctrlKey: true, metaKey: true })
+  expect(openExternal).toHaveBeenCalledWith(ordinary)
+  expect(document.querySelector('webview')).toBeNull()
+  rest.mockResolvedValueOnce({ account: 'bound', url: signed })
+  fireEvent.click(document.querySelector(`a[href="${url}"]`)!)
+  await waitFor(() => expect(openNote).toHaveBeenCalledWith(expect.objectContaining({ url: signed, owner: expect.objectContaining({ account_id: 'bound' }) })))
+  expect(document.querySelector('webview')).toBeNull()
+  expect(rest).toHaveBeenCalledWith(expect.stringContaining('collected-note?comment=7'), expect.anything())
+})
+
 describe('task attachment compatibility', () => {
   it('downloads the persisted attachment through its original remote owner', async () => {
     const save = vi.fn().mockResolvedValue({ saved: true })

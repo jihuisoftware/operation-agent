@@ -41,6 +41,12 @@ def web_takeover(body: dict):
     return checked(lambda: takeover(Store(), body.get('worker'), body.get('active')))
 
 
+@router.post('/worker/takeover-if-idle')
+def take_idle_browser(body: dict):
+    from plugins.operations.readiness import takeover
+    return checked(lambda: takeover(Store(), body.get('worker'), True, only_if_idle=True))
+
+
 @router.get("/platforms")
 def platforms(worker: str | None = None):
     from plugins.operations.login_status import catalog

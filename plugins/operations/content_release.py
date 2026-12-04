@@ -73,6 +73,11 @@ def review(store, identity, body, *, automatic=None):
         require_current(db, identity)
         if fingerprint(current) != body['content_revision']:
             raise ValueError('稿件已变化，请重新审核')
+        if current.get('kanban_target'):
+            from .kanban_receipts import account_problem
+            problem = account_problem(db, store.scope['business_id'], current['kanban_target'], who)
+            if problem:
+                raise ValueError(problem)
         from .analysis_publication import check
         check(db, {'kind': 'publish', 'content': content, 'human_review': True}, policy)
         previous = load(db, identity)
@@ -154,11 +159,16 @@ def authorization(store, db, action, version, policy):
     if not value or value['state'] not in {'scheduled', 'paused', 'needs_attention'} or value['version'] != version or action.get('release_revision', action.get('human_review')) != value['revision']:
         return False
     row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (action['content']['id'],)).fetchone()
-    if not row or fingerprint(json.loads(row[0])) != value['content_revision']:
+    current = json.loads(row[0]) if row else {}
+    if current.get('kanban_target'):
+        from .kanban_receipts import account_problem
+        if value.get('reviewer') not in {'human', 'automatic'} or account_problem(db, store.scope['business_id'], current['kanban_target'], action['account_id']):
+            return False
+    if not row or fingerprint(current) != value['content_revision']:
         return False
     if value.get('reviewer') == 'automatic':
         from .automatic_review import decision_current
-        if not decision_current(db, json.loads(row[0]), value.get('automatic_review') or {}):
+        if current.get('require_operator_release') or not decision_current(db, current, value.get('automatic_review') or {}):
             return False
     if not sources_unchanged(db, value, policy):
         return False

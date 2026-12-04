@@ -60,6 +60,8 @@ def schedule_pending(store, now):
     settings = get(store)
     if settings['mode'] == 'manual':
         return
+    from .kanban_review import review_next
+    review_next(store, settings)
     with store.connection() as db:
         rows = db.execute("SELECT id FROM objects c WHERE kind='content' "
             "AND json_extract(data,'$.automatic_review.approved')=1 "

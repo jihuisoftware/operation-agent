@@ -379,6 +379,16 @@ async def get_board_endpoint(
 
 # --- GET /tasks/:id ---------------------------------------------------------
 
+@router.get("/tasks/{task_id}/collected-note")
+def collected_note(task_id: str, comment: int, url: str, board: Optional[str] = _BOARD_Q):
+    from plugins.operations.kanban_note_links import saved_note
+    with _board_conn(board) as (_, conn):
+        try:
+            return saved_note(conn, task_id, comment, url)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
 @router.get("/tasks/{task_id}")
 def get_task(
     task_id: str,
