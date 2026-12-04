@@ -62,8 +62,9 @@ def receipt(db, link):
             detail = f"审核通过，排期 {release['publish_at']}"
         else:
             detail = release.get("detail") or {"waiting_slot": "已审核，等待可用时段", "cancelled": "排期已取消"}.get(state, "请核对排期状态")
-    elif identity:
-        detail = f"等待人工审核，稿件 {identity}"
+    elif content:
+        from .kanban_review import waiting_detail
+        detail = waiting_detail(db, json.loads(content[0]), identity)
     elif not data or data.get("archived"):
         return "写作草稿已归档或移除", "archived"
     else:

@@ -1,5 +1,5 @@
 """A claimed board card hands off to the topic ledger and receives embedded-worker receipts."""
-from datetime import datetime
+from datetime import UTC, datetime
 import io
 import json
 import os
@@ -51,8 +51,10 @@ def comments(task):
         return [r[0] for r in db.execute("SELECT body FROM task_comments WHERE task_id=? ORDER BY id", (task,))]
 
 
-@pytest.mark.parametrize("changed_login", [None, "other", "logged_out"])
-def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypatch, changed_login):
+@pytest.mark.parametrize("mode, changed_login", [("manual", None), ("manual", "other"), ("manual", "logged_out"),
+                                                   ("automatic", None), ("score", None)])
+def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypatch, mode, changed_login):
+    from plugins.operations import review_policy, automatic_schedule
     task, directory, store = card
     account = store.scope["account"]
     version, policy = store.policy()
@@ -69,10 +71,25 @@ def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypat
         login_status.observe(store, {"platform": "xiaohongshu", "worker": "desktop",
                                     "state": "logged_out" if identity == "logged_out" else "logged_in", "account_id": identity})
     login("owner")
+    review_policy.update(store, {"mode": mode, "threshold": 85, "expected_revision": 0})
+    checks = []
+
+    def inspect(store, policy, day, instruction, data, **options):
+        if options.get("image_parts"):
+            assert options["image_parts"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+            checks.append("封面")
+        else:
+            assert data["content"]["body"] == "活动介绍"
+            assert data["sources"][0]["text"] == "官方活动日期"
+            checks.append("正文")
+        return {"pass": True, "issues": []}
+
+    monkeypatch.setattr("plugins.operations.content.generate", inspect)
+    monkeypatch.setattr("plugins.operations.model.generate", inspect)
     result = handoff(store)
     assert handoff(store)["draft_id"] == result["draft_id"]
     content, = store.objects("content")
-    assert content["require_operator_release"] and content["asset_ids"]
+    assert content["asset_ids"]
     assert not store.objects("content_release")
     approval = {"version": store.policy()[0], "expected_revision": 0,
                 "content_revision": content_release.fingerprint(content)}
@@ -85,7 +102,21 @@ def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypat
             content_release.review(store, content["id"], approval)
         assert not store.objects("content_release")
         return
-    release = content_release.review(store, content["id"], approval)
+    automatic_schedule.schedule_pending(store, datetime.now(UTC))
+    automatic_schedule.schedule_pending(store, datetime.now(UTC))
+    if mode == "manual":
+        assert not checks
+        assert "人工审核" in result["detail"]
+        release = content_release.review(store, content["id"], approval)
+    else:
+        assert checks == ["正文", "封面"]
+        assert "等待自动审核" in result["detail"]
+        if mode == "score":
+            assert not store.objects("content_release")
+            assert "评分缺失" in handoff(store)["detail"]
+            return
+        release, = store.objects("content_release")
+        assert release["reviewer"] == "automatic"
     assert release["account_id"] == "owner"
     with store.connection() as db:
         assert not db.execute("SELECT 1 FROM commands WHERE kind='publish'").fetchone()
@@ -115,6 +146,28 @@ def test_claimed_card_uses_topic_review_and_receives_publication(card, monkeypat
     poll()
     assert sum("已发布" in c for c in comments(task)) == 1
     assert handoff(store)["state"] == "published"
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_replayed_legacy_submission_preserves_operator_hold(card, monkeypatch, held):
+    from plugins.operations import automatic_review, review_policy, writing_submission
+
+    _, _, store = card
+    review_policy.update(store, {"mode": "automatic", "threshold": 85, "expected_revision": 0})
+    original_submit = writing_submission.submit
+    with monkeypatch.context() as patch:
+        # Populate an old handoff using the ordinary, operator-only submission path.
+        patch.setattr(writing_submission, "submit", lambda *args, **kw: original_submit(*args))
+        first = handoff(store)
+    before, = store.objects("content")
+    if held:
+        automatic_review.require_manual(store, before["id"], {"content_revision": content_release.fingerprint(before)})
+    result = handoff(store)
+    assert result["draft_id"] == first["draft_id"]
+    assert ("等待人工审核" if held else "等待自动审核") in result["detail"]
+    after, = store.objects("content")
+    assert after["id"] == before["id"]
+    assert content_release.fingerprint(after) == content_release.fingerprint(before)
 
 
 def test_unclaimed_or_ambiguous_handoff_never_selects_another_account(card, monkeypatch):

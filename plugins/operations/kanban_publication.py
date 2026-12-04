@@ -18,7 +18,7 @@ def guidance(session):
         return ""
     return ("看板任务要求发布小红书时，必须使用 operations_kanban_publication 交给运营端内嵌窗口。"
             "先查 topics，按卡片明确的业务和主题选择，不能确定请阻塞询问。复用工作目录已有正文与获授权封面。"
-            "交接待办使用 kanban_block 等待运营审核及发布回执；仅在返回 published 时报告已发布。不要另开 Chrome、调用通用浏览器发帖或复制登录状态。"
+            "由运营端按主题策略审核、排期。等待期间使用 kanban_block 原样记录运营回执，自动审核或排期中无需用户审批；仅在返回 published 时报告已发布。不要另开 Chrome、调用通用浏览器发帖或复制登录状态。"
             "工具不可用时在卡片报告原因。")
 
 
@@ -105,7 +105,10 @@ def submit(store, task, args):
     if not draft.get("last_submission") and draft["revision"] == 1 and draft["source_ids"] and not draft["archived"]:
         version = store.policy()[0]
         submit_manuscript(store, draft["id"], {"request_id": f"board-{draft['id']}-{version}",
-                                               "expected_revision": 1, "version": version})
+                                               "expected_revision": 1, "version": version}, kanban_handoff=True)
+    elif draft.get("last_submission"):
+        from .kanban_review import admit_legacy_submission
+        admit_legacy_submission(store, draft["id"])
     sync(store, [key])
     with store.connection() as db:
         detail, state = receipt(db, {**link, "business_id": store.scope["business_id"]})

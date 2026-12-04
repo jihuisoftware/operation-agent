@@ -70,7 +70,7 @@ def build(store, data, version, policy):
     return content
 
 
-def submit(store, identity, body):
+def submit(store, identity, body, *, kanban_handoff=False):
     request_key, digest = drafts.request(body, 'submit', identity)
     with store.connection() as db:
         previous = drafts.replay(db, request_key, digest)
@@ -132,6 +132,9 @@ def submit(store, identity, body):
             from .content_edits import write
             write(db, content_id, json.loads(parent[0]), content)
         else:
+            if kanban_handoff and current.get("kanban_target") and current["revision"] == 1:
+                from .kanban_review import apply_policy
+                apply_policy(db, content)
             content_id = uuid.uuid4().hex
             db.execute("INSERT INTO objects VALUES (?,'content',?,?)", (content_id, encoded(content), now_iso()))
             from .daily_tasks import record_draft

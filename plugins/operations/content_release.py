@@ -147,13 +147,13 @@ def authorization(store, db, action, version, policy):
     current = json.loads(row[0]) if row else {}
     if current.get('kanban_target'):
         from .kanban_receipts import account_problem
-        if value.get('reviewer') != 'human' or account_problem(db, store.scope['business_id'], current['kanban_target'], action['account_id']):
+        if value.get('reviewer') not in {'human', 'automatic'} or account_problem(db, store.scope['business_id'], current['kanban_target'], action['account_id']):
             return False
     if not row or fingerprint(current) != value['content_revision']:
         return False
     if value.get('reviewer') == 'automatic':
         from .automatic_review import decision_current
-        if not decision_current(db, json.loads(row[0]), value.get('automatic_review') or {}):
+        if current.get('require_operator_release') or not decision_current(db, current, value.get('automatic_review') or {}):
             return False
     if not sources_unchanged(db, value, policy):
         return False

@@ -92,7 +92,7 @@ def reservation_policy(store, db, policy, action, version):
     if target:
         from .kanban_receipts import account_problem
         if not action.get('release_revision', action.get('human_review')):
-            raise ValueError('看板稿件等待人工审核与排期')
+            raise ValueError('看板稿件等待主题审核与排期')
         problem = account_problem(db, store.scope['business_id'], target, action['account_id'])
         if problem:
             raise ValueError(problem)
