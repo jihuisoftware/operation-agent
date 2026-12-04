@@ -96,7 +96,7 @@ export function cleanPaste(html: string) {
   return template.innerHTML
 }
 
-function readImage(file: File): Promise<string> {
+export function readImage(file: File): Promise<string> {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
     return Promise.reject(new Error('请选择 20 MiB 以内的 PNG、JPEG 或 WebP 图片'))
   }

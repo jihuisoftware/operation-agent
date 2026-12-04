@@ -244,16 +244,21 @@ def test_new_quality_failure_cannot_reuse_an_old_pass_for_auto_release(manuscrip
         assert content_release.load(db,draft['id']) is None
 
 
-def test_readonly_verification_survives_expired_release_authorization(tmp_path):
-    from tests.plugins.test_operations_publication_evidence import prepared
+def test_readonly_verification_survives_expired_release_authorization(manuscript):
+    from tests.plugins.test_operations_content_review import approve
+    from plugins.operations.content import content_digest
     from plugins.operations.browser_evidence import record_step
     from plugins.operations.review_queue import request_check
-    store, identity, command = prepared(tmp_path / 'verify.db')
+    store, _, day, draft = manuscript
+    due, _, release = approve(store, draft)
+    store.execution_now = due
+    action = {'kind': 'publish', 'account_id': 'me', 'target': content_digest(draft),
+              'content': draft, 'release_revision': release['revision']}
+    identity = store.reserve_action(action, release['version'], day)
+    command = store.claim('desktop')
     with store.connection() as db:
-        payload = json.loads(db.execute('SELECT data FROM actions WHERE id=?',(identity,)).fetchone()[0])
-        payload['content']['id']='old-content'
-        payload['release_revision']=1
-        db.execute('UPDATE actions SET data=? WHERE id=?',(encoded(payload),identity))
+        db.execute("UPDATE objects SET data=json_set(data,'$.state','cancelled') WHERE id=?",
+                   ('content-release:' + draft['id'],))
     store.acknowledge(command['id'],'desktop',{'state':'submitted','evidence':'已提交'})
     request_check(store,identity)
     verifying=store.claim('desktop')

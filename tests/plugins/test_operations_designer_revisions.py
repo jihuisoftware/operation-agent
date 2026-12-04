@@ -70,3 +70,15 @@ def test_upgrade_preserves_unknown_paid_job_without_dispatching_again(setup_desi
     with pytest.raises(ValueError, match='付费结果待核对'):
         designer_workflow.candidate(store, 'content', body['origin_id'], body['revision'], body['title'], automatic=True)
     assert [job['id'] for job in store.objects(designer_jobs.KIND)] == [legacy['id']]
+
+
+def test_quick_reroll_rejects_identical_render_and_keeps_the_previous_candidate(setup_design):
+    store, _, body = setup_design
+    first = designer_jobs.start(store, {**body, 'quick_preview': True}, synchronous=True)
+    assert first['state'] == 'completed'
+    # This isolated renderer always paints the same pixels for a given title.
+    reroll = designer_jobs.start(store, {**body, 'request_id': 'another', 'quick_preview': True}, synchronous=True)
+    assert reroll['state'] == 'failed' and '不同的封面' in reroll['error']
+    assert store.objects('content')[0]['asset_ids'] == []
+    designer_apply.apply(store, first['id'], body)
+    assert store.objects('content')[0]['asset_ids'] == [first['asset_id']]

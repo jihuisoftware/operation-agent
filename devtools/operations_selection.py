@@ -25,28 +25,15 @@ def bind_existing_content(store, data, policy):
     selected = data.get('selected_tasks')
     if selected is None or 'publish' not in selected or 'content' in selected:
         return
-    from plugins.operations.content import validate_content
-    from plugins.operations.industry import check_public_context
-    from plugins.operations.organization import material_id
-    sources = store.objects('source')
-    by_id = {row['id']: row for row in sources}
-    assets = [row for row in store.objects('asset') if row.get('authorized') and not row.get('revoked')]
-    for draft in store.objects('content', data['day']):
-        if not draft.get('ready') or draft.get('version') != data['version']:
-            continue
-        try:
-            validate_content(draft, sources, assets, require_assets=True)
-            check_public_context(store, draft, policy, data['day'])
-            if any(row['id'] not in by_id or material_id(policy, by_id[row['id']]) != row['organization_id']
-                   for row in draft.get('organized_evidence', [])):
-                continue
-        except ValueError:
-            continue
-        data['content_id'] = draft['id']
-        data['reused_content_id'] = draft['id']
-        store.event('selected_existing_content', {'content_id': draft['id'], 'title': draft['title'],
-                                                'reason': '未勾选内容生产，绑定当前有效的已保存草稿'})
+    from plugins.operations.outcomes import StageSkipped
+    from plugins.operations.publication_plan import scheduled_release
+    try:
+        release = scheduled_release(store, human_only=True)
+    except StageSkipped as exc:
+        data['publish_skip_reason'] = str(exc)
         return
+    data['content_id'] = data['reused_content_id'] = release['content_id']
+    store.event('selected_existing_content', {'content_id': release['content_id'], 'reason':'选用已人工审核且到期的排期稿件'})
 
 
 def diagnostic(store, data):

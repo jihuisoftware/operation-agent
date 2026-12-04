@@ -31,3 +31,18 @@ export function fields(draft: Fields): Fields {
 
   return { title, document, document_version, source_ids, original, cover_asset_id }
 }
+
+export function blankDraft(id: string): Draft {
+  return {id, title: '', document: {type:'doc', content:[{type:'paragraph'}]}, document_version:1,
+    source_ids:[], original:false, cover_asset_id:'', revision:0, updated:'', archived:false,
+    origin:{kind:'original'}, policy_version:0}
+}
+
+function nodeHasContent(node: JSONContent): boolean {
+  if (node.type === 'image' && node.attrs?.assetId) return true
+  return Boolean(node.text?.trim() || node.content?.some(nodeHasContent))
+}
+
+export function hasDraftContent(draft: Fields): boolean {
+  return Boolean(draft.title.trim() || draft.cover_asset_id || nodeHasContent(draft.document))
+}

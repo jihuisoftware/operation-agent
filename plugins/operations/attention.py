@@ -4,7 +4,9 @@ from datetime import date
 
 from .policy import local_day, now_iso
 
-CONTENT = "json_extract(c.data,'$.state') IN ('needs_material','needs_review')"
+from .revision_lineage import CURRENT
+
+CONTENT = CURRENT + " AND json_extract(c.data,'$.state') IN ('needs_material','needs_review')"
 SOURCES = {
     'unverified': ('actions', "state IN ('submitted','unknown')"),
     'content': ('objects c', "c.kind='content' AND " + CONTENT),

@@ -32,6 +32,8 @@ export interface SidebarNavPrefsContribution {
   labels?: Record<string, string>
   /** Cold-start destination when no previous page or session exists. */
   home?: string
+  /** Open this home on ordinary primary-window launches, including returning users. */
+  homeOnLaunch?: boolean
   /** Rows to place first, in this order. Contributions apply in the registry's
    *  area order (lowest `Contribution.order`, then registration); the first
    *  order wins, later ones place only ids not yet placed. */

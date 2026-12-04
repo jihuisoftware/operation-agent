@@ -27,7 +27,12 @@ def test_filtering_precedes_paging_and_compact_lists_exclude_full_evidence(tmp_p
     next_page = listing(store, before=int(page['next']), filter='drafts', compact=True)
     assert len(page['content']) == 24
     assert not {row['id'] for row in page['content']} & {row['id'] for row in next_page['content']}
-    assert len(detail(store, 'scheduled')['content']['body']) > 140
+    complete = detail(store, 'scheduled')['content']
+    summary = result['content'][0]
+    assert len(complete['body']) > 140
+    assert summary['content_revision'] == complete['content_revision']
+    assert summary['policy_version'] == complete['policy_version']
+    assert summary['release']['revision'] == complete['release']['revision']
 
 
 @pytest.mark.parametrize(('state', 'filter'), [('failed', 'failed'), ('cancelled', 'failed'), ('submitted', 'needs_attention'), ('executing', 'in_progress'), ('published', 'published')])
@@ -51,3 +56,15 @@ def test_direct_version_link_can_inspect_an_acted_parent_without_adding_it_to_re
         db.execute("INSERT INTO actions VALUES ('old','2026-11-08',0,'publish','target','published',?,'{}','2026-11-08')", (json.dumps({'content': {'id': 'parent'}}),))
     assert not listing(store, filter='drafts', compact=True)['content']
     assert listing(store, filter='drafts', record='parent', compact=True)['content'][0]['publication_action_id'] == 'old'
+
+
+def test_legacy_auto_revisions_leave_only_latest_actionable_manuscript(tmp_path):
+    store = Store(tmp_path / 'library.db')
+    for identity in ('original', 'child', 'independent'):
+        draft(store, identity, title='同名文章', state='needs_review')
+    store.put('content_revision_attempt', {'parent_content_id':'original', 'content_id':'child', 'state':'completed'})
+    store.put('content_revision_attempt', {'parent_content_id':'independent', 'state':'failed'})
+    for tab in ('drafts', 'needs_work'):
+        result = listing(store, filter=tab, compact=True)
+        assert {r['id'] for r in result['content']} == {'child', 'independent'}
+        assert result['counts'][tab] == 2

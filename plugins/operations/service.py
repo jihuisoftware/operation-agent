@@ -35,7 +35,8 @@ def retry_action(store, identity, *, expected=None):
         if not messages.can_reserve(store, db, action, retry_id=identity):
             raise ValueError('消息已由人工办理或转交')
         effective = policy
-        if action.get('release_revision', action.get('human_review')):
+        from .content_release import requires_review
+        if requires_review(action):
             from .content_release import authorization
             if not authorization(store, db, action, cfg['version'], policy):
                 raise ValueError('本篇稿件的人工审核授权已失效，请重新审核新版本')

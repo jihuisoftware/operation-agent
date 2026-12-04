@@ -6,7 +6,7 @@ export const guides: Record<string, TaskGuide> = {
   industry: { purpose: '使用可用证据形成有范围限制的分析。', stages: ['复用有效分析批次', '分析新增证据', '校验引用与权限', '保存分析覆盖'], checks: ['核对新增、复用和未覆盖数量。', '确认结论有来源，历史分析没有被称为今日趋势。'], path: '/analysis?tab=industry', destination: '检查行业分析' },
   topics: { purpose: '形成可供写作的具体选题。', stages: ['读取整理依据', '复用或生成候选', '校验来源', '保存可用选题'], checks: ['比较候选题目和来源，必要时手动指定题目。', '部分可用不代表本次新增选题已全部完成。'], path: '/content?tab=topics', destination: '选择或修改选题' },
   content: { purpose: '生成完整图文并保存为待审版本。', stages: ['确定选题与资料', '生成正文和封面', '保存草稿并检查', '未通过时自动修订与复检（最多两轮）'], checks: ['核对完整正文、图片顺序与来源事实。', '查看检查问题、原稿和修订版本；超时后从已保存版本继续。'], path: '/content?tab=drafts', destination: '审核或编辑图文' },
-  publish: { purpose: '提交指定版本并核对平台实际结果。', stages: ['核对账号和授权', '上传图片与填写内容', '提交发布', '只读核对平台结果'], checks: ['对照最终稿和平台笔记核实正文、图片、账号。', '同一内容结果不明先核对；其他稿件可独立发布。'], path: '/content?tab=published', destination: '查看发布记录' },
+  publish: { purpose: '仅发布人工审核通过且排期已到的版本，随后核对平台结果。', stages: ['核对账号和授权', '上传图片与填写内容', '提交发布', '只读核对平台结果'], checks: ['对照最终稿和平台笔记核实正文、图片、账号。', '同一内容结果不明先核对；其他稿件可独立发布。'], path: '/content?tab=published', destination: '查看发布记录' },
   comment: { purpose: '检查相关笔记并执行本次授权的主动评论。', stages: ['读取候选笔记', '生成评论', '定位输入框并提交', '核对结果'], checks: ['检查候选笔记上下文和评论内容。', '输入框匹配失败时先人工查看网页，不要反复提交。'], path: '/interactions?tab=comment', destination: '检查主动评论' },
   reply: { purpose: '处理收到的评论并核实回复。', stages: ['读取收到的评论', '生成回复', '提交回复', '核对结果'], checks: ['核对回复对象、原评论和重复处理记录。', '已经提交或结果未知时使用只读核对。'], path: '/interactions?tab=messages&source=reply', destination: '检查评论回复' },
   dm: { purpose: '根据已接收的评论和关注通知生成 AI 方案。', stages: ['读取本主题通知', '生成处置方案', '保存待审核方案'], checks: ['核对建议动作及回复原文，审核后才会执行。'], path: '/interactions?tab=messages&state=flow_review', destination: '查看待审核通知' },

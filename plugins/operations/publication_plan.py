@@ -1,4 +1,4 @@
-"""Select an approved scheduled manuscript, or an explicitly invoked debug candidate."""
+"""Select only approved manuscripts whose scheduled publication time has arrived."""
 from datetime import datetime, UTC
 
 from .outcomes import StageSkipped, describe
@@ -9,28 +9,32 @@ from .store import encoded
 def choose(store, policy, day, content_id):
     from .debug_authorization import allowed
     from .content_release import manuscript
-    if getattr(store, 'debug_id', None):
-        if not allowed(store, policy, 'publish'):
-            raise StageSkipped('本次调试发布尚未授权')
-        drafts = [row for row in store.objects('content', day) if row.get('ready') and (content_id is None or row['id'] == content_id)]
-        if not drafts:
-            raise StageSkipped('没有完整可检查的图文，请先生成内容')
-        return drafts[0], None
-    due = [row for row in store.objects('content_release') if row['state'] == 'scheduled'
-           and datetime.fromisoformat(row['publish_at']) <= (getattr(store, 'execution_now', None) or datetime.now(UTC))
-           and (content_id is None or row['content_id'] == content_id)]
-    if not due:
-        future = [r for r in store.objects('content_release') if r['state'] == 'scheduled' and (content_id is None or r['content_id'] == content_id)]
-        raise StageSkipped('已排期，尚未到发布时间' if future else '等待人工审核或自动审核通过后排期；不会发布未授权稿件')
-    release = min(due, key=lambda row: row['publish_at'])
+    debug = bool(getattr(store, 'debug_id', None))
+    if debug and not allowed(store, policy, 'publish'):
+        raise StageSkipped('本次调试发布尚未授权')
+    release = scheduled_release(store, content_id, human_only=debug)
     return manuscript(store, release['content_id']), release
 
 
-def publish_due(store, now):
+def scheduled_release(store, content_id=None, *, human_only=False):
+    releases = [row for row in store.objects('content_release') if row['state'] == 'scheduled'
+                and (not human_only or row.get('reviewer') == 'human')
+                and (content_id is None or row['content_id'] == content_id)]
+    now = getattr(store, 'execution_now', None) or datetime.now(UTC)
+    due = [row for row in releases if row.get('publish_at') and datetime.fromisoformat(row['publish_at']) <= now]
+    if due:
+        return min(due, key=lambda row: datetime.fromisoformat(row['publish_at']))
+    if releases:
+        raise StageSkipped('已排期，尚未到发布时间')
+    raise StageSkipped('没有人工审核通过且已排期的稿件' if human_only else '等待人工审核或自动审核通过后排期')
+
+
+def publish_due(store, now, *, content_id=None):
     version, policy = store.policy()
     if not policy['enabled'] or policy['paused'] or not policy['modules']['publish'] or not store.online():
         return False
     due = sorted((row for row in store.objects('content_release') if row['state'] == 'scheduled'
+                  and (content_id is None or row['content_id'] == content_id)
                   and datetime.fromisoformat(row['publish_at']) <= now), key=lambda row: row['publish_at'])
     if not due:
         return False
@@ -53,8 +57,13 @@ def publish_due(store, now):
         except (ValueError, StageSkipped) as exc:
             state, detail = 'needs_attention', str(exc)
         store.finish_run(run, state, detail)
+    finish_release(store, release, state, detail, run)
+    return True
+
+
+def finish_release(store, release, state, detail, run):
     with store.connection() as db:
         release.update(state='published' if state == 'completed' else state, detail=detail, run_id=run)
-        db.execute("UPDATE objects SET data=? WHERE id=? AND json_extract(data,'$.revision')=?",
+        db.execute("UPDATE objects SET data=? WHERE id=? AND json_extract(data,'$.revision')=? "
+                   "AND json_extract(data,'$.state')='scheduled'",
                    (encoded(release), 'content-release:' + release['content_id'], release['revision']))
-    return True
