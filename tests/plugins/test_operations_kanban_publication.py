@@ -302,6 +302,18 @@ def test_search_collects_signed_entry_and_skips_restricted_note(card, monkeypatc
     comment = comments(task)[-1]
     assert '跳过：这篇小红书笔记平台侧不可访问（300031）' in comment and '已保存：可用笔记' in comment
 
+    from plugins.kanban.dashboard.plugin_api import collected_note
+    with connect_closing() as db:
+        comment_id = db.execute("SELECT max(id) FROM task_comments WHERE task_id=?", (task,)).fetchone()[0]
+    url = result['sources'][0]['url']
+    destination = {'account': store.scope['account'], 'url': signed}
+    assert collected_note(task, comment_id, url, 'default') == destination
+    # Pre-link receipts had only the canonical URL and the recorded browser read.
+    with connect_closing() as db:
+        db.execute("DELETE FROM task_events WHERE task_id=? AND kind='collection_receipt'", (task,))
+        db.commit()
+    assert collected_note(task, comment_id, url, 'default') == destination
+
 
 def test_search_outage_is_reported_apart_from_a_restricted_note(card, monkeypatch):
     from plugins.operations.kanban_collection import handle

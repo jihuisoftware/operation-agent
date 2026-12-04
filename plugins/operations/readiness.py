@@ -15,12 +15,14 @@ def web_block_reason(db):
     return block_reason(db)
 
 
-def takeover(store, worker, active):
+def takeover(store, worker, active, *, only_if_idle=False):
     from .store import encoded
     if not isinstance(worker, str) or not 1 <= len(worker) <= 128 or type(active) is not bool:
         raise ValueError('执行器或接管状态无效')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        if only_if_idle and browser_work_pending(store, db):
+            return {'held': False, 'needs_confirmation': True}
         if store.workspace:
             from .workspace_broker import takeover as account_takeover
             account_takeover(store, db, worker, active)
@@ -39,6 +41,16 @@ def takeover(store, worker, active):
             db.execute("UPDATE actions SET state='cancelled' WHERE state='queued'")
     refresh(store)
     return {'held': active}
+
+
+def browser_work_pending(store, db):
+    import time
+    if store.workspace:
+        account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
+        if db.execute("SELECT 1 FROM directory.account_leases WHERE account_id=? AND expires>?", (account, time.time())).fetchone():
+            return True
+    return bool(db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') LIMIT 1").fetchone()
+                or db.execute("SELECT 1 FROM actions WHERE state='queued' LIMIT 1").fetchone())
 
 
 def conditions(store, policy):

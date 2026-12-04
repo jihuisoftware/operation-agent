@@ -96,7 +96,7 @@ def read_note(store, policy, target, task, value, fallback_url=None):
                          "LEFT JOIN objects o ON o.id=u.source_id AND o.kind='source' "
                          "WHERE u.topic=ops_topic_key(?) AND u.url=?", (policy['topic'], url)).fetchone()
     if row and row[0]:
-        return {'id': row[0], 'title': row[1], 'url': url, 'existing': True}
+        return {'id': row[0], 'title': row[1], 'url': url, 'navigation': navigation, 'existing': True}
     attempt = ledger.reserve(store, policy, day, url, claim=token, expected_source=row[2] if row else None)
     if attempt is None:
         raise ValueError('当日额度、单条重试次数已用完或同一笔记正在采集')
@@ -128,7 +128,7 @@ def read_note(store, policy, target, task, value, fallback_url=None):
             save_observation(db, record, identity, 0)
             store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,
                               'attempt': attempt, 'state': 'read', 'source_id': identity, 'duplicate_of': record['previous_source_id']})
-        return {'id': identity, 'url': url, 'title': title, 'existing': False}
+        return {'id': identity, 'url': url, 'title': title, 'navigation': navigation, 'existing': False}
     finally:
         with store.connection() as db:
             ledger.release_read(db, policy['topic'], url, token)
@@ -203,11 +203,17 @@ def handle(args, **kwargs):
         state, detail = 'blocked', str(error)
     lines = [detail, *(f"{'已在本主题' if source['existing'] else '已保存'}：{source['title']} {source['url']}" for source in sources),
              *(f"跳过：{item['reason']} {item['url']}" for item in skipped)]
+    links = {source['url']: source.pop('navigation') for source in sources}
+    if links:
+        receipt = store.put('kanban_note_links', {'account': store.scope['account'], 'links': links})
     from hermes_cli import kanban_db as kb
     board = Path(os.environ['HERMES_KANBAN_DB']).resolve(strict=True).as_uri() + '?mode=rw'
     with closing(sqlite3.connect(board, uri=True)) as db:
         db.row_factory = sqlite3.Row
         with kb.write_txn(db):
             current_task()
-            kb.add_comment(db, task, '运营采集', '\n'.join(lines))
+            comment = kb.add_comment(db, task, '运营采集', '\n'.join(lines))
+            if links:
+                kb._append_event(db, task, 'collection_receipt', {'comment': comment, 'receipt_id': receipt,
+                                 'business_id': store.scope['business_id'], 'topic_id': store.scope['id']})
     return json.dumps({'state': state, 'detail': detail, 'sources': sources, 'skipped': skipped}, ensure_ascii=False)

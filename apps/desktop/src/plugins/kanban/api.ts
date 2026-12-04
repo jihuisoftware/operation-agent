@@ -398,6 +398,9 @@ export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', s
 export const fetchBoard = (archived: boolean) =>
   call<KanbanBoard>(withBoard('/board', archived ? { include_archived: 'true' } : {}))
 
+export const fetchCollectedNote = (task: string, comment: number | string, url: string) =>
+  call<{ account: string; url: string }>(withBoard(`/tasks/${encodeURIComponent(task)}/collected-note`, { comment: String(comment), url }))
+
 export const fetchTask = async (id: string) => {
   const downloadAttachment = captureGatewayFileDownload()
   const detail = await call<KanbanTaskDetail>(withBoard(`/tasks/${id}`))
