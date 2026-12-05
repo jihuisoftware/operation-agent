@@ -78,13 +78,12 @@ describe('artifact version identity', (): void => {
     })
   })
 
-  it('keeps source installs on their runtime version without a fixed package channel', (): void => {
-    expect(appVersionInfo(null, '9.9.9-runtime', '1.2.3')).toMatchObject({ appVersion: '9.9.9-runtime' })
+  it('uses the desktop package version for source installs and falls back for placeholders', (): void => {
+    expect(appVersionInfo(null, 'git.abcdef1', '1.2.3').appVersion).toBe('1.2.3')
+    expect(appVersionInfo(null, 'git.abcdef1', '0.0.0').appVersion).toBe('git.abcdef1')
     expect((): void => assertSourceUpdateChannel(null)).not.toThrow()
   })
 
-  // #124581: the desktop package.json carries a 0.0.0 placeholder, so the
-  // About panel must never repeat it as the running version.
   it('skips the 0.0.0 package placeholder for builds without a baked display version', (): void => {
     const stamp: InstallStamp = {
       payload: 'bundled',

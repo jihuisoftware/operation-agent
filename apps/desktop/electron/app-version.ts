@@ -40,7 +40,7 @@ export function packagedReleaseChannel(stamp: Readonly<InstallStamp> | null): st
 
 /** Values that mean "no version known" rather than a real release: the empty
  *  backend reply, the backend's own unknown marker, and the 0.0.0 placeholder
- *  both package.json files carry on main (real releases are date-based, and
+ *  a source checkout may carry (real releases are date-based, and
  *  channel builds override the version at pack time). Repeating any of these
  *  in About is how the panel ends up reporting Version 0.0.0 (#124581). */
 const PLACEHOLDER_VERSIONS = new Set(['', '0.0.0', 'v0.0.0', 'unknown'])
@@ -83,7 +83,7 @@ export function appVersionInfo(
   packageVersion: string
 ): AppVersionInfo {
   if (!stamp) {
-    return { appVersion: firstRealVersion([runtimeVersion, packageVersion]), baseVersion: packageVersion }
+    return { appVersion: firstRealVersion([packageVersion, runtimeVersion]), baseVersion: packageVersion }
   }
 
   const build = stamp.channelBuild
