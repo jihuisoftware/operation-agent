@@ -24,7 +24,15 @@ const execution: Record<string, string> = { not_submitted: '未提交', submitte
 const platform: Record<string, string> = { reviewing: '审核中', published: '已发布', rejected: '审核未通过', unknown: '待确认' }
 const content: Record<string, string> = { matched: '内容一致', mismatch: '内容不一致', incomplete: '核对不完整', unknown: '待核对' }
 
-export function PublicationStatus({ result }: { result: Record<string, any> }) {
+export function PublicationStatus({ result, state }: { result: Record<string, any>; state?: string }) {
+  if (state === 'queued' || state === 'executing') return null
+  if (state === 'confirmed_not_published' && result.manual_verification) {
+    const last = result.last_check
+    return <div className="text-sm">
+      <p>人工核对：确认发布失败</p>
+      {last?.after_manual_decision && Date.parse(last.at) >= Date.parse(result.manual_verification.at) && <p>本次只读核对（{formatTimestamp(last.at)}）：{last.error || last.evidence || '未确认发布成功'}</p>}
+    </div>
+  }
   const status = result.publication
   const history = (field: string) => result.publication_inherited?.includes(field) ? '（历史核对）' : ''
 
@@ -36,7 +44,7 @@ export function PublicationStatus({ result }: { result: Record<string, any> }) {
     <span>平台：{platform[status.platform] || '待确认'}{history('platform')}</span>
     <span>内容：{content[status.content] || '待核对'}{history('content')}</span>
     {result.verification_stale && <p className="w-full text-muted-foreground">本次检查未完成，部分状态保留此前核对结果，不计为本次核对成功。</p>}
-    {result.last_check && <p className="w-full text-muted-foreground">最近检查{result.last_check.at && `（${formatTimestamp(result.last_check.at)}）`}：{result.last_check.error || result.last_check.evidence || '未取得完整回执'}</p>}
+    {result.last_check && <p className="w-full text-muted-foreground">{state === 'cancelled' ? '历史核对' : '最近检查'}{result.last_check.at && `（${formatTimestamp(result.last_check.at)}）`}：{result.last_check.error || result.last_check.evidence || '未取得完整回执'}</p>}
   </div>
 }
 

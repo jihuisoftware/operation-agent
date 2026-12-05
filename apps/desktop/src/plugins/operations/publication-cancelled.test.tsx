@@ -34,3 +34,20 @@ it.each([
   expect(rest).toHaveBeenCalledWith('/actions/action/resolve', { method: 'POST', body: { state, evidence: '人工核对：' + label } })
   expect(rest.mock.calls.some(([path]) => path.endsWith('/retry'))).toBe(false)
 })
+
+it.each([
+  ['confirmed_not_published', false],
+  ['unknown', true]
+])('uses the same single retry control in the detail toolbar for %s', async (state, canRetry) => {
+  const rest = vi.fn(async (path: string) => path.endsWith('/detail') ? {
+    state, can_retry: canRetry, issue: {}, tracking: {}, manual_history: []
+  } : { steps: [] })
+  render(<ActionManager ctx={{ rest } as unknown as PluginContext} rows={[{
+    id: 'post', kind: 'publish', state, result: '{}'
+  }]} refresh={async () => {}} onError={vi.fn()} />)
+  const check = await screen.findByRole('button', { name: '立即核对（不重发）' })
+  const retry = screen.getByRole('button', { name: '重新发布' })
+  expect(retry.parentElement).toBe(check.parentElement)
+  fireEvent.click(retry)
+  await waitFor(() => expect(rest.mock.calls.filter(([path]) => path === '/actions/post/retry')).toHaveLength(1))
+})

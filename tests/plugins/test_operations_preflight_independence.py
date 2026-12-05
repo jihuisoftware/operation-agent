@@ -12,9 +12,9 @@ from plugins.operations.workspace_execution import sync_actions
 from tests.plugins.test_operations import enable
 
 
-def approved_action(store, target, title, body):
+def approved_action(store, target, title, body, **content_fields):
     from plugins.operations.content_release import fingerprint
-    content = {'id':target, 'title':title, 'body':body}
+    content = {'id':target, 'title':title, 'body':body, **content_fields}
     store.put('content', content, target)
     store.put('content_release', {'content_id':target,'content_revision':fingerprint(content),'account_id':'me',
               'account_scope':store.scope['account'] if store.scope else '', 'version':store.policy()[0],
@@ -110,10 +110,14 @@ def test_proved_unsubmitted_replay_does_not_bypass_pending_copy_guard(tmp_path, 
     from plugins.operations.action_admission import ActionDeferred
     from plugins.operations.service import retry_action
     from plugins.operations.resume_actions import _continue_action
+    from tests.plugins.test_operations_designer import image
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store(tmp_path / 'replay.db')
     version, policy = enable(store, limits={**store.policy()[1]['limits'], 'publish': 10})
     day = local_day(policy)
-    data = approved_action(store, 'original', '原稿', '正文')
+    source = store.put('source', {'title': '原稿依据', 'text': '正文'}, 'source')
+    cover = store.add_asset('cover.png', image(), True)
+    data = approved_action(store, 'original', '原稿', '正文', source_ids=[source], asset_ids=[cover])
     store.manual_run_id = 'debug:original'
     original = store.reserve_action(data, version, day)
     with store.connection() as db:
@@ -125,7 +129,9 @@ def test_proved_unsubmitted_replay_does_not_bypass_pending_copy_guard(tmp_path, 
     with store.connection() as db:
         row = dict(db.execute('SELECT * FROM actions WHERE id=?', (original,)).fetchone())
     calls = []
-    monkeypatch.setattr(workflow, 'browser', lambda *_args: calls.append(True) or {'state': 'submitted'})
+    monkeypatch.setattr(workflow, 'browser', lambda _, kind, payload, *args: calls.append(kind) or (
+        {'state': 'logged_in', 'account_id': 'me'} if kind == 'account' else {'state': 'submitted'}
+    ))
     def replay():
         return retry_action(store, original) if entry == 'retry' else _continue_action(store, row, json.loads(row['data']), policy, day, version)
     if same_content:

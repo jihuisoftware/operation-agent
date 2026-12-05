@@ -367,12 +367,12 @@ class Store:
         payload = {**command_context(self), **payload, "policy_version": version}
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            from .readiness import web_block_reason
+            from .web_control import block_reason, retry_login_check
             from .outcomes import StageSkipped
             from .batch_cancellation import check
             if kind != 'verify':
                 check(self, db=db, batch=payload.get('manual_run_id'))
-            blocked = web_block_reason(db)
+            blocked = block_reason(db, login_check=retry_login_check(kind, payload))
             if blocked:
                 raise StageSkipped(blocked)
             if kind not in {'account', 'verify'}:
@@ -391,15 +391,17 @@ class Store:
             self._expire(db)
             policy = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
             cfg = json.loads(policy["data"])
-            from .readiness import web_held
-            if busy or web_held(db):
+            from .web_control import block_reason, task_conflict
+            if busy or block_reason(db, login_check=True):
                 return None
             if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
                 return None
             from .execution_pause import block
             only_read = block(self, db) is not None
             probe_only = wake_only or cfg['paused'] or not cfg['enabled']
-            row = db.execute("SELECT * FROM commands WHERE state='queued' AND (?=0 OR kind IN ('account','verify')) AND (?=0 OR (kind='account' AND action_id IS NULL AND COALESCE(json_extract(payload,'$.wake_probe'),'') != '')) ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,rowid LIMIT 1", (int(only_read), int(probe_only))).fetchone()
+            # A saved account conflict permits only a read of the current login, never platform writes.
+            login_only = bool(task_conflict(db))
+            row = db.execute("SELECT * FROM commands WHERE state='queued' AND (?=0 OR (kind='account' AND action_id IS NULL AND json_extract(payload,'$.retry_action_id') IS NOT NULL AND json_extract(payload,'$.readonly_inventory') IS NULL)) AND (?=0 OR kind IN ('account','verify')) AND (?=0 OR (kind='account' AND action_id IS NULL AND COALESCE(json_extract(payload,'$.wake_probe'),'') != '')) ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,rowid LIMIT 1", (int(login_only), int(only_read), int(probe_only))).fetchone()
             if not row:
                 return None
             from .batch_cancellation import payload_cancelled, cancel_commands
@@ -513,9 +515,9 @@ class Store:
             from .workspace_execution import sync_actions
             sync_actions(self, db)
 
-        if row['kind'] == 'account' and result.get('account_id') and result.get('state', 'logged_in') == 'logged_in':
-            from .workspace_execution import observe_account
-            observe_account(self, {'platform': 'xiaohongshu', 'state': 'logged_in', 'worker': worker, 'account_id': result['account_id']})
+            if row['kind'] == 'account' and result.get('account_id') and result.get('state', 'logged_in') == 'logged_in':
+                from .workspace_execution import observe_account
+                observe_account(self, {'platform': 'xiaohongshu', 'state': 'logged_in', 'worker': worker, 'account_id': result['account_id']}, db)
 
     def command(self, identity):
         with self.connection() as db:

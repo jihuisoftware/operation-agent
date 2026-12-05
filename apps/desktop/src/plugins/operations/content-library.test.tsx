@@ -278,3 +278,24 @@ it('offers direct retry for an unlocated post without a manual resolution reques
   fireEvent.click(screen.getByRole('button', {name: '重新发布'}))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', expect.objectContaining({method: 'POST'})))
 })
+
+it('reloads publication records after a rejected retry and lets the operator try again', async () => {
+  let attempts = 0
+  const rest = vi.fn(async (path: string) => {
+    if (path.endsWith('/retry')) {
+      attempts++
+      if (attempts === 1) throw new Error('当前登录账号与稿件不一致')
+      return {}
+    }
+    return { compact: true, counts, has_active: false, actions: attempts === 2 ? [] : [{
+      ...content, publication_state: 'blocked', can_retry: true
+    }] }
+  })
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+  fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
+  await screen.findByText(/当前登录账号与稿件不一致/)
+  await waitFor(() => expect(rest.mock.calls.filter(([path]) => path.startsWith('/library/'))).toHaveLength(2))
+  fireEvent.click(screen.getByRole('button', { name: '重新发布' }))
+  await screen.findByText('当前筛选下暂无发布记录。')
+  expect(attempts).toBe(2)
+})

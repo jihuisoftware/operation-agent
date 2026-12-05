@@ -1,7 +1,6 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { ActionEvidence, PublicationStatus } from './action-evidence'
 import { ActionInspector } from './action-inspector'
 import type { RecordRow } from './types'
@@ -56,9 +55,10 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
     setPending(true)
 
     try {
-      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', ...(operation === 'retry' && isPublication ? {timeoutMs: PUBLICATION_RETRY_MS} : {}), body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
+      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
       await refresh()
     } catch (error) {
+      if (operation === 'retry') await refresh()
       onError(String(error))
     } finally {
       setPending(false)
@@ -73,7 +73,7 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
       <p className="break-all text-xs">
         动作 {row.id} · 规则 v{String(row.version)} · {String(row.day)}
       </p>
-      {row.kind === 'publish' && <PublicationStatus result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} />}
+      {isPublication && <PublicationStatus state={state} result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} />}
       <details><summary className="cursor-pointer">原始执行回执</summary><pre className="whitespace-pre-wrap text-xs">{typeof row.result === 'string' ? row.result : JSON.stringify(row.result, null, 2)}</pre></details>
       <ActionInspector ctx={ctx} refresh={refresh} row={row} />
       <ActionEvidence ctx={ctx} row={row} />
@@ -101,9 +101,9 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
           </details>
         </>
       )}
-      {state === 'confirmed_not_published' && (
+      {!isPublication && state === 'confirmed_not_published' && (
         <button disabled={pending} onClick={() => void execute('retry')}>
-          {row.kind === 'publish' ? '重新发布' : '按当前规则重新执行'}
+          按当前规则重新执行
         </button>
       )}
       {state === 'queued' && (

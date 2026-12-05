@@ -90,7 +90,7 @@ def publications(db, before, record, status, size, compact, counts):
     if status == 'failed' and not record:
         state_filter = f'({state_filter} OR {CHECK_FAILED_SQL})'
     fields = (f"{PLATFORM_PUBLISHED_SQL} IS TRUE AS platform_published, {CHECK_FAILED_SQL} IS TRUE AS check_failed,"
-              "CASE WHEN a.state IN ('failed','blocked') THEN a.result END AS retry_result,"
+              "CASE WHEN a.state IN ('failed','blocked','cancelled') THEN a.result END AS retry_result,"
               "a.rowid AS cursor,a.id,a.created,a.state AS publication_state,a.id AS publication_action_id,"
               "json_extract(a.data,'$.content.id') AS content_id,json_extract(a.data,'$.content.title') AS title,"
               "substr(json_extract(a.data,'$.content.body'),1,140) AS excerpt,json_extract(a.data,'$.content.asset_ids') AS assets,"
@@ -106,7 +106,7 @@ def publications(db, before, record, status, size, compact, counts):
             receipt = item.pop('retry_result')
             state = item['publication_state']
             item['can_retry'] = bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
-                db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}))
+                db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}, operator=True))
     return {'actions': actions, 'counts': counts, 'compact': compact,
             'has_active': active(db), 'next': str(page[-1]['cursor']) if len(rows) > size else None}
 

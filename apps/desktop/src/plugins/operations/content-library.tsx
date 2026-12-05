@@ -205,8 +205,11 @@ function RetryPublication({ ctx, id, refresh }: { ctx: PluginContext; id: string
     setError('')
     try {
       await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {}, timeoutMs: PUBLICATION_RETRY_MS })
-      await refresh()
-    } catch (reason) { setError(String(reason)) } finally { setBusy(false) }
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      try { await refresh() } finally { setBusy(false) }
+    }
   }
   return <div>
     <Button disabled={busy} size="sm" onClick={() => void retry()}>{busy ? '正在检查并重新排队…' : '重新发布'}</Button>

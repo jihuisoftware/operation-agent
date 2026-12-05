@@ -87,6 +87,7 @@ def model_policy(store, policy, kind):
 
 
 def reservation_policy(store, db, policy, action, version):
+    action.pop('operator_republication', None)
     action.pop('debug_authorization', None)
     target = (action.get('content') or {}).get('kanban_target') if action['kind'] == 'publish' else None
     if target:
@@ -119,22 +120,32 @@ def reservation_policy(store, db, policy, action, version):
     return {**policy, 'allowed': {**policy['allowed'], action['kind']: True}}
 
 
+def dispatch_problem(store, db, data, version, policy):
+    from .content_release import authorization, requires_review
+    if requires_review(data) and not authorization(store, db, data, version, policy):
+        if not data.get('release_revision', data.get('human_review')):
+            return '这篇调试稿缺少人工审核记录，请在内容页重新送审并排期'
+        return '稿件审核授权已失效或排期尚未到点，请核对当前稿件版本和排期'
+    grant = data.get('debug_authorization')
+    if grant and not read_grant(store, db, grant, version, data['kind'], policy):
+        return '本次调试授权已失效，请按当前稿件的审核和排期重新发起'
+    return ''
+
+
 def may_dispatch(store, db, command, action, version, policy):
     if command['kind'] not in {'publish', 'interact'}:
         return True
-    data = json.loads(action['data'])
-    from .content_release import requires_review
-    if requires_review(data):
-        from .content_release import authorization
-        if not authorization(store, db, data, version, policy):
-            db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (command['id'],))
-            db.execute("UPDATE actions SET state='cancelled' WHERE id=?", (action['id'],))
-            return False
-    identity = data.get('debug_authorization')
-    if not identity or read_grant(store, db, identity, version, data['kind'], policy):
+    payload = json.loads(command['payload'])
+    if command['kind'] == 'publish' and payload.get('operator_republication'):
+        from .operator_republication import command_problem
+        problem = command_problem(db, command, payload, policy) or dispatch_problem(store, db, payload, version, policy)
+    else:
+        problem = dispatch_problem(store, db, json.loads(action['data']), version, policy)
+    if not problem:
         return True
-    db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (command['id'],))
-    db.execute("UPDATE actions SET state='cancelled',result=? WHERE id=?", (json.dumps({'state': 'cancelled', 'evidence': '本次调试授权已失效，未派发'}), action['id']))
+    receipt = {'state': 'cancelled', 'error': problem, 'submitted': False, 'dispatch_state': 'not_started'}
+    db.execute("UPDATE commands SET state='cancelled',result=? WHERE id=?", (json.dumps(receipt), command['id']))
+    db.execute("UPDATE actions SET state='cancelled' WHERE id=?", (action['id'],))
     from .workspace_execution import sync_actions
     sync_actions(store, db)
     return False
