@@ -135,7 +135,8 @@ class Store:
                     db.execute('INSERT OR IGNORE INTO directory.assistant_aliases VALUES (?,?)',(self.scope['id'], previous['topic']))
                 from .model_budget_settings import single_topic, synchronize
                 if single_topic(db):
-                    synchronize(db, policy)
+                    synchronize(db, policy, topic_budget_changed=any(previous[key] != policy[key] for key in
+                                ('model_budget_mode', 'model_calls', 'model_tokens')))
             first_activation = activation and not db.execute("SELECT 1 FROM objects WHERE kind='policy' AND json_extract(data,'$.policy.enabled')=1").fetchone()
             if first_activation:
                 db.execute("INSERT OR REPLACE INTO objects VALUES ('plan-activation','activation',?,?)", (encoded({'after': now_iso()}), now_iso()))

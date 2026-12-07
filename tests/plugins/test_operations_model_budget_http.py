@@ -15,6 +15,8 @@ def test_budget_http_persists_shared_settings_and_rejects_foreign_scope(tmp_path
         response = client.get(base + '/model-budget', params=scope)
         assert response.status_code == 200, response.text
         before = response.json()
+        assert before['config']['tokens'] == 20_000_000
+        assert client.get(base + '/model-budget/topic', params=scope).json()['config']['tokens'] == 10_000_000
         body = {'version': before['version'], 'config': {'mode': 'tokens', 'calls': 200, 'tokens': 50000}}
         saved = client.put(base + '/model-budget', params=scope, json=body)
         assert saved.status_code == 200, saved.text

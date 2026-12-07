@@ -10,11 +10,12 @@ export interface ModelBudget {
 interface Props {
   value: number | null
   onChange: (tokens: number | null) => void
-  label?: string
+  shared?: boolean
 }
 
-export function ModelBudgetFields({ value, onChange, label = '当前主题' }: Props) {
-  const previousLimit = useRef(TOKENS_PER_MILLION)
+export function ModelBudgetFields({ value, onChange, shared = false }: Props) {
+  const label = shared ? '全部主题共享' : '当前主题'
+  const previousLimit = useRef((shared ? 20 : 10) * TOKENS_PER_MILLION)
 
   return <fieldset className="space-y-3">
     <legend className="font-medium">{label}的每日模型预算</legend>

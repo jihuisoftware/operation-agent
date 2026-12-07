@@ -21,7 +21,6 @@ interface EditorProps {
 }
 
 export function BudgetEditor({ ctx, path, shared, readOnly, revision = 0, onSaved }: EditorProps) {
-  const label = shared ? '全部主题共享' : '当前主题'
   const name = shared ? '共享预算' : '主题预算'
   const [saved, setSaved] = useState<Snapshot | null>(null)
   const [draft, setDraft] = useState<Pick<Snapshot, 'version' | 'config'> | null>(null)
@@ -80,7 +79,7 @@ export function BudgetEditor({ ctx, path, shared, readOnly, revision = 0, onSave
 
   return <section aria-label={name} className="space-y-2">
     {current && <fieldset disabled={readOnly || busy}>
-      <ModelBudgetFields label={label} onChange={tokens => {
+      <ModelBudgetFields shared={shared} onChange={tokens => {
         setDraft({ version: current.version, config: { tokens } }); setNotice('')
       }} value={current.config.tokens} />
     </fieldset>}
@@ -116,10 +115,8 @@ function BudgetScopes({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprint
   const sharedPath = scopePath('/model-budget', sharedScope)
 
   return <div className="grid gap-5 @[44rem]:grid-cols-2">
-    <div className="space-y-2">
-      <h3 className="font-medium">{business.name} / {topic.name}{archived && '（已归档，只读）'}</h3>
-      <BudgetEditor ctx={ctx} key={topicPath} onSaved={() => setRevision(n => n + 1)} path={topicPath} readOnly={archived} />
-    </div>
+    <h3 className="col-span-full font-medium">{business.name} / {topic.name}{archived && '（已归档，只读）'}</h3>
+    <BudgetEditor ctx={ctx} key={topicPath} onSaved={() => setRevision(n => n + 1)} path={topicPath} readOnly={archived} />
     <BudgetEditor ctx={ctx} key={sharedPath} path={sharedPath} readOnly={archived && !writable} revision={revision} shared />
   </div>
 }
