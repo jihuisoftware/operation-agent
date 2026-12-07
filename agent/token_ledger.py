@@ -93,8 +93,8 @@ def finish_task(context, state='completed'):
 
 
 @contextmanager
-def bind(context):
-    token = CONTEXT.set(context)
+def bind(context, *, include_agent_turns=False):
+    token = CONTEXT.set({**context, 'include_agent_turns': True} if include_agent_turns else context)
     try:
         yield context
     finally:

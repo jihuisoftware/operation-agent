@@ -10,6 +10,10 @@ log = logging.getLogger(__name__)
 
 
 def run_tracked_turn(call, agent, *args, usage_context=None, **kwargs):
+    if usage_context is None:
+        owner = ledger.CONTEXT.get()
+        if owner and owner.get('include_agent_turns'):
+            usage_context = owner
     if usage_context is not None:
         # The caller owns the task lifetime, including turns that fail partway.
         with ledger.bind(usage_context):

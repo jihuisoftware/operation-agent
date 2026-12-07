@@ -232,3 +232,42 @@ def test_topic_overrides_are_checked_per_call_under_an_explicit_shared_limit(con
     generate(sibling)
     with pytest.raises(ValueError, match='全部主题共享每日 Token'):
         generate(sibling)
+
+
+@pytest.mark.parametrize('phase', ['design', 'review'])
+def test_cover_budget_uses_call_receipt_even_when_plugin_fails(configured, monkeypatch, phase):
+    from agent import token_ledger
+    from agent.token_tracking import run_tracked_turn
+    from plugins.operations import designer_workflow
+
+    def exchange(spec, image):
+        def call(_agent):
+            purpose = 'chat' if phase == 'design' else 'vision'
+            attempt = token_ledger.Attempt(model='test', provider='openai', purpose=purpose)
+            attempt.finish(response={'usage': {'prompt_tokens': 4000, 'completion_tokens': 69}})
+            return {'final_response': '{}'}
+
+        if phase == 'design':
+            run_tracked_turn(call, SimpleNamespace(session_id='cover-agent'))
+        else:
+            call(None)
+        raise ValueError('封面结果格式无效')
+
+    monkeypatch.setattr(designer_workflow.engine, 'exchange', exchange)
+    with pytest.raises(ValueError, match='封面结果格式无效'):
+        designer_workflow.model_step(configured, {'automatic': True}, phase, {})
+    usage = read(configured)['usage']
+    assert (usage['tokens'], usage['unknown'], usage['pending']) == (4069, 0, 0)
+    assert generate(configured) == {}
+
+
+@pytest.mark.parametrize('usage, expected', [({'total_tokens': 17}, (17, 0)), ({}, (0, 1))])
+def test_cover_budget_without_runtime_receipt(configured, monkeypatch, usage, expected):
+    from contextlib import nullcontext
+    from plugins.operations import designer_workflow
+
+    result = {'usage': usage}
+    monkeypatch.setattr(designer_workflow.engine, 'exchange', lambda *_: nullcontext((None, result)))
+    assert designer_workflow.model_step(configured, {'automatic': False}, 'design', {}) == result
+    saved = read(configured)['usage']
+    assert (saved['tokens'], saved['unknown']) == expected
