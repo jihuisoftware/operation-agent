@@ -471,20 +471,25 @@ def load_catalog_live() -> list[PluginCatalogEntry]:
     """Entries from the live (or cached) catalog, else the in-tree catalog. When both name an entry at
     different pins the NEWER source supplies it — right after ``hermes update`` bumps an in-tree pin,
     a cache fetched before the bump must not re-install the old one (see :func:`_prefer_in_tree_entry`)."""
-    data = fetch_live_catalog()
-    if data is None:
-        return load_catalog()
-    entries = [e for i, raw in enumerate(data["entries"])
+    from hermes_cli.operations_profile import OPERATIONS_PROFILE
+
+    data = fetch_live_catalog() or {}
+    local = load_catalog()
+    entries = [e for i, raw in enumerate(data.get("entries", []))
                if (e := entry_from_mapping(raw, f"{LIVE_CATALOG_URL}#{i}")) is not None]
+    in_tree = {e.name: e for e in local}
+    project_names = set(OPERATIONS_PROFILE["pluginCatalog"]["projectEntries"])
+    removed = load_removed_list() + _removed_from_list(data.get("removed"))
+    project = [e for e in local if e.name in project_names and
+               not (match_removed(e.name, removed) or match_removed(e.repo, removed))]
     if not entries:
-        return load_catalog()
-    in_tree = {e.name: e for e in load_catalog()}
+        return [e for e in local if e.name not in project_names or e in project]
     live_t, tree_t = _live_generated_time(data), in_tree_catalog_time()
     tree_is_newer = (tree_t > live_t) if (live_t is not None and tree_t is not None) else None
     raw_by_name = {str(raw.get("name")): raw for raw in data["entries"] if isinstance(raw, dict)}
     return [in_tree[e.name] if e.name in in_tree and _prefer_in_tree_entry(in_tree[e.name], e, tree_is_newer)
             else _with_curated_fields(e, in_tree.get(e.name), raw_by_name.get(e.name) or {})
-            for e in entries]
+            for e in entries if e.name not in project_names] + project
 
 
 # Curated display fields a published doc older than the field does not carry. ``generated_at`` is the

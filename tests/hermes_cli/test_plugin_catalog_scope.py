@@ -66,3 +66,21 @@ def test_catalog_platform_policy_distinguishes_windows_and_macos():
     assert not catalog_entry_visible(mac, platform='windows')
     assert catalog_entry_visible(mac, platform='macos')
     assert not catalog_entry_visible(windows, platform='macos')
+
+
+@pytest.mark.parametrize("online", [False, True])
+def test_cover_designer_is_discoverable_and_installable_without_an_installation(monkeypatch, online):
+    remote = {"entries": [_entry("writer", "models")]} if online else None
+    monkeypatch.setattr(catalog, "fetch_live_catalog", lambda: remote)
+    monkeypatch.setattr(catalog, "in_tree_catalog_time", lambda: None)
+    rows = commands.installed_catalog_state({})["entries"]
+    entry, = [row for row in rows if row["name"] == "cover-designer"]
+    assert not entry["installed"] and not entry["title"]
+    for term in ("封面设计", "小红书封面"):
+        assert catalog.filter_entries([catalog.get_live_catalog_entry(entry["name"])], term)
+    assert catalog.get_live_catalog_entry(entry["name"]).install_identifier == (
+        "https://github.com/jihuisoftware/operation-plugins#plugins/cover-designer"
+    )
+    if online:
+        remote["removed"] = [{"name":"cover-designer", "reason":"withdrawn"}]
+        assert catalog.get_live_catalog_entry("cover-designer") is None
