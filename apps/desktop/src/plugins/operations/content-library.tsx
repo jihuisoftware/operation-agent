@@ -2,6 +2,7 @@ import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/pl
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
+import { publicationStepName } from './action-evidence'
 import { AssetImage } from './asset-image'
 import { PublishNow } from './schedule-actions'
 import { QuickCover } from './quick-cover'
@@ -19,6 +20,10 @@ interface Summary extends RecordRow {
   asset_ids: string[]
   can_retry?: boolean
   platform_published?: number
+  queue_phase?: string
+  queue_position?: number
+  publish_step?: {name: string; phase: string; at: string}
+  retry_error?: string
   publication_state?: string
   quality_pass?: boolean | number
   cover_error?: string
@@ -30,6 +35,7 @@ interface Catalog {
   content?: Summary[]
   actions: Summary[]
   next?: string
+  queue_count?: number
   has_active: boolean
   counts: { needs_work?: number; drafts: number; pending: number; published: number }
 }
@@ -39,6 +45,26 @@ const states: Record<string, string> = { queued: '等待发布', executing: '正
 
 const filters = [['all', '全部'], ['in_progress', '进行中'], ['unverified', '待核验'], ['published', '已发布'], ['failed', '失败 / 取消']]
 const emptyMessages: Record<string, string> = { needs_work: '当前没有待完善的稿件。', pending: '暂无已排期稿件，审核通过后会显示在这里。', published: '当前筛选下暂无发布记录。', drafts: '暂无待审核稿件，可以生成图文或选择其他分类。' }
+
+const queuedStages: Record<string, string> = { account_queued: '检查账号', publish_queued: '发布', verify_queued: '核对发布结果' }
+
+function queueLabel(row: Summary) {
+  const phase = row.queue_phase
+  if (!phase) return ''
+  if (queuedStages[phase]) {
+    const position = row.queue_position === 1 ? '正在排队（队首）' : `排队中（第 ${row.queue_position} 位）`
+    return `${position} · 等待${queuedStages[phase]}`
+  }
+  if (phase === 'account_running') return '正在检查发布账号'
+  if (phase === 'verify_running') return '正在核对发布结果'
+  if (phase === 'publish_running') {
+    const step = row.publish_step
+    if (!step) return '已领取 · 等待网页响应'
+    const prefix = {completed: '已完成', failed: '步骤失败', started: '正在执行'}[step.phase] || '网页步骤'
+    return prefix + ' · ' + publicationStepName(step.name)
+  }
+  return '等待执行器更新状态'
+}
 
 function label(row: Summary) {
   if (row.check_failed) return '未发布：未找到目标笔记'
@@ -74,6 +100,15 @@ function initialPublicationStatus(value?: string | null) {
   return filters.find(([id]) => id === value)?.[0] ?? 'all'
 }
 
+function filterTitle(value: string, title: string, data: Catalog | null) {
+  return value === 'in_progress' && data?.queue_count ? `${title}（${data.queue_count}）` : title
+}
+
+function refreshInterval(tab: string, active = false) {
+  if (active || tab === 'published') return 5000
+  return tab === 'pending' ? 30000 : 0
+}
+
 export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', initialCursor = '', focusId = '', onStatusChange }: { initialCursor?: string | null; focusId?: string | null; onStatusChange?: (value:string)=>void; initialStatus?: string | null; ctx: PluginContext; tab: string; record?: string }) {
   const [data, setData] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
@@ -91,7 +126,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
   }, [data, focusId])
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(async () => { setRevision(value => value + 1) }, [])
-  const polling = data?.has_active ? 5000 : tab === 'pending' ? 30000 : 0
+  const polling = refreshInterval(tab, data?.has_active)
   useEffect(() => {
     let disposed = false, busy = false
 
@@ -130,7 +165,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
     {tab === 'published' && <div aria-label="发布状态筛选" className="flex flex-wrap gap-2">{filters.map(([value, title]) => <Button aria-pressed={status === value} key={value} onClick={() => {
       if (onStatusChange) onStatusChange(value)
       else {setStatus(value); showAll()}
-    }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{title}</Button>)}</div>}
+    }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{filterTitle(value, title, data)}</Button>)}</div>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">正在加载内容…</p>}
     {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter)}</p>}
@@ -140,7 +175,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
     {cover && <QuickCover ctx={ctx} id={cover} close={() => setCover(null)} saved={refresh}
       design={() => openWriter(cover, {cover:true, cursor})} />}
     <div className="flex gap-2">
-      {data?.next && <Button onClick={() => { setCursor(data.next!); setSelected(null); setData(null) }} variant="outline">更早记录</Button>}
+      {data?.next && <Button onClick={() => { setCursor(data.next!); setSelected(null); setData(null) }} variant="outline">{status === 'in_progress' ? '下一页' : '更早记录'}</Button>}
       {cursor && <Button onClick={() => { setCursor(''); setSelected(null); setData(null) }} variant="ghost">返回最新</Button>}
     </div>
   </div>
@@ -151,6 +186,8 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
   ctx: PluginContext; row: Summary; tab: string; expanded: boolean; toggle: () => void
   refresh: () => Promise<unknown>; onEdit: () => void; onCover: () => void
 }) {
+  const progress = queueLabel(row)
+  const failed = Boolean(row.check_failed) || ['failed', 'blocked', 'cancelled', 'confirmed_not_published'].includes(row.publication_state || '')
   const editable = tab !== 'published' && !row.publication_state
   const approve = editable && !['scheduled', 'waiting_slot'].includes(row.release?.state || '')
   return <article className="overflow-hidden rounded-xl border" data-content={row.id}>
@@ -159,11 +196,11 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
         {expanded ? '收起详情' : '展开全文和图片'}
       </Button>
       {expanded && <ContentPreview ctx={ctx} embedded={tab !== 'published'} identity={row.id} publication={tab === 'published'}
-        refresh={refresh} showApprove={!approve}
+        refresh={refresh} showApprove={!approve} publicationQueueLabel={progress}
         snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release])} />}
     </CardSummary>
     <div className="flex items-start justify-end gap-2 px-4 pb-3">
-      {tab === 'published' && !expanded && row.can_retry && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} />}
+      {tab === 'published' && !progress && (row.can_retry || failed) && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} needsConfirmation={!row.can_retry} />}
       {tab === 'pending' && editable && !approve && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
       {approve ? <ApproveContent ctx={ctx} row={row} refresh={refresh} /> :
         <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggle}>
@@ -176,7 +213,7 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
 function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }: {
   expanded: boolean; children: ReactNode; ctx: PluginContext; row: Summary; editable: boolean; onEdit: () => void; onCover: () => void
 }) {
-  const status = label(row)
+  const status = queueLabel(row) || label(row)
   return <div className="flex gap-4 p-4">
         <CardCover ctx={ctx} asset={row.asset_ids?.[0]} editable={editable} onCover={onCover} />
         <div className="min-w-0 flex-1 space-y-2">
@@ -190,6 +227,8 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
           <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
           {(row.quality_pass === false || row.quality_pass === 0) && <p className="text-sm">自动检查待完善：{row.quality_reason}</p>}
           {row.cover_error && <p className="text-sm">待补封面 · {row.cover_error}</p>}
+          {row.retry_error && <p className="text-sm" role="status">上次重试：{row.retry_error}</p>}
+          {row.publish_step && <p className="text-xs text-muted-foreground">步骤更新时间：{formatTimestamp(row.publish_step.at)}</p>}
           <PublicationWaiting waiting={row.release?.waiting} />
           {row.release?.detail && <p className="text-sm">{row.release.detail}</p>}
         </div>
@@ -197,13 +236,23 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
 }
 
 
-function RetryPublication({ ctx, id, refresh }: { ctx: PluginContext; id: string; refresh: () => Promise<unknown> }) {
+function RetryPublication({ ctx, id, refresh, needsConfirmation }: { ctx: PluginContext; id: string; needsConfirmation: boolean; refresh: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (!busy) return
+    // The HTTP call waits for the probe. Read the queue as soon as admission can be observed.
+    const timer = setTimeout(() => void refresh(), 400)
+    return () => clearTimeout(timer)
+  }, [busy, refresh])
   async function retry() {
+    if (needsConfirmation && !window.confirm('当前回执无法确认原帖是否已发布。已在平台确认未发布，并重新发布这篇稿件？')) return
     setBusy(true)
     setError('')
     try {
+      if (needsConfirmation) await ctx.rest(`/actions/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST', body: {state: 'confirmed_not_published', evidence: '操作员在重发时确认原稿未发布'}
+      })
       await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {}, timeoutMs: PUBLICATION_RETRY_MS })
     } catch (reason) {
       setError(String(reason))

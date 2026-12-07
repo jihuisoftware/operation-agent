@@ -72,3 +72,22 @@ def test_legacy_auto_revisions_leave_only_latest_actionable_manuscript(tmp_path)
         result = listing(store, filter=tab, compact=True)
         assert {r['id'] for r in result['content']} == {'child', 'independent'}
         assert result['counts'][tab] == 2
+
+
+def test_live_queue_orders_commands_before_paging_and_reports_actual_publish_step(tmp_path):
+    import time
+    store = Store(tmp_path / 'queue.db')
+    with store.connection() as db:
+        for n in reversed(range(26)):
+            db.execute("INSERT INTO actions VALUES (?, '2026-12-05',1,'publish',?,'queued','{}','{}','2026-12-05')", (str(n), str(n)))
+        for n in range(26):
+            db.execute("INSERT INTO commands VALUES (?,?,'publish','{}',?,NULL,?,'{}')",
+                       ('cmd'+str(n), str(n), 'running' if n == 25 else 'queued', time.time()+120))
+        db.execute("INSERT INTO events(at,kind,data) VALUES ('2026-12-05','browser_step',?)",
+                   (json.dumps({'command_id':'cmd25','name':'account','phase':'started'}),))
+    first = listing(store, filter='published', status='in_progress', compact=True)
+    second = listing(store, filter='published', status='in_progress', before=first['next'], compact=True)
+    rows = first['actions'] + second['actions']
+    assert [r['id'] for r in rows] == ['25'] + [str(n) for n in range(25)]
+    assert [r['queue_position'] for r in rows] == list(range(1,27))
+    assert rows[0]['publish_step']['name'] == 'account' and rows[0]['publish_step']['phase'] == 'started'

@@ -59,13 +59,15 @@ class RetryProbe:
     version: int
     revision: str
     account: str
+    token: str
     interruption: dict | None
     action_id: str
 
 
 def publish_retry_probe(store, db, row, version, account):
     from .assistant_scope import fingerprint
-    return RetryProbe(version, fingerprint(dict(row)), account, block(store, db), row['id'])
+    from .publication_progress import begin
+    return RetryProbe(version, fingerprint(dict(row)), account, begin(db, row), block(store, db), row['id'])
 
 
 def verify_for_retry(store, probe):

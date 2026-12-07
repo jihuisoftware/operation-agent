@@ -105,7 +105,7 @@ def record_step(store, command_id, worker, body):
             check(store, db=db, batch=payload.get('manual_run_id'))
             if cancelled:
                 raise ValueError('批次已取消，不能追加网页操作')
-        data.update(command_id=command_id, action_id=command['action_id'] or payload.get('verification_action_id'),
+        data.update(command_id=command_id, action_id=command['action_id'] or payload.get('verification_action_id') or payload.get('retry_action_id'),
                     policy_version=payload['policy_version'], account_id=payload.get('account_id'),
                     debug_id=payload.get('manual_run_id'), run_id=payload.get('run_id'),
                     step_id=payload.get('step_id'), day=local_day(store.policy()[1]), at=now_iso())

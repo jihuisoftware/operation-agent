@@ -299,3 +299,23 @@ it('reloads publication records after a rejected retry and lets the operator try
   await screen.findByText('当前筛选下暂无发布记录。')
   expect(attempts).toBe(2)
 })
+
+it('keeps one retry button on an expanded failed card even when the receipt needs manual confirmation', async () => {
+  const action = { ...content, kind:'publish', publication_state:'cancelled', state:'cancelled', can_retry:false, result:{} }
+  const rest = vi.fn(async (path: string) => {
+    if (path.startsWith('/library/')) return { compact: true, actions:[action], counts }
+    if (path.includes('/publications/')) return {content, action, sources:[], assets:[]}
+    return { issue:{}, tracking:{}, manual_history:[], steps:[] }
+  })
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+  const retry = await screen.findByRole('button', {name:'重新发布'})
+  fireEvent.click(screen.getByRole('button', {name:'查看发布结果'}))
+  await screen.findByText('原始执行回执')
+  expect(screen.getAllByRole('button', {name:'重新发布'})).toEqual([retry])
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    fireEvent.click(retry)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(rest.mock.calls.some(([path]) => path.endsWith('/retry') || path.endsWith('/resolve'))).toBe(false)
+  } finally { confirm.mockRestore() }
+})

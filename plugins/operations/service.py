@@ -23,12 +23,18 @@ def retry_action(store, identity, *, expected=None):
     result = _queue_retry(store, identity, expected)
     if isinstance(result, RetryProbe):
         # Release the action transaction while the Desktop claims the read-only account command.
-        verify_for_retry(store, result)
-        return _queue_retry(store, identity, result.revision, checked_version=result.version)
+        try:
+            verify_for_retry(store, result)
+            return _queue_retry(store, identity, result.revision, checked_probe=result)
+        except Exception as exc:
+            from .publication_progress import finish
+            with store.connection() as db:
+                finish(db, identity, result.token, exc)
+            raise
     return result
 
 
-def _queue_retry(store, identity, expected, *, checked_version=None):
+def _queue_retry(store, identity, expected, *, checked_probe=None):
     from . import messages
     messages.initialize(store)
     with store.connection() as db:
@@ -44,11 +50,11 @@ def _queue_retry(store, identity, expected, *, checked_version=None):
         if not row or (row["state"] != "confirmed_not_published" and not known_failure):
             raise ValueError("只有人工确认未执行成功的动作才能重新执行；未知结果先核对")
         cfg = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
-        if checked_version is not None:
+        if checked_probe is not None:
             from .workspace_execution import check_running
             from .readiness import web_block_reason
             check_running(store, db=db)
-            if cfg['version'] != checked_version or web_block_reason(db):
+            if cfg['version'] != checked_probe.version or web_block_reason(db):
                 raise ValueError('账号核对期间规则或网页接管状态已变化，请刷新后重试')
         policy, action = json.loads(cfg["data"]), json.loads(row["data"])
         if not messages.can_reserve(store, db, action, retry_id=identity):
@@ -76,14 +82,14 @@ def _queue_retry(store, identity, expected, *, checked_version=None):
             raise ValueError("达到每日额度")
         from .action_admission import check_replay
         check_replay(store, db, action, identity, operator=True)
-        if checked_version is None:
+        if checked_probe is None:
             from .web_control import release_for_task
             release_for_task(store, db, login_check=row['kind'] == 'publish')
             if row['kind'] == 'publish':
                 from .execution_preflight import publish_retry_probe
                 return publish_retry_probe(store, db, row, cfg['version'], action['account_id'])
         from .execution_pause import clear_expiry
-        if checked_version is not None:
+        if checked_probe is not None:
             from .execution_pause import block
             if block(store, db):
                 raise ValueError('账号刚发生新的中断，请重新发布以检查最新状态')
@@ -91,6 +97,9 @@ def _queue_retry(store, identity, expected, *, checked_version=None):
             held = clear_expiry(store, db)
             if held:
                 raise ValueError(held)
+        if checked_probe is not None:
+            from .publication_progress import finish
+            finish(db, identity, checked_probe.token)
         from .publication_snapshot import capture
         action = capture(db, action, cfg['version'], policy)
         recorded = {**original, 'snapshot_id': action['snapshot_id']} if action.get('operator_republication') else action

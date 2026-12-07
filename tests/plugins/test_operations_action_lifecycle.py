@@ -445,6 +445,9 @@ def test_each_retry_probes_after_another_publications_verify_timeout(tmp_path, m
     with pytest.raises(ValueError, match='账号'):
         service.retry_action(store, target)
     assert block(store)
+    from plugins.operations.content_library import listing
+    failed = listing(store, filter='published', status='failed', compact=True)['actions']
+    assert '账号' in next(item['retry_error'] for item in failed if item['id'] == target)
     queued = service.retry_action(store, target)
     assert not block(store) and store.claim('desktop')['id'] == queued
     with pytest.raises(ValueError):
@@ -533,3 +536,32 @@ def test_manual_failure_stops_automatic_checks_but_allows_one_explicit_read(tmp_
     assert store.claim('desktop') is None
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+
+
+def test_retry_is_in_progress_once_while_account_check_waits(tmp_path, monkeypatch):
+    from plugins.operations.content_library import listing
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    service.resolve_action(store, identity, 'confirmed_not_published', '未发布')
+
+    def probe(owner, kind, payload):
+        assert kind == 'account'
+        # The HTTP request already owns the card before the account command exists.
+        with pytest.raises(ValueError, match='进行中'):
+            service.retry_action(owner, identity)
+        cmd = owner.enqueue(kind, payload)
+        def page(status):
+            return listing(owner, filter='published', status=status, compact=True)['actions']
+        assert page('failed') == []
+        assert page('in_progress')[0]['queue_phase'] == 'account_queued'
+        with pytest.raises(ValueError, match='进行中'):
+            service.retry_action(owner, identity)
+        assert owner.claim('desktop')['id'] == cmd
+        assert page('in_progress')[0]['queue_phase'] == 'account_running'
+        receipt = {'state': 'logged_in', 'account_id': 'me'}
+        owner.acknowledge(cmd, 'desktop', receipt)
+        return receipt
+    monkeypatch.setattr('plugins.operations.workflow.browser', probe)
+    service.retry_action(store, identity)
+    row, = listing(store, filter='published', status='in_progress', compact=True)['actions']
+    assert row['queue_phase'] == 'publish_queued'
