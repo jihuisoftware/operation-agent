@@ -84,3 +84,29 @@ def test_cover_designer_is_discoverable_and_installable_without_an_installation(
     if online:
         remote["removed"] = [{"name":"cover-designer", "reason":"withdrawn"}]
         assert catalog.get_live_catalog_entry("cover-designer") is None
+
+
+def test_cover_source_checkout_is_not_an_installation(tmp_path, monkeypatch):
+    from hermes_cli import plugins, plugins_cmd
+    from hermes_cli.plugins_discovery import collect_directory_manifests
+
+    home = tmp_path / "profile"
+    bundled = tmp_path / "checkout" / "plugins"
+    name = "cover-designer"
+    manifest = "name: cover-designer\nversion: '2.0.1'\ndescription: 小红书封面设计工具\n"
+    (bundled / name).mkdir(parents=True)
+    (bundled / name / "plugin.yaml").write_text(manifest)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(plugins, "get_bundled_plugins_dir", lambda: bundled)
+    monkeypatch.setattr(plugins, "discover_entrypoint_manifests", list)
+
+    def sources():
+        rows = [source for n, _, _, source, _, _ in plugins_cmd._discover_all_plugins() if n == name]
+        manifests = [m.source for m in collect_directory_manifests() if m.name == name]
+        return rows, manifests
+
+    assert sources() == ([], [])
+    installed = home / "plugins" / name
+    installed.mkdir(parents=True)
+    (installed / "plugin.yaml").write_text(manifest)
+    assert sources() == (["user"], ["user"])
