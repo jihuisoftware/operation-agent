@@ -11,14 +11,15 @@ def quota_exempt(store):
 
 def remaining_calls(store, policy, day):
     """Only a run allowance is denominated in calls; token headroom cannot predict their cost."""
-    from .model_budget_ledger import totals
-    from .model_budget_settings import effective_topic_limit
+    from .model_budget_ledger import TokenBudgetReached, budget_days, running_stage
     if quota_exempt(store):
         return inf
     with store.connection() as db:
-        limit = effective_topic_limit(db, policy)
-        if limit is not None and totals(store, db, day)['tokens'] >= limit:
-            return 0
+        if not running_stage(store, db):
+            try:
+                budget_days(store, db, policy, enforce=True)
+            except TokenBudgetReached:
+                return 0
         return remaining_batch_calls(store, day, db)
 
 

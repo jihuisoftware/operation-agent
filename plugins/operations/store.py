@@ -209,10 +209,16 @@ class Store:
     def start_run(self, day, stage, slot, version):
         from .batch_cancellation import check
         check(self)
+        from .model_budget_ledger import admit_stage
+        from .model_budget_recovery import recover
+        recover(self)
         identity = uuid.uuid4().hex
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
+            if changed:
+                admit_stage(self, db)
         if changed:
             self.current_run_id = identity
             from .usage_context import begin

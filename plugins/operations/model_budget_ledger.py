@@ -98,28 +98,52 @@ def totals(store, db, day, *, profile=False):
     return {'tokens': row[0], 'pending': row[1], 'unknown': row[2]}
 
 
-def check(used, limit, label):
-    if used['unknown']:
-        raise ValueError(f'{label}存在未确认的 Token 用量，请核对用量或调整 Token 上限')
-    if used['pending']:
-        raise ValueError(f'{label}有模型调用尚未返回 Token 用量，请等待完成')
-    if used['tokens'] >= limit:
-        raise ValueError(f'达到{label}每日 Token 预算（{used["tokens"]}/{limit}）')
+class TokenBudgetReached(ValueError):
+    """The next operation can start once daily headroom is available."""
 
 
-def reserve(store, db, policy, day, identity, exempt):
+def running_stage(store, db):
+    return bool(store.current_run_id) and db.execute(
+        "SELECT 1 FROM runs WHERE id=? AND state='running'", (store.current_run_id,)
+    ).fetchone() is not None
+
+
+def check_limit(store, db, day, limit, *, profile=False):
+    if limit is not None:
+        tokens = totals(store, db, day, profile=profile)['tokens']
+        if tokens >= limit:
+            label = '全部主题共享' if profile else '当前主题'
+            raise TokenBudgetReached(f'达到{label}每日 Token 预算（{tokens}/{limit}）')
+
+
+def budget_days(store, db, policy, *, enforce):
     from .model_budget_settings import effective_topic_limit, profile_config
     from .policy import local_day
-    shared_day = day
-    limit = effective_topic_limit(db, policy)
-    if not exempt and limit is not None:
-        check(totals(store, db, day), limit, '当前主题')
-    if store.workspace:
-        limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
-        shared_day = local_day({'timezone': limits.get('_timezone', 'Asia/Shanghai')}, getattr(store, 'execution_now', None))
-        shared = profile_config(limits)
-        if not exempt and shared['tokens'] is not None:
-            check(totals(store, db, shared_day, profile=True), shared['tokens'], '全部主题共享')
+
+    # Delayed work can belong to an older plan. Charge the day it actually runs.
+    now = getattr(store, 'execution_now', None)
+    day = local_day(policy, now)
+    if enforce:
+        check_limit(store, db, day, effective_topic_limit(db, policy))
+    if not store.workspace:
+        return day, day
+    limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
+    shared_day = local_day({'timezone': limits.get('_timezone', 'Asia/Shanghai')}, now)
+    if enforce:
+        check_limit(store, db, shared_day, profile_config(limits)['tokens'], profile=True)
+    return day, shared_day
+
+
+def admit_stage(store, db):
+    from .model_budget import quota_exempt
+    from .policy import stored_policy
+    if not quota_exempt(store):
+        policy = stored_policy(json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0]))
+        budget_days(store, db, policy, enforce=True)
+
+
+def reserve(store, db, policy, identity, exempt):
+    day, shared_day = budget_days(store, db, policy, enforce=not exempt and not running_stage(store, db))
     db.execute(f'INSERT INTO {prefix(store)}model_budget_usage VALUES (?,?,?,?,?,0,?)',
                (identity, topic_id(store), day, shared_day, 'pending', int(exempt)))
     from .model_budget_recovery import own

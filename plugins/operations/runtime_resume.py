@@ -65,9 +65,15 @@ def _continue(store, key, body, data):
     from .runtime import _execute
     from .execution_pause import needs_account
     store.account_required = any(needs_account(policy, stage) for stage in stages)
+    from .model_budget_ledger import TokenBudgetReached
     attempted = []
+    budget_wait = ''
     for stage in stages:
-        run = store.start_run(data['day'], stage, f"{data['slot']}:resume:{data['attempt']}", data['version'])
+        try:
+            run = store.start_run(data['day'], stage, f"{data['slot']}:resume:{data['attempt']}", data['version'])
+        except TokenBudgetReached as exc:
+            budget_wait = str(exc)
+            break
         if not run:
             continue
         slot = data['slot'].split(':resume:',1)[0]
@@ -84,7 +90,7 @@ def _continue(store, key, body, data):
             break
     latest = _latest(store, key, data)
     steps = [latest[stage] for stage in TIMES if stage in latest]
-    state, detail = _state(steps, attempted, load(store, key))
+    state, detail = ('paused', budget_wait) if budget_wait else _state(steps, attempted, load(store, key))
     store.report_phase = state
     from .report import daily_report
     daily_report(store, data['day'])

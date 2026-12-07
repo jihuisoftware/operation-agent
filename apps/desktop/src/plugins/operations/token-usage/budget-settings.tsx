@@ -84,7 +84,7 @@ export function BudgetEditor({ ctx, path, shared, readOnly, revision = 0, onSave
         setDraft({ version: current.version, config: { tokens } }); setNotice('')
       }} value={current.config.tokens} />
     </fieldset>}
-    {saved?.usage && <p className="text-xs text-muted-foreground">{saved.day}：正常调用 {saved.usage.calls} 次，已确认用量 {saved.usage.tokens.toLocaleString()} Token；{saved.usage.pending} 次尚未返回，{saved.usage.unknown} 次用量未确认。</p>}
+    {saved?.usage && <p className="text-xs text-muted-foreground">{saved.day}：正常调用 {saved.usage.calls} 次，已统计用量 {saved.usage.tokens.toLocaleString()} Token；{saved.usage.pending} 次尚未返回，{saved.usage.unknown} 次用量未确认。</p>}
     {!current && !error && <p role="status">正在读取{name}…</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -129,6 +129,7 @@ export function BudgetSettings(props: { ctx: PluginContext; owner: CronBlueprint
 
   return <details className="space-y-3" onToggle={event => { if (event.currentTarget.open) {setOpened(true)} }}>
     <summary className="cursor-pointer font-medium">预算设置</summary>
+    <p className="text-xs text-muted-foreground">按已统计用量判断。达到主题或共享上限后暂停启动新阶段，进行中的阶段可继续完成，超出部分照常计入。</p>
     {opened && <BudgetScopes {...props} />}
   </details>
 }

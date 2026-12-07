@@ -384,8 +384,8 @@ def today(store, now=None):
     allowance = usage(store, day, policy, now)
     budget_reason = model_limit_reason(allowance)
     if budget_reason:
-        for stage in ("organize", "industry", "topics", "content"):
-            if policy["modules"][stage]:
+        for _, stage, _, state, _ in slots:
+            if state == "ready" and budget_reason not in reasons.get(stage, []):
                 reasons.setdefault(stage, []).append(budget_reason)
     if allowance["source"] >= allowance["source_limit"] and policy["modules"]["research"]:
         reasons.setdefault("research", []).append("已达到每日采集上限")

@@ -29,7 +29,7 @@ def reserve_call(store, policy, day, *, manual=False):
         from .model_budget_ledger import reserve
         exempt = quota_exempt(store)
         budget_id = uuid.uuid4().hex
-        reserve(store, db, persisted, day, budget_id, exempt)
+        reserve(store, db, persisted, budget_id, exempt)
         if not exempt:
             charge(store, db, day, 'model')
         db.execute("INSERT INTO events(at,kind,data) VALUES (?,'model_call',?)",
@@ -51,19 +51,18 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
 
 def _generate_response(store, day, instruction, data, budget_id, *, image_parts=(), completion=None, lane, stamp, probe, output_limit):
     from agent.auxiliary_client import call_llm
-    from .model_budget_ledger import marker, settle
+    from .model_budget_ledger import settle
+    from agent.token_tracking import close_task
     from agent.token_ledger import bind, LAST_CALL
     from .usage_context import begin
     from .model_auth import AuthenticationRefused, request
     auth_refused = False
-    context, after, response = None, 0, None
+    context = response = None
     try:
         store.progress("正在生成或核对内容", {"task": instruction[:120]})
-        owner = begin(store, store.current_run_id or budget_id)
-        after = marker(owner)
-        context = owner
+        context = begin(store, store.current_run_id or budget_id, task_id=budget_id)
         from .model_budget_recovery import attach
-        attach(store, budget_id, context, after)
+        attach(store, budget_id, context, 0)
         with bind(context):
             LAST_CALL.set(None)
             from .batch_cancellation import check
@@ -87,10 +86,8 @@ def _generate_response(store, day, instruction, data, budget_id, *, image_parts=
                                            'status_code': getattr(exc, 'status_code', None), 'traceback': traceback.format_exc()})
         raise failure from exc
     finally:
-        settle(store, budget_id, response, context, after, auth_refused=auth_refused)
-        if context and not store.current_run_id:
-            from agent.token_ledger import finish_task
-            finish_task(context, 'completed' if response else 'failed')
+        settle(store, budget_id, response, context, 0, auth_refused=auth_refused)
+        close_task(context, 'completed' if response is not None else 'failed')
     usage = getattr(response, "usage", None)
     usage_data = usage.model_dump() if hasattr(usage, "model_dump") else usage if isinstance(usage, dict) else None
     cost = usage_data.get("cost") if usage_data else None
