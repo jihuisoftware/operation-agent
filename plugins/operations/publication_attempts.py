@@ -100,6 +100,10 @@ def unsubmitted(db, action):
 
 
 def retryable(db, action, *, operator=False):
+    if operator and action['state'] == 'cancelled':
+        from .operator_republication import cancelled_unlocated_retry
+        if cancelled_unlocated_retry(db, action):
+            return True
     if operator and action['state'] in ('submitted', 'unknown'):
         from .publication_status import unlocated_publication
         return unlocated_publication(db, action['id'])

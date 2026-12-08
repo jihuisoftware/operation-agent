@@ -78,8 +78,9 @@ def record_step(store, command_id, worker, body):
             if phase == 'started' or not started or json.loads(started[0])['name'] != name:
                 raise ValueError('任务已结束或过期，不能追加网页操作')
             data['late_evidence'] = True
-        from .readiness import web_block_reason
-        blocked = web_block_reason(db)
+        from .web_control import block_reason, retry_login_check
+        payload = json.loads(command['payload'])
+        blocked = block_reason(db, login_check=retry_login_check(command['kind'], payload))
         if phase == "started" and blocked:
             raise ValueError(blocked)
         from .analysis_publication import check_step
@@ -87,7 +88,11 @@ def record_step(store, command_id, worker, body):
         if phase == 'started':
             from .publication_dispatch import check as check_publication
             check_publication(store, db, command)
-        payload = json.loads(command['payload'])
+        if phase == 'started' and command['kind'] == 'publish' and payload.get('operator_republication'):
+            from .operator_republication import command_problem
+            problem = command_problem(db, command, payload, store.policy()[1])
+            if problem:
+                raise ValueError(problem)
         from .content_release import requires_review
         if phase == 'started' and command['kind'] == 'publish' and requires_review(payload):
             from .content_release import authorization
@@ -100,7 +105,7 @@ def record_step(store, command_id, worker, body):
             check(store, db=db, batch=payload.get('manual_run_id'))
             if cancelled:
                 raise ValueError('批次已取消，不能追加网页操作')
-        data.update(command_id=command_id, action_id=command['action_id'] or payload.get('verification_action_id'),
+        data.update(command_id=command_id, action_id=command['action_id'] or payload.get('verification_action_id') or payload.get('retry_action_id'),
                     policy_version=payload['policy_version'], account_id=payload.get('account_id'),
                     debug_id=payload.get('manual_run_id'), run_id=payload.get('run_id'),
                     step_id=payload.get('step_id'), day=local_day(store.policy()[1]), at=now_iso())

@@ -124,21 +124,23 @@ def link_account(directory, business, account, *, expected=None):
             raise ValueError('业务不存在')
 
 
-def observe_account(store, body):
+def observe_account(store, body, db=None):
     if not store.workspace:
         return
-    with store.workspace.connection() as db:
-        db.execute('BEGIN IMMEDIATE')
-        account = db.execute('SELECT account FROM businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
-        record = json.dumps({**body, 'checked': time.time()})
-        previous = db.execute('SELECT evidence FROM account_logins WHERE account_id=? AND platform=?', (account, body['platform'])).fetchone()
-        evidence = record if body['state'] in {'logged_in', 'logged_out'} else previous[0] if previous else None
-        db.execute('INSERT OR REPLACE INTO account_logins VALUES (?,?,?,?)', (account, body['platform'], record, evidence))
-        if body['platform'] != 'xiaohongshu' or body['state'] != 'logged_in' or not body.get('account_id'):
-            return
-        registered = db.execute('SELECT identity FROM accounts WHERE id=?', (account,)).fetchone()[0]
-        if registered and registered != body['account_id']:
-            db.execute('UPDATE accounts SET conflict=? WHERE id=?', ('changed:' + body['account_id'], account))
-            return
-        duplicate = db.execute('SELECT id FROM accounts WHERE identity=? AND id!=? AND conflict=\'\'', (body['account_id'], account)).fetchone()
-        db.execute('UPDATE accounts SET identity=?,conflict=? WHERE id=?', (body['account_id'], duplicate[0] if duplicate else '', account))
+    if db is None:
+        with store.connection() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            return observe_account(store, body, connection)
+    account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
+    record = json.dumps({**body, 'checked': time.time()})
+    previous = db.execute('SELECT evidence FROM directory.account_logins WHERE account_id=? AND platform=?', (account, body['platform'])).fetchone()
+    evidence = record if body['state'] in {'logged_in', 'logged_out'} else previous[0] if previous else None
+    db.execute('INSERT OR REPLACE INTO directory.account_logins VALUES (?,?,?,?)', (account, body['platform'], record, evidence))
+    if body['platform'] != 'xiaohongshu' or body['state'] != 'logged_in' or not body.get('account_id'):
+        return
+    registered = db.execute('SELECT identity FROM directory.accounts WHERE id=?', (account,)).fetchone()[0]
+    if registered and registered != body['account_id']:
+        db.execute('UPDATE directory.accounts SET conflict=? WHERE id=?', ('changed:' + body['account_id'], account))
+        return
+    duplicate = db.execute('SELECT id FROM directory.accounts WHERE identity=? AND id!=? AND conflict=\'\'', (body['account_id'], account)).fetchone()
+    db.execute('UPDATE directory.accounts SET identity=?,conflict=? WHERE id=?', (body['account_id'], duplicate[0] if duplicate else '', account))

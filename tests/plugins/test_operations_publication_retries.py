@@ -134,7 +134,8 @@ def test_human_correction_before_dispatch_stops_a_reserved_copy(tmp_path):
         assert result['submitted'] is False
 
 
-def test_manual_confirmation_only_covers_the_attempt_that_was_checked(tmp_path):
+def test_manual_confirmation_only_covers_the_attempt_that_was_checked(tmp_path, monkeypatch):
+    monkeypatch.setattr('plugins.operations.workflow.browser', lambda *_: {'state': 'logged_in', 'account_id': 'me'})
     store, version, action, old = prepared(tmp_path)
     command = store.claim('desktop')
     store.acknowledge(command['id'], 'desktop', {'state': 'unknown', 'submitted': True, 'evidence': '结果待核对'})

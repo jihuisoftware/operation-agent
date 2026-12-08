@@ -67,7 +67,8 @@ def test_receipt_is_atomic_with_independent_queue_and_duplicate_checks_are_idemp
     assert store.claim('desktop')['id'] == first
 
 
-def test_reviewing_continues_beyond_three_checks_and_rejection_stops_with_notice(tmp_path):
+def test_reviewing_continues_beyond_three_checks_and_rejection_stops_with_notice(tmp_path, monkeypatch):
+    monkeypatch.setattr('plugins.operations.workflow.browser', lambda *_: {'state': 'logged_in', 'account_id': 'me'})
     store, policy = setup_store(tmp_path)
     identity, _, _ = submit(store)
     now = datetime.now(UTC)
@@ -97,7 +98,8 @@ def test_reviewing_continues_beyond_three_checks_and_rejection_stops_with_notice
         service.retry_action(store, identity)
 
 
-def test_expired_undispatched_action_is_retryable_and_drops_its_latch(tmp_path):
+def test_expired_undispatched_action_is_retryable_and_drops_its_latch(tmp_path, monkeypatch):
+    monkeypatch.setattr('plugins.operations.workflow.browser', lambda *_: {'state': 'logged_in', 'account_id': 'me'})
     """A command no desktop ever received must not read as a pending verification."""
     from plugins.operations.action_details import detail
     from plugins.operations.execution_pause import block
@@ -119,7 +121,8 @@ def test_expired_undispatched_action_is_retryable_and_drops_its_latch(tmp_path):
     assert claimed['kind'] == 'publish' and claimed['payload']['content']['title'] == '固定标题'
 
 
-def test_blocked_retry_after_a_precheck_stopped_attempt_stays_repeatable(tmp_path):
+def test_blocked_retry_after_a_precheck_stopped_attempt_stays_repeatable(tmp_path, monkeypatch):
+    monkeypatch.setattr('plugins.operations.workflow.browser', lambda *_: {'state': 'logged_in', 'account_id': 'me'})
     """The reported shape: the upload guard stopped before the click, then a retry the desktop
     never received. The earlier attempt must not fence the block forever."""
     from plugins.operations.action_details import detail
@@ -419,3 +422,146 @@ def test_republish_rechecks_interrupted_browser_before_queueing(tmp_path, monkey
         with store.connection() as db:
             assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
     assert probes == ['account']
+
+
+def test_each_retry_probes_after_another_publications_verify_timeout(tmp_path, monkeypatch):
+    from plugins.operations.execution_pause import block
+    store, _ = setup_store(tmp_path)
+    target, _, _ = submit(store, 'first')
+    service.resolve_action(store, target, 'confirmed_not_published', '未发布')
+    other, _, _ = submit(store, 'second')
+    verify = store.claim('desktop')
+    assert verify['payload']['verification_action_id'] == other
+    store.acknowledge(verify['id'], 'desktop', {'state': 'blocked', 'submitted': False, 'dispatch_state': 'read_only',
+                      'error_code': 'BROWSER_UNAVAILABLE', 'error': '网页取证超时'})
+    assert block(store)['cause_command_id'] == verify['id']
+    accounts = iter(['other-account', 'me'])
+
+    def inspect(owner, kind, payload):
+        assert kind == 'account' and payload['retry_action_id'] == target
+        return {'state': 'logged_in', 'account_id': next(accounts)}
+
+    monkeypatch.setattr('plugins.operations.workflow.browser', inspect)
+    with pytest.raises(ValueError, match='账号'):
+        service.retry_action(store, target)
+    assert block(store)
+    from plugins.operations.content_library import listing
+    failed = listing(store, filter='published', status='failed', compact=True)['actions']
+    assert '账号' in next(item['retry_error'] for item in failed if item['id'] == target)
+    queued = service.retry_action(store, target)
+    assert not block(store) and store.claim('desktop')['id'] == queued
+    with pytest.raises(ValueError):
+        service.retry_action(store, target)
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='publish' AND action_id=?", (target,)).fetchone()[0] == 2
+        assert db.execute("SELECT state FROM actions WHERE id=?", (other,)).fetchone()[0] in ('submitted', 'unknown')
+
+
+@pytest.mark.parametrize('previous_error', [None, 'ACCOUNT_CHANGED', 'AUTH_REQUIRED', 'COMMAND_EXPIRED',
+                                            'VERIFICATION_REQUIRED', 'BROWSER_UNAVAILABLE', 'SYSTEM_SUSPENDED'])
+def test_publish_retry_always_executes_same_fresh_sequence(tmp_path, monkeypatch, previous_error):
+    from plugins.operations.execution_pause import set_block
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store, 'retry-whole-post')
+    service.resolve_action(store, identity, 'confirmed_not_published', '人工确认未发布')
+    if previous_error:
+        with store.connection() as db:
+            set_block(store, db, {'error_code': previous_error, 'submitted': False, 'error': '过去的错误'})
+    original = Store.command
+    steps = []
+
+    def desktop(owner, cmd_id):
+        command = owner.claim('viewer')
+        assert command['id'] == cmd_id and command['kind'] == 'account'
+        steps.append(command['kind'])
+        owner.acknowledge(cmd_id, 'viewer', {'state': 'logged_in', 'account_id': 'me'})
+        return original(owner, cmd_id)
+
+    monkeypatch.setattr(Store, 'command', desktop)
+    retry_id = service.retry_action(store, identity)
+    publish = store.claim('viewer')
+    assert publish['id'] == retry_id
+    assert steps + [publish['kind']] == ['account', 'publish']
+    assert publish['payload']['target'] == 'retry-whole-post'
+    store.acknowledge(retry_id, 'viewer', {'state': 'published', 'evidence': '模拟发布成功'})
+    with store.connection() as db:
+        assert db.execute('SELECT state FROM actions WHERE id=?', (identity,)).fetchone()[0] == 'published'
+
+
+def test_legacy_debug_retry_reports_missing_approval_before_queue_and_at_dispatch(tmp_path):
+    from plugins.operations.action_details import detail
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    service.resolve_action(store, identity, 'confirmed_not_published', '人工核对未发布')
+    with store.connection() as db:
+        db.execute("UPDATE actions SET data=json_set(data,'$.manual_run_id','debug:old') WHERE id=?", (identity,))
+        before = db.execute('SELECT count(*) FROM commands').fetchone()[0]
+    with pytest.raises(ValueError, match='稿件已变化或不存在'):
+        service.retry_action(store, identity)
+    with store.connection() as db:
+        assert db.execute('SELECT count(*) FROM commands').fetchone()[0] == before
+        db.execute("UPDATE actions SET state='queued' WHERE id=?", (identity,))
+        db.execute("INSERT INTO commands SELECT 'legacy-retry',id,'publish',data,'queued',NULL,?,'{}' FROM actions WHERE id=?",
+                   (time.time()+120, identity))
+    assert store.claim('desktop') is None
+    receipt = store.command('legacy-retry')['result']
+    assert receipt['submitted'] is False and '缺少人工审核记录' in receipt['error']
+    view = detail(store, identity)
+    assert view['state'] == 'cancelled' and view['issue']['kind'] == 'not_executed'
+    assert view['manual_history']
+
+
+@pytest.mark.parametrize('found', [False, True])
+def test_manual_failure_stops_automatic_checks_but_allows_one_explicit_read(tmp_path, found):
+    from plugins.operations.action_details import detail
+    store, policy = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    stale = store.claim('desktop')
+    service.resolve_action(store, identity, 'confirmed_not_published', '人工确认未发布')
+    reconcile_pending(store, policy, '2026-12-05')
+    requested = request_check(store, identity)['command_id']
+    assert requested != stale['id']
+    assert request_check(store, identity)['command_id'] == requested
+    positive = {'state': 'published', 'evidence': '详情核对一致', 'note_id': 'verified',
+                'publication': {'execution': 'verified', 'platform': 'published', 'content': 'matched'}}
+    store.acknowledge(stale['id'], 'desktop', positive)
+    assert detail(store, identity)['state'] == 'confirmed_not_published'
+    assert store.claim('desktop')['id'] == requested
+    store.acknowledge(requested, 'desktop', positive if found else {'state':'unknown', 'error':'只读核对超时'})
+    view = detail(store, identity)
+    assert view['state'] == ('published' if found else 'confirmed_not_published')
+    assert view['tracking']['next_check_at'] is None
+    assert len(view['manual_history']) == 1
+    reconcile_pending(store, policy, '2026-12-05')
+    assert store.claim('desktop') is None
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0] == 1
+
+
+def test_retry_is_in_progress_once_while_account_check_waits(tmp_path, monkeypatch):
+    from plugins.operations.content_library import listing
+    store, _ = setup_store(tmp_path)
+    identity, _, _ = submit(store)
+    service.resolve_action(store, identity, 'confirmed_not_published', '未发布')
+
+    def probe(owner, kind, payload):
+        assert kind == 'account'
+        # The HTTP request already owns the card before the account command exists.
+        with pytest.raises(ValueError, match='进行中'):
+            service.retry_action(owner, identity)
+        cmd = owner.enqueue(kind, payload)
+        def page(status):
+            return listing(owner, filter='published', status=status, compact=True)['actions']
+        assert page('failed') == []
+        assert page('in_progress')[0]['queue_phase'] == 'account_queued'
+        with pytest.raises(ValueError, match='进行中'):
+            service.retry_action(owner, identity)
+        assert owner.claim('desktop')['id'] == cmd
+        assert page('in_progress')[0]['queue_phase'] == 'account_running'
+        receipt = {'state': 'logged_in', 'account_id': 'me'}
+        owner.acknowledge(cmd, 'desktop', receipt)
+        return receipt
+    monkeypatch.setattr('plugins.operations.workflow.browser', probe)
+    service.retry_action(store, identity)
+    row, = listing(store, filter='published', status='in_progress', compact=True)['actions']
+    assert row['queue_phase'] == 'publish_queued'

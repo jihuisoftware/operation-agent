@@ -14,14 +14,14 @@ def recoverable(reason):
     return reason.get('error_code') in AUTH_CODES | {'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED', 'SYSTEM_SUSPENDED'}
 
 
-def _snapshot(store, version, db):
+def _snapshot(store, version, db, *, login_check=False):
     current, policy = store.policy()
     if current != version or not policy['enabled'] or policy['paused']:
         raise ValueError('启动前规则已变化或计划已暂停，请刷新后重新发起')
     from .workspace_execution import check_running
     check_running(store, db=db)
-    from .readiness import web_block_reason
-    held = web_block_reason(db)
+    from .web_control import block_reason
+    held = block_reason(db, login_check=login_check)
     if held:
         raise ExecutionPaused({'error_code': 'CONTROL_PAUSED', 'error': held + '；请结束接管后重新发起', 'interruption_scope': 'batch'})
     account = account_key(store, db)
@@ -59,28 +59,15 @@ class RetryProbe:
     version: int
     revision: str
     account: str
-    interruption: dict
+    token: str
+    interruption: dict | None
     action_id: str
 
 
-def interrupted_publish_probe(store, db, row, version, account):
+def publish_retry_probe(store, db, row, version, account):
     from .assistant_scope import fingerprint
-    from .publication_attempts import unsent_receipt
-    reason = block(store, db)
-    if not reason or not recoverable(reason):
-        return None
-    cause = reason.get('cause_command_id')
-    # A failed read-only probe for this same retry can itself become the new account latch.
-    own_probe = db.execute("SELECT 1 FROM commands WHERE id=? AND kind='account' AND action_id IS NULL "
-                           "AND json_extract(payload,'$.retry_action_id')=?", (cause, row['id'])).fetchone()
-    if not own_probe:
-        if reason.get('error_code') != 'BROWSER_UNAVAILABLE' or not unsent_receipt(reason):
-            return None
-        last = db.execute("SELECT id FROM commands WHERE kind='publish' AND action_id=? ORDER BY rowid DESC LIMIT 1",
-                          (row['id'],)).fetchone()
-        if not last or last['id'] != cause:
-            return None
-    return RetryProbe(version, fingerprint(dict(row)), account, reason, row['id'])
+    from .publication_progress import begin
+    return RetryProbe(version, fingerprint(dict(row)), account, begin(db, row), block(store, db), row['id'])
 
 
 def verify_for_retry(store, probe):
@@ -93,7 +80,7 @@ def verify_for_retry(store, probe):
 
 def _verify(store, version, old, *, retry=None):
     with store.connection() as db:
-        expected = _snapshot(store, version, db)
+        expected = _snapshot(store, version, db, login_check=retry is not None)
     receipt = {'block_before': old, 'started': time.time()}
     from .workflow import browser
     payload = {'resume_probe': True, 'preflight': 'explicit_start'}
@@ -104,15 +91,18 @@ def _verify(store, version, old, *, retry=None):
         raise ExecutionPaused({'error_code': 'BROWSER_UNAVAILABLE', 'error': '启动前尚未确认实际登录账号，请检查页面后重试', 'interruption_scope': 'batch'})
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        if retry and observed['account_id'] != retry.account:
+            raise ValueError('当前登录账号与这篇稿件原发布账号不一致')
         current = _snapshot(store, version, db)
         if current != expected or (expected['account_id'] and observed['account_id'] != expected['account_id']):
             raise ValueError('登录检查期间账号、日期或规则已变化，请核对后重新发起')
-        if retry and observed['account_id'] != retry.account:
-            raise ValueError('当前登录账号与这篇稿件原发布账号不一致')
         from .execution_resume import _check_probe
         _check_probe(store, db, receipt, observed)
-        clear_block(store, db)
-    result = {'state': 'logged_in', 'account_id': observed['account_id'], 'cleared_error_code': old['error_code'],
+        if old:
+            from .execution_pause import clear_expiry
+            if not retry or clear_expiry(store, db):
+                clear_block(store, db)
+    result = {'state': 'logged_in', 'account_id': observed['account_id'], 'cleared_error_code': (old or {}).get('error_code'),
               'detail': '启动前已核对执行窗口和实际账号，允许本次所选执行；历史批次未自动恢复'}
     store.event('account_preflight', {**result, 'day': expected['day']})
     return result

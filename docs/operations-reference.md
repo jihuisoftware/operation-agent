@@ -30,7 +30,7 @@
 
 ### Git 插件的发布与本地开发
 
-在桌面端的「扩展工具 → 插件 → 从 Git 安装」中安装同一个插件时，每个环境使用自己的安装源。封面插件的发布源为 `https://github.com/jihuisoftware/operation-plugins.git#plugins/cover-designer`。需要桌面面板时，同时选择安装桌面 UI。
+在「扩展工具 → 插件」的浏览页搜索「封面设计」或「小红书封面」，点击「安装」。运营版目录固定发布提交并保留桌面 UI 子目录。也可使用「从 Git 安装」，每个环境使用自己的安装源。封面插件的发布源为 `https://github.com/jihuisoftware/operation-plugins.git#plugins/cover-designer`。需要桌面面板时，同时选择安装桌面 UI。
 
 **发布环境**默认由 Gateway 每 24 小时检查一次已记录的 Git 源，并自动安装符合条件的更新。已有 Profile 的显式配置优先：`plugins.auto_update_check_hours: 0` 关闭定期检查，`plugins.auto_apply: false` 保留检查、改为手动安装。已固定提交的插件保留原版本。扫描或新增依赖需要人工确认时，可在终端执行 `hermes plugins update 插件名` 查看原因。
 

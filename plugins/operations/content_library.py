@@ -80,35 +80,46 @@ def active(db):
 
 
 def publications(db, before, record, status, size, compact, counts):
+    from . import publication_progress as progress
     states = STATES[status]
-    state_filter = '1=1' if not states or record else 'a.state IN (' + ','.join('?' for _ in states) + ')'
-    params = list(states) if states and not record else []
-    if status == 'published' and not record:
+    state_filter = '1=1' if not states else 'a.state IN (' + ','.join('?' for _ in states) + ')'
+    params = list(states)
+    if status == 'published':
         state_filter, params = PLATFORM_PUBLISHED_SQL, []
     if status == 'unverified':
         state_filter, params = UNVERIFIED_PUBLICATION_SQL, []
-    if status == 'failed' and not record:
+    if status == 'failed':
         state_filter = f'({state_filter} OR {CHECK_FAILED_SQL})'
     fields = (f"{PLATFORM_PUBLISHED_SQL} IS TRUE AS platform_published, {CHECK_FAILED_SQL} IS TRUE AS check_failed,"
-              "CASE WHEN a.state IN ('failed','blocked') THEN a.result END AS retry_result,"
+              "CASE WHEN a.state IN ('failed','blocked','cancelled') THEN a.result END AS retry_result,"
               "a.rowid AS cursor,a.id,a.created,a.state AS publication_state,a.id AS publication_action_id,"
               "json_extract(a.data,'$.content.id') AS content_id,json_extract(a.data,'$.content.title') AS title,"
               "substr(json_extract(a.data,'$.content.body'),1,140) AS excerpt,json_extract(a.data,'$.content.asset_ids') AS assets,"
               "json_extract(a.result,'$.verified_at') AS checked_at,json_extract(a.result,'$.verification_stale') AS verification_stale,"
               "json_extract(a.result,'$.publication') AS publication_json,NULL AS release_json")
-    rows = db.execute('SELECT ' + (fields if compact else 'a.rowid AS cursor,a.*') + " FROM actions a WHERE kind='publish' AND " + state_filter +
-                      " AND (?='' OR id=?) AND (?=0 OR a.rowid<?) ORDER BY a.rowid DESC LIMIT ?",
-                      (*params, record, record, before, before, size + 1)).fetchall()
+    if status == 'in_progress':
+        state_filter, params = 'q.position IS NOT NULL', []
+    elif status != 'all':
+        state_filter = f'({state_filter}) AND q.position IS NULL'
+    cursor = 'q.position' if status == 'in_progress' else 'a.rowid'
+    direction, compare = ('ASC', '>') if status == 'in_progress' else ('DESC', '<')
+    columns = fields if compact else 'a.*'
+    rows = db.execute(progress.QUEUE + ' SELECT ' + progress.FIELDS + ',' + columns +
+                      f', {cursor} AS page_cursor' + progress.JOIN + "WHERE a.kind='publish' AND " + state_filter +
+                      f" AND (?='' OR a.id=?) AND (?=0 OR {cursor}{compare}?) ORDER BY {cursor} {direction} LIMIT ?",
+                      (*params, record, record, before, int(before or 0), size + 1)).fetchall()
     page = rows[:size]
     actions = summaries(page) if compact else [dict(r) for r in page]
     if compact:
         for item in actions:
+            item['publish_step'] = json.loads(item['publish_step']) if item['publish_step'] else None
             receipt = item.pop('retry_result')
             state = item['publication_state']
-            item['can_retry'] = bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
-                db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}))
-    return {'actions': actions, 'counts': counts, 'compact': compact,
-            'has_active': active(db), 'next': str(page[-1]['cursor']) if len(rows) > size else None}
+            item['can_retry'] = not item['queue_phase'] and (bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
+                db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}, operator=True)))
+    in_queue = db.execute(progress.QUEUE + 'SELECT count(*) FROM queue').fetchone()[0]
+    return {'actions': actions, 'counts': counts, 'compact': compact, 'queue_count': in_queue,
+            'has_active': bool(in_queue) or active(db), 'next': str(page[-1]['page_cursor']) if len(rows) > size else None}
 
 
 def detail(store, identity, *, publication=False):

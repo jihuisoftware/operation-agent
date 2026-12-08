@@ -56,6 +56,14 @@ describe('public catalog data', () => {
     expect(entry.installIdentifier).toBe('clawhub/apple-design')
   })
 
+  it('finds the cover designer by Chinese keywords in its description and retains the install key', () => {
+    const [entry] = parseCatalog('plugins', [{name:'cover-designer',
+      description:'小红书封面设计工具', tier:'community', subdir:'plugins/cover-designer'}])
+    expect(entry.search).toContain('小红书封面')
+    expect(entry.search).toContain('封面设计')
+    expect(entry.name).toBe('cover-designer')
+  })
+
   it('keeps each plugin tier, pinned install target, and published detail metadata together', () => {
     const rows = ['official', 'community', 'future-tier'].map(tier => ({
       name: `${tier}-plugin`,

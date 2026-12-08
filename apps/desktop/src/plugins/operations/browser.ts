@@ -55,13 +55,19 @@ export async function executeBrowser(
   } finally { if (!context) { execution.finish() } }
 }
 
+function policyForCommand(command: BrowserCommand) {
+  const {retry_action_id, readonly_inventory} = command.payload
+  return command.kind === 'account' && retry_action_id && !readonly_inventory ? '/policy?login_check=true' : '/policy'
+}
+
 async function executeCommand(command: BrowserCommand, guest: Guest, request: Api, trace: BrowserTrace,
   execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>, worker?: string) {
   const api: Api = (path, body, method) => execution.wait(() => request(path, body, method), workerRequestTimeout(path), false, `后台接口 ${path}`)
   const payload = command.payload
   let baseline = payload.baseline
   let receipt: Record<string, any> = {}
-  const initial = await api<OperationsState>('/policy')
+  const policyPath = policyForCommand(command)
+  const initial = await api<OperationsState>(policyPath)
 
   if (initial.version !== payload.policy_version) {
     return { state: 'blocked', error: '任务使用的规则已失效', submitted: false, dispatch_state: execution.dispatchState }
@@ -69,7 +75,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
   const check = async () => {
     execution.assert()
-    const current = await api<OperationsState>('/policy')
+    const current = await api<OperationsState>(policyPath)
     execution.block(current.execution_block)
     execution.assert()
 

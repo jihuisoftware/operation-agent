@@ -2,8 +2,10 @@
 import json
 
 DEFAULT_CALLS = 200
-DEFAULT_TOKENS = 1_000_000
-POLICY_DEFAULTS = {'model_budget_mode': 'tokens', 'model_tokens': DEFAULT_TOKENS}
+DEFAULT_TOPIC_TOKENS = 10_000_000
+DEFAULT_PROFILE_TOKENS = 20_000_000
+LEGACY_TOKENS = 1_000_000
+POLICY_DEFAULTS = {'model_budget_mode': 'tokens', 'model_tokens': DEFAULT_TOPIC_TOKENS}
 
 
 def validate(value):
@@ -25,12 +27,12 @@ def validate(value):
 
 def topic_config(policy):
     return {'mode': policy.get('model_budget_mode', 'calls'), 'calls': policy.get('model_calls', DEFAULT_CALLS),
-            'tokens': policy.get('model_tokens', DEFAULT_TOKENS)}
+            'tokens': policy.get('model_tokens', LEGACY_TOKENS)}
 
 
 def profile_config(limits):
     return validate({'mode': limits.get('model_budget_mode', 'calls'), 'calls': limits['model'],
-                     'tokens': limits.get('model_tokens', DEFAULT_TOKENS)})
+                     'tokens': limits.get('model_tokens', LEGACY_TOKENS)})
 
 
 def profile_fields(config):
@@ -91,9 +93,11 @@ def save_topic(store, body):
         return {'version': version, 'config': {'tokens': config['tokens']}}
 
 
-def synchronize(db, policy):
+def synchronize(db, policy, *, topic_budget_changed):
     previous = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
-    model = profile_config(previous) if previous.get('_model_explicit') else {**topic_config(policy), 'tokens': effective_topic_limit(db, policy)}
+    model = profile_config(previous)
+    if not previous.get('_model_explicit') and topic_budget_changed:
+        model = {**topic_config(policy), 'tokens': effective_topic_limit(db, policy)}
     limits = {**previous, **policy['limits'], **profile_fields(model), '_timezone': policy['timezone']}
     if model != profile_config(previous):
         limits['_model_revision'] = previous.get('_model_revision', 0) + 1

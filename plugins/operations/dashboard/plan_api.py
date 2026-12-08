@@ -46,12 +46,12 @@ def cancel_step(body: dict):
 
 
 @router.get("/policy")
-def read_policy():
+def read_policy(login_check: bool = False):
     store = Store()
     version, policy = store.policy()
-    from plugins.operations.readiness import web_held
+    from plugins.operations.web_control import block_reason
     with store.connection() as db:
-        held = web_held(db)
+        held = bool(block_reason(db, login_check=login_check))
     from plugins.operations.execution_pause import block
     return {"version": version, "policy": policy, "web_held": held, "execution_block": block(store)}
 

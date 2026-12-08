@@ -1,13 +1,14 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { ActionEvidence, PublicationStatus } from './action-evidence'
 import { ActionInspector } from './action-inspector'
 import type { RecordRow } from './types'
 import { openWriter } from './writing/navigation'
 
 interface ManagementProps {
+  listOwnsRetry?: boolean
+  publicationQueueLabel?: string
   ctx: PluginContext
   refresh: () => Promise<unknown>
   onError: (error: string) => void
@@ -41,7 +42,13 @@ export function ActionManager({ rows, ...props }: ManagementProps & { rows: Reco
   )
 }
 
-function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: RecordRow }) {
+function actionStateLabel(row: RecordRow) {
+  if (row.kind === 'publish' && row.check_failed) return '未发布：未找到目标笔记'
+  if (row.kind === 'publish' && row.state === 'confirmed_not_published') return '人工确认发布失败'
+  return states[String(row.state)] || String(row.state)
+}
+
+function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueueLabel }: ManagementProps & { row: RecordRow }) {
   const [evidence, setEvidence] = useState('')
   const [resolution, setResolution] = useState('confirmed_not_published')
   const [pending, setPending] = useState(false)
@@ -49,16 +56,14 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   const isPublication = row.kind === 'publish'
   const resolutions: Record<string, string> = isPublication ? publicationResolutions : interactionResolutions
   const note = evidence.trim() || (isPublication ? '人工核对：' + resolutions[resolution] : '')
-  const stateLabel = isPublication && row.check_failed ? '未发布：未找到目标笔记'
-    : isPublication && state === 'confirmed_not_published' ? '人工确认发布失败' : states[state] || state
-
   const execute = async (operation: string) => {
     setPending(true)
 
     try {
-      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', ...(operation === 'retry' && isPublication ? {timeoutMs: PUBLICATION_RETRY_MS} : {}), body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
+      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
       await refresh()
     } catch (error) {
+      if (operation === 'retry') await refresh()
       onError(String(error))
     } finally {
       setPending(false)
@@ -68,16 +73,16 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
   return (
     <article className="grid gap-2 rounded border p-3">
       <strong>
-        {kinds[String(row.kind)] || String(row.kind)} · {stateLabel}
+        {kinds[String(row.kind)] || String(row.kind)} · {publicationQueueLabel || actionStateLabel(row)}
       </strong>
       <p className="break-all text-xs">
         动作 {row.id} · 规则 v{String(row.version)} · {String(row.day)}
       </p>
-      {row.kind === 'publish' && <PublicationStatus result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} />}
+      {isPublication && !publicationQueueLabel && <PublicationStatus state={state} result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} />}
       <details><summary className="cursor-pointer">原始执行回执</summary><pre className="whitespace-pre-wrap text-xs">{typeof row.result === 'string' ? row.result : JSON.stringify(row.result, null, 2)}</pre></details>
-      <ActionInspector ctx={ctx} refresh={refresh} row={row} />
+      <ActionInspector listOwnsRetry={listOwnsRetry} publicationQueueLabel={publicationQueueLabel} ctx={ctx} refresh={refresh} row={row} />
       <ActionEvidence ctx={ctx} row={row} />
-      {(['unknown', 'blocked', 'submitted', 'failed'].includes(state) || (row.kind === 'publish' && ['cancelled', 'confirmed_not_published'].includes(state))) && (
+      {!publicationQueueLabel && (['unknown', 'blocked', 'submitted', 'failed'].includes(state) || (row.kind === 'publish' && ['cancelled', 'confirmed_not_published'].includes(state))) && (
         <>
           <details><summary className="cursor-pointer">补充人工核对记录</summary>
           <select
@@ -101,9 +106,9 @@ function ActionCard({ ctx, row, refresh, onError }: ManagementProps & { row: Rec
           </details>
         </>
       )}
-      {state === 'confirmed_not_published' && (
+      {!isPublication && state === 'confirmed_not_published' && (
         <button disabled={pending} onClick={() => void execute('retry')}>
-          {row.kind === 'publish' ? '重新发布' : '按当前规则重新执行'}
+          按当前规则重新执行
         </button>
       )}
       {state === 'queued' && (

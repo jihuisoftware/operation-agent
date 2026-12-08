@@ -22,7 +22,9 @@ def test_identical_new_version_can_run_after_old_attempt_and_retry_were_cancelle
         db.execute("UPDATE actions SET state='blocked',result=? WHERE id=?", (encoded(receipt), old))
         db.execute("UPDATE commands SET state='done',worker='desktop',result=? WHERE action_id=?", (encoded(receipt), old))
     service.resolve_action(store, old, 'confirmed_not_published', '人工核对没有发布')
-    service.retry_action(store, old)
+    with monkeypatch.context() as probe:
+        probe.setattr('plugins.operations.workflow.browser', lambda *_: {'state': 'logged_in', 'account_id': 'me'})
+        service.retry_action(store, old)
     service.cancel_action(store, old)
     with store.connection() as db:
         release = content_release.load(db, original['id'])

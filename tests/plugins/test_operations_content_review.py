@@ -55,7 +55,8 @@ def desktop(store, monkeypatch, *, state='published'):
         command = self.claim('test-desktop')
         assert command and command['id'] == identity
         seen.append(command)
-        self.acknowledge(identity, 'test-desktop', {'state': state, 'evidence': '模拟平台核对回执'})
+        result = {'state': 'logged_in', 'account_id': 'me'} if command['kind'] == 'account' else {'state': state, 'evidence': '模拟平台核对回执'}
+        self.acknowledge(identity, 'test-desktop', result)
         return original(self, identity)
     monkeypatch.setattr(Store, 'command', receive)
     store.claim('test-desktop', busy=True)
@@ -301,3 +302,29 @@ def test_publish_now_checks_both_daily_limits(manuscript, monkeypatch, topic_lim
             with pytest.raises(ValueError, match='额度|上限'):
                 publish(draft)
     assert len(seen) == expected
+
+
+@pytest.mark.parametrize('verified_by', ['page', 'operator'])
+@pytest.mark.parametrize('debug', [False, True])
+def test_republish_unchanged_copy_after_nonpublication_check(manuscript, monkeypatch, verified_by, debug):
+    from plugins.operations import service
+    store, _, day, draft = manuscript
+    account = 'me'
+    data = {'kind': 'publish', 'content': draft, 'target': 'old', 'account_id': account}
+    if debug:
+        data.update(manual_run_id='debug:ended', debug_authorization='expired')
+    result = {'publication': {'platform': 'unknown'}, 'last_check': {'error_code': 'PUBLICATION_NOT_VISIBLE',
+              'manager_filters': ['已发布','审核中','未通过'], 'candidate_count': 0}}
+    with store.connection() as db:
+        db.execute("INSERT INTO actions VALUES ('old',?,1,'publish','old','unknown',?,?,?)",
+                   (day, encoded(data), encoded(result), day))
+    if verified_by == 'operator':
+        service.resolve_action(store, 'old', 'confirmed_not_published', '人工确认未发布')
+    monkeypatch.setattr('plugins.operations.workflow.browser', lambda *_: {'state':'logged_in', 'account_id':account})
+    new = service.retry_action(store, 'old')
+    command = store.claim('desktop')
+    assert command['id'] == new and command['kind'] == 'publish'
+    assert not command['payload'].get('manual_run_id') and not command['payload'].get('debug_authorization')
+    assert store.policy()[1]['allowed']['publish'] is False
+    store.acknowledge(new, 'desktop', {'state':'published', 'evidence':'模拟接收'})
+    assert store.snapshot()['actions'][0]['state'] == 'published'

@@ -1,0 +1,14 @@
+name: cover-designer
+repo: https://github.com/jihuisoftware/operation-plugins
+subdir: plugins/cover-designer
+sha: 5d81529287e12b963c73b5a9f4ba9911800b7ec9
+version: "2.0.1"
+description: 小红书封面设计工具，支持上传图片、生成候选和预览排版。
+maintainer: jihuisoftware
+tier: community
+category: desktop
+capabilities:
+  provides_tools: [cover_generate]
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []

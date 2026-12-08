@@ -76,18 +76,18 @@ def state(store, db, worker):
     return {'held': bool(holds), 'owned': any(data['worker'] == worker for _, data in holds)}
 
 
-def reason_for_account(db, account, prefix='directory.', *, include_hold=True):
+def reason_for_account(db, account, prefix='directory.', *, include_hold=True, login_check=False):
     # A caller holding a read snapshot cannot upgrade to a writer during a concurrent heartbeat.
     current = account_state(db, account, prefix, cleanup=not db.in_transaction)
-    if current['conflict']:
+    if current['conflict'] and not login_check:
         return '账号与已有账号重复，请先处理账号关联'
     return '网页正在人工接管，自动网页操作已暂停' if include_hold and current['held'] else ''
 
 
-def block_reason(db, *, include_hold=True):
+def block_reason(db, *, include_hold=True, login_check=False):
     if any(row[1] == 'directory' for row in db.execute('PRAGMA database_list')):
         account = db.execute('SELECT b.account FROM directory.businesses b JOIN main.ownership o ON o.business_id=b.id').fetchone()
-        return reason_for_account(db, account[0], include_hold=include_hold) if account else ''
+        return reason_for_account(db, account[0], include_hold=include_hold, login_check=login_check) if account else ''
     return '网页正在人工接管，自动网页操作已暂停' if include_hold and legacy_holds(db) else ''
 
 
@@ -96,19 +96,23 @@ def task_conflict(db):
     return block_reason(db, include_hold=False)
 
 
-def release_for_task(store, db=None):
+def retry_login_check(kind, payload):
+    return kind == 'account' and bool(payload.get('retry_action_id')) and not payload.get('readonly_inventory')
+
+
+def release_for_task(store, db=None, *, login_check=False):
     """Hand this account back once, at admission; later manual interruptions still win."""
     if db is None:
         with store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
-            return release_for_task(store, connection)
+            return release_for_task(store, connection, login_check=login_check)
     policy = json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0])
     if not policy['enabled'] or policy['paused'] or (store.workspace and store.workspace.blocked(store.scope)):
         return
     if store.workspace:
         account = scope_account(store, db)
         control = account_state(db, account)
-        if control['conflict']:
+        if control['conflict'] and not login_check:
             return
         if control['held']:
             account_takeover(db, account, control['worker'], False)

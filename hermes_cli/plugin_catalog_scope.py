@@ -14,7 +14,7 @@ def catalog_entry_visible(entry, *, platform=None) -> bool:
         return False
     if entry.category == "platform" or entry.name in policy["exclude"]:
         return False
-    return entry.category in policy["categories"] or entry.name in policy["include"]
+    return entry.category in policy["categories"] or entry.name in policy["include"] or entry.name in policy["projectEntries"]
 
 
 def browse_catalog(entries):

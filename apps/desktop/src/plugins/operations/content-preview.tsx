@@ -11,7 +11,7 @@ import { openWriter } from './writing/navigation'
 
 interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow }
 
-export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; refresh: () => Promise<unknown> }) {
+export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
   const [data, setData] = useState<Detail | null>(null)
   const [error, setError] = useState('')
   const [visualOpen, setVisualOpen] = useState(false)
@@ -45,7 +45,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
         {newVersion && <Button onClick={() => host.navigate(`/content?tab=drafts&record=${newVersion}`)} variant="link">查看新待审版本</Button>}
       </details>
       <ContentReview showApprove={showApprove} ctx={ctx} refresh={changed} row={data.content} />
-      {data.action && <ActionManager ctx={ctx} onError={setError} refresh={changed} rows={[data.action]} />}
+      {data.action && <ActionManager publicationQueueLabel={publicationQueueLabel} listOwnsRetry={publication} ctx={ctx} onError={setError} refresh={changed} rows={[data.action]} />}
       {!embedded && data.content.id && <Button onClick={() => openWriter(data.content.id)} variant="outline">编辑内容</Button>}
       {cited.length > 0 && <details><summary className="cursor-pointer">引用来源</summary>
         {cited.map(row => <p className="break-all text-sm" key={row.id}>{String(row.title || row.id)}{row.url ? ' · ' + row.url : ''}</p>)}

@@ -45,6 +45,10 @@ def issue(row):
 
 
 def publication_conclusion(state, result):
+    if state == 'queued':
+        return {'kind': 'queued', 'title': '等待桌面执行器领取', 'help': '本次发布已排队，领取后会更新执行状态。'}
+    if state == 'executing':
+        return {'kind': 'executing', 'title': '正在执行本次发布', 'help': '可在网页执行步骤中查看当前进度。'}
     if state == 'published':
         return {'kind': 'resolved', 'title': '核对结果：已发布', 'help': (result.get('manual_verification') or {}).get('evidence') or result.get('evidence') or '已确认发布成功。'}
     if state == 'confirmed_not_published':
@@ -78,6 +82,17 @@ def detail(store, identity):
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
         from .publication_attempts import unsubmitted
         with store.connection() as db:
-            if not unsubmitted(db, dict(row)):
+            last = db.execute("SELECT worker,state,payload,result FROM commands WHERE action_id=? AND kind='publish' ORDER BY rowid DESC LIMIT 1", (identity,)).fetchone()
+            if last and last['state'] == 'cancelled' and last['worker'] is None:
+                reason = json.loads(last['result']).get('error')
+                data = json.loads(last['payload'])
+                from .content_release import debug_publication
+                if can_retry:
+                    reason = '本次命令未派发，可从原稿重新发布。'
+                if not reason and debug_publication(data) and not data.get('release_revision', data.get('human_review')):
+                    reason = '原调试稿缺少人工审核记录，请在内容页重新送审并排期'
+                explanation = {'kind': 'not_executed', 'title': '本次发布已取消，未派发到网页',
+                               'help': reason or '执行器未领取本次任务，未进行平台提交。'}
+            elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
     return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking, 'snapshot': read(store, identity), 'manual_history': history}

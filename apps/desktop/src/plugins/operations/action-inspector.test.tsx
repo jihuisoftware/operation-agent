@@ -91,3 +91,20 @@ it('saves retention selection before cleanup and reports protected evidence', as
   await screen.findByText(/已清理 2 条过期步骤和 1 张截图/)
   expect(settings).toEqual({ days: 7, automatic: false })
 })
+
+it('offers a one-time read on a manually failed publication only after a click', async () => {
+  let requested = false
+  const rest = vi.fn(async (path: string) => {
+    if (path.endsWith('/check')) { requested = true; return { command_id: 'verification' } }
+    return { ...detail, state: 'confirmed_not_published', tracking: { state: requested ? 'queued' : 'manual' } }
+  })
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}} row={{
+    id: 'manual', kind: 'publish', state: 'confirmed_not_published', result: {}
+  }} />)
+  const button = await screen.findByRole('button', { name: '立即核对（不重发）' })
+  expect(requested).toBe(false)
+  fireEvent.click(button)
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true))
+  expect(rest.mock.calls.filter(([path]) => path.endsWith('/check'))).toHaveLength(1)
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/retry'))).toBe(false)
+})

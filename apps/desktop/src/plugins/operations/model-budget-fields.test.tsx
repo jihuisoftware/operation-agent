@@ -44,3 +44,13 @@ it('saves the shared budget explicitly with its revision and shows usage', async
   expect(await screen.findByText('共享预算已保存')).toBeTruthy()
   expect(screen.getByText(/正常调用 17 次/)).toBeTruthy()
 })
+
+it.each([[false, 10], [true, 20]] as const)('uses the scope default when first switching off unlimited (shared=%s)', async (shared, millions) => {
+  const rest = vi.fn(async () => ({ version: 1, config: { tokens: null } }))
+  render(<BudgetEditor ctx={{ rest } as unknown as PluginContext} path="/model-budget" readOnly={false} shared={shared} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: '不限 Token' }))
+  const input = screen.getByRole('spinbutton') as HTMLInputElement
+  expect(input.valueAsNumber).toBe(millions)
+  fireEvent.change(input, { target: { value: String(millions - 1) } })
+  expect(input.valueAsNumber).toBe(millions - 1)
+})

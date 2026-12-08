@@ -34,6 +34,6 @@ def resolve(store, identity, state, evidence, *, actor='本机操作员', expect
         db.execute('UPDATE actions SET state=?,result=? WHERE id=?', (state, encoded(result), identity))
         db.execute("UPDATE commands SET state='cancelled' WHERE kind='verify' AND state='queued' AND json_extract(payload,'$.verification_action_id')=?", (identity,))
         from .review_queue import load, save
-        save(db, identity, {**load(db, identity), 'action_id': identity, 'state': 'manual', 'next_check_at': None})
+        save(db, identity, {**load(db, identity), 'action_id': identity, 'state': 'manual', 'command_id': None, 'next_check_at': None})
         db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'manual_resolution', ?)", (conclusion['at'], encoded(conclusion)))
     return conclusion

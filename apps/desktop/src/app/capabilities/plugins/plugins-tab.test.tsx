@@ -486,19 +486,20 @@ describe('PluginsTab', () => {
     expect(requestGateway).not.toHaveBeenCalledWith('plugins.manage', expect.objectContaining({ action: 'toggle' }))
   })
 
-  it('appends the selected subdir for multi-plugin repos without changing the catalog pin', async () => {
+  it.each(['封面设计', '小红书封面'])('opens the pinned cover designer install from a search for %s', async query => {
     const entry = {
       ...weatherEntry,
-      name: 'nested-plugin',
+      name: 'cover-designer',
+      description: '小红书封面设计工具',
       repo: 'https://github.com/example/plugins-monorepo',
-      subdir: 'packages/nested-plugin'
+      subdir: 'plugins/cover-designer'
     }
 
     seedCatalog([entry])
-    renderPlugins({ profile: null })
+    renderPlugins({ profile: null, query })
 
     await selectCatalogEntry(entry.name)
-    fireEvent.click(screen.getByRole('button', { name: `Install ${entry.name}` }))
+    fireEvent.click(screen.getByRole('button', { name: `安装 ${entry.name}` }))
 
     expect($pluginInstallRequest.get()).toMatchObject({
       catalogName: entry.name,

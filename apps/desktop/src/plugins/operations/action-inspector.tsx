@@ -22,7 +22,7 @@ interface Detail {
   snapshot: FinalSnapshot
   manual_history: { id: string; state: string; evidence: string; actor: string; at: string; previous_result: unknown }[]
 }
-interface Props { ctx: PluginContext; row: RecordRow; refresh: () => Promise<unknown> }
+interface Props { listOwnsRetry?: boolean; publicationQueueLabel?: string; ctx: PluginContext; row: RecordRow; refresh: () => Promise<unknown> }
 
 export function ActionInspector(props: Props) {
   const owner = useValue(host.state.requestOwner)
@@ -30,7 +30,26 @@ export function ActionInspector(props: Props) {
   return <OwnedInspector {...props} key={`${owner.connectionId}:${owner.profile}:${props.row.id}`} owner={owner} />
 }
 
-function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnType<typeof host.state.requestOwner.get> }) {
+function canRepublish(row: RecordRow, detail: Detail) {
+  return row.kind === 'publish' && (detail.can_retry || (detail.state ?? row.state) === 'confirmed_not_published')
+}
+
+function canRequestCheck(row: RecordRow) {
+  return ['unknown', 'submitted'].includes(String(row.state)) ||
+    (row.kind === 'publish' && row.state === 'confirmed_not_published')
+}
+
+function IssueSummary({ detail, queueLabel }: { detail: Detail; queueLabel?: string }) {
+  if (queueLabel) return <p role="status" className="font-medium">{queueLabel}</p>
+  return <>
+      <div role="status" className="flex items-center gap-2"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
+      <p className="text-sm text-muted-foreground">{detail.issue.help}</p>
+      {detail.tracking.next_check_at && <p>{detail.tracking.state === 'checking' ? '正在只读核对' : detail.tracking.state === 'queued' ? '只读核对已排队' : `下次核对：${formatTimestamp(detail.tracking.next_check_at)}`} · 已核对 {detail.tracking.attempts || 0} 次</p>}
+  </>
+}
+
+function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQueueLabel }: Props & { owner: ReturnType<typeof host.state.requestOwner.get> }) {
+  const [loadError, setLoadError] = useState('')
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,6 +57,7 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
   const observed = useRef('')
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
+  const checking = ['queued', 'checking'].includes(detail?.tracking.state || '')
   const result = typeof row.result === 'string' ? JSON.parse(row.result) : row.result || {}
 
   useEffect(() => {
@@ -53,25 +73,26 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
 
         if (active) {
           setDetail(next)
-          setError('')
+          setLoadError('')
           const stamp = next.tracking.checked_at || ''
           if (stamp && stamp !== observed.current) {
             observed.current = stamp
             if (stamp !== result.last_check?.at || next.state !== row.state) await refreshRef.current()
           }
         }
-      } catch (reason) { if (active) { setError(String(reason)) } }
+      } catch (reason) { if (active) { setLoadError(String(reason)) } }
       finally { loading = false }
     }
 
     void load()
-    const timer = ['submitted', 'unknown', 'executing', 'queued'].includes(String(row.state)) ? setInterval(() => void load(), 5000) : undefined
+    const timer = checking || ['submitted', 'unknown', 'executing', 'queued'].includes(String(row.state)) ? setInterval(() => void load(), 5000) : undefined
 
     return () => { active = false; clearInterval(timer) }
-  }, [ctx, owner, row.id, row.state, row.result, revision])
+  }, [ctx, owner, row.id, row.state, row.result, revision, checking])
 
   const check = async () => {
     setBusy(true)
+    setError('')
 
     try {
       await ctx.rest(`/actions/${row.id}/check`, { method: 'POST', owner })
@@ -83,12 +104,14 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
 
   const retry = async () => {
     setBusy(true)
+    setError('')
     try {
       await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner, timeoutMs: PUBLICATION_RETRY_MS})
-      setRevision(n => n + 1)
-      await refresh()
     } catch (reason) { setError(String(reason)) }
-    finally { setBusy(false) }
+    finally {
+      setRevision(n => n + 1)
+      try { await refresh() } finally { setBusy(false) }
+    }
   }
 
   const diagnostic = async () => {
@@ -103,14 +126,12 @@ function OwnedInspector({ ctx, row, refresh, owner }: Props & { owner: ReturnTyp
 
 
   return <div className="space-y-3">
-    {error && <p role="alert">{error}</p>}
+    {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
-      <div role="status" className="flex items-center gap-2"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
-      <p className="text-sm text-muted-foreground">{detail.issue.help}</p>
-      {detail.tracking.next_check_at && <p>{detail.tracking.state === 'checking' ? '正在只读核对' : detail.tracking.state === 'queued' ? '只读核对已排队' : `下次核对：${formatTimestamp(detail.tracking.next_check_at)}`} · 已核对 {detail.tracking.attempts || 0} 次</p>}
+      <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
       <div className="flex flex-wrap gap-2">
-        {['unknown', 'submitted'].includes(String(row.state)) && <Button disabled={busy || ['queued', 'checking'].includes(detail.tracking.state || '')} onClick={() => void check()}>立即核对（不重发）</Button>}
-        {detail.can_retry && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}
+        {!publicationQueueLabel && canRequestCheck(row) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}
+        {!listOwnsRetry && canRepublish(row, detail) && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}
         {detail.issue.kind === 'login' && <Button onClick={() => host.navigate('/accounts')}>处理登录</Button>}
         <Button disabled={busy} onClick={() => void diagnostic()}>导出诊断包</Button>
       </div>

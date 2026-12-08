@@ -47,7 +47,8 @@ def test_new_defaults_and_existing_limits_roundtrip(configured):
     from plugins.operations.daily_tasks import usage
     assert usage(configured, local_day(configured.policy()[1]), configured.policy()[1])['unit'] == 'Token'
     assert configured.policy()[1]['model_budget_mode'] == 'tokens'
-    assert configured.policy()[1]['model_tokens'] == 1_000_000
+    assert configured.policy()[1]['model_tokens'] == 10_000_000
+    assert read(configured)['config']['tokens'] == 20_000_000
     configure(configured, model_calls=17)
     assert Store(configured.path).policy()[1]['model_calls'] == 17
     with pytest.raises(ValueError, match='tokens'):

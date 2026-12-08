@@ -873,9 +873,10 @@ def _discover_all_plugins() -> list:
     seen: dict = {}
     # memory/, context_engine/, computer_use/ and model-providers/ load through dedicated registries, not the
     # PluginManager opt-in surface, so listing them as toggleable plugins would mislead.
+    from hermes_cli.operations_profile import CATALOG_PLUGIN_DIRS
     from hermes_cli.plugins import discover_entrypoint_manifests, get_bundled_plugins_dir
     for base, source, skip in (
-        (get_bundled_plugins_dir(), "bundled", {"memory", "context_engine", "computer_use", "model-providers"}),
+        (get_bundled_plugins_dir(), "bundled", {"memory", "context_engine", "computer_use", "model-providers", *CATALOG_PLUGIN_DIRS}),
         (_plugins_dir(), "user", set()),
     ):
         _scan_level(base, source, skip, "", 0, seen)
@@ -937,9 +938,11 @@ def _get_plugin_toolset_key(name: str) -> Optional[str]:
         return None
 
     def _from_manifest_on_disk() -> Optional[str]:
+        from hermes_cli.operations_profile import CATALOG_PLUGIN_DIRS
         from hermes_cli.plugins import get_bundled_plugins_dir
+        roots = (_plugins_dir(),) if name in CATALOG_PLUGIN_DIRS else (get_bundled_plugins_dir(), _plugins_dir())
         return next((
-            toolset for base in (get_bundled_plugins_dir(), _plugins_dir())
+            toolset for base in roots
             if base.is_dir() and (base / name).is_dir()
             and (toolset := _first_toolset(_read_manifest(base / name).get("provides_tools") or []))
         ), None)

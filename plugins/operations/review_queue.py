@@ -59,8 +59,14 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     if reconcile(db, identity):
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
     current = load(db, identity)
+    manual = row['kind'] == 'publish' and row['state'] == 'confirmed_not_published'
+    if manual and not force:
+        return None
+    revision = fingerprint(json.loads(row['result']))
     existing = db.execute("SELECT id FROM commands WHERE kind='verify' AND state IN ('queued','running') "
-                          "AND json_extract(payload,'$.verification_action_id')=?", (identity,)).fetchone()
+                          "AND json_extract(payload,'$.verification_action_id')=? "
+                          "AND (?=0 OR (json_extract(payload,'$.after_manual_decision')=1 "
+                          "AND json_extract(payload,'$.verification_revision')=?))", (identity, manual, revision)).fetchone()
     if existing:
         if force and store is not None:
             from .web_control import release_for_task
@@ -78,7 +84,7 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     if not force and current:
         if current['state'] != 'active' or datetime.fromisoformat(current['next_check_at']) > now:
             return None
-    if row['state'] not in {'submitted', 'unknown'}:
+    if not manual and row['state'] not in {'submitted', 'unknown'}:
         raise ValueError('只有待核对的提交可发起只读检查')
     result = json.loads(row['result'])
     baseline = result.get('baseline')
@@ -92,7 +98,9 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     command = uuid.uuid4().hex
     payload = {**json.loads(row['data']), 'policy_version': version, 'result_url': result.get('url'),
                'previous_result': result, 'baseline': baseline, 'verification_action_id': identity,
-               'verification_revision': fingerprint(result)}
+               'verification_revision': revision}
+    if manual:
+        payload['after_manual_decision'] = True
     db.execute("INSERT INTO commands VALUES (?,NULL,'verify',?,'queued',NULL,?,'{}')",
                (command, encoded(payload), time.time() + 180))
     save(db, identity, {**current, 'action_id': identity, 'state': 'queued', 'command_id': command,
@@ -108,7 +116,8 @@ def accept(db, command, result, *, recovered_at=None):
     if not identity:
         return
     row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
-    if not row or row['state'] not in {'submitted', 'unknown'}:
+    manual = bool(row and row['kind'] == 'publish' and row['state'] == 'confirmed_not_published' and payload.get('after_manual_decision'))
+    if not row or (row['state'] not in {'submitted', 'unknown'} and not manual):
         return  # A later human decision always wins over an in-flight read.
     tracking = load(db, identity)
     if tracking.get('command_id') != command['id']:
@@ -116,6 +125,10 @@ def accept(db, command, result, *, recovered_at=None):
     if not recovered_at and fingerprint(json.loads(row['result'])) != payload.get('verification_revision'):
         if tracking.get('state') in ('queued', 'checking'):
             save(db, identity, {**tracking, 'state': 'needs_attention', 'next_check_at': None})
+        return
+    if manual:
+        from .manual_publication_check import finish
+        finish(db, row, result, tracking)
         return
     previous = previous_facts(db, row)
     if not result.get('error') and result.get('state') in {'submitted', 'published', 'confirmed'}:

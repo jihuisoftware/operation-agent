@@ -103,3 +103,24 @@ def test_manual_request_ids_are_topic_local_and_persist_across_reopen(tmp_path):
     cancel(a, {**step, 'version': planned['version']})
     assert upcoming(a)['manual'][0]['state'] == 'cancelled'
     assert upcoming(b)['manual'][0]['state'] == 'pending'
+
+
+def test_retry_login_probe_can_observe_a_changed_account_but_writes_stay_blocked(tmp_path):
+    from plugins.operations.web_control import block_reason
+    from plugins.operations.outcomes import StageSkipped
+    from plugins.operations.workspace_execution import observe_account
+    _, (store, _) = account_topics(tmp_path)
+    def observe(identity):
+        observe_account(store, {'account_id': identity, 'worker': 'desktop', 'platform': 'xiaohongshu', 'state': 'logged_in'})
+    observe('original')
+    observe('other')
+    with pytest.raises(StageSkipped):
+        store.enqueue('account', {'retry_action_id': 'post', 'readonly_inventory': 'notifications'})
+    identity = store.enqueue('account', {'retry_action_id': 'post', 'resume_probe': True})
+    command = store.claim('desktop')
+    assert command['id'] == identity and command['kind'] == 'account'
+    with store.connection() as db:
+        assert block_reason(db) and not block_reason(db, login_check=True)
+    store.acknowledge(identity, 'desktop', {'state': 'logged_in', 'account_id': 'original'})
+    with store.connection() as db:
+        assert not block_reason(db)

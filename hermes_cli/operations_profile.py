@@ -14,6 +14,8 @@ from pathlib import Path
 OPERATIONS_PROFILE = json.loads(
     (Path(__file__).parent / "data" / "operations-profile.json").read_text(encoding="utf-8-sig")
 )
+# These directories are source copies of separately installable catalog packages.
+CATALOG_PLUGIN_DIRS = frozenset(OPERATIONS_PROFILE["pluginCatalog"]["projectEntries"])
 DISABLED_TOOLSETS = frozenset(OPERATIONS_PROFILE["disabledToolsets"])
 
 
