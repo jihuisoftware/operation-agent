@@ -29,6 +29,9 @@ def setup_actions(setup):
 
 def writing_step(slots, setup, reasons, budget_reason, waiting_topic):
     if budget_reason:
+        for _, stage, _, state, _ in slots:
+            if state == "running":
+                return None, f"正在{LABELS.get(stage, stage)}，完成后按预算检查下一阶段"
         return action("budget", "content", budget_reason), ""
     for _, stage, _, state, detail in slots:
         if state == "failed" and stage not in reasons:

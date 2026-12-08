@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 import json
 import logging
 
+from .model_budget_ledger import TokenBudgetReached
+
 
 def dispatch(now=None):
     from .workspaces import Workspaces, bind_scope
@@ -33,6 +35,8 @@ def dispatch(now=None):
             try:
                 detail = tick(store, now or datetime.now(UTC), request_id=request['id'] if request else None, scheduled=True)
                 state = 'pending' if detail in {'已有运营任务执行中', '手动批次执行中'} else 'completed'
+            except TokenBudgetReached as exc:
+                detail, state = str(exc), 'pending'
             except Exception as exc:
                 logging.getLogger(__name__).exception('Topic dispatcher failed: %s', topic['id'])
                 detail, state = str(exc), 'failed'

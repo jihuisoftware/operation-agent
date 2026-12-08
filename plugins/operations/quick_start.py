@@ -3,6 +3,7 @@ import hashlib
 import json
 
 from .collection_ledger import load, save
+from .model_budget_ledger import TokenBudgetReached
 from .policy import now_iso
 from .store import encoded
 
@@ -95,6 +96,8 @@ def drain(store, now):
                 completed = {r[0] for r in db.execute("SELECT stage FROM runs WHERE slot=? AND day=? AND state='completed'", ('manual:'+row['id'], day))}
             save(store, 'daily_seed','daily-seed:'+day,{'steps':{stage:slot for stage,slot in internal_slots(store,policy,day) if stage in completed and stage!='content'}})
             data.update(state='completed' if states and all(s == 'completed' for s in states) else 'partial', detail=detail)
+        except TokenBudgetReached:
+            raise
         except Exception as exc:
             import logging
             logging.getLogger(__name__).exception("Quick first run failed")

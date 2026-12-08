@@ -63,9 +63,10 @@ def test_legacy_interrupted_budget_becomes_unknown_after_reopen(tmp_path, monkey
         db.execute('BEGIN IMMEDIATE')
         db.execute("INSERT INTO directory.model_budget_usage VALUES (?,?,?,?,?,0,0)", ('legacy-orphan', store.scope['id'], day, day, 'pending'))
     reopened = directory.store(store.scope['business_id'], store.scope['id'])
-    monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kw: pytest.fail('Should be blocked before provider'))
-    with pytest.raises(ValueError, match='未确认'):
-        model.generate(reopened, reopened.policy()[1], day, '测试', {})
+    from types import SimpleNamespace
+    monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kw: SimpleNamespace(
+        usage={'total_tokens': 4}, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))]))
+    assert model.generate(reopened, reopened.policy()[1], day, '测试', {}) == {}
     assert read(reopened)['usage']['pending'] == 0
     assert read(reopened)['usage']['unknown'] == 1
 
@@ -109,9 +110,5 @@ model.generate(store, policy, local_day(policy), '隔离模拟', {})
     assert usage['unknown'] == (0 if has_receipt else 1)
     monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kw: SimpleNamespace(
         usage={'total_tokens': 4}, choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))]))
-    if has_receipt:
-        assert model.generate(reopened, policy, local_day(policy), '恢复后调用', {}) == {}
-        assert read(reopened)['usage']['tokens'] == 10
-    else:
-        with pytest.raises(ValueError, match='未确认'):
-            model.generate(reopened, policy, local_day(policy), '恢复后调用', {})
+    assert model.generate(reopened, policy, local_day(policy), '恢复后调用', {}) == {}
+    assert read(reopened)['usage']['tokens'] == (10 if has_receipt else 4)

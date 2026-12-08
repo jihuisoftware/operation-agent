@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { PlanTime } from './blueprint-types'
 import { $loginStatusRevision, type PlatformLogin } from './login-state'
 import type { PauseOrigin } from './pause-details'
+import type { StageRun } from './types'
 
 export interface OverviewData {
   scope?: { business_id: string; topic_id: string } | null
@@ -18,7 +19,7 @@ export interface OverviewData {
   online: boolean
   counts: { sources: number; sources_read: number; content: number; topics: number; published: number; interactions: number; model_calls: number }
   pending: { unverified: number; failed_today: number; inbox: number; content: number }
-  runs: { pause?: PauseOrigin; id: string; stage: string; state: string; detail: string; started: string; ended: string | null }[]
+  runs: (StageRun & { pause?: PauseOrigin })[]
   publications: { content_state?: string | null; id: string; created: string; state: string; title: string | null; account_id: string | null; url: string | null }[]
   report: { id: string; created: string; day: string; headline?: string } | null
   schedule: PlanTime[]

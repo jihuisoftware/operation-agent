@@ -3,6 +3,7 @@
 import json
 
 from .daily_tasks import INTERNAL, period
+from .model_budget_ledger import TokenBudgetReached
 from .policy import now_iso
 from .store import encoded
 
@@ -93,6 +94,8 @@ def drain(store, now):
                 store.daily_slot = None
                 store.daily_writing = False
         detail = "已检查指定步骤，结果见运行记录"
+    except TokenBudgetReached:
+        raise
     except ValueError as exc:
         detail = str(exc)
     with store.connection() as db:

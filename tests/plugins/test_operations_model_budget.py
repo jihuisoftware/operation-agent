@@ -1,4 +1,4 @@
-"""Editable model budgets persist usage, serialize token calls and exempt development debugging."""
+"""Editable model budgets persist usage, admit operations stages and exempt development debugging."""
 from copy import deepcopy
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
@@ -97,19 +97,18 @@ def test_unlimited_topic_respects_shared_limit_and_keeps_usage(configured):
         generate(configured)
 
 
-def test_unknown_usage_is_not_free_and_debug_remains_exempt(configured, monkeypatch):
+def test_unknown_usage_remains_visible_without_blocking_and_debug_stays_exempt(configured, monkeypatch):
     from devtools.operations_debug import DebugStore
     configure(configured, model_budget_mode='tokens', model_tokens=100)
     monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kwargs: response())
     generate(configured)
-    with pytest.raises(ValueError, match='未确认'):
-        generate(configured)
+    assert generate(configured) == {}
     debug = DebugStore('debug:token-test')
     assert generate(debug) == {}
-    assert read(configured)['usage']['unknown'] == 1
+    assert read(configured)['usage']['unknown'] == 2
     configure(configured, model_tokens=None)
     generate(configured)
-    assert read(configured)['usage']['unknown'] == 2
+    assert read(configured)['usage']['unknown'] == 3
 
 
 def test_shared_budget_cannot_be_reset_by_saving_one_topic(configured):
@@ -130,7 +129,7 @@ def test_shared_budget_cannot_be_reset_by_saving_one_topic(configured):
     assert read(configured)['usage']['tokens'] == 12
 
 
-def test_inflight_token_call_blocks_another_topic_until_receipt(configured, monkeypatch):
+def test_inflight_token_call_allows_another_topic_before_receipt(configured, monkeypatch):
     current = read(configured)
     save(configured, {'version': current['version'], 'config': {'mode': 'tokens', 'calls': 200, 'tokens': 100}})
     directory = configured.workspace
@@ -149,13 +148,113 @@ def test_inflight_token_call_blocks_another_topic_until_receipt(configured, monk
         pending = pool.submit(generate, configured)
         try:
             assert entered.wait(10)
-            with pytest.raises(ValueError, match='尚未返回'):
-                generate(other)
+            monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kwargs: response(6))
+            version, policy = other.policy()
+            run = other.start_run(local_day(policy), 'topics', 'concurrent', version)
+            assert generate(other) == {}
+            other.finish_run(run, 'completed')
         finally:
             release.set()
         assert pending.result(timeout=10) == {}
-    monkeypatch.setattr('agent.auxiliary_client.call_llm', lambda **kwargs: response(6))
+    assert read(other)['usage']['tokens'] == 12
+
+
+def test_shared_partial_receipt_gates_new_stage_but_admitted_stage_can_finish(configured, monkeypatch):
+    from agent import token_ledger
+    from plugins.operations.model_budget_settings import read_topic, save_topic
+
+    scope = configured.workspace.create('第二个主题', business=configured.scope['business_id'])
+    other = configured.workspace.store(scope['business_id'], scope['topic_id'])
+    configure(other, enabled=True, goal='验证跨主题额度', modules=configured.policy()[1]['modules'])
+    save(configured, {'version': read(configured)['version'], 'config': {'tokens': 6}})
+    save_topic(other, {'version': read_topic(other)['version'], 'config': {'tokens': None}})
+    version, policy = other.policy()
+    day = local_day(policy)
+    run = other.start_run(day, 'content', 'batch', version)
+
+    def partial(**kwargs):
+        token_ledger.Attempt().finish(normalized={'total_tokens': 6})
+        token_ledger.Attempt().finish(error=TimeoutError())
+        return response()
+
+    monkeypatch.setattr('agent.auxiliary_client.call_llm', partial)
+    generate(configured)
+    assert read(other)['usage']['unknown'] == 1
+    assert read(other)['usage']['tokens'] == 6
     assert generate(other) == {}
+    other.finish_run(run, 'completed')
+    with pytest.raises(ValueError, match='全部主题共享每日 Token'):
+        other.start_run(day, 'publish', 'batch', version)
+    save(configured, {'version': read(configured)['version'], 'config': {'tokens': 13}})
+    assert other.start_run(day, 'publish', 'batch', version)
+
+
+def test_concurrent_calls_for_one_stage_settle_only_their_own_receipts(configured, monkeypatch):
+    from agent import token_ledger
+
+    version, policy = configured.policy()
+    day = local_day(policy)
+    run = configured.start_run(day, 'content', 'overlap', version)
+    first_recorded, release = Event(), Event()
+
+    def first(**kwargs):
+        token_ledger.Attempt().finish(normalized={'total_tokens': 7})
+        first_recorded.set()
+        assert release.wait(10)
+        return response(7)
+
+    def second(**kwargs):
+        token_ledger.Attempt().finish(normalized={'total_tokens': 11})
+        return response(11)
+
+    monkeypatch.setattr('agent.auxiliary_client.call_llm', first)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(generate, configured)
+        try:
+            assert first_recorded.wait(10)
+            monkeypatch.setattr('agent.auxiliary_client.call_llm', second)
+            assert generate(configured) == {}
+        finally:
+            release.set()
+        assert pending.result(timeout=10) == {}
+    configured.finish_run(run, 'completed')
+    assert read(configured)['usage']['tokens'] == 18
+
+
+def test_dispatch_waits_for_budget_between_stages_of_one_request(configured, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from plugins.operations import workflow
+    from plugins.operations.workspace_runtime import dispatch, request_run
+
+    version, policy = configured.policy()
+    policy['modules'] = {stage: stage in {'research', 'organize'} for stage in policy['modules']}
+    configured.configure({**policy, 'model_tokens': 6}, version)
+    stages = []
+
+    def research(store, *args):
+        stages.append('research')
+        generate(store)
+        generate(store)
+        return '已采集'
+
+    def organize(store, *args):
+        stages.append('organize')
+        generate(store)
+        return '已整理'
+
+    monkeypatch.setattr(workflow, 'research', research)
+    monkeypatch.setattr(workflow, 'organize', organize)
+    now = datetime.now(UTC)
+    request_run(configured, 'stage-budget')
+    dispatch(now)
+    assert stages == ['research']
+    assert '每日 Token 预算' in dispatch(now)
+    with configured.workspace.connection() as db:
+        assert db.execute("SELECT state FROM requests WHERE id='stage-budget'").fetchone()[0] == 'pending'
+    dispatch(now + timedelta(days=1))
+    assert stages == ['research', 'organize']
+    with configured.workspace.connection() as db:
+        assert db.execute("SELECT state FROM requests WHERE id='stage-budget'").fetchone()[0] == 'completed'
 
 
 def test_existing_usage_is_imported_before_enabling_token_budget(configured):
@@ -177,7 +276,8 @@ def test_token_budget_counts_all_normalized_provider_attempts(configured, monkey
     from agent import token_ledger
     configure(configured, model_budget_mode='tokens', model_tokens=10)
     version, policy = configured.policy()
-    configured.start_run(local_day(policy), 'content', 'provider-attempts', version)
+    day = local_day(policy)
+    run = configured.start_run(day, 'content', 'provider-attempts', version)
 
     def provider(**kwargs):
         for _ in range(2):
@@ -187,8 +287,15 @@ def test_token_budget_counts_all_normalized_provider_attempts(configured, monkey
     monkeypatch.setattr('agent.auxiliary_client.call_llm', provider)
     generate(configured)
     assert read(configured)['usage']['tokens'] == 12
+    from plugins.operations.model_budget import remaining_calls
+    assert remaining_calls(configured, policy, day) > 0
+    assert generate(configured) == {}
+    configured.finish_run(run, 'completed')
     with pytest.raises(ValueError, match='Token 预算'):
-        generate(configured)
+        configured.start_run(day, 'publish', 'provider-attempts', version)
+    assert read(configured)['usage']['tokens'] == 24
+    with configured.connection() as db:
+        assert not db.execute("SELECT 1 FROM runs WHERE stage='publish'").fetchone()
 
 
 def test_topic_budget_save_is_independent_of_queued_work_and_stale_plans(configured):
@@ -232,3 +339,42 @@ def test_topic_overrides_are_checked_per_call_under_an_explicit_shared_limit(con
     generate(sibling)
     with pytest.raises(ValueError, match='全部主题共享每日 Token'):
         generate(sibling)
+
+
+@pytest.mark.parametrize('phase', ['design', 'review'])
+def test_cover_budget_uses_call_receipt_even_when_plugin_fails(configured, monkeypatch, phase):
+    from agent import token_ledger
+    from agent.token_tracking import run_tracked_turn
+    from plugins.operations import designer_workflow
+
+    def exchange(spec, image):
+        def call(_agent):
+            purpose = 'chat' if phase == 'design' else 'vision'
+            attempt = token_ledger.Attempt(model='test', provider='openai', purpose=purpose)
+            attempt.finish(response={'usage': {'prompt_tokens': 4000, 'completion_tokens': 69}})
+            return {'final_response': '{}'}
+
+        if phase == 'design':
+            run_tracked_turn(call, SimpleNamespace(session_id='cover-agent'))
+        else:
+            call(None)
+        raise ValueError('封面结果格式无效')
+
+    monkeypatch.setattr(designer_workflow.engine, 'exchange', exchange)
+    with pytest.raises(ValueError, match='封面结果格式无效'):
+        designer_workflow.model_step(configured, {'automatic': True}, phase, {})
+    usage = read(configured)['usage']
+    assert (usage['tokens'], usage['unknown'], usage['pending']) == (4069, 0, 0)
+    assert generate(configured) == {}
+
+
+@pytest.mark.parametrize('usage, expected', [({'total_tokens': 17}, (17, 0)), ({}, (0, 1))])
+def test_cover_budget_without_runtime_receipt(configured, monkeypatch, usage, expected):
+    from contextlib import nullcontext
+    from plugins.operations import designer_workflow
+
+    result = {'usage': usage}
+    monkeypatch.setattr(designer_workflow.engine, 'exchange', lambda *_: nullcontext((None, result)))
+    assert designer_workflow.model_step(configured, {'automatic': False}, 'design', {}) == result
+    saved = read(configured)['usage']
+    assert (saved['tokens'], saved['unknown']) == expected

@@ -1,5 +1,7 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Barrier
 import uuid
 
 import pytest
@@ -23,6 +25,29 @@ def new(path, name="门店", **fields):
         "request_id": str(uuid.uuid4()),
         **fields,
     }
+
+
+def test_concurrent_topic_images_are_saved_in_the_shared_folder(directory, tmp_path):
+    from plugins.operations.source_media import save_payload
+
+    root = tmp_path / "采集"
+    scope = folders.create(directory, new(root))
+    business = scope["business_id"]
+    topics = [scope["topic_id"], directory.create("另一主题", business=business)["topic_id"]]
+    stores = [directory.store(business, topic) for topic in topics]
+    start = Barrier(len(stores))
+
+    def collect(store):
+        start.wait(timeout=10)
+        for i in range(20):
+            payload = BytesIO()
+            Image.new("RGB", (2, 2), (i, 0, 0)).save(payload, format="PNG")
+            identity = save_payload(store, payload.getvalue(), "image/png")
+            path = root / "主题" / store.scope["id"] / "参考图片" / f"{identity}.png"
+            assert path.read_bytes() == payload.getvalue()
+
+    with ThreadPoolExecutor(max_workers=len(stores)) as pool:
+        list(pool.map(collect, stores))
 
 
 def test_projects_binding_replay_conflicts_and_move(directory, tmp_path):

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ReportCard } from './report-card'
 import { ReportDateCalendar } from './report-date-calendar'
 import type { RecordRow } from './types'
-import { UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
+import { recentRunsLink, UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
 
 interface Version { id: string; created: string; kind: 'daily' | 'manual' | 'debug'; phase?: string; attempt?: number }
@@ -79,7 +79,7 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
       {row.headline && <p className="text-base font-medium">{row.headline}</p>}
       {Boolean(row.blockers?.length) && <section><h2 className="font-semibold">生成时需处理</h2>
         <ul>{row.blockers?.map((b, i) => <li key={i}>{b.title} · {b.detail}</li>)}</ul>
-        <Button onClick={() => go('/cron?tab=history&historyView=operations.ledger')} variant="link">查看当前主题的执行记录</Button>
+        <Button onClick={() => go(recentRunsLink())} variant="link">查看当前主题的执行记录</Button>
       </section>}
       {Boolean(row.follow_up?.length) && <details><summary>查看需跟进的动作（{row.follow_up?.length}）</summary>
         {row.follow_up?.map(a => {

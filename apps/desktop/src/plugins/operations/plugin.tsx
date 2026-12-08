@@ -1,6 +1,7 @@
 import { COMPOSER_AREAS } from '@hermes/plugin-sdk'
 import { AssistantCards } from './assistant-cards'
 import { registerAssistantRefresh } from './assistant-refresh'
+import { RecentRunsPage } from './recent-runs-page'
 import { TodayTasks } from './today-tasks'
 import {
   CRON_BLUEPRINTS_AREA,
@@ -162,6 +163,7 @@ export default {
         historyViews: [{ id: 'operations.unverified', label: '结果待核对', render: () => <WorkspacePage ctx={ctx}>{scoped => <AttentionPage ctx={scoped} kind="unverified" />}</WorkspacePage> },
           { id: 'operations.ledger', label: '运营台账与临时任务', render: () => <WorkspacePage ctx={ctx}>{scoped => <TopicHistory ctx={scoped} />}</WorkspacePage> }],
         renderExecution: props => <ExecutionPlanLink {...props} />,
+        renderRecent: () => <WorkspacePage ctx={ctx}>{scoped => <RecentRunsPage ctx={scoped} />}</WorkspacePage>,
         renderToday: () => <WorkspacePage ctx={ctx}>{scoped => <TodayTasks ctx={scoped} />}</WorkspacePage>,
         renderUpcoming: ({ owner, focus }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} focus={focus} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
       } satisfies CronBlueprintContribution

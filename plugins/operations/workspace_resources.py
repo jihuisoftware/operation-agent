@@ -65,6 +65,7 @@ def save_asset(store, identity):
     if not store.workspace:
         return
     with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
         _save_asset_row(store, db, identity)
 
 
@@ -92,6 +93,8 @@ def save_generated_cover(store, identity, metadata):
 def save_uploaded_asset(store, identity):
     # A validated upload carries fresh consent even when its content hash already exists.
     with store.connection() as db:
+        if store.workspace:
+            db.execute('BEGIN IMMEDIATE')
         db.execute("UPDATE objects SET data=json_set(data,'$.authorized',json('true'),'$.revoked',json('false')) WHERE id=? AND kind='asset'", (identity,))
         if store.workspace:
             _save_asset_row(store, db, identity)

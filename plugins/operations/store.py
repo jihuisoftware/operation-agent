@@ -183,7 +183,10 @@ class Store:
             data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
         identity = identity or uuid.uuid4().hex
         with self.connection() as db:
-            from .folder_files import image_record_key, queue
+            from .folder_files import KINDS, image_record_key, queue
+            if self.workspace and kind in KINDS and kind != 'asset':
+                # Reserve both databases before queue() reads the shared folder binding.
+                db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
             pending = changed and kind != 'asset' and queue(self, db, kind, identity, data)
@@ -206,10 +209,16 @@ class Store:
     def start_run(self, day, stage, slot, version):
         from .batch_cancellation import check
         check(self)
+        from .model_budget_ledger import admit_stage
+        from .model_budget_recovery import recover
+        recover(self)
         identity = uuid.uuid4().hex
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
+            if changed:
+                admit_stage(self, db)
         if changed:
             self.current_run_id = identity
             from .usage_context import begin

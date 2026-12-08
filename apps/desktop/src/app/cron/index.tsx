@@ -659,7 +659,7 @@ export function CronView({ onOpenSession, setStatusbarItemGroup: _setStatusbarIt
       />
 
       <TaskSectionTabs onChange={setSection} value={section} />
-      {historyView ? <FilteredHistory clear={() => setSection('jobs')} id={historyView} /> : ['today', 'queue'].includes(section) ? (
+      {historyView ? <FilteredHistory clear={() => setSection('jobs')} id={historyView} /> : ['today', 'queue', 'recent'].includes(section) ? (
         <TaskSectionBody section={section} />
       ) : section === 'legacy' ? (
         <LegacyPlan fallback={<ContributedBlueprints profile={blueprintProfile} view="blueprints" />} />

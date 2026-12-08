@@ -1,5 +1,5 @@
 import { Button, CopyButton, formatTimestamp, host, type PluginContext } from '@hermes/plugin-sdk'
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { AssetImage } from './asset-image'
 import { ContentReview, GenerateContent } from './content-review'
@@ -7,7 +7,7 @@ import { EvidenceStorage } from './evidence-storage'
 import { ActionManager, ContentEditor } from './management'
 import { PausedRuns } from './paused-runs'
 import { ReportCard } from './report-card'
-import type { RecordRow } from './types'
+import type { RecordRow, StageRun } from './types'
 import { Assets, NewRecord, Records } from './workbench-widgets'
 import { InboxTransfer } from './workspace-inbox'
 
@@ -19,7 +19,7 @@ export interface Library {
   inbox?: RecordRow[]
   block?: RecordRow[]
   report?: RecordRow[]
-  runs?: RecordRow[]
+  runs?: StageRun[]
   actions: RecordRow[]
   next?: string
 }
@@ -29,6 +29,7 @@ interface LibraryPageProps {
   section: string
   filter?: string
   readOnly?: boolean
+  children?: (data: Library) => ReactNode
   record?: string
 }
 
@@ -53,7 +54,7 @@ export function LibraryPage(props: LibraryPageProps) {
   )
 }
 
-function LibraryResults({ ctx, section, filter = '', record = '', readOnly }: LibraryPageProps) {
+function LibraryResults({ ctx, section, filter = '', record = '', readOnly, children }: LibraryPageProps) {
   const [data, setData] = useState<Library | null>(null)
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState('')
@@ -111,7 +112,7 @@ function LibraryResults({ ctx, section, filter = '', record = '', readOnly }: Li
       {!data && !error && <p role="status">正在加载…</p>}
       {data && (
         <>
-          <LibraryContents {...props} data={data} filter={filter} section={section} />
+          {children ? children(data) : <LibraryContents {...props} data={data} filter={filter} section={section} />}
           {data.next && (
             <Button onClick={() => setCursor(data.next!)} variant="outline">
               更早记录

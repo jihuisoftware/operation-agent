@@ -19,18 +19,28 @@ def check_current(store, job):
 
 
 def model_step(store, job, phase, brief, image=None):
+    from agent.token_ledger import bind
+    from agent.token_tracking import close_task
     from .model import reserve_call
     from .model_budget_ledger import settle
+    from .model_budget_recovery import attach
+    from .usage_context import begin
     policy = store.policy()[1]
     day = local_day(policy)
     budget = reserve_call(store, policy, day, manual=not job['automatic'])
-    response = None
+    context = response = None
+    state = 'failed'
     try:
-        with engine.exchange({'phase': phase, 'brief': brief}, image) as (_, result):
+        # A separate task per reservation keeps concurrent cover receipts disjoint.
+        context = begin(store, store.current_run_id or budget, task_id=budget)
+        attach(store, budget, context, 0)
+        with bind(context, include_agent_turns=True), engine.exchange({'phase': phase, 'brief': brief}, image) as (_, result):
             response = SimpleNamespace(usage=result.get('usage'))
-            return result
+        state = 'completed'
+        return result
     finally:
-        settle(store, budget, response, None, 0)
+        close_task(context, state)
+        settle(store, budget, response, context, 0)
 
 
 def previous_previews(store, job):
