@@ -436,6 +436,16 @@ def custom_provider_slug(display_name: str, provider_key: str = "") -> str:
     return normalized if normalized.startswith("custom:") else f"custom:{normalized}"
 
 
+def named_endpoint_selection_id(key: str, entry: dict) -> str:
+    """Named endpoints sharing a built-in slug need an unambiguous picker/runtime identity."""
+    from hermes_cli.models import _KNOWN_PROVIDER_NAMES
+
+    endpoint = entry.get("base_url") or entry.get("url") or entry.get("api")
+    if endpoint and entry.get("name") and key.strip().lower() in _KNOWN_PROVIDER_NAMES:
+        return custom_provider_slug(key)
+    return key
+
+
 def custom_provider_aliases(display_name: str, provider_key: str = "") -> frozenset[str]:
     """Return every current and legacy identity accepted for one endpoint."""
     aliases: set[str] = set()

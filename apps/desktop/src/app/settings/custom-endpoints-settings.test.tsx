@@ -81,11 +81,18 @@ afterEach(() => {
 describe('CustomEndpointsSettings', () => {
   it('keeps endpoint transport and draft identifiers intact in the Chinese editor', async () => {
     getCustomEndpoints.mockResolvedValue(emptyResponse)
-    saveCustomEndpoint.mockResolvedValue(savedResponse)
+    const onMainModelChanged = vi.fn()
+    const current = { ...savedResponse.current, provider: 'custom:deepseek', model: 'DeepSeek-V4.1-Flash' }
+    saveCustomEndpoint.mockResolvedValue({
+      ...savedResponse,
+      id: 'deepseek',
+      current,
+      endpoints: [{ ...savedResponse.endpoints[0], id: 'deepseek', model: current.model }]
+    })
 
     render(
       <I18nProvider>
-        <CustomEndpointsSettings />
+        <CustomEndpointsSettings onMainModelChanged={onMainModelChanged} />
       </I18nProvider>
     )
     await screen.findByText('暂无自定义端点')
@@ -107,6 +114,7 @@ describe('CustomEndpointsSettings', () => {
       }),
       'default'
     )
+    await waitFor(() => expect(onMainModelChanged).toHaveBeenCalledWith(current.provider, current.model))
   })
 
   it('sends the chosen API mode and discovered alias metadata on Save (#93622)', async () => {

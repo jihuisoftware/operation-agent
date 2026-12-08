@@ -25,7 +25,10 @@ export function findCatalogProvider<T extends CatalogProviderIdentity>(
   providers: readonly T[],
   currentProvider: string
 ): T | undefined {
-  return providers.find(row => catalogProviderMatches(row, currentProvider))
+  return (
+    providers.find(row => row.slug === currentProvider) ??
+    providers.find(row => catalogProviderMatches(row, currentProvider))
+  )
 }
 
 /** The catalog's option support for the current pick, or undefined while the

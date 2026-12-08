@@ -106,6 +106,7 @@ class TestDeepseekRetiredAliasesAndCustomSlugs:
         )
 
     @pytest.mark.parametrize("model", [
+        "DeepSeek-V4.1-Flash-1017",
         "deepseek-v4.1-flash",
         "deepseek-v4-flash-0731",
         "deepseek-r1",

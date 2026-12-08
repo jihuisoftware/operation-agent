@@ -1258,13 +1258,16 @@ def _route_explicit_provider(st: _Switch) -> Optional[ModelSwitchResult]:
     except AmbiguousAliasError as err:
         return st.fail(_ambiguous_alias_message(err), target_provider=st.target_provider)
     if alias_result is not None:
-        alias_provider, st.new_model, alias_name = alias_result
+        alias_provider, alias_model, alias_name = alias_result
         # Adopt the alias (and with it its base_url and key) only when it belongs to the provider
         # the user named: a reverse model-id match may land on another provider's alias, and
         # honouring it would send the turn to that provider's endpoint under this one's identity.
         if (_provider_identity(alias_provider, st.user_providers, st.custom_providers)
                 == _provider_identity(st.target_provider, st.user_providers, st.custom_providers)):
             st.resolved_alias = alias_name
+            st.new_model = alias_model
+        elif not st.target_provider.startswith("custom:"):
+            st.new_model = alias_model
     return None
 
 

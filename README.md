@@ -76,6 +76,28 @@ npm ci # 首次运行或依赖变化时执行
 HERMES_DESKTOP_HERMES_ROOT="$PWD" npm run dev --workspace apps/desktop
 ```
 
+
+
+**windows**
+
+```bash
+cd C:\Users\dm\code\operation-agent
+$env:HERMES_HOME = "$env:LOCALAPPDATA\hermes-operations-dev"
+$env:HERMES_RUNTIME_DIR = "$env:HERMES_HOME\tools"
+
+& 'C:\Program Files\Git\bin\bash.exe' -lc 'source ./activate && hermes gateway stop && hermes gateway run -v'
+```
+
+```bash
+cd C:\Users\dm\code\operation-agent
+$env:HERMES_HOME = "$env:LOCALAPPDATA\hermes-operations-dev"
+$env:HERMES_RUNTIME_DIR = "$env:HERMES_HOME\tools"
+$env:HERMES_DESKTOP_HERMES_ROOT = (Get-Location).Path
+
+& 'C:\Program Files\Git\bin\bash.exe' -lc 'source ./activate && unset ELECTRON_RUN_AS_NODE && npm run dev --workspace apps/desktop'
+```
+
+
 首次使用独立数据目录，需要在桌面端 **设置 → 模型** 中配置模型提供方；其他配置空间的凭证不会自动继承。更多环境、连接与调试说明见[本地开发指南](docs/desktop-development.md#本地开发)。
 
 </details>

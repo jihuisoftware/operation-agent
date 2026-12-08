@@ -6,12 +6,20 @@ import { getGlobalModelOptions } from '@/hermes'
 import {
   catalogProviderMatches,
   customDefaultSupersedesPick,
+  findCatalogProvider,
   moaPickRemoved,
   modelOptionsQueryKey,
   requestModelOptions
 } from './model-options'
 
 const globalOptions = { model: 'hermes-4', provider: 'nous', providers: [] }
+
+it('selects the exact route when a custom endpoint shares a built-in name', () => {
+  const custom = { name: 'deepseek', slug: 'custom:deepseek', aliases: ['deepseek'] }
+  const native = { name: 'DeepSeek', slug: 'deepseek' }
+  expect(findCatalogProvider([custom, native], 'deepseek')).toBe(native)
+  expect(findCatalogProvider([native, custom], 'custom:deepseek')).toBe(custom)
+})
 
 vi.mock('@/hermes', () => ({
   getGlobalModelOptions: vi.fn(() => Promise.resolve(globalOptions))

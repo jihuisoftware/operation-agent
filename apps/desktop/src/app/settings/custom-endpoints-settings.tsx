@@ -198,7 +198,7 @@ export function CustomEndpointsSettings({ onConfigSaved, onMainModelChanged }: C
       }
 
       if (saved && saved.is_current) {
-        onMainModelChanged?.(saved.id, saved.model)
+        onMainModelChanged?.(response.current.provider, response.current.model)
       }
 
       triggerHaptic('success')

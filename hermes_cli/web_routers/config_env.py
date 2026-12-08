@@ -26,6 +26,8 @@ from hermes_cli.web_server_profiles import (
 from fastapi import HTTPException, Request
 from hermes_cli.config import DEFAULT_CONFIG, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
 from hermes_cli.config_providers import _canonical_api_mode, _custom_provider_entry_to_provider_config
+from hermes_cli.providers import named_endpoint_selection_id
+from hermes_cli.runtime_provider import frozen_runtime_config
 from hermes_cli.web_models import ConfigUpdate, EnvVarUpdate, EnvVarDelete, EnvVarReveal, CustomEndpointUpdate
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -728,7 +730,9 @@ def _write_custom_endpoint(cfg: dict[str, Any], body: CustomEndpointUpdate) -> t
     cfg["providers"] = providers
 
     if body.make_default:
-        result = _validated_main_model_selection(cfg, endpoint_id, model, base_url)
+        # Validation must see the endpoint being saved, including its new URL and key reference.
+        with frozen_runtime_config(cfg):
+            result = _validated_main_model_selection(cfg, named_endpoint_selection_id(endpoint_id, entry), model, base_url)
         cfg["model"] = _apply_main_model_assignment(cfg.get("model", {}), result)
         if entry.get("key_env") and isinstance(cfg["model"], dict):
             cfg["model"]["key_env"] = entry["key_env"]
@@ -812,8 +816,10 @@ def activate_custom_endpoint(endpoint_id: str, profile: Optional[str] = None):
             if not model or not base_url:
                 raise HTTPException(status_code=400, detail="custom endpoint is incomplete")
 
-            model_cfg = _apply_main_model_assignment(
-                cfg.get("model", {}), _validated_main_model_selection(cfg, provider_key, model, base_url))
+            selection_id = named_endpoint_selection_id(provider_key, entry)
+            with frozen_runtime_config(cfg):
+                result = _validated_main_model_selection(cfg, selection_id, model, base_url)
+            model_cfg = _apply_main_model_assignment(cfg.get("model", {}), result)
             if entry.get("key_env"):
                 model_cfg["key_env"] = entry["key_env"]
                 model_cfg.pop("api_key", None)
@@ -830,7 +836,7 @@ def activate_custom_endpoint(endpoint_id: str, profile: Optional[str] = None):
                     model_cfg["api_key"] = entry["api_key"]
             cfg["model"] = model_cfg
             save_config(cfg)
-        return {"ok": True, "provider": provider_key, "model": model}
+        return {"ok": True, "provider": selection_id, "model": model_cfg["default"]}
 
 
 @router.delete("/api/providers/custom-endpoints/{endpoint_id}")

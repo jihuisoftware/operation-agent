@@ -14,7 +14,7 @@ import threading as _threading
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 from agent.command_token_source import build_command_token_provider, materialize_probe_api_key
-from hermes_cli.providers import custom_provider_aliases, custom_provider_slug, get_label
+from hermes_cli.providers import custom_provider_aliases, custom_provider_slug, get_label, named_endpoint_selection_id
 from utils import base_url_host_matches
 
 # Log-record parity with the origin module.
@@ -1303,12 +1303,13 @@ def list_authenticated_providers(
         except Exception:
             pass  # best-effort; serial path still works
 
-    _lap_lmstudio_row(b, user_providers if isinstance(user_providers, dict) else {})
-    _lap_builtin_rows(b, data, user_providers)
-    _lap_overlay_rows(b, data, user_providers)
+    picker_entries = {named_endpoint_selection_id(key, entry): entry
+                      for key, entry in user_providers.items() if isinstance(entry, dict)}
+    _lap_lmstudio_row(b, picker_entries)
+    _lap_builtin_rows(b, data, picker_entries)
+    _lap_overlay_rows(b, data, picker_entries)
     _lap_canonical_rows(b)
-    if user_providers and isinstance(user_providers, dict):
-        _lap_user_provider_rows(b, user_providers)
+    _lap_user_provider_rows(b, picker_entries)
     _lap_bare_custom_row(b, custom_providers)
     if custom_providers and isinstance(custom_providers, list):
         _lap_custom_provider_rows(b, custom_providers)

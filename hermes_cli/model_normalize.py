@@ -97,8 +97,8 @@ _DEEPSEEK_RETIRED_ALIASES: dict[str, str] = {
 
 def _normalize_for_deepseek(model_name: str) -> str:
     """Fold retired DeepSeek aliases onto their replacement; pass everything else through."""
-    bare = _strip_vendor_prefix(model_name).lower()
-    return _DEEPSEEK_RETIRED_ALIASES.get(bare, bare)
+    bare = _strip_vendor_prefix(model_name)
+    return _DEEPSEEK_RETIRED_ALIASES.get(bare.lower(), bare)
 
 
 def _strip_vendor_prefix(model_name: str) -> str:
