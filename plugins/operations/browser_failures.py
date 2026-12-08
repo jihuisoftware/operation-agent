@@ -5,7 +5,7 @@ from .policy import now_iso
 from .run_scope import annotate
 
 CODES = {'PAGE_NOT_READY', 'PAGE_UNAVAILABLE', 'CAPABILITY_UNAVAILABLE', 'CONTROL_PAUSED'}
-LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交'
+LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交。'
 
 
 def retryable(db, command, result):

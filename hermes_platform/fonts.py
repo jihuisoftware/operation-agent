@@ -7,7 +7,7 @@ from functools import lru_cache
 def chinese_font():
     from hermes_platform.host.facts import os_family
     if os_family() == 'windows':
-        return next((path for path in windows_font_candidates() if path.is_file()), None)
+        return find_windows_chinese_font()
     system_assets = Path('/System/Library/AssetsV2')
     installed = sorted(system_assets.glob('com_apple_MobileAsset_Font*/**/PingFang*.ttc'))
     candidates = (
@@ -35,6 +35,33 @@ def windows_font_candidates(system_directory=None, user_directory=None, *, names
     names = names or ('msyh.ttc', 'msyhbd.ttc', 'simhei.ttf', 'simsun.ttc', 'NotoSansCJKsc-Regular.otf')
     return tuple(Path(directory) / name for directory in (system_directory, user_directory) if directory
                  for name in names)
+
+
+def find_windows_chinese_font(system_directory=None, user_directory=None):
+    candidates = windows_font_candidates(system_directory, user_directory)
+    for path in candidates:
+        if path.is_file():
+            return path
+
+    for directory in dict.fromkeys(path.parent for path in candidates):
+        for path in sorted(directory.glob('*')):
+            if path.suffix.lower() in {'.ttf', '.ttc', '.otf', '.otc'} and path.is_file():
+                if _renders_chinese(path):
+                    return path
+    return None
+
+
+def _renders_chinese(path):
+    from PIL import ImageFont
+
+    try:
+        face = ImageFont.truetype(str(path), 24, index=chinese_font_index(path))
+        # Missing characters can render as a visible box even in a Latin-only font.
+        missing = bytes(face.getmask('\u0378'))
+        glyphs = [bytes(face.getmask(char)) for char in '中文简图']
+    except OSError:
+        return False
+    return all(any(glyph) and glyph != missing for glyph in glyphs) and len(set(glyphs)) == len(glyphs)
 
 
 @lru_cache(maxsize=1)

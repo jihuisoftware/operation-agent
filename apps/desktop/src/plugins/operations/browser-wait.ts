@@ -25,7 +25,7 @@ export async function waitForRead<T>(read: () => Promise<T>, ready: (value: T) =
 
     if (now() >= deadline) {
       if (allowUnknown) { return value }
-      throw new BrowserReadinessError('等待网页就绪超时，未执行后续提交')
+      throw new BrowserReadinessError('等待网页就绪超时，未执行后续提交.')
     }
 
     if (execution) { await execution.wait(() => sleep(500), 5000, false, '轮询时钟') } else { await sleep(500) }
