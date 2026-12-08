@@ -17,11 +17,12 @@ export function useTaskSection() {
   const [params, setParams] = useSearchParams()
   const entries = useContributions(CRON_BLUEPRINTS_AREA)
   const today = entries.some(e => (e.data as CronBlueprintContribution).renderToday)
+  const recent = entries.some(e => (e.data as CronBlueprintContribution).renderRecent)
   const tab = params.get('tab') || (today && !params.has('historyView') && !params.has('job') ? 'today' : 'history')
 
   const section =
     (
-      { today: today ? 'today' : 'jobs', plan: 'legacy', blueprints: 'legacy', templates: 'blueprints', queue: 'queue', running: 'queue', upcoming: 'queue' } as Record<
+      { recent: recent ? 'recent' : 'jobs', today: today ? 'today' : 'jobs', plan: 'legacy', blueprints: 'legacy', templates: 'blueprints', queue: 'queue', running: 'queue', upcoming: 'queue' } as Record<
         string,
         string
       >
@@ -34,8 +35,9 @@ export function useTaskSection() {
 
       next.delete('job')
       next.delete('section')
+      next.delete('record')
       if (next.has('historyView')) {
-        for (const key of ['historyView', 'day', 'business_id', 'topic_id', 'record', 'action']) { next.delete(key) }
+        for (const key of ['historyView', 'day', 'business_id', 'topic_id', 'action']) { next.delete(key) }
       }
 
       return next
@@ -55,6 +57,7 @@ export function TaskSectionTabs({ value, onChange }: { value: string; onChange: 
           ...(contributions.some(e => (e.data as CronBlueprintContribution).renderToday) ? [{id:'today', label:'今日任务'}] : []),
           ...(templates ? [{ id: 'blueprints', label: '任务模板' }] : []),
           { id: 'queue', label: '执行队列' },
+          ...(contributions.some(e => (e.data as CronBlueprintContribution).renderRecent) ? [{ id: 'recent', label: '最近执行' }] : []),
           { id: 'jobs', label: '定时任务' }
         ]}
         value={value}
@@ -65,10 +68,15 @@ export function TaskSectionTabs({ value, onChange }: { value: string; onChange: 
 
 export function TaskSectionBody({ section }: { section: string }) {
   const entries = useContributions(CRON_BLUEPRINTS_AREA)
-  if (section === 'today') return <div className="min-h-0 flex-1 overflow-auto">{entries.map(entry => {
-    const render = (entry.data as CronBlueprintContribution).renderToday
-    return render && <ContribBoundary id={entry.id} key={entry.id}><ContribRender render={render} /></ContribBoundary>
-  })}</div>
+
+  if (section === 'today' || section === 'recent') {
+    return <div className="min-h-0 flex-1 overflow-auto">{entries.map(entry => {
+      const data = entry.data as CronBlueprintContribution
+      const render = section === 'recent' ? data.renderRecent : data.renderToday
+
+      return render && <ContribBoundary id={entry.id} key={entry.id}><ContribRender render={render} /></ContribBoundary>
+    })}</div>
+  }
 
   return <ExecutionQueue />
 }

@@ -7,6 +7,16 @@ export const UNVERIFIED_HISTORY_PATH = '/cron?tab=history&historyView=operations
 
 export const WORKSPACES_PATH = '/operations/workspaces'
 
+export function recentRunsLink(scope?: OperationScope | null, record?: string) {
+  const params = new URLSearchParams({ tab: 'recent' })
+
+  if (record) { params.set('record', record) }
+
+  const path = '/cron?' + params
+
+  return scope ? scopePath(path, scope) : path
+}
+
 export function workspaceLink(view: 'plan' | 'history', scope?: OperationScope) {
   const path = view === 'plan' ? WORKSPACES_PATH + '?view=plan' : '/cron?tab=history&historyView=operations.ledger'
 

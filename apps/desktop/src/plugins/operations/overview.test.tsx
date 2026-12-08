@@ -1,5 +1,5 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { $loginRequest, $loginStatusRevision, $loginWorker, $loginWorkers, loginOwnerKey } from './login-state'
@@ -177,4 +177,22 @@ it('opens the existing empty topic from quick start without creating another wor
   fireEvent.click(await screen.findByRole('button', { name: /快速开始/ }))
   expect(navigate).toHaveBeenCalledWith('/operations/workspaces?view=plan&business_id=first-business&topic_id=first-topic')
   expect(rest.mock.calls.some(([path]) => path === '/workspaces' || path === '/quick-start')).toBe(false)
+})
+
+it('opens recent executions for the displayed topic or the selected stage run', async () => {
+  const scope = { business_id: 'b', topic_id: 't' }
+  const runs = ['run:1', 'run:2', 'run:3', 'run:4'].map(id => ({ ...data.runs[0], id }))
+  const rest = vi.fn(async () => ({ ...data, scope, runs }))
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+
+  for (const label of ['查看最近执行详情', '更多执行记录']) {
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    expect(navigate).toHaveBeenLastCalledWith('/cron?tab=recent&business_id=b&topic_id=t')
+  }
+
+  const summary = within(screen.getByRole('region', { name: '最近执行' })).getAllByText('信息采集')[1].closest('summary')!
+  fireEvent.click(summary)
+  fireEvent.click(within(summary.closest('details')!).getByRole('button', { name: '完整执行记录' }))
+  expect(navigate).toHaveBeenLastCalledWith('/cron?tab=recent&record=run%3A2&business_id=b&topic_id=t')
 })

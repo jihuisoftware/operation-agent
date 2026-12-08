@@ -10,14 +10,14 @@ import {
 } from '@hermes/plugin-sdk'
 import { useSearchParams } from 'react-router'
 
-import { moduleLabels } from './blueprint-types'
 import { DailyReportPage } from './daily-report-page'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
-import { Empty, Open, Region, ReportTime, overviewRoutes as routes, RunState, Time } from './overview-ui'
+import { Empty, Open, Region, ReportTime, overviewRoutes as routes, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
 import { PlatformAppIcon } from './platform-app-icon'
-import { UNVERIFIED_HISTORY_PATH, workspaceLink } from './workspace-navigation'
+import { RunRecord } from './run-record'
+import { recentRunsLink, UNVERIFIED_HISTORY_PATH, workspaceLink } from './workspace-navigation'
 import { WorkspacePage } from './workspace-page'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
 import { WorkspaceSummary } from './workspace-summary'
@@ -228,30 +228,16 @@ function Attention({ data }: { data: OverviewData }) {
 
 function RecentRuns({ data }: { data: OverviewData }) {
   return (
-    <Region icon="pulse" title="最近执行" to={data.scope ? scopePath('/cron?tab=queue&section=running', data.scope) : '/cron?tab=queue&section=running'}>
+    <Region icon="pulse" title="最近执行" to={recentRunsLink(data.scope)}>
       {!data.runs.length && <Empty icon="history">今日暂无执行记录</Empty>}
       {data.runs.slice(0, 3).map(run => (
-        <details className="group space-y-2" key={run.id}>
-          <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
-            <Codicon className="mt-0.5 text-muted-foreground group-open:rotate-90" name="chevron-right" />
-            <span className="min-w-0 flex-1">
-              <span className="block">{moduleLabels[run.stage] || run.stage}</span>
-              <span className="text-xs text-muted-foreground">
-                <Time value={run.started} />
-              </span>
-            </span>
-            <RunState state={run.state} />
-          </summary>
-          <p className="whitespace-pre-wrap break-words text-xs select-text">
-            {run.detail || '暂无结果说明'}
-            {run.detail.length >= 600 && '…'}
-          </p>
+        <RunRecord key={run.id} preview run={run}>
           <PauseOriginLink pause={run.pause} />
-          <Open to={routes.tasks}>完整执行记录</Open>
-        </details>
+          <Open to={recentRunsLink(data.scope, run.id)}>完整执行记录</Open>
+        </RunRecord>
       ))}
       {data.runs.length > 3 && (
-        <Open to={routes.tasks}>
+        <Open to={recentRunsLink(data.scope)}>
           更多执行记录
           <Codicon name="arrow-right" />
         </Open>

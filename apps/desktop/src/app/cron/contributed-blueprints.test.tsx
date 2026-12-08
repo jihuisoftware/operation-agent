@@ -124,3 +124,30 @@ it.each(['queue', 'running', 'upcoming'])('routes %s to the execution queue with
   expect(screen.queryByText('正在运行')).toBeNull()
   expect(screen.queryByText('待执行')).toBeNull()
 })
+
+it('selects recent executions directly and clears the selected record when switching tabs', async () => {
+  const { MemoryRouter, useLocation } = await import('react-router')
+  const { TaskSectionBody, TaskSectionTabs, useTaskSection } = await import('./task-sections')
+
+  function Tasks() {
+    const [section, select] = useTaskSection()
+    const location = useLocation()
+
+    return <><TaskSectionTabs onChange={select} value={section} /><output>{location.search}</output>
+      {section === 'recent' && <TaskSectionBody section={section} />}</>
+  }
+
+  const dispose = registry.register({ area: CRON_BLUEPRINTS_AREA, id: 'test:recent', data: {
+    renderRecent: () => <p>运营阶段记录</p>
+  } satisfies CronBlueprintContribution })
+
+  try {
+    render(<MemoryRouter initialEntries={['/cron?tab=recent&record=r&business_id=b&topic_id=t']}><Tasks /></MemoryRouter>)
+    expect(screen.getByText('运营阶段记录')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '定时任务' }))
+    expect(screen.queryByText('运营阶段记录')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '最近执行' }))
+    expect(screen.getByText('?tab=recent&business_id=b&topic_id=t')).toBeTruthy()
+    expect(screen.getByText('运营阶段记录')).toBeTruthy()
+  } finally { dispose() }
+})

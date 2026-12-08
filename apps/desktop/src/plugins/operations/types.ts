@@ -40,6 +40,14 @@ export interface RecordRow {
   id: string
   [key: string]: unknown
 }
+export interface StageRun extends RecordRow {
+  stage: string
+  state: string
+  detail: string
+  started: string
+  ended: string | null
+}
+
 export interface OperationsState {
   execution_block?: { error_code: string; error: string; cause_at?: number } | null
   web_held?: boolean
