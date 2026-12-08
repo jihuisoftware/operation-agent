@@ -24,9 +24,10 @@ def test_unnamed_cjk_font_is_used_only_after_preferred_fonts(tmp_path):
     user.mkdir()
     other = system / 'another-family.ttc'
     copyfile(chinese_font(), other)
+    (system / 'msyh.ttc').write_bytes(b'invalid font')
     assert fonts.find_windows_chinese_font(system, user) == other
 
-    preferred = user / 'msyh.ttc'
+    preferred = user / 'NotoSansSC-VF.ttf'
     copyfile(other, preferred)
     assert fonts.find_windows_chinese_font(system, user) == preferred
 

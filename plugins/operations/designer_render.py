@@ -61,7 +61,7 @@ def render(store, job):
         return background
     font = chinese_font()
     if font is None:
-        raise ValueError('请安装中文字体后重新生成封面')
+        raise ValueError('请安装中文字体后重新生成封面1')
     phase = 'compose' if raw else 'template'
     design = job['design']
     spec = {**job['spec'], **design, 'design': design, 'phase': phase, 'panel': job['panel'],
