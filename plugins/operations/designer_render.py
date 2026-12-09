@@ -1,4 +1,4 @@
-"""Profile-local exchange with the optional cover-designer Git package."""
+"""Profile-local exchange with the bundled cover-designer plugin."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ def check_plugin():
     manager = get_plugin_manager()
     selected = next((row for row in manager.list_plugins() if row['key'] == 'cover-designer' and row['enabled'] and not row['error']), None)
     if not selected or not registry.snapshot_registration('cover_generate', scope=manager.scope_key):
-        raise ValueError('请在当前 Profile 安装并启用封面设计插件')
+        raise ValueError('请在当前配置中启用封面设计插件')
     from packaging.version import Version
     if Version(selected['version']) < Version('2.0.0'):
         raise ValueError('请更新封面设计插件至 2.0 或更高版本以使用 Agent 设计与复检')

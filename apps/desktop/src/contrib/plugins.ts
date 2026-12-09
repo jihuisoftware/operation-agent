@@ -64,6 +64,7 @@ export async function discoverBundledPlugins(): Promise<void> {
       id: plugin.id,
       name: plugin.name ?? plugin.id,
       description: plugin.description,
+      packageName: plugin.packageName,
       capabilities,
       kind: 'bundled' as const
     }

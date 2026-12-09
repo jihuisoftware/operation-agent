@@ -66,5 +66,5 @@ export function DesignerSlot({ ctx, row, writer, refresh }: SlotProps) {
     }
   }
 
-  return <CoverDesignerPanels key={kind + ':' + row.id} panel={props} fallback={<Button onClick={() => host.navigate('/settings?tab=plugins')} variant="outline">安装或启用封面设计插件</Button>} />
+  return <CoverDesignerPanels key={kind + ':' + row.id} panel={props} fallback={<Button onClick={() => host.navigate('/capabilities?tab=plugins&plugin=cover-designer')} variant="outline">启用封面设计插件</Button>} />
 }

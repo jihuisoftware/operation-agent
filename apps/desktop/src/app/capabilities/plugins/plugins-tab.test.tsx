@@ -486,7 +486,7 @@ describe('PluginsTab', () => {
     expect(requestGateway).not.toHaveBeenCalledWith('plugins.manage', expect.objectContaining({ action: 'toggle' }))
   })
 
-  it.each(['封面设计', '小红书封面'])('opens the pinned cover designer install from a search for %s', async query => {
+  it.each(['封面设计', '小红书封面'])('finds the installed cover designer when searching for %s', async query => {
     const entry = {
       ...weatherEntry,
       name: 'cover-designer',
@@ -495,18 +495,18 @@ describe('PluginsTab', () => {
       subdir: 'plugins/cover-designer'
     }
 
+    $pluginRecords.set({ [entry.name]: {
+      id: entry.name, name: entry.name, description: entry.description, kind: 'bundled',
+      status: 'loaded', packageName: entry.name
+    } })
+    $agentPlugins.set([{ key: entry.name, name: entry.name, description: entry.description,
+      source: 'bundled', status: 'enabled', version: '2.0.0' }])
     seedCatalog([entry])
     renderPlugins({ profile: null, query })
 
     await selectCatalogEntry(entry.name)
-    fireEvent.click(screen.getByRole('button', { name: `安装 ${entry.name}` }))
-
-    expect($pluginInstallRequest.get()).toMatchObject({
-      catalogName: entry.name,
-      repo: `${entry.repo}#${entry.subdir}`,
-      profile: null,
-      sha: entry.sha
-    })
+    expect(screen.getByRole('switch', { name: `Agent: ${entry.name}` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `安装 ${entry.name}` })).toBeNull()
   })
 
   // #96969: the Desktop Kanban switch enabled only this app's UI panel; the

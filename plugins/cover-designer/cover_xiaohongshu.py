@@ -2,6 +2,7 @@
 from io import BytesIO
 import math
 import random
+import re
 
 from PIL import Image, ImageDraw
 
@@ -51,14 +52,11 @@ def pig_sketch(draw, x, y, color):
 
 def basic(draw, spec, path, colors):
     paper(draw, tint(colors['accent'], .84))
-    quotation(draw, path, (110, 134), tint(colors['accent'], .62))
     draw.line((870, 1260, 946, 1260), fill=tint(colors['accent'], .55), width=12)
 
 
 def soft(draw, spec, path, colors):
     paper(draw, (250, 249, 246))
-    quotation(draw, path, (116, 144), colors['accent'])
-    quotation(draw, path, (116, 1180), colors['accent'], closing=True)
 
 
 def printed(draw, spec, path, colors):
@@ -98,8 +96,34 @@ def marker(draw, x, y, width, height, color, seed):
     draw.polygon([*top, *bottom], fill=color)
 
 
+def quotation_title(draw, spec, path, colors, style):
+    title = spec['title']
+    # Keep short headings and enumerated items together at the visible separators.
+    groups = re.findall(r'(?:^|(?<=[：:·、]))[一-鿿]{1,7}(?:[：:·、]|$)', title)
+    periods = re.findall(r'第[一二三四五六七八九十百零两0-9]+[天周月年章节期课]', title)
+    font, lines, spacing = fit(draw, title, path, width=800, height=660,
+                               maximum=124 if spec['size'] == 'large' else 108, max_lines=5,
+                               protected=(*spec['keywords'], *groups, *periods))
+    width = max(draw.textlength(line, font=font) for line in lines)
+    left = (WIDTH - width) / 2
+    height = (len(lines) - 1) * spacing + max(font.getbbox(line, anchor='lt')[3] for line in lines)
+    top = 350 + (660 - height) / 2
+    ink = colors['accent'] if style == 'soft' else colors['ink']
+    for i, line in enumerate(lines):
+        draw.text((left, top + i * spacing), line, font=font, fill=ink, anchor='lt')
+
+    mark = font_at(path, 154)
+    accent = colors['accent'] if style == 'soft' else tint(colors['accent'], .62)
+    draw.text((left, top - 28), '“', font=mark, fill=accent, anchor='lb')
+    bottom = max(top + height, 1156) if spec.get('subtitle') else top + height
+    draw.text((left + width, bottom + 28), '”', font=mark, fill=accent, anchor='rt')
+    return {'lines': lines, 'font_size': font.size, 'box': [left, top, width, height], 'used_height': height}
+
+
 def title_block(draw, spec, path, colors, style):
     variant = spec.get('variant')
+    if style in ('basic', 'soft') and variant in (None, 'quotation'):
+        return quotation_title(draw, spec, path, colors, style)
     box = (180, 330, 740, 660) if variant == 'margin' else (140, 350, 800, 660)
     x, top, width, height = box
     font, lines, spacing = fit(draw, spec['title'], path, width=width, height=height,

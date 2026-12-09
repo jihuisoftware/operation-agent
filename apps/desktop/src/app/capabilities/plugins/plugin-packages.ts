@@ -109,7 +109,7 @@ export function mergePluginPackages(
         kind: 'both',
         desktop: record,
         agent: null,
-        agentMissingInProfile: true,
+        agentMissingInProfile: record.kind !== 'bundled',
         desktopMissing: false
       })
 

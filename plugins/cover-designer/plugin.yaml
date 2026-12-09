@@ -1,6 +1,7 @@
 name: cover-designer
 version: "2.0.0"
-description: "为运营稿件上传、设计和生成小红书封面"
+kind: backend
+description: "小红书封面设计工具，支持上传图片、生成候选和预览排版。"
 provides_tools:
   - cover_generate
 python_dependencies:

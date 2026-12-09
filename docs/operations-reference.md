@@ -28,13 +28,13 @@
 
 `gateway/`、`gateway/rpc/` 与 `hermes_cli/web_server*` 继续服务 Desktop。业务能力优先通过技能和独立插件扩展；保留的 delegation、Kanban、MCP 底层代码用于共享运行时兼容，不表示产品已开放这些功能。
 
-### Git 插件的发布与本地开发
+### 内置封面设计与 Git 插件
 
-在「扩展工具 → 插件」的浏览页搜索「封面设计」或「小红书封面」，点击「安装」。运营版目录固定发布提交并保留桌面 UI 子目录。也可使用「从 Git 安装」，每个环境使用自己的安装源。封面插件的发布源为 `https://github.com/jihuisoftware/operation-plugins.git#plugins/cover-designer`。需要桌面面板时，同时选择安装桌面 UI。
+封面设计随运营版内置，默认启用。在「扩展工具 → 插件 → 已安装」中搜索「cover-designer」「封面设计」或「小红书封面」即可管理。
 
 **发布环境**默认由 Gateway 每 24 小时检查一次已记录的 Git 源，并自动安装符合条件的更新。已有 Profile 的显式配置优先：`plugins.auto_update_check_hours: 0` 关闭定期检查，`plugins.auto_apply: false` 保留检查、改为手动安装。已固定提交的插件保留原版本。扫描或新增依赖需要人工确认时，可在终端执行 `hermes plugins update 插件名` 查看原因。
 
-**开发环境**使用独立的 `HERMES_HOME`，把其中的 `plugins/cover-designer` 软链接到本地 `operation-plugins/plugins/cover-designer` 源码目录，并将 `plugins.auto_update_check_hours` 设为 0。首次切换后重新打开桌面端，使已打开的窗口开始监听源码。之后保存 `desktop/plugin.js` 即可刷新面板；修改 Python 后，按本文的启动步骤重启开发 Gateway，再在稿件中重试。日常调试直接读取工作区改动。若要验收 Git 安装流程，可在另一个测试环境中从 `file:///本地绝对路径/operation-plugins#plugins/cover-designer` 安装已提交的版本。
+开发封面插件时，在仓库的 `plugins/cover-designer/` 修改后台，在 `apps/desktop/src/plugins/cover-designer/plugin.js` 修改面板。已有同名用户插件按后端覆盖规则优先加载；要使用随项目提供的后台，可先移除旧的用户安装。
 
 本地验证通过后推送到 GitHub 默认分支。检查器按仓库 HEAD 比较提交，因此同一插件集合里其他子目录的提交也可能触发检查。可用 `hermes plugins check-updates` 查看当前环境的结果。插件文件更新后，已加载的 Python 代码随 Gateway 下次重启重新导入。按本文的启动步骤先停止再启动 Gateway。桌面端重新打开时会同步安装包中的面板。
 

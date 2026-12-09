@@ -69,44 +69,30 @@ def test_catalog_platform_policy_distinguishes_windows_and_macos():
 
 
 @pytest.mark.parametrize("online", [False, True])
-def test_cover_designer_is_discoverable_and_installable_without_an_installation(monkeypatch, online):
+def test_project_catalog_entry_survives_refresh_and_respects_removals(tmp_path, monkeypatch, online):
+    from hermes_cli.operations_profile import OPERATIONS_PROFILE
+
+    name = "project-addon"
+    (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(_entry(name, "desktop")))
+    monkeypatch.setattr(catalog, "get_catalog_dir", lambda: tmp_path)
+    monkeypatch.setitem(OPERATIONS_PROFILE["pluginCatalog"], "projectEntries", [name])
     remote = {"entries": [_entry("writer", "models")]} if online else None
     monkeypatch.setattr(catalog, "fetch_live_catalog", lambda: remote)
-    monkeypatch.setattr(catalog, "in_tree_catalog_time", lambda: None)
     rows = commands.installed_catalog_state({})["entries"]
-    entry, = [row for row in rows if row["name"] == "cover-designer"]
-    assert not entry["installed"] and not entry["title"]
-    for term in ("封面设计", "小红书封面"):
-        assert catalog.filter_entries([catalog.get_live_catalog_entry(entry["name"])], term)
-    assert catalog.get_live_catalog_entry(entry["name"]).install_identifier == (
-        "https://github.com/jihuisoftware/operation-plugins#plugins/cover-designer"
-    )
+    entry, = [row for row in rows if row["name"] == name]
+    assert not entry["installed"]
     if online:
-        remote["removed"] = [{"name":"cover-designer", "reason":"withdrawn"}]
-        assert catalog.get_live_catalog_entry("cover-designer") is None
+        remote["removed"] = [{"name": name, "reason": "withdrawn"}]
+        assert catalog.get_live_catalog_entry(name) is None
 
 
-def test_cover_source_checkout_is_not_an_installation(tmp_path, monkeypatch):
-    from hermes_cli import plugins, plugins_cmd
-    from hermes_cli.plugins_discovery import collect_directory_manifests
+def test_cover_designer_is_ready_in_a_fresh_profile(tmp_path, monkeypatch):
+    from hermes_cli import plugins_cmd
+    from plugins.operations.designer_render import check_plugin
 
-    home = tmp_path / "profile"
-    bundled = tmp_path / "checkout" / "plugins"
-    name = "cover-designer"
-    manifest = "name: cover-designer\nversion: '2.0.1'\ndescription: 小红书封面设计工具\n"
-    (bundled / name).mkdir(parents=True)
-    (bundled / name / "plugin.yaml").write_text(manifest)
-    monkeypatch.setenv("HERMES_HOME", str(home))
-    monkeypatch.setattr(plugins, "get_bundled_plugins_dir", lambda: bundled)
-    monkeypatch.setattr(plugins, "discover_entrypoint_manifests", list)
-
-    def sources():
-        rows = [source for n, _, _, source, _, _ in plugins_cmd._discover_all_plugins() if n == name]
-        manifests = [m.source for m in collect_directory_manifests() if m.name == name]
-        return rows, manifests
-
-    assert sources() == ([], [])
-    installed = home / "plugins" / name
-    installed.mkdir(parents=True)
-    (installed / "plugin.yaml").write_text(manifest)
-    assert sources() == (["user"], ["user"])
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    row, = [row for row in plugins_cmd._discover_all_plugins() if row[0] == "cover-designer"]
+    name, _, _, source, path, key = row
+    assert source == "bundled"
+    assert plugins_cmd._plugin_status(name, set(), set(), key, source=source, dir_path=path) == "enabled"
+    check_plugin()

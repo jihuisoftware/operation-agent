@@ -1,4 +1,4 @@
-"""Topic-scoped orchestration for the external cover-designer package."""
+"""Topic-scoped orchestration for the bundled cover-designer plugin."""
 from fastapi import APIRouter
 from .request_errors import checked_resource
 from .. import designer_jobs, designer_apply

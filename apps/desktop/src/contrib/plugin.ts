@@ -195,6 +195,8 @@ export interface PluginContext {
 export interface HermesPlugin {
   /** Stable slug — becomes the `plugin:<id>` source and the id namespace. */
   id: string
+  /** Backend package paired with this bundled desktop plugin in the inventory. */
+  packageName?: string
   /** Human name for settings / about UI. */
   name?: string
   /** One-liner for the settings inventory (what the plugin adds). */

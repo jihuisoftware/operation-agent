@@ -98,7 +98,8 @@ function Designer({ title: originalTitle, latest, detail, start, apply, image })
 }
 
 export default {
-  id: 'cover-designer', name: '封面设计',
+  id: 'cover-designer', name: 'cover-designer', packageName: 'cover-designer',
+  description: '小红书封面设计工具，支持上传图片、生成候选和预览排版。',
   register(ctx) {
     ctx.register({ id: 'panel', area: 'operations.coverDesigner', data: { render: props => h(Designer, props) } })
   }

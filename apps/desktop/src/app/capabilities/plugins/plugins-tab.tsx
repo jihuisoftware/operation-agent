@@ -671,7 +671,8 @@ export const PluginsTab = memo(function PluginsTab({
 
     for (const entry of installedEntries) {
       const pkg = packageById.get(entry.id)
-      const name = pkg?.agent?.catalog_name ?? pkg?.desktop?.packageOrigin?.catalogName
+      const bundledPackage = pkg?.desktop?.kind === 'bundled' ? pkg.desktop.packageName : undefined
+      const name = pkg?.agent?.catalog_name ?? pkg?.desktop?.packageOrigin?.catalogName ?? bundledPackage
 
       if (name) {
         byName.set(name, entry)

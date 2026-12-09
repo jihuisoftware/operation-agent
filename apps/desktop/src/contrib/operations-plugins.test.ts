@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { registry } from './registry'
 import { discoverBundledPlugins } from './plugins'
 import { $pluginDecisions, $pluginRecords, pluginActive, publishPlugin, setPluginEnabled } from './plugins-store'
 
@@ -17,6 +18,14 @@ describe('operations plugin scope', () => {
     }
     expect(pluginActive('kanban')).toBe(true)
     await setPluginEnabled('kanban', false)
+  })
+
+  it('provides the bundled cover panel and removes it when disabled', async () => {
+    await discoverBundledPlugins()
+    expect($pluginRecords.get()['cover-designer']).toMatchObject({ kind: 'bundled', status: 'loaded', packageName: 'cover-designer' })
+    expect(registry.getArea('operations.coverDesigner')).toHaveLength(1)
+    await setPluginEnabled('cover-designer', false)
+    expect(registry.getArea('operations.coverDesigner')).toHaveLength(0)
   })
 
   it('refuses activation of retired plugins while keeping ordinary content extensions usable', async () => {

@@ -29,3 +29,19 @@ def test_social_styles_keep_complete_title_within_safe_area(style, title):
 def test_invalid_social_style_is_rejected():
     with pytest.raises(ValueError, match='风格'):
         normalized({'template': 'xiaohongshu', 'style': 'unknown'}, '标题', strict=True)
+
+
+@pytest.mark.parametrize('style', ['basic', 'soft'])
+def test_quotation_title_centers_the_group_and_preserves_list_items(style):
+    from cover_designer.cover_typography import font_at
+
+    title = '荷兰猪第一周：脚垫·笼位·温度通风'
+    spec = normalized({'template': 'xiaohongshu', 'style': style}, title)
+    _, layout = render(spec, chinese_font())
+    block = layout['title']
+    lines = block['lines']
+    assert ''.join(lines) == title
+    assert all(any(word in line for line in lines) for word in ('第一周', '脚垫', '笼位', '温度通风'))
+    font = font_at(chinese_font(), block['font_size'])
+    longest = max(font.getlength(line) for line in lines)
+    assert abs(block['box'][0] + longest / 2 - layout['width'] / 2) <= 1
