@@ -285,6 +285,40 @@ it('controls the summary card’s topic without switching the selected workspace
   expect(host.navigate).not.toHaveBeenCalled()
 })
 
+it('queues a confirmed rerun for the clicked card and keeps its receipt when a stage fails', async () => {
+  const report = { id: 'batch', day: '2026-12-09', state: 'failed', detail: '资料整理超时',
+    steps: [{ stage: 'organize', title: '资料整理', state: 'failed', detail: '模型超时' }] }
+  let submitted = false
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') return catalog
+    if (path === '/workspaces/summary') return { items: [
+      { ...catalog.topics[1], version: 3, enabled: true, running: [], counts: {}, rerun: submitted ? report : null }
+    ] }
+    if (path === '/plan/rerun?business_id=b&topic_id=two') {
+      submitted = true
+      return { ...report, state: 'pending', detail: '已加入重跑队列' }
+    }
+    throw new Error('离线')
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  try {
+    render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
+    fireEvent.click(await screen.findByText('业务运行汇总'))
+    fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+    const button = await screen.findByRole('button', { name: '重新执行本计划' })
+    fireEvent.click(button)
+    expect(submitted).toBe(false)
+    fireEvent.click(button)
+    await screen.findByText(/已加入重跑队列.*执行失败/)
+    expect(rest).toHaveBeenCalledWith('/plan/rerun?business_id=b&topic_id=two', {
+      owner, method: 'POST', body: { version: 3, request_id: expect.any(String) }
+    })
+    expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+  } finally {
+    confirm.mockRestore()
+  }
+})
+
 it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in place from %s', async entry => {
   let name = '乙计划'
 

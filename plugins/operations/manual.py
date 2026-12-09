@@ -28,10 +28,15 @@ def cron_request_id(store):
 
 
 def run(store, now, request_id, *, one_stage=False):
-    from .runtime import _execute
+    return advance(store, now, request_id, one_stage=one_stage)[1]
+
+
+def advance(store, now, request_id, *, one_stage=False, expected_version=None):
     version, policy = store.policy()
+    if expected_version is not None and version != expected_version:
+        return 'stopped', '规则已变更，请重新确认'
     if not policy["enabled"] or policy["paused"]:
-        return "未执行：运营计划未启用或已暂停"
+        return "stopped", "未执行：运营计划未启用或已暂停"
     from .readiness import conditions
     readiness = conditions(store, policy)
     day = local_day(policy, now)
@@ -40,7 +45,7 @@ def run(store, now, request_id, *, one_stage=False):
     if batches:
         day = batches[0]["day"]
         if batches[0]["version"] != version:
-            return "未继续执行：本批次的规则已变更，请发起新的手动执行"
+            return "stopped", "未继续执行：本批次的规则已变更，请发起新的手动执行"
     else:
         store.put("manual_run", {"day": day, "version": version}, batch_id)
     slot = "manual:" + request_id
@@ -52,7 +57,7 @@ def run(store, now, request_id, *, one_stage=False):
         from .execution_pause import load
         paused = load(store, batch_id)
         if paused and paused['state'] == 'paused':
-            return '批次已暂停：' + paused['error'] + '；请手动继续'
+            return 'paused', '批次已暂停：' + paused['error'] + '；请手动继续'
         if store.online():
             from .recovery import reconcile_pending
             reconcile_pending(store, policy, day)
@@ -67,31 +72,36 @@ def run(store, now, request_id, *, one_stage=False):
             identity = store.start_run(day, stage, slot, version)
             if not identity:
                 continue
-            with store.connection() as db:
-                from .web_control import task_conflict
-                held = task_conflict(db) if stage in EXTERNAL else ''
-            if held:
-                store.finish_run(identity, "skipped", held)
-            elif store.run_options and stage in readiness and not readiness[stage]["ready"]:
-                store.finish_run(identity, "skipped", "；".join(readiness[stage]["reasons"]))
-            elif stage in EXTERNAL and not store.online():
-                store.finish_run(identity, "skipped", "桌面执行器离线，未执行网页动作")
-            else:
-                _execute(store, policy, day, version, stage, identity)
-            with store.connection() as db:
-                state = db.execute('SELECT state FROM runs WHERE id=?', (identity,)).fetchone()[0]
+            state = _run_stage(store, policy, day, version, stage, identity, readiness)
             if state == 'paused':
-                return '批次已暂停；已保存完成结果，请处理账号后手动继续'
+                return 'paused', '批次已暂停；已保存完成结果，请处理账号后手动继续'
             if one_stage:
                 with store.connection() as db:
                     done = {r[0] for r in db.execute('SELECT stage FROM runs WHERE slot=?', (slot,))}
                 if any(policy['modules'].get(key,key.startswith('custom_')) and key not in done for key in order):
-                    return '手动批次执行中'
+                    return 'running', '手动批次执行中'
                 break
-        return summary(store, day, slot)
+        return 'completed', summary(store, day, slot)
     finally:
         store.manual_run_id = None
         store.account_required = previous_required
+
+
+def _run_stage(store, policy, day, version, stage, identity, readiness):
+    from .runtime import _execute
+    with store.connection() as db:
+        from .web_control import task_conflict
+        held = task_conflict(db) if stage in EXTERNAL else ''
+    if held:
+        store.finish_run(identity, "skipped", held)
+    elif store.run_options and stage in readiness and not readiness[stage]["ready"]:
+        store.finish_run(identity, "skipped", "；".join(readiness[stage]["reasons"]))
+    elif stage in EXTERNAL and not store.online():
+        store.finish_run(identity, "skipped", "桌面执行器离线，未执行网页动作")
+    else:
+        _execute(store, policy, day, version, stage, identity)
+    with store.connection() as db:
+        return db.execute('SELECT state FROM runs WHERE id=?', (identity,)).fetchone()[0]
 
 
 def summary(store, day, slot):

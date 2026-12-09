@@ -103,6 +103,12 @@ def cancel_first_run(body: dict):
     return checked(lambda: cancel_first(Store(), body['id']))
 
 
+@router.post('/plan/rerun')
+def rerun_plan(body: dict):
+    from ..plan_reruns import enqueue
+    return checked(lambda: enqueue(Store(), body))
+
+
 @router.post('/plan/control')
 def plan_control(body: dict):
     from plugins.operations.plan_controls import control

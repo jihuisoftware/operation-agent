@@ -191,7 +191,9 @@ def candidates(store, policy, now):
         with store.connection() as db:
             oldest = db.execute(
                 """SELECT json_extract(p.data,'$.day') FROM objects p WHERE kind='daily_plan'
-                AND json_extract(p.data,'$.day')<=? AND NOT EXISTS (SELECT 1 FROM runs r WHERE
+                AND json_extract(p.data,'$.day')<=?
+                AND NOT EXISTS (SELECT 1 FROM plan_reruns b WHERE b.day=json_extract(p.data,'$.day') AND b.state!='expired')
+                AND NOT EXISTS (SELECT 1 FROM runs r WHERE
                 r.day=json_extract(p.data,'$.day') AND r.stage='report' AND r.slot='daily:close')
                 ORDER BY p.id LIMIT 1""",
                 (day,),
@@ -244,7 +246,11 @@ def slot_states(store, policy, now, retry):
     version = store.policy()[0]
     seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
     with store.connection() as db:
+        from .plan_reruns import day_owner
+        held = day_owner(db, current_day)
         for day, stage, slot in candidates(store, policy, now):
+            if day == current_day and held:
+                continue
             if day == current_day and slot == seeded.get(stage):
                 continue
             prior = db.execute(

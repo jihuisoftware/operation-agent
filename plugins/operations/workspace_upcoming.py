@@ -24,6 +24,8 @@ def pending(store):
     _, policy = store.policy()
     with store.connection() as db:
         requests = db.execute("SELECT id FROM directory.requests WHERE topic_id=? AND state IN ('pending','running') ORDER BY rowid", (store.scope['id'],)).fetchall()
+        requests.extend(db.execute("SELECT id FROM plan_reruns WHERE state IN ('pending','running') AND day=?",
+                                   (local_day(policy),)))
         rows = []
         for request in requests:
             batch = db.execute('SELECT data FROM objects WHERE id=?', ('manual:' + request['id'],)).fetchone()

@@ -1,6 +1,7 @@
 import { Badge, Button, Codicon, formatTimestamp, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { PlanRerunButton, type PlanRerun } from './plan-rerun'
 import { destinations } from './task-destinations'
 import { ManagerChat } from './manager-chat'
 import { TopicChats } from './topic-chats'
@@ -9,6 +10,7 @@ import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
 
 export interface SummaryRow {
+  rerun?: PlanRerun | null
   unavailable?: boolean
   waiting_window?: boolean
   blocker?: { kind: 'verify_model' | 'files' | 'folder' | 'providers' | 'task_detail'; stage: string; detail: string; at?: string | null } | null
@@ -91,6 +93,7 @@ function TopicControls({ ctx, row, disabled, refresh }: {
       {paused ? '启用／恢复本主题' : '暂停本主题'}
     </Button>
     <Button disabled={disabled || busy || paused} onClick={() => void control('run')} size="sm" variant="outline">继续今日任务</Button>
+    <PlanRerunButton ctx={ctx} disabled={disabled || busy || paused} refresh={refresh} row={row} />
     {feedback.text && <p className="basis-full text-xs" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
   </>
 }
@@ -141,7 +144,7 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
           <PlanDialogButton archived={archived} businessId={row.business_id} ctx={ctx} name={row.name} owner={owner} topicId={row.id} variant="ghost">
             打开运营计划
           </PlanDialogButton>
-          {!archived && row.version > 0 && <TopicControls ctx={bound} disabled={businessPaused || Boolean(error)} refresh={refresh} row={row} />}
+          {!archived && row.version > 0 && <TopicControls ctx={bound} key={JSON.stringify([ownerKey(owner), row.business_id, row.id])} disabled={businessPaused || Boolean(error)} refresh={refresh} row={row} />}
         </div>
       </article>
     })}</div>

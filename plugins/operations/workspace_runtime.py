@@ -49,8 +49,12 @@ def dispatch(now=None):
 
 
 def request_run(store, request_id):
+    from .policy import local_day
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
         raise ValueError('执行请求 ID 无效')
-    with store.workspace.connection() as db:
+    with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute("INSERT OR IGNORE INTO requests(id,topic_id,kind) VALUES (?,?,'manual')", (request_id, store.scope['id']))
+        if db.execute("SELECT 1 FROM plan_reruns WHERE state IN ('pending','running') AND day=?",
+                      (local_day(store.policy()[1]),)).fetchone():
+            raise ValueError('已有整套计划重跑批次，请等待当前批次结束')
+        db.execute("INSERT OR IGNORE INTO directory.requests(id,topic_id,kind) VALUES (?,?,'manual')", (request_id, store.scope['id']))
