@@ -27,7 +27,7 @@ export function publicationPage(request: { operation: string; payload: Record<st
       return [{ id: noteId(new URL(link.href)), url: link.href, title: text(card.querySelector('.title')) || text(link) }]
     })
 
-    const empty = /还没有发布过笔记|还没有发布笔记|暂无笔记/.test(document.body.innerText || '')
+    const empty = /还没有发布过?笔记|你还没有发布任何内容哦|暂无笔记/.test(document.body.innerText || '')
 
     return { ready: notes.length > 0 || empty, notes }
   }

@@ -15,7 +15,7 @@ beforeEach(() => {
 })
 afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
 
-function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect', guided = false) {
+function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect', guided = false, profileText = '暂无笔记') {
   let url = 'about:blank'
   let paused = false
   let submissions = 0
@@ -33,7 +33,7 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
       if (next.endsWith('/explore/note')) {
         document.body.innerHTML = '<div class="author"><a href="https://www.xiaohongshu.com/user/profile/me">作者</a></div><div id="detail-title">测试图文</div><div id="detail-desc">来自可追溯资料的摘要</div><div class="swiper-slide"><img src="https://sns.xhscdn.com/cover.png"></div>'
       } else if (next.includes('/user/profile/me')) {
-        document.body.innerHTML = '<p>暂无笔记</p>'
+        document.body.textContent = profileText
       } else if (next.includes('/note-manager')) {
         document.body.innerHTML = '<article class="note-card" data-note-id="note">已发布</article>'
       } else if (next.includes('/explore')) {
@@ -121,6 +121,18 @@ it.each(['success', 'custom', 'disabled', 'pause', 'disconnect'] as const)('exec
   expect(test.submissions()).toBe(mode === 'pause' || mode === 'disabled' ? 0 : 1)
 
   if (mode === 'success') { expect(result.url).toBe('https://www.xiaohongshu.com/explore/note') }
+})
+
+it.each([
+  ['你还没有发布任何内容哦', 1],
+  ['你还没有收藏任何内容哦', 0],
+] as const)('handles profile evidence before the first publication: %s', async (profileText, submissions) => {
+  const test = fixture('success', false, profileText)
+  const pending = executeBrowser(test.command, test.guest, test.api)
+  await vi.runAllTimersAsync()
+  const result = await pending
+  expect(result.state).toBe(submissions ? 'submitted' : 'blocked')
+  expect(test.submissions()).toBe(submissions)
 })
 
 it.each([false, true])('acts on screenshot coordinates and rejects premature submission: %s', async stop => {
