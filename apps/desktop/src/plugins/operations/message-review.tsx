@@ -1,6 +1,13 @@
 import { Button } from '@hermes/plugin-sdk'
 
-export const reviewStates = { generate: '等待 AI 生成', review: '待审核', verify: '待核验', done: '已处理' }
+export const reviewStates = {
+  generate: '等待 AI 生成',
+  review: '待审核',
+  execute: '待执行',
+  executing: '执行中',
+  verify: '待核验',
+  done: '已处理'
+}
 export type FlowState = keyof typeof reviewStates
 const names = { like: '点赞评论', reply: '回复评论', follow: '回关' }
 export interface Proposal {
@@ -42,12 +49,22 @@ export function MessageReview({ canRetry, stage, proposal, busy, readOnly, chang
           {stage === 'review' && (
             <>
               <Button disabled={busy} onClick={() => void change('approve')}>
-                {proposal?.actions.length ? '通过并执行' : '通过并标记已处理'}
+                审核通过
               </Button>
               <Button disabled={busy} onClick={() => void change('reject')} variant="outline">
                 退回方案
               </Button>
             </>
+          )}
+          {stage === 'execute' && (
+            <Button disabled={busy} onClick={() => void change('execute')}>
+              立刻执行
+            </Button>
+          )}
+          {stage === 'executing' && (
+            <p className="text-muted-foreground">
+              等待桌面执行器领取或正在操作平台，请勿重复提交。
+            </p>
           )}
           {stage === 'verify' && proposal && (
             <>

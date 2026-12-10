@@ -10,7 +10,7 @@ def prepare(tmp_path, monkeypatch, kind, actions, *, store=None):
     store = store or Store(tmp_path / "topic.db")
     version, policy = store.policy()
     policy.update(topic="答疑", enabled=True, paused=False, goal="回答问题")
-    policy["modules"].update(comments=True, follow=True)
+    policy["modules"].update(dm=True, follow=True)
     store.configure(policy, version)
     messages.read_items(
         store,
@@ -64,8 +64,11 @@ def test_review_lifecycle(tmp_path, monkeypatch, kind, actions):
     decide(store, ident, "approve")
     with pytest.raises(messages.Conflict):
         message_review.decide(store, ident, {"revision": rev, "operation": "approve"})
-    cmd = store.claim("worker")
     if actions:
+        assert messages.detail(store, ident)["flow_state"] == "execute"
+        assert store.claim("worker") is None
+        decide(store, ident, "execute")
+        cmd = store.claim("worker")
         assert (
             cmd["kind"] == "message_review"
             and cmd["payload"]["proposal"]["actions"] == actions
@@ -74,7 +77,8 @@ def test_review_lifecycle(tmp_path, monkeypatch, kind, actions):
         assert cmd["payload"]["proposal"]["reply"] == ("答复" if "reply" in actions else "")
         assert messages.detail(store, ident)["state"] == "review_queued"
         message_review.check_execution(store, cmd["id"], "worker", submitting=True)
-        assert messages.listing(store, state="flow_verify")["total"] == 1
+        assert messages.listing(store, state="flow_executing")["total"] == 1
+        assert messages.listing(store, state="flow_verify")["total"] == 0
         store.acknowledge(
             cmd["id"],
             "worker",
@@ -89,8 +93,6 @@ def test_review_lifecycle(tmp_path, monkeypatch, kind, actions):
             "worker",
             {"state": "confirmed", "verified": {a: "已核实" for a in actions}},
         )
-    else:
-        assert cmd is None
     assert messages.listing(store, state="flow_done")["total"] == 1
 
 
@@ -108,12 +110,13 @@ def test_old_follow_plan_can_wait_until_follow_is_enabled_again(tmp_path, monkey
     version, policy = store.policy()
     policy["modules"]["follow"] = False
     version = store.configure(policy, version)
+    decide(store, ident, "approve")
     with pytest.raises(ValueError, match="模块"):
-        decide(store, ident, "approve")
+        decide(store, ident, "execute")
     assert store.claim("worker") is None
     policy["modules"]["follow"] = True
     store.configure(policy, version)
-    decide(store, ident, "approve")
+    decide(store, ident, "execute")
     assert store.claim("worker")["payload"]["proposal"]["actions"] == ["follow"]
 
 
@@ -121,6 +124,7 @@ def test_manual_retry_preserves_verified_actions_and_prevents_overlapping_comman
     store, ident = prepare(tmp_path, monkeypatch, "reply", ["like", "reply"])
     decide(store, ident, "generate")
     decide(store, ident, "approve")
+    decide(store, ident, "execute")
     first = store.claim("worker")
     message_review.check_execution(store, first["id"], "worker", submitting=True)
     with pytest.raises(messages.Conflict):
@@ -142,10 +146,17 @@ def test_manual_retry_preserves_verified_actions_and_prevents_overlapping_comman
         decide(store, ident, "retry_review")
     interrupted = store.claim("worker")
     store.acknowledge(interrupted["id"], "worker", {"state": "failed", "submitted": False, "dispatch_state": "read_only"})
-    assert messages.detail(store, ident)["can_retry"]
-    decide(store, ident, "retry_review")
+    assert messages.detail(store, ident)["flow_state"] == "execute"
+    decide(store, ident, "execute")
     unliked = store.claim("worker")
     store.acknowledge(unliked["id"], "worker", {"state": "failed", "not_applied": ["like"], "submitted": True})
+    assert messages.detail(store, ident)["flow_state"] == "verify"
+    decide(store, ident, "verify_review")
+    uncertain_check = store.claim("worker")
+    store.acknowledge(uncertain_check["id"], "worker", {"state": "unknown", "submitted": True})
+    decide(store, ident, "verify_review")
+    retry_probe = store.claim("worker")
+    store.acknowledge(retry_probe["id"], "worker", {"state": "failed", "not_applied": ["like"]})
     assert messages.detail(store, ident)["can_retry"]
     decide(store, ident, "retry_review")
     uncertain = store.claim("worker")
@@ -173,6 +184,7 @@ def test_explicit_verify_checks_account_after_a_previous_browser_block(tmp_path,
     store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=Store())
     decide(store, ident, "generate")
     decide(store, ident, "approve")
+    decide(store, ident, "execute")
     first = store.claim("worker")
     message_review.check_execution(store, first["id"], "worker", submitting=True)
     store.acknowledge(first["id"], "worker", {"state": "unknown", "verified": {}})
@@ -201,6 +213,7 @@ def test_worker_precheck_reads_takeover_while_directory_has_a_writer(tmp_path, m
     store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=Store())
     decide(store, ident, "generate")
     decide(store, ident, "approve")
+    decide(store, ident, "execute")
     command = store.claim("desktop")
     if lease != "none":
         readiness.takeover(store, "operator", True)

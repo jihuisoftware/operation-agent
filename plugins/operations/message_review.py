@@ -9,13 +9,15 @@ from .message_storage import initialize, owner, table
 from .policy import local_day, now_iso
 from .store import encoded
 
-SOURCES = ( "reply", "follow", "zhihu:reply", "zhihu:follow")
+SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
 DISPLAY = """CASE WHEN kind IN ('reaction','zhihu:reaction') THEN NULL
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
+ WHEN state='review_pending' THEN 'review'
+ WHEN state='review_approved' THEN 'execute'
+ WHEN state='review_queued' THEN 'executing'
  WHEN state IN ('review_verify','sending','verify') OR action_id!='' THEN 'verify'
- WHEN state IN ('review_pending','review_queued') THEN 'review'
  WHEN state='archived' THEN NULL ELSE 'generate' END"""
-STAGES = ("generate", "review", "verify", "done")
+STAGES = ("generate", "review", "execute", "executing", "verify", "done")
 
 
 def display_state(kind, state, action_id):
@@ -23,9 +25,15 @@ def display_state(kind, state, action_id):
         return None
     if state in ("replied", "handled", "ignored", "followed"):
         return "done"
+    if state == "review_pending":
+        return "review"
+    if state == "review_approved":
+        return "execute"
+    if state == "review_queued":
+        return "executing"
     if action_id or state in ("review_verify", "sending", "verify"):
         return "verify"
-    return "review" if state in ("review_pending", "review_queued") else "generate"
+    return "generate"
 
 
 def review_record(row):
@@ -169,7 +177,7 @@ def command_for(store, db, row, proposal, verify):
         "item": item,
         "proposal": proposal,
         "verify_only": verify,
-        "previously_verified": verified_since_approval(row) if row["status"] == "review_verify" else {},
+        "previously_verified": verified_since_approval(row),
     }
     if not verify and kind == 'reply' and not policy['allowed']['reply']:
         raise ValueError('计划未授权回复通知')
@@ -199,6 +207,8 @@ def decide(store, ident, body):
     operation, revision = body["operation"], body.get("revision")
     if operation == "generate":
         return generate_plan(store, ident, revision)
+    if operation not in ("approve", "execute", "reject", "verify_review", "retry_review"):
+        raise ValueError("互动操作无效")
     initialize(store)
     if operation in ("verify_review", "retry_review"):
         from .execution_pause import block
@@ -214,17 +224,8 @@ def decide(store, ident, body):
             verify_for_start(store, store.policy()[0])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        followup = operation in ("verify_review", "retry_review")
-        row = expected(
-            store,
-            db,
-            ident,
-            revision,
-            ("review_verify",) if followup else ("review_pending",),
-        )
-        if operation == "retry_review" and not retry_available(row):
-            raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
         if operation == "reject":
+            row = expected(store, db, ident, revision, ("review_pending",))
             update(
                 store,
                 db,
@@ -234,34 +235,76 @@ def decide(store, ident, body):
                 "方案已退回，等待重新生成",
             )
             return {"ok": True}
-        proposal = review_record(row)
-        plan = choices(row["kind"], proposal)
-        if not plan["actions"]:
+        if operation == "approve":
+            row = expected(store, db, ident, revision, ("review_pending",))
+            plan = choices(row["kind"], review_record(row))
+            if plan["actions"]:
+                update(
+                    store,
+                    db,
+                    row,
+                    "review_approved",
+                    {"event": "approved"},
+                    "方案已通过，等待执行",
+                )
+            else:
+                update(
+                    store,
+                    db,
+                    row,
+                    "handled",
+                    {"event": "approved"},
+                    "已审核通过：不做处理",
+                )
+            return {"ok": True}
+        if operation == "execute":
+            row = expected(store, db, ident, revision, ("review_approved",))
+            if not any(
+                entry.get("event") == "approved"
+                for entry in json.loads(row["history"])
+            ):
+                raise messages.Conflict("请先审核通过方案")
+            plan = choices(row["kind"], review_record(row))
+            if not plan["actions"]:
+                raise messages.Conflict("此方案无需执行")
+            command = command_for(store, db, row, plan, False)
             update(
-                store, db, row, "handled", {"event": "approved"}, "已审核通过：不做处理"
+                store,
+                db,
+                row,
+                "review_queued",
+                {"event": "execution_requested", "command": command},
+                "已通过，等待网页执行",
             )
             return {"ok": True}
-        if followup:
-            last = json.loads(row["history"])[-1].get("command")
-            if (
-                last
-                and db.execute(
-                    "SELECT 1 FROM commands WHERE id=? AND state IN ('queued','running') AND expires>?",
-                    (last, time.time()),
-                ).fetchone()
-            ):
-                raise messages.Conflict("已有网页任务正在执行，请稍后再试")
+        row = expected(store, db, ident, revision, ("review_verify",))
+        if operation == "retry_review" and not retry_available(row):
+            raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
+        last = json.loads(row["history"])[-1].get("command")
+        if (
+            last
+            and db.execute(
+                "SELECT 1 FROM commands WHERE id=? AND state IN ('queued','running') AND expires>?",
+                (last, time.time()),
+            ).fetchone()
+        ):
+            raise messages.Conflict("已有网页任务正在执行，请稍后再试")
         event, reason = {
-            "approve": ("approved", "审核已通过，等待执行与核验"),
             "verify_review": ("verify_requested", "等待平台逐项核验"),
             "retry_review": ("retry_requested", "等待重新执行并核验"),
         }[operation]
-        command = command_for(store, db, row, plan, operation == "verify_review")
+        command = command_for(
+            store,
+            db,
+            row,
+            choices(row["kind"], review_record(row)),
+            operation == "verify_review",
+        )
         update(
             store,
             db,
             row,
-            "review_verify" if followup else "review_queued",
+            "review_queued",
             {"event": event, "command": command},
             reason,
         )
@@ -320,7 +363,7 @@ def accept_receipt(store, db, command, result):
         and row["status"] == "review_queued"
         and result.get("submitted") is False
     ):
-        status = "review_pending"
+        status = "review_approved"
     remaining = [action for action in payload["proposal"]["actions"] if action not in evidence]
     retry = request.get("event") == "retry_requested"
     confirmed_absent = result.get("state") == "failed" and result.get("not_applied") == remaining
@@ -382,14 +425,8 @@ def check_execution(store, command_id, worker, submitting=False):
             or policy["paused"]
         ):
             raise messages.Conflict("计划已暂停或版本已变化")
-        if submitting:
-            if payload["verify_only"]:
-                raise messages.Conflict("核验任务只能读取平台结果")
-            db.execute(
-                f"UPDATE {table(store)} SET status='review_verify',revision=revision+1 "
-                "WHERE id=? AND status='review_queued'",
-                (row["id"],),
-            )
+        if submitting and payload["verify_only"]:
+            raise messages.Conflict("核验任务只能读取平台结果")
     return {"ok": True}
 
 
@@ -420,3 +457,53 @@ def prepare_notifications(store, policy, day, version, *, sources=None):
             continue
         generated += 1
     return f"已为 {generated} 条通知生成待审核方案" if generated else "没有新的评论、@ 或关注通知需要生成方案"
+
+def execute_approved_notifications(store, policy, day, version, *, sources=None):
+    """Queue approved notification plans for Desktop execution."""
+
+    from .batch_cancellation import check
+
+    initialize(store)
+    kinds = ["reply", "follow"]
+    if sources is not None:
+        kinds = [kind for kind in kinds if kind in sources]
+    if not kinds:
+        return "没有可执行的已通过通知"
+
+    keys = kinds + ["zhihu:" + kind for kind in kinds]
+
+    with store.connection() as db:
+        source, args = messages.query(store, state="flow_execute")
+        rows = db.execute(
+            "SELECT *"
+            + source
+            + " AND status='review_approved'"
+            " AND action_id=''"
+            " AND kind IN (SELECT value FROM json_each(?))"
+            " ORDER BY cursor LIMIT 3",
+            (*args, json.dumps(keys)),
+        ).fetchall()
+
+    executed = 0
+    for row in rows:
+        check(store)
+        if store.policy()[0] != version:
+            raise messages.Conflict("运营规则已变化，请重新执行")
+
+        revision = messages.present(row)["revision"]
+        try:
+            decide(
+                store,
+                row["id"],
+                {"operation": "execute", "revision": revision},
+            )
+        except messages.Conflict:
+            continue
+
+        executed += 1
+
+    return (
+        f"已提交执行 {executed} 条已通过通知"
+        if executed
+        else "没有可执行的已通过通知"
+    )

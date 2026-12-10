@@ -41,7 +41,7 @@ def update(identity: str, body: dict):
     try:
         from ..message_review import decide
         store = Store()
-        if body.get('operation') in ('generate', 'approve', 'reject', 'verify_review', 'retry_review'):
+        if body.get('operation') in ('generate', 'approve', 'execute', 'reject', 'verify_review', 'retry_review'):
             return decide(store, identity, body)
         row = messages.detail(store, identity)
         if row["kind"] == "dm":

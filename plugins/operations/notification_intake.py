@@ -133,15 +133,43 @@ def receive_zhihu(store, policy, version, sources=SOURCES):
 
 
 def scheduled(store, policy, day, version, *, sources=None):
-    from .message_review import prepare_notifications
+    from .message_review import (
+        execute_approved_notifications,
+        prepare_notifications,
+    )
     from .policy import notification_sources
 
     selected = notification_sources(policy)
     if sources is not None:
         selected = [kind for kind in selected if kind in sources]
-    for platform in policy['notification_platforms']:
+
+    for platform in policy["notification_platforms"]:
         if selected:
             check_running(store, web=True)
-            counts = receive_locked(store, policy, version, platform, selected)
-            store.progress('平台通知已接收', {'platform': platform, 'counts': counts})
-    return prepare_notifications(store, policy, day, version, sources=sources)
+            counts = receive_locked(
+                store,
+                policy,
+                version,
+                platform,
+                selected,
+            )
+            store.progress(
+                "平台通知已接收",
+                {"platform": platform, "counts": counts},
+            )
+
+    prepared = prepare_notifications(
+        store,
+        policy,
+        day,
+        version,
+        sources=sources,
+    )
+    executed = execute_approved_notifications(
+        store,
+        policy,
+        day,
+        version,
+        sources=sources,
+    )
+    return f"{prepared}；{executed}"

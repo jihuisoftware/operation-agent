@@ -20,8 +20,9 @@ def configured(store, kind, *, send=True):
         enabled=True,
         knowledge=["九点开放"],
         receive={"reply": kind == "reply", "dm": kind == "dm"},
+        receive_reactions=False,
     )
-    p["modules"]["dm" if kind == "dm" else "comments"] = True
+    p["modules"]["dm"] = True
     p["allowed"][kind] = send
     version = store.configure(p, version)
     return p, version
@@ -138,18 +139,22 @@ def test_take_and_send_are_mutually_exclusive(tmp_path):
 
 
 def test_approved_notifications_obey_daily_quota(tmp_path,monkeypatch):
-    from plugins.operations.message_review import decide
+    from plugins.operations.message_review import decide, prepare_notifications
     store=Store(tmp_path/"quota.db")
     p,v=configured(store,"reply")
     p["limits"]["reply"]=1
     v=store.configure(p,v)
     messages.read_items(store,"reply","me",[{"id":k,"text":"问题"} for k in ("a","b")],auto=False,day=local_day(p))
     monkeypatch.setattr(workflow,"generate",lambda *_: {"actions":["reply"],"reply":"答复","reason":"已有资料"})
-    scan(store,"dm",p,v)
+    prepare_notifications(store,p,local_day(p),v)
     first,second=messages.listing(store,state="flow_review")["items"]
     decide(store,first["id"],{"operation":"approve","revision":first["revision"]})
+    first = messages.detail(store, first["id"])
+    decide(store,second["id"],{"operation":"approve","revision":second["revision"]})
+    second = messages.detail(store, second["id"])
+    decide(store,first["id"],{"operation":"execute","revision":first["revision"]})
     with pytest.raises(ValueError,match="额度"):
-        decide(store,second["id"],{"operation":"approve","revision":second["revision"]})
+        decide(store,second["id"],{"operation":"execute","revision":second["revision"]})
 
 
 def test_api_filters_and_conflicts_are_scoped(tmp_path, monkeypatch):

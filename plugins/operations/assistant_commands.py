@@ -387,6 +387,7 @@ def target_preview(store, action, data, policy, since, result):
         if data.get("operation") not in (
             "generate",
             "approve",
+            "execute",
             "reject",
             "verify_review",
             "retry_review",

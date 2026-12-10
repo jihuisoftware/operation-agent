@@ -47,7 +47,7 @@ it('shows a follow proposal for review and requires approval for a no-op', async
   })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=follow&record=fan']}>
     <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/></MemoryRouter>)
-  fireEvent.click(await screen.findByRole('button',{name:'通过并标记已处理'}))
+  fireEvent.click(await screen.findByRole('button',{name:'一键通过'}))
   await waitFor(()=>expect(rest).toHaveBeenCalledWith('/messages/fan',expect.objectContaining({body:{operation:'approve',revision:'2:'}})))
   expect(await screen.findByText(/新增关注 · 已处理/)).toBeTruthy()
 })
@@ -187,7 +187,7 @@ it('expands details beneath the selected message and keeps the summaries in orde
   expect(second.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
-it('approves the current topic’s pending proposals across pages only after batch confirmation', async () => {
+it('approves the current topic’s pending proposals across pages without executing them', async () => {
   const row = (id: string, extra = {}) => ({
     id, kind: 'reply', revision: '2:', flow_state: 'review', state: 'review_pending', ...extra
   })
@@ -203,18 +203,59 @@ it('approves the current topic’s pending proposals across pages only after bat
   })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   try {
-    render(<MemoryRouter initialEntries={['/interactions?platform=zhihu']}>
+    render(<MemoryRouter initialEntries={['/interactions?platform=zhihu&state=flow_review']}>
       <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions" />
     </MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', {name:'一键执行'}))
+    fireEvent.click(await screen.findByRole('button', {name:'一键通过'}))
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('2 条待审核方案')))
     expect(approve).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByRole('button', {name:'一键执行'}))
-    await screen.findByText(/已批准 2 条方案/)
+    fireEvent.click(await screen.findByRole('button', {name:'一键通过'}))
+    await screen.findByText(/已通过 2 条方案/)
     expect(approve.mock.calls).toEqual([
       ['/messages/first', {operation:'approve', revision:'2:'}],
       ['/messages/last', {operation:'approve', revision:'2:'}]
     ])
+  } finally {
+    confirm.mockRestore()
+  }
+})
+
+it('executes only approved proposals from the pending execution tab', async () => {
+  const row = {
+    id: 'ready',
+    kind: 'reply',
+    revision: '3:',
+    flow_state: 'execute',
+    state: 'review_approved'
+  }
+  const execute = vi.fn()
+  const rest = vi.fn(async (path: string, options?: { body?: unknown }) => {
+    if (options?.body) {
+      execute(path, options.body)
+      return { ok: true }
+    }
+    const query = new URL(path, 'http://local').searchParams
+    return query.get('state') === 'flow_execute'
+      ? { items: [row], total: 1, next: null }
+      : { items: [], total: 0, next: null }
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  try {
+    render(
+      <MemoryRouter initialEntries={['/interactions?state=flow_execute']}>
+        <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+        <Address />
+      </MemoryRouter>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '一键执行' }))
+    await screen.findByText(/已提交执行 1 条已通过方案/)
+    expect(execute).toHaveBeenCalledWith('/messages/ready', {
+      operation: 'execute',
+      revision: '3:'
+    })
+    await waitFor(() =>
+      expect(screen.getByLabelText('地址').textContent).toContain('state=flow_executing')
+    )
   } finally {
     confirm.mockRestore()
   }
@@ -249,4 +290,29 @@ it('only offers retry when verification has found an unfinished action', async (
   view.rerender(<MessageReview {...props} canRetry />)
   fireEvent.click(screen.getByRole('button', { name: '重新执行' }))
   expect(props.change).toHaveBeenCalledWith('retry_review')
+})
+
+it('separates proposal approval from execution', async () => {
+  const { MessageReview } = await import('./message-review')
+  const change = vi.fn()
+  const proposal = {
+    actions: ['reply' as const],
+    reason: '已有依据',
+    reply: '答复'
+  }
+  const view = render(
+    <MessageReview busy={false} change={change} proposal={proposal} stage="review" />
+  )
+  expect(screen.getByRole('button', { name: '一键通过' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '一键执行' })).toBeNull()
+  view.rerender(
+    <MessageReview busy={false} change={change} proposal={proposal} stage="execute" />
+  )
+  fireEvent.click(screen.getByRole('button', { name: '一键执行' }))
+  expect(change).toHaveBeenCalledWith('execute')
+  view.rerender(
+    <MessageReview busy={false} change={change} proposal={proposal} stage="executing" />
+  )
+  expect(screen.getByText(/等待桌面执行器领取/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '一键执行' })).toBeNull()
 })
