@@ -6,7 +6,7 @@ from .model_budget import quota_exempt, remaining_batch_calls
 from .run_scope import annotate
 
 REQUEST_TIMEOUT = 360
-MAX_OUTPUT_TOKENS = 4000
+MAX_OUTPUT_TOKENS = 8000
 
 
 def reserve_call(store, policy, day, *, manual=False):
