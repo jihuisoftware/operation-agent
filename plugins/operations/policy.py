@@ -128,6 +128,20 @@ def permitted(policy, action):
     return check(policy, action) if check else ""
 
 
+def interaction_copy(kind, proposal, confirmed_knowledge):
+    ids = proposal.get("knowledge_ids", [])
+    if not isinstance(ids, list) or any(type(i) is not int or not 0 <= i < len(confirmed_knowledge) for i in ids):
+        raise ValueError("回复引用的知识条目不存在")
+    text = proposal.get("text", "")
+    if kind == "dm" and text not in [confirmed_knowledge[i] for i in ids]:
+        raise ValueError("私信回复超出已确认知识，转人工处理")
+    if kind != "follow" and (not isinstance(text, str) or not 1 <= len(text) <= 500):
+        raise ValueError("互动文本为空或过长")
+    if kind == "comment" and not text.strip():
+        raise ValueError("评论文本不能为空白")
+    return text, ids
+
+
 def _permit_dm(policy, action):
     ids = action.get("knowledge_ids", [])
     if not action.get("inbound") or not ids:

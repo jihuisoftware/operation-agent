@@ -10,7 +10,7 @@ def run_context(store, identity):
     with store.connection() as db:
         row = db.execute('SELECT stage FROM runs WHERE id=?', (identity,)).fetchone()
     scope = store.scope or {}
-    return {'task_id': identity, 'path': str(token_ledger.get_hermes_home() / 'state.db'),
+    return {'task_id': identity, 'path': str(store.usage_db_path or token_ledger.get_hermes_home() / 'state.db'),
             'business_id': scope.get('business_id', ''), 'topic_id': scope.get('id', ''),
             'run_id': identity, 'stage': row['stage'] if row else 'operations',
             'task_name': row['stage'] if row else '运营调用'}

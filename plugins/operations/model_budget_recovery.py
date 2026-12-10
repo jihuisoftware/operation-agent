@@ -36,13 +36,13 @@ def alive(row):
         return True
 
 
-def receipt(row):
+def receipt(row, usage_db_path):
     if not row['context']:
         return 'unknown', 0
     from agent.token_ledger import connection
     context = json.loads(row['context'])
     # A copied/moved Profile must never read the original Profile's usage ledger.
-    with connection() as db:
+    with connection(usage_db_path) as db:
         calls = db.execute('SELECT state,total_tokens FROM token_usage_calls WHERE task_id=? AND rowid>?',
                            (context['task_id'], row['after_row'])).fetchall()
     confirmed = calls and all(call['state'] == 'confirmed' and call['total_tokens'] is not None for call in calls)
@@ -58,7 +58,7 @@ def recover(store):
     for row in rows:
         if alive(row):
             continue
-        state, tokens = receipt(row)
+        state, tokens = receipt(row, store.usage_db_path)
         with store.connection() as db:
             db.execute(f"UPDATE {name}model_budget_usage SET state=?,tokens=? WHERE id=? AND state='pending'",
                        (state, tokens, row['id']))

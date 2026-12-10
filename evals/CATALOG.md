@@ -24,6 +24,7 @@
 | [hosted_attachment_transfer](hosted_attachment_transfer/) | 附件传输性能 | 传输/存储专项；当前托管入口未复核，不作为桌面验收 |
 | [liveness](liveness/) | WebSocket 断连与重连 | 真实本地会话/计时器，模型边界模拟；检查进程清理 |
 | [native_compaction](native_compaction/) | 原生压缩检查点 | 专项 A/B；模型/外部服务和输出路径待复核 |
+| [operations_comments](operations_comments/README.md) | 主动评论质量评测，固定 10 条原创样本 | 当前配置模型，最多 20 次逻辑调用，可能付费；只生成与评审，不执行互动；显式输出目录 |
 | [openrouter_pkce_ab](openrouter_pkce_ab/) | PKCE 认证流程对比 | 认证专项；是否访问真实服务按参数核验，先读 harness.py |
 | [plugin_isolation](plugin_isolation/) | 插件隔离审计 | 复用生产隔离检查；输出是审计结果，不是插件功能测试 |
 | [postmortem](postmortem/README.md) | 成本、缓存、目标和工具取证 | forensics 只读副本；live_ab/review_probes 分别核验费用与网络；详见 README |

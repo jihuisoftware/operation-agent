@@ -25,6 +25,7 @@
 | [readtool](readtool/README.md) | 大文件、异常文件读取效果；`runner.py --model MODEL --provider PROVIDER --label LABEL` | 真实模型；临时文件夹具；可能付费 | 本地 `results/`；比较正确率、调用数和Token，不代替所有文件安全测试 |
 | [browser_use](browser_use/README.md) | 浏览器路径 A/B；按局部说明指定两个源码树运行 `orchestrate.py` | 模型、浏览器及外部网站；可能有推理和云浏览器费用 | `--results` 指定 JSONL；仅覆盖任务集，网站变化会影响结果 |
 | [reasoning_replay](reasoning_replay/README.md) | 各提供方 reasoning 重放；`harness.py run ...` / `report --out OUT` | 真实提供方凭据；可能付费 | `OUT` 的矩阵与调用成本；需逐路由核对证据 |
+| [operations_comments](operations_comments/README.md) | 10 条原创样本的主动评论生成与模型初评 | 当前配置模型；最多 20 次逻辑调用，可能付费；无浏览器或发布 | 显式输出目录；疑问标点只统计，模型评分需人工抽查 |
 | [prefix_rediet](prefix_rediet/README.md)、[token_accounting](token_accounting/) | 固定提示词、缓存与用量变化 | 混合模拟与真实调用；按具体入口核验 | 保留原始用量与缓存字段；估算值不能当实际账单 |
 | [session_search_schema](session_search_schema/README.md) | 会话检索接口对任务效果的影响；`runner.py --base REF --cand REF --model MODEL` | 基准/候选源码、模型凭据；可能付费 | 本地结果与报告；历史 PR95570 结果已归档 |
 | [shared_gateway](shared_gateway/README.md) | 启动、Profile、只读查询和验收回执 | 本地隔离进程；已实现驱动各自有覆盖边界 | 完整统一驱动仍未实现；场景清单不是通过证明 |

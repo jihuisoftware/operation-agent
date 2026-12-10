@@ -54,13 +54,14 @@ def encoded(value):
 
 
 class Store:
-    def __init__(self, path=None, *, workspace=None, scope=None):
+    def __init__(self, path=None, *, workspace=None, scope=None, usage_db_path=None):
         if path is None:
             from .workspaces import ACTIVE_SCOPE, Workspaces
             workspace = Workspaces()
             scope = workspace.resolve(*(ACTIVE_SCOPE.get() or (None, None)))
             path = workspace.root / scope['file']
         self.workspace, self.scope = workspace, scope
+        self.usage_db_path = usage_db_path
         self.path = Path(path) if path else None
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
