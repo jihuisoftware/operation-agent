@@ -161,11 +161,8 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
             return
         from functools import partial
         handlers = {"research": workflow.research, "organize": workflow.organize, "analytics": workflow.analytics, "industry": workflow.industry, "topics": workflow.topics, "content": workflow.produce, "publish": workflow.publish,
-                    "comments": partial(workflow.interact, kinds=("comment", "reply")),
+                    "comments": partial(workflow.interact, kinds=("comment",)),
                     "dm": partial(workflow.interact, kinds=("dm",)), "follow": partial(workflow.interact, kinds=("follow",))}
-        if stage == 'comments' and getattr(store, 'daily_slot', None):
-            kinds = ('comment',) if store.daily_slot == 'daily:outreach' else ('reply',)
-            handlers[stage] = partial(workflow.interact, kinds=kinds)
         if node:
             from .assistant_flow import CUSTOM, execute_custom, previous_outputs
             store.flow_inputs = [] if node['type'] in CUSTOM else previous_outputs(store,node)

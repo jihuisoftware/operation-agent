@@ -10,7 +10,7 @@ from .policy import local_day
 from .topics import catalog
 
 INTERNAL = ("research", "organize", "analytics", "industry", "topics", "content")
-INBOX = {"comments": "reply", "dm": "dm", "follow": "follow"}
+INBOX = {"dm": "dm", "follow": "follow"}
 
 
 def valid_clock(value):
@@ -222,15 +222,11 @@ def candidates(store, policy, now):
             "SELECT coalesce(max(rowid),0) FROM runs WHERE day=? AND slot LIKE 'daily:%' AND stage NOT IN ('comments','report')",
             (day,),
         ).fetchone()[0]
-        received = db.execute(
-            "SELECT 1 FROM runs WHERE day=? AND slot=? AND state IN ('completed','needs_attention') LIMIT 1",
-            (day, slot),
-        ).fetchone()
     work = list(internal_slots(store, policy, day))
     polls = [(stage, slot) for stage in sorted(inbox, key=lambda stage: last.get(stage, 0))]
     # Alternate between production and inbox work when both remain eligible.
     ordered = polls + work if internal_last > max(last.values(), default=0) else work + polls
-    if policy["modules"]["comments"] and policy["allowed"]["comment"] and (not inbox or received):
+    if policy["modules"]["comments"] and policy["allowed"]["comment"]:
         ordered.insert(0, ("comments", "daily:outreach"))
     for stage, slot in ordered:
         yield day, stage, slot
@@ -396,7 +392,7 @@ def today(store, now=None):
     if allowance["source"] >= allowance["source_limit"] and policy["modules"]["research"]:
         reasons.setdefault("research", []).append("已达到每日采集上限")
     online = store.online()
-    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "publish") or online)
+    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "comments", "publish") or online)
                   for _, stage, _, state, _ in slots)
     daily = {
         **window_state(store, policy, local, open_now),

@@ -152,7 +152,9 @@ def command_for(store, db, row, proposal, verify):
     cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     policy = json.loads(cfg["data"])
     kind = row["kind"].split(":")[-1]
-    module = {"reply": "comments", "follow": "follow"}[kind]
+    module = {"reply": "dm", "follow": "follow"}[kind]
+    from .policy import stored_policy
+    policy = stored_policy(policy)
     if not policy["enabled"] or policy["paused"] or not policy["modules"].get(module):
         raise ValueError("当前计划或模块已变更，请重新核对")
     item = json.loads(row["item"])
@@ -169,6 +171,8 @@ def command_for(store, db, row, proposal, verify):
         "verify_only": verify,
         "previously_verified": verified_since_approval(row) if row["status"] == "review_verify" else {},
     }
+    if not verify and kind == 'reply' and not policy['allowed']['reply']:
+        raise ValueError('计划未授权回复通知')
     if not verify:
         day = local_day(policy)
         used = db.execute(
@@ -389,17 +393,21 @@ def check_execution(store, command_id, worker, submitting=False):
     return {"ok": True}
 
 
-def prepare_notifications(store, policy, day, version):
+def prepare_notifications(store, policy, day, version, *, sources=None):
     """Draft plans for received notifications in their owning topic, with no platform actions."""
     from .batch_cancellation import check
 
     initialize(store)
     with store.connection() as db:
         source, args = messages.account_query(store)
+        kinds = [kind for kind in ("reply", "follow") if sources is None or kind in sources]
+        if not kinds:
+            return "没有需要生成方案的通知"
+        keys = kinds + ["zhihu:" + kind for kind in kinds]
         rows = db.execute(
-            "SELECT *" + source + " AND topic=? AND kind IN ('reply','follow','zhihu:reply','zhihu:follow')"
+            "SELECT *" + source + " AND topic=? AND kind IN (SELECT value FROM json_each(?))"
             " AND status IN ('manual','auto','review_generate') AND action_id='' ORDER BY cursor DESC LIMIT 3",
-            (*args, owner(store)),
+            (*args, owner(store), json.dumps(keys)),
         ).fetchall()
     generated = 0
     for row in rows:

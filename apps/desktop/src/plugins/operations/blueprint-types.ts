@@ -61,7 +61,7 @@ export const moduleLabels: Record<string, string> = {
 export const actionModules: Record<string, string> = {
   publish: 'publish',
   comment: 'comments',
-  reply: 'comments',
+  reply: 'dm',
   dm: 'dm',
   follow: 'follow'
 }

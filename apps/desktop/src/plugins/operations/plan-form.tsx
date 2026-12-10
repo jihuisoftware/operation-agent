@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 
 import { AccountSelection } from './account-selection'
 import { GoalFields, ListField, ModuleFields } from './blueprint-fields'
-import { actionLabels, type BlueprintCatalog } from './blueprint-types'
+import { actionLabels, actionModules, type BlueprintCatalog } from './blueprint-types'
 import { ChoiceField, KeywordChoices } from './configuration-choices'
 import { goalChoices, topicExamples } from './configuration-presets'
 import { selectBusiness, selectMode, workMode, type WorkMode } from './plan-config'
@@ -120,7 +120,7 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         <p className="text-xs text-muted-foreground">每步将当前发布页截图发送给已配置的视觉模型，由模型选择操作和位置。上传和填写使用已审核稿件。</p>
       )}
       <ModuleFields onChange={change} policy={policy} />
-      {['publish', 'comments', 'follow'].some(name => policy.modules[name]) && (
+      {['publish', 'comments', 'dm', 'follow'].some(name => policy.modules[name]) && (
         <AccountSelection onChange={change} policy={policy} />
       )}
       <ReceivePermissions change={change} policy={policy} />
@@ -149,21 +149,72 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
 }
 
 function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>) {
-  const sources = { reply: policy.allowed.reply, dm: policy.allowed.dm, follow: policy.allowed.follow, ...policy.receive }
+  const sources = {
+    reply: policy.receive?.reply ?? policy.allowed.reply,
+    dm: policy.receive?.dm ?? policy.allowed.dm,
+    follow: policy.receive?.follow ?? policy.allowed.follow
+  }
 
-  return <div className="space-y-2">
-    {(['reply', 'follow'] as const).filter(kind => policy.modules[kind === 'reply' ? 'comments' : kind]).map(kind => {
-      const label = {reply: '评论', dm: '私信', follow: '关注'}[kind]
+  const permissions = [
+    {
+      kind: 'reply' as const,
+      receiveLabel: '接收评论/@通知',
+      actionLabel: '允许审核后回复评论/@'
+    },
+    {
+      kind: 'follow' as const,
+      receiveLabel: '接收关注通知',
+      actionLabel: '允许自动回关'
+    }
+  ]
 
-      return <div className="flex flex-wrap gap-4" key={kind}>
-        <label className="flex items-center gap-2"><Checkbox checked={sources[kind]} onCheckedChange={checked =>
-          change({ ...policy, receive: { ...sources, [kind]: checked === true },
-            allowed: { ...policy.allowed, [kind]: checked === true && policy.allowed[kind] } })
-        }/>接收{label}</label>
-        <label className="flex items-center gap-2"><Checkbox checked={sources[kind] && policy.allowed[kind]} disabled={!sources[kind]} onCheckedChange={checked =>
-          change({ ...policy, receive: sources, allowed: { ...policy.allowed, [kind]: checked === true } })
-        }/>{kind === 'follow' ? '允许自动回关' : '自动回复' + label}</label>
-      </div>
-    })}
-  </div>
+  return (
+    <div className="space-y-2">
+      {permissions
+        .filter(({ kind }) => policy.modules[actionModules[kind]])
+        .map(({ kind, receiveLabel, actionLabel }) => (
+          <div className="flex flex-wrap gap-4" key={kind}>
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={sources[kind]}
+                onCheckedChange={checked => {
+                  const enabled = checked === true
+
+                  change({
+                    ...policy,
+                    receive: {
+                      ...sources,
+                      [kind]: enabled
+                    },
+                    allowed: {
+                      ...policy.allowed,
+                      [kind]: enabled && policy.allowed[kind]
+                    }
+                  })
+                }}
+              />
+              {receiveLabel}
+            </label>
+
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={sources[kind] && policy.allowed[kind]}
+                disabled={!sources[kind]}
+                onCheckedChange={checked =>
+                  change({
+                    ...policy,
+                    receive: sources,
+                    allowed: {
+                      ...policy.allowed,
+                      [kind]: checked === true
+                    }
+                  })
+                }
+              />
+              {actionLabel}
+            </label>
+          </div>
+        ))}
+    </div>
+  )
 }
