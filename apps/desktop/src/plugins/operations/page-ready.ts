@@ -19,18 +19,20 @@ export function xhsReady(request: { phase: string; payload: Record<string, any> 
 
   if (/安全验证|拖动滑块/.test(body)) { throw new Error('页面要求人工安全验证') }
 
-  if (phase === 'inventory' || phase === 'interaction') {
+  if (['inventory', 'interaction', 'comment-submit'].includes(phase)) {
     const view = interactionDom(payload.kind)
 
     if (view.unavailable) { return { ready: false, unavailable: true, reason: '目标页面访问受限、已失效或要求重新登录' } }
+
+    if (payload.kind === 'comment' && phase !== 'inventory') {
+      return view.comment(payload).ready(phase === 'comment-submit')
+    }
 
     if (phase === 'inventory') {
       return { ready: view.rows.length > 0 || view.empty, reason: view.blank ? '页面仍为空白，尚未取得消息或列表内容' : '未识别到稳定条目或明确空列表，请检查当前页面' }
     }
 
-    return { ready: payload.kind === 'comment'
-      ? view.matchesNote(payload.target) && all('#detail-desc,.note-detail .desc').length > 0
-      : view.rows.some(row => view.identifier(row) === payload.target), reason: '目标条目尚未加载或无法核对身份' }
+    return { ready: view.rows.some(row => view.identifier(row) === payload.target), reason: '目标条目尚未加载或无法核对身份' }
   }
 
   const assetsReady = (ids: string[]) => !/上传中|上传失败|正在上传/.test(body) && imagesReady(ids.length)

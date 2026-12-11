@@ -6,7 +6,7 @@ import uuid
 from .execution_pause import identity, load
 from .store import encoded
 
-KINDS = {'comments': ('comment', 'reply'), 'publish': ('publish',), 'comment': ('comment',),
+KINDS = {'comments': ('comment',), 'publish': ('publish',), 'comment': ('comment',),
          'reply': ('reply',), 'dm': ('dm',), 'follow': ('follow',)}
 
 
@@ -14,17 +14,6 @@ def _belongs(store, data, original_run):
     if store.manual_run_id:
         return data.get('manual_run_id') == store.manual_run_id
     return data.get('resume_key') == identity(store) or data.get('run_id') in {identity(store), original_run}
-
-
-def _kinds(store, task, original_run):
-    kinds = KINDS.get(task, ())
-    if task != 'comments':
-        return kinds
-    with store.connection() as db:
-        row = db.execute("SELECT json_extract(payload,'$.kind') AS kind,json_extract(payload,'$.interaction_phase') AS phase FROM commands "
-                         "WHERE json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.kind') IN ('comment','reply') "
-                         'ORDER BY rowid DESC LIMIT 1', (original_run,)).fetchone()
-    return kinds[kinds.index(row['kind']):] if row and row['phase'] != 'receive' else kinds
 
 
 def _proved_unsubmitted(db, row, result):
@@ -82,34 +71,20 @@ def continue_actions(store, task, policy, day, version):
         return None
     pause = load(store, identity(store))
     original_run = (pause or {}).get('run_id')
-    kinds = _kinds(store, task, original_run)
+    kinds = KINDS[task]
     with store.connection() as db:
         rows = db.execute("SELECT * FROM actions WHERE state IN ('blocked','confirmed_not_published') ORDER BY created,rowid").fetchall()
-    results, resumed = [], set()
+    results = []
     for row in rows:
         data = json.loads(row['data'])
         if row['kind'] not in kinds or not _belongs(store, data, original_run):
             continue
         if not results and task in ('comments', 'comment', 'reply', 'dm', 'follow'):
-            from .interaction_intake import receive
             from .workflow import resolve_account
             account = resolve_account(store, policy)
             if account != data['account_id']:
                 raise ValueError('实际账号与原动作不一致，停止恢复互动')
-            receive(store, policy, day, version, kinds, account)
         results.append(_continue_action(store, row, data, policy, day, version))
-        resumed.add(row['kind'])
-    if task == 'comments' and (results or kinds != KINDS[task]):
-        remaining = tuple(kind for kind in kinds if kind not in resumed)
-        if remaining:
-            from .workflow import interact
-            from .outcomes import StageSkipped
-            try:
-                results.extend(interact(store, policy, day, version, kinds=remaining))
-            except StageSkipped as exc:
-                store.event('interaction_resume_skipped', {'day': day, 'kinds': remaining, 'detail': str(exc)})
-                if not results:
-                    raise
     if not results:
         return None
     return results[0] if task == 'publish' else results

@@ -159,7 +159,7 @@ it.each([false, true])('acts on screenshot coordinates and rejects premature sub
   if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) } else { Reflect.deleteProperty(document, 'elementFromPoint') }
 })
 
-it('opens the actual search card before submitting one comment to the verified note', async () => {
+it.each([true, false])('submits only once after delayed editor and send readiness; receipt=%s', async receipt => {
   let url = 'about:blank'
   let sent = 0
   const events = new EventTarget()
@@ -178,14 +178,20 @@ it('opens the actual search card before submitting one comment to the verified n
           event.preventDefault()
           url = 'https://www.xiaohongshu.com/explore/target?xsec_token=kept'
           vi.stubGlobal('location', new URL(url))
-          document.body.innerHTML = '<div id="detail-desc">目标笔记</div><textarea placeholder="评论"></textarea><button>发送</button>'
-          document.querySelector('button')!.addEventListener('click', () => {
-            sent += 1
-            const posted = document.createElement('div')
-            posted.className = 'comment-content'
-            posted.textContent = (document.querySelector('textarea') as HTMLTextAreaElement).value
-            document.body.append(posted)
-          })
+          document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav><div class="note-detail"><div id="detail-desc">目标笔记</div><div class="interaction-container"><div class="comments-container"></div></div></div>'
+          setTimeout(() => {
+            document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><div class="submit" aria-disabled="true">发送</div></div>')
+            const submit = document.querySelector<HTMLElement>('.submit')!
+            document.querySelector('textarea')!.addEventListener('input', () => {
+              setTimeout(() => submit.removeAttribute('aria-disabled'), 500)
+            })
+            submit.addEventListener('click', () => {
+              sent += 1
+              if (receipt) {
+                document.querySelector('.comments-container')!.insertAdjacentHTML('beforeend', '<div class="comment-item" data-comment-id="new"><a href="https://www.xiaohongshu.com/user/profile/me">我</a><div class="content">有依据的回复</div></div>')
+              }
+            })
+          }, 500)
         })
       }
 
@@ -201,7 +207,7 @@ it('opens the actual search card before submitting one comment to the verified n
       inventory_url: 'https://www.xiaohongshu.com/search_result?keyword=test', item: { url: 'https://www.xiaohongshu.com/explore/target' } } }, guest, api)
 
   await vi.runAllTimersAsync()
-  expect(await result).toMatchObject({ state: 'confirmed' })
+  expect(await result).toMatchObject({ state: receipt ? 'confirmed' : 'unknown' })
   expect(sent).toBe(1)
   expect(guest.loadURL).not.toHaveBeenCalledWith('https://www.xiaohongshu.com/explore/target')
 })

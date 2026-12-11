@@ -115,24 +115,24 @@ def publish(store, policy, day, version, *, content_id=None):
     return result
 
 
-def interact(store, policy, day, version, *, kinds=("comment", "reply", "dm", "follow")):
-    if kinds == ("dm",):
-        from .message_review import prepare_notifications
-        return prepare_notifications(store, policy, day, version)
-    from .debug_authorization import action_limit
+def interact(store, policy, day, version, *, kinds=("comment",)):
+    from .notification_intake import scheduled
+    from .message_review import prepare_notifications
+    from .debug_authorization import action_limit, allowed
     from .comment_generation import generate_proposals
-    from .message_intake import process, scan_enabled
-    kinds = [kind for kind in kinds if scan_enabled(store, policy, kind)]
-    from .interaction_intake import receive, inventory
+    from .interaction_intake import inventory
+
+    if kinds == ("dm",):
+        return scheduled(store, policy, day, version)
+    if kinds == ("reply",):
+        return scheduled(store, policy, day, version, sources=("reply",))
+    if kinds == ("follow",):
+        return prepare_notifications(store, policy, day, version, sources=("follow",))
+    kinds = ["comment"] if "comment" in kinds and allowed(store, policy, "comment") else []
     account = resolve_account(store, policy) if kinds else ""
-    scans = receive(store, policy, day, version, kinds, account) if kinds else {}
     results = []
     errors = []
     for kind in kinds:
-        if kind in ('reply', 'dm', 'follow'):
-            outcomes = process(store, policy, day, version, kind, account, scans[kind])
-            results.extend(outcomes or ['本轮收件完成，无需执行外部动作'])
-            continue
         store.progress('处理阶段：检查主动评论候选')
         try:
             items = inventory(store, policy, day, kind, account)

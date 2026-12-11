@@ -290,8 +290,8 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       return { state: 'unknown', evidence: '没有取得与账号及内容一致的公开笔记证据', url: location.href }
     },
     'prepare-interaction': () => {
-      if (payload.kind === 'comment' && !inventory().matchesNote(payload.target)) { throw new Error('当前笔记与目标不一致，未填写评论') }
-      const root = payload.kind === 'comment' ? document.body : findItem()
+      if (payload.kind === 'comment') { return inventory().comment(payload).prepare(setText) }
+      const root = findItem()
 
       if (payload.kind === 'follow') {
         return { ready: true, already_following: checkFollow(root) }
@@ -315,8 +315,8 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       return { ready: true, before_count }
     },
     'commit-interaction': () => {
-      if (payload.kind === 'comment' && !inventory().matchesNote(payload.target)) { throw new Error('当前笔记与目标不一致，未提交评论') }
-      const root = payload.kind === 'comment' ? document.body : findItem()
+      if (payload.kind === 'comment') { return inventory().comment(payload).commit() }
+      const root = findItem()
 
       if (payload.kind === 'follow') {
         if (checkFollow(root)) {return { state: 'confirmed', evidence: '已在目标用户处确认关注关系' }}
@@ -337,7 +337,8 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       return { state: 'submitted' }
     },
     'interaction-result': () => {
-      const root = payload.kind === 'comment' ? document.body : findItem()
+      if (payload.kind === 'comment') { return inventory().comment(payload).result() }
+      const root = findItem()
 
       const sent =
         payload.kind === 'follow'

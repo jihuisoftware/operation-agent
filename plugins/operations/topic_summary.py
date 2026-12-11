@@ -117,6 +117,8 @@ def topic_row(directory, topic, now):
         pending, oldest = db.execute(
             f"SELECT count(*),min(day) FROM actions WHERE kind='publish' AND {UNVERIFIED_PUBLICATION_SQL}"
         ).fetchone()
+        from .plan_reruns import latest as latest_rerun
+        rerun = latest_rerun(db)
         blocker = current_blocker(store, db, policy, now)
     return {
         **topic,
@@ -131,6 +133,7 @@ def topic_row(directory, topic, now):
         "debug_running": debug_running,
         "waiting_window": not period(policy, now)[1],
         "blocker": blocker,
+        "rerun": rerun,
         "unverified": {"count": pending, "oldest_day": oldest},
     }
 

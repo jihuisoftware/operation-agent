@@ -62,51 +62,56 @@ def sync(store, *, platform="xiaohongshu"):
         retry = retry_account(store, policy, platform)
         if not retry:
             check_running(store, web=True)
-        if platform == "zhihu":
-            return receive_zhihu(store, policy, version)
-        account = retry or resolve_account(store, policy)
-        counts = {}
-        for kind in SOURCES:
-            payload = {"kind": kind, "notification_source": kind, "account_id": account}
-            if retry:
-                check_running(store)
-                if retry_account(store, policy) != account:
-                    check_running(store, web=True)
-                result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications"})
-            else:
-                result = browser(store, "inbox", payload)
-            if result.get("account_id") != account or result.get("notification_source") != kind or not isinstance(result.get("items"), list):
-                raise ValueError("桌面端未确认通知来源与账号，请刷新 Desktop 后重试")
-            if store.policy()[0] != version:
-                raise ValueError("接收期间规则已变化，请刷新后重试")
-            items = result["items"]
-            observed = observation_time()
-            for item in items:
-                item.update(platform_fields(item, observed))
-                identity = item.get("id")
-                if not isinstance(identity, str) or not identity:
-                    raise ValueError("通知条目缺少标识")
-                item["notification_key"] = identity
-                if identity.startswith("["):
-                    item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
-            read_items(store, kind, account, items, auto=False, day=local_day(policy))
-            counts[kind] = len(items)
-        return counts
+        return receive_locked(store, policy, version, platform, SOURCES, retry=retry)
     finally:
         store.release(token)
 
 
-def receive_zhihu(store, policy, version):
+def receive_locked(store, policy, version, platform, sources, *, retry=None):
+    """Receive selected notification tabs under the caller's topic lease."""
+    if platform == "zhihu":
+        return receive_zhihu(store, policy, version, sources)
+    account = retry or resolve_account(store, policy)
+    counts = {}
+    for kind in sources:
+        payload = {"kind": kind, "notification_source": kind, "account_id": account}
+        if retry:
+            check_running(store)
+            if retry_account(store, policy) != account:
+                check_running(store, web=True)
+            result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications"})
+        else:
+            result = browser(store, "inbox", payload)
+        if result.get("account_id") != account or result.get("notification_source") != kind or not isinstance(result.get("items"), list):
+            raise ValueError("桌面端未确认通知来源与账号，请刷新 Desktop 后重试")
+        if store.policy()[0] != version:
+            raise ValueError("接收期间规则已变化，请刷新后重试")
+        items = result["items"]
+        observed = observation_time()
+        for item in items:
+            item.update(platform_fields(item, observed))
+            identity = item.get("id")
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("通知条目缺少标识")
+            item["notification_key"] = identity
+            if identity.startswith("["):
+                item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
+        read_items(store, kind, account, items, auto=False, day=local_day(policy))
+        counts[kind] = len(items)
+    return counts
+
+
+def receive_zhihu(store, policy, version, sources=SOURCES):
     from .readiness import web_block_reason
     with store.connection() as db:
         reason = web_block_reason(db)
     if reason:
         raise ValueError(reason)
-    result = browser(store, "account", {"readonly_inventory": "zhihu_notifications", "resume_probe": True})
+    result = browser(store, "account", {"readonly_inventory": "zhihu_notifications", "notification_sources": list(sources), "resume_probe": True})
     account, groups = result.get("platform_identity"), result.get("groups")
     if result.get("notification_platform") != "zhihu" or not isinstance(account, str) or not account:
         raise ValueError("请刷新桌面端，并在当前业务账号中登录知乎")
-    if not isinstance(groups, dict) or set(groups) != set(SOURCES):
+    if not isinstance(groups, dict) or set(groups) != set(sources):
         raise ValueError("知乎通知分类未完整返回")
     check_running(store)
     if store.policy()[0] != version:
@@ -125,3 +130,46 @@ def receive_zhihu(store, policy, version):
     for source, items in groups.items():
         read_items(store, source, account, items, auto=False, day=day, platform="zhihu")
     return {source: len(items) for source, items in groups.items()}
+
+
+def scheduled(store, policy, day, version, *, sources=None):
+    from .message_review import (
+        execute_approved_notifications,
+        prepare_notifications,
+    )
+    from .policy import notification_sources
+
+    selected = notification_sources(policy)
+    if sources is not None:
+        selected = [kind for kind in selected if kind in sources]
+
+    for platform in policy["notification_platforms"]:
+        if selected:
+            check_running(store, web=True)
+            counts = receive_locked(
+                store,
+                policy,
+                version,
+                platform,
+                selected,
+            )
+            store.progress(
+                "平台通知已接收",
+                {"platform": platform, "counts": counts},
+            )
+
+    prepared = prepare_notifications(
+        store,
+        policy,
+        day,
+        version,
+        sources=sources,
+    )
+    executed = execute_approved_notifications(
+        store,
+        policy,
+        day,
+        version,
+        sources=sources,
+    )
+    return f"{prepared}；{executed}"

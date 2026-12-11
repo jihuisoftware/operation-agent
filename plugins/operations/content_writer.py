@@ -53,7 +53,15 @@ def turn(store, policy, day, stage, instruction, data, validate):
             state = "skipped"
         if isinstance(exc, (ValueError, RuntimeError, StageSkipped)):
             exc.args = (f"{LABELS[stage]}：{exc}",)
-        store.event("writing_error", {"stage": stage, "error": str(exc), "day": day})
+        store.event(
+            "writing_error",
+            {
+                "stage": stage,
+                "error": str(exc),
+                "turn_exit_reason": getattr(exc, "turn_exit_reason", None),
+                "day": day,
+            },
+        )
         raise
     finally:
         store.event(

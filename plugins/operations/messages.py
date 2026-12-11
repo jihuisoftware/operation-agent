@@ -283,7 +283,13 @@ def present(row, detailed=False):
     )
     from .message_review import display_state, review_record, retry_available
     result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
-    if detailed and row["status"] in ("review_pending", "review_queued", "review_verify", "handled"):
+    if detailed and row["status"] in (
+        "review_pending",
+        "review_approved",
+        "review_queued",
+        "review_verify",
+        "handled",
+    ):
         result["proposal"] = review_record(row) or None
         result["can_retry"] = retry_available(row)
     if "read_only" in row.keys():

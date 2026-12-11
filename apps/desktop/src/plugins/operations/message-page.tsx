@@ -183,6 +183,8 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           busy={batch}
           complete={(operation, count) => {
             if (operation === 'generate' && count > 0) navigate('state', 'flow_review')
+            if (operation === 'approve' && count > 0) navigate('state', 'flow_execute')
+            if (operation === 'execute' && count > 0) navigate('state', 'flow_executing')
             refresh()
           }}
           ctx={ctx}
@@ -191,6 +193,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           report={setNotice}
           setBusy={setBatch}
           source={source}
+          state={state}
         />
       </header>
       {notice && <p role="status">{notice}</p>}
@@ -259,7 +262,7 @@ function statusPrefix(row: Message) {
 
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
   if (!row.flow_state || !['reply','follow'].includes(row.kind)) return null
-  return <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only || row.state === 'review_queued'} stage={row.flow_state} />
+  return <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />
 }
 
 function MessageDetail({

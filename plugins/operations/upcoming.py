@@ -55,14 +55,18 @@ def queue_snapshot(store, day, steps, manual):
         claims = {tuple(row[:3]): row[3] for row in db.execute("""SELECT day,stage,slot,state FROM runs
             WHERE (day,stage,slot) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),
             json_extract(value,'$[2]') FROM json_each(?))""", (keys,))}
-        steps = [s for s in steps if key(s) not in claims]
+        from .plan_reruns import day_owner
+        held_days = {date for date in {s['day'] for s in steps} if day_owner(db, date)}
+        steps = [s for s in steps if key(s) not in claims and s['day'] not in held_days]
         manual = [s for s in manual if claims.get(key(s), 'pending') in ('pending', 'cancelled')]
         for step in manual:
             step['state'] = claims.get(key(step), 'pending')
-        for row in db.execute("""SELECT day,stage,slot FROM runs WHERE day BETWEEN ? AND ?
-                AND state='cancelled' AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%')""",
+        for row in db.execute("""SELECT day,stage,slot,state,detail FROM runs WHERE day BETWEEN ? AND ?
+                AND (state='cancelled' OR (state='skipped' AND detail LIKE '因整套计划已重跑%')) AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%')""",
                               (day.isoformat(), (day + timedelta(days=1)).isoformat())):
-            steps.append(item(*row, None, 'cancelled'))
+            step = item(*row[:3], None, row['state'])
+            step['intent'] = row['detail']
+            steps.append(step)
     for run in running:
         run['title'] = STEPS.get(run['stage'], (run['stage'],))[0]
         run['batch_id'] = run['slot'][7:] if run['slot'].startswith('manual:') else None

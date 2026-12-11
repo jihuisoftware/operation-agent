@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS collection_urls (
 CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, day TEXT NOT NULL, stage TEXT NOT NULL, slot TEXT NOT NULL,
  version INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL, started TEXT NOT NULL, ended TEXT,
  UNIQUE(day, stage, slot));
+CREATE TABLE IF NOT EXISTS plan_reruns (
+ id TEXT PRIMARY KEY, day TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
+ detail TEXT NOT NULL, created TEXT NOT NULL, ended TEXT);
+CREATE INDEX IF NOT EXISTS reruns_by_day ON plan_reruns(day,state);
 CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, day TEXT NOT NULL, version INTEGER NOT NULL,
  kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, result TEXT NOT NULL,
  created TEXT NOT NULL, UNIQUE(kind, target));
@@ -217,6 +221,10 @@ class Store:
         identity = uuid.uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            if slot.startswith(('daily:', 'poll:')):
+                from .plan_reruns import day_owner
+                if day_owner(db, day):
+                    return None
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
             if changed:

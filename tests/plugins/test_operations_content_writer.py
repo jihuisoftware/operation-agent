@@ -141,3 +141,36 @@ def test_agent_adapter_forwards_profile_transport_and_uses_owned_task(monkeypatc
     agent.run_conversation.assert_called_once_with("公开证据", usage_context={"task_id": "writing"})
     agent.close.assert_called_once_with()
     assert result.choices[0].finish_reason == "stop" and result.usage["total_tokens"] == 25
+
+
+def test_agent_adapter_preserves_turn_exit_reason(monkeypatch):
+    from unittest.mock import Mock
+    from plugins.operations.model_errors import ModelServiceUnavailable
+    from plugins.operations.writing_agent import complete
+
+    monkeypatch.setattr(
+        "hermes_cli.config.load_config_readonly",
+        lambda: {"model": {"default": "editor"}},
+    )
+    monkeypatch.setattr(
+        "hermes_cli.runtime_provider.resolve_runtime_provider",
+        lambda **_: {"provider": "local"},
+    )
+    agent = Mock()
+    agent.run_conversation.return_value = {
+        "completed": False,
+        "turn_exit_reason": "max_iterations_reached(1/1)",
+    }
+    monkeypatch.setattr("run_agent.AIAgent", Mock(return_value=agent))
+
+    with pytest.raises(ModelServiceUnavailable, match=r"max_iterations_reached"):
+        complete(
+            messages=[
+                {"role": "system", "content": "编辑说明"},
+                {"role": "user", "content": "公开证据"},
+            ],
+            timeout=12,
+            max_tokens=80,
+        )
+
+    agent.close.assert_called_once_with()

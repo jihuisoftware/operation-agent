@@ -10,7 +10,7 @@ from .policy import local_day
 from .topics import catalog
 
 INTERNAL = ("research", "organize", "analytics", "industry", "topics", "content")
-INBOX = {"comments": "reply", "dm": "dm", "follow": "follow"}
+INBOX = {"dm": "dm", "follow": "follow"}
 
 
 def valid_clock(value):
@@ -191,7 +191,9 @@ def candidates(store, policy, now):
         with store.connection() as db:
             oldest = db.execute(
                 """SELECT json_extract(p.data,'$.day') FROM objects p WHERE kind='daily_plan'
-                AND json_extract(p.data,'$.day')<=? AND NOT EXISTS (SELECT 1 FROM runs r WHERE
+                AND json_extract(p.data,'$.day')<=?
+                AND NOT EXISTS (SELECT 1 FROM plan_reruns b WHERE b.day=json_extract(p.data,'$.day') AND b.state!='expired')
+                AND NOT EXISTS (SELECT 1 FROM runs r WHERE
                 r.day=json_extract(p.data,'$.day') AND r.stage='report' AND r.slot='daily:close')
                 ORDER BY p.id LIMIT 1""",
                 (day,),
@@ -220,15 +222,11 @@ def candidates(store, policy, now):
             "SELECT coalesce(max(rowid),0) FROM runs WHERE day=? AND slot LIKE 'daily:%' AND stage NOT IN ('comments','report')",
             (day,),
         ).fetchone()[0]
-        received = db.execute(
-            "SELECT 1 FROM runs WHERE day=? AND slot=? AND state IN ('completed','needs_attention') LIMIT 1",
-            (day, slot),
-        ).fetchone()
     work = list(internal_slots(store, policy, day))
     polls = [(stage, slot) for stage in sorted(inbox, key=lambda stage: last.get(stage, 0))]
     # Alternate between production and inbox work when both remain eligible.
     ordered = polls + work if internal_last > max(last.values(), default=0) else work + polls
-    if policy["modules"]["comments"] and policy["allowed"]["comment"] and (not inbox or received):
+    if policy["modules"]["comments"] and policy["allowed"]["comment"]:
         ordered.insert(0, ("comments", "daily:outreach"))
     for stage, slot in ordered:
         yield day, stage, slot
@@ -244,7 +242,11 @@ def slot_states(store, policy, now, retry):
     version = store.policy()[0]
     seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
     with store.connection() as db:
+        from .plan_reruns import day_owner
+        held = day_owner(db, current_day)
         for day, stage, slot in candidates(store, policy, now):
+            if day == current_day and held:
+                continue
             if day == current_day and slot == seeded.get(stage):
                 continue
             prior = db.execute(
@@ -390,7 +392,7 @@ def today(store, now=None):
     if allowance["source"] >= allowance["source_limit"] and policy["modules"]["research"]:
         reasons.setdefault("research", []).append("已达到每日采集上限")
     online = store.online()
-    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "publish") or online)
+    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "comments", "publish") or online)
                   for _, stage, _, state, _ in slots)
     daily = {
         **window_state(store, policy, local, open_now),

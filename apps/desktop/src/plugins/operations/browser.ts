@@ -6,6 +6,7 @@ import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
 import { collectionPage, readCollection } from './collection-page'
+import { xhsCommentDom } from './comment-dom'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
 import { inspectLoginPage } from './login-page'
@@ -129,7 +130,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (operation === 'ready') {
       return pageScript(guest, execution, () => evaluateGuest(
         guest,
-        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()}))`
+        `(${xhsReady.toString()})(${JSON.stringify(data)}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()}))`
       ), `网页脚本：${data.phase}就绪`, sleep)
     }
 
@@ -145,7 +146,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
-      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (${xhsInteractionDom.toString()}), (${xhsImagesReady.toString()})${visual})`
+      `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
     ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation) ? check : undefined)
   }
 
@@ -311,6 +312,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       return { state: 'confirmed', evidence: '已在目标用户处确认关注关系', url: guest.getURL() }
     }
     payload.before_count = prepared.before_count
+    if (payload.kind === 'comment') {
+      payload.comment_baseline = prepared.comment_baseline
+      await ready('comment-submit')
+    }
     await trace.step('submit_interaction', async () => {
       await check()
 

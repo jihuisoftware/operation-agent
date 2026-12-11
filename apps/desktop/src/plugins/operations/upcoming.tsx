@@ -143,7 +143,7 @@ export function UpcomingOperations({ ctx, owner, focus }: { ctx: PluginContext; 
                     <details className="min-w-0 flex-1">
                       <summary className="cursor-pointer">
                         {stepTiming(step, data.timezone)} · {step.title} ·{' '}
-                        {step.state === 'cancelled' ? '已取消' : '待执行'}
+                        {step.state === 'cancelled' ? '已取消' : step.state === 'skipped' ? '已跳过' : '待执行'}
                       </summary>
                       <p className="mt-2 select-text">{step.intent}</p>
                       {step.readiness && !step.readiness.ready && (

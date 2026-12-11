@@ -206,6 +206,9 @@ def daily_steps(store, policy, now):
     day = local.date().isoformat()
     candidates = list(available(store, policy, now))
     days = dict.fromkeys([*(entry[0] for entry in candidates), day])
+    from .plan_reruns import day_owner
+    with store.connection() as db:
+        days = [date for date in days if not day_owner(db, date)]
     for date in days:
         view = (
             store

@@ -65,10 +65,10 @@ it('does not confuse a follower badge with a completed follow-back', () => {
 })
 
 it('requires a new visible reply instead of accepting identical old text', () => {
-  document.body.innerHTML = '<div class="comment-content">谢谢</div>'
-  const payload = { kind: 'comment', text: '谢谢', before_count: 1 }
+  document.body.innerHTML = '<div data-comment-id="reply"><div class="comment-content">谢谢</div></div>'
+  const payload = { kind: 'reply', target: 'reply', text: '谢谢', before_count: 1 }
   expect(xhsPage({ operation: 'interaction-result', payload })).toMatchObject({ state: 'unknown' })
-  document.body.insertAdjacentHTML('beforeend', '<div class="comment-content">谢谢</div>')
+  document.querySelector('[data-comment-id]')!.insertAdjacentHTML('beforeend', '<div class="comment-content">谢谢</div>')
   expect(xhsPage({ operation: 'interaction-result', payload })).toMatchObject({ state: 'confirmed' })
 })
 

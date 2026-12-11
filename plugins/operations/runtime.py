@@ -64,6 +64,11 @@ def tick(store=None, now=None, *, request_id=None, scheduled=False):
     if not store.lease(token):
         return "已有运营任务执行中"
     try:
+        from .plan_reruns import drain as drain_rerun
+        if not request_id:
+            rerun = drain_rerun(store, now)
+            if rerun is not None:
+                return rerun
         from .progress import bind
         bind(store, now, request_id)
         from .assistant_retry import drain as drain_retry
@@ -109,7 +114,10 @@ def _tick(store, now, *, one_stage=False):
     from .publication_plan import publish_due
     from .assistant_flow import eligible, daily_steps
     nodes = getattr(store, 'workflow_nodes', None)
-    permits_publish = nodes is None or any(node['id']=='publish' for node in eligible(store,day))
+    from .plan_reruns import day_owner
+    with store.connection() as db:
+        takeover = day_owner(db, day)
+    permits_publish = takeover or nodes is None or any(node['id']=='publish' for node in eligible(store,day))
     if permits_publish and publish_due(store, now) and one_stage:
         return '本轮已处理审核排期'
     for scheduled_day, stage, slot in daily_steps(store, policy, now):
@@ -153,11 +161,8 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
             return
         from functools import partial
         handlers = {"research": workflow.research, "organize": workflow.organize, "analytics": workflow.analytics, "industry": workflow.industry, "topics": workflow.topics, "content": workflow.produce, "publish": workflow.publish,
-                    "comments": partial(workflow.interact, kinds=("comment", "reply")),
+                    "comments": partial(workflow.interact, kinds=("comment",)),
                     "dm": partial(workflow.interact, kinds=("dm",)), "follow": partial(workflow.interact, kinds=("follow",))}
-        if stage == 'comments' and getattr(store, 'daily_slot', None):
-            kinds = ('comment',) if store.daily_slot == 'daily:outreach' else ('reply',)
-            handlers[stage] = partial(workflow.interact, kinds=kinds)
         if node:
             from .assistant_flow import CUSTOM, execute_custom, previous_outputs
             store.flow_inputs = [] if node['type'] in CUSTOM else previous_outputs(store,node)

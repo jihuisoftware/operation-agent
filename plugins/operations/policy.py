@@ -11,7 +11,7 @@ LIMITS = {"source": 10_000, "publish": 1, "comment": 5, "reply": 20, "dm": 10, "
 DEFAULT = {"schema_version": 5, "modules": {k: False for k in TIMES}, "enabled": False, "paused": False, "topic": "", "audience": "", "goal": "",
            "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "account_id": "", "timezone": "Asia/Shanghai",
            "sources": [], "rss_sources": [], "keywords": [], "knowledge": [], "follow_terms": [],
-           "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
+           "notification_platforms": ["xiaohongshu"], "receive_reactions": True, "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
            "work_start": "08:00", "work_end": "22:00", "draft_goal": 1, "inbox_interval": 180,
            "times": TIMES, "deadline": "", "priority": 1, "model_calls": DEFAULT_CALLS, **POLICY_DEFAULTS,
            "business_theme": "", "business_subtype": ""}
@@ -37,8 +37,26 @@ def receiving(policy, kind):
     return (selected.get(kind, policy['allowed'][kind]) if selected is not None else policy['allowed'][kind]) and policy['modules'][ACTION_MODULE[kind]]
 
 
+def notification_sources(policy):
+    receive = policy.get("receive") or {}
+    return [kind for kind, enabled in (
+        ("reply", receive.get("reply", policy["allowed"]["reply"])),
+        ("reaction", policy["receive_reactions"]),
+        ("follow", receive.get("follow", policy["allowed"]["follow"])),
+    ) if enabled]
+
+
 def stored_policy(value):
     result = {**DEFAULT, **value}
+    if "notification_platforms" not in value and "modules" in value:
+        # Preserve old effective reads without enabling new notification categories.
+        modules = value["modules"]
+        flags = result.get("receive") or result["allowed"]
+        reply = bool(modules.get("comments") and flags.get("reply"))
+        follow = bool(modules.get("follow") and flags.get("follow", result["allowed"].get("follow")))
+        result["modules"] = {**modules, "dm": bool(modules.get("dm") or reply or follow)}
+        result["receive"] = {"reply": reply, "follow": follow, "dm": bool(flags.get("dm"))}
+        result["receive_reactions"] = False
     budget = validate_model_budget(topic_config(value))
     result.update(model_budget_mode=budget['mode'], model_tokens=budget['tokens'])
     return result
@@ -50,6 +68,10 @@ def validate_policy(value):
     if value.get('schema_version', 5) != 5:
         raise ValueError('不支持旧运营规则，请重新配置')
     result = deepcopy(stored_policy(value))
+    platforms = result['notification_platforms']
+    if (not isinstance(platforms, list) or any(p not in ('xiaohongshu', 'zhihu') for p in platforms)
+            or len(set(platforms)) != len(platforms) or type(result['receive_reactions']) is not bool):
+        raise ValueError('通知接收配置无效')
     receive = result['receive']
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or
                                 any(type(v) is not bool for v in receive.values())):
