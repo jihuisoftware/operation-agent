@@ -43,7 +43,14 @@ def test_eval_policy_uses_isolated_comment_only_authorization(tmp_path):
 def test_runner_writes_ten_generation_and_review_records_without_live_models(
     tmp_path, monkeypatch
 ):
+    from agent.auxiliary_client import _scoped_key_env
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.delenv("COMMENT_EVAL_TEST_KEY", raising=False)
+    (tmp_path / ".env").write_text("COMMENT_EVAL_TEST_KEY=fixture\n", encoding="utf-8")
+
     def generate(_store, _policy, _day, _kind, candidates):
+        assert _scoped_key_env("COMMENT_EVAL_TEST_KEY") == "fixture"
         candidate = candidates[0]
         return {
             "actions": [
@@ -149,6 +156,7 @@ def test_model_failures_and_skips_use_isolated_usage_ledger(
         attempt.finish(response)
         return response
 
+    monkeypatch.setattr("plugins.operations.comment_generation.complete", respond)
     monkeypatch.setattr("agent.auxiliary_client.call_llm", respond)
     result = comment_eval.run()
     assert not (profile / "state.db").exists()
@@ -159,6 +167,36 @@ def test_model_failures_and_skips_use_isolated_usage_ledger(
     assert summary["generation_errors"] == generation_errors
     assert summary["judge_errors"] == judge_errors
     assert len((out / "comments.jsonl").read_text(encoding="utf-8").splitlines()) == 10
+
+
+@pytest.mark.parametrize("stage", ["generation", "judge"])
+def test_unavailable_model_preserves_first_case_and_summary(tmp_path, monkeypatch, stage):
+    from agent.auxiliary_unavailable import AuxiliaryClientUnavailable
+    from hermes_cli.auth import AuthError
+
+    def respond(**kwargs):
+        data = json.loads(kwargs["messages"][-1]["content"])
+        if stage == "judge" and data["kind"] == "comment":
+            proposal = {"id": data["candidates"][0]["id"], "text": "带把手的篮子方便整篮取放。"}
+            message = SimpleNamespace(content=json.dumps({"actions": [proposal]}))
+            return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+        if data["kind"] == "comment":
+            raise AuthError("模型凭据不可用")
+        raise AuxiliaryClientUnavailable("模型凭据不可用")
+
+    out = tmp_path / "out"
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profile"))
+    monkeypatch.setattr("sys.argv", ["run.py", "--out", str(out)])
+    monkeypatch.setattr("plugins.operations.model_auth.route_key", lambda _lane: "test")
+    monkeypatch.setattr("plugins.operations.comment_generation.complete", respond)
+    monkeypatch.setattr("agent.auxiliary_client.call_llm", respond)
+
+    assert comment_eval.run() == 1
+    record = json.loads((out / "comments.jsonl").read_text(encoding="utf-8"))
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["completed_cases"] == 1
+    assert summary["fatal_error"] == record[f"{stage}_error"] == "模型凭据不可用"
+    assert (record["comment"] is not None) == (stage == "judge")
 
 
 def test_question_statistics_counts_marks_without_scoring_them():

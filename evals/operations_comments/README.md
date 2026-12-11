@@ -1,12 +1,14 @@
 # 主动评论质量评测
 
-用运营插件当前生产提示词和配置模型，为 10 条原创候选笔记各生成一条主动评论，再让模型按固定 rubric 初评。它只评估文案，不执行互动。
+评测与生产共用主动评论入口。单轮 `AIAgent` 按当前运营提示词为 10 条原创候选笔记生成评论，可跳过不适合回应的笔记。每条生成的评论再交给独立的模型调用按固定维度评分。
 
 ## 运行
 
-先按项目开发环境说明激活环境，并确保当前 `HERMES_HOME` 已配置模型；从仓库根目录运行：
+从仓库根目录运行，选用启动运营桌面端和 Gateway 时的同一个 `HERMES_HOME`。脚本会从该目录加载模型配置和 `.env`。以下示例使用项目 README 中的 macOS 开发目录：
 
 ```sh
+export HERMES_HOME="$HOME/hermes-operations-dev"
+export HERMES_RUNTIME_DIR="$HERMES_HOME/tools"
 source ./activate
 python evals/operations_comments/run.py --out /tmp/operations-comment-eval
 ```

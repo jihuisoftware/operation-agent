@@ -73,6 +73,8 @@ def _judge(store, policy, day, candidate, text):
 
 
 def _evaluate_case(store, policy, day, candidate):
+    from agent.auxiliary_unavailable import AuxiliaryClientUnavailable
+    from hermes_cli.auth import AuthError
     from plugins.operations.comment_generation import generate_proposals
     from plugins.operations.model_errors import ModelOutputError, ModelServiceUnavailable
 
@@ -97,7 +99,7 @@ def _evaluate_case(store, policy, day, candidate):
         record["judge"] = _judge(store, policy, day, candidate, text)
     except ModelOutputError as exc:
         record[error_field] = str(exc)
-    except (ModelServiceUnavailable, ValueError) as exc:
+    except (AuthError, AuxiliaryClientUnavailable, ModelServiceUnavailable, ValueError) as exc:
         record[error_field] = str(exc)
         return record, str(exc)
     return record, None
@@ -115,6 +117,9 @@ def run():
     cases = json.loads((Path(__file__).with_name("cases.json")).read_text(encoding="utf-8"))
     if len(cases) != 10:
         raise ValueError("主动评论评测必须包含 10 条样本")
+    from hermes_cli.env_loader import load_hermes_dotenv
+
+    load_hermes_dotenv()
     from plugins.operations.policy import local_day
     from plugins.operations.store import Store
     records = []

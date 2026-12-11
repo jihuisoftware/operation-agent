@@ -1,4 +1,5 @@
 from plugins.operations import comment_generation, workflow
+from plugins.operations.writing_agent import complete
 
 
 def test_generation_uses_the_authorized_interaction_policy_and_candidate(monkeypatch):
@@ -9,7 +10,8 @@ def test_generation_uses_the_authorized_interaction_policy_and_candidate(monkeyp
         observed["authorization"] = (store, policy, kind)
         return authorized_policy
 
-    def generate(store, policy, day, instruction, data):
+    def generate(store, policy, day, instruction, data, *, completion):
+        assert completion is complete
         observed["generation"] = (store, policy, day, instruction, data)
         return {"actions": []}
 

@@ -15,7 +15,7 @@ def complete(*, messages, max_tokens, timeout):
     settings = model_config if isinstance(model_config, dict) else {"default": model_config}
     model = settings.get("default")
     if not model:
-        raise ModelServiceUnavailable("请先配置用于写稿的文本模型")
+        raise ModelServiceUnavailable("请先配置用于生成文案的文本模型")
     runtime = resolve_runtime_provider(
         requested=settings.get("provider"), target_model=model, explicit_base_url=settings.get("base_url")
     )
@@ -54,7 +54,7 @@ def complete(*, messages, max_tokens, timeout):
             or result.get("interrupted")
             or result.get("completed") is False
         ):
-            raise ModelServiceUnavailable(str(result.get("error") or "写稿 Agent 已中断"))
+            raise ModelServiceUnavailable(str(result.get("error") or "文案生成 Agent 已中断"))
         total = agent.session_total_tokens
         last_message = next(
             (m for m in reversed(result.get("messages") or []) if m.get("role") == "assistant"), {}

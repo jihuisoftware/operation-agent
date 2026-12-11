@@ -1,7 +1,11 @@
 """Prompt and generation path for proactive comments on selected notes."""
 
+from .writing_agent import complete
+
 INSTRUCTION = (
-    "为值得回应的候选笔记拟写主动评论。优先用陈述句，接住笔记里一个具体细节，"
+    "适当添加语气词，不要机械呆板地光是分析，去掉书面用语。"
+    "回复最多分三段，通常一到两句话；不加句号和问号，语言简洁、自然、口语化，避免官方腔、客服腔、营销腔和明显的AI表达。"
+    "为值得回应的候选笔记拟写主动评论。各种句式轮换，接住笔记里一个具体细节，不要重复笔记原文"
     "说清它为什么有用；作者在征求建议时，有依据就直接给一条具体建议。"
     "只有缺少一项会实质改变判断的信息，而且作者能回答时，才问一个简短的问题。"
     "一句话已经说清楚就收住，不要为了互动再追加问题，也不要让多条评论反复追问同一件事。"
@@ -25,4 +29,5 @@ def generate_proposals(store, policy, day, kind, candidates):
             "policy": model_policy(store, policy, kind),
             "candidates": candidates,
         },
+        completion=complete,
     )

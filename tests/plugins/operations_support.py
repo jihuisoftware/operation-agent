@@ -69,7 +69,7 @@ def mock_content_model(monkeypatch, respond):
 def mock_writer_transport(monkeypatch, provider):
     import json
     from types import SimpleNamespace
-    from plugins.operations import content_writer
+    from plugins.operations import comment_generation, content_writer
 
     def respond(**kwargs):
         messages = kwargs['messages']
@@ -80,3 +80,4 @@ def mock_writer_transport(monkeypatch, provider):
                                usage={'total_tokens': 20})
 
     monkeypatch.setattr(content_writer, 'complete', respond)
+    monkeypatch.setattr(comment_generation, 'complete', provider)

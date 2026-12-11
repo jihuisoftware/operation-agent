@@ -42,7 +42,7 @@ def engagement(tmp_path, monkeypatch):
         assert operation == "interact"
         return {"state": "confirmed", "evidence": "模拟回执"}
 
-    def model(owner, p, when, prompt, data):
+    def model(owner, p, when, prompt, data, *, completion=None):
         kind = data["kind"]
         calls.append(("model", kind))
         if "allowed" in data:
