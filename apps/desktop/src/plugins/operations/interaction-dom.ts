@@ -1,5 +1,7 @@
+import { xhsCommentDom } from './comment-dom'
+
 /** Shared read-only inventory/readiness logic inside the isolated platform page. */
-export function xhsInteractionDom(kind: string) {
+export function xhsInteractionDom(kind: string, commentDom = xhsCommentDom) {
   const text = (element: Element) => (element.textContent || '').trim()
 
   const visible = (element: Element) => {
@@ -75,13 +77,13 @@ export function xhsInteractionDom(kind: string) {
   const matchesNote = (target: string) => target.startsWith('note:') && location.pathname.split('/').filter(Boolean).at(-1) === target.slice(5)
   const followsMe = (root: Element) => {
     const controls = all('button,[role="button"],a,span,div', root)
-    if (controls.some(element => /^(关注了你|已关注你|互相关注)$/.test(text(element)))) return true
+    if (controls.some(element => /^(关注了你|已关注你|互相关注)$/.test(text(element)))) { return true }
     const panel = root.closest('[role="dialog"]')
     return !!panel && all('h1,h2,h3,[role="heading"]', panel).some(el => text(el) === '粉丝') &&
       controls.some(el => text(el) === '回关' && el.matches('button,[role="button"]'))
   }
   const alreadyFollowing = (root: Element) => all('button,[role="button"],a,span', root).some(element => /^(互相关注|已关注)$/.test(text(element)))
 
-  return { rows: [...unique.values()], unidentified: rows.filter(row => !identifier(row)).length, identifier, noteLink, followsMe, alreadyFollowing, matchesNote, unavailable,
+  return { comment: commentDom, rows: [...unique.values()], unidentified: rows.filter(row => !identifier(row)).length, identifier, noteLink, followsMe, alreadyFollowing, matchesNote, unavailable,
     empty: emptyPatterns[kind]?.test(body) === true, blank: !body.trim() }
 }
