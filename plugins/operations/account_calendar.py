@@ -44,7 +44,17 @@ def saved_calendar(store, db):
         else "SELECT data FROM objects WHERE id=?",
         (key,),
     ).fetchone()
-    return json.loads(row[0]) if row else None
+    if not row:
+        return None
+    return normalized_calendar(json.loads(row[0]))
+
+
+def normalized_calendar(value):
+    return {
+        "mode": "fixed",
+        "delay_minutes": 60,
+        **value,
+    }
 
 
 def action_limit(store, db, kind, limits):
@@ -65,8 +75,10 @@ def settings(store, db, policy):
         else policy["limits"]
     )
     return {
+        "mode": "fixed",
         "timezone": limits.get("_timezone", policy["timezone"]),
         "slots": ["10:00"],
+        "delay_minutes": 60,
         "limit": limits["publish"],
         "revision": 0,
     }
@@ -74,9 +86,19 @@ def settings(store, db, policy):
 
 def configure(store, body):
     _, policy = store.policy()
-    slots, limit = body.get("slots"), body.get("limit")
-    if not isinstance(slots, list) or len(slots) > 48 or not all(valid_clock(s) for s in slots):
-        raise ValueError("发布时间应为 HH:MM，每账号最多 48 个时段")
+    mode, slots, limit = body.get("mode", "fixed"), body.get("slots"), body.get("limit")
+    delay_minutes = body.get("delay_minutes", 60)
+    if mode not in ("fixed", "delay"):
+        raise ValueError("排期方式应为固定时段或审核后延迟")
+    if (
+        not isinstance(slots, list)
+        or len(slots) > 48
+        or not all(valid_clock(s) for s in slots)
+        or (mode == "fixed" and not slots)
+    ):
+        raise ValueError("固定发布时间应为 HH:MM，每账号最多 48 个时段")
+    if type(delay_minutes) is not int or not 1 <= delay_minutes <= 10080:
+        raise ValueError("审核后延迟应为 1 至 10080 分钟")
     if type(limit) is not int or not 0 <= limit <= 1000:
         raise ValueError("账号每日发布额度应为 0 至 1000")
     try:
@@ -91,8 +113,10 @@ def configure(store, body):
             raise ValueError("账号或发布设置已变化，请刷新")
         value = {
             "revision": current["revision"] + 1,
+            "mode": mode,
             "timezone": body["timezone"],
             "slots": sorted(set(slots)),
+            "delay_minutes": delay_minutes,
             "limit": limit,
         }
         args = ("publish-calendar:" + account, encoded(value))
@@ -224,7 +248,13 @@ def allocation(store, db, policy, now, release, *, requested=None):
     selected_limit = config["limit"] if config["revision"] else None
     if not policy["limits"]["publish"]:
         return None, "运营计划中本主题的每日图文发布上限为 0"
-    if (not config["slots"] and requested is None) or not config["limit"]:
+    if not config["limit"]:
+        return None, "等待设置可用的发布时段或额度"
+    if (
+        requested is None
+        and config["mode"] == "fixed"
+        and not config["slots"]
+    ):
         return None, "等待设置可用的发布时段或额度"
     own = [r for r in entries(db) if r["content_id"] != release["content_id"]]
     account = account_key(store, db)
@@ -260,13 +290,32 @@ def allocation(store, db, policy, now, release, *, requested=None):
             shared_days[datetime.fromisoformat(charged_day).date()] += count
     from .automatic_schedule import topic_capacity
 
-    slots = (datetime.fromisoformat(f"{local.date() + timedelta(days=offset)}T{clock}").replace(tzinfo=zone)
-             for offset in range(366) for clock in config["slots"])
-    for slot in (slots if requested is None else (requested.astimezone(zone),)):
+    if requested is not None:
+        slots = (requested.astimezone(zone),)
+        allow_past = False
+    elif config["mode"] == "delay":
+        reviewed = release.get("reviewed_at")
+        try:
+            target = datetime.fromisoformat(reviewed) if reviewed else now
+        except (TypeError, ValueError):
+            target = now
+        first = (target + timedelta(minutes=config["delay_minutes"])).astimezone(zone)
+        slots = (first + timedelta(minutes=offset) for offset in range(10081))
+        allow_past = True
+    else:
+        slots = (
+            datetime.fromisoformat(
+                f"{local.date() + timedelta(days=offset)}T{clock}"
+            ).replace(tzinfo=zone)
+            for offset in range(366)
+            for clock in config["slots"]
+        )
+        allow_past = False
+    for slot in slots:
         day = slot.date()
         utc = slot.astimezone(UTC)
         if (
-            utc <= now
+            (utc <= now and not allow_past)
             or utc in reserved
             or utc.astimezone(zone).replace(tzinfo=None) != slot.replace(tzinfo=None)
         ):

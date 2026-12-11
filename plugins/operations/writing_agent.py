@@ -54,7 +54,14 @@ def complete(*, messages, max_tokens, timeout):
             or result.get("interrupted")
             or result.get("completed") is False
         ):
-            raise ModelServiceUnavailable(str(result.get("error") or "写稿 Agent 已中断"))
+            reason = (
+                result.get("error")
+                or result.get("turn_exit_reason")
+                or "写稿 Agent 已中断"
+            )
+            error = ModelServiceUnavailable(str(reason))
+            error.turn_exit_reason = result.get("turn_exit_reason")
+            raise error
         total = agent.session_total_tokens
         last_message = next(
             (m for m in reversed(result.get("messages") or []) if m.get("role") == "assistant"), {}

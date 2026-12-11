@@ -84,7 +84,15 @@ it('saves publication slots for the displayed account and revision', async () =>
   await waitFor(() =>
     expect(rest).toHaveBeenCalledWith('/account/publication-calendar', {
       method: 'PUT',
-      body: { ...calendar, slots: ['10:00', '18:00'] }
+      body: {
+        account: 'a',
+        revision: 3,
+        mode: 'fixed',
+        timezone: 'Asia/Shanghai',
+        limit: 2,
+        slots: ['10:00', '18:00'],
+        delay_minutes: 60
+      }
     })
   )
 })
