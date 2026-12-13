@@ -82,6 +82,20 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       '互动对象'
     )
 
+  const conversation = (root:HTMLElement) => {
+    const panel = root.closest<HTMLElement>('[data-conversation-id]')
+    if (!panel || !payload.item?.thread_id || panel.dataset.conversationId !== payload.item.thread_id ||
+        root.dataset.direction !== 'incoming' || text(root) !== payload.item.text) {
+      throw new Error('无法核对私信会话和原消息，请人工处理')
+    }
+    if (all('[data-message-id]',panel).filter(row=>row.dataset.messageId===payload.target).length!==1) {
+      throw new Error('私信标识不唯一')
+    }
+    return panel
+  }
+  const outgoingCount = (root:HTMLElement) =>
+    all('[data-message-id][data-direction="outgoing"]',conversation(root)).filter(row=>text(row)===payload.text).length
+
   const validatePost = () => {
     const title = unique(all('input[placeholder*="标题"],textarea[placeholder*="标题"]'), '标题') as HTMLInputElement
     const body = unique(all('[contenteditable="true"],textarea[placeholder*="正文"]'), '正文')
@@ -189,17 +203,18 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       const list = items()
         .map(element => ({
           id: identifier(element),
-          text: text(element).slice(0, 2000),
+          text: payload.kind === 'dm' && text(element).length > 2000 ? '' : text(element).slice(0, 2000),
           url:
             payload.kind === 'comment'
               ? noteLink(element)?.href
               : element.querySelector<HTMLAnchorElement>('a[href*="/user/profile/"]')?.href,
+          thread_id: payload.kind === 'dm' ? element.closest<HTMLElement>('[data-conversation-id]')?.dataset.conversationId : undefined,
           direction: payload.kind === 'dm' ? element.getAttribute('data-direction') : undefined,
           inbound: payload.kind === 'dm' && element.getAttribute('data-direction') === 'incoming',
           follows_me: payload.kind === 'follow' && inventory().followsMe(element),
           already_following: payload.kind === 'follow' && inventory().alreadyFollowing(element)
         }))
-        .filter(item => item.id)
+        .filter(item => item.id && (payload.kind !== 'dm' || (item.inbound && item.thread_id?.trim() && item.text)))
 
       if (!list.length && !inventory().empty) {
         throw new Error('未识别到稳定条目或明确空列表，页面结构需要人工核对')
@@ -289,6 +304,15 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
       return { state: 'unknown', evidence: '没有取得与账号及内容一致的公开笔记证据', url: location.href }
     },
+    'verify-direct-reply': () => {
+      const panel = conversation(findItem())
+      const matches = all('[data-message-id][data-direction="outgoing"]', panel).filter(row =>
+        row.closest('[data-conversation-id]') === panel && row.dataset.messageId && row.dataset.replyTo === payload.target &&
+        text(row) === payload.text)
+      return matches.length === 1
+        ? { state: 'confirmed', evidence: '原会话中发现唯一引用此来信且答复一致的发出记录' }
+        : { state: 'unknown', evidence: '未找到唯一对应的答复，请人工核对原会话' }
+    },
     'prepare-interaction': () => {
       if (payload.kind === 'comment') { return inventory().comment(payload).prepare(setText) }
       const root = findItem()
@@ -302,13 +326,13 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       }
 
       const editor = unique(
-        all('textarea,input[placeholder*="评论"],[contenteditable="true"]', payload.kind === 'dm' ? document : root),
+        all('textarea,input[placeholder*="评论"],[contenteditable="true"]', payload.kind === 'dm' ? conversation(root) : root),
         '回复输入框'
       )
 
       setText(editor, payload.text)
 
-      const before_count = all('[data-message-id],.comment-content,.content', root).filter(
+      const before_count = payload.kind === 'dm' ? outgoingCount(root) : all('[data-message-id],.comment-content,.content', root).filter(
         e => text(e) === payload.text
       ).length
 
@@ -323,7 +347,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
         button('回关', root).click()
       } else {
         const editor = unique(
-          all('textarea,input[placeholder*="评论"],[contenteditable="true"]', payload.kind === 'dm' ? document : root),
+          all('textarea,input[placeholder*="评论"],[contenteditable="true"]', payload.kind === 'dm' ? conversation(root) : root),
           '回复输入框'
         ) as HTMLInputElement
 
@@ -331,7 +355,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
           throw new Error('发送前文本核对不一致')
         }
 
-        button('发送', payload.kind === 'dm' ? document : root).click()
+        button('发送', payload.kind === 'dm' ? conversation(root) : root).click()
       }
 
       return { state: 'submitted' }
@@ -340,6 +364,10 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       if (payload.kind === 'comment') { return inventory().comment(payload).result() }
       const root = findItem()
 
+      if (payload.kind === 'dm') {
+        return outgoingCount(root)>payload.before_count ? {state:'confirmed',evidence:'原会话已出现对应的发出消息'} :
+          {state:'unknown',evidence:'尚未核对到原会话发送回执'}
+      }
       const sent =
         payload.kind === 'follow'
           ? inventory().alreadyFollowing(root)

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from plugins.operations import messages, workflow
+from plugins.operations import messages, workflow, notification_intake
 from plugins.operations.execution_pause import ExecutionPaused
 from plugins.operations.store import Store
 
@@ -21,6 +21,7 @@ def engagement(tmp_path, monkeypatch):
         inbox_interval=30,
         enabled=True,
         knowledge=["九点开放"],
+        receive_reactions=False,
         receive={"reply": True, "dm": True},
     )
     policy["modules"].update(comments=True, dm=True)
@@ -38,7 +39,7 @@ def engagement(tmp_path, monkeypatch):
         kind = payload["kind"]
         calls.append((operation, kind))
         if operation == "inbox":
-            return {"items": [{"id": kind, "text": "几点开放", "inbound": kind == "dm"}]}
+            return {"account_id":"me","notification_source":kind,"items": [{"id": kind, "text": "几点开放", "inbound": kind == "dm"}]}
         assert operation == "interact"
         return {"state": "confirmed", "evidence": "模拟回执"}
 
@@ -50,6 +51,7 @@ def engagement(tmp_path, monkeypatch):
         return {"actions": [{"id": kind, "text": "九点开放", "knowledge_ids": [0]}]}
 
     monkeypatch.setattr(workflow, "browser", browser)
+    monkeypatch.setattr(notification_intake, "browser", lambda *args: workflow.browser(*args))
     monkeypatch.setattr(workflow, "generate", model)
     return store, policy, version, day, calls
 
@@ -132,22 +134,22 @@ def test_scheduled_tick_reads_both_sources_then_dispatches_only_one_stage(engage
     assert calls.count(('interact','comment')) == 1
     with store.connection() as db:
         assert {tuple(r) for r in db.execute('SELECT stage,slot,state FROM runs')} == {
-            ('comments','poll:15:00','completed'), ('dm','poll:15:00','completed'), ('comments','daily:outreach','completed')
+            ('dm','poll:15:00','completed'), ('comments','daily:outreach','completed')
         }
 
 
 @pytest.mark.parametrize(
-    "selected,expected",
-    [(["comment"], []), (["comment", "dm"], []), (["comment", "reply", "dm"], ["reply"])],
+    "selected",
+    [["comment"], ["comment", "dm"], ["comment", "reply", "dm"]],
 )
-def test_debug_only_prefetches_selected_sources(engagement, selected, expected):
+def test_debug_comment_does_not_open_separately_scheduled_notifications(engagement, selected):
     store, policy, version, day, calls = engagement
     store.debug_id = "debug:selected"
     store.put(
         "debug_run", {"day": day, "steps": [{"id": k, "state": "pending"} for k in selected]}, store.debug_id
     )
     workflow.interact(store, policy, day, version, kinds=("comment",))
-    assert [kind for op, kind in calls if op == "inbox"] == [*expected, "comment"]
+    assert [kind for op, kind in calls if op == "inbox"] == ["comment"]
 
 
 def test_three_inboxes_are_saved_before_an_outbound_comment_failure(engagement, monkeypatch):
@@ -159,7 +161,7 @@ def test_three_inboxes_are_saved_before_an_outbound_comment_failure(engagement, 
     def browser(store, op, payload, action_id=None):
         if op == 'inbox' and payload['kind'] == 'follow':
             calls.append((op,'follow'))
-            return {'items':[{'id':'fan','follows_me':True,'text':'摄影'}]}
+            return {'account_id':'me','notification_source':'follow','items':[{'id':'fan','follows_me':True,'text':'摄影'}]}
         if op == 'interact' and payload['kind'] == 'comment':
             raise ExecutionPaused({'error':'输入框不可用'})
         return original(store, op, payload, action_id)

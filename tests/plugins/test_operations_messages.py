@@ -76,9 +76,15 @@ def test_two_topics_one_owner_and_transfer_never_sends(tmp_path):
     assert moved["state"] == "manual" and moved["history"][-1]["request"]["from"] == source.scope["id"]
 
 
+def empty_notifications(store,kind,payload):
+    assert kind=="inbox" and payload["notification_source"] in ("reply","follow")
+    return {"account_id":"me","notification_source":payload["notification_source"],"items":[]}
+
+
 def test_proposal_generation_failure_can_retry_without_sending(tmp_path, monkeypatch):
     store = Store(tmp_path / "topic.db")
-    p,v = configured(store, "dm")
+    p,v=configured(store,"reply")
+    monkeypatch.setattr("plugins.operations.notification_intake.browser",empty_notifications)
     messages.read_items(store,"reply","me",[{"id":"r","text":"几点开门"}],auto=False,day=local_day(p))
     def offline(*_):
         raise TimeoutError("模型超时")
@@ -187,6 +193,11 @@ def test_api_filters_and_conflicts_are_scoped(tmp_path, monkeypatch):
 def test_repeated_debug_uses_stored_notifications_without_regenerating(tmp_path,monkeypatch):
     store=Store(tmp_path/"debug.db")
     p,v=configured(store,"reply")
+    p["modules"]["follow"]=True
+    p["receive"]["follow"]=True
+    v=store.configure(p,v)
+    from devtools.operations_debug import invoke
+    monkeypatch.setattr("plugins.operations.notification_intake.browser",lambda *args:pytest.fail("调试只处理已保存通知"))
     messages.read_items(store,"follow","me",[{"id":"fan","follows_me":True}],auto=False,day=local_day(p))
     messages.read_items(store,"reaction","me",[{"id":"like","text":"赞了笔记"}],auto=False,day=local_day(p))
     calls=[]
@@ -195,7 +206,7 @@ def test_repeated_debug_uses_stored_notifications_without_regenerating(tmp_path,
         return {"actions":[],"reply":"","reason":"无需操作"}
     monkeypatch.setattr(workflow,"generate",propose)
     for _ in range(2):
-        scan(store,"dm",p,v)
+        assert invoke(store,"dm",p,local_day(p),v)["state"]=="completed"
     assert calls==["follow"] and messages.listing(store,state="flow_review")["total"]==1
 
 

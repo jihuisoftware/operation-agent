@@ -62,10 +62,14 @@ export function zhihuRows() {
 }
 
 export async function receiveZhihu(command: BrowserCommand, guest: Guest, api: Api, context: BrowserExecution, sleep: (ms: number) => Promise<unknown>) {
+  const requested:unknown=command.payload.notification_sources
+  if(!Array.isArray(requested)||!requested.length||requested.some(source=>typeof source!=='string'||!Object.hasOwn(zhihuSources,source))){
+    throw new Error('请在运营计划中确认知乎通知来源')
+  }
   const check = async () => {
     context.assert()
     const state = await api<OperationsState>('/policy')
-    if (!state.policy.enabled || state.policy.paused || state.web_held || state.version !== command.payload.policy_version) {
+    if (!state.policy.notification_platforms?.includes('zhihu') || !state.policy.enabled || state.policy.paused || state.web_held || state.version !== command.payload.policy_version) {
       throw new Error('知乎收件已暂停或规则已变化')
     }
   }
@@ -79,6 +83,7 @@ export async function receiveZhihu(command: BrowserCommand, guest: Guest, api: A
   const account = await identity()
   const groups: Record<string, unknown[]> = {}
   for (const [source, label] of Object.entries(zhihuSources)) {
+    if(!requested.includes(source))continue
     await check()
     const tab = (select: boolean) => run(`(${zhihuTab.toString()})(${JSON.stringify(label)},${select})`)
     await wait(() => tab(true), Boolean)

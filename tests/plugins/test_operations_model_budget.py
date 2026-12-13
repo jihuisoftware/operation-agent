@@ -328,7 +328,7 @@ def test_topic_budget_save_is_independent_of_queued_work_and_stale_plans(configu
 
 def test_topic_overrides_are_checked_per_call_under_an_explicit_shared_limit(configured):
     from plugins.operations.model_budget_settings import read_topic, save_topic
-    sibling_scope = configured.workspace.create('另一个业务')
+    sibling_scope = configured.workspace.create('同一业务的另一主题', business=configured.scope['business_id'])
     sibling = configured.workspace.store(sibling_scope['business_id'], sibling_scope['topic_id'])
     configure(sibling, enabled=True, goal='其他主题', modules=configured.policy()[1]['modules'])
     shared = read(configured)

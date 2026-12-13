@@ -5,7 +5,7 @@ from .policy import now_iso
 from .store import encoded
 
 
-def resolve(store, identity, state, evidence, *, actor='本机操作员', expected=None):
+def resolve(store, identity, state, evidence, *, actor='本机操作员', expected=None, dm_request=None):
     if state not in {'published', 'confirmed', 'confirmed_not_published', 'failed'} or not isinstance(evidence, str) or not evidence.strip():
         raise ValueError('请选择核对结果并填写证据或说明')
     if len(evidence) > 8000:
@@ -23,6 +23,12 @@ def resolve(store, identity, state, evidence, *, actor='本机操作员', expect
         from .assistant_scope import fingerprint
         if expected and fingerprint(dict(row)) != expected:
             raise ValueError('核验记录已变化，请刷新')
+        if row["kind"]=="dm":
+            from .direct_messages import matched_action
+            if not dm_request or matched_action(store,db,dm_request)!=identity:
+                raise ValueError("请在私信页核对原会话")
+        elif dm_request is not None:
+            raise ValueError("私信动作不匹配")
         previous = json.loads(row['result'])
         command = db.execute("SELECT id FROM commands WHERE action_id=? AND kind='publish' ORDER BY rowid DESC LIMIT 1", (identity,)).fetchone()
         conclusion = {'id': uuid.uuid4().hex, 'action_id': identity, 'state': state,
@@ -35,5 +41,9 @@ def resolve(store, identity, state, evidence, *, actor='本机操作员', expect
         db.execute("UPDATE commands SET state='cancelled' WHERE kind='verify' AND state='queued' AND json_extract(payload,'$.verification_action_id')=?", (identity,))
         from .review_queue import load, save
         save(db, identity, {**load(db, identity), 'action_id': identity, 'state': 'manual', 'command_id': None, 'next_check_at': None})
-        db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'manual_resolution', ?)", (conclusion['at'], encoded(conclusion)))
+        if row['kind']=='dm':
+            from .workspace_execution import sync_actions
+            sync_actions(store,db)
+        log={**conclusion,'evidence':'私信页人工核对'} if row['kind']=='dm' else conclusion
+        db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'manual_resolution', ?)", (conclusion['at'], encoded(log)))
     return conclusion

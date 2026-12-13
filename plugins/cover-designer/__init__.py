@@ -22,7 +22,9 @@ def generate(args, **kwargs):
         font = cover_font(design)
         if not font:
             raise ValueError('缺少中文字体')
-        raw, _ = render(design, font)
+        from .cover_typography import validate_title_area
+        raw, layout = render(design, font)
+        validate_title_area(layout)
         (folder / 'cover.png').write_bytes(raw)
         return json.dumps({'ticket': ticket})
     if spec['phase'] == 'generate_background':

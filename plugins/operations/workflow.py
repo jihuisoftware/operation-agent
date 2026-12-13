@@ -9,7 +9,7 @@ from .outcomes import StageSkipped
 
 
 def browser(store, kind, payload, action_id=None):
-    if payload.get("kind") == "dm":
+    if payload.get("kind") == "dm" and not (kind=="inbox" and payload.get("operator_dm")=="receive"):
         raise ValueError("互动仅处理平台通知")
     from .execution_pause import guard, ExecutionPaused, CODES, pause
     if not payload.get('resume_probe'):
@@ -33,7 +33,8 @@ def browser(store, kind, payload, action_id=None):
         if command["state"] == "done":
             if result.get("error"):
                 raise ValueError(result["error"])
-            store.progress("已收到桌面执行回执", {"operation": kind, "action_id": action_id, "result": result})
+            receipt = {"count": len(result.get("items", []))} if payload.get("kind") == "dm" else result
+            store.progress("已收到桌面执行回执", {"operation": kind, "action_id": action_id, "result": receipt})
             return result
         if command["state"] in {"cancelled", "unknown"}:
             raise ValueError("桌面执行中断或结果不明，请核对后处理")
@@ -116,7 +117,7 @@ def publish(store, policy, day, version, *, content_id=None):
 
 
 def interact(store, policy, day, version, *, kinds=("comment",)):
-    from .notification_intake import scheduled
+    from .notification_intake import scheduled,receive_selected
     from .message_review import prepare_notifications
     from .debug_authorization import action_limit, allowed
     from .comment_generation import generate_proposals
@@ -127,7 +128,14 @@ def interact(store, policy, day, version, *, kinds=("comment",)):
     if kinds == ("reply",):
         return scheduled(store, policy, day, version, sources=("reply",))
     if kinds == ("follow",):
+        if not policy["modules"]["dm"]:
+            return scheduled(store, policy, day, version, sources=("follow",))
         return prepare_notifications(store, policy, day, version, sources=("follow",))
+    if "comment" in kinds and "reply" in kinds:
+        try:
+            receive_selected(store,policy,version,("reply","follow"))
+        except ValueError as exc:
+            raise ValueError(f"收件未完成，暂不提交评论：{exc}") from exc
     kinds = ["comment"] if "comment" in kinds and allowed(store, policy, "comment") else []
     account = resolve_account(store, policy) if kinds else ""
     results = []

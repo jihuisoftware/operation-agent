@@ -151,15 +151,21 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
 function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>) {
   const sources = {
     reply: policy.receive?.reply ?? policy.allowed.reply,
-    dm: policy.receive?.dm ?? policy.allowed.dm,
+    dm: policy.receive?.dm ?? false,
     follow: policy.receive?.follow ?? policy.allowed.follow
   }
 
+  const platforms: NonNullable<Policy['notification_platforms']> = policy.notification_platforms ?? ['xiaohongshu']
   const permissions = [
     {
       kind: 'reply' as const,
       receiveLabel: '接收评论/@通知',
       actionLabel: '允许审核后回复评论/@'
+    },
+    {
+      kind: 'dm' as const,
+      receiveLabel: '允许手动接收小红书私信',
+      actionLabel: '允许逐条确认后发送已核实答复'
     },
     {
       kind: 'follow' as const,
@@ -170,6 +176,20 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
 
   return (
     <div className="space-y-2">
+      {(policy.modules.dm||policy.modules.follow)&&<fieldset className="flex flex-wrap gap-4">
+        <legend>允许接收和处理通知的平台</legend>
+        {([['xiaohongshu','小红书'],['zhihu','知乎']] as const).map(([id,label])=>
+          <label className="flex items-center gap-2" key={id}>
+            <Checkbox checked={platforms.includes(id)} onCheckedChange={checked=>change({...policy,
+              notification_platforms:checked===true?[...new Set([...platforms,id])]:platforms.filter(p=>p!==id)})}/>
+            {label}
+          </label>)}
+        {policy.modules.dm&&<label className="flex items-center gap-2">
+          <Checkbox checked={policy.receive_reactions??true} onCheckedChange={checked=>change({...policy,receive_reactions:checked===true})}/>
+          接收赞和收藏
+        </label>}
+        <p className="w-full text-sm">平台关闭后，历史通知也会停止自动处理。小红书私信单独授权。</p>
+      </fieldset>}
       {permissions
         .filter(({ kind }) => policy.modules[actionModules[kind]])
         .map(({ kind, receiveLabel, actionLabel }) => (
@@ -188,7 +208,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
                     },
                     allowed: {
                       ...policy.allowed,
-                      [kind]: enabled && policy.allowed[kind]
+                      [kind]: enabled && kind !== 'dm' && policy.allowed[kind]
                     }
                   })
                 }}

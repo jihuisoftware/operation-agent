@@ -25,7 +25,7 @@ def is_probe(command):
 def revalidate(directory, body):
     account, worker, epoch, request = (_text(body, key) for key in ('account_id', 'worker', 'wake_epoch', 'request_id'))
     catalog = directory.catalog()
-    businesses = {b['id'] for b in catalog['businesses'] if b['account'] == account and not b['archived']}
+    businesses = {b['id'] for b in catalog['businesses'] if b['id'] == catalog['current_business_id'] and b['account'] == account and not b['archived']}
     topic = next((t for t in catalog['topics'] if t['business_id'] in businesses and not t['archived']), None)
     if not topic:
         raise ValueError('当前Profile没有此账号的可用主题')

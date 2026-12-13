@@ -210,8 +210,8 @@ def create(directory, body):
         project = register_folder(db, path, business, name, body.get("project_id"))
         Store(directory.root / filename)
         db.execute("ATTACH DATABASE ? AS new_topic", (str(directory.root / filename),))
-        account = uuid.uuid4().hex
-        db.execute("INSERT INTO accounts(id) VALUES (?)", (account,))
+        from .business_run import account as shared_account, select
+        account = shared_account(directory, db)
         db.execute(
             "INSERT INTO businesses(id,name,category,account) VALUES (?,?,?,?)",
             (business, name, category, account),
@@ -228,6 +228,7 @@ def create(directory, body):
             "INSERT INTO business_folders VALUES (?,?,?,?,?)",
             (business, str(path), project, token.hex, signature),
         )
+        select(directory, db, business, body.get("expected_epoch"))
     return result
 
 

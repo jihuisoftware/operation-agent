@@ -1,0 +1,13 @@
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS operator_tasks(id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,day TEXT NOT NULL,
+ stage TEXT NOT NULL,slot TEXT NOT NULL,policy_version INTEGER NOT NULL,state TEXT NOT NULL,
+ reason TEXT NOT NULL,instruction TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 1,
+ updated TEXT NOT NULL,UNIQUE(epoch,day,stage,slot));
+CREATE TABLE IF NOT EXISTS operator_targets(task_id TEXT PRIMARY KEY REFERENCES operator_tasks(id),data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS operator_evidence_runs ON events(json_extract(data,'$.run_id'), id)
+ WHERE kind IN ('operator_evidence','content_reused');
+CREATE INDEX IF NOT EXISTS operator_manuscript_runs ON objects(json_extract(data,'$.run_id'))
+ WHERE kind='content';
+CREATE INDEX IF NOT EXISTS operator_changes_by_day ON events(json_extract(data,'$.day'),id)
+ WHERE kind='operator_plan_change';
+"""

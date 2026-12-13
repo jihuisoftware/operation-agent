@@ -51,3 +51,20 @@ it('refuses ambiguous DM entries and excludes an external or notification link w
   expect(xhsPage({ operation: 'open-messages', payload: { kind: 'dm' } })).toMatchObject({ opened: false, reason: expect.stringContaining('2 个') })
   expect(click).not.toHaveBeenCalled()
 })
+
+it('requires exactly one matching outgoing reply in the original private conversation', () => {
+  document.body.innerHTML = '<div data-conversation-id="a"><p data-message-id="m1" data-direction="incoming">能带狗吗</p><button>发送</button></div><div data-conversation-id="b"><p data-message-id="m2" data-direction="outgoing" data-reply-to="m1">可以呀</p></div>'
+  const panel=document.querySelector('div')!
+  const click=vi.fn()
+  document.querySelector('button')!.addEventListener('click',click)
+  const payload={kind:'dm',item:{thread_id:'a',text:'能带狗吗'},text:'可以呀',target:'m1'}
+  const verify=()=>xhsPage({operation:'verify-direct-reply',payload})
+  expect(verify()).toMatchObject({state:'unknown'})
+  panel.insertAdjacentHTML('beforeend','<p data-message-id="m3" data-direction="outgoing" data-reply-to="m1">可以呀</p>')
+  expect(verify()).toMatchObject({state:'confirmed'})
+  panel.insertAdjacentHTML('beforeend','<p data-message-id="m4" data-direction="outgoing" data-reply-to="m1">可以呀</p>')
+  expect(verify()).toMatchObject({state:'unknown'})
+  payload.item.thread_id='b'
+  expect(verify).toThrow('无法核对私信会话')
+  expect(click).not.toHaveBeenCalled()
+})

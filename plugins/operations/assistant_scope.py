@@ -52,6 +52,22 @@ def resolve(directory, root):
     raise ValueError("此会话尚未绑定运营范围，请选择业务后绑定")
 
 
+def business_chat(db, business):
+    from state.store import SessionDB
+    rows = db.execute(
+        "SELECT c.session_id FROM assistant_chats c JOIN assistant_origins o USING(session_id) "
+        "WHERE c.kind='business' AND c.businesses=? ORDER BY o.rowid DESC", (json.dumps([business]),)
+    ).fetchall()
+    if rows:
+        with SessionDB(read_only=True) as history:
+            for row in rows:
+                tip = history.get_compression_tip(row[0])
+                session = history.get_session_list_row(tip)
+                if session and not session["hidden"] and session["source"] in ("gui", "desktop", "local"):
+                    return tip
+    return None
+
+
 def bind(directory, root, businesses, kind, *, origin=None):
     if (
         kind not in ("business", "management")
@@ -73,6 +89,8 @@ def bind(directory, root, businesses, kind, *, origin=None):
         row = db.execute(
             "SELECT businesses,kind FROM assistant_chats WHERE session_id=?", (root,)
         ).fetchone()
+        if not row and kind == "business" and origin and business_chat(db, ids[0]):
+            raise ValueError("专属对话已建立，请重新打开业务助手")
         if row and tuple(row) != (encoded, kind):
             raise ValueError("该会话已绑定其他范围，请新建管理对话")
         db.execute(

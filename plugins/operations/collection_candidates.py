@@ -29,6 +29,13 @@ def queue_key(policy, day):
 
 def discovered(store, policy, day, stats, discover):
     from .feeds import feed_entries
+    options = getattr(store,"run_options",None) or {}
+    targeted = any(options.get(key) for key in ("research_platform","learning_queries","open_browse"))
+    if targeted:
+        if not discover:
+            return [], {}
+        found, options = search(store,policy,day,stats)
+        return [{**r, "origins":[{**o,"seen":day} for o in r["origins"]]} for r in found], options
     rows = [{'url': url, 'title': url, 'origins': [{'type': 'configured'}]} for url in policy['sources']]
     options = None
     if discover:
@@ -64,13 +71,15 @@ def candidates(store, policy, day, stats, history, *, discover=True):
     configured = {canonical_url(url) for url in policy['sources']}
     today = date.fromisoformat(day)
     rows = []
-    for age in range(7):
+    settings = getattr(store,'run_options',None) or {}
+    targeted = any(settings.get(key) for key in ('research_platform','learning_queries','open_browse'))
+    for age in range(0 if targeted else 7):
         queue = load(store, queue_key(policy, (today - timedelta(days=age)).isoformat())) or {}
         rows.extend(queue.get('items', []))
     cutoff = (today - timedelta(days=6)).isoformat()
     urls = {}
     # Keep fresh metadata in preference to carried observations.
-    for index, row in enumerate([*fresh, *rows, *history.values()]):
+    for index, row in enumerate(fresh if targeted else [*fresh, *rows, *history.values()]):
         try:
             url = canonical_url(row.get('url', ''))
         except ValueError:
@@ -91,6 +100,8 @@ def candidates(store, policy, day, stats, history, *, discover=True):
             urls[url] = {k: row[k] for k in ('url', 'title', 'author', 'published_at', 'feed_updated', 'images') if k in row}
             urls[url]['origins'] = origins
     record_rediscoveries(store, policy['topic'], day, urls, history)
+    if targeted:
+        return urls
     save(store, 'collection_queue', queue_key(policy, day), {'day': day, 'scope_topic': policy['topic'], 'items': [
         r for r in urls.values() if any(o['seen'] == day for o in r['origins'])]})
     with store.connection() as db:

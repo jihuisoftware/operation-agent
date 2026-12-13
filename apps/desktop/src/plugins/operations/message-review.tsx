@@ -1,6 +1,8 @@
 import { Button } from '@hermes/plugin-sdk'
 
 export const reviewStates = {
+  question:'等我确认',
+  tracking:'待跟进',
   generate: '等待 AI 生成',
   review: '待审核',
   execute: '待执行',
@@ -11,6 +13,8 @@ export const reviewStates = {
 export type FlowState = keyof typeof reviewStates
 const names = { like: '点赞评论', reply: '回复评论', follow: '回关' }
 export interface Proposal {
+  question?:string
+  follow_up?:string
   actions: (keyof typeof names)[]
   reply: string
   reason: string

@@ -41,9 +41,14 @@ def update(identity: str, body: dict):
     try:
         from ..message_review import decide
         store = Store()
+        if body.get('operation') == 'answer':
+            from ..conversation_owner import answer
+            return answer(store, identity, body)
         if body.get('operation') in ('generate', 'approve', 'execute', 'reject', 'verify_review', 'retry_review'):
             return decide(store, identity, body)
         row = messages.detail(store, identity)
+        if row["kind"] == "reply" and body.get("operation") in ("take","handle"):
+            return change(store, identity, body)
         if row["kind"] == "dm":
             raise ValueError("私信不属于平台通知")
         if row["kind"] in ("reaction", "follow", "reply") or row["state"].startswith("review_"):

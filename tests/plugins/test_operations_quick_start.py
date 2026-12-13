@@ -171,7 +171,7 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
         if command['kind'] == 'account':
             result = {'account_id': 'me'}
         elif command['kind'] == 'inbox':
-            result = {'items': [{'id': payload['kind'] + ':1', 'text': '开放时间？', 'inbound': True}]}
+            result = {'account_id':'me','notification_source':payload.get('notification_source'),'items': [{'id': payload['kind'] + ':1', 'text': '开放时间？', 'inbound': True}]}
         else:
             submissions.append(payload['kind'])
             result = {'state': 'confirmed', 'evidence': '模拟网页回执', 'url': 'https://example.org/posted'}
@@ -182,13 +182,16 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
     runtime.tick(store, now)
     status = quick_start.status(store)
     assert status['run']['state'] == 'partial', status
-    assert set(submissions) == {'comment', 'reply', 'dm'}
+    assert submissions == ['comment']
+    from plugins.operations import messages
+    assert messages.listing(store,kind='reply',state='flow_review')['total']==1
+    assert messages.listing(store,kind='dm')['total']==0
     assert '人工审核' in status['run']['detail']
     assert store.objects('content')[0]['analysis_context']['industry_id']
     assert '模拟网页回执' in store.objects('report')[0]['markdown']
     assert status['events'] and not status['errors']
     runtime.tick(Store(store.path), now)
-    assert len(submissions) == 3
+    assert submissions == ["comment"]
 
 
 def test_cancelling_first_run_keeps_records_and_prevents_later_modules(tmp_path, monkeypatch):

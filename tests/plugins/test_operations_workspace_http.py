@@ -27,7 +27,7 @@ def test_scoped_http_requires_an_unambiguous_workspace(tmp_path, monkeypatch):
         assert client.get(base + '/assets/only-first', params=second).status_code == 404
         assert client.post(base + '/workspaces', json={'action': 'pause', 'kind': 'businesses', 'id': second['business_id']}).status_code == 200
         rows = {row['id']: row for row in client.get(base + '/workspaces/summary').json()['items']}
-        assert rows[second['topic_id']]['business_paused'] and not rows[first['topic_id']]['business_paused']
+        assert rows[second['topic_id']]['business_paused'] and rows[first['topic_id']]['business_paused']
         archived = client.post(base + '/workspaces', json={'action': 'archive', 'kind': 'topics', 'id': first['topic_id']})
         assert archived.status_code == 200, archived.text
         assert client.get(base + '/sources', params=first).status_code == 200

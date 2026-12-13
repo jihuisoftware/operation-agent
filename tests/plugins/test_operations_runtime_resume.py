@@ -55,7 +55,7 @@ def browser_receipts(store, kind, payload, action_id=None):
     return result
 
 
-def test_resumed_comment_still_checks_reply_without_regenerating_comment(tmp_path, monkeypatch):
+def test_resumed_comment_does_not_acquire_separate_notification_permission(tmp_path, monkeypatch):
     store, policy, run_id = configured(tmp_path, monkeypatch)
     action(store, policy, run_id, dispatch='read_only')
     data = paused(store, run_id)
@@ -67,7 +67,7 @@ def test_resumed_comment_still_checks_reply_without_regenerating_comment(tmp_pat
         return [{'state': 'confirmed', 'evidence': '已核对回复'}]
     monkeypatch.setattr(workflow, 'interact', remaining)
     result = runtime_resume.resume(data['id'], {'request_id': 'continue', 'expected_revision': data['revision']}, store)
-    assert seen == [('reply',)]
+    assert seen == []
     assert result['state'] == 'completed'
     assert store.account_required is False
     with store.connection() as db:
@@ -86,7 +86,9 @@ def test_pause_while_reading_reply_does_not_restart_completed_comment(tmp_path, 
     seen = []
     monkeypatch.setattr(workflow, 'interact', lambda *args, kinds: seen.append(kinds) or [{'state': 'confirmed', 'evidence': '回复完成'}])
     runtime_resume.resume(data['id'], {'request_id': 'continue', 'expected_revision': data['revision']}, store)
-    assert seen == [('reply',)]
+    assert seen == []
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM actions WHERE kind='comment'").fetchone()[0]==1
 
 
 def test_quick_start_resume_restores_original_options_and_preserves_attempt_history(tmp_path, monkeypatch):

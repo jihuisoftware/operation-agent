@@ -229,7 +229,7 @@ export function DebugPanel({ ctx, owner, onOpenTask }: { ctx: PluginContext; own
           />
         ))}
       </div>
-      <DebugHistory cancelAvailable={catalog?.cancel_all_available === true} cancelling={cancelling}
+      <DebugHistory onResume={item=>void resume(item)} resumeDisabled={busy||Boolean(loadError)} cancelAvailable={catalog?.cancel_all_available === true} cancelling={cancelling}
         clearAvailable={catalog?.history_clear_available === true} clearing={clearing} detail={detail}
         notice={notice} onCancel={() => void cancelAll()} onClear={() => void clearHistory()} onSelect={id => { setSelected(id); setDetail(null) }}
         runs={catalog?.runs || []} selected={selected} />

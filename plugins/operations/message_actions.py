@@ -30,7 +30,19 @@ def change(store, ident, body):
         if any(entry.get("request") == request for entry in history):
             return {"ok": True}
         row = lookup(store, db, ident)
-        if present(row)["revision"] != revision or row["state"] not in ("manual", "working", "auto"):
+        if store.workspace and row["kind"] == "dm" and row["item"] and json.loads(row["item"]).get("thread_id"):
+            from .business_run import active
+            from .operator_targets import account_identity
+            if (not active(store,db) or body.get("epoch")!=store.scope["run_epoch"]
+                    or row["account"] != body.get("account")
+                    or row["account"] != account_identity(db, store.scope["account"],"xiaohongshu")):
+                raise Conflict("业务或私信账号已变化，请刷新")
+        allowed = {"manual", "working", "auto"}
+        if operation == "take":
+            allowed.update(("review_pending","review_generate","review_approved","needs_answer","follow_up"))
+        if operation == "handle":
+            allowed.add("follow_up")
+        if present(row)["revision"] != revision or row["state"] not in allowed:
             raise Conflict("消息状态已变化，请刷新后处理")
         if operation == "ignore" and row["kind"] != "follow":
             raise ValueError("只有关注通知可忽略")
@@ -43,7 +55,8 @@ def change(store, ident, body):
         reason = {"take": "人工已接手", "handle": "已在本地标记处理完成", "transfer": "由其他主题人工转交", "ignore": "人工已忽略此次关注"}[
             operation
         ]
-        if operation == "transfer":
+        if operation == "transfer" and row["kind"] != "dm":
+            # The private message keeps its ownership history in the inbox only.
             snapshot = {
                 **present(row),
                 "state": "transferred",
@@ -64,12 +77,15 @@ def change(store, ident, body):
 
 
 def transfer_target(store, db, row, topic):
+    from .business_run import active
+    if not active(store, db):
+        raise Conflict("业务已停止，请在当前业务操作")
     if not store.workspace or topic == row["topic"] or row["action_id"]:
         raise Conflict("当前消息不能转交")
     target = db.execute(
         "SELECT b.account FROM directory.topics t JOIN directory.businesses b ON b.id=t.business_id "
-        "WHERE t.id=? AND t.archived=0 AND b.archived=0",
-        (topic,),
+        "WHERE t.id=? AND b.id=? AND t.archived=0 AND b.archived=0",
+        (topic, store.scope["business_id"]),
     ).fetchone()
     original = db.execute(
         "SELECT account FROM directory.businesses WHERE id=? AND archived=0", (store.scope["business_id"],)

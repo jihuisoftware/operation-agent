@@ -141,12 +141,13 @@ def collect(store, task, args, results, skipped=None):
         raise ValueError('请启用该主题的运营计划和资料采集模块，并确认计划已恢复')
     from .web_control import release_for_task
     release_for_task(store)
-    check_running(store, web=True)
+    check_running(store)
     if not store.online():
         raise ValueError('桌面执行器离线，请打开该业务的运营端内嵌窗口')
     with store.connection() as db:
         target = account_target(db, store.scope['business_id'])
         check_target(db, store, target, policy)
+    check_running(store, web=True)
     if args['action'] == 'search':
         keyword, limit = args.get('keyword'), args.get('limit', 3)
         if not isinstance(keyword, str) or not 0 < len(keyword.strip()) <= 120 or type(limit) is not int or not 1 <= limit <= 5:

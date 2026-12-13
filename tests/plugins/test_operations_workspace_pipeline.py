@@ -58,7 +58,7 @@ def test_four_topic_pipelines_are_traceable_and_do_not_cross_records(tmp_path, m
         if command['kind'] == 'account':
             result = {'account_id': store.scope['business_id']}
         elif command['kind'] == 'inbox':
-            result = {'items': [{'id': store.scope['id'] + ':' + payload['kind'], 'text': '步行，开放时间？', 'inbound': True, 'follows_me': True}], 'evidence': '模拟网页条目'}
+            result = {'notification_source':payload.get('notification_source'),'account_id':store.scope['business_id'],'items': [{'id': store.scope['id'] + ':' + payload['kind'], 'text': '步行，开放时间？', 'inbound': True, 'follows_me': True}], 'evidence': '模拟网页条目'}
         else:
             submissions.append((store.scope['business_id'], store.scope['id'], payload['kind']))
             result = {'state': 'confirmed', 'evidence': '模拟网页已核对', 'url': 'https://example.org/result'}
@@ -67,18 +67,25 @@ def test_four_topic_pipelines_are_traceable_and_do_not_cross_records(tmp_path, m
     monkeypatch.setattr(Store, 'command', simulated_web)
     receipts = []
     for scope in scopes:
+        directory.update_state('businesses', scope['business_id'], 'resume')
         with bind_scope(scope['business_id'], scope['topic_id']):
             store = Store()
             store.claim('simulated-desktop', busy=True)
             request = {'task': 'pipeline', 'tasks': list(TASKS), 'version': store.policy()[0], 'request_id': 'same-request'}
             result = execute(request)
-            assert result['state'] == 'completed', result['detail']
+            assert result['state'] == 'needs_attention', result['detail']
+            assert next(step for step in result['steps'] if step['id']=='publish')['state']=='skipped'
+            assert not any(step['state']=='failed' for step in result['steps']), result['detail']
             assert execute(request) == result
             assert store.objects('content')[0]['analysis_context']['industry_id']
             assert len(store.objects('report')) == 1
             assert all(r['topic_id'] == scope['topic_id'] for r in store.objects('source'))
-            assert len(store.snapshot()['actions']) == 5
+            actions=store.snapshot()['actions']
+            assert [action['kind'] for action in actions]==['comment']
+            assert json.loads(actions[0]['data'])['account_id']==scope['business_id']
+            assert actions[0]['state']=='confirmed'
+            assert not store.objects('content_release')
             receipts.append({'scope': scope, 'run': result, 'report': store.objects('report')[0]})
-    assert len(submissions) == 20
+    assert len(submissions) == 4
     assert len({topic for _, topic, _ in submissions}) == 4
     record_property('acceptance', json.dumps(receipts, ensure_ascii=False))

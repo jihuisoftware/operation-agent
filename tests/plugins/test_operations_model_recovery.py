@@ -30,7 +30,7 @@ def test_real_generation_gate_across_topics_and_qualified_probe(tmp_path, monkey
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     directory = Workspaces()
     first = directory.create("甲")
-    other = directory.create("乙")
+    other = directory.create("乙", business=first["business_id"])
     stores = [directory.store(s["business_id"], s["topic_id"]) for s in (first, other)]
     monkeypatch.setattr(model_auth, "route_key", lambda lane: lane)
     calls = []

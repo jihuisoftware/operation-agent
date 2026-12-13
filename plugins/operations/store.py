@@ -9,6 +9,8 @@ import uuid
 
 from plugins.plugin_storage import plugin_db
 from .collection_failures import INDEXES as COLLECTION_FAILURE_INDEXES
+from .operator_plan_schema import SCHEMA as OPERATOR_SCHEMA
+from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
 
 SCHEMA = """
@@ -50,7 +52,7 @@ CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands B
  INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-""" + COLLECTION_FAILURE_INDEXES
+""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS
 
 
 def encoded(value):
@@ -76,6 +78,10 @@ class Store:
         self.current_run_id = None
         from .storage_schema import initialize_topic
         initialize_topic(self)
+        from .business_run import cleanup
+        cleanup(self)
+        from .operator_targets import synchronize as sync_login
+        sync_login(self)
         from .workspace_resources import synchronize
         changed_policy = synchronize(self)
         from .model_budget_ledger import initialize
@@ -91,6 +97,7 @@ class Store:
         try:
             if self.workspace:
                 db.execute('ATTACH DATABASE ? AS directory', (str(self.workspace.path),))
+                db.execute('ATTACH DATABASE ? AS operator', (str(self.workspace.operator_db),))
             from .assistant_settings import install_labels
             install_labels(db, self.scope)
             with db:
@@ -195,6 +202,10 @@ class Store:
                 db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            if changed and kind == "report" and self.workspace and not data.get("debug_id"):
+                from .operator_notices import enqueue
+                enqueue(self, db, "report", [self.scope["id"], identity],
+                        f"{self.scope['name']} · {data.get('day','')} 运营日报已生成", report_id=identity)
             pending = changed and kind != 'asset' and queue(self, db, kind, identity, data)
         if pending:
             from .folder_files import flush
@@ -221,6 +232,9 @@ class Store:
         identity = uuid.uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            from .operator_plan import approve_claim
+            if not approve_claim(self, db, day, stage, slot, version):
+                return None
             if slot.startswith(('daily:', 'poll:')):
                 from .plan_reruns import day_owner
                 if day_owner(db, day):
@@ -240,7 +254,7 @@ class Store:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT state,detail FROM runs WHERE id=?', (identity,)).fetchone()
-            if row and row['state'] == 'cancelled':
+            if row and row['state'] in ('cancelled','interrupted'):
                 state, detail = row['state'], row['detail']
             db.execute("UPDATE runs SET state=?,detail=?,ended=? WHERE id=?", (state, detail, now_iso(), identity))
         from .progress import update
@@ -248,6 +262,8 @@ class Store:
         from .usage_context import finish
         finish(self, identity, state)
         self.current_run_id = None
+        self.plan_task_id = None
+        self.plan_instruction = ""
 
     def progress(self, detail, data=None):
         if self.current_run_id:
@@ -256,9 +272,14 @@ class Store:
 
     def lease(self, token, ttl=1800):
         from .batch_cancellation import recover_lease
+        from .workspace_execution import check_running
+        check_running(self)
         recover_lease(self)
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            from .business_run import active
+            if not active(self,db):
+                return False
             row = db.execute("SELECT * FROM leases WHERE id='account'").fetchone()
             if row and row["expires"] > time.time():
                 return False
@@ -272,6 +293,8 @@ class Store:
         check(self)
         if self.lease_token is None:
             return
+        from .workspace_execution import check_running
+        check_running(self)
         with self.connection() as db:
             changed = db.execute("UPDATE leases SET expires=? WHERE id='account' AND token=? AND expires>?",
                                  (time.time() + 1800, self.lease_token, time.time())).rowcount
@@ -283,7 +306,7 @@ class Store:
             db.execute("DELETE FROM leases WHERE id='account' AND token=?", (token,))
         self.lease_token = None
 
-    def reserve_action(self, action, version, day=None, *, follow_request=None):
+    def reserve_action(self, action, version, day=None, *, follow_request=None, dm_request=None):
         from .browser_evidence import command_context
         from . import messages
         if action['kind'] in messages.KINDS:
@@ -310,10 +333,7 @@ class Store:
             day = day or local_day(policy)
             from .analysis_publication import check
             check(db, action, policy, day)
-            if follow_request is not None:
-                from .follower_messages import check_revision
-                check_revision(self, db, action, follow_request)
-            elif not messages.can_reserve(self, db, action):
+            if not messages.admit(self, db, action, dm_request=dm_request, follow_request=follow_request):
                 return None
             target = action["target"]
             if self.manual_run_id:
@@ -359,7 +379,9 @@ class Store:
             changed = db.execute("INSERT OR IGNORE INTO actions VALUES (?,?,?,?,?,'queued',?,'{}',?)",
                 (identity, day, version, action["kind"], scoped_target, encoded(action), now_iso())).rowcount
             if changed:
-                messages.reserve(self, db, action, identity, operator=follow_request is not None)
+                reserved = messages.reserve(self, db, action, identity, operator=follow_request is not None or dm_request is not None)
+                if dm_request is not None and not reserved:
+                    raise messages.Conflict("私信状态已变化，请刷新")
                 kind = "publish" if action["kind"] == "publish" else "interact"
                 db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",
                            (uuid.uuid4().hex, identity, kind, encoded({**action, "policy_version": version}), time.time() + 120))
@@ -381,6 +403,8 @@ class Store:
             return row["id"]
         identity = uuid.uuid4().hex
         version, _ = self.policy()
+        if payload.get("intake_version",version)!=version:
+            raise ValueError("接收范围已变化，请刷新")
         if self.blocked(payload.get("kind", kind), version):
             raise ValueError("该能力已暂停，请处理异常并重新保存规则后恢复")
         payload = {**command_context(self), **payload, "policy_version": version}
@@ -389,6 +413,9 @@ class Store:
             from .web_control import block_reason, retry_login_check
             from .outcomes import StageSkipped
             from .batch_cancellation import check
+            from .business_run import active
+            if not active(self, db):
+                raise ValueError('当前业务已停止')
             if kind != 'verify':
                 check(self, db=db, batch=payload.get('manual_run_id'))
             blocked = block_reason(db, login_check=retry_login_check(kind, payload))
@@ -405,6 +432,9 @@ class Store:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR REPLACE INTO workers VALUES (?,?)", (worker, time.time()))
+            from .business_run import active
+            if not active(self, db):
+                return None
             from .web_control import heartbeat
             heartbeat(self, db, worker, takeover)
             self._expire(db)
@@ -451,11 +481,15 @@ class Store:
                 db.execute("UPDATE actions SET state='executing' WHERE id=?", (row["action_id"],))
                 from .workspace_execution import sync_actions
                 sync_actions(self, db)
-            db.execute("UPDATE commands SET state='running',worker=?,expires=? WHERE id=?", (worker, claimed['expires'], row["id"]))
+            payload = json.loads(row['payload'])
+            if self.workspace:
+                payload['run_epoch'] = self.scope['run_epoch']
+            db.execute("UPDATE commands SET state='running',worker=?,expires=?,payload=? WHERE id=?",
+                       (worker, claimed['expires'], encoded(payload), row["id"]))
             if row['kind'] == 'verify':
                 from .review_queue import mark_running
                 mark_running(db, row)
-            return {"id": row["id"], "kind": row["kind"], "payload": json.loads(row["payload"]), "expires": claimed['expires']}
+            return {"id": row["id"], "kind": row["kind"], "payload": payload, "expires": claimed['expires']}
 
     def _expire(self, db):
         if not db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') AND expires<? LIMIT 1", (time.time(),)).fetchone():
@@ -498,14 +532,19 @@ class Store:
             from .command_interruptions import receipt
             from .batch_cancellation import receipt as cancellation_receipt
             result = cancellation_receipt(db, row, result)
-            receipt(self, db, row, result)
+            from .business_run import active
+            live = active(self, db) and (not self.workspace or json.loads(row['payload']).get('run_epoch') == self.scope['run_epoch'])
+            if live:
+                receipt(self, db, row, result)
             if json.loads(row['payload']).get('wake_probe'):
                 result.setdefault('wake_checked_at', time.time())
             db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), identity))
             from .workspace_execution import release_account
             release_account(self, db, identity, worker)
+            if self.workspace:
+                db.execute("DELETE FROM operator.submissions WHERE command=?", (identity,))
             from .browser_failures import should_pause
-            if should_pause(db, row, result):
+            if live and should_pause(db, row, result):
                 payload = json.loads(row["payload"])
                 block = {"kind": payload.get("kind", row["kind"]), "version": payload["policy_version"], "error": result.get("error"), "day": local_day(self.policy()[1])}
                 db.execute("INSERT INTO objects VALUES (?, 'block', ?, ?) ON CONFLICT(id) DO UPDATE SET kind='block',data=excluded.data,created=excluded.created",
@@ -523,7 +562,7 @@ class Store:
                 if state in {"published", "confirmed"} and not result.get("evidence"):
                     state = "unknown"
                 db.execute("UPDATE actions SET state=?,result=? WHERE id=?", (state, encoded(result), row["action_id"]))
-                if state in {'submitted', 'unknown'}:
+                if live and state in {'submitted', 'unknown'} and json.loads(row['payload']).get('kind')!='dm':
                     from .review_queue import schedule, queue
                     schedule(db, row['action_id'], result, initial=True)
                     action = db.execute('SELECT * FROM actions WHERE id=?', (row['action_id'],)).fetchone()
@@ -534,7 +573,7 @@ class Store:
             from .workspace_execution import sync_actions
             sync_actions(self, db)
 
-            if row['kind'] == 'account' and result.get('account_id') and result.get('state', 'logged_in') == 'logged_in':
+            if live and row['kind'] == 'account' and result.get('account_id') and result.get('state', 'logged_in') == 'logged_in':
                 from .workspace_execution import observe_account
                 observe_account(self, {'platform': 'xiaohongshu', 'state': 'logged_in', 'worker': worker, 'account_id': result['account_id']}, db)
 

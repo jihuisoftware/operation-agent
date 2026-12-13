@@ -31,17 +31,17 @@ def test_wake_probe_does_not_depend_on_first_topic_plan(tmp_path, monkeypatch):
     assert not first.policy()[1]['enabled'] and first.policy()[1]['paused']
 
 
-def test_paused_workspace_only_claims_read_only_wake_probe(tmp_path, monkeypatch):
+def test_stopped_business_never_resumes_via_wake_probe(tmp_path, monkeypatch):
     store = configured(tmp_path, monkeypatch)
     directory = store.workspace
     ordinary = store.enqueue('account', {})
     directory.update_state('businesses', store.scope['business_id'], 'pause')
     body = {'account_id': store.scope['account'], 'worker': 'wake', 'wake_epoch': 'epoch', 'request_id': 'request'}
-    probe = revalidate(directory, body)
-    assert poll(directory, store.scope['account'], 'wake', False)['command'] is None
-    command = poll(directory, store.scope['account'], 'wake', False, wake_only=True)['command']
-    assert command['id'] == probe['command_id']
-    assert store.command(ordinary)['state'] == 'queued'
+    with pytest.raises(ValueError, match='可用主题'):
+        revalidate(directory, body)
+    assert poll(directory, store.scope['account'], 'wake', False, wake_only=True)['command'] is None
+    reopened = directory.store(store.scope['business_id'], store.scope['id'])
+    assert reopened.command(ordinary)['state'] == 'cancelled'
 
 
 def test_snapshot_limits_documents_before_decoding(tmp_path):

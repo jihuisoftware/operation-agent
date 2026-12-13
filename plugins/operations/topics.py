@@ -34,6 +34,8 @@ def generate_topics(store, policy, day, version, *, force=False):
     data = inputs.checked(store, 'topics', {"analysis": inputs.analysis(analysis, evidence), "goal": policy["goal"], "topic": policy["topic"], "sources": evidence,
          "tasks": inputs.tasks(store.objects("task", day)), "recent_content": inputs.history(public_history(store, policy, day))})
     from .topic_cache import fingerprint, find, reuse
+    from .operator_evidence import grounded_input
+    data = grounded_input(store, policy, day, data, sources=sources)
     signature = fingerprint(day, version, instruction, data, analysis)
     cached = find(store, day, signature)
     if cached and not force:

@@ -87,7 +87,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           const counts = await ctx.rest<Record<string, number>>('/messages/sync-notifications', {
             method: 'POST', body: { platform: id }, timeoutMs: 420000
           })
-          results.push(platforms[id] + ' · ' + Object.entries(sources).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
+          results.push(platforms[id] + ' · ' + Object.entries(sources).filter(([key])=>counts[key]!==undefined).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
         } catch (reason) {
           results.push(platforms[id] + '接收失败 · ' + String(reason))
         }
@@ -262,7 +262,32 @@ function statusPrefix(row: Message) {
 
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
   if (!row.flow_state || !['reply','follow'].includes(row.kind)) return null
-  return <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />
+  const working = row.state === 'working'
+  const takeover = !row.read_only && row.kind === 'reply' &&
+    ['manual','auto','review_generate','review_pending','review_approved','working','needs_answer','follow_up'].includes(row.state)
+  return <>
+    {!working && <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
+    {takeover && <Button disabled={busy} onClick={()=>void change(working ? 'handle' : 'take')} variant="outline">
+      {working ? '办结跟进' : '人工接手对话'}</Button>}
+  </>
+}
+
+function MessageHeader({row,embedded}: {row:Message;embedded?:boolean}) {
+  return (<>
+          {embedded ? (
+            <p className="text-sm text-muted-foreground">平台账号 · {row.account || '历史账号未知'}</p>
+          ) : (
+            <>
+              <h3 className="flex items-center gap-1.5 font-medium">
+                <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
+                <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
+                {statusPrefix(row)}{row.account || '历史账号未知'}
+              </h3>
+              {row.platform_time && <p className="text-xs text-muted-foreground">{row.platform_time}</p>}
+              <p className="whitespace-pre-wrap">{row.text || '历史记录缺少原文'}</p>
+            </>
+          )}
+  </>)
 }
 
 function MessageDetail({
@@ -303,7 +328,7 @@ function MessageDetail({
       live = false
     }
   }, [ctx, id, revision])
-  const change = async (operation: string) => {
+  const change = async (operation: string, reply?:string) => {
     if (!row || busy) return
     setBusy(true)
     try {
@@ -311,7 +336,7 @@ function MessageDetail({
         method: 'POST',
         ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
         ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
-        body: { operation, revision: row.revision }
+        body: { operation, revision: row.revision, reply }
       })
       if (active.current) saved()
     } catch (e) {
@@ -326,20 +351,10 @@ function MessageDetail({
       {error && <p role="alert">{error}</p>}
       {row && (
         <>
-          {embedded ? (
-            <p className="text-sm text-muted-foreground">平台账号 · {row.account || '历史账号未知'}</p>
-          ) : (
-            <>
-              <h3 className="flex items-center gap-1.5 font-medium">
-                <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
-                <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
-                {statusPrefix(row)}{row.account || '历史账号未知'}
-              </h3>
-              {row.platform_time && <p className="text-xs text-muted-foreground">{row.platform_time}</p>}
-              <p className="whitespace-pre-wrap">{row.text || '历史记录缺少原文'}</p>
-            </>
-          )}
+          <MessageHeader row={row} embedded={embedded}/>
           {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
+          {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
+            <AnswerField key={row.id+row.revision} row={row} busy={busy} change={change}/>}
           <ReviewPanel row={row} busy={busy} change={change} />
           <FollowerFacts row={row} />
           {row.reason && row.kind !== 'reaction' && <p>处理原因 · {row.reason}</p>}
@@ -402,4 +417,17 @@ function FollowerFacts({ row }: { row: Message }) {
     <p>{row.state === 'followed' || row.already_following ? '已回关' : row.follows_me ? '对方已关注本账号' : '旧记录缺少关系证据'}</p>
     {!row.read_only && <p>匹配条件 · {row.matching_terms?.join('、') || '无匹配项'}</p>}
   </div>
+}
+
+
+function AnswerField({row,busy,change}:{row:Message;busy:boolean;change:(action:string,text?:string)=>Promise<void>}) {
+  const [text,setText]=useState(row.state==='review_pending'? row.proposal?.reply || '':'')
+  return <section className="space-y-2">
+    {row.proposal?.question && <p className="font-medium">{row.proposal.question}</p>}
+    {row.proposal?.follow_up && <p>待跟进　{row.proposal.follow_up}</p>}
+    <textarea aria-label="补充已核实的答复" value={text} disabled={busy} placeholder="填写已核实的回复，保存后仍需审核"
+      maxLength={500} className="w-full rounded border bg-transparent p-2" onChange={e=>setText(e.target.value)}/>
+    <Button variant="outline" disabled={busy || !text.trim()} onClick={()=>void change('answer',text)}>保存待审答复</Button>
+    {row.state==='follow_up' && <Button disabled={busy} variant="ghost" onClick={()=>void change('handle')}>已跟进，办结</Button>}
+  </section>
 }

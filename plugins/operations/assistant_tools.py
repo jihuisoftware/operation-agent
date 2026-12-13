@@ -42,6 +42,18 @@ def consent(title, value):
         raise ValueError("本次操作未获用户确认")
 
 
+def inspect_notifications(store, args):
+    from . import messages
+
+    if args.get("id"):
+        detail = messages.detail(store, args["id"])
+        if detail["kind"] == "dm":
+            raise ValueError("请在互动页查看私信")
+        return detail
+    page = messages.listing(store, state=args.get("state", ""), before=args.get("before", 0))
+    return {**page, "items": [item for item in page["items"] if item["kind"] != "dm"]}
+
+
 def inspect(store, action, args):
     from . import daily_tasks, upcoming, assistant_flow, model_budget_settings
 
@@ -63,17 +75,21 @@ def inspect(store, action, args):
     if action == "budget":
         return model_budget_settings.read_topic(store)
     if action == "today":
-        return daily_tasks.today(store)
+        today = daily_tasks.today(store)
+        if store.workspace:
+            from .operator_plan import snapshot
+            from .operator_memory import retrieve
+            plan = snapshot(store.workspace,store.scope["business_id"],card_only=True)
+            today["plan_id"] = plan["plan_id"]
+            today["strategy"] = [topic for topic in plan["strategy"].get("topics",[]) if topic["topic_id"]==store.scope["id"]]
+            today["tasks"] = [{k:t[k] for k in ("id","stage","status","reason","question","expected_output","deadline") if k in t}
+                              for t in plan["tasks"] if t["topic_id"]==store.scope["id"]][:24]
+            today["experience"] = retrieve(store,today["day"],store.policy()[1]["goal"])
+        return today
     if action == "upcoming":
         return upcoming.upcoming(store)
     if action == "inbox":
-        from . import messages
-
-        if args.get("id"):
-            return messages.detail(store, args["id"])
-        return messages.listing(
-            store, state=args.get("state", ""), before=args.get("before", 0)
-        )
+        return inspect_notifications(store,args)
     with store.connection() as db:
         if action == "flow":
             from .modules import TIMES
@@ -90,6 +106,8 @@ def inspect(store, action, args):
         where = []
         params = []
         if action in ("actions", "runs"):
+            if action == "actions":
+                where.append("kind!='dm'")
             field = "created" if action == "actions" else "started"
             columns = (
                 "id,kind,target,state,day,created"
@@ -369,6 +387,8 @@ def run(tool, args, session_id, call_id, turn_id=None):
             if store.scope["archived"] or store.scope["business_archived"]:
                 raise ValueError("目标已归档")
             with bind_scope(topic["business_id"], topic["id"]):
+                from .business_run import validate_epoch
+                validate_epoch(store, view["run_epoch"])
                 result = execute(store, view, key, root, sig)
             results.append(
                 {

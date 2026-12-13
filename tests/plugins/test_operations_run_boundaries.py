@@ -90,14 +90,15 @@ def test_industry_retries_failed_batch_and_invalidates_changed_scope(tmp_path, m
 def test_relinked_account_never_inherits_topic_login_evidence(tmp_path):
     from plugins.operations.workspace_execution import link_account
     directory = Workspaces(tmp_path)
-    a, b = directory.create('业务 A'), directory.create('业务 B')
+    a = directory.create('业务 A')
     store = directory.store(a['business_id'], a['topic_id'])
-    other = directory.store(b['business_id'], b['topic_id'])
     original_account = store.scope['account']
     with store.connection() as db:
         db.execute('INSERT INTO workers VALUES (?,?)', ('desktop', time.time()))
     login_status.observe(store, {'platform': 'xiaohongshu', 'worker': 'desktop', 'state': 'logged_in', 'account_id': 'account-a'})
-    link_account(directory, a['business_id'], other.scope['account'])
+    with directory.connection() as db:
+        db.execute("INSERT INTO accounts(id) VALUES ('legacy-other-slot')")
+    link_account(directory, a['business_id'], 'legacy-other-slot')
     row = login_status.catalog(store)['platforms'][0]
     assert row['state'] == 'unchecked'
     assert row['account_id'] == '' and row['confirmed_at'] is None
@@ -113,7 +114,9 @@ def record_batch(store, day, batch, label):
                                             'url': 'https://example.org/' + batch, 'text': '原始资料', 'state': 'read'})
     store.put('task', {'day': day, 'text': label + '任务'})
     store.put('brief', {'day': day, 'result': {'note': label + '结论'}})
-    store.put('inbox', {'day': day, 'kind': 'dm', 'state': 'needs_review', 'reason': label + '私信'})
+    store.put('inbox', {'day': day, 'kind': 'comment', 'state': 'needs_review', 'reason': label + '公开评论'})
+    store.put('inbox', {'day': day, 'kind': 'dm', 'state': 'needs_review', 'reason': label + '私信',
+                        'text': label + '个人咨询内容'})
     store.put('metric', {'day': day, 'name': label + '指标', 'value': 1})
     store.event('analysis_fallback', {'day': day, 'reason': label + '降级'})
     store.event('pipeline_error', {'error': label + '错误'})
@@ -136,8 +139,9 @@ def test_debug_report_scopes_all_artifacts_and_counts_failed_calls(tmp_path):
     report = snapshot['markdown']
     full = next(row['markdown'] for row in store.objects('report_detail') if row['id'] == snapshot['details_id'])
     for value in (report, full):
-        assert not any('其他' + suffix in value for suffix in ('来源', '任务', '结论', '私信', '指标', '降级', '步骤', '错误'))
-    assert all('当前' + suffix in full for suffix in ('来源', '任务', '结论', '私信', '指标', '降级', '步骤', '错误'))
+        assert not any('其他' + suffix in value for suffix in ('来源', '任务', '结论', '公开评论', '私信', '指标', '降级', '步骤', '错误'))
+        assert '当前私信' not in value and '个人咨询内容' not in value
+    assert all('当前' + suffix in full for suffix in ('来源', '任务', '结论', '公开评论', '指标', '降级', '步骤', '错误'))
     assert all('当前' + suffix in report for suffix in ('来源', '步骤', '错误'))
     assert '模型调用 2 次' in report
     assert '历史资料复用 1 条' in report

@@ -30,7 +30,7 @@ router.include_router(cancel_router)
 TASKS = {
     "research": ("信息采集", "research"), "organize": ("资料整理与归类", "organize"), "analytics": ("数据分析", "analytics"), "industry": ("行业分析", "industry"), "topics": ("选题策划", "topics"), "content": ("内容生产", "content"),
     "publish": ("图文发布", "publish"), "comment": ("主动评论", "comments"),
-    "reply": ("评论回复", "comments"), "dm": ("收到通知处理", "dm"),
+    "reply": ("评论回复", "dm"), "dm": ("收到通知处理", "dm"),
     "follow": ("条件回关", "follow"), "report": ("运营日报", "report"),
 }
 
@@ -233,8 +233,10 @@ def invoke(store, task, policy, day, version, *, content_id=None, quick=False):
                 store.run_options = {"read_limit": 1, "query_limit": 1, "quick": True,
                                      'external_actions': 'execute_once' if task in EXTERNAL else 'not_requested'}
                 owns_run_options = True
+        from plugins.operations.message_review import prepare_notifications
         handlers = {"research": workflow.research, "organize": workflow.organize, "analytics": workflow.analytics, "industry": workflow.industry, "topics": workflow.topics, "content": workflow.produce, "publish": workflow.publish,
-                    **{k: partial(workflow.interact, kinds=(k,)) for k in ("comment", "reply", "dm", "follow")}}
+                    "dm": partial(prepare_notifications, draft_only=True),
+                    **{k: partial(workflow.interact, kinds=(k,)) for k in ("comment", "reply", "follow")}}
         from plugins.operations.resume_actions import continue_actions
         continued = continue_actions(store, task, policy, day, version)
         if continued is not None:

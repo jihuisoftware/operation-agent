@@ -40,7 +40,8 @@ def test_receive_only_detects_followers_and_preserves_ignores(topic, monkeypatch
     items = [observed(), observed("mutual", already_following=True), observed("not-a-fan", follows_me=False)]
     calls = []
     monkeypatch.setattr(
-        workflow, "browser", lambda _, op, payload: calls.append((op, payload["kind"])) or {"items": items}
+        "plugins.operations.notification_intake.browser", lambda _, op, payload: calls.append((op, payload["kind"])) or
+        {"items": items, "account_id":"me", "notification_source":"follow"}
     )
     monkeypatch.setattr(workflow, "generate", lambda *_: pytest.fail("receive-only must not call a model"))
     for _ in range(2):

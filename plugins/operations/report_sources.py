@@ -40,8 +40,18 @@ def source_lines(scope, actions):
         for source in reused:
             summary = source.get("summary") or ("原文已记录" if source.get("text") else source.get("error") or "未取得正文")
             lines.append(f"- {_label(source)} · 既有资料 · {source['state']} · {summary}")
-    unavailable = [source for source in sources if source.get('state') == 'unavailable']
-    if unavailable:
-        lines.append('\n### 读取失败的来源')
-        lines.extend(f"- {_label(source)} · {source.get('error') or '未取得正文'}" for source in unavailable)
+    # Failed attempts live in the batch-scoped journal, outside the usable source library.
+    failures = {}
+    for event in scope.events:
+        if event["kind"] != "source_attempt":
+            continue
+        attempt = json.loads(event["data"])
+        if attempt.get("state") == "unavailable":
+            failures[attempt.get("url") or "未记录地址"] = attempt.get("error") or "未取得正文"
+    for source in sources:
+        if source.get("state") == "unavailable":
+            failures.setdefault(source.get("url") or "未记录地址", source.get("error") or "未取得正文")
+    if failures:
+        lines.append("\n### 读取失败的来源")
+        lines.extend(f"- {url} · {error}" for url, error in failures.items())
     return lines, len(sources)

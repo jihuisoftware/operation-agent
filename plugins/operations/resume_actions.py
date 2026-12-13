@@ -66,6 +66,19 @@ def _continue_action(store, row, data, policy, day, version):
     return browser(store, kind, payload, row['id'])
 
 
+def prior_comments(store, original_run):
+    """An older combined stage could stop reading replies after posting its comments."""
+    if not original_run:
+        return None
+    with store.connection() as db:
+        records = db.execute(
+            "SELECT state,result FROM actions WHERE kind='comment' AND json_extract(data,'$.run_id')=? "
+            "AND state IN ('confirmed','submitted','unknown','executing','queued') ORDER BY rowid",
+            (original_run,),
+        ).fetchall()
+    return [{**json.loads(row["result"]), "state": row["state"]} for row in records] or None
+
+
 def continue_actions(store, task, policy, day, version):
     if task == 'dm' or not getattr(store, 'resume_attempt', 0) or task not in KINDS:
         return None
@@ -86,5 +99,5 @@ def continue_actions(store, task, policy, day, version):
                 raise ValueError('实际账号与原动作不一致，停止恢复互动')
         results.append(_continue_action(store, row, data, policy, day, version))
     if not results:
-        return None
+        return prior_comments(store, original_run) if task in ("comment", "comments") else None
     return results[0] if task == 'publish' else results

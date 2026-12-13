@@ -73,6 +73,7 @@ export function DebugRecord({ detail }: { detail: Detail }) {
     <ManuscriptLink run={detail.run} result={detail.run.result} />
     <PauseOriginLink pause={detail.run.pause_status} />
     {detail.run.selected_tasks && <p className="text-sm">本次所选项目（{detail.run.selected_tasks.length} 项）：{detail.run.selected_tasks.map(id => detail.run.steps?.find(step => step.id === id)?.title || id).join('、')}</p>}
+    {detail.run.diagnostic_report && <p className="text-xs text-muted-foreground">本批次诊断摘要已保存，不计为所选业务步骤。</p>}
     {detail.run.coverage?.external_actions === 'readiness_only' && <p className="text-sm text-muted-foreground">此历史批次仅预检查外部动作，未实际执行。</p>}
     {detail.run.duration_ms !== undefined && <p>执行耗时：{detail.run.duration_ms} 毫秒</p>}
     {detail.run.steps?.map((step, index) => {

@@ -46,6 +46,20 @@ def screenshot(data):
     return 'browser-evidence:' + hashlib.sha256(raw).hexdigest(), data
 
 
+def check_publish_step(store, db, command, payload):
+    if payload.get('operator_republication'):
+        from .operator_republication import command_problem
+        problem = command_problem(db, command, payload, store.policy()[1])
+        if problem:
+            raise ValueError(problem)
+    from .content_release import requires_review
+    if requires_review(payload):
+        from .content_release import authorization
+        version, policy = store.policy()
+        if not authorization(store, db, payload, version, policy):
+            raise ValueError('人工审核授权已失效，不能继续提交')
+
+
 def record_step(store, command_id, worker, body):
     sequence, phase = body.get('sequence'), body.get('phase')
     if type(sequence) is not int or not 1 <= sequence <= 100 or phase not in {'started', 'completed', 'failed'}:
@@ -80,6 +94,9 @@ def record_step(store, command_id, worker, body):
             data['late_evidence'] = True
         from .web_control import block_reason, retry_login_check
         payload = json.loads(command['payload'])
+        if payload.get('kind')=='dm' and phase=='started':
+            from .direct_messages import verify_access
+            verify_access(store,db,payload)
         blocked = block_reason(db, login_check=retry_login_check(command['kind'], payload))
         if phase == "started" and blocked:
             raise ValueError(blocked)
@@ -88,17 +105,8 @@ def record_step(store, command_id, worker, body):
         if phase == 'started':
             from .publication_dispatch import check as check_publication
             check_publication(store, db, command)
-        if phase == 'started' and command['kind'] == 'publish' and payload.get('operator_republication'):
-            from .operator_republication import command_problem
-            problem = command_problem(db, command, payload, store.policy()[1])
-            if problem:
-                raise ValueError(problem)
-        from .content_release import requires_review
-        if phase == 'started' and command['kind'] == 'publish' and requires_review(payload):
-            from .content_release import authorization
-            version, policy = store.policy()
-            if not authorization(store, db, payload, version, policy):
-                raise ValueError('人工审核授权已失效，不能继续提交')
+        if phase == 'started' and command['kind'] == 'publish':
+            check_publish_step(store, db, command, payload)
         cancelled = db.execute("SELECT 1 FROM objects WHERE id=? AND json_extract(data,'$.state')='cancelled'", (payload.get('manual_run_id', ''),)).fetchone()
         if phase == 'started' and command['kind'] != 'verify':
             from .batch_cancellation import check

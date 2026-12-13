@@ -1,17 +1,18 @@
 """Keep unsuccessful reads in the attempt journal and out of the source library."""
 
-EMPTY_SOURCE = """kind='source' AND json_extract(data,'$.state') IN ('unavailable','failed')
+EMPTY_SOURCE = """kind='source' AND json_valid(data) AND json_extract(data,'$.state') IN ('unavailable','failed')
     AND trim(coalesce(json_extract(data,'$.text'),''),char(9,10,13,32))=''"""
 FAILED_ATTEMPT = "kind='source_attempt' AND json_extract(data,'$.state')='unavailable'"
 INDEXES = f"""
-CREATE INDEX IF NOT EXISTS empty_failed_sources ON objects(id) WHERE {EMPTY_SOURCE};
+DROP INDEX IF EXISTS empty_failed_sources;
+CREATE INDEX IF NOT EXISTS empty_failed_sources_valid ON objects(id) WHERE {EMPTY_SOURCE};
 CREATE INDEX IF NOT EXISTS failed_source_attempts ON events(json_extract(data,'$.day'),
     json_extract(data,'$.source_id'),json_extract(data,'$.attempt')) WHERE {FAILED_ATTEMPT};
 """
 
 
 def remove_failed_sources(db):
-    if not db.execute(f'SELECT 1 FROM objects INDEXED BY empty_failed_sources WHERE {EMPTY_SOURCE} LIMIT 1').fetchone():
+    if not db.execute(f'SELECT 1 FROM objects INDEXED BY empty_failed_sources_valid WHERE {EMPTY_SOURCE} LIMIT 1').fetchone():
         return
     if not db.in_transaction:
         db.execute('BEGIN IMMEDIATE')

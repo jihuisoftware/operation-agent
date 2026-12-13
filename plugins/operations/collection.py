@@ -87,6 +87,9 @@ def collect(store, policy, day):
         stats['debug_id'] = store.debug_id
     options = store.run_options or {}
     stats['read_limit'] = options.get('read_limit', stats['limit'])
+    if getattr(store, 'read_allocations', None):
+        cap = store.read_allocations.get(getattr(store,'collection_stage',None), stats['limit'])
+        stats['read_limit'] = min(stats['read_limit'], cap)
     stats['query_limit'] = options.get('query_limit', 12)
     save(store, 'collection_run', identity, stats)
     try:

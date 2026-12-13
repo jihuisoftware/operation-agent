@@ -59,9 +59,13 @@ def apply(store, job_id, body):
         if draft.get('editor_document'):
             images.extend(project(draft['editor_document'])['asset_ids'])
         ids = list(dict.fromkeys([job['asset_id'], *images]))
-    return create(store, job['origin_id'], {'request_id': 'apply-' + job['digest'], 'asset_ids': ids,
+    result = create(store, job['origin_id'], {'request_id': 'apply-' + job['digest'], 'asset_ids': ids,
                   'content_revision': job['revision'], 'version': job['version'],
                   'expected_release_revision': job['release_revision'], 'designer_job_id': job_id})
+    from .operator_memory import remember
+    remember(store, '视觉风格', f"《{draft['title']}》选用此版封面",
+             [{'id': job_id, 'title': '人工选用封面', 'design':job.get('design',{})}], assets=list(dict.fromkeys([*draft.get('asset_ids', [])[:1],job['asset_id']])))
+    return result
 
 
 def automatic(store, draft, policy, version, *, template_only=False):

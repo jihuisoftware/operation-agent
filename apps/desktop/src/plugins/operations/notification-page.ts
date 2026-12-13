@@ -43,7 +43,7 @@ export function readNotificationRow(row: HTMLElement, source: string) {
   const id = source === 'follow' ? user : row.dataset.commentId || row.dataset.notificationId ||
     JSON.stringify([user, note, hint, content, quote])
   const time = row.querySelector('.interaction-time')
-  return { id, time_label: time?.textContent?.trim(), time_absolute: time?.getAttribute('datetime') || time?.getAttribute('title'),
+  return { id, content, note_id: note, sender_id: user, time_label: time?.textContent?.trim(), time_absolute: time?.getAttribute('datetime') || time?.getAttribute('title'),
     text: [sender?.textContent?.trim(), hint, content, quote].filter(Boolean).join(' · ').slice(0, 2000),
     url: actor.origin + actor.pathname, follows_me: source === 'follow',
     already_following: source === 'follow' && /^(互相关注|已关注)$/.test(row.querySelector('.follow-button')?.textContent?.trim() || '') }

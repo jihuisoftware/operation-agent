@@ -34,6 +34,15 @@ export function ManagerChat({
       if (!ids.length || !route) throw new Error('请选择业务并确认当前连接')
       const params = new URLSearchParams({ kind: business ? 'business' : 'management' })
       ids.forEach(id => params.append('business', id))
+      if (business) {
+        const current = await ctx.rest<{ session_id: string | null }>(
+          '/assistant/business-chat?' + new URLSearchParams({ business: business.id }), { owner })
+        if (ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) return
+        if (current.session_id) {
+          await host.openSession(current.session_id, { route, profile: route.profile })
+          return
+        }
+      }
       let cwd: string | undefined
       if (business?.folder) {
         const topic = catalog?.topics.find(t => t.business_id === business.id)

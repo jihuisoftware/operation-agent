@@ -170,7 +170,14 @@ def test_next_slot_respects_timezone_existing_booking_and_capacity(manuscript):
         booked={'content_id':draft['id'],'state':'scheduled','publish_at':'2026-01-01T01:00:00+00:00'}
         db.execute("INSERT INTO objects VALUES (?,'content_release',?,?)",('content-release:'+draft['id'],encoded(booked),now.isoformat()))
     assert calendar_slot(store,policy,now)=='2026-01-02T01:00:00+00:00'
-    calendar_settings(store,[],'Asia/Shanghai')
+    with pytest.raises(ValueError,match="固定发布时间"):
+        calendar_settings(store,[],'Asia/Shanghai')
+    from plugins.operations import account_calendar
+    with store.connection() as db:
+        saved=account_calendar.settings(store,db,policy)
+        account=account_calendar.account_key(store,db)
+    assert saved['slots']==['09:00','18:00']
+    account_calendar.configure(store,{**saved,'account':account,'limit':0})
     assert calendar_slot(store,policy,now) is None
 
 

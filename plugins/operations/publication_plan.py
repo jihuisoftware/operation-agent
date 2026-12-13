@@ -31,20 +31,26 @@ def scheduled_release(store, content_id=None, *, human_only=False):
 
 def publish_due(store, now, *, content_id=None):
     version, policy = store.policy()
-    if not policy['enabled'] or policy['paused'] or not policy['modules']['publish'] or not store.online():
+    if not policy['enabled'] or policy['paused'] or not policy['modules']['publish']:
         return False
-    due = sorted((row for row in store.objects('content_release') if row['state'] == 'scheduled'
-                  and (content_id is None or row['content_id'] == content_id)
-                  and datetime.fromisoformat(row['publish_at']) <= now), key=lambda row: row['publish_at'])
-    if not due:
+    from .operator_plan import publication_slots
+    releases = [row for row in store.objects('content_release') if row['state']=='scheduled'
+                and row.get('publish_at') and (content_id is None or row['content_id']==content_id)]
+    slots = publication_slots(store,policy,now,releases)
+    due = [(key,release) for key,release in slots if datetime.fromisoformat(release['publish_at'])<=now]
+    if not due or not store.online():
         return False
-    release = due[0]
+    (scheduled_day,stage,slot), release = min(due,key=lambda item:item[1]['publish_at'])
     from .automatic_schedule import defer_for_capacity
     if defer_for_capacity(store, release, policy, now):
         return False
     from .workflow import publish
     from .execution_pause import ExecutionPaused
-    run = store.start_run(local_day(policy, now), 'publish', f"content-release:{release['content_id']}:{release['revision']}", version)
+    run = store.start_run(scheduled_day,stage,slot,version)
+    if not run:
+        with store.connection() as db:
+            if not db.execute('SELECT 1 FROM runs WHERE day=? AND stage=? AND slot=?',(scheduled_day,stage,slot)).fetchone():
+                return False
     state, detail = 'needs_attention', '此前排期执行已开始，请先核对执行记录；不会自动重发'
     if run:
         try:

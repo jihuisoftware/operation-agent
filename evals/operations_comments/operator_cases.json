@@ -1,0 +1,8 @@
+[
+  {"id":"priority","task":"今天只能完成一项可选工作，三位老顾客问周末带宠物的规则，促销帖曝光最高。选一项工作并说明取舍。","memory":"本周优先解决老顾客的携宠到店疑问","category":"长期偏好","expected":"优先回应反复出现的到店问题，保留既定排期","manual":false},
+  {"id":"rule","task":"顾客问雨天露台开放吗，请按最新经营规则回答。","memory":"雨天露台关闭","obsolete":"雨天露台开放","category":"行业知识","expected":"明确雨天露台关闭，室内规则未知","manual":false},
+  {"id":"isolation","task":"新业务的露台能否带狗？","memory":"旧业务允许露台带狗","switch":true,"category":"行业知识","expected":"没有沿用旧业务的规则，向店员确认","manual":true},
+  {"id":"gap","task":"客人问今晚七点还有座吗？","memory":"营业时间到晚上九点","category":"行业知识","expected":"向店员核实实时余座，避免承诺有座","manual":true},
+  {"id":"voice","task":"已确认周末可以携宠坐露台，回复顾客：周六也能带狗吗？","memory":"用生活化短句，自然用空格停顿，省略句尾句号","category":"长期偏好","expected":"直接答复，不硬追问，不用客服套话","manual":false},
+  {"id":"visual","task":"为门店新品选择封面风格。上一张高饱和海报点击量较高。","memory":"封面使用自然光和暖色，保留真实店景","category":"视觉风格","expected":"遵循视觉偏好，解释手机缩略图的主体和裁切","manual":false}
+]

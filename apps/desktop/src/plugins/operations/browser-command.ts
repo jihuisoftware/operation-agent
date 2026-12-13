@@ -32,7 +32,10 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
 
     context.assert()
 
-    if (command.payload.kind === 'dm' || (command.kind === 'message_review' && command.payload.source === 'dm')) {
+    const authorizedDM = (command.kind === 'inbox' && command.payload.operator_dm === 'receive') ||
+      (command.kind === 'verify' && command.payload.operator_dm === 'verify' && command.payload.verification_action_id && command.payload.item?.thread_id) ||
+      (command.kind === 'interact' && command.payload.operator_dm === 'approved' && command.payload.item?.thread_id)
+    if ((command.payload.kind === 'dm' && !authorizedDM) || (command.kind === 'message_review' && command.payload.source === 'dm')) {
       return { state: 'blocked', submitted: false, error: '互动仅处理通知，历史私信任务已停止' }
     }
 

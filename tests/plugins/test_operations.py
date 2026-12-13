@@ -115,6 +115,8 @@ def test_cron_occurrences_do_not_repeat_and_offline_publications_stay_pending(st
     tick(store, datetime(2026, 10, 31, 1, 6, tzinfo=UTC))
     assert calls == ["research"]
     tick(store, datetime(2026, 10, 31, 13, 5, tzinfo=UTC))
+    assert not store.objects("report")
+    tick(store, datetime(2026, 10, 31, 14, 5, tzinfo=UTC))
     runs = store.snapshot()["runs"]
     assert not any(r["stage"] == "publish" for r in runs)
     assert store.objects("report")[0]["day"] == "2026-10-31"

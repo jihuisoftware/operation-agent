@@ -6,6 +6,7 @@ import uuid
 from .message_time import observation_time, platform_fields
 from .messages import read_items
 from .policy import local_day
+from .interaction.authorization import selected as selected_sources
 from .workflow import browser, resolve_account
 from .workspace_execution import check_running
 
@@ -53,6 +54,9 @@ def sync(store, *, platform="xiaohongshu"):
     check_running(store)
     if not policy["enabled"] or policy["paused"]:
         raise ValueError("请启用当前主题计划并解除暂停，再接收平台通知")
+    sources = selected_sources(policy, platform)
+    if not sources:
+        raise ValueError("请先开启该平台和需要接收的通知来源")
     token = uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError("当前主题有任务在运行，请在任务完成后接收")
@@ -62,19 +66,21 @@ def sync(store, *, platform="xiaohongshu"):
         retry = retry_account(store, policy, platform)
         if not retry:
             check_running(store, web=True)
-        return receive_locked(store, policy, version, platform, SOURCES, retry=retry)
+        return receive_locked(store, policy, version, platform, sources, retry=retry)
     finally:
         store.release(token)
 
 
 def receive_locked(store, policy, version, platform, sources, *, retry=None):
     """Receive selected notification tabs under the caller's topic lease."""
+    if not sources or set(sources) != set(selected_sources(policy,platform,sources)) or store.policy()[0]!=version:
+        raise ValueError("通知平台或接收范围已变化")
     if platform == "zhihu":
         return receive_zhihu(store, policy, version, sources)
     account = retry or resolve_account(store, policy)
     counts = {}
     for kind in sources:
-        payload = {"kind": kind, "notification_source": kind, "account_id": account}
+        payload = {"kind": kind, "notification_source": kind, "account_id": account, "intake_version":version}
         if retry:
             check_running(store)
             if retry_account(store, policy) != account:
@@ -93,6 +99,8 @@ def receive_locked(store, policy, version, platform, sources, *, retry=None):
             identity = item.get("id")
             if not isinstance(identity, str) or not identity:
                 raise ValueError("通知条目缺少标识")
+            if kind == "reply" and item.get("note_id") and item.get("sender_id"):
+                item["thread_id"] = json.dumps([item["sender_id"],item["note_id"]])
             item["notification_key"] = identity
             if identity.startswith("["):
                 item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
@@ -107,7 +115,7 @@ def receive_zhihu(store, policy, version, sources=SOURCES):
         reason = web_block_reason(db)
     if reason:
         raise ValueError(reason)
-    result = browser(store, "account", {"readonly_inventory": "zhihu_notifications", "notification_sources": list(sources), "resume_probe": True})
+    result = browser(store, "account", {"readonly_inventory": "zhihu_notifications", "intake_version":version, "notification_sources": list(sources), "resume_probe": True})
     account, groups = result.get("platform_identity"), result.get("groups")
     if result.get("notification_platform") != "zhihu" or not isinstance(account, str) or not account:
         raise ValueError("请刷新桌面端，并在当前业务账号中登录知乎")
@@ -132,18 +140,10 @@ def receive_zhihu(store, policy, version, sources=SOURCES):
     return {source: len(items) for source, items in groups.items()}
 
 
-def scheduled(store, policy, day, version, *, sources=None):
-    from .message_review import (
-        execute_approved_notifications,
-        prepare_notifications,
-    )
-    from .policy import notification_sources
-
-    selected = notification_sources(policy)
-    if sources is not None:
-        selected = [kind for kind in selected if kind in sources]
-
+def receive_selected(store,policy,version,sources):
+    """Persist the authorized public categories before any decisions for this pass."""
     for platform in policy["notification_platforms"]:
+        selected = selected_sources(policy,platform,sources)
         if selected:
             check_running(store, web=True)
             counts = receive_locked(
@@ -158,6 +158,12 @@ def scheduled(store, policy, day, version, *, sources=None):
                 {"platform": platform, "counts": counts},
             )
 
+def scheduled(store, policy, day, version, *, sources=None):
+    from .message_review import (
+        execute_approved_notifications,
+        prepare_notifications,
+    )
+    receive_selected(store,policy,version,sources)
     prepared = prepare_notifications(
         store,
         policy,

@@ -47,7 +47,7 @@ it('shows a follow proposal for review and requires approval for a no-op', async
   })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=follow&record=fan']}>
     <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/></MemoryRouter>)
-  fireEvent.click(await screen.findByRole('button',{name:'一键通过'}))
+  fireEvent.click(await screen.findByRole('button',{name:'审核通过'}))
   await waitFor(()=>expect(rest).toHaveBeenCalledWith('/messages/fan',expect.objectContaining({body:{operation:'approve',revision:'2:'}})))
   expect(await screen.findByText(/新增关注 · 已处理/)).toBeTruthy()
 })
@@ -303,16 +303,16 @@ it('separates proposal approval from execution', async () => {
   const view = render(
     <MessageReview busy={false} change={change} proposal={proposal} stage="review" />
   )
-  expect(screen.getByRole('button', { name: '一键通过' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '一键执行' })).toBeNull()
+  expect(screen.getByRole('button', { name: '审核通过' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '立刻执行' })).toBeNull()
   view.rerender(
     <MessageReview busy={false} change={change} proposal={proposal} stage="execute" />
   )
-  fireEvent.click(screen.getByRole('button', { name: '一键执行' }))
+  fireEvent.click(screen.getByRole('button', { name: '立刻执行' }))
   expect(change).toHaveBeenCalledWith('execute')
   view.rerender(
     <MessageReview busy={false} change={change} proposal={proposal} stage="executing" />
   )
   expect(screen.getByText(/等待桌面执行器领取/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '一键执行' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '立刻执行' })).toBeNull()
 })

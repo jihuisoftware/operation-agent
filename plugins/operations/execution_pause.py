@@ -183,13 +183,15 @@ def guard(store, *, web=False, db=None):
     check(store, db=db)
     paused = load(store, identity(store), db)
     reason = paused if paused and paused['state'] == 'paused' else None
-    if web:
-        reason = reason or block(store, db)
+    shared = block(store, db) if web else None
+    if shared and (not reason or shared.get("cause_at", 0) > reason.get("cause_at", 0)):
+        reason = shared
     if reason:
         propagate(store, reason, db)
         from .execution_pause_view import describe
-        local = load(store, identity(store), db) or reason
-        raise ExecutionPaused({**reason, 'error': describe(store, local, db)['error']})
+        local = load(store, identity(store), db)
+        display = reason if reason is shared and paused else local or reason
+        raise ExecutionPaused({**reason, 'error': describe(store, display, db)['error']})
 
 
 def propagate(store, reason, db=None):

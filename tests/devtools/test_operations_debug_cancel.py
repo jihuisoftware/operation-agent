@@ -24,12 +24,25 @@ def active(tmp_path, monkeypatch, batch='debug:one'):
     return store, data, policy
 
 
+def queue_approved(store, data):
+    from plugins.operations import content, content_release
+    from tests.plugins.operations_support import approved_image, approve_due
+
+    asset = approved_image(store)
+    store.put("source", {"text":"测试路线","day":data["day"]}, "source")
+    store.put("content", {"title":"保留草稿","body":"测试路线","source_ids":["source"],
+                          "asset_ids":[asset],"ready":True,"day":data["day"]}, "draft")
+    release = approve_due(store,"draft")
+    draft = content_release.manuscript(store,"draft")
+    return store.reserve_action({"kind":"publish","account_id":"me","target":content.content_digest(draft),
+                                 "content":draft,"release_revision":release["revision"]},data["version"])
+
+
 def test_cancel_is_idempotent_keeps_finished_work_and_survives_restart(tmp_path, monkeypatch):
     store, data, _ = active(tmp_path, monkeypatch)
     data.update(steps=[{'id': 'topics', 'state': 'completed'}, {'id': 'publish', 'state': 'running'}, {'id': 'report', 'state': 'pending'}])
     debug.update_record(store, data)
-    store.put('content', {'title': '保留草稿'}, 'draft')
-    action = store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {}}, data['version'])
+    action = queue_approved(store,data)
     other = Store(tmp_path / 'other.db')
     other.put('debug_run', {**data, 'id': 'debug:other'}, 'debug:other')
     result = cancel_all(store, 'cancel-one')
@@ -54,7 +67,7 @@ def test_cancel_is_idempotent_keeps_finished_work_and_survives_restart(tmp_path,
 def test_running_web_command_is_signalled_and_pre_submit_steps_are_rejected(tmp_path, monkeypatch):
     from plugins.operations.browser_evidence import record_step
     store, data, _ = active(tmp_path, monkeypatch)
-    store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {}}, data['version'])
+    queue_approved(store,data)
     command = store.claim('desktop')
     cancel_all(store, 'stop')
     with store.connection() as db:
@@ -74,7 +87,7 @@ def test_running_web_command_is_signalled_and_pre_submit_steps_are_rejected(tmp_
 def test_submitted_action_retains_read_only_verification_after_batch_cancel(tmp_path, monkeypatch):
     from plugins.operations.browser_evidence import record_step
     store, data, _ = active(tmp_path, monkeypatch)
-    store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {}}, data['version'])
+    queue_approved(store,data)
     command = store.claim('desktop')
     cancel_all(store, 'stop')
     store.acknowledge(command['id'], 'desktop', {'state': 'unknown', 'error_code': 'BATCH_CANCELLED',
@@ -125,7 +138,7 @@ def test_cancel_during_model_call_keeps_receipt_and_stops_processing(tmp_path, m
 def test_cancelled_command_expiry_does_not_pause_other_batches_and_keeps_uncertainty(tmp_path, monkeypatch):
     from plugins.operations.execution_pause import block
     store, data, _ = active(tmp_path, monkeypatch)
-    store.reserve_action({'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {}}, data['version'])
+    queue_approved(store,data)
     command = store.claim('desktop')
     cancel_all(store, 'stop')
     with store.connection() as db:

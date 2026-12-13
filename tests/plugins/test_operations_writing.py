@@ -36,6 +36,10 @@ def test_long_incomplete_draft_cas_and_idempotency_survive_reopening(tmp_path, m
 def test_original_submit_is_idempotent_and_reuses_content_after_working_draft_save(tmp_path, monkeypatch):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store()
+    from plugins.operations import designer_render
+    def unavailable():
+        raise ValueError("请在当前配置中启用封面设计插件")
+    monkeypatch.setattr(designer_render, "check_plugin", unavailable)
     created = drafts.create(store, request())
     data = drafts.detail(store, created['id'])
     fields = {**drafts.fields(data), 'title': '原创实践', 'document': from_plain('今天分享我的实践经验。'), 'original': True}

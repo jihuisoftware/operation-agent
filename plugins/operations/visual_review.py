@@ -51,6 +51,11 @@ def signature(ids):
 
 def record_result(store, record):
     from .policy import now_iso
+    from .operator_memory import remember
+    review = record['review']
+    if review.get('reason'):
+        remember(store, '视觉风格', review['reason'], [{'id':record['id'],'title':'实图评审'}],
+                 assets=[page['asset_id'] for page in record['pages']])
     store.put('visual_review', {'signature': signature([page['asset_id'] for page in record['pages']]),
               'result': record['review'], 'at': now_iso(), 'visual_set_id': record['id']})
 

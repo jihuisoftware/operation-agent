@@ -17,7 +17,7 @@ def transfer(store, body):
     if target.scope['business_archived'] or target.scope['archived'] or target.scope['id'] == store.scope['id']:
         raise ValueError('请选择其他有效主题')
     source_scope = store.workspace.resolve(store.scope['business_id'], store.scope['id'])
-    if target.scope['account'] != source_scope['account']:
+    if target.scope['business_id'] != source_scope['business_id'] or target.scope['account'] != source_scope['account']:
         raise ValueError('只能转交给明确共用同一账号的主题')
     from .messages import detail, legacy_id
     from .message_actions import change
@@ -28,6 +28,9 @@ def transfer(store, body):
     with store.connection() as db:
         db.execute('ATTACH DATABASE ? AS destination', (str(target.path),))
         db.execute('BEGIN IMMEDIATE')
+        from .business_run import active
+        if not active(store, db) or not active(target, db):
+            raise ValueError('业务已停止，请在当前业务操作')
         row = db.execute("SELECT * FROM objects WHERE id=? AND kind='inbox'", (body['id'],)).fetchone()
         if not row:
             raise ValueError('待处理事项不存在')

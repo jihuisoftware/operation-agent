@@ -95,8 +95,8 @@ def test_due_verification_releases_only_its_account_and_stale_heartbeat_cannot_r
     from plugins.operations import web_control
     import json
     directory, store = configured(tmp_path, monkeypatch)
-    other = directory.create('另一业务')
-    peer = directory.store(other['business_id'], other['topic_id'])
+    other_directory = Workspaces(tmp_path / 'independent-workspace')
+    peer = other_directory.store()
     readiness.takeover(store, 'viewer', True)
     readiness.takeover(peer, 'another', True)
     with store.connection() as db:

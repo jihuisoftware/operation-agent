@@ -55,6 +55,9 @@ def schedule(db, identity, result, *, initial=False, now=None):
 def queue(db, row, version, *, now=None, force=False, store=None):
     now = now or datetime.now(UTC)
     identity = row['id']
+    if row["kind"]=="dm" and not force:
+        # Reading private conversations requires a new operator gesture.
+        return None
     from .review_recovery import reconcile
     if reconcile(db, identity):
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
@@ -99,6 +102,10 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     payload = {**json.loads(row['data']), 'policy_version': version, 'result_url': result.get('url'),
                'previous_result': result, 'baseline': baseline, 'verification_action_id': identity,
                'verification_revision': revision}
+    if row["kind"]=="dm":
+        from .direct_messages import check_readback
+        check_readback(store,db,payload)
+        payload["operator_dm"]="verify"
     if manual:
         payload['after_manual_decision'] = True
     db.execute("INSERT INTO commands VALUES (?,NULL,'verify',?,'queued',NULL,?,'{}')",
@@ -146,7 +153,10 @@ def accept(db, command, result, *, recovered_at=None):
             merged.update(state='failed', rejected_command_id=last['id'], error_code='PLATFORM_REJECTED')
     merged.update(verified_at=checked_at, verified_by='page')
     db.execute('UPDATE actions SET state=?,result=? WHERE id=?', (merged['state'], encoded(merged), identity))
-    schedule(db, identity, merged, now=datetime.fromisoformat(checked_at))
+    if row["kind"]=="dm":
+        save(db,identity,{**tracking,"state":"done" if merged["state"]=="confirmed" else "needs_attention","next_check_at":None})
+    else:
+        schedule(db, identity, merged, now=datetime.fromisoformat(checked_at))
 
 
 def request_check(store, identity):

@@ -66,6 +66,9 @@ def review(store, identity, body, *, automatic=None):
     who, scope = account(store, policy)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        from .business_run import active
+        if not active(store, db):
+            raise ValueError('业务已切换，不能确认旧排期')
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise ValueError('规则已变化，请重新审核')
         current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])

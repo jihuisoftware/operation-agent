@@ -71,12 +71,15 @@ def test_account_shared_claim_and_pause_boundary(tmp_path):
     from plugins.operations.workspace_execution import reserve_action, link_account, check_running
     directory = Workspaces(tmp_path)
     first, second = directory.create('甲'), directory.create('乙')
+    directory.update_state('businesses', first['business_id'], 'resume')
     a = directory.store(first['business_id'], first['topic_id'])
     b = directory.store(second['business_id'], second['topic_id'])
     link_account(directory, second['business_id'], a.scope['account'])
     action = {'kind': 'reply', 'target': 'received-message', 'account_id': 'scanned'}
     with a.connection() as db:
         assert reserve_action(a, db, action, 'one', '2026-11-02')
+    directory.update_state('businesses', second['business_id'], 'resume')
+    b = directory.store(second['business_id'], second['topic_id'])
     with b.connection() as db:
         assert not reserve_action(b, db, action, 'two', '2026-11-02')
     directory.update_state('businesses', first['business_id'], 'pause')
@@ -87,8 +90,9 @@ def test_account_shared_claim_and_pause_boundary(tmp_path):
         with pytest.raises(ValueError):
             directory.update_state('profile', None, action)
     directory.update_state('businesses', first['business_id'], 'resume')
-    check_running(a)
-    check_running(b)
+    check_running(directory.store(first['business_id'], first['topic_id']))
+    with pytest.raises(ValueError):
+        check_running(b)
 
 
 @pytest.mark.parametrize('legacy_pause', [True, False])
@@ -97,6 +101,7 @@ def test_existing_profile_pause_becomes_independent_business_pauses(tmp_path, le
     first = directory.create('甲')
     second = directory.create('乙')
     directory.update_state('businesses', second['business_id'], 'pause')
+    directory.update_state('businesses', first['business_id'], 'resume')
     with directory.connection() as db:
         db.execute("INSERT INTO preferences VALUES ('paused',?)", ('true' if legacy_pause else 'false',))
 

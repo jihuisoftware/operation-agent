@@ -83,6 +83,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (current.web_held) { throw new BrowserReadinessError('网页控制已暂停，当前动作尚未提交', 'CONTROL_PAUSED') }
 
     if (
+      (current.run_epoch !== undefined && (!current.run_epoch || current.run_epoch !== payload.run_epoch)) ||
       Date.now() / 1000 > command.expires ||
       current.version !== initial.version ||
       !current.policy.enabled ||
@@ -142,12 +143,20 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     }
 
     if (data.kind === 'follow') { data = { ...data, follow_terms: initial.policy.follow_terms } }
+    const commit = ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation)
+    const permit = async () => {
+      await check()
+      if (payload.run_epoch !== undefined) {
+        await api('/worker/submit-permit', { id: command.id, worker, epoch: payload.run_epoch })
+        execution.assert()
+      }
+    }
     const visual = operation.startsWith('visual-') ? ', (' + visualPublishAction.toString() + ')' : ''
 
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
       `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
-    ), `网页脚本：${operation}`, sleep, ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation) ? check : undefined)
+    ), `网页脚本：${operation}`, sleep, commit ? permit : undefined)
   }
 
   const navigate = async (url: string) => {
@@ -252,6 +261,11 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     }
 
     if (command.kind === 'verify') {
+      if (payload.kind === 'dm') {
+        await openInteraction(payload, { navigate, page, ready, clickLabel, locations })
+        await ready('interaction')
+        return page('verify-direct-reply')
+      }
       if (payload.kind === 'publish') {
         return await resolvePublication(
           publication,
@@ -279,7 +293,8 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
         await openInventory(payload, { navigate, page, ready, clickLabel, locations })
 
-        return page('inventory')
+        const inventory = await page('inventory')
+        return payload.kind === 'dm' ? {...inventory, account_id:identity.account_id} : inventory
       })
     }
 

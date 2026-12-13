@@ -92,6 +92,9 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
             lines.append(f"- 行业分析仍有 {report['pending']} 项证据待分析；下次执行行业分析会继续分批补齐。")
     lines.extend(["", "## 发布与互动", ""])
     for action in actions:
+        if action["kind"] == "dm":
+            lines.append(f"- 私信 · {action['state']} · {action['created']}")
+            continue
         result = json.loads(action["result"])
         target = json.loads(action["data"])["target"]
         lines.append(f"- {action['kind']} · {action['state']} · {target} · {action['created']} · "
@@ -119,6 +122,9 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     lines.append("- 优先处理未完成任务，结合已收集来源继续验证选题；不自动扩大权限或额度。")
     daily_numbers = append_daily_progress(store, day, lines)
     lines.extend(observation_lines(execution))
+    from .operator_experiments import report_lines
+    decisions = report_lines(store,day) if not run_scope else []
+    lines.extend(decisions)
     full_markdown = "\n".join(lines) + "\n"
     details_id = 'report-detail:' + identity
     store.put('report_detail', {'day': day, 'report_id': identity, 'markdown': full_markdown,
@@ -134,6 +140,7 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
                          "external_actions": external_mode}}
     data.update(_reading_summary(execution_runs, actions, daily_numbers, len(delivered)))
     data['effect_review'] = feedback
+    data['operating_review'] = decisions
     data.update(daily_numbers)
     identity = store.put('report_recalculation' if revision_id else 'report', data, identity)
     return {"id": identity, **data}

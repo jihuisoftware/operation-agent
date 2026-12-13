@@ -1,0 +1,312 @@
+"""Discover platform candidates from collected evidence; enrollment remains explicit."""
+
+import re
+from datetime import date, timedelta
+from urllib.parse import urlsplit
+
+from .business_run import active
+from .login_status import PLATFORMS
+from .operator_memory import identity, records, save
+from .policy import local_day, now_iso
+
+KNOWN = {
+    urlsplit(url).hostname.removeprefix("www."): (key, name)
+    for key, name, url in PLATFORMS
+}
+
+
+def transition(row, action, day):
+    if (
+        action == "renew"
+        and row["status"] == "trial"
+        and (row.get("awaiting_renewal") or row["review_on"] <= day)
+    ):
+        row.update(
+            awaiting_renewal=False,
+            review_on=(date.fromisoformat(day) + timedelta(days=7)).isoformat(),
+        )
+        return
+    if (
+        action == "manual"
+        and row["status"] == "awaiting_login"
+        and "收件" not in row["capabilities"]
+    ):
+        row.update(
+            status="trial",
+            account="人工发布",
+            awaiting_renewal=False,
+            started=now_iso(),
+            review_on=(date.fromisoformat(day) + timedelta(days=7)).isoformat(),
+        )
+        return
+    if action == "research" and row["status"] in (
+        "candidate",
+        "awaiting_login",
+        "trial",
+    ):
+        row["research_requested"] = True
+        return
+    allowed = {
+        ("candidate", "enroll"): "awaiting_login",
+        ("account_changed", "enroll"): "awaiting_login",
+        ("account_changed", "stop"): "ended",
+        ("candidate", "ignore"): "ignored",
+        ("ignored", "restore"): "candidate",
+        ("trial", "stop"): "ended",
+        ("awaiting_login", "stop"): "ended",
+        ("ended", "restore"): "candidate",
+    }
+    state = allowed.get((row["status"], action))
+    if not state:
+        raise ValueError("当前平台状态不允许此操作")
+    row["status"] = state
+
+
+def discover(store, day, findings, sources):
+    if not store.workspace:
+        return
+    by_id = {s["id"]: s for s in sources}
+    with store.workspace.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not active(store, db):
+            return
+        for item in findings[:5]:
+            if not isinstance(item, dict):
+                continue
+            source = by_id.get(str(item.get("source_id")))
+            url = item.get("url")
+            if (
+                not source
+                or not isinstance(url, str)
+                or not re.fullmatch(r"https://[\w.-]+(?:/[^\s]*)?", url)
+            ):
+                continue
+            if url not in [
+                source.get("url"),
+                *re.findall(
+                    r"https://[a-zA-Z0-9./_%?=&-]+", str(source.get("text", ""))
+                ),
+            ]:
+                continue
+            host = urlsplit(url).hostname.removeprefix("www.")
+            platform, name = next(
+                (v for k, v in KNOWN.items() if host == k or host.endswith("." + k)),
+                (host, host),
+            )
+            key = identity("platform", platform)
+            existing = db.execute(
+                "SELECT 1 FROM resources WHERE business_id=? AND kind='candidate' AND id=?",
+                (store.scope["business_id"], key),
+            ).fetchone()
+            if (
+                existing
+                or not isinstance(item.get("reason"), str)
+                or not item["reason"].strip()
+            ):
+                continue
+            save(
+                db,
+                store.scope["business_id"],
+                "candidate",
+                {
+                    "id": key,
+                    "platform": platform,
+                    "name": name,
+                    "url": url,
+                    "reason": item["reason"][:600],
+                    "trial_task": str(item.get("trial_task") or "准备一篇平台样稿")[
+                        :400
+                    ],
+                    "audience": str(item.get("audience") or "待验证")[:250],
+                    "metric": str(item.get("metric") or "优先观察有效互动和回访")[:250],
+                    "replaces": str(item.get("replaces") or "使用当天原有写稿额度")[
+                        :250
+                    ],
+                    "effort": str(item.get("effort") or "准备一篇样稿")[:250],
+                    "source_id": source["id"],
+                    "source_url": source.get("url"),
+                    "topic_id": store.scope["id"],
+                    "status": "candidate",
+                    "revision": 1,
+                    "discovered": day,
+                    "capabilities": capabilities(platform),
+                },
+            )
+
+
+def login_ready(store, platform, account):
+    if not store.workspace or not account:
+        return
+    day = local_day(store.policy()[1])
+    with store.workspace.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not active(store, db):
+            return
+        for row in records(db, store.scope["business_id"], "candidate"):
+            if row["platform"] != platform:
+                continue
+            if row["status"] == "trial" and row["account"] not in (account, "人工发布"):
+                row.update(status="account_changed", revision=row["revision"] + 1)
+                save(db, store.scope["business_id"], "candidate", row)
+            elif row["status"] == "awaiting_login":
+                row.update(
+                    status="trial",
+                    account=account,
+                    awaiting_renewal=False,
+                    started=now_iso(),
+                    revision=row["revision"] + 1,
+                    review_on=(date.fromisoformat(day) + timedelta(days=7)).isoformat(),
+                )
+                save(db, store.scope["business_id"], "candidate", row)
+
+
+def capabilities(platform):
+    return [
+        "研究",
+        "拟稿",
+        *{
+            "xiaohongshu": ["收件", "回复", "评论", "发布", "私信需逐条确认并核对会话"],
+            "zhihu": ["收件", "回复"],
+        }.get(platform, []),
+    ]
+
+
+def research_slot(store, day):
+    from .collection_ledger import budget
+
+    if budget(store, day) >= store.policy()[1]["limits"]["source"]:
+        return None
+    with store.connection() as db:
+        if db.execute(
+            "SELECT 1 FROM runs WHERE day=? AND stage='platform_study'", (day,)
+        ).fetchone():
+            return None
+    with store.workspace.connection() as db:
+        rows = records(db, store.scope["business_id"], "candidate")
+    for row in sorted(
+        rows, key=lambda r: (not r.get("research_requested"), r["discovered"])
+    ):
+        if row["topic_id"] != store.scope["id"] or row["status"] not in (
+            "candidate",
+            "awaiting_login",
+            "trial",
+        ):
+            continue
+        stale = (
+            row["status"] == "trial"
+            and row.get("researched", "")
+            <= (date.fromisoformat(day) - timedelta(days=7)).isoformat()
+        )
+        if row.get("research_requested") or not row.get("researched") or stale:
+            return (day, "platform_study", "operator:platform_study:" + row["id"])
+    return None
+
+
+def research(store, policy, day):
+    from .collection import collect
+    from .model import generate
+    from .operator_evidence import passages
+    from .source_library import available_sources
+    from .outcomes import StageSkipped
+
+    key = store.daily_slot.split(":")[-1]
+    business = store.scope["business_id"]
+    with store.workspace.connection() as db:
+        row = next(
+            (r for r in records(db, business, "candidate") if r["id"] == key), None
+        )
+    if (
+        not row
+        or row["status"] not in ("candidate", "awaiting_login", "trial")
+        or row["topic_id"] != store.scope["id"]
+    ):
+        raise StageSkipped("候选平台已变化")
+    host = urlsplit(row["url"]).hostname.removeprefix("www.")
+    previous = store.run_options
+    store.run_options = {
+        **(previous or {}),
+        "research_platform": host,
+        "read_limit": 4,
+        "query_limit": 4,
+    }
+    try:
+        collect(store, policy, day)
+    finally:
+        store.run_options = previous
+    related = [
+        s
+        for s in available_sources(store, policy, day, include_history=True)
+        if host in (s.get("url") or "")
+        or row["name"] in s.get("text", "")
+        or any(host in origin.get("query", "") for origin in s.get("origins", []))
+    ]
+    evidence = passages(related, day, policy["topic"] + " " + row["name"], limit=8)
+    if not evidence:
+        raise StageSkipped("本轮未取得可引用的平台资料，保留原有判断")
+    result = generate(
+        store,
+        policy,
+        day,
+        "针对候选平台归纳目标人群、内容形式、互动习惯和规则。只引用提供的来源。"
+        "返回 findings 数组，每条含 type（平台规则、实际内容、专业复盘、用户体验）、source_id、text。"
+        "平台规则只允许引用官方域名，缺少证据的项目写入 unknowns 字符串数组。",
+        {"platform": row["platform"], "goal": policy["goal"], "sources": evidence},
+    )
+    by_id = {s["id"]: s for s in evidence}
+    findings = []
+    if not isinstance(result.get("findings"), list) or not isinstance(
+        result.get("unknowns", []), list
+    ):
+        raise ValueError("平台研读结果格式无效")
+    for finding in result["findings"][:12]:
+        if not isinstance(finding, dict):
+            continue
+        source = by_id.get(str(finding.get("source_id")))
+        kind = finding.get("type")
+        text = finding.get("text")
+        if (
+            not source
+            or kind not in ("平台规则", "实际内容", "专业复盘", "用户体验")
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            continue
+        if (
+            kind == "平台规则"
+            and (urlsplit(source["url"]).hostname or "").removeprefix("www.") != host
+        ):
+            continue
+        findings.append(
+            {
+                "type": kind,
+                "source_id": source["id"],
+                "url": source["url"],
+                "text": text[:400],
+                "day": day,
+            }
+        )
+    with store.workspace.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = next(
+            (r for r in records(db, business, "candidate") if r["id"] == key), None
+        )
+        if (
+            not active(store, db)
+            or not current
+            or current["revision"] != row["revision"]
+        ):
+            raise StageSkipped("研读期间业务或平台决定已变化")
+        combined = {}
+        for entry in [*findings, *row.get("findings", [])]:
+            combined.setdefault((entry["type"], entry["source_id"]), entry)
+        row.update(
+            researched=day,
+            research_requested=False,
+            revision=row["revision"] + 1,
+            findings=list(combined.values())[:20],
+            unknowns=[
+                s[:200] for s in result.get("unknowns", [])[:6] if isinstance(s, str)
+            ],
+        )
+        save(db, business, "candidate", row)
+    return f"完成{row['name']}研读，新增 {len(findings)} 条带出处的观察"

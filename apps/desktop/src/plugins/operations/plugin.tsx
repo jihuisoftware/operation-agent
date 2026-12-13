@@ -23,6 +23,7 @@ import { CollectionSettings } from './collection-settings'
 import { AttentionPage } from './attention-page'
 import { LiveViewButton } from './live-view-button'
 import { $loginActivity } from './login-activity'
+import { OperatorPage } from './operator-page'
 import { OverviewPage } from './overview'
 import { PauseDetailsPage } from './pause-details'
 import { ExecutionPlanLink, WorkspaceManagement, TopicHistory, TopicPlanLink } from './workspace-management'
@@ -45,6 +46,10 @@ export default {
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
     registerAssistantRefresh(ctx)
+    ctx.register({ id: 'operator', area: ROUTES_AREA, title: '业务运营工作台', data: { path: '/operator' },
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <OperatorPage ctx={scoped} />}</WorkspacePage> })
+    ctx.register({ id: 'operator-nav', area: SIDEBAR_NAV_AREA,
+      data: { path: '/operator', label: '计划与经验', codicon: 'calendar' } satisfies SidebarNavContribution })
     ctx.register({id:'assistant-cards',area:COMPOSER_AREAS.top,render:()=> <AssistantCards ctx={ctx} />})
     ctx.onDispose(onProfileCacheChange(change => { void changeProfile(change).catch(error => console.error('写作草稿恢复副本更新失败', error)) }))
     ctx.register({ id: 'writing', area: ROUTES_AREA, title: '写作草稿', data: { path: '/content/write' }, render: () => <LegacyWriter /> })
@@ -92,6 +97,7 @@ export default {
         hide: ['upcoming', 'activity', 'artifacts'],
         order: [
           'operations:overview-nav',
+          'operations:operator-nav',
           'cron',
           'operations:materials-nav',
           'operations:analysis-nav',
@@ -138,7 +144,7 @@ export default {
     ctx.register({
       id: 'accounts',
       area: ROUTES_AREA,
-      title: '账号登录',
+      title: '运营平台',
       data: { path: '/accounts' },
       render: () => <WorkspacePage ctx={ctx}>{scoped => <AccountsPage ctx={scoped} />}</WorkspacePage>
     })
@@ -147,7 +153,7 @@ export default {
       area: SIDEBAR_NAV_AREA,
       data: {
         path: '/accounts',
-        label: '账号',
+        label: '运营平台',
         codicon: 'account',
         activity: $loginActivity
       } satisfies SidebarNavContribution

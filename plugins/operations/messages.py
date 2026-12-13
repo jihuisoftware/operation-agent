@@ -27,7 +27,7 @@ def slot_for(store, db):
     return ""
 
 
-def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"):
+def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None):
     if platform == "zhihu":
         kind = "zhihu:" + kind
     initialize(store)
@@ -37,6 +37,9 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         slot = slot_for(store, db)
+        if dm_version is not None:
+            from .direct_messages import verify_access
+            verify_access(store,db,{"policy_version":dm_version,"operator_dm":"receive"})
         if store.workspace:
             registered = db.execute("SELECT identity FROM directory.accounts WHERE id=?", (slot,)).fetchone()
             if slot != store.scope["account"] or (platform == "xiaohongshu" and registered and registered[0] and registered[0] != account):
@@ -81,6 +84,8 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
             row = db.execute(f"SELECT topic,status,item FROM {table(store)} WHERE id=?", (ident,)).fetchone()
             if row["topic"] != owner(store):
                 continue
+            if kind == "dm" and json.loads(row["item"]).get("thread_id") != item.get("thread_id"):
+                raise Conflict("私信标识对应多个会话，请在平台处理")
             if store.workspace:
                 db.execute(
                     "INSERT OR IGNORE INTO directory.account_claims VALUES(?,?,?,?,'')",
@@ -203,7 +208,7 @@ def account_query(store, kind="", state="", platform=""):
         "LEFT JOIN directory.account_actions shared ON shared.topic_id=m.topic "
         "AND shared.action_id=m.action_id AND shared.account_id=m.slot "
         "LEFT JOIN directory.preferences zh ON zh.id='notification-identity:zhihu:'||m.slot "
-        "WHERE b.id=? AND ((m.kind LIKE 'zhihu:%' AND m.account=zh.data) OR (m.kind NOT LIKE 'zhihu:%' AND ((acct.identity!='' AND acct.identity=m.account) "
+        "WHERE b.id=? AND t.business_id=b.id AND ((m.kind LIKE 'zhihu:%' AND m.account=zh.data) OR (m.kind NOT LIKE 'zhihu:%' AND ((acct.identity!='' AND acct.identity=m.account) "
         "OR (m.topic=? AND (acct.identity='' OR m.account='')))))) records) WHERE 1=1"
     )
     topic = owner(store)
@@ -284,7 +289,7 @@ def present(row, detailed=False):
     from .message_review import display_state, review_record, retry_available
     result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
     if detailed and row["status"] in (
-        "review_pending",
+        "needs_answer", "follow_up", "review_pending",
         "review_approved",
         "review_queued",
         "review_verify",
@@ -337,6 +342,21 @@ def detail(store, ident, *, account_view=False):
         return result
 
 
+def admit(store, db, action, *, dm_request, follow_request):
+    """Bind a manual reservation to the exact message seen by the operator."""
+    if action["kind"] == "dm" and dm_request is None:
+        raise ValueError("私信需要人工逐条确认")
+    if dm_request is not None:
+        from .direct_messages import require_match
+        require_match(store, db, action, dm_request)
+    elif follow_request is not None:
+        from .follower_messages import check_revision
+        check_revision(store, db, action, follow_request)
+    else:
+        return can_reserve(store, db, action)
+    return True
+
+
 def can_reserve(store, db, action, *, retry_id=None):
     if action["kind"] not in KINDS:
         return True
@@ -364,6 +384,7 @@ def inbox_records(store, day=None, limit=None):
     """Project the existing report/snapshot contract from canonical messages and other work items."""
     initialize(store)
     source, args = query(store)
+    source += " AND kind!='dm'"
     with store.connection() as db:
         rows = db.execute(
             "SELECT *"

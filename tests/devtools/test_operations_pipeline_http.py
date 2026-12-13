@@ -19,7 +19,9 @@ from tests.waiting import wait_until
 
 def model(**kwargs):
     data = json.loads(kwargs['messages'][1]['content'])
-    if data.get('task') == 'industry_analysis':
+    if 'allowed' in data and 'message' in data:
+        result = {'actions': [], 'reason': '等待运营人员决定', 'reply': ''}
+    elif data.get('task') == 'industry_analysis':
         from tests.plugins.operations_support import industry_response as finding
         result = finding(data)
     elif data.get('task') == 'organize_sources':
@@ -57,6 +59,7 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
     for home in (tmp_path, dev):
         (home / 'config.yaml').write_text('development:\n  operations_debug: true\n')
     providers(monkeypatch)
+    from plugins.operations.content_release import fingerprint
     from hermes_cli import web_server
     with TestClient(web_server.app) as client:
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
@@ -69,7 +72,7 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
                 trace.append({'method': method, 'path': path, 'result': result})
             return result
         policy = deepcopy(DEFAULT)
-        policy.update(enabled=True, topic='步行', goal='整理路线信息并运营测试号', account_id='me',
+        policy.update(enabled=True, image_mode='basic',topic='步行', goal='整理路线信息并运营测试号', account_id='me',
                       sources=['https://example.org/walk'], knowledge=['开放时间为九点。'], follow_terms=['步行'])
         policy['modules'] = {key: True for key in policy['modules']}
         policy['allowed'] = {key: mode == 'normal' for key in policy['allowed']}
@@ -90,21 +93,21 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
             command = response['command']
             if command:
                 commands.append(command)
-                live = request('GET', '/debug/debug:http-acceptance')
-                live_seen.update(step['id'] for step in live['run']['steps'] if step['state'] == 'running')
-                payload = command['payload']
-                assert payload['policy_version'] == version
-                if command['kind'] == 'inbox':
-                    answer = {'items': [{'id': payload['kind'] + ':1', 'text': '步行，开放时间？', 'inbound': True, 'follows_me': True}]}
+                payload = command["payload"]
+                if command["kind"] == "account":
+                    answer = {"state": "logged_in", "account_id": "me"}
+                elif command["kind"] == "inbox":
+                    answer = {"account_id":"me","notification_source":payload.get("notification_source"),
+                              "items":[{"id":payload["kind"]+":1","text":"步行，开放时间？","follows_me":True}]}
                 else:
-                    assert payload['account_id'] == 'me'
-                    if command['kind'] == 'publish':
-                        assert payload['content']['asset_ids'] == [asset['id']]
-                        picture = request('GET', '/assets/' + asset['id'])
-                        assert base64.b64decode(picture['data']) == cover.getvalue()
-                    answer = {'state': 'published' if command['kind'] == 'publish' else 'confirmed',
-                              'evidence': '模拟桌面核对成功', 'url': 'https://example.org/result'}
-                request('POST', '/worker/ack', {'id': command['id'], 'worker': 'simulated-desktop', 'result': answer})
+                    answer = {"state":"published" if command["kind"]=="publish" else "confirmed",
+                              "evidence":"模拟桌面核对成功","url":"https://example.org/result"}
+                try:
+                    live = request("GET", "/debug/debug:http-acceptance")
+                    live_seen.update(step["id"] for step in live["run"]["steps"] if step["state"]=="running")
+                finally:
+                    # Always release the worker before checking the simulated transcript.
+                    request("POST", "/worker/ack", {"id":command["id"],"worker":"simulated-desktop","result":answer})
             return pending.done()
         with ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(request, 'POST', '/debug/run', body)
@@ -113,15 +116,43 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
         detail = request('GET', '/debug/' + result['id'])
         report = request('GET', '/reports/' + result['day'])
         record_property('acceptance', json.dumps({'mode': 'simulated', 'detail': detail, 'http_trace': trace, 'report': report}, ensure_ascii=False))
-        assert result['state'] == 'completed', result['detail']
-        assert all(step['state'] == 'completed' for step in result['steps'])
-        assert result['external_actions'] == {'total': 5, 'confirmed': 5}
-        assert request('GET', '/policy')['policy']['allowed'] == policy['allowed']
-        assert live_seen >= {'publish', 'comment', 'reply', 'dm', 'follow'}
+        assert result['state']=='needs_attention',result['detail']
+        assert not any(step['state']=='failed' for step in result['steps']),result['steps']
+        assert next(step for step in result['steps'] if step['id']=='publish')['state']=='skipped'
+        assert result['external_actions']=={'total':1,'confirmed':1}
+        assert request('GET','/policy')['policy']['allowed']==policy['allowed']
+        assert 'comment' in live_seen
+        assert not any(c['kind'] in ('publish','message_review') for c in commands)
         assert len(request('GET', '/sources')['items']) == 1
         assert request('GET', '/organized-sources')['usable'] == 1
-        assert '已核对成功 5 次' in report
+        assert '已核对成功 1 次' in report
+        draft=next(item for item in request('GET','/state')['content'] if item['id']==result['content_id'])
+        path='/content/'+draft['id']
+        release=request('POST',path+'/approve',{'content_revision':fingerprint(draft),'expected_revision':0,'version':version})
+        assert release['reviewer']=='human'
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending=pool.submit(request,'POST',path+'/publish-now',{'expected_revision':release['revision'],'content_revision':release['content_revision']})
+            wait_until(pump,timeout=60,interval=0.02,what='审核后的模拟发布回执')
+            assert pending.result(timeout=5)['state']=='published'
+        assert sum(c['kind']=='publish' for c in commands)==1
         published = next(command for command in commands if command['kind'] == 'publish')
+        for command in commands:
+            payload=command["payload"]
+            assert payload["policy_version"]==version
+            assert payload.get("kind")!="dm"
+            if command["kind"]!="account":
+                assert payload["account_id"]=="me"
+        import hashlib
+        images = published["payload"]["content"]["asset_ids"]
+        assert images == draft["asset_ids"]
+        assert images.count(asset["id"]) == 1
+        assert fingerprint(published["payload"]["content"]) == release["content_revision"]
+        for image_id in images:
+            picture = request("GET","/assets/"+image_id)
+            raw = base64.b64decode(picture["data"])
+            assert hashlib.sha256(raw).hexdigest() == image_id
+            if image_id == asset["id"]:
+                assert raw == cover.getvalue()
         assert published['payload']['content']['id'] == result['content_id']
         assert published['payload']['content']['organization_ids']
         assert request('POST', '/debug/run', body) == result

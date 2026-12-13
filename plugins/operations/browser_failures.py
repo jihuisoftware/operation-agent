@@ -5,14 +5,15 @@ from .policy import now_iso
 from .run_scope import annotate
 
 CODES = {'PAGE_NOT_READY', 'PAGE_UNAVAILABLE', 'CAPABILITY_UNAVAILABLE', 'CONTROL_PAUSED'}
-LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交。'
+LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交'
 
 
 def retryable(db, command, result):
     if result.get('state') != 'blocked':
         return False
     structured = result.get('submitted') is False and result.get('error_code') in CODES
-    legacy = LEGACY_TIMEOUT in str(result.get('error', ''))
+    legacy = (result.get('submitted') is not True and result.get('dispatch_state') != 'submission_started'
+              and str(result.get('error', '')).rstrip('。 .').endswith(LEGACY_TIMEOUT))
     if not structured and not legacy:
         return False
     if command['kind'] in {'inbox', 'account'}:

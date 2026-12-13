@@ -81,3 +81,30 @@ def mock_writer_transport(monkeypatch, provider):
 
     monkeypatch.setattr(content_writer, 'complete', respond)
     monkeypatch.setattr(comment_generation, 'complete', provider)
+
+
+def approved_image(store, name="原创文字封面.png"):
+    from io import BytesIO
+    from PIL import Image
+
+    data = BytesIO()
+    Image.new("RGB", (32, 32), "white").save(data, "PNG")
+    return store.add_asset(name, data.getvalue(), True)
+
+
+def approve_due(store, identity):
+    """Use the normal human review gate with an elapsed, account-assigned time slot."""
+    from datetime import datetime, timedelta, UTC
+    from plugins.operations import content_release
+
+    version, _ = store.policy()
+    draft = content_release.manuscript(store, identity)
+    store.execution_now = datetime.now(UTC) - timedelta(days=2)
+    release = content_release.review(store, identity, {
+        "version": version, "expected_revision": 0,
+        "content_revision": content_release.fingerprint(draft),
+    })
+    store.execution_now = datetime.now(UTC)
+    assert release["reviewer"] == "human"
+    assert datetime.fromisoformat(release["publish_at"]) <= store.execution_now
+    return release

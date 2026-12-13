@@ -37,4 +37,7 @@ def review(store, day, *, scope=None):
                             f"「{top['title'] or top['content_id']}」为 {top['value']}{item['unit']}，{rank}。")
     result = {"day": day, "suggestions": suggestions, "reason": "同口径有数值的内容指标排序" if suggestions else "需要至少两篇不同稿件的同口径数值指标"}
     store.put("review", result, f"review:{day}" + (f":manual:{scope.batch}" if scope and scope.batch else ""))
+    from .operator_memory import remember
+    for item in suggestions:
+        remember(store, '内容实验', item['text'], item['evidence'], platform=item['platform'])
     return result

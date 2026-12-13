@@ -12,7 +12,8 @@ def test_sync_lists_three_categories_and_preserves_direct_messages(tmp_path, mon
     store = Store()
     version, policy = store.policy()
     policy.update(enabled=True, paused=False, topic='主题', goal='收件', account_id='me')
-    policy['modules']['comments'] = True
+    policy['modules'].update(dm=True,follow=True)
+    policy['receive']={'reply':True,'dm':False,'follow':True}
     store.configure(policy, version)
     messages.read_items(store, 'dm', 'me', [{'id': 'old', 'inbound': True}], auto=False, day='2026-11-27')
 
@@ -74,7 +75,8 @@ def test_receive_again_after_interrupted_read_keeps_account_interlock(tmp_path, 
     store = Store()
     version, policy = store.policy()
     policy.update(enabled=True, paused=False, topic='通知', goal='收件', account_id='me')
-    policy['modules']['comments'] = True
+    policy['modules'].update(dm=True,follow=True)
+    policy['receive']={'reply':True,'dm':False,'follow':True}
     store.configure(policy, version)
     command = store.enqueue('inbox', {'kind': 'reaction', 'account_id': 'me', 'notification_source': 'reaction'})
     assert store.claim('viewer')['id'] == command
@@ -99,8 +101,9 @@ def test_zhihu_sync_merges_three_sources_independently_of_xhs(tmp_path, monkeypa
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store()
     version, policy = store.policy()
-    policy.update(enabled=True, paused=False, topic='通知', goal='读取', account_id='xhs-user')
-    policy['modules']['comments'] = True
+    policy.update(enabled=True, paused=False, topic='通知', goal='读取', account_id='xhs-user', notification_platforms=['zhihu'])
+    policy['modules'].update(dm=True,follow=True)
+    policy['receive']={'reply':True,'dm':False,'follow':True}
     store.configure(policy, version)
     messages.read_items(store, 'reply', 'xhs-user', [{'id': 'same', 'text': '原评论'}], auto=False, day='2026-11-27')
 

@@ -7,7 +7,8 @@ def issue(row):
     result = json.loads(row['result']) if isinstance(row['result'], str) else row['result']
     status = result.get('publication', {})
     error = str(result.get('error', ''))
-    if row['kind'] == 'publish':
+    kind = row['kind'] if 'kind' in row.keys() else ('publish' if status else None)
+    if kind == 'publish':
         conclusion = publication_conclusion(row['state'], result)
         if conclusion:
             return conclusion
@@ -16,7 +17,7 @@ def issue(row):
     if result.get('error_code') == 'COMMAND_EXPIRED' and result.get('submitted') is False:
         # Nothing reached the platform: the receipt proves the desktop never started (or only
         # read), so this is not a pending verification and must not read as one.
-        publish = row['kind'] == 'publish'
+        publish = kind == 'publish'
         if result.get('dispatch_state') == 'read_only':
             return {'kind': 'not_executed', 'title': '本次读取中断，未提交',
                     'help': '网页读取中断，没有任何提交；' + ('可直接重新发布。' if publish else '可重新发起该动作。')}

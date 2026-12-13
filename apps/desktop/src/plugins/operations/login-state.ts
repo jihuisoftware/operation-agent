@@ -7,6 +7,7 @@ export interface LoginObservation {
   loading?: boolean
 }
 export interface PlatformLogin {
+  capabilities?:string[]
   id: string
   name: string
   url: string

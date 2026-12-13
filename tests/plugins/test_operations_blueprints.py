@@ -93,7 +93,9 @@ def test_incomplete_setup_can_enable_but_stale_editor_cannot_overwrite(store):
     body = request(store, modules=("dm", "follow"))
     body["policy"]["allowed"].update(dm=True, follow=True)
     body["policy"]["account_id"] = "me"
-    assert "补充已确认的回复知识" in blueprints.preview(store, body)["readiness"]["dm"]["reasons"]
+    reasons = blueprints.preview(store, body)["readiness"]["dm"]["reasons"]
+    assert "登录并确认小红书账号" in reasons
+    assert "补充已确认的回复知识" not in reasons
     blueprints.apply(store, body)
     assert store.policy()[0] == 1
     body["request_id"] = "stale"
@@ -147,26 +149,35 @@ def test_production_adds_cover_and_publishing_waits_for_human_review(store, monk
 
 def test_publication_uses_selected_version_and_rechecks_revoked_material(store, monkeypatch):
     store.debug_id = 'debug:selected-version'
-    from plugins.operations import content
+    from tests.plugins.operations_support import approved_image, approve_due
     body = request(store, modules=("publish",))
     body["policy"].update(account_id="me")
     body["policy"]["allowed"]["publish"] = True
-    store.put("asset", {"name": "自有图.png", "authorized": True}, "image")
+    image = approved_image(store)
     blueprints.apply(store, body)
     store.put("source", {"text": "来源资料"}, "source")
-    saved = {"day": "2026-10-31", "title": "已选标题", "body": "已选正文", "asset_ids": ["image"], "source_ids": ["source"], "ready": True}
+    saved = {"day": "2026-10-31", "title": "已选标题", "body": "已选正文", "asset_ids": [image], "source_ids": ["source"], "ready": True}
     store.put("content", saved, "revision")
     seen = []
     mock_content_model(monkeypatch, lambda *args: {"pass": True})
     monkeypatch.setattr(workflow, "browser", lambda store, kind, payload, identity: seen.append(payload))
     version, policy = store.policy()
-    workflow.publish(store, policy, "2026-10-31", version)
-    assert seen[0]["content"]["id"] == "revision"
-    assert seen[0]["content"]["body"] == "已选正文"
+    from plugins.operations.outcomes import StageSkipped
+    with pytest.raises(StageSkipped,match="人工审核"):
+        workflow.publish(store, policy, "2026-10-31", version)
+    assert not seen
+    release=approve_due(store,"revision")
     with store.connection() as db:
-        db.execute("UPDATE objects SET data=? WHERE id='image'", (json.dumps({"authorized": True, "revoked": True}),))
+        db.execute("UPDATE objects SET data=json_set(data,'$.revoked',1) WHERE id=?",(image,))
     with pytest.raises(ValueError, match="素材不匹配"):
         workflow.publish(store, policy, "2026-10-31", version)
+    assert not seen
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_remove(data,'$.revoked') WHERE id=?",(image,))
+    workflow.publish(store, policy, "2026-10-31", version)
+    assert seen[0]["release_revision"]==release["revision"]
+    assert seen[0]["content"]["id"] == "revision"
+    assert seen[0]["content"]["body"] == "已选正文"
 
 
 def test_reapply_resumes_existing_schedule_and_catalog_reports_paused_scheduler(store):

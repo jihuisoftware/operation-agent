@@ -3,10 +3,10 @@ import json
 import time
 
 
-def poll(directory, account, worker, busy, *, takeover=None, wake_only=False):
+def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False):
     from . import kanban_receipts
     catalog = directory.catalog()
-    businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account}
+    businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account and b['id'] == catalog['current_business_id']}
     topics = [t for t in catalog['topics'] if t['business_id'] in businesses and not t['archived']]
     with directory.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -16,12 +16,19 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False):
         db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', (key, str(cursor + 1)))
         from .web_control import account_heartbeat
         control = account_heartbeat(db, account, worker, takeover, prefix='')
+        from .business_run import current
+        if current(directory,db) != (catalog['current_business_id'],catalog['run_epoch']):
+            topics = []
+        from .operator_notices import claim
+        reminders = claim(directory,db,account,worker,notice_ack) if notify else []
     if topics:
         start = cursor % len(topics)
         topics = topics[start:] + topics[:start]
     command, reports, notices, cancellations = None, [], [], []
     for topic in topics:
         store = directory.store(topic['business_id'], topic['id'])
+        if store.scope["run_epoch"] != catalog["run_epoch"]:
+            continue
         scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
         label = businesses[topic['business_id']] + ' / ' + topic['name']
         with store.connection() as db:
@@ -42,7 +49,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False):
             command = {**claimed, 'scope': scope, 'topic_name': label}
     from .execution_pause import block
     execution_block = block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
-    return {'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports else None,
+    return {'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
 
 

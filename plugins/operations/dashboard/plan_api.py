@@ -53,7 +53,8 @@ def read_policy(login_check: bool = False):
     with store.connection() as db:
         held = bool(block_reason(db, login_check=login_check))
     from plugins.operations.execution_pause import block
-    return {"version": version, "policy": policy, "web_held": held, "execution_block": block(store)}
+    return {"run_epoch": None if store.workspace.blocked(store.scope) else store.scope["run_epoch"],
+            "version": version, "policy": policy, "web_held": held, "execution_block": block(store)}
 
 
 @router.put("/policy")

@@ -37,6 +37,9 @@ def observe(store, body):
     observe_account(store, body)
     from .execution_pause import observe as observe_execution
     observe_execution(store, body)
+    if state == 'logged_in':
+        from .platform_discovery import login_ready
+        login_ready(store, platform, account)
     return {"ok": True}
 
 
@@ -60,7 +63,8 @@ def catalog(store, worker=None):
                 record, evidence = None, None
                 if shared:
                     record, evidence = json.loads(shared['record']), json.loads(shared['evidence']) if shared['evidence'] else None
-            rows.append(_row(platform, name, url, record, evidence, worker, policy))
+            from .platform_discovery import capabilities
+            rows.append({**_row(platform, name, url, record, evidence, worker, policy), "capabilities":capabilities(platform)})
     return {"platforms": rows, "worker_online": online}
 
 

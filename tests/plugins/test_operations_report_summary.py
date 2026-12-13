@@ -35,8 +35,8 @@ def test_report_details_private_scope_and_list_does_not_expand_details(tmp_path,
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     (tmp_path / 'config.yaml').write_text('{}')
     directory = Workspaces()
-    first = directory.create('日报甲')
     other = directory.create('日报乙')
+    first = directory.create('日报甲')
     store = directory.store(first['business_id'], first['topic_id'])
     record = daily_report(store, '2026-11-04')
     path = '/api/plugins/operations/reports/' + record['id'] + '/details'

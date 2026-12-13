@@ -227,7 +227,9 @@ def candidates(store, policy, now):
     # Alternate between production and inbox work when both remain eligible.
     ordered = polls + work if internal_last > max(last.values(), default=0) else work + polls
     if policy["modules"]["comments"] and policy["allowed"]["comment"]:
-        ordered.insert(0, ("comments", "daily:outreach"))
+        # Check the current notification window before the daily outreach. With
+        # both modules enabled the next tick still claims only one outstanding slot.
+        ordered = polls + [("comments", "daily:outreach")] + work if not last else [("comments", "daily:outreach")] + ordered
     for stage, slot in ordered:
         yield day, stage, slot
 

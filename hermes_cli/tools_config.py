@@ -12,6 +12,7 @@ from hermes_cli.config import cfg_get, load_config, save_config, get_env_value
 from hermes_cli.nous_subscription import (
     NousSubscriptionFeatures, apply_nous_managed_defaults, get_nous_subscription_features)
 from hermes_cli.platforms import PLATFORMS as _PLATFORMS_REGISTRY
+from hermes_cli.operations_profile import DISABLED_TOOLSETS
 from hermes_cli.toolset_scope import (
     _TOOLSET_PLATFORM_RESTRICTIONS, toolset_allowed_for_platform as _toolset_allowed_for_platform)
 from hermes_cli.toolset_validation import parse_platform_toolsets_value
@@ -60,7 +61,8 @@ _warned_invalid_platform_toolsets: set[str] = set()
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 
 # Platform display config derived from the canonical registry (dict-of-dicts for ``PLATFORMS[key]["label"]``).
-PLATFORMS = {k: {"label": info.label, "default_toolset": info.default_toolset} for k, info in _PLATFORMS_REGISTRY.items()}
+PLATFORMS = {k: {"label": info.label, "default_toolset": info.default_toolset}
+             for k, info in _PLATFORMS_REGISTRY.items() if k not in DISABLED_TOOLSETS}
 
 # --- Toolset Registry ---
 # Toolsets shown in the configurator: (toolset key in toolsets.py TOOLSETS, label, description).
@@ -379,7 +381,7 @@ _PLATFORM_ENABLE_ENV_VARS = (
 
 def _get_enabled_platforms() -> list[str]:
     """Return platform keys that are configured (have tokens or are CLI)."""
-    return ["cli"] + [platform for platform, env_var in _PLATFORM_ENABLE_ENV_VARS if get_env_value(env_var)]
+    return ["cli"] + [platform for platform, env_var in _PLATFORM_ENABLE_ENV_VARS if platform in PLATFORMS and get_env_value(env_var)]
 
 
 def _platform_toolset_summary(config: dict, platforms: Optional[list[str]] = None) -> dict[str, set[str]]:
@@ -620,7 +622,8 @@ def _get_platform_tools(config: dict, platform: str, *, include_default_mcp_serv
         enabled_toolsets = _composite_toolsets(toolset_names, platform, explicitly_configured)
 
     _recover_platform_native_toolsets(enabled_toolsets, platform, skip=configurable_keys | plugin_ts_keys | platform_default_keys)
-    if plugin_ts_keys:
+    # An explicit empty selection opts out of newly discovered plugin toolsets too.
+    if plugin_ts_keys and toolset_names:
         enabled_toolsets |= _enabled_plugin_toolsets(config, platform, toolset_names, plugin_ts_keys)
 
     # Context-engine tools are runtime-provided, not in any static composite: keep them for a non-default

@@ -14,6 +14,7 @@ import { currentWorkspaceLink, guardWorkspaceChange, workspaceLink, WORKSPACES_P
 import { WorkspacePage } from './workspace-page'
 import {
   $workspaces,
+  chooseScope,
   loadWorkspaces,
   type OperationScope,
   ownerKey,
@@ -119,11 +120,16 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
     saving.current = true
     setBusy(true)
     try {
-      const result = await bound.rest<OperationScope | WorkspaceCatalog>('/workspaces', { method: 'POST', body })
+      const result = await bound.rest<OperationScope | WorkspaceCatalog>('/workspaces', { method: 'POST', body: { ...body, expected_epoch: catalog?.run_epoch } })
       if (ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) return
       await loadWorkspaces(ctx, owner)
-      if (mounted.current && 'topic_id' in result && ownerKey(host.state.requestOwner.get()) === ownerKey(owner))
+      if (!mounted.current || ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) return
+      if ('topic_id' in result) {
         open(result)
+      } else if (body.kind === 'businesses' && body.action === 'resume') {
+        const activeTopic = result.topics.find(t => t.business_id === body.id && !t.archived)
+        if (activeTopic) chooseScope(owner, {business_id: activeTopic.business_id, topic_id: activeTopic.id})
+      }
     } finally {
       saving.current = false
       if (mounted.current) setBusy(false)
@@ -141,6 +147,8 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
       <h1 className="text-xl font-semibold">业务与主题</h1>
       {(error || state.error) && <p role="alert">{error || state.error}</p>}
       <fieldset className="space-y-3" disabled={busy}>
+        {catalog.current_business_id ? <p>新业务保存成功后，当前业务会停止运营。</p> :
+          <p role="status">此处当前没有运行中的业务。选择要运营的业务并恢复运行后，其他业务会保持停止。</p>}
         <FolderForm ctx={ctx} owner={owner} save={body => manage({ ...body, action: 'create' })} title="新建业务" />
         {catalog.businesses.map(b => (
           <BusinessGroup
@@ -190,7 +198,7 @@ function BusinessGroup({
       <ManagerChat business={business} ctx={ctx} owner={owner} />
       {topics[0] && <FolderControls business={business} ctx={ctx} owner={owner} refresh={() => loadWorkspaces(ctx,owner)}
         scope={{business_id:business.id,topic_id:(topics.find(t => !t.archived) || topics[0]).id}} />}
-      {!business.archived && <BusinessActions business={business} catalog={catalog} manage={manage} owner={owner} />}
+      {!business.archived && <BusinessActions business={business} manage={manage} owner={owner} />}
       {topics.map(t => (
         <TopicRow
           key={t.id}
@@ -264,17 +272,13 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
 
 function BusinessActions({
   business: b,
-  catalog,
   manage,
   owner
 }: {
   business: WorkspaceBusiness
-  catalog: WorkspaceCatalog
   manage: Manage
   owner: CronBlueprintOwner
 }) {
-  const [account, setAccount] = useState(b.account)
-  useEffect(() => setAccount(b.account), [b.account])
   return (
     <details>
       <summary>管理「{b.name}」</summary>
@@ -293,7 +297,7 @@ function BusinessActions({
         />
         <WorkspaceAction
           body={{ action: b.paused ? 'resume' : 'pause', kind: 'businesses', id: b.id }}
-          impact={`影响「${b.name}」下所有主题。`}
+          impact={b.paused ? '切换后将停止其他业务的运营任务，平台保持登录。' : '暂停此业务全部主题。'}
           manage={manage}
           owner={owner}
           title={b.paused ? '恢复业务' : '暂停业务'}
@@ -305,26 +309,6 @@ function BusinessActions({
           owner={owner}
           title="归档业务"
         />
-        <label>
-          关联账号{' '}
-          <select value={account} onChange={e => setAccount(e.target.value)}>
-            {catalog.accounts.map(a => (
-              <option key={a.id} value={a.id}>
-                {a.identity || '独立登录 ' + a.id.slice(0, 8)}
-                {a.conflict ? '（重复账号）' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        {account !== b.account && (
-          <WorkspaceAction
-            body={{ action: 'link_account', business_id: b.id, account_id: account }}
-            impact="同账号业务共享登录、额度和网页队列，各主题保留独立资料。"
-            manage={manage}
-            owner={owner}
-            title="更换关联账号"
-          />
-        )}
       </div>
     </details>
   )

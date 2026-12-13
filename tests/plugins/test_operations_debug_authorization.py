@@ -66,6 +66,7 @@ def test_copied_workspace_cannot_dispatch_the_original_grant(tmp_path, monkeypat
     clone = tmp_path / 'cloned-workspace'
     shutil.copytree(store.workspace.root, clone)
     directory = Workspaces(clone)
+    directory.update_state('businesses', store.scope['business_id'], 'resume')
     copied = directory.store(store.scope['business_id'], store.scope['id'])
     assert copied.claim('other-profile-worker') is None
     with copied.connection() as db:

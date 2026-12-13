@@ -83,8 +83,6 @@ def test_saved_limit_is_scoped_to_account_and_shared_across_its_topics(tmp_path)
     first = directory.store()
     shared_topic = directory.store(first.scope['business_id'],
         directory.create('同账号主题', business=first.scope['business_id'])['topic_id'])
-    separate = directory.create('独立业务')
-    other = directory.store(separate['business_id'], separate['topic_id'])
     account = first.scope['account']
     now = datetime(2026, 11, 27, 0, 0, tzinfo=UTC)
     calendar.configure(first, {'revision': 0, 'account': account, 'slots': ['10:00', '18:00'],
@@ -92,4 +90,8 @@ def test_saved_limit_is_scoped_to_account_and_shared_across_its_topics(tmp_path)
     assert book(first, 'first', now)['publish_at'] == '2026-11-27T02:00:00+00:00'
     assert book(shared_topic, 'second', now)['publish_at'] == '2026-11-27T10:00:00+00:00'
     assert book(first, 'third', now)['publish_at'] == '2026-11-28T02:00:00+00:00'
+    separate = directory.create('独立业务')
+    other = directory.store(separate['business_id'], separate['topic_id'])
+    directory.store(first.scope['business_id'], first.scope['id'])
+    directory.store(shared_topic.scope['business_id'], shared_topic.scope['id'])
     assert book(other, 'other-account', now)['publish_at'] == '2026-11-27T02:00:00+00:00'

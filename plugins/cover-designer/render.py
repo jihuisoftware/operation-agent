@@ -30,7 +30,9 @@ def compose(folder, spec):
         from .cover_variants import cover_font
         from io import BytesIO
         # Keep the chosen template intact as a framed card, leaving the photograph visible.
-        raw, _ = render(design, cover_font(design) or spec['font_path'])
+        from .cover_typography import validate_title_area
+        raw, layout = render(design, cover_font(design) or spec['font_path'])
+        validate_title_area(layout)
         with Image.open(BytesIO(raw)) as card:
             tile = ImageOps.expand(card.resize((594, 792), Image.Resampling.LANCZOS), border=8, fill='white')
         y = 48 if spec.get('panel') == 'top' else image.height - tile.height - 48
@@ -45,6 +47,10 @@ def compose(folder, spec):
     for text, top, size, height in ((spec['title'], 972, 86, 248), (spec['subtitle'], 1272, 46, 112)):
         if text:
             value, font = text_block(draw, text, path, spec['font_face'], size, height)
-            draw.multiline_text((64, top + offset), value, font=font, fill='white', spacing=8)
+            position = (64, top + offset)
+            left, upper, right, lower = draw.multiline_textbbox(position,value,font=font,spacing=8)
+            if left < 32 or right > image.width-32 or upper < 24 or lower > image.height-24:
+                raise ValueError("文字过于靠近封面边缘，请缩短文案或调整版式")
+            draw.multiline_text(position, value, font=font, fill='white', spacing=8)
     image.paste(panel, mask=panel.getchannel('A'))
     image.save(folder / 'cover.jpg', quality=92)

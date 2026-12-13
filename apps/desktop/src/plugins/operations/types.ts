@@ -25,6 +25,8 @@ export interface Policy {
   keywords: string[]
   knowledge: string[]
   follow_terms: string[]
+  notification_platforms?: ('xiaohongshu'|'zhihu')[]
+  receive_reactions?: boolean
   receive?: { reply: boolean; dm: boolean; follow?: boolean } | null
   allowed: Record<string, boolean>
   limits: Record<string, number>
@@ -49,6 +51,7 @@ export interface StageRun extends RecordRow {
 }
 
 export interface OperationsState {
+  run_epoch?: number | null
   execution_block?: { error_code: string; error: string; cause_at?: number } | null
   web_held?: boolean
   version: number

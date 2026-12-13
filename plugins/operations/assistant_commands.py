@@ -147,6 +147,7 @@ def preview(store, action, data):
     result = {
         "topic_id": store.scope["id"],
         "business_id": store.scope["business_id"],
+        "run_epoch": store.scope["run_epoch"],
         "topic": policy["topic"],
         "version": version,
         "action": action,

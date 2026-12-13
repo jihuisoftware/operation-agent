@@ -36,6 +36,8 @@ def selected_environment(tmp_path, monkeypatch):
         calls.append(json.loads(kwargs['messages'][1]['content']))
         return model(**kwargs)
     monkeypatch.setattr(auxiliary_client, 'call_llm', generate)
+    from tests.plugins.operations_support import mock_writer_transport
+    mock_writer_transport(monkeypatch,generate)
     original = Store.command
     def consume(self, identity):
         worker = Store(self.path, workspace=self.workspace, scope=self.scope)

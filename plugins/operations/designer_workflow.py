@@ -85,6 +85,11 @@ def design_cover(store, job):
     reference = (job.get('background') or next((key for key in ordered if key in originals), None)
                  or next((key for key in [draft.get('cover_asset_id'), *ordered] if key in available), None))
     brief['topic'] = policy.get('topic', '')
+    from .operator_memory import retrieve
+    from .policy import local_day
+    preferences = retrieve(store,local_day(policy), '封面 '+brief['topic'], platform='xiaohongshu')
+    if preferences:
+        brief['business_experience'] = preferences
     body_images = article_images(draft) if job['automatic'] and job['kind'] == 'content' else []
     previous = previous_previews(store, job)
     excluded = set(previous)
@@ -127,7 +132,7 @@ def design_cover(store, job):
             raise ValueError('候选封面没有变化，请人工核对上一轮意见')
         check_current(store, job)
         try:
-            review = model_step(store, job, 'review', {'title': brief['title'], 'subtitle': brief.get('subtitle', ''), 'body': brief['body'][:1500]},
+            review = model_step(store, job, 'review', {'title': brief['title'], 'subtitle': brief.get('subtitle', ''), 'body': brief['body'][:1500], 'business_experience':preferences},
                                 asset_bytes(store, asset))['review']
         except Exception as exc:
             logging.getLogger(__name__).exception('Cover candidate review failed for %s', job['id'])

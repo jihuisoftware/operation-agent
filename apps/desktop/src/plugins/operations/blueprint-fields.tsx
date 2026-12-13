@@ -132,7 +132,7 @@ export function BudgetFields({ policy, onChange }: PolicyFieldsProps) {
       {Object.entries(policy.limits)
         .filter(([a]) => (a === 'source' ? policy.modules.research : policy.modules[actionModules[a]]))
         .map(([action, value]) => action === 'source' ? (
-          <SourceLimitField key={action} onChange={next => setLimit('source', next)} value={value} />
+          <SourceLimitField minimum={5} key={action} onChange={next => setLimit('source', next)} value={value} />
         ) : (
           <ChoiceField
             key={action}

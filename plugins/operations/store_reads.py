@@ -44,7 +44,7 @@ def snapshot(store):
                   for name in ('runs', 'actions', 'events')}
     from .pause_origin import project_runs
     tables['runs'] = project_runs(store, tables['runs'])
-    tables['actions'] = [{**a, 'target': json.loads(a['data'])['target']} for a in tables['actions']]
+    tables['actions'] = [{**a, 'target': json.loads(a['data'])['target']} for a in tables['actions'] if a['kind'] != 'dm']
     if store.scope:
         owner = {'business_id': store.scope['business_id'], 'topic_id': store.scope['id']}
         tables = {name: [{**row, **owner} for row in rows] for name, rows in tables.items()}

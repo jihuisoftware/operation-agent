@@ -44,7 +44,7 @@ def environment(tmp_path, monkeypatch):
         assert command["id"] == identity
         payload = command["payload"]
         if command["kind"] == "inbox":
-            result = {"items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}]}
+            result = {"account_id":"me", "notification_source":payload.get("notification_source"),"items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}]}
         else:
             submitted.append(payload)
             result = {"state": "confirmed", "evidence": "模拟页面回执", "url": "https://example.org/result"}

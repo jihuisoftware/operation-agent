@@ -84,7 +84,25 @@ def search(store, policy, day, stats):
     mode, reason, phrases, config_key = plan(store, policy, day)
     stats.update(english_reason=reason, queries=[])
     options = query_options(policy, mode, phrases)
+    if (getattr(store,'run_options',None) or {}).get('open_browse'):
+        options = {query: {'type':'search','query':query,'language':'zh','keyword':policy['topic']} for query in
+                   (policy['topic']+' 同城 最近见闻', policy['topic']+' 创作者社区 使用体验',
+                    policy['topic']+' 设计作品 行业访谈')}
+    learning = (getattr(store,'run_options',None) or {}).get('learning_queries')
+    if learning:
+        options={q:{'type':'search','query':q,'language':'zh','keyword':policy['topic']} for q in learning}
+    platform = (getattr(store,'run_options',None) or {}).get('research_platform')
+    if platform:
+        queries = [f"site:{platform} 创作者规则", f"site:{platform} {policy['topic']}",
+                   f"{platform} 创作者 运营复盘",f"{platform} 用户体验 论坛"]
+        options = {q: {'type':'search','query':q,'language':'zh','keyword':policy['topic']} for q in queries}
     key = 'query-rotation:' + hashlib.sha256(policy['topic'].encode()).hexdigest()
+    if (getattr(store,'run_options',None) or {}).get('open_browse'):
+        key += ':browse'
+    if learning:
+        key += ':learning'
+    if platform:
+        key += ':platform:'+platform
     rotation = load(store, key) or {}
     history = rotation.get('history', {})
     offset = rotation.get('count', 0)

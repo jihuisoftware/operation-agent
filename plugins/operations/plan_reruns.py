@@ -31,6 +31,9 @@ def enqueue(store, body):
         policy = json.loads(raw)
         if version != body.get('version'):
             raise ValueError('计划已变更，请刷新后重新确认')
+        from .business_run import active
+        if not active(store, db):
+            raise ValueError('请先启用或恢复本主题及所属业务')
         scope = db.execute("""SELECT b.paused OR b.archived OR t.archived
             FROM directory.topics t JOIN directory.businesses b ON t.business_id=b.id
             WHERE t.id=? AND b.id=?""", (store.scope['id'], store.scope['business_id'])).fetchone()

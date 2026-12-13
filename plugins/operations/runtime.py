@@ -120,18 +120,26 @@ def _tick(store, now, *, one_stage=False):
     permits_publish = takeover or nodes is None or any(node['id']=='publish' for node in eligible(store,day))
     if permits_publish and publish_due(store, now) and one_stage:
         return '本轮已处理审核排期'
-    for scheduled_day, stage, slot in daily_steps(store, policy, now):
+    from .operator_plan import steps
+    from .business_strategy import FLEXIBLE
+    for scheduled_day, stage, slot in steps(store, policy, now, daily_steps(store, policy, now)):
+        if stage in FLEXIBLE and getattr(store,'defer_optional',False):
+            continue
         if (stage in readiness and not readiness[stage]['ready']) or (stage in EXTERNAL and not store.online()):
             continue
         identity = store.start_run(scheduled_day, stage, slot, version)
         if identity:
+            store.claimed_optional = stage in FLEXIBLE
             store.daily_slot = slot
+            store.collection_stage = stage
             store.daily_writing = stage == 'content'
             try:
                 _execute(store, policy, scheduled_day, version, stage, identity, delayed=scheduled_day < day)
             finally:
                 store.daily_writing = False
                 store.daily_slot = None
+                store.collection_stage = None
+                store.trial_research = None
             if one_stage:
                 break
     from .publication_waiting import pending_detail
@@ -175,6 +183,11 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         continued = continue_actions(store, stage, policy, day, version)
         if continued is not None:
             result = continued
+        elif stage in {"study", "trial", "browse", "replan", "platform_study", "learn"}:
+            from .operator_research import study, trial, browse, replan
+            from .platform_discovery import research as platform_study
+            from .operator_learning import learn
+            result = {"learn":learn,"platform_study": platform_study, "study": study, "trial": trial, "browse": browse, "replan": replan}[stage](store, policy, day)
         elif stage == "report":
             daily_report(store, day, delayed=delayed)
             result = "日报已生成"

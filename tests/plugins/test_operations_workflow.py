@@ -25,7 +25,13 @@ def store(tmp_path, monkeypatch):
 
 def fake_model(**kwargs):
     data = json.loads(kwargs["messages"][1]["content"])
-    if data.get('task') == 'industry_analysis':
+    if "allowed" in data and "message" in data:
+        result={"actions":[],"reason":"暂不回复","reply":""}
+    elif "business_plan" in data:
+        result={"plan":[]}
+    elif "question" in data and "category" in data:
+        result={"findings":[]}
+    elif data.get('task') == 'industry_analysis':
         from tests.plugins.operations_support import industry_response as finding
         result = finding(data)
     elif data.get("task") == "organize_sources":
@@ -82,7 +88,7 @@ def test_full_day_is_traceable_idempotent_and_reports_actual_outcomes(store, mon
         elif command["kind"] == "verify":
             result = {"state": "unknown", "evidence": "平台仍在审核"}
         elif command["kind"] == "inbox":
-            result = {"items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}], "evidence": "模拟网页可见条目"}
+            result = {"account_id":"me", "notification_source":payload.get("notification_source"), "items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}], "evidence": "模拟网页可见条目"}
         else:
             submissions.append(payload["kind"])
             result = {"state": "submitted" if payload["kind"] == "publish" and not manual else "confirmed", "evidence": "模拟平台回执", "url": "https://example.org/result"}
@@ -102,12 +108,19 @@ def test_full_day_is_traceable_idempotent_and_reports_actual_outcomes(store, mon
             tick(store, datetime(2026, 10, 31, hour, minute, tzinfo=UTC))
             tick(store, datetime(2026, 10, 31, hour, minute + 1, tzinfo=UTC))
     from plugins.operations.research import distinct_sources
-    assert len(store.objects("source")) == 3
+    assert len(store.objects("source")) == 2
+    with store.connection() as db:
+        assert db.execute("SELECT 1 FROM events WHERE kind='source_attempt' AND json_extract(data,'$.state')='unavailable' "
+                          "AND json_extract(data,'$.error') LIKE '%不可访问%'").fetchone()
     assert len(distinct_sources(store, "2026-10-31")) == 1
     # Daily production prepares a manuscript; publication now requires per-version human review.
-    assert sorted(submissions) == sorted(["dm", "reply", "follow"] + ["comment"] * (2 if manual else 1))
+    assert submissions == ["comment"] * (2 if manual else 1)
+    from plugins.operations import messages
+    inbox = messages.listing(store)["items"]
+    assert {item["kind"] for item in inbox} == {"reply","reaction","follow"}
+    assert all(item["state"]=="review_pending" for item in inbox if item["kind"]!="reaction")
     report = store.objects("report")[0]["markdown"]
-    assert f"已核对成功 {1 if manual else 4} 次" in report
+    assert "已核对成功 1 次" in report
     assert "confirmed" in report and "https://example.org/result" in report
     # The 21:05 recovery checks only the latest (19:00) interaction slot;
     # duplicate targets are inspected again but never submitted twice.

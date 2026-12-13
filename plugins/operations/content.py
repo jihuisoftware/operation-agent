@@ -112,6 +112,8 @@ def produce_content(store, policy, day, version):
          "image_mode": policy.get("image_mode", "magazine"), "selected_topic": inputs.selected_topic(topic), "recent_content": inputs.history(public_history(store, policy, day)), "performance_review": []})
     from . import content_writer
     from .automatic_review import finish_production
+    from .operator_evidence import grounded_input
+    data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     base = fingerprint(data, version, analysis)
     signature = content_writer.variant_key(store, base)
     draft = pending(store, day, signature)

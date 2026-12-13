@@ -1,5 +1,6 @@
 import { Button, host, type PluginContext, useChatSurface } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
+import { PlanCard, type BusinessCard } from './operator-tasks'
 import { scopePath } from './workspace-state'
 
 interface Scope {
@@ -17,6 +18,7 @@ interface Receipt extends Scope {
   result: { detail?: string; path?: string; report_id?: string; topic_id?: string; name?: string }
 }
 interface Cards {
+  plan?: BusinessCard | null
   pending: Proposal[]
   receipts: Receipt[]
 }
@@ -84,15 +86,23 @@ export function AssistantCards({ ctx }: { ctx: PluginContext }) {
       }
     }
     void refresh()
-    const timer = busy ? window.setInterval(refresh, 2000) : undefined
+    const timer = window.setInterval(refresh, busy ? 2000 : 30000)
     return () => {
       active = false
       window.clearInterval(timer)
     }
   }, [ctx, storedId, busy, connectionId, profile])
-  if (!data?.pending?.length && !data?.receipts?.length) return null
+  if (
+    !data?.pending?.length &&
+    !data?.receipts?.length &&
+    !data?.plan?.tasks.length &&
+    !data?.plan?.followups?.length &&
+    !data?.plan?.shared_at
+  )
+    return null
   return (
     <section aria-label="运营变更" className="max-h-64 space-y-2 overflow-auto px-3 text-sm">
+      {data.plan && <PlanCard key={data.plan.plan_id} plan={data.plan} />}
       {data.pending.map(
         p =>
           p.publication && (

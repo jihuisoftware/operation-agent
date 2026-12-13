@@ -10,7 +10,7 @@ def reconcile_pending(store, policy, day, now=None):
         db.execute('BEGIN IMMEDIATE')
         store._expire(db)
         version = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
-        pending = db.execute("SELECT * FROM actions WHERE state IN ('unknown','submitted') ORDER BY created").fetchall()
+        pending = db.execute("SELECT * FROM actions WHERE kind!='dm' AND state IN ('unknown','submitted') ORDER BY created").fetchall()
         queued = 0
         for row in pending:
             action = json.loads(row['data'])

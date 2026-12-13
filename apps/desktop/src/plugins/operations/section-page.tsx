@@ -4,6 +4,7 @@ import { Navigate, useLocation, useSearchParams } from 'react-router'
 
 import { useOwnerContext } from './use-owner-context'
 
+const DirectMessages = lazy(() => import('./direct-messages').then(m => ({ default: m.DirectMessages })))
 const MessagePage = lazy(() => import('./message-page').then(m => ({ default: m.MessagePage })))
 const WritingList = lazy(() => import('./writing/list').then(m => ({ default: m.WritingList })))
 const SourceLibrary = lazy(() => import('./source-library').then(m => ({ default: m.SourceLibrary })))
@@ -51,6 +52,7 @@ export const sections = {
     icon: 'comment-discussion',
     tabs: [
       ['messages', '消息处理'],
+      ['direct', '私信'],
       ['comment', '主动评论']
     ]
   }
@@ -94,6 +96,11 @@ function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
       <Codicon name={config.icon} />
       <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
       {section === 'interactions' && (
+        <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'direct' ? 'messages' : 'direct')}>
+          {tab === 'direct' ? '返回消息列表' : '私信'}
+        </Button>
+      )}
+      {section === 'interactions' && (
         <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'comment' ? 'messages' : 'comment')}>
           {tab === 'comment' ? '返回消息列表' : '主动评论'}
         </Button>
@@ -107,6 +114,11 @@ function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
   )
 }
 
+function selectedTab(section: Section, key: string | null) {
+  const tabs = sections[section].tabs
+  return tabs.find(([id]) => id === key)?.[0] ?? tabs[0][0]
+}
+
 function SectionContent({ ctx, section }: SectionProps) {
   const owner = useValue(host.state.requestOwner)
 
@@ -114,7 +126,7 @@ function SectionContent({ ctx, section }: SectionProps) {
 
   const [params, setParams] = useSearchParams()
   const config = sections[section]
-  const tab = config.tabs.some(([key]) => params.get('tab') === key) ? params.get('tab')! : config.tabs[0][0]
+  const tab = selectedTab(section, params.get('tab'))
 
   const selectTab = (key: string) =>
     setParams(previous => {
@@ -164,7 +176,7 @@ function SectionContent({ ctx, section }: SectionProps) {
               key={params.toString()}
               stage={tab as 'analytics' | 'industry'}
             />
-          ) : tab === 'messages' ? <MessagePage ctx={bound} /> : tab === 'sources' ? (
+          ) : tab === 'direct' ? <DirectMessages ctx={bound} /> : tab === 'messages' ? <MessagePage ctx={bound} /> : tab === 'sources' ? (
             <SourceLibrary
               ctx={bound}
               initialQuery={params.get('q') || ''}

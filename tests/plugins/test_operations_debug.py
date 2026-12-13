@@ -49,7 +49,7 @@ def test_single_task_has_persistent_detailed_logs_and_idempotent_requests(config
     assert configured.policy()[0] == 1
 
 
-@pytest.mark.parametrize("task", ("publish", "comment", "reply", "dm", "follow"))
+@pytest.mark.parametrize("task", ("publish", "comment", "reply", "follow"))
 def test_quick_external_task_requires_explicit_run_authorization(configured, monkeypatch, task):
     version, policy = configured.policy()
     policy["modules"][debug.TASKS[task][1]] = True
@@ -166,7 +166,7 @@ def test_debug_http_is_disabled_by_default_and_cannot_cross_profiles(tmp_path, m
 
 def test_comment_reply_is_independent_and_orphaned_runs_are_not_replayed(configured, monkeypatch):
     version, policy = configured.policy()
-    policy["modules"]["comments"] = True
+    policy["modules"]["dm"] = True
     configured.configure(policy, version)
     configured.claim("desktop", busy=True)
     calls = []
@@ -226,3 +226,16 @@ def test_running_http_request_exposes_live_progress_in_its_own_profile(tmp_path,
             finally:
                 finish.set()
             assert pending.result(timeout=15).json()["state"] == "completed"
+
+
+def test_quick_notification_debug_cannot_grant_private_send(configured,monkeypatch):
+    version,policy=configured.policy()
+    policy["modules"]["dm"]=True
+    policy["allowed"]["dm"]=False
+    version=configured.configure(policy,version)
+    monkeypatch.setattr(debug.workflow,"browser",lambda *a:pytest.fail("调试收件不得访问私信"))
+    result=debug.execute({"task":"dm","version":version,"request_id":"drafts","mode":"quick"})
+    assert result["state"]=="completed"
+    assert not configured.objects("debug_action_grant")
+    assert configured.claim("desktop") is None
+    assert configured.policy()[1]["allowed"]["dm"] is False

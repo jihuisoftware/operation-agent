@@ -17,8 +17,8 @@ from state.store import SessionDB
 def manager(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     directory = workspaces.Workspaces()
-    first = directory.create("门店")
     second = directory.create("另一个业务")
+    first = directory.create("门店")
     with SessionDB() as history:
         history.create_session("owner", source="gui")
         history.create_session("narrow", source="gui")

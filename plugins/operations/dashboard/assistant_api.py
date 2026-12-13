@@ -10,6 +10,14 @@ from .topic_chat_api import FirstMessage
 router = APIRouter()
 
 
+@router.get("/assistant/business-chat")
+def primary(business: str):
+    from ..assistant_scope import business_chat
+    directory = Workspaces()
+    with directory.connection() as db:
+        return {"session_id": business_chat(db, business)}
+
+
 @router.post("/assistant/prepare")
 def prepare(body: FirstMessage, kind: str, business: list[str] = Query(...)):
     directory = Workspaces()
@@ -82,7 +90,18 @@ def cards(session_id: str):
                 (root,),
             )
         ]
+    from ..assistant_scope import resolve
+    from ..operator_plan import snapshot
+    try:
+        kind, businesses, _ = resolve(directory, root)
+    except ValueError:
+        kind, businesses = None, []
+    plan = None
+    if kind == "business":
+        summary = snapshot(directory, businesses[0], card_only=True)
+        plan = {"business_id": businesses[0], **summary} if summary["active"] else None
     return {
+        "plan": plan,
         "pending": [item for group in pending for item in group],
         "receipts": receipts,
     }

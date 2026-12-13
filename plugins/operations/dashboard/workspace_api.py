@@ -31,7 +31,7 @@ async def request_scope(request: Request):
         directory = Workspaces()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
         yield
         return
     try:
@@ -49,7 +49,9 @@ async def request_scope(request: Request):
 
 @router.get('/workspaces')
 def catalog():
-    return Workspaces().catalog()
+    from ..business_run import stop_receipt
+    directory = Workspaces()
+    return {**directory.catalog(), 'last_stop': stop_receipt(directory)}
 
 
 @router.put('/workspaces/selection')
@@ -77,7 +79,7 @@ def manage(body: dict):
         if action == 'rename':
             directory.rename(body['kind'], body['id'], body['name'])
         elif action in {'archive', 'pause', 'resume'}:
-            directory.update_state(body['kind'], body.get('id'), action)
+            directory.update_state(body['kind'], body.get('id'), action, expected_epoch=body.get('expected_epoch'))
         elif action == 'link_account':
             from ..workspace_execution import link_account
             link_account(directory, body['business_id'], body['account_id'])
@@ -109,7 +111,8 @@ def poll_account(body: dict):
         intent = validate_intent(body.get('takeover'))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return poll(directory, account, worker, body.get('busy') is True, takeover=intent, wake_only=body.get('wake_only') is True)
+    return poll(directory, account, worker, body.get('busy') is True, takeover=intent, wake_only=body.get('wake_only') is True,
+                notify=body.get('operator_notices') is True, notice_ack=body.get('notice_ack'))
 
 
 @router.get('/workspaces/references/{topic_id}')

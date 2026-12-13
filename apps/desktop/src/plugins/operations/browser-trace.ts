@@ -8,11 +8,13 @@ export interface BrowserTrace {
 export const unrecordedTrace: BrowserTrace = { step: (_name, operation) => operation() }
 
 export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: Api, worker: string, execution?: BrowserExecution): BrowserTrace {
+  const privateMessage = command.payload?.kind === 'dm'
   let sequence = 0
 
   const send = (body: Record<string, unknown>) => api('/worker/steps', { command_id: command.id, worker, ...body })
 
   const capture = async () => {
+    if (privateMessage) return {}
     const evidence: Record<string, unknown> = {}
     const expires = Math.min(command.expires || Infinity, Date.now() / 1000 + 3)
 
@@ -39,7 +41,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
       const tick = performance.now()
       const record = { sequence: number, name, started }
       // A durable start must precede side effects. A failed end write never retries the operation.
-      const start = () => send({ ...record, phase: 'started', url: guest.getURL() })
+      const start = () => send({ ...record, phase: 'started', url: privateMessage ? '' : guest.getURL() })
 
       if (execution) { await execution.wait(start, BACKEND_MS, false, `保存步骤 ${name}`); execution.assert() } else { await start() }
 
@@ -49,14 +51,14 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
         const failed = problem?.error || problem?.error_code || ['unknown', 'blocked'].includes(problem?.state || '') || problem?.publication?.content === 'mismatch'
         const evidence = failed ? { error_code: 'PAGE_RESULT_UNCONFIRMED', ...await capture() } : {}
         await evidenceDeadline(() => send({ ...record, phase: failed ? 'failed' : 'completed', ended: new Date().toISOString(),
-          duration_ms: Math.round(performance.now() - tick), url: guest.getURL(), result,
+          duration_ms: Math.round(performance.now() - tick), url: privateMessage ? '' : guest.getURL(), result: privateMessage ? undefined : result,
           ...evidence }), Date.now() / 1000 + 3)
 
         return result
       } catch (error) {
         const evidence = await capture()
         await evidenceDeadline(() => send({ ...record, phase: 'failed', ended: new Date().toISOString(), duration_ms: Math.round(performance.now() - tick),
-          url: guest.getURL(), error_code: 'BROWSER_STEP_FAILED', error: String(error), ...evidence }), Date.now() / 1000 + 3)
+          url: privateMessage ? '' : guest.getURL(), error_code: 'BROWSER_STEP_FAILED', error: privateMessage ? '私信页面核对失败' : String(error), ...evidence }), Date.now() / 1000 + 3)
         throw error
       }
     }

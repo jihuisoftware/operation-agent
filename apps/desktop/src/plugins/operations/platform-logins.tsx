@@ -121,6 +121,7 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
           >
             检查／登录
           </Button>
+          {platform.capabilities && <p className="w-full text-xs">已接入　{platform.capabilities.join('、')} · {platform.capabilities.includes('发布')?'按稿件审批执行':'发布需人工办理'}</p>}
           <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>
         </div>
       ))}

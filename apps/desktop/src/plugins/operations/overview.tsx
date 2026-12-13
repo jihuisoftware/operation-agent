@@ -48,6 +48,7 @@ export function OwnedOverview({
   const workspaces = useValue($workspaces)
   const workspace = workspaces[ownerKey(owner)]
 
+  const stopped = workspace?.catalog?.last_stop
   const selectedAccount = workspace?.catalog?.businesses.find(
     business => business.id === workspace.selected?.business_id
   )?.account
@@ -70,6 +71,8 @@ export function OwnedOverview({
             </Button>
           </div>
         </header>
+        {stopped && <p role="status">最近停止「{stopped.name}」：已停排 {stopped.unscheduled} 篇，已撤销 {stopped.cancelled} 项，{stopped.unresolved} 项待核对</p>}
+        <Open to="/operator">今日计划与运营经验</Open>
         <WorkspaceSummary ctx={workspaceCtx} key={String(showSummary)} showAll={showSummary} />
         {error && (
           <p className="text-destructive" role="alert">

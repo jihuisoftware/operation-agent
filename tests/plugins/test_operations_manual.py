@@ -147,6 +147,7 @@ def test_saved_incomplete_draft_is_not_reported_as_ready_or_published(store, mon
     assert '草稿生成完成' in result and '发布前仍需完善' in result
     assert '已核对成功 0 条' in result
     assert '图文发布：未加入当前生效计划' in result
-    assert '填写小红书账号 ID' not in result and '补充已确认的回复知识' in result
+    assert '填写小红书账号 ID' not in result and '补充已确认的回复知识' not in result
+    assert '收到通知处理：未加入当前生效计划' in result
     assert next(r for r in store.snapshot()['runs'] if r['stage'] == 'content')['state'] == 'completed'
     assert '缺少获授权图片' in store.objects('report')[0]['markdown']

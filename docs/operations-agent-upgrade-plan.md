@@ -62,6 +62,8 @@
 
 ## 六　项目实施与数据迁移
 
+第一批的开发顺序、交接状态和验收场景见[单业务运行与切换实施计划](operations-agent-phase-1.md)。
+
 主要改动放在 `plugins/operations/` 和 `apps/desktop/src/plugins/operations/`。沿用现有 Gateway、Cron、主题运行台账、预算、浏览器执行器、稿件审批与动作回执。Agent 以业务身份和持久化状态连续工作；每项任务读取相关经验快照，已开始的对话保持原有缓存前缀。下列批次是建议的交付顺序。
 
 | 批次 | 后端与桌面工作 | 完成标志 |

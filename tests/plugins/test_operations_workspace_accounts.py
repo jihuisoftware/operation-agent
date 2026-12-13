@@ -66,16 +66,26 @@ def test_transferring_received_message_does_not_enqueue_or_cross_accounts(tmp_pa
     other = directory.create('独立业务')
     with pytest.raises(ValueError, match='共用'):
         transfer(a, {**other, 'id': identity})
-    transfer(a, {'business_id': b.scope['business_id'], 'topic_id': b.scope['id'], 'id': identity})
-    assert not a.objects('inbox')
-    assert b.objects('inbox')[0]['state'] == 'needs_review'
+    from plugins.operations import messages
+    destination = {'business_id': b.scope['business_id'], 'topic_id': b.scope['id'], 'id': identity}
+    with pytest.raises(ValueError, match='业务已停止'):
+        transfer(a, destination)
+    directory.update_state('businesses', a.scope['business_id'], 'resume')
+    a, b = [directory.store(store.scope['business_id'], store.scope['id']) for store in (a,b)]
+    transfer(a, destination)
+    assert not a.objects('inbox') and not b.objects('inbox')
+    assert not messages.listing(a, kind='dm')['items']
+    moved, = messages.listing(b, kind='dm')['items']
+    assert (moved['state'],moved['target'],moved['text']) == ('manual','received-1','请问价格？')
+    with a.connection() as db:
+        assert not db.execute("SELECT 1 FROM events WHERE kind='message_transferred' AND data LIKE '%请问价格%'").fetchone()
     assert not candidates(a, 'dm', [{'id': 'received-1'}])
     assert candidates(b, 'dm', [{'id': 'received-1'}])
     with b.connection() as db:
         assert not db.execute('SELECT 1 FROM commands').fetchone()
 
 
-def test_duplicate_scanned_account_requires_explicit_link(tmp_path):
+def test_same_login_remains_available_after_switch(tmp_path):
     from plugins.operations.workspace_execution import observe_account, check_running, link_account
     directory, (a, _) = account_topics(tmp_path)
     other = directory.create('第二业务')
@@ -83,9 +93,9 @@ def test_duplicate_scanned_account_requires_explicit_link(tmp_path):
     observed = {'platform': 'xiaohongshu', 'state': 'logged_in', 'account_id': 'actual-account'}
     observe_account(a, observed)
     observe_account(b, observed)
-    with pytest.raises(ValueError, match='已有账号重复'):
-        check_running(b, web=True)
-    link_account(directory, b.scope['business_id'], a.scope['account'])
+    assert b.scope['account'] == a.scope['account']
+    with pytest.raises(ValueError, match='暂停'):
+        check_running(a, web=True)
     check_running(b, web=True)
 
 
@@ -105,22 +115,15 @@ def test_manual_request_ids_are_topic_local_and_persist_across_reopen(tmp_path):
     assert upcoming(b)['manual'][0]['state'] == 'pending'
 
 
-def test_retry_login_probe_can_observe_a_changed_account_but_writes_stay_blocked(tmp_path):
-    from plugins.operations.web_control import block_reason
-    from plugins.operations.outcomes import StageSkipped
-    from plugins.operations.workspace_execution import observe_account
+def test_changed_login_fences_old_account_actions(tmp_path):
+    from plugins.operations.workspace_execution import observe_account, reserve_action
     _, (store, _) = account_topics(tmp_path)
     def observe(identity):
         observe_account(store, {'account_id': identity, 'worker': 'desktop', 'platform': 'xiaohongshu', 'state': 'logged_in'})
     observe('original')
     observe('other')
-    with pytest.raises(StageSkipped):
-        store.enqueue('account', {'retry_action_id': 'post', 'readonly_inventory': 'notifications'})
-    identity = store.enqueue('account', {'retry_action_id': 'post', 'resume_probe': True})
-    command = store.claim('desktop')
-    assert command['id'] == identity and command['kind'] == 'account'
+    action = {'kind': 'reply', 'target': 'received-1', 'account_id': 'original'}
+    with store.connection() as db, pytest.raises(ValueError, match='账号'):
+        reserve_action(store, db, action, 'old', '2026-12-12')
     with store.connection() as db:
-        assert block_reason(db) and not block_reason(db, login_check=True)
-    store.acknowledge(identity, 'desktop', {'state': 'logged_in', 'account_id': 'original'})
-    with store.connection() as db:
-        assert not block_reason(db)
+        assert reserve_action(store, db, {**action, 'account_id':'other'}, 'new', '2026-12-12')

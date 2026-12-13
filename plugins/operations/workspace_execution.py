@@ -131,16 +131,19 @@ def observe_account(store, body, db=None):
         with store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             return observe_account(store, body, connection)
+    from .business_run import active
+    if not active(store, db):
+        return
     account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
+    if body['state'] == 'logged_in' and body.get('account_id'):
+        from .operator_targets import invalidate_account
+        invalidate_account(store,db,body['platform'],body['account_id'])
     record = json.dumps({**body, 'checked': time.time()})
     previous = db.execute('SELECT evidence FROM directory.account_logins WHERE account_id=? AND platform=?', (account, body['platform'])).fetchone()
     evidence = record if body['state'] in {'logged_in', 'logged_out'} else previous[0] if previous else None
     db.execute('INSERT OR REPLACE INTO directory.account_logins VALUES (?,?,?,?)', (account, body['platform'], record, evidence))
     if body['platform'] != 'xiaohongshu' or body['state'] != 'logged_in' or not body.get('account_id'):
         return
-    registered = db.execute('SELECT identity FROM directory.accounts WHERE id=?', (account,)).fetchone()[0]
-    if registered and registered != body['account_id']:
-        db.execute('UPDATE directory.accounts SET conflict=? WHERE id=?', ('changed:' + body['account_id'], account))
-        return
-    duplicate = db.execute('SELECT id FROM directory.accounts WHERE identity=? AND id!=? AND conflict=\'\'', (body['account_id'], account)).fetchone()
-    db.execute('UPDATE directory.accounts SET identity=?,conflict=? WHERE id=?', (body['account_id'], duplicate[0] if duplicate else '', account))
+    # The browser partition persists across businesses. Previously approved actions retain their
+    # own account snapshot and must still match the live page at submission.
+    db.execute("UPDATE directory.accounts SET identity=?,conflict='' WHERE id=?", (body['account_id'], account))

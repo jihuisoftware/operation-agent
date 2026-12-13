@@ -110,6 +110,8 @@ function Worker({
     let polling = false
     let reportSeen = ''
     const noticeSeen = new Set<string | number>()
+    const reminders = new Set<string>()
+    let acknowledged: string[] = []
     let finishActivity: (() => void) | undefined
     const powerApi: Api = (path, body, method) => ctx.rest(path, { owner: scope, method: method || (body ? 'POST' : 'GET'), body, timeoutMs: BACKEND_MS })
     const power = createBrowserPower({ ...scope, account_id: scope.account_id || 'local' }, powerApi, execution, setStatus, replace)
@@ -159,11 +161,23 @@ function Worker({
           takeover?: WebControlState
           execution_block?: ExecutionBlock | null
           cancel_commands?: string[]
+          operator_notices?: { id: string; message: string; scope: OperationScope; report_id?: string | null }[]
           latest_report?: ReportNotice
           publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
-        }>('/worker/poll', { worker, busy: running || manual.current || loginBusy(scope), takeover: manual.current, ...(power.probeOnly ? { wake_only: true } : {}) })
+        }>('/worker/poll', { worker, operator_notices:true, notice_ack:acknowledged, busy: running || manual.current || loginBusy(scope), takeover: manual.current, ...(power.probeOnly ? { wake_only: true } : {}) })
 
         if (!disposed) {
+          acknowledged = []
+          for (const reminder of result.operator_notices || []) {
+            if (!reminders.has(reminder.id)) {
+              const destination = reminder.report_id
+                ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
+                : '/operator'
+              host.notify({ kind: 'info', message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
+              reminders.add(reminder.id)
+            }
+            acknowledged.push(reminder.id)
+          }
           reconcile(result.takeover, observedControl)
           execution.current.context?.block(result.execution_block)
           execution.current.context?.cancel(result.cancel_commands)
@@ -292,7 +306,7 @@ function AccountWorkers({ ctx, owner, visible }: { ctx: PluginContext; owner: Re
   const selectedAccount = browser?.business_id === state?.selected?.business_id ? browser?.account_id : state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)?.account
 
   return <>{accounts.map(account => {
-    const business = state?.catalog?.businesses.find(b => b.account === account.id && !b.archived)
+    const business = state?.catalog?.businesses.find(b => b.account === account.id && !b.archived && (state?.catalog?.current_business_id === undefined || b.id === state.catalog.current_business_id))
     const topic = state?.catalog?.topics.find(t => t.business_id === business?.id && !t.archived)
 
     return topic ? <OwnedAccountWorker accountId={account.id} businessId={topic.business_id} ctx={ctx} key={account.id} owner={owner} topicId={topic.id} visible={visible && account.id === selectedAccount} /> : null

@@ -81,3 +81,14 @@ def draw_block(draw, value, path, box, *, color, maximum=120, max_lines=4, prote
     for index, line in enumerate(lines):
         draw.text((x, y + index * spacing), line, font=font, fill=color, anchor='lt')
     return {'lines': lines, 'font_size': font.size, 'box': list(box), 'used_height': len(lines) * spacing}
+
+
+def validate_title_area(layout):
+    """Check the measured line area on a portrait phone card before returning it."""
+    title = layout["title"]
+    if not title:
+        return
+    x, y, width, height = title["box"]
+    if (layout["overflow"] or title["used_height"] > height or min(x,y)<0
+            or x+width > layout["width"] or y+title["used_height"] > layout["height"]):
+        raise ValueError("封面标题超出安全区域，请缩短标题或更换版式")

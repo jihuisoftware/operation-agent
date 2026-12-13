@@ -11,6 +11,10 @@ import sqlite3
 import uuid
 
 from .assistant_scope import SCHEMA as CHAT_SCHEMA
+from .operator_notices import SCHEMA as NOTICE_SCHEMA
+from .planning.revisions import DIRECTORY as PLAN_REVISIONS
+from .planning.reviews import SCHEMA as REVIEW_SCHEMA
+from .learning.index import SCHEMA as SEARCH_SCHEMA
 
 ACTIVE_SCOPE = ContextVar('operations_scope', default=None)
 
@@ -35,7 +39,7 @@ CREATE TABLE IF NOT EXISTS account_holds(account_id TEXT PRIMARY KEY,worker TEXT
 CREATE TABLE IF NOT EXISTS requests(id TEXT NOT NULL,topic_id TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',PRIMARY KEY(topic_id,id));
 CREATE TABLE IF NOT EXISTS scheduled_queue(topic_id TEXT NOT NULL,stage TEXT NOT NULL,due TEXT NOT NULL,PRIMARY KEY(topic_id,stage));
 CREATE TABLE IF NOT EXISTS resources(business_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(business_id,kind,id));
-""" + CHAT_SCHEMA
+""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA
 
 
 class Workspaces:
@@ -43,7 +47,9 @@ class Workspaces:
         if root is None:
             from plugins.plugin_storage import plugin_data_dir
             root = plugin_data_dir('operations')
-        self.root = Path(root)
+        self.root = Path(root).resolve()
+        from . import business_run
+        self.operator_db = business_run.database(self.root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'workspaces.db'
         with self.connection() as db:
@@ -67,12 +73,15 @@ class Workspaces:
                            "(SELECT 1 FROM preferences WHERE id='paused' AND data='true')")
                 db.execute("DELETE FROM preferences WHERE id='paused'")
 
+        business_run.initialize(self)
+
     @contextmanager
     def connection(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
         try:
             db.execute('PRAGMA foreign_keys=ON')
+            db.execute('ATTACH DATABASE ? AS operator', (str(self.operator_db),))
             with db:
                 yield db
         finally:
@@ -92,8 +101,12 @@ class Workspaces:
 
     def catalog(self):
         with self.connection() as db:
+            db.execute('BEGIN')
             selection = db.execute("SELECT data FROM preferences WHERE id='selection'").fetchone()
-            return {'businesses': [dict(r) for r in db.execute('SELECT b.*,f.path AS folder,f.project_id FROM businesses b LEFT JOIN business_folders f ON f.business_id=b.id ORDER BY b.rowid')],
+            from .business_run import current
+            owner, epoch = current(self, db)
+            return {'current_business_id': owner, 'run_epoch': epoch,
+                    'businesses': [{**dict(r), 'paused': int(bool(r['paused']) or r['id'] != owner)} for r in db.execute('SELECT b.*,f.path AS folder,f.project_id FROM businesses b LEFT JOIN business_folders f ON f.business_id=b.id ORDER BY b.rowid')],
                     'topics': [dict(r) for r in db.execute('SELECT id,business_id,name,archived FROM topics ORDER BY rowid')],
                     'accounts': [dict(r) for r in db.execute('SELECT * FROM accounts')],
                     'selection': json.loads(selection[0]) if selection else None}
@@ -102,15 +115,18 @@ class Workspaces:
         if bool(business) != bool(topic):
             raise ValueError('业务与主题必须同时指定')
         with self.connection() as db:
+            db.execute('BEGIN')
             if not topic:
                 choices = db.execute('SELECT id,business_id FROM topics WHERE archived=0').fetchall()
                 if len(choices) != 1:
                     raise ValueError('请选择业务和主题，并同时传入 business_id 与 topic_id')
                 topic, business = choices[0]
             row = db.execute('SELECT t.*,b.account,b.paused,b.archived AS business_archived,b.name AS business_name FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.id=? AND b.id=?', (topic, business)).fetchone()
-        if not row:
-            raise ValueError('业务或主题不存在于当前 Profile')
-        return dict(row)
+            if not row:
+                raise ValueError('业务或主题不存在于当前 Profile')
+            from .business_run import current
+            owner, epoch = current(self, db)
+            return {**dict(row), 'run_epoch': epoch, 'paused': int(bool(row['paused']) or business != owner)}
 
     def store(self, business=None, topic=None):
         from .store import Store
@@ -125,29 +141,31 @@ class Workspaces:
         business_id = business or uuid.uuid4().hex
         from .workspace_topics import new_policy
         policy, category = new_policy(self, name, business, category, copy_topic)
+        from .store import Store, encoded
+        from .business_run import account as shared_account, select
+        filename = f'topics/{topic_id}.db'
+        Store(self.root / filename)
         with self.connection() as db:
+            db.execute('ATTACH DATABASE ? AS child', (str(self.root / filename),))
             db.execute('BEGIN IMMEDIATE')
             if business:
                 if not db.execute('SELECT 1 FROM businesses WHERE id=? AND archived=0', (business,)).fetchone():
                     raise ValueError('业务不存在或已归档')
+                for row in db.execute("SELECT kind,data FROM resources WHERE business_id=? AND kind IN ('knowledge','brand')", (business,)):
+                    policy[row['kind']] = json.loads(row['data'])
             else:
-                account = uuid.uuid4().hex
-                db.execute('INSERT INTO accounts(id) VALUES (?)', (account,))
-                db.execute('INSERT INTO businesses(id,name,category,account) VALUES (?,?,?,?)', (business_id, name, category, account))
-            db.execute('INSERT INTO topics(id,business_id,name,file) VALUES (?,?,?,?)', (topic_id, business_id, name, f'topics/{topic_id}.db'))
-        store = self.store(business_id, topic_id)
-        shared = store.policy()[1]
-        policy.update(knowledge=shared['knowledge'], brand=shared['brand'])
-        with store.connection() as db:
-            db.execute('UPDATE settings SET version=0,data=? WHERE id=1', (json.dumps(policy, ensure_ascii=False),))
-            db.execute("DELETE FROM objects WHERE kind='policy'")
-        from .workspace_resources import synchronize
-        synchronize(store)
+                db.execute('INSERT INTO businesses(id,name,category,account) VALUES (?,?,?,?)',
+                           (business_id, name, category, shared_account(self, db)))
+            db.execute('INSERT INTO topics(id,business_id,name,file) VALUES (?,?,?,?)',
+                       (topic_id, business_id, name, filename))
+            db.execute('UPDATE child.settings SET data=? WHERE id=1', (encoded(policy),))
+            if not business:
+                select(self, db, business_id)
         return {'business_id': business_id, 'topic_id': topic_id}
 
     def blocked(self, scope):
         current = self.resolve(scope['business_id'], scope['id'])
-        return bool(current['archived'] or current['business_archived'] or current['paused'])
+        return bool(current['archived'] or current['business_archived'] or current['paused'] or current['run_epoch'] != scope.get('run_epoch', current['run_epoch']))
 
     def blocked_by_archive(self, topic):
         row = self.resolve(topic['business_id'],topic['id'])
@@ -168,7 +186,7 @@ class Workspaces:
             if not db.execute(f'UPDATE {kind} SET name=? WHERE id=?', (name, identity)).rowcount:
                 raise ValueError('记录不存在')
 
-    def update_state(self, kind, identity, action):
+    def update_state(self, kind, identity, action, *, expected_epoch=None):
         if action not in {'pause', 'resume', 'archive'}:
             raise ValueError('未知操作')
         if kind not in {'businesses', 'topics'}:
@@ -185,6 +203,16 @@ class Workspaces:
                 version, policy = store.policy()
                 store.configure({**policy, 'paused': action == 'pause'}, version)
         with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if kind == 'businesses':
+                from .business_run import select, check_revision
+                check_revision(db, expected_epoch)
+                if action == 'resume':
+                    if db.execute('SELECT archived FROM businesses WHERE id=?', (identity,)).fetchone()[0]:
+                        raise ValueError('已归档业务不能恢复')
+                    select(self, db, identity)
+                elif db.execute('SELECT 1 FROM operator.owner WHERE directory=? AND business=?', (str(self.root),identity)).fetchone():
+                    select(self, db, None)
             field = 'archived' if action == 'archive' else 'paused'
             if kind == 'businesses' or field == 'archived':
                 db.execute(f'UPDATE {kind} SET {field}=? WHERE id=?', (int(action != 'resume'), identity))

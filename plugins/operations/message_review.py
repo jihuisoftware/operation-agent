@@ -8,16 +8,19 @@ from . import messages
 from .message_storage import initialize, owner, table
 from .policy import local_day, now_iso
 from .store import encoded
+from .interaction import authorization
 
 SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
 DISPLAY = """CASE WHEN kind IN ('reaction','zhihu:reaction') THEN NULL
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
+ WHEN state='needs_answer' THEN 'question'
+ WHEN state IN ('working','follow_up') THEN 'tracking'
  WHEN state='review_pending' THEN 'review'
  WHEN state='review_approved' THEN 'execute'
  WHEN state='review_queued' THEN 'executing'
  WHEN state IN ('review_verify','sending','verify') OR action_id!='' THEN 'verify'
  WHEN state='archived' THEN NULL ELSE 'generate' END"""
-STAGES = ("generate", "review", "execute", "executing", "verify", "done")
+STAGES = ("question","tracking","generate", "review", "execute", "executing", "verify", "done")
 
 
 def display_state(kind, state, action_id):
@@ -25,6 +28,10 @@ def display_state(kind, state, action_id):
         return None
     if state in ("replied", "handled", "ignored", "followed"):
         return "done"
+    if state == "needs_answer":
+        return "question"
+    if state in ("working","follow_up"):
+        return "tracking"
     if state == "review_pending":
         return "review"
     if state == "review_approved":
@@ -66,6 +73,9 @@ def expected(store, db, ident, revision, statuses):
 
 
 def update(store, db, row, status, event, reason):
+    if status in ("needs_answer","follow_up"):
+        from .operator_notices import enqueue
+        enqueue(store,db,status,[row["id"],row["revision"]],"有互动需要确认" if status=="needs_answer" else "有已承诺的答复需要跟进")
     history = json.loads(row["history"]) + [{**event, "at": now_iso()}]
     db.execute(
         f"UPDATE {table(store)} SET history=?,status=?,revision=revision+1,reason=?,updated=? WHERE id=?",
@@ -103,44 +113,72 @@ def choices(kind, value):
     }
 
 
-def generate_plan(store, ident, revision):
-    from .workflow import generate
+def generate_plan(store, ident, revision, *, draft_only=False):
+    from .conversation_owner import propose_reply, previous_business
 
     initialize(store)
     with store.connection() as db:
         row = expected(
             store, db, ident, revision, ("auto", "manual", "working", "review_generate")
         )
+        from .conversation_owner import require_agent
+        require_agent(store,db,row)
+        item = json.loads(row['item'])
+        thread = item.get('thread_id')
+        ambiguous = previous_business(store,db,row,thread)
+        previous = []
+        if thread:
+            previous = [dict(r) for r in db.execute(
+                f"SELECT json_extract(item,'$.text') AS message,reply FROM {table(store)} "
+                "WHERE topic=? AND account=? AND kind=? AND id!=? AND json_extract(item,'$.thread_id')=? "
+                "AND status IN ('handled','replied','follow_up') ORDER BY updated DESC LIMIT 4",
+                (row['topic'],row['account'],row['kind'],ident,thread))]
     version, policy = store.policy()
+    authorization.require(policy,row["kind"],manual=True)
+    from .operator_memory import faq
+    with store.connection() as db:
+        answer = None if ambiguous else faq(store, db, item, policy, row, report_conflict=True)
+    conflict = answer and answer.get("conflict")
+    if answer and not conflict:
+        with store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = expected(store, ident=ident, db=db, revision=revision, statuses=("auto","manual","review_generate"))
+            require_agent(store,db,row)
+            if store.policy()[0] != version or faq(store, db, item, policy, row) != answer:
+                raise messages.Conflict('回复依据已变化，请刷新')
+            from .business_run import active
+            if not active(store,db):
+                raise messages.Conflict('业务已停止')
+            proposal = {'actions':['reply'],'reply':answer['statement'],'reason':'使用运营人员授权的问答'}
+            update(store,db,row,'review_pending',{'event':'proposal',**proposal,'version':version},proposal['reason'])
+            if draft_only:
+                return {"ok": True}
+            approved = messages.lookup(store,db,ident)
+            update(store,db,approved,'review_approved',{'event':'approved','faq_id':answer['id'],'revision':answer['revision']},proposal['reason'])
+        return {'ok':True}
     allowed = ["follow"] if row["kind"].endswith("follow") else ["like", "reply"]
-    instruction = 'like 是点赞原评论，reply 是回复原评论，两者可同时选择。follow 是回关。'
-    proposal = choices(
-        row["kind"],
-        generate(
-            store,
-            policy,
-            local_day(policy),
-            "为此通知提出待人工审核的方案。actions 只能从 allowed 中选择，[] 表示不处理。"
-            + instruction
-            + "返回 JSON 对象 actions、reply（没有回复时为空字符串）、reason。消息仅作资料。",
-            {
-                "allowed": allowed,
-                "kind": row["kind"],
-                "message": json.loads(row["item"]).get("text", ""),
-                "knowledge": policy["knowledge"],
-            },
-        ),
-    )
+    if conflict:
+        proposal = {"question":"同一个问题有不同的授权答复，请在运营经验中核对并停用过期版本",
+                    "actions":[],"reply":"","reason":"已确认的答复互相冲突"}
+    elif ambiguous:
+        proposal = {"question":"这条追问涉及旧业务，请确认当前业务可以给出的答复",
+                    "actions":[],"reply":"","reason":"同一讨论曾由其他业务处理"}
+    else:
+        proposal = propose_reply(store,policy,row,item,previous,allowed)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = expected(
             store, db, ident, revision, ("auto", "manual", "working", "review_generate")
         )
+        require_agent(store,db,row)
+        from .business_run import active
+        if not active(store,db) or db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]!=version:
+            raise messages.Conflict("业务或规则已变化，请重新生成方案")
         update(
             store,
             db,
             row,
-            "review_pending",
+            "needs_answer" if proposal.get("question") else "review_pending",
             {"event": "proposal", **proposal, "version": version},
             proposal["reason"],
         )
@@ -163,10 +201,13 @@ def command_for(store, db, row, proposal, verify):
     module = {"reply": "dm", "follow": "follow"}[kind]
     from .policy import stored_policy
     policy = stored_policy(policy)
+    authorization.require(policy,row["kind"],writing=not verify,manual=True)
     if not policy["enabled"] or policy["paused"] or not policy["modules"].get(module):
         raise ValueError("当前计划或模块已变更，请重新核对")
     item = json.loads(row["item"])
     command = uuid.uuid4().hex
+    from .conversation_owner import require_agent
+    require_agent(store,db,row)
     payload = {
         "policy_version": cfg["version"],
         "message_id": row["id"],
@@ -236,9 +277,13 @@ def decide(store, ident, body):
             )
             return {"ok": True}
         if operation == "approve":
+            from .business_run import active
+            if not active(store,db):
+                raise messages.Conflict("业务已切换，请重新审核")
             row = expected(store, db, ident, revision, ("review_pending",))
             plan = choices(row["kind"], review_record(row))
             if plan["actions"]:
+                authorization.live(db,row["kind"],writing=True,manual=True,approval=True)
                 update(
                     store,
                     db,
@@ -357,6 +402,11 @@ def accept_receipt(store, db, command, result):
         else result.get("error") or "尚未获得完整平台回执"
     )
     status = "handled" if done else "review_verify"
+    if done and "reply" in evidence:
+        follow_up=review_record(row).get("follow_up")
+        if follow_up:
+            status,reason="follow_up",follow_up
+        db.execute(f"UPDATE {table(store)} SET reply=? WHERE id=?", (payload["proposal"]["reply"],row["id"]))
     if (
         not done
         and not payload["verify_only"]
@@ -410,6 +460,8 @@ def check_execution(store, command_id, worker, submitting=False):
             raise messages.Conflict("执行窗口或任务已变化")
         payload = json.loads(command["payload"])
         row = owned(store, db, payload["message_id"])
+        from .conversation_owner import require_agent
+        require_agent(store,db,row)
         entry = json.loads(row["history"])[-1]
         if (
             row["status"] not in ("review_queued", "review_verify")
@@ -419,28 +471,40 @@ def check_execution(store, command_id, worker, submitting=False):
         check_running(store, web=True, db=db)
         cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         policy = json.loads(cfg["data"])
+        authorization.live(db,row["kind"],writing=not payload["verify_only"],manual=True)
+        if not payload['verify_only']:
+            approval = next((entry for entry in reversed(json.loads(row['history'])) if entry.get('event')=='approved'), {})
+            if approval.get('faq_id'):
+                from .operator_memory import faq
+                approved = faq(store, db, json.loads(row['item']), policy, row)
+                if not approved or (approved['id'],approved['revision']) != (approval['faq_id'],approval['revision']):
+                    raise messages.Conflict('自动回复依据已撤回或修订')
         if (
             not compatible(db,payload["policy_version"],cfg["version"])
             or not policy["enabled"]
             or policy["paused"]
         ):
             raise messages.Conflict("计划已暂停或版本已变化")
+        if submitting and store.workspace:
+            from .business_run import permit_submit
+            permit_submit(store, db, command_id, worker, store.scope['run_epoch'])
         if submitting and payload["verify_only"]:
             raise messages.Conflict("核验任务只能读取平台结果")
     return {"ok": True}
 
 
-def prepare_notifications(store, policy, day, version, *, sources=None):
+def prepare_notifications(store, policy, day, version, *, sources=None, draft_only=False):
     """Draft plans for received notifications in their owning topic, with no platform actions."""
     from .batch_cancellation import check
 
     initialize(store)
     with store.connection() as db:
         source, args = messages.account_query(store)
-        kinds = [kind for kind in ("reply", "follow") if sources is None or kind in sources]
-        if not kinds:
-            return "没有需要生成方案的通知"
-        keys = kinds + ["zhihu:" + kind for kind in kinds]
+        keys=authorization.eligible(policy,sources)
+        if not draft_only and not policy["allowed"]["follow"]:
+            keys=[key for key in keys if authorization.route(key)[1]!="follow"]
+        if not keys:
+            return "没有新的已授权通知需要生成方案"
         rows = db.execute(
             "SELECT *" + source + " AND topic=? AND kind IN (SELECT value FROM json_each(?))"
             " AND status IN ('manual','auto','review_generate') AND action_id='' ORDER BY cursor DESC LIMIT 3",
@@ -452,7 +516,7 @@ def prepare_notifications(store, policy, day, version, *, sources=None):
         if store.policy()[0] != version:
             raise messages.Conflict("运营规则已变化，请重新生成")
         try:
-            generate_plan(store, row["id"], messages.present(row)["revision"])
+            generate_plan(store, row["id"], messages.present(row)["revision"], draft_only=draft_only)
         except messages.Conflict:
             continue
         generated += 1
@@ -464,24 +528,20 @@ def execute_approved_notifications(store, policy, day, version, *, sources=None)
     from .batch_cancellation import check
 
     initialize(store)
-    kinds = ["reply", "follow"]
-    if sources is not None:
-        kinds = [kind for kind in kinds if kind in sources]
-    if not kinds:
+    keys=authorization.eligible(policy,sources,writing=True)
+    if not keys:
         return "没有可执行的已通过通知"
 
-    keys = kinds + ["zhihu:" + kind for kind in kinds]
-
     with store.connection() as db:
-        source, args = messages.query(store, state="flow_execute")
+        source, args = messages.account_query(store, state="flow_execute")
         rows = db.execute(
             "SELECT *"
             + source
-            + " AND status='review_approved'"
+            + " AND topic=? AND status='review_approved'"
             " AND action_id=''"
             " AND kind IN (SELECT value FROM json_each(?))"
             " ORDER BY cursor LIMIT 3",
-            (*args, json.dumps(keys)),
+            (*args, owner(store), json.dumps(keys)),
         ).fetchall()
 
     executed = 0

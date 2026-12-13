@@ -62,7 +62,7 @@ def test_long_outage_only_recovers_latest_day_and_uses_actual_day_for_work(store
 
 def test_offline_slot_is_superseded_without_history_when_desktop_returns(store, monkeypatch):
     version, policy = store.policy()
-    policy['modules'] = {stage: stage == 'comments' for stage in policy['modules']}
+    policy['modules'] = {stage: stage in ('comments','dm') for stage in policy['modules']}
     store.configure(policy, version)
     from plugins.operations.login_status import observe
     store.claim('simulated-desktop', busy=True)
@@ -77,4 +77,4 @@ def test_offline_slot_is_superseded_without_history_when_desktop_returns(store, 
     tick(store, datetime(2026, 11, 1, 12, tzinfo=UTC))  # 20:00, 19:00 supersedes 15:00
     tick(store, datetime(2026, 11, 1, 12, 1, tzinfo=UTC))
     assert calls == ['2026-11-01'] * 2
-    assert {r['slot'] for r in store.snapshot()['runs']} == {'poll:20:00','daily:outreach'}
+    assert {(r['stage'],r['slot']) for r in store.snapshot()['runs']} == {('dm','poll:20:00'),('comments','daily:outreach')}

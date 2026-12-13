@@ -1,0 +1,129 @@
+"""Compare alternatives within current tasks. No permission or quota is granted here."""
+
+from collections import defaultdict
+from typing import Literal
+import re
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+INSTRUCTION = (
+    "按 opportunities 中可追溯的机会制定候选方案。同一任务可给两个不同方案，最多六条，保留原安排也是选项。"
+    "每个候选增加 benefit、urgency、cost、risk（整数1到5，越高越大），confidence（整数0到100，成功把握）。"
+    "mode 取 adjust、later、skip，只有可选的随便逛逛可跳过。其他任务可以降低优先级。"
+    "遇到高风险、依据冲突或执行结果反复不佳时，提出具体的审核问题。"
+)
+SENSITIVE = re.compile(
+    "赔偿|赔付|承诺|保证|涨价|降价|预算|加投|免审|退款|保证金|品牌立场|提高频率|加大发布"
+)
+
+
+class Adjustment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    id: str
+    instruction: str = Field(min_length=1, max_length=800)
+    reason: str = Field(min_length=1, max_length=550)
+    evidence_ids: list[str] = Field(min_length=1, max_length=5)
+    priority: Literal["first", "normal", "later"] = "normal"
+    requires_review: bool = True
+    question: str = Field(default="", max_length=240)
+    benefit: int = Field(default=3, ge=1, le=5)
+    urgency: int = Field(default=3, ge=1, le=5)
+    cost: int = Field(default=2, ge=1, le=5)
+    risk: int = Field(default=2, ge=1, le=5)
+    confidence: int = Field(default=65, ge=0, le=100)
+    mode: Literal["adjust", "later", "skip"] = "adjust"
+
+
+def opportunities(messages, metrics, prior):
+    items = [
+        {"id": m["id"], "reason": "不同对话反复提及", "count": m["occurrences"]}
+        for m in messages
+        if m["occurrences"] >= 2
+    ]
+    items.extend(
+        {
+            "id": r["id"],
+            "reason": "连续两期同方向，需避免重复"
+            if r["guidance"] == "avoid"
+            else "连续两期同方向，适合小范围复用",
+        }
+        for r in prior
+    )
+    items.extend(
+        {"id": r["id"], "reason": "有记录但缺少读数，先补证据"}
+        for r in metrics
+        if r["value"] is None
+    )
+    return items[:12]
+
+
+def score(p, signals):
+    repeated = max((signals.get(k, 0) for k in p.evidence_ids), default=0)
+    return round(
+        p.benefit * p.confidence / 100
+        + 0.6 * p.urgency
+        - 0.45 * p.cost
+        - 0.65 * p.risk
+        + min(1.5, 0.3 * repeated),
+        2,
+    )
+
+
+def guard(p, task, quality, value):
+    if p.mode == "skip" and task["stage"] != "browse":
+        p.mode = "later"
+    if p.mode == "later":
+        p.priority = "later"
+    elif "priority" not in p.model_fields_set and value >= 3:
+        p.priority = "first"
+    if p.risk >= 4 or p.confidence < 50 or SENSITIVE.search(p.instruction):
+        p.question = p.question or "这项调整风险偏高或把握不足，是否继续？"
+    if quality.get("caution"):
+        p.question = (
+            p.question or "近期人工多次纠正计划或任务连续失败，是否采用本次调整？"
+        )
+    if p.question or p.requires_review:
+        return "review"
+    return "skipped" if p.mode == "skip" else "ready"
+
+
+def select(decisions, requested, evidence, quality, signals):
+    groups = defaultdict(list)
+    declined = []
+    for data in decisions[:6]:
+        try:
+            p = Adjustment.model_validate(data)
+        except ValidationError:
+            declined.append("候选字段、评分或优先级无效")
+            continue
+        if p.id not in requested or not all(k in evidence for k in p.evidence_ids):
+            declined.append("任务或证据超出本轮范围")
+            continue
+        if len(groups[p.id]) < 2:
+            groups[p.id].append((score(p, signals), p))
+    winners = []
+    for key, options in groups.items():
+        options.sort(key=lambda pair: pair[0], reverse=True)
+        value, p = options[0]
+        if value <= 0 and not (p.question or p.requires_review):
+            declined.append("预期收益不足，保留原安排")
+            continue
+        state = guard(p, requested[key], quality, value)
+        alternatives = [
+            {
+                "instruction": alt.instruction,
+                "reason": alt.reason,
+                "score": v,
+                "factors": [
+                    alt.benefit,
+                    alt.urgency,
+                    alt.cost,
+                    alt.risk,
+                    alt.confidence,
+                ],
+                "evidence": alt.evidence_ids,
+            }
+            for v, alt in options
+        ]
+        winners.append((p, state, alternatives))
+    winners.sort(key=lambda w: w[2][0]["score"], reverse=True)
+    return winners[:3], declined

@@ -53,11 +53,20 @@ def browser_work_pending(store, db):
                 or db.execute("SELECT 1 FROM actions WHERE state='queued' LIMIT 1").fetchone())
 
 
+def login_problems(stage, policy, platforms):
+    keys = policy["notification_platforms"] if stage in ("dm", "follow") else ["xiaohongshu"]
+    for key in keys:
+        login = platforms[key]
+        mismatch = key == "xiaohongshu" and policy["account_id"] and login["account_id"] != policy["account_id"]
+        if login["state"] != "logged_in" or mismatch or login["observed_state"] == "verification":
+            yield f"登录并确认{login['name']}账号"
+
+
 def conditions(store, policy):
     from .blueprints import requirements
     from .login_status import catalog
     assets = store.objects('asset')
-    login = next(p for p in catalog(store)['platforms'] if p['id'] == 'xiaohongshu')
+    platforms = {p['id']: p for p in catalog(store)['platforms']}
     with store.connection() as db:
         from .web_control import task_conflict
         held = task_conflict(db)
@@ -69,8 +78,7 @@ def conditions(store, policy):
         if stage in EXTERNAL:
             if held:
                 reasons.append(held)
-            if login['state'] != 'logged_in' or (bool(policy['account_id']) and login['account_id'] != policy['account_id']) or login['observed_state'] == 'verification':
-                reasons.append('登录并确认小红书账号')
+            reasons.extend(login_problems(stage, policy, platforms))
         waiting = stage in upstream and upstream[stage] not in present
         rows[stage] = {'waiting_upstream': waiting, 'selected': policy['modules'][stage], 'ready': not reasons, 'reasons': reasons,
                        'action': setup_action(stage, reasons)}

@@ -11,6 +11,10 @@ from tests.plugins.operations_support import install_test_designer
 def test_missing_plugin_can_fill_existing_draft_after_enablement(tmp_path, monkeypatch):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store()
+    from plugins.operations import designer_render
+    def unavailable():
+        raise ValueError("请在当前配置中启用封面设计插件")
+    monkeypatch.setattr(designer_render, "check_plugin", unavailable)
     draft = {'title': '原创文章', 'body': '已保存的正文', 'source_ids': [], 'asset_ids': [],
              'authorship': {'kind': 'human_original', 'declared': True, 'draft_id': 'original'}}
     identity = store.put('content', draft)

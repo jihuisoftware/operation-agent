@@ -199,7 +199,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
     for row in excerpts:
         row.update(metadata[row["id"]])
     drafting = {
-        **inputs.fields(data, ("policy", "selected_topic", "assets", "analysis", "tasks", "recent_content")),
+        **inputs.fields(data, ("policy", "selected_topic", "assets", "analysis", "tasks", "recent_content", "business_context", "business_experience", "operator_direction","platform")),
         "outline": outline,
         "sources": excerpts,
     }

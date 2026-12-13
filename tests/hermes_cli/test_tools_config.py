@@ -380,7 +380,11 @@ def test_numeric_mcp_server_name_does_not_crash_sorted():
     assert all(isinstance(name, str) for name in enabled), (
         f"Non-string toolset names found: {enabled}"
     )
-    assert "12306" in enabled
+    # A numeric server name is still subject to the operations build's MCP opt-out.
+    assert "web" in enabled
+    assert "12306" not in enabled and "normal-server" not in enabled
+    custom = _get_platform_tools({"platform_toolsets": {"cli": ["web", 12306]}}, "cli")
+    assert "12306" in sorted(custom) and "web" in custom
 
     # sorted() must not raise TypeError
     sorted(enabled)

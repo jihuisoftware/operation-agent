@@ -61,3 +61,13 @@ def platform_observation(body: dict):
     from plugins.operations.readiness import refresh
     refresh(store)
     return result
+
+
+@router.post('/worker/submit-permit')
+def submit_permit(body: dict):
+    from ..business_run import permit_submit
+    store = Store()
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        checked(lambda: permit_submit(store, db, body['id'], body['worker'], body['epoch']))
+    return {'ok': True}
