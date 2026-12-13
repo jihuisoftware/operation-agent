@@ -1,6 +1,8 @@
-import { Button, Codicon, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 
+import { useMaterialRemoval } from './material-removal'
+import { DeleteIcon } from './delete-icon'
 import { AssetImage } from './asset-image'
 import type { RecordRow } from './types'
 
@@ -89,11 +91,31 @@ export function Assets({
   const fileInput = useRef<HTMLInputElement>(null)
   const [removed, setRemoved] = useState<string[]>([])
 
+  const removal = useMaterialRemoval({
+    ctx,
+    kind: 'asset',
+    rows: rows
+      .filter(r => !r.revoked && !removed.includes(r.id))
+      .map(r => ({ id: r.id, day: String(r.created || '') })),
+    refresh: () => {
+      setRemoved([])
+      void refresh().catch(reason => onError(String(reason)))
+    }
+  })
   async function removeAsset(id: string) {
     setRemoved(current => [...current, id])
 
     try {
-      await ctx.rest(`/assets/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: {} })
+      const result = await ctx.rest<{ id?: string; preview?: boolean }>(`/assets/${encodeURIComponent(id)}/revoke`, {
+        method: 'POST',
+        body: { recycle: true }
+      })
+      if (result?.preview) {
+        setRemoved(current => current.filter(value => value !== id))
+        await removal.preview(id)
+        return
+      }
+      if (result?.id) removal.setUndo(result.id)
     } catch (error) {
       setRemoved(current => current.filter(value => value !== id))
       onError(String(error))
@@ -110,55 +132,64 @@ export function Assets({
 
   return (
     <div className="grid gap-3">
-      {!coversOnly && <>
-        <label>
-          <input checked={authorized} onChange={e => setAuthorized(e.target.checked)} type="checkbox" />{' '}
-          我确认所选素材可用于当前账号公开发布
-        </label>
-        <Button className="justify-self-start" disabled={!authorized} onClick={() => fileInput.current?.click()} type="button" variant="outline">
-          选择文件
-        </Button>
-        <input
-          accept="image/png,image/jpeg,image/webp"
-          aria-label="上传图片素材"
-          disabled={!authorized}
-          hidden
-          multiple
-          ref={fileInput}
-          onChange={async e => {
-            const input = e.currentTarget
-            const files = Array.from(input.files || [])
-            input.value = ''
+      {!coversOnly && (
+        <>
+          <label>
+            <input checked={authorized} onChange={e => setAuthorized(e.target.checked)} type="checkbox" />{' '}
+            我确认所选素材可用于当前账号公开发布
+          </label>
+          <Button
+            className="justify-self-start"
+            disabled={!authorized}
+            onClick={() => fileInput.current?.click()}
+            type="button"
+            variant="outline"
+          >
+            选择文件
+          </Button>
+          <input
+            accept="image/png,image/jpeg,image/webp"
+            aria-label="上传图片素材"
+            disabled={!authorized}
+            hidden
+            multiple
+            ref={fileInput}
+            onChange={async e => {
+              const input = e.currentTarget
+              const files = Array.from(input.files || [])
+              input.value = ''
 
-            try {
-              for (const file of files) {
-                if (file.size > 20 * 1024 * 1024) {
-                  throw new Error('图片不能超过 20 MB')
+              try {
+                for (const file of files) {
+                  if (file.size > 20 * 1024 * 1024) {
+                    throw new Error('图片不能超过 20 MB')
+                  }
+
+                  const data = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader()
+                    reader.onload = () => resolve(String(reader.result).split(',')[1])
+                    reader.onerror = reject
+                    reader.readAsDataURL(file)
+                  })
+
+                  const uploaded = await ctx.rest<{ id: string }>('/assets', {
+                    method: 'POST',
+                    body: { name: file.name, data, authorized }
+                  })
+
+                  setRemoved(current => current.filter(id => id !== uploaded.id))
                 }
 
-                const data = await new Promise<string>((resolve, reject) => {
-                  const reader = new FileReader()
-                  reader.onload = () => resolve(String(reader.result).split(',')[1])
-                  reader.onerror = reject
-                  reader.readAsDataURL(file)
-                })
-
-                const uploaded = await ctx.rest<{ id: string }>('/assets', {
-                  method: 'POST',
-                  body: { name: file.name, data, authorized }
-                })
-
-                setRemoved(current => current.filter(id => id !== uploaded.id))
+                await refresh()
+              } catch (error) {
+                onError(String(error))
               }
-
-              await refresh()
-            } catch (error) {
-              onError(String(error))
-            }
-          }}
-          type="file"
-        />
-      </>}
+            }}
+            type="file"
+          />
+        </>
+      )}
+      {removal.toolbar}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(10rem,13rem))] gap-4">
         {rows
           .filter(row => !row.revoked && !removed.includes(row.id))
@@ -166,24 +197,29 @@ export function Assets({
             <div className="min-w-0 space-y-2" key={row.id}>
               <div className="relative aspect-square overflow-hidden rounded-lg bg-(--ui-bg-quaternary)">
                 <AssetImage className="h-full w-full object-cover" ctx={ctx} id={row.id} />
-                <Button
-                  aria-label={`删除图片：${String(row.name)}`}
-                  className="absolute right-2 top-2"
-                  onClick={() => void removeAsset(row.id)}
-                  size="icon-xs"
-                  title="删除图片"
-                  type="button"
-                  variant="floating"
-                >
-                  <Codicon name="close" />
-                </Button>
+                {removal.selecting ? (
+                  removal.control(row.id, String(row.name), true)
+                ) : (
+                  <DeleteIcon
+                    label={`删除图片：${String(row.name)}`}
+                    overlay
+                    onClick={() => void removeAsset(row.id)}
+                  />
+                )}
               </div>
-              <p className="truncate text-xs" title={String(row.name)}>{String(row.name)}</p>
+              <p className="truncate text-xs" title={String(row.name)}>
+                {String(row.name)}
+              </p>
             </div>
           ))}
       </div>
       {coversOnly && !rows.length && <p className="text-muted-foreground">暂无生成的封面图。</p>}
-      {!coversOnly && <><h2>内容版本</h2><Records rows={content} /></>}
+      {!coversOnly && (
+        <>
+          <h2>内容版本</h2>
+          <Records rows={content} />
+        </>
+      )}
     </div>
   )
 }

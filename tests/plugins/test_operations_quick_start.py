@@ -37,7 +37,8 @@ def test_setup_gaps_do_not_block_save_and_quick_run_survives_retry(tmp_path, mon
         assert store.run_options == {'read_limit': 20, 'query_limit': 3}
         store.finish_run(identity, 'completed', stage)
     monkeypatch.setattr(runtime, '_execute', execute)
-    now = datetime.now(UTC)
+    # Keep the retry inside the operating window, away from the independent close-of-day report.
+    now = datetime(2026, 12, 13, 2, tzinfo=UTC)
     runtime.tick(store, now)
     runtime.tick(Store(store.path), now)
     assert calls == ['research', 'organize', 'analytics', 'industry', 'topics', 'content', 'report']

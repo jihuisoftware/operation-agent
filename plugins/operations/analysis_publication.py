@@ -6,6 +6,14 @@ from .policy import local_day
 
 
 def check(db, action, policy, day=None):
+    if action.get('kind')=='publish' and db.execute(
+        "SELECT 1 FROM objects WHERE id=? AND kind IN ('recycled_content','removed_content')",
+        ((action.get('content') or {}).get('id'),),
+    ).fetchone():
+        raise ValueError('作品已删除，不能继续发布')
+    if action.get('kind')=='publish':
+        from .recycle_materials import check_references
+        check_references(db,action.get('content') or {})
     context = action.get('content', {}).get('analysis_context') if action.get('kind') == 'publish' else None
     if not context:
         return

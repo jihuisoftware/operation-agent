@@ -1,6 +1,7 @@
 import { Badge, Button, Codicon, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { useMaterialRemoval, ExcludedSources } from './material-removal'
 import { CollectionSummary, type CollectionSummaryData } from './collection-summary'
 import { type Source, SourceDetail } from './source-detail'
 import { ReferencePreview } from './source-image-preview'
@@ -8,6 +9,7 @@ import { SourcePagination } from './source-pagination'
 import { WorkspaceReferences } from './workspace-references'
 
 interface Catalog {
+  blocked?: string[]
   latest_collection?: CollectionSummaryData | null
   version: number
   topic: string
@@ -35,6 +37,17 @@ export function SourceLibrary({
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [selected, setSelected] = useState<string | null>(initialSelected)
+  const reload = () => {
+    setSelected(null)
+    setRevision(n => n + 1)
+  }
+  const removal = useMaterialRemoval({
+    ctx,
+    kind: 'source',
+    rows: data?.items ?? [],
+    refresh: reload,
+    disabled: pending
+  })
   useEffect(() => {
     let disposed = false
     let busy = false
@@ -133,6 +146,8 @@ export function SourceLibrary({
           搜索
         </Button>
       </form>
+      {removal.toolbar}
+      <ExcludedSources ctx={ctx} links={data?.blocked ?? []} refresh={reload} />
       {error && (
         <p className="text-destructive" role="alert">
           {error}
@@ -155,7 +170,10 @@ export function SourceLibrary({
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="muted">{source.scope_topic?.trim() || '历史资料'}</Badge>
-                  {source.author?.trim() && <span className="truncate text-xs text-muted-foreground">{source.author.trim()}</span>}
+                  {source.author?.trim() && (
+                    <span className="truncate text-xs text-muted-foreground">{source.author.trim()}</span>
+                  )}
+                  {source.cleanup_reason && <Badge variant="muted">建议清理 · {source.cleanup_reason}</Badge>}
                   {source.selected && <Badge>已选复用</Badge>}
                   {source.state !== 'read' && <Badge variant="muted">未取得正文</Badge>}
                 </div>
@@ -170,6 +188,7 @@ export function SourceLibrary({
                   >
                     {source.selected ? '取消长期复用' : '加入长期素材'}
                   </Button>
+                  <div className="ml-auto">{removal.control(source.id, source.title || '未命名来源')}</div>
                 </div>
               </article>
             ))}

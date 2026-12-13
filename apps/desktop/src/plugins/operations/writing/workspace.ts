@@ -49,13 +49,27 @@ export function mountDraft(key: string, writer: Writer) {
   const leave = watchDraft(key, writer)
   return () => {
     mounted.delete(writer)
-    void leave().catch(() => { /* The writer retains its error and the local recovery copy. */ })
+    void leave().catch(() => {
+      /* The writer retains its error and the local recovery copy. */
+    })
   }
 }
 
-export function cachedDraft(key: string) { return retained.get(key) }
+export async function retireOffline(key: string) {
+  const writer = retained.get(key)
+  if (!writer) return
+  if (mounted.has(writer)) throw new Error('请先关闭正在编辑的草稿')
+  await writer.retireOffline()
+  retained.delete(key)
+  watched.delete(writer)
+  report()
+}
+
+export function cachedDraft(key: string) {
+  return retained.get(key)
+}
 
 window.addEventListener('hermes-save-documents', event => {
-  const { waitUntil } = (event as CustomEvent<{waitUntil: (work: Promise<void>) => void}>).detail
+  const { waitUntil } = (event as CustomEvent<{ waitUntil: (work: Promise<void>) => void }>).detail
   for (const writer of watched) if (dirty(writer)) waitUntil(writer.flush())
 })

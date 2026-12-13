@@ -21,7 +21,7 @@ def profile(db, business):
 
 def describe(directory, db, business):
     row = db.execute(
-        "SELECT name,archived,paused FROM businesses WHERE id=?", (business,)
+        "SELECT name,archived,paused FROM businesses WHERE id=? AND archived<2", (business,)
     ).fetchone()
     if not row:
         raise ValueError("找不到该业务")

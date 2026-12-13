@@ -42,7 +42,18 @@ def material_id(policy, source):
 def materials(store, policy, day, *, include_history=False):
     sources = available_sources(store, policy, day, include_history=include_history)
     cached = {r['id']: r for r in store.objects('organized_source') if r['scope_topic'] == policy['topic']}
-    return [(s, cached.get(material_id(policy, s)) if not requires_repair(s) else None) for s in sources]
+    # A removed classification must not be queued again on each automatic pass.
+    with store.connection() as db:
+        hidden={r[0] for r in db.execute("SELECT id FROM objects WHERE kind IN ('recycled_organized_source','removed_material')")}
+    pairs=[]
+    for source in sources:
+        if requires_repair(source):
+            pairs.append((source,None))
+            continue
+        key=material_id(policy,source)
+        if key not in hidden:
+            pairs.append((source,cached.get(key)))
+    return pairs
 
 
 def _batch(store, policy, day, version, sources, *, retry=False):

@@ -65,6 +65,8 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
             result['content'] = summaries(page)
+            from .recycle_materials import annotate_missing
+            annotate_missing(db,page,result['content'])
             from .publication_waiting import annotate
             annotate(db, result['content'])
         else:

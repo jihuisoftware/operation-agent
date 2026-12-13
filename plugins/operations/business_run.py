@@ -289,14 +289,14 @@ def stop_receipt(directory):
     with directory.connection() as db:
         stopped = db.execute(
             "SELECT d.business,d.epoch,b.name FROM operator.departures d JOIN businesses b ON b.id=d.business "
-            "WHERE d.directory=? ORDER BY epoch DESC LIMIT 1",
+            "WHERE d.directory=? AND b.archived<2 ORDER BY epoch DESC LIMIT 1",
             (str(directory.root),),
         ).fetchone()
         if not stopped:
             return None
         topics = db.execute(
             "SELECT t.id,p.data FROM topics t LEFT JOIN preferences p ON p.id='stopped:'||t.id "
-            "WHERE t.business_id=?",
+            "WHERE t.business_id=? AND t.archived<2",
             (stopped["business"],),
         ).fetchall()
     import json

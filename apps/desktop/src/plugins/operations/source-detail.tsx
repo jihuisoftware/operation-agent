@@ -5,6 +5,8 @@ import { SourceImageGallery } from './source-image-gallery'
 import type { ReferenceImage } from './source-image-preview'
 
 export interface Source {
+  cleanup_reason?:string
+  day?:string
   document_language?: string
   origins?: { type: string; query?: string; language?: string; feed?: string; keyword?: string; seen?: string }[]
   id: string

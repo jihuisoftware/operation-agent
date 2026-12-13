@@ -13,6 +13,9 @@ export function WorkspacePage({ ctx, children, owner: explicitOwner }: { ctx: Pl
   const selected = state?.selected
   const scoped = useMemo(() => selected ? scopedContext(ctx, owner, selected) : null, [ctx, owner, selected])
 
+  if (!selected && state?.catalog && !state.error) {
+    return <div className="space-y-2 p-5"><p>请选择业务或新建内容方向。</p><Button onClick={()=>host.navigate('/operations/workspaces')}>管理业务</Button><Button variant="link" onClick={()=>host.navigate('/operations/preferences?view=trash')}>回收站</Button></div>
+  }
   if (!selected || !scoped) {
     return <div className="p-4">{state?.error || '正在读取业务空间…'}{state?.error && <Button onClick={() => void loadWorkspaces(ctx, owner)}>重试</Button>}</div>
   }

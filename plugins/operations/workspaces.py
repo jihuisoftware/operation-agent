@@ -27,6 +27,10 @@ CREATE INDEX IF NOT EXISTS files_by_path ON business_files(business_id,relative)
 CREATE TABLE IF NOT EXISTS topic_chats(session_id TEXT PRIMARY KEY,topic_id TEXT NOT NULL REFERENCES topics(id),submission_id TEXT NOT NULL,context TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS topic_chats_topic ON topic_chats(topic_id);
 CREATE INDEX IF NOT EXISTS topics_business ON topics(business_id,archived);
+-- archived is 0 for visible items, 1 for legacy read-only archives, 2 in trash and 3 for an audit tombstone.
+CREATE TABLE IF NOT EXISTS recycle_bin(id TEXT PRIMARY KEY,kind TEXT NOT NULL,business TEXT NOT NULL,topic TEXT,expires TEXT NOT NULL,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS recycle_expiry ON recycle_bin(expires);
+CREATE TABLE IF NOT EXISTS removed_publications(topic TEXT NOT NULL,action TEXT NOT NULL,title TEXT,created TEXT,state TEXT,business_name TEXT,topic_name TEXT,PRIMARY KEY(topic,action));
 CREATE TABLE IF NOT EXISTS preferences(id TEXT PRIMARY KEY,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,identity TEXT NOT NULL DEFAULT '',conflict TEXT NOT NULL DEFAULT '',held INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS charges(id TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,amount INTEGER NOT NULL,topic_id TEXT NOT NULL,account_id TEXT NOT NULL DEFAULT '');
@@ -106,8 +110,8 @@ class Workspaces:
             from .business_run import current
             owner, epoch = current(self, db)
             return {'current_business_id': owner, 'run_epoch': epoch,
-                    'businesses': [{**dict(r), 'paused': int(bool(r['paused']) or r['id'] != owner)} for r in db.execute('SELECT b.*,f.path AS folder,f.project_id FROM businesses b LEFT JOIN business_folders f ON f.business_id=b.id ORDER BY b.rowid')],
-                    'topics': [dict(r) for r in db.execute('SELECT id,business_id,name,archived FROM topics ORDER BY rowid')],
+                    'businesses': [{**dict(r), 'paused': int(bool(r['paused']) or r['id'] != owner)} for r in db.execute('SELECT b.*,f.path AS folder,f.project_id FROM businesses b LEFT JOIN business_folders f ON f.business_id=b.id WHERE b.archived<2 ORDER BY b.rowid')],
+                    'topics': [dict(r) for r in db.execute('SELECT id,business_id,name,archived FROM topics WHERE archived<2 ORDER BY rowid')],
                     'accounts': [dict(r) for r in db.execute('SELECT * FROM accounts')],
                     'selection': json.loads(selection[0]) if selection else None}
 
@@ -121,7 +125,7 @@ class Workspaces:
                 if len(choices) != 1:
                     raise ValueError('请选择业务和主题，并同时传入 business_id 与 topic_id')
                 topic, business = choices[0]
-            row = db.execute('SELECT t.*,b.account,b.paused,b.archived AS business_archived,b.name AS business_name FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.id=? AND b.id=?', (topic, business)).fetchone()
+            row = db.execute('SELECT t.*,b.account,b.paused,b.archived AS business_archived,b.name AS business_name FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.id=? AND b.id=? AND t.archived<2 AND b.archived<2', (topic, business)).fetchone()
             if not row:
                 raise ValueError('业务或主题不存在于当前 Profile')
             from .business_run import current
@@ -164,7 +168,11 @@ class Workspaces:
         return {'business_id': business_id, 'topic_id': topic_id}
 
     def blocked(self, scope):
-        current = self.resolve(scope['business_id'], scope['id'])
+        try:
+            current = self.resolve(scope['business_id'], scope['id'])
+        except ValueError:
+            # An in-flight worker may still hold a scope that left the catalog.
+            return True
         return bool(current['archived'] or current['business_archived'] or current['paused'] or current['run_epoch'] != scope.get('run_epoch', current['run_epoch']))
 
     def blocked_by_archive(self, topic):
@@ -183,7 +191,7 @@ class Workspaces:
             if not self.blocked_by_archive(topic):
                 return rename_topic(self, topic, name)
         with self.connection() as db:
-            if not db.execute(f'UPDATE {kind} SET name=? WHERE id=?', (name, identity)).rowcount:
+            if not db.execute(f'UPDATE {kind} SET name=? WHERE id=? AND archived<2', (name, identity)).rowcount:
                 raise ValueError('记录不存在')
 
     def update_state(self, kind, identity, action, *, expected_epoch=None):
@@ -192,7 +200,7 @@ class Workspaces:
         if kind not in {'businesses', 'topics'}:
             raise ValueError('请选择具体业务或主题')
         entries = [t for t in self.catalog()['topics'] if (t['business_id'] if kind == 'businesses' else t['id']) == identity]
-        if not entries:
+        if not entries and (kind!='businesses' or not any(b['id']==identity for b in self.catalog()['businesses'])):
             raise ValueError('记录不存在')
         for topic in entries:
             store = self.store(topic['business_id'], topic['id'])
@@ -204,6 +212,8 @@ class Workspaces:
                 store.configure({**policy, 'paused': action == 'pause'}, version)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            if not db.execute(f'SELECT 1 FROM {kind} WHERE id=? AND archived<2',(identity,)).fetchone():
+                raise ValueError('记录已移入回收站')
             if kind == 'businesses':
                 from .business_run import select, check_revision
                 check_revision(db, expected_epoch)

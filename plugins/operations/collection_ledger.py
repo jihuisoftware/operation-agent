@@ -14,8 +14,23 @@ def save(store, kind, identity, data):
         write(store, db, kind, identity, data)
 
 
+def source_key(db, identity):
+    # Re-reading a URL must never replace the version in the bin, or let an
+    # old citation silently resolve to the newly collected document.
+    if db.execute("SELECT 1 FROM objects WHERE id=? AND kind IN ('recycled_source','removed_material')",(identity,)).fetchone():
+        import uuid
+        return uuid.uuid4().hex
+    return identity
+
+
 def write(store, db, kind, identity, data):
     from .run_scope import annotate
+    if kind=='source':
+        from .recycle_materials import blocked
+        if blocked(db,data.get('url') or ''):
+            raise ValueError('该链接已设置为不再采集')
+        if db.execute("SELECT 1 FROM objects WHERE id=? AND kind IN ('recycled_source','removed_material')",(identity,)).fetchone():
+            raise ValueError('来源仍在回收站，请先恢复或彻底删除')
     data = annotate(store, data)
     db.execute('INSERT INTO objects VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
                (identity, kind, encoded(data), now_iso()))
@@ -54,6 +69,9 @@ def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_sour
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         check_persisted(db, policy)
+        from .recycle_materials import blocked
+        if blocked(db,url):
+            return None
         row = db.execute('SELECT data FROM objects WHERE id=?', (identity,)).fetchone()
         attempts = json.loads(row[0])['attempts'] if row else 0
         if attempts >= 3:

@@ -77,14 +77,14 @@ def stamp(directory, business):
                     tuple(row)
                     for row in db.execute(
                         """SELECT m.id,m.revision,m.status,m.topic FROM inbound_messages m
-                JOIN topics t ON t.id=m.topic WHERE t.business_id=? AND m.kind IN ('reply','zhihu:reply')
+                JOIN topics t ON t.id=m.topic WHERE t.business_id=? AND t.archived<2 AND m.kind IN ('reply','zhihu:reply')
                 AND m.status IN ('needs_answer','follow_up','working') ORDER BY m.id""",
                         (business,),
                     )
                 ]
             )
         files = db.execute(
-            "SELECT id,file FROM topics WHERE business_id=? ORDER BY id", (business,)
+            "SELECT id,file FROM topics WHERE business_id=? AND archived<2 ORDER BY id", (business,)
         ).fetchall()
     for key, filename in files:
         path = directory.root / filename

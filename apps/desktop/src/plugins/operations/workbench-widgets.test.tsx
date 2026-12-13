@@ -25,7 +25,7 @@ it('hides withdrawn assets and removes an image through its own delete button', 
   expect(rest).not.toHaveBeenCalledWith('/assets/revoked?thumbnail=true')
   fireEvent.click(screen.getByRole('button', { name: '删除图片：可用.png' }))
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
-  expect(rest).toHaveBeenCalledWith('/assets/active/revoke', { method: 'POST', body: {} })
+  expect(rest).toHaveBeenCalledWith('/assets/active/revoke', { method: 'POST', body: {recycle:true} })
   expect(screen.queryByRole('button', { name: '删除图片：可用.png' })).toBeNull()
 })
 

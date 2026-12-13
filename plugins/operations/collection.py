@@ -65,6 +65,8 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
         if claim and not release_read(db, policy['topic'], url, claim):
             raise ValueError('采集读取租约已变化，未覆盖更新的正文')
         if text:
+            from .collection_ledger import source_key
+            identity=source_key(db,identity)
             write(store, db, 'source', identity, record)
             save_observation(db, record, identity, unchanged)
         store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,

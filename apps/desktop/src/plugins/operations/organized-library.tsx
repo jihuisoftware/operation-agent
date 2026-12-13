@@ -1,8 +1,19 @@
 import {
-  Badge, Button, Codicon, CopyButton, Dialog, DialogContent, DialogHeader, DialogTitle,
-  DialogTrigger, formatTimestamp, Input, type PluginContext
+  Badge,
+  Button,
+  Codicon,
+  CopyButton,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  formatTimestamp,
+  Input,
+  type PluginContext
 } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useMaterialRemoval } from './material-removal'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { ReferencePreview } from './source-image-preview'
 
@@ -57,6 +68,12 @@ export function OrganizedLibrary({
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const cursor = (page - 1) * PAGE_SIZE
+  const removal = useMaterialRemoval({
+    ctx,
+    kind: 'organized',
+    rows: (data?.items ?? []).map(r => ({ id: r.id, day: r.source_day })),
+    refresh: () => setRevision(n => n + 1)
+  })
   useEffect(() => {
     let disposed = false
     let busy = false
@@ -113,6 +130,7 @@ export function OrganizedLibrary({
           刷新资料
         </Button>
       </header>
+      {removal.toolbar}
       <p className="text-sm text-muted-foreground">
         采集 → 整理归类 → 选题 →
         内容生产。当日及已加入长期素材的相关资料用于后续生产；历史资料可在信息采集页选择复用。事实陈述来自原文，不代表已经独立核实。
@@ -139,9 +157,11 @@ export function OrganizedLibrary({
               </div>
             ))}
           </div>
-          <p className="text-sm text-muted-foreground">最近整理：模型新整理 {data.latest_counts?.added ?? '未记录'}，
-            跨日复用 {data.latest_counts?.reused ?? '未记录'}，待补正文 {data.latest_counts?.awaiting_document ?? '未记录'}，
-            待整理 {data.latest_counts?.pending ?? '未记录'}。</p>
+          <p className="text-sm text-muted-foreground">
+            最近整理：模型新整理 {data.latest_counts?.added ?? '未记录'}， 跨日复用{' '}
+            {data.latest_counts?.reused ?? '未记录'}，待补正文 {data.latest_counts?.awaiting_document ?? '未记录'}，
+            待整理 {data.latest_counts?.pending ?? '未记录'}。
+          </p>
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {
@@ -195,19 +215,29 @@ export function OrganizedLibrary({
           {!data.items.length && <p>暂无符合筛选条件的整理资料。</p>}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data.items.map(row => (
-              <MaterialCard ctx={ctx} key={row.id} row={row} />
+              <MaterialCard
+                remove={removal.control(row.id, row.title || row.summary)}
+                ctx={ctx}
+                key={row.id}
+                row={row}
+              />
             ))}
           </div>
           <p className="text-xs text-muted-foreground">共 {data.matching} 条</p>
-          <SourcePagination key={page} label="整理资料分页" page={page}
-            totalPages={Math.max(1, Math.ceil(data.matching / PAGE_SIZE))} onPageChange={setPage} />
+          <SourcePagination
+            key={page}
+            label="整理资料分页"
+            page={page}
+            totalPages={Math.max(1, Math.ceil(data.matching / PAGE_SIZE))}
+            onPageChange={setPage}
+          />
         </>
       )}
     </section>
   )
 }
 
-function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
+function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material; remove: ReactNode }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const title = row.title || '未命名来源'
   const groups: [string, string[]][] = [
@@ -222,6 +252,7 @@ function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
       <div className="flex flex-wrap content-start items-start gap-2">
         <Badge>{row.category}</Badge>
         <Badge>{row.relevant ? '供后续分析' : '不相关 · 不用于生产'}</Badge>
+        <div className="ml-auto">{remove}</div>
       </div>
       <h3 className="line-clamp-2 h-[2lh] break-words font-medium">{title}</h3>
       <p className="line-clamp-3 h-[3lh] break-words text-sm">{row.summary}</p>
@@ -234,7 +265,9 @@ function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
       </div>
       <Dialog>
         <DialogTrigger asChild>
-          <Button className="justify-self-start" variant="outline">查看整理详情与来源</Button>
+          <Button className="justify-self-start" variant="outline">
+            查看整理详情与来源
+          </Button>
         </DialogTrigger>
         <DialogContent
           aria-describedby={undefined}
@@ -245,7 +278,9 @@ function MaterialCard({ ctx, row }: { ctx: PluginContext; row: Material }) {
           }}
         >
           <DialogHeader className="pr-7">
-            <DialogTitle className="break-words" ref={titleRef} tabIndex={-1}>{title}</DialogTitle>
+            <DialogTitle className="break-words" ref={titleRef} tabIndex={-1}>
+              {title}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 break-words text-sm select-text">
             {row.summary && (

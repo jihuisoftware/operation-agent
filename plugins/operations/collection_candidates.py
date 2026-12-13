@@ -79,11 +79,15 @@ def candidates(store, policy, day, stats, history, *, discover=True):
     cutoff = (today - timedelta(days=6)).isoformat()
     urls = {}
     # Keep fresh metadata in preference to carried observations.
+    with store.connection() as db:
+        excluded={r[0] for r in db.execute("SELECT json_extract(data,'$.url') FROM objects WHERE kind='source_block'")}
     for index, row in enumerate(fresh if targeted else [*fresh, *rows, *history.values()]):
         try:
             url = canonical_url(row.get('url', ''))
         except ValueError:
             stats['invalid_urls'] += 1
+            continue
+        if url in excluded:
             continue
         origins = [o for o in row.get('origins', []) if (o['seen'] >= cutoff or url in history)
                    and valid_origin(o, policy, url, options, configured)]

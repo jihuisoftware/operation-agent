@@ -21,9 +21,11 @@ def location(store):
 
 
 def browse(store, parent=""):
+    from .recycle_materials import file_marker
     root = location(store)
     base = rooted(root, parent)
     with store.connection() as db:
+        hidden={r[0] for r in db.execute("SELECT id FROM objects WHERE kind='hidden_file'")}
         linked = {
             r[0]
             for r in db.execute(
@@ -46,6 +48,8 @@ def browse(store, parent=""):
         ):
             continue
         path = file.relative_to(root).as_posix()
+        if file.is_file() and file_marker(root,path) in hidden:
+            continue
         record = saved.get(path, {})
         rows.append(
             {

@@ -10,6 +10,14 @@ from plugins.operations import source_library
 router = APIRouter(prefix="/sources")
 
 
+@router.post("/unblock")
+def unblock_source(body:dict):
+    from ..recycle_materials import unblock
+    from .request_errors import checked
+    checked(lambda: unblock(Store(),body["url"]))
+    return {"ok":True}
+
+
 @router.get("")
 def catalog(q: str = Query(default="", max_length=200), cursor: int = Query(default=0, ge=0),
             page: int | None = Query(default=None, ge=1)):

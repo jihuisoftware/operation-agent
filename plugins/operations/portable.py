@@ -111,7 +111,7 @@ def export_business(directory, business, path):
         ids = [
             row[0]
             for row in db.execute(
-                "SELECT id FROM topics WHERE business_id=? ORDER BY id", (business,)
+                "SELECT id FROM topics WHERE business_id=? AND archived<2 ORDER BY id", (business,)
             )
         ]
     if not ids:
@@ -142,7 +142,7 @@ def export_business(directory, business, path):
         if ids != [
             row[0]
             for row in db.execute(
-                "SELECT id FROM topics WHERE business_id=? ORDER BY id", (business,)
+                "SELECT id FROM topics WHERE business_id=? AND archived<2 ORDER BY id", (business,)
             )
         ]:
             raise ValueError("主题有变动，请重新备份")

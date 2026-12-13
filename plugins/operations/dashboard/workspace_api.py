@@ -31,7 +31,7 @@ async def request_scope(request: Request):
         directory = Workspaces()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile', '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile', '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
         yield
         return
     try:
@@ -97,6 +97,28 @@ def manage(body: dict):
         return directory.catalog()
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.get('/workspaces/trash')
+def trash():
+    from ..recycle import listing, expire
+    directory=Workspaces()
+    expire(directory)
+    return listing(directory)
+
+
+@router.post('/workspaces/trash')
+def trash_action(body:dict, request:Request):
+    from ..recycle import change
+    try:
+        for key in ('business_id','topic_id'):
+            if key in request.query_params:
+                body.setdefault(key,request.query_params[key])
+            if key in request.query_params and request.query_params[key]!=body.get(key):
+                raise ValueError('删除对象与当前业务或主题不一致')
+        return change(Workspaces(),body)
+    except (ValueError,KeyError,OSError) as exc:
+        raise HTTPException(409,str(exc)) from exc
 
 
 @router.get('/workspaces/summary')

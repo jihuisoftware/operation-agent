@@ -32,6 +32,8 @@ def dispatch(now=None):
     from .runtime import tick
 
     directory = Workspaces()
+    from .recycle import expire
+    expire(directory)
     catalog = directory.catalog()
     topics = [
         t

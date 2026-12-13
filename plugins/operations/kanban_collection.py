@@ -124,6 +124,7 @@ def read_note(store, policy, target, task, value, fallback_url=None):
             duplicate = db.execute('SELECT source_id FROM collection_fingerprints WHERE topic=ops_topic_key(?) AND digest=?',
                                    (policy['topic'], document['fingerprint'])).fetchone()
             record.update(is_new=not duplicate, previous_source_id=duplicate[0] if duplicate else None)
+            identity=ledger.source_key(db,identity)
             ledger.write(store, db, 'source', identity, record)
             save_observation(db, record, identity, 0)
             store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,

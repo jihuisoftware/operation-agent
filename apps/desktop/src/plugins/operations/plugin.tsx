@@ -60,7 +60,7 @@ export default {
       area: ROUTES_AREA,
       title: '设置',
       data: { path: '/operations/preferences' },
-      render: () => <WorkspacePage ctx={ctx}>{scoped => <SimpleSettings ctx={scoped} />}</WorkspacePage>
+      render: () => <SimpleSettings ctx={ctx} />
     })
     ctx.register({
       id: 'operator',

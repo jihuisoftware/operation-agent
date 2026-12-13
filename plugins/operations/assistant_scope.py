@@ -42,9 +42,12 @@ def resolve(directory, root):
             "SELECT businesses,kind FROM assistant_chats WHERE session_id=?", (root,)
         ).fetchone()
         if row:
-            return row["kind"], json.loads(row["businesses"]), None
+            businesses=json.loads(row["businesses"])
+            if row["kind"]=="business" and db.execute("SELECT 1 FROM businesses WHERE id=? AND archived>=2",(businesses[0],)).fetchone():
+                raise ValueError("此业务已删除")
+            return row["kind"], businesses, None
         row = db.execute(
-            "SELECT t.business_id,t.id FROM topic_chats c JOIN topics t ON c.topic_id=t.id WHERE session_id=?",
+            "SELECT t.business_id,t.id FROM topic_chats c JOIN topics t ON c.topic_id=t.id WHERE session_id=? AND t.archived<2",
             (root,),
         ).fetchone()
     if row:

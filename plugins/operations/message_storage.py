@@ -44,7 +44,7 @@ def initialize(store):
             import_topic(db, db, "", "", follow_only)
             return
         for row in db.execute(
-            "SELECT t.id,t.file,b.account FROM topics t JOIN businesses b ON b.id=t.business_id ORDER BY t.rowid"
+            "SELECT t.id,t.file,b.account FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.archived<2 ORDER BY t.rowid"
         ):
             path = directory.root / row["file"]
             if path.is_file():

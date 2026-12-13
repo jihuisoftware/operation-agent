@@ -71,7 +71,10 @@ def review(store, identity, body, *, automatic=None):
             raise ValueError('业务已切换，不能确认旧排期')
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise ValueError('规则已变化，请重新审核')
-        current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+        row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()
+        if not row:
+            raise ValueError('稿件已移除，请刷新')
+        current = json.loads(row[0])
         from .revision_lineage import require_current
         require_current(db, identity)
         if fingerprint(current) != body['content_revision']:

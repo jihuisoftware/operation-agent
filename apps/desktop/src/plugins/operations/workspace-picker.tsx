@@ -58,7 +58,17 @@ export function WorkspacePicker({ ctx }: { ctx: PluginContext }) {
         </Button>
       </div>
       {active ? (
-        <BusinessChat sidebar key={ownerKey(owner) + active.id} ctx={ctx} owner={owner} business={active} />
+        choices.some(({ topic }) => topic.business_id === active.id && !topic.archived) ? (
+          <BusinessChat sidebar key={ownerKey(owner) + active.id} ctx={ctx} owner={owner} business={active} />
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => guardWorkspaceChange(owner, () => host.navigate(WORKSPACES_PATH))}
+          >
+            {active.name} · 设置内容方向
+          </Button>
+        )
       ) : (
         catalog && (
           <Button
@@ -66,7 +76,7 @@ export function WorkspacePicker({ ctx }: { ctx: PluginContext }) {
             size="sm"
             onClick={() => guardWorkspaceChange(owner, () => host.navigate(WORKSPACES_PATH))}
           >
-            查看已停止的业务
+            {catalog.businesses.length ? '查看已停止的业务' : '管理业务与回收站'}
           </Button>
         )
       )}

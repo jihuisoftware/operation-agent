@@ -1,5 +1,6 @@
 import { Button, host, useValue, type PluginContext, formatTimestampMinute } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
+import { useWorkRemoval, recyclePath, type WorkTarget } from './recycle-controls'
 import { AssetImage } from './asset-image'
 import { contentStatus, type Summary } from './content-library'
 import { Problem } from './simple-problem'
@@ -13,6 +14,7 @@ interface Draft {
   title: string
   updated: string
   content_id?: string
+  revision?: number
   article_id?: string
   local?: boolean
   cover_asset_id?: string
@@ -80,6 +82,12 @@ export function works(content: Summary[], drafts: Draft[]) {
   return Array.from(items.values()).sort((a, b) => b.time.localeCompare(a.time))
 }
 
+function target(row: Work): WorkTarget[] {
+  if (row.path) return [{ kind: 'content', id: row.id }]
+  if (row.draft && !row.draft.local) return [{ kind: 'draft', id: row.draft.id, revision: row.draft.revision }]
+  return []
+}
+
 export function WorkGallery({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const scope = useValue($workspaces)[ownerKey(owner)]?.selected
@@ -125,13 +133,49 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       live = false
     }
   }, [ctx, page, scope, owner])
+  const [selection, select] = useState<string[] | null>(null)
+  const refresh = () => {
+    select(null)
+    setPage({ content: '0', writing: '' })
+  }
+  const removal = useWorkRemoval(ctx, scope, refresh)
   const rows = works(content, drafts)
+  const selected = rows.filter(row => selection?.includes(row.id)).flatMap(target)
   function open(row: Work, draft?: Draft) {
     if (draft) host.navigate(writingPath((draft.local ? 'new=' : 'draft=') + encodeURIComponent(draft.id)))
     else if (scope) host.navigate(scopePath(row.path, scope))
   }
   return (
     <section aria-label="全部作品" className="space-y-4 px-4 pb-5">
+      <div className="flex flex-wrap items-center gap-2">
+        {rows.length > 0 && (
+          <Button variant="outline" size="sm" onClick={() => select(selection ? null : [])}>
+            {selection ? '取消多选' : '多选'}
+          </Button>
+        )}
+        {selection && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              select(
+                rows
+                  .filter(r => target(r).length)
+                  .slice(0, 100)
+                  .map(r => r.id)
+              )
+            }
+          >
+            全选当前作品（最多 100 件）
+          </Button>
+        )}
+        {selection && <span className="text-sm text-muted-foreground">已选 {selected.length} 件</span>}
+        {selection && removal.button(selected, '删除所选（' + selected.length + '）', busy)}
+        <Button className="ml-auto" variant="ghost" size="sm" onClick={() => host.navigate(recyclePath)}>
+          回收站
+        </Button>
+      </div>
+      {removal.notice}
       {error && <Problem error={error} />}
       {busy && <p role="status">正在整理作品…</p>}
       {!busy && !error && !rows.length && (
@@ -139,13 +183,27 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-5">
         {rows.map(row => (
-          <article key={row.id} className="min-w-0">
+          <article key={row.id} className="relative min-w-0">
+            {selection && target(row).length > 0 && (
+              <label className="flex items-center gap-2 pb-2 text-sm">
+                <input
+                  aria-label={'选择' + row.title}
+                  type="checkbox"
+                  checked={selection.includes(row.id)}
+                  disabled={selection.length >= 100 && !selection.includes(row.id)}
+                  onChange={e =>
+                    select(e.target.checked ? [...selection, row.id] : selection.filter(id => id !== row.id))
+                  }
+                />
+                选择
+              </label>
+            )}
             <button
               type="button"
               className="group block w-full cursor-pointer space-y-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => open(row, row.path ? undefined : row.draft)}
             >
-              <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-lg bg-muted">
+              <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-lg bg-foreground/5 text-foreground">
                 {row.asset ? (
                   <AssetImage key={row.asset} ctx={ctx} id={row.asset} className="h-full min-h-0 w-full object-cover" />
                 ) : (
@@ -157,6 +215,10 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
                 {row.status} · {formatTimestampMinute(row.time)}
               </p>
             </button>
+            {!selection &&
+              (row.draft?.local
+                ? removal.localButton(row.draft.id, row.title, true)
+                : removal.button(target(row), '删除作品：' + row.title, busy, true))}
             {row.path && row.draft && (
               <Button variant="link" size="sm" onClick={() => open(row, row.draft)}>
                 继续编辑草稿
@@ -171,7 +233,7 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
             加载更多作品
           </Button>
         )}
-        <Button variant="ghost" disabled={busy} onClick={() => setPage({ content: '0', writing: '' })}>
+        <Button variant="ghost" disabled={busy} onClick={refresh}>
           刷新作品
         </Button>
       </div>

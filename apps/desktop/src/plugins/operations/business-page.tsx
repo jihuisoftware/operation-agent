@@ -38,7 +38,7 @@ export function BusinessPage({ ctx, importMetrics = false }: { ctx: PluginContex
     <section className="p-4">
       {error && <p role="alert">{error}</p>}
       {data ? (
-        <BusinessDatasets api={api} data={data} saved={() => setRevision(value => value + 1)} />
+        <BusinessDatasets ctx={ctx} api={api} data={data} saved={() => setRevision(value => value + 1)} />
       ) : (
         !error && <p>正在读取业务数据…</p>
       )}

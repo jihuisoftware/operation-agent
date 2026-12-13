@@ -34,9 +34,19 @@ def add_asset(body: dict):
 
 
 @router.post("/assets/{identity}/revoke")
-def revoke(identity: str):
-    checked(lambda: service.revoke_asset(Store(), identity))
-    return {"ok": True}
+def revoke(identity: str, body:dict|None=None):
+    from ..recycle import change
+    store=Store()
+    # Legacy callers withdraw consent immediately, including for scheduled assets.
+    if not store.workspace or not body or body.get("recycle") is not True:
+        checked(lambda: service.revoke_asset(store,identity))
+        return {"ok":True}
+    target=dict(kind="materials",material="asset",ids=[identity],business_id=store.scope["business_id"],topic_id=store.scope["id"])
+    preview=checked(lambda:change(store.workspace,{**target,"action":"preview"}))
+    if preview["counts"]["references"]:
+        return {"preview":True}
+    receipt=checked(lambda:change(store.workspace,{**target,"action":"delete","ticket":preview["ticket"]}))
+    return {"ok":True,**receipt}
 
 
 @router.get("/content/{identity}/export")

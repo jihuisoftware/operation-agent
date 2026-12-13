@@ -3,7 +3,7 @@ import hashlib
 import json
 
 from .collection_validation import fingerprint as content_fingerprint
-from .policy import now_iso
+from .policy import local_day, now_iso
 from .store import encoded
 
 
@@ -65,13 +65,18 @@ def catalog(store, query="", cursor=0, *, page=None):
             rows = db.execute("SELECT rowid,id,data FROM objects WHERE " + condition +
                               " ORDER BY rowid DESC LIMIT 25 OFFSET ?", (query, query, (page - 1) * 24)).fetchall()
     with store.connection() as db:
+        blocked=[r[0] for r in db.execute("SELECT json_extract(data,'$.url') FROM objects WHERE kind='source_block' ORDER BY created DESC")]
         latest = db.execute("SELECT data FROM objects WHERE kind='collection_run' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()
+    with store.connection() as db:
+        cited={r[0] for r in db.execute("""SELECT DISTINCT ref.value FROM objects c,json_each(c.data,'$.source_ids') ref
+            WHERE c.kind IN ('content','writing_draft','recycled_content','recycled_writing_draft')""")}
     items = []
+    today=local_day(policy)
     for row in rows[:24]:
         item = json.loads(row["data"])
         items.append({**{k: item.get(k) for k in ("title", "url", "summary", "author", "published_at", "collected_at", "day", "state", "error", "scope_topic")},
-                      "id": row["id"], "excerpt": item.get("text", "")[:500], "images": item.get("images", []), "selected": row["id"] in selected})
-    return {"version": version, "topic": policy["topic"], "total": total, "selected_count": len(selected),
+                      "id": row["id"],"cleanup_reason": "" if row['id'] in selected or row['id'] in cited else cleanup_reason(item,today), "excerpt": item.get("text", "")[:500], "images": item.get("images", []), "selected": row["id"] in selected})
+    return {"blocked":blocked,"version": version, "topic": policy["topic"], "total": total, "selected_count": len(selected),
             "page": page, "total_pages": total_pages,
             "latest_collection": json.loads(latest[0]) if latest else None, "items": items, "next_cursor": rows[23]["rowid"] if len(rows) > 24 else None}
 
@@ -86,3 +91,18 @@ def detail(store, identity):
             "WHERE kind='content' AND EXISTS (SELECT 1 FROM json_each(objects.data,'$.source_ids') WHERE value=?) "
             "ORDER BY created DESC LIMIT 30", (identity,))]
     return {**json.loads(row[0]), "id": identity, "content_versions": usages}
+
+
+def cleanup_reason(item,today):
+    from datetime import date, timedelta
+    if not item.get("text") or item.get("state") in ("failed","unavailable"):
+        return "无可用正文"
+    if item.get("read_outcome")=="duplicate" or item.get("previous_source_id") and item.get("is_new") is False:
+        return "重复采集"
+    try:
+        day=date.fromisoformat(item.get("day") or "")
+    except (ValueError,TypeError):
+        return ""
+    if (date.fromisoformat(today)-day)>timedelta(days=90) and len(item["text"].strip())<120:
+        return "超过 90 天的短资料"
+    return ""

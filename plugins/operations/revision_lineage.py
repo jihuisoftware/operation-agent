@@ -3,10 +3,10 @@
 # An edit to a legacy child can replace its revision_index; its completed attempt
 # still records the exact parent and child. Never infer lineage from the title.
 SUPERSEDED_IDS = """SELECT json_extract(c.data,'$.parent_content_id') FROM objects c
-    WHERE c.kind='content' AND json_extract(c.data,'$.revision_index')>0
+    WHERE c.kind IN ('content','recycled_content','removed_content') AND json_extract(c.data,'$.revision_index')>0
     AND json_extract(c.data,'$.parent_content_id')!=c.id
     UNION SELECT json_extract(t.data,'$.parent_content_id') FROM objects t
-    JOIN objects child ON child.kind='content' AND child.id=json_extract(t.data,'$.content_id')
+    JOIN objects child ON child.kind IN ('content','recycled_content','removed_content') AND child.id=json_extract(t.data,'$.content_id')
     WHERE t.kind='content_revision_attempt' AND json_extract(t.data,'$.state')='completed'
     AND json_extract(t.data,'$.parent_content_id')!=child.id"""
 CURRENT = 'c.id NOT IN (' + SUPERSEDED_IDS + ')'

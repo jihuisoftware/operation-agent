@@ -79,7 +79,7 @@ export function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
     const topic = catalog.topics.find(t => t.id === current?.topic_id && t.business_id === current.business_id)
       || catalog.topics.find(t => t.id === catalog.selection?.topic_id && t.business_id === catalog.selection.business_id && (!catalog.current_business_id || t.business_id === catalog.current_business_id) && !t.archived)
       || catalog.topics.find(t => t.business_id === catalog.current_business_id && !t.archived)
-      || catalog.topics[0]
+      || (!catalog.current_business_id ? catalog.topics[0] : undefined)
 
     const selected = topic && current?.topic_id === topic.id && current.business_id === topic.business_id ? current : topic ? { business_id: topic.business_id, topic_id: topic.id } : undefined
     $workspaces.set({ ...$workspaces.get(), [key]: { catalog, selected } })

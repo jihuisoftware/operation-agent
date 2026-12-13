@@ -95,7 +95,7 @@ def save_uploaded_asset(store, identity):
     with store.connection() as db:
         if store.workspace:
             db.execute('BEGIN IMMEDIATE')
-        db.execute("UPDATE objects SET data=json_set(data,'$.authorized',json('true'),'$.revoked',json('false')) WHERE id=? AND kind='asset'", (identity,))
+        db.execute("UPDATE objects SET data=json_set(json_remove(data,'$.recycle_id'),'$.authorized',json('true'),'$.revoked',json('false')) WHERE id=? AND kind='asset'", (identity,))
         if store.workspace:
             _save_asset_row(store, db, identity)
 

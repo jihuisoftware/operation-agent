@@ -122,7 +122,7 @@ def cards(session_id: str):
             }
             for r in db.execute(
                 """SELECT a.*,t.business_id FROM assistant_receipts a JOIN topics t ON a.topic_id=t.id
-                      WHERE session_id=? ORDER BY a.rowid DESC LIMIT 6""",
+                      WHERE session_id=? AND t.archived<2 ORDER BY a.rowid DESC LIMIT 6""",
                 (root,),
             )
         ]

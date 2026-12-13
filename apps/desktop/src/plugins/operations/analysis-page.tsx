@@ -258,7 +258,7 @@ export function OwnedAnalysisPage({
               ))}
             </nav>
             {tab === 'business' ? (
-              <BusinessDatasets api={api} data={data} saved={refresh} />
+              <BusinessDatasets ctx={boundCtx} api={api} data={data} saved={refresh} />
             ) : (
               <>
                 {isHistory && (

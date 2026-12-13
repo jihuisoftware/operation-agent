@@ -1,4 +1,5 @@
 import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import {DeleteIcon} from './delete-icon'
 import { useEffect, useState } from 'react'
 
 export interface Experience {
@@ -279,9 +280,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
         <Button variant="ghost" onClick={() => void change('expire')}>
           标为失效
         </Button>
-        <Button variant="ghost" onClick={() => void change('remove')}>
-          删除经验
-        </Button>
+        <DeleteIcon label="删除经验" onClick={() => void change('remove')}/>
       </fieldset>
     </article>
   )

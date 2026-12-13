@@ -7,6 +7,7 @@ import { BusinessChat, openBusinessConversation } from './business-chat'
 import { ArchivedPlan } from './archived-plan'
 import { LibraryPage } from './library-page'
 import { TopicChats } from './topic-chats'
+import { RemoveScope, recyclePath } from './recycle-controls'
 import { FolderControls, FolderForm } from './business-folder-controls'
 import { ManagerChat } from './manager-chat'
 import { PlanDialogButton } from './plan-dialog'
@@ -179,6 +180,11 @@ function Directory({ ctx, owner, create }: { ctx: PluginContext; owner: CronBlue
   return (
     <main aria-label="业务与主题" className="mx-auto h-full max-w-4xl space-y-4 overflow-auto p-5">
       <h1 className="text-xl font-semibold">{create ? '新建业务' : '业务与主题'}</h1>
+      {!create && (
+        <Button variant="link" onClick={() => host.navigate(recyclePath)}>
+          回收站
+        </Button>
+      )}
       {chatError && <p role="alert">{chatError}</p>}
       {(error || state.error) && <p role="alert">{error || state.error}</p>}
       <fieldset className="space-y-3" disabled={busy}>
@@ -267,7 +273,12 @@ function BusinessGroup({ business, catalog, owner, manage, summaries, selected, 
           scope={{ business_id: business.id, topic_id: (topics.find(t => !t.archived) || topics[0]).id }}
         />
       )}
-      {!business.archived && <BusinessActions business={business} manage={manage} owner={owner} />}
+      {!topics.length && <p>还没有内容方向，请在下方管理菜单中新建独立主题。</p>}
+      {business.archived ? (
+        <RemoveScope ctx={ctx} business={business.id} />
+      ) : (
+        <BusinessActions ctx={ctx} business={business} manage={manage} owner={owner} />
+      )}
       {topics.map(t => (
         <TopicRow
           key={t.id}
@@ -337,6 +348,7 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
           打开运营计划
         </PlanDialogButton>
       )}
+      {readonly && !business.archived && <RemoveScope ctx={ctx} business={business.id} topic={topic.id} />}
       {!readonly && (
         <details>
           <summary>主题管理</summary>
@@ -352,13 +364,7 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
             save={body => manage({ ...body, action: 'create', copy_topic: topic.id })}
             title="复制配置为新业务"
           />
-          <WorkspaceAction
-            body={{ action: 'archive', kind: 'topics', id: topic.id }}
-            impact={`归档「${business.name} / ${topic.name}」后保留只读历史。`}
-            manage={manage}
-            owner={owner}
-            title="归档主题"
-          />
+          <RemoveScope ctx={ctx} business={business.id} topic={topic.id} />
         </details>
       )}
     </div>
@@ -366,10 +372,12 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
 }
 
 function BusinessActions({
+  ctx,
   business: b,
   manage,
   owner
 }: {
+  ctx: PluginContext
   business: WorkspaceBusiness
   manage: Manage
   owner: CronBlueprintOwner
@@ -397,13 +405,7 @@ function BusinessActions({
           owner={owner}
           title={b.paused ? '恢复业务' : '暂停业务'}
         />
-        <WorkspaceAction
-          body={{ action: 'archive', kind: 'businesses', id: b.id }}
-          impact={`「${b.name}」及其全部主题将归档，历史保留只读。`}
-          manage={manage}
-          owner={owner}
-          title="归档业务"
-        />
+        <RemoveScope ctx={ctx} business={b.id} />
       </div>
     </details>
   )

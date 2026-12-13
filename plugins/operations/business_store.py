@@ -131,6 +131,8 @@ def _save(store, body, previewed):
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != previewed['policy_version']:
             raise ValueError('运营主题或规则已变化，请重新预览导入')
+        from .recycle_data import check_import
+        check_import(db,identity,batch)
         existing = db.execute('SELECT data FROM business_batches WHERE id=?', (batch,)).fetchone()
         if existing:
             return json.loads(existing[0])
@@ -194,7 +196,7 @@ def permission_preview(store, identity, body):
         raise ValueError('数据集已变化，请刷新')
     sharing = validation.permissions(body, item['config'])
     with store.connection() as db:
-        rows = [json.loads(r[0]) for r in db.execute('SELECT data FROM business_rows WHERE dataset_id=? LIMIT 20', (identity,))]
+        rows = [json.loads(r[0]) for r in db.execute('SELECT data FROM business_rows WHERE dataset_id=? AND batch_id IN (SELECT value FROM json_each(?)) LIMIT 20', (identity,encoded(item['batches'])))]
     return {'model_sample': model_sample(rows, sharing), 'sharing': sharing,
             'preview_token': validation.fingerprint([identity, item['version'], sharing, body.get('active') is True])}
 

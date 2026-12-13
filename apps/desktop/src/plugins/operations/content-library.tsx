@@ -1,4 +1,6 @@
-import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import {useWorkRemoval} from "./recycle-controls"
+import {$workspaces,ownerKey} from "./workspace-state"
+import { host,useValue,Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { Problem } from './simple-problem'
@@ -27,6 +29,7 @@ export interface Summary extends RecordRow {
   retry_error?: string
   publication_state?: string
   quality_pass?: boolean | number
+  material_problem?:string
   cover_error?: string
   quality_reason?: string
   release?: { reviewer?: string; state: string; publish_at?: string; account_id?: string; detail?: string; waiting?: PublicationWait }
@@ -82,6 +85,7 @@ export function contentStatus(row: Summary) {
   if (['paused', 'needs_attention'].includes(row.release?.state || '')) { return '排期待处理' }
 
   if (row.release?.state === 'waiting_slot') return '等待排期'
+  if (row.material_problem) return '待补资料'
   if (row.cover_error) return '待补封面'
   if (row.quality_pass === false || row.quality_pass === 0) return '待完善'
   return '待审核'
@@ -130,6 +134,8 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
   }, [data, focusId])
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(async () => { setRevision(value => value + 1) }, [])
+  const owner=useValue(host.state.requestOwner)
+  const removal=useWorkRemoval(ctx,useValue($workspaces)[ownerKey(owner)]?.selected,refresh)
   const polling = refreshInterval(tab, data?.has_active)
   useEffect(() => {
     let disposed = false, busy = false
@@ -170,10 +176,11 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
       if (onStatusChange) onStatusChange(value)
       else {setStatus(value); showAll()}
     }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{filterTitle(value, title, data)}</Button>)}</div>}
+    {removal.notice}
     {error && <Problem error={error}/>}
     {!data && !error && <p role="status">正在加载内容…</p>}
     {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter)}</p>}
-    {rows.map(row => <ContentCard key={row.id} ctx={ctx} row={row} tab={tab} expanded={selected === row.id}
+    {rows.map(row => <ContentCard remove={tab!=='published' && removal.button([{kind:'content',id:row.id}],'删除作品：'+(row.title||'未命名图文'))} key={row.id} ctx={ctx} row={row} tab={tab} expanded={selected === row.id}
       toggle={() => setSelected(selected === row.id ? null : row.id)} refresh={refresh}
       onEdit={() => openWriter(row.id, {cursor})} onCover={() => setCover(row.id)} />)}
     {cover && <QuickCover ctx={ctx} id={cover} close={() => setCover(null)} saved={refresh}
@@ -186,7 +193,8 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
 }
 
 
-function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}: {
+function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,remove}: {
+  remove:ReactNode
   ctx: PluginContext; row: Summary; tab: string; expanded: boolean; toggle: () => void
   refresh: () => Promise<unknown>; onEdit: () => void; onCover: () => void
 }) {
@@ -204,6 +212,7 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
         snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release])} />}
     </CardSummary>
     <div className="flex items-start justify-end gap-2 px-4 pb-3">
+      {remove}
       {tab === 'published' && !progress && (row.can_retry || failed) && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} needsConfirmation={!row.can_retry} />}
       {tab === 'pending' && editable && !approve && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
       {approve ? <ApproveContent ctx={ctx} row={row} refresh={refresh} /> :
@@ -230,6 +239,7 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
           {children}
           <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
           {(row.quality_pass === false || row.quality_pass === 0) && <p className="text-sm">自动检查待完善：{row.quality_reason}</p>}
+          {row.material_problem&&<p className="text-sm text-destructive">{row.material_problem}</p>}
           {row.cover_error && <div className="text-sm">待补封面<Problem error={row.cover_error}/></div>}
           {row.retry_error && <div className="text-sm">上次重试<Problem error={row.retry_error}/></div>}
           {row.publish_step && <p className="text-xs text-muted-foreground">步骤更新时间：{formatTimestamp(row.publish_step.at)}</p>}

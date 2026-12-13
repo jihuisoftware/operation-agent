@@ -5,6 +5,7 @@ import { BusinessChat, openBusinessConversation } from './business-chat'
 import { CoffeeDemo } from './coffee-demo'
 import { $workspaces, loadWorkspaces, ownerKey } from './workspace-state'
 import { guardWorkspaceChange, WORKSPACES_PATH, workspaceLink } from './workspace-navigation'
+import { recyclePath } from './recycle-controls'
 import { simpleProblem } from './simple-problem'
 
 export function AssistantHome({ ctx }: { ctx: PluginContext }) {
@@ -18,7 +19,7 @@ interface LandingProps {
 }
 function Landing({ ctx, owner }: LandingProps) {
   const state = useValue($workspaces)[ownerKey(owner)]
-  const [phase, setPhase] = useState<'loading' | 'fresh' | 'paused' | 'ready' | 'error'>('loading')
+  const [phase, setPhase] = useState<'loading' | 'fresh' | 'empty' | 'paused' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   const [demo, showDemo] = useState(false)
@@ -39,6 +40,10 @@ function Landing({ ctx, owner }: LandingProps) {
       const current = model.businesses.find(b => b.id === model.current_business_id)
       if (!current || current.archived || current.paused) {
         setPhase('paused')
+        return
+      }
+      if (!model.topics.some(t => t.business_id === current.id && !t.archived)) {
+        setPhase('empty')
         return
       }
       const initial = snapshot.selected
@@ -128,14 +133,26 @@ function Landing({ ctx, owner }: LandingProps) {
             </Button>
           </>
         )}
+        {phase === 'empty' && (
+          <>
+            <h1 className="text-xl font-semibold">{business?.name} 还没有内容方向</h1>
+            <Button onClick={() => go(WORKSPACES_PATH)}>设置内容方向</Button>
+          </>
+        )}
         {phase === 'paused' && (
           <>
             <h1 className="text-xl font-semibold">当前没有运行中的业务</h1>
-            <p>你可以查看历史，或选择要恢复的业务。</p>
+            <p>你可以创建业务，或从回收站恢复。</p>
+            <Button onClick={() => go(WORKSPACES_PATH + '?view=new')}>新建业务</Button>
           </>
         )}
         {phase !== 'loading' && (
           <div className="flex flex-wrap justify-center gap-2">
+            {['empty', 'paused'].includes(phase) && (
+              <Button variant="ghost" onClick={() => go(recyclePath)}>
+                回收站
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => showDemo(true)}>
               体验咖啡店演示
             </Button>

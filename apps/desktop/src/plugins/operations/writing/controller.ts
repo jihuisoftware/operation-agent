@@ -73,7 +73,12 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
         const dirty = JSON.stringify(fields(latest)) !== JSON.stringify(pending.fields)
         retries = 0
         patch({
-          draft: { ...latest, revision: ack.revision!, updated: ack.updated!, policy_version: ack.policy_version ?? latest.policy_version },
+          draft: {
+            ...latest,
+            revision: ack.revision!,
+            updated: ack.updated!,
+            policy_version: ack.policy_version ?? latest.policy_version
+          },
           pending: undefined,
           dirty,
           status: dirty ? '等待保存' : '已保存'
@@ -143,10 +148,17 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     async applyDesignerCover(assetId: string, jobId: string) {
       const current = state.get()
       const draft = { ...current.draft, cover_asset_id: assetId }
-      patch({ draft, dirty: true, pending: {
-        fields: fields(draft), expected_revision: draft.revision, request_id: crypto.randomUUID(), designer_job_id: jobId,
-        previous_cover: current.draft.cover_asset_id
-      } })
+      patch({
+        draft,
+        dirty: true,
+        pending: {
+          fields: fields(draft),
+          expected_revision: draft.revision,
+          request_id: crypto.randomUUID(),
+          designer_job_id: jobId,
+          previous_cover: current.draft.cover_asset_id
+        }
+      })
       await save()
     },
     bindImages(handler: (ids: string[]) => void) {
@@ -166,10 +178,13 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       replaceImages(ids)
     },
     edit(value: Partial<Fields>) {
-      const draft = {...state.get().draft, ...value}
+      const draft = { ...state.get().draft, ...value }
       const meaningful = hasDraftContent(draft)
-      patch({draft, dirty: Boolean(draft.revision || meaningful || state.get().pending),
-        status: draft.revision && meaningful ? '等待保存' : '未保存'})
+      patch({
+        draft,
+        dirty: Boolean(draft.revision || meaningful || state.get().pending),
+        status: draft.revision && meaningful ? '等待保存' : '未保存'
+      })
       void persist().catch(() => undefined)
       schedule()
     },
@@ -217,6 +232,14 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
         body: { copy_from: current.draft.id, local: fields(current.draft), request_id: crypto.randomUUID() }
       })
     },
+    retireOffline() {
+      // A first save can be awaiting a receipt. Never discard that request mid-flight.
+      if (saving || state.get().draft.revision || state.get().pending?.expected_revision !== 0)
+        throw new Error('草稿正在保存或已经同步，请刷新后再删除')
+      clearTimeout(timer)
+      disposed = true
+      return writes
+    },
     dispose() {
       disposed = true
       clearTimeout(timer)
@@ -229,10 +252,18 @@ export type Writer = ReturnType<typeof writer>
 
 function savePending(ctx: PluginContext, id: string, pending: Pending) {
   if (pending.expected_revision === 0) {
-    return ctx.rest<Partial<Draft>>(base, {method:'POST',
-      body:{id, request_id:pending.request_id, first_save:pending.fields}})
+    return ctx.rest<Partial<Draft>>(base, {
+      method: 'POST',
+      body: { id, request_id: pending.request_id, first_save: pending.fields }
+    })
   }
-  return ctx.rest<Partial<Draft>>(`${base}/${id}`, {method:'PUT',
-    body:{...pending.fields, expected_revision:pending.expected_revision,
-      request_id:pending.request_id, designer_job_id:pending.designer_job_id}})
+  return ctx.rest<Partial<Draft>>(`${base}/${id}`, {
+    method: 'PUT',
+    body: {
+      ...pending.fields,
+      expected_revision: pending.expected_revision,
+      request_id: pending.request_id,
+      designer_job_id: pending.designer_job_id
+    }
+  })
 }
