@@ -23,5 +23,9 @@ declare function feedBaseUrl(raw: string | undefined): string | undefined
 declare const contract: {
   darwinFeed: typeof darwinFeed
   feedBaseUrl: typeof feedBaseUrl
+  publishSources: (channel: string | null, base?: string, repository?: string) => (
+    | { provider: 'generic'; url: string; channel: string }
+    | { provider: 'github'; owner: string; repo: string; channel: string }
+  )[] | null
 }
 export = contract

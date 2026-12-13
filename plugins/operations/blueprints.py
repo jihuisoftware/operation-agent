@@ -80,7 +80,12 @@ def catalog(store):
     rows = timeline(policy)
     drafts = store.objects("blueprint_draft")
     from .readiness import refresh, model_setup
-    return {"model_ready": model_setup(), "readiness": refresh(store), "version": version, "policy": policy, "online": online, "templates": templates,
+    from hermes_cli.config import load_config_readonly
+    settings=load_config_readonly()
+    image=settings.get("image_gen") or {}
+    vision=(settings.get("auxiliary") or {}).get("vision") or {}
+    hints={"vision":bool(isinstance(vision,dict) and vision.get("model")),"image":bool(isinstance(image,dict) and image.get("model"))}
+    return {"model_hints":hints,"model_ready": model_setup(), "readiness": refresh(store), "version": version, "policy": policy, "online": online, "templates": templates,
             "schedule_state": schedule, "timeline": rows, "next_at": min((r["next_at"] for r in rows), default=None) if policy["enabled"] and not policy["paused"] and schedule == "ready" else None,
             "draft": {**drafts[0], "policy": stored_policy(drafts[0]["policy"])} if drafts else None,
             "assets": [{"id": a["id"], "name": a["name"], "revoked": a.get("revoked", False)} for a in assets]}

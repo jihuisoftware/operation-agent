@@ -185,6 +185,7 @@ def learn(store, policy, day):
         store,
         policy,
         day,
+        "分别列明来自平台规则、站内样本和用户体验的依据，论坛个人体验不代表平台政策。"
         "根据资料研究问题，比较专业来源与从业者案例的条件和分歧。只从实际提供的图片分析构图、留白和色彩。"
         "切勿模仿原作或把他人经历当成品牌事实。返回 JSON，findings 每项含 statement、source_ids、"
         "conditions、counterexample、experiment。证据不足返回空数组。",

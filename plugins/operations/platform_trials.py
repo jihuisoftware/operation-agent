@@ -121,6 +121,7 @@ def record(store, key, body):
                 "platform": draft["platform"],
                 "content_id": key,
                 "candidate_id": draft["candidate_id"],
+                "account_id":draft.get("account",""),
                 "topic_id": store.scope["id"],
                 "origin": "operator",
             }

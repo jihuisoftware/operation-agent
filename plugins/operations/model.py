@@ -97,7 +97,7 @@ def _generate_response(store, day, instruction, data, budget_id, *, image_parts=
     usage_data = usage.model_dump() if hasattr(usage, "model_dump") else usage if isinstance(usage, dict) else None
     cost = usage_data.get("cost") if usage_data else None
     cost = cost if type(cost) in {int, float} and cost >= 0 else None
-    store.event("usage", {"day": day, "run_id": store.current_run_id, "call_id": LAST_CALL.get(), "budget_id": budget_id, "tokens": usage_data, "cost": cost,
+    store.event("usage", {"day": day, "lane":lane, "run_id": store.current_run_id, "call_id": LAST_CALL.get(), "budget_id": budget_id, "tokens": usage_data, "cost": cost,
                           "currency": usage_data.get("currency") if usage_data else None,
                           "cost_note": "提供方用量回执" if cost is not None else "未获得价格或费用回执"})
     from .model_output import decode

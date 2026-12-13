@@ -8,6 +8,8 @@ import {
   RowButton,
   useValue
 } from '@hermes/plugin-sdk'
+import { useState } from 'react'
+import { CoffeeDemo } from './coffee-demo'
 import { useSearchParams } from 'react-router'
 
 import { DailyReportPage } from './daily-report-page'
@@ -26,22 +28,26 @@ export function OverviewPage({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const [params] = useSearchParams()
 
+  const [demo,setDemo]=useState(false)
+  if (demo) return <main className="h-full overflow-auto"><CoffeeDemo close={()=>setDemo(false)} /></main>
   return <WorkspacePage ctx={ctx} owner={owner}>{scoped => (
     params.get('tab') === 'reports'
       ? <DailyReportPage ctx={scoped} initialRecord={params.get('record') || ''} key={params.get('record') || ''} />
-      : <OwnedOverview ctx={scoped} owner={owner} showSummary={params.get('section') === 'workspace-summary'} workspaceCtx={ctx} />
+      : <OwnedOverview startDemo={()=>setDemo(true)} key={JSON.stringify([owner,params.get('business_id'),params.get('topic_id')])} ctx={scoped} owner={owner} showSummary={params.get('section') === 'workspace-summary'} workspaceCtx={ctx} />
   )}</WorkspacePage>
 }
 
 export function OwnedOverview({
   ctx,
   owner,
+  startDemo,
   workspaceCtx = ctx,
   showSummary = false
 }: {
   ctx: PluginContext
   owner: CronBlueprintOwner
   showSummary?: boolean
+  startDemo?:()=>void
   workspaceCtx?: PluginContext
 }) {
   const { data, error, retry } = useOverview(ctx, owner)
@@ -66,6 +72,7 @@ export function OwnedOverview({
             </Badge>
           </div>
           <div className="flex items-center gap-1">
+            {startDemo && <Button variant="outline" onClick={startDemo}>体验咖啡店演示</Button>}
             <Button aria-label="刷新" onClick={retry} size="icon-sm" variant="ghost">
               <Codicon name="refresh" />
             </Button>
@@ -116,10 +123,16 @@ function OverviewContent({
             {data.online ? '执行器在线' : '执行器离线'}
           </Badge>
         </div>
-          <p className="my-2 whitespace-pre-wrap break-words">{"       " + data.goal || '选择业务场景，设置主题与目标。'}</p>
+          <p className="my-2 whitespace-pre-wrap break-words">{data.goal || '选择业务场景，设置主题与目标。'}</p>
       </section>
+      <div className="space-y-1">
+        <p className="font-medium">今日成果 · {data.counts.content} 篇内容 · {data.counts.published} 篇已发布 · {data.counts.interactions} 次互动</p>
+        <p className="text-muted-foreground">{data.runs.find(r=>r.state==='running')?.detail || (data.paused?'已暂停，保留当前进度':'查看任务进度与接下来的安排')} · 更新于 <ReportTime value={data.updated_at}/></p>
+      </div>
       <Metrics data={data} />
       <div className="grid items-start gap-4 @[50rem]:grid-cols-2">
+        <Attention data={data} />
+        <RecentRuns data={data} />
         <Region icon="graph" title="数据与行业分析" to="/analysis">
           {data.analysis?.length ? (
             data.analysis.map(item => (
@@ -133,8 +146,6 @@ function OverviewContent({
           )}
           <Open to="/analysis?tab=industry">查看行业结论</Open>
         </Region>
-        <Attention data={data} />
-        <RecentRuns data={data} />
         <Schedule data={data} />
         <Publications data={data} />
         <Accounts accountId={accountId} data={data} owner={owner} />

@@ -77,6 +77,7 @@ it('saves retention selection before cleanup and reports protected evidence', as
 
  return settings }
 
+    if(path.endsWith('/estimate')) return {token:'revision',steps:2,screenshots:1,bytes:450,asset_bytes:0}
     return path.endsWith('/cleanup') ? { ...stats(), steps_deleted: 2, screenshots_deleted: 1 } : stats()
   })
 
@@ -84,10 +85,11 @@ it('saves retention selection before cleanup and reports protected evidence', as
   fireEvent.click(screen.getByText('日志与截图存储管理'))
   await screen.findByText(/数据库占用/)
   fireEvent.change(screen.getByLabelText('证据保留期限'), { target: { value: '7' } })
-  expect((screen.getByRole('button', { name: '清理到期记录' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '查看空间与清理预览' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '保存保留设置' }))
   await screen.findByText('保留设置已保存')
-  fireEvent.click(screen.getByRole('button', { name: '清理到期记录' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看空间与清理预览' }))
+  fireEvent.click(await screen.findByRole('button',{name:'确认清理到期记录'}))
   await screen.findByText(/已清理 2 条过期步骤和 1 张截图/)
   expect(settings).toEqual({ days: 7, automatic: false })
 })

@@ -97,11 +97,14 @@ function LibraryResults({ ctx, section, filter = '', record = '', readOnly, chil
     }
 
     void load()
-    const timer = setInterval(() => void load(), 5000)
+    const update=()=>{if(!document.hidden)void load()}
+    const timer = setInterval(update, 5000)
+    document.addEventListener('visibilitychange',update)
 
     return () => {
       disposed = true
       clearInterval(timer)
+      document.removeEventListener('visibilitychange',update)
     }
   }, [ctx, section, cursor, filter, record])
   const props = { ctx, readOnly, refresh, onError: setError }

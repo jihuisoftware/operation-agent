@@ -26,9 +26,12 @@ def business(plan, topic):
         if row["topic_id"] == topic:
             item["signals"] = [
                 {
-                    k: s[k]
+                    k: s.get(k)
                     for k in (
                         "dimension",
+                        "definition",
+                        "account_id",
+                        "windows",
                         "name",
                         "previous",
                         "value",

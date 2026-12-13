@@ -1,4 +1,6 @@
 interface Influence {
+  account_id?: string
+  windows?: string[]
   dimension: string
   name: string
   definition: string
@@ -67,11 +69,12 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
                     {topic.signals.map(signal => (
                       <tr
                         className="border-t"
-                        key={JSON.stringify([signal.platform, signal.name, signal.definition, signal.unit])}
+                        key={JSON.stringify([signal.platform, signal.account_id, signal.name, signal.definition, signal.unit])}
                       >
                         <td className="p-2">{signal.dimension}</td>
                         <td className="p-2">
-                          {signal.platform} {signal.name} · {signal.definition}
+                          {signal.platform} {signal.account_id} {signal.name} · {signal.definition}
+                          {signal.windows && <p className="text-xs text-muted-foreground">{signal.windows[0]} 至 {signal.windows[2]}</p>}
                         </td>
                         <td className="p-2">{signal.previous === null ? '暂无数据' : signal.previous + signal.unit}</td>
                         <td className="p-2">

@@ -1,6 +1,16 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+const pending=new WeakMap<PluginContext,Map<string,Promise<unknown>>>()
+function sharedRead<T>(ctx:PluginContext,path:string){
+  const current=pending.get(ctx)??new Map<string,Promise<unknown>>()
+  pending.set(ctx,current)
+  const running=current.get(path)
+  if(running)return running as Promise<T>
+  const result=ctx.rest<T>(path).finally(()=>current.delete(path))
+  current.set(path,result)
+  return result
+}
 export const periods: Record<string, string> = { live: '实时', hour: '最近一小时', day: '当天', week: '最近一周', month: '最近一个月' }
 export const dimensions: Record<string, string> = { business: '业务', topic: '主题', module: '功能模块', model: '模型', provider: '提供方', purpose: '调用用途' }
 export const statuses: Record<string, string> = { running: '统计中', confirmed: '已确认', completed: '完成', failed: '失败', unknown: '用量未知', interrupted: '已中断', cancelled: '已取消', skipped: '跳过', partial: '部分完成' }
@@ -23,7 +33,7 @@ export function useUsage<T>(ctx: PluginContext, path: string) {
       busy = true
 
       try {
-        const data = await ctx.rest<T>(path)
+        const data = await sharedRead<T>(ctx,path)
 
         if (!disposed) { setState({ path, ctx, data }) }
       } catch (reason) {

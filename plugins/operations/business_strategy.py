@@ -14,6 +14,8 @@ from .policy import local_day, now_iso
 
 DIMENSIONS = {
     "持续关注": ("回访", "复访", "老用户", "关注", "粉丝"),
+    "内容价值": ("完读", "读完", "阅读时长"),
+    "专业认可": ("引用", "专业提及"),
     "信任与口碑": ("收藏", "分享", "转发", "推荐"),
     "有效互动": ("讨论", "评论", "交流", "互动"),
     "业务结果": ("咨询", "预约", "转化", "成交", "到店"),
@@ -38,9 +40,21 @@ def changes(db, day):
     boundary = (start - timedelta(days=6)).isoformat()
     series = defaultdict(lambda: ({}, {}))
     for row in db.execute(
-        """SELECT id,data FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
-           ORDER BY json_extract(data,'$.day') DESC, created DESC,rowid DESC LIMIT 300""",
-        (previous, day),
+        """WITH readings AS (
+        SELECT id,data,row_number() OVER (
+            PARTITION BY json_extract(data,'$.day')>=?,
+            json_extract(data,'$.name'),json_extract(data,'$.definition'),
+            coalesce(json_extract(data,'$.account_id'),''),
+            json_extract(data,'$.platform'),coalesce(json_extract(data,'$.unit'),''),
+            json_extract(data,'$.content_id')
+            ORDER BY json_extract(data,'$.day') DESC, coalesce(julianday(json_extract(data,'$.observed_at')),julianday(created)) DESC,created DESC,rowid DESC
+        ) AS n FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
+        AND json_type(data,'$.value') IN ('real','integer')
+        AND coalesce(json_extract(data,'$.debug_id'),'') IN ('',0)
+        AND abs(json_extract(data,'$.value')*1.0) <= 1.7976931348623157e308
+        AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public'))
+        SELECT id,data FROM readings WHERE n=1 ORDER BY json_extract(data,'$.day') DESC,id""",
+        (boundary, previous, day),
     ):
         item = json.loads(row["data"])
         name = item.get("name")
@@ -69,16 +83,19 @@ def changes(db, day):
             str(item["definition"]),
             str(item.get("unit") or ""),
             str(item.get("platform") or ""),
+            str(item.get("account_id") or ""),
         )
         group = series[key][int(item["day"] >= boundary)]
         group.setdefault(str(item["content_id"]), (item["value"], row["id"]))
     result = []
-    for (dimension, name, definition, unit, platform), (old, new) in series.items():
+    for (dimension, name, definition, unit, platform, account), (old, new) in series.items():
         if not new:
             continue
         result.append(
             {
                 "dimension": dimension,
+                "account_id":account,
+                "windows":[previous,boundary,day],
                 "name": name,
                 "definition": definition,
                 "unit": unit,
@@ -97,8 +114,12 @@ def direction(signals):
         s for s in signals if s["previous"] is not None and min(s["samples"]) >= 2
     ]
     weak = {s["dimension"] for s in comparable if s["value"] < s["previous"]}
+    if "持续关注" in weak and any(s["dimension"]=="触达" and s["value"]>s["previous"] for s in comparable):
+        return "触达上升但持续关注下降，尝试系列内容并观察回访"
     if "业务结果" in weak or "有效互动" in weak:
         return "优先解决反复出现的实际问题，跟踪有效讨论和咨询"
+    if "内容价值" in weak or "专业认可" in weak:
+        return "补充可靠出处和可操作的示例，观察完读与专业引用"
     if "持续关注" in weak:
         return "延续已受关注的主题，尝试系列内容并观察回访"
     if "信任与口碑" in weak:

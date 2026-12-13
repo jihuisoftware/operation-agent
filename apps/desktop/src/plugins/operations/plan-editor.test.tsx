@@ -121,7 +121,7 @@ it.each([false, true])('starts from content without account prerequisites, with 
   expect(request.body).toMatchObject({
     start: true,
     version: 0,
-    policy: { ...(editDaily ? { publish_method: 'computer_use' } : {}), modules: { analytics: true, industry: true, publish: true, follow: false }, limits: { source: 3 } }
+    policy: { ...(editDaily ? { publish_method: 'computer_use' } : {}), modules: { analytics: true, industry: true, publish: false, comments: false, dm: false, follow: false }, limits: { source: 3 } }
   })
 })
 

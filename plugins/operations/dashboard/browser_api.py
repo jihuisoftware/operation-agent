@@ -92,10 +92,24 @@ def storage_settings(body: dict):
     return checked(lambda: configure(Store(), body))
 
 
+@router.post('/evidence-storage/backup')
+def backup_evidence():
+    from ..portable import local_copy
+    return checked(lambda:local_copy(Store()))
+
+
+@router.get('/evidence-storage/estimate')
+def estimate_evidence():
+    from plugins.operations.evidence_storage import estimate
+    return checked(lambda: estimate(Store()))
+
+
 @router.post('/evidence-storage/cleanup')
-def cleanup_evidence():
+def cleanup_evidence(body: dict | None = None):
     from plugins.operations.evidence_storage import cleanup
-    return checked(lambda: cleanup(Store()))
+    if not body or not isinstance(body.get("token"),str):
+        raise HTTPException(400,'请先查看清理预览')
+    return checked(lambda: cleanup(Store(),token=body['token']))
 
 
 @router.post('/worker/message-review-check')

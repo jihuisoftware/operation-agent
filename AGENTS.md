@@ -8,8 +8,8 @@ in the developer guide.
 
 ## Current product
 
-Operations platform with user-chosen topics. Desktop: macOS; Windows x64 under validation.
-Only Simplified Chinese is supported. TUI/terminal chat, Bot Mode, Radio and messaging adapters
+Operations on user-chosen topics. macOS desktop. Windows x64 under validation.
+Simplified Chinese only. TUI/terminal chat, Bot Mode, Radio and messaging adapters
 are retired; administrative CLI, batch commands, `gateway/` and `hermes_cli/web_server*` remain.
 Memory, skills, scheduling, terminal and browser remain; delegation and MCP stay disabled.
 Kanban UI is available with execution off by default per board; tools require explicit new-session

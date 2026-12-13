@@ -1,0 +1,389 @@
+"""Portable business data. Restore publishes a new paused directory entry, never a live queue."""
+
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from contextlib import ExitStack, closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_DEFLATED
+
+from hermes_platform.disk import available
+from .folder_files import publish_exclusive, verified_bytes
+from .policy import DEFAULT, now_iso, stored_policy, validate_policy
+from .store import Store, encoded
+
+OBJECTS = {
+    "content",
+    "content_edit_history",
+    "writing_draft",
+    "source",
+    "source_image",
+    "asset",
+    "metric",
+    "report",
+    "review",
+    "publication_snapshot",
+    "manual_conclusion",
+    "content_release",
+    "restored_receipt",
+}
+RESOURCES = {
+    "experience",
+    "experience_version",
+    "brand",
+    "knowledge",
+    "direction_history",
+    "operator_setting",
+}
+FILES = {"asset": "assets", "source_image": "reference-images"}
+
+
+def inactive(settings):
+    return {
+        **stored_policy(settings),
+        "enabled": False,
+        "paused": True,
+        "account_id": "",
+        "allowed": dict.fromkeys(DEFAULT["allowed"], False),
+        "receive": dict.fromkeys(("reply", "dm", "follow"), False),
+        "receive_reactions": False,
+    }
+
+
+def media_name(row):
+    name = row["data"]["file"]
+    if not re.fullmatch(
+        r"[a-f0-9]{64}(?:\.(?:jpeg|jpg|webp|png))?", name
+    ) or name.split(".")[0] != row["id"].removeprefix("reference-image:"):
+        raise ValueError("备份素材标识不一致")
+    return FILES[row["kind"]] + "/" + name
+
+
+def snapshot_topic(store, db, archive, files):
+    version, policy = db.execute(
+        "SELECT version,data FROM settings WHERE id=1"
+    ).fetchone()
+    rows = []
+    for record in db.execute(
+        "SELECT id,kind,data,created FROM objects WHERE kind IN (SELECT value FROM json_each(?))",
+        (encoded(sorted(OBJECTS)),),
+    ):
+        row = {**dict(record), "data": json.loads(record["data"])}
+        if row["data"].get("debug_id"):
+            continue
+        if row["kind"] in FILES:
+            name = media_name(row)
+            if name not in files:
+                raw = verified_bytes(
+                    store,
+                    row["kind"],
+                    row["id"].removeprefix("reference-image:"),
+                    row["data"]["file"],
+                )
+                files[name] = len(raw)
+                archive.writestr(name, raw)
+        rows.append(row)
+    from .evidence_storage import redact
+
+    receipts = [
+        {**dict(r), "result": redact(json.loads(r["result"] or "{}"))}
+        for r in db.execute("SELECT id,day,kind,state,created,result FROM actions")
+    ]
+    return dict(
+        id=store.scope["id"],
+        name=store.scope["name"],
+        version=version,
+        policy=inactive(json.loads(policy)),
+        objects=rows,
+        receipts=receipts,
+    )
+
+
+def export_business(directory, business, path):
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        raise ValueError("请指定未使用的备份文件名")
+    with directory.connection() as db:
+        ids = [
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM topics WHERE business_id=? ORDER BY id", (business,)
+            )
+        ]
+    if not ids:
+        raise ValueError("未找到要备份的业务")
+    from types import SimpleNamespace
+
+    stores = []
+    for key in ids:
+        scope = directory.resolve(business, key)
+        source = directory.root / scope["file"]
+        if (
+            not source.is_file()
+            or source.resolve().parent != (directory.root / "topics").resolve()
+        ):
+            raise ValueError("找不到完整的主题数据库")
+        stores.append(SimpleNamespace(workspace=directory, scope=scope, path=source))
+    with TemporaryDirectory(dir=path.parent) as temp, ExitStack() as stack:
+        staged = Path(temp) / "snapshot.zip"
+        # Lock topics in stable order before the directory, never attach another profile.
+        connections = []
+        for store in stores:
+            conn = stack.enter_context(closing(sqlite3.connect(store.path, timeout=5)))
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN IMMEDIATE")
+            connections.append(conn)
+        db = stack.enter_context(directory.connection())
+        db.execute("BEGIN IMMEDIATE")
+        if ids != [
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM topics WHERE business_id=? ORDER BY id", (business,)
+            )
+        ]:
+            raise ValueError("主题有变动，请重新备份")
+        name, category = db.execute(
+            "SELECT name,category FROM businesses WHERE id=?", (business,)
+        ).fetchone()
+        resources = [
+            dict(row)
+            for row in db.execute(
+                "SELECT kind,id,data,created FROM resources WHERE business_id=?",
+                (business,),
+            )
+            if row["kind"] in RESOURCES
+        ]
+        files = {}
+        with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
+            topics = [
+                snapshot_topic(store, conn, archive, files)
+                for store, conn in zip(stores, connections, strict=True)
+            ]
+            manifest = encoded(
+                dict(
+                    schema=1,
+                    business=business,
+                    name=name,
+                    category=category,
+                    topics=topics,
+                    resources=resources,
+                    files=files,
+                    created=now_iso(),
+                )
+            ).encode()
+            archive.writestr("manifest.json", manifest)
+            archive.writestr("manifest.sha256", hashlib.sha256(manifest).hexdigest())
+        staged.chmod(0o600)
+        verify(staged)
+        publish_exclusive(staged, path)
+    return {"topics": len(ids), "files": len(files), "bytes": path.stat().st_size}
+
+
+def inspect(archive):
+    if (
+        archive.getinfo("manifest.json").file_size > 128 * 1024 * 1024
+        or archive.getinfo("manifest.sha256").file_size != 64
+    ):
+        raise ValueError("清单大小无效")
+    raw = archive.read("manifest.json")
+    if hashlib.sha256(raw).hexdigest().encode() != archive.read("manifest.sha256"):
+        raise ValueError("备份清单校验失败")
+    data = json.loads(raw)
+    if (
+        data["schema"] != 1
+        or not data["topics"]
+        or not re.fullmatch("[a-f0-9]{32}", data["business"])
+    ):
+        raise ValueError("不支持的业务备份版本或业务标识")
+    referenced = set()
+    if len({t["id"] for t in data["topics"]}) != len(data["topics"]):
+        raise ValueError("备份包含重复主题")
+    for topic in data["topics"]:
+        if not re.fullmatch("[a-f0-9]{32}", topic["id"]):
+            raise ValueError("主题标识无效")
+        for row in topic["objects"]:
+            if row["kind"] not in OBJECTS:
+                raise ValueError("不支持的备份记录")
+            if row["kind"] in FILES:
+                referenced.add(media_name(row))
+    if (
+        referenced != set(data["files"])
+        or len(archive.infolist()) != len(referenced) + 2
+    ):
+        raise ValueError("备份文件清单不匹配")
+    for name, size in data["files"].items():
+        if (
+            size > 20 * 1024 * 1024
+            or archive.getinfo(name).file_size != size
+            or hashlib.sha256(archive.read(name)).hexdigest() != Path(name).stem
+        ):
+            raise ValueError("备份素材校验失败")
+    return data
+
+
+def verify(path):
+    with ZipFile(path) as archive:
+        data = inspect(archive)
+        return dict(
+            name=data["name"],
+            topics=len(data["topics"]),
+            files=len(data["files"]),
+            created=data["created"],
+        )
+
+
+def rebuild(topic, path):
+    policy = inactive(topic["policy"])
+    validate_policy(policy)
+    store = Store(path)
+    with store.connection() as db:
+        db.execute(
+            "UPDATE settings SET data=?,version=? WHERE id=1",
+            (encoded(policy), topic["version"]),
+        )
+        for row in topic["objects"]:
+            value = row["data"]
+            kind = row["kind"]
+            if kind == "content_release":
+                kind = "restored_receipt"
+            if kind == "content":
+                value.update(ready=False, review_pending=True, state="needs_review")
+            if kind in FILES:
+                value["authorized"] = False
+            db.execute(
+                "INSERT INTO objects VALUES (?,?,?,?)",
+                (
+                    row["id"] if kind != "restored_receipt" else "archive:" + row["id"],
+                    kind,
+                    encoded(value),
+                    row["created"],
+                ),
+            )
+        for receipt in topic["receipts"]:
+            db.execute(
+                "INSERT INTO objects VALUES (?,'restored_receipt',?,?)",
+                ("history:" + receipt["id"], encoded(receipt), receipt["created"]),
+            )
+    with store.connection() as db:
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("恢复数据库校验失败")
+
+
+def restore(directory, path):
+    with ZipFile(path) as archive, TemporaryDirectory(dir=directory.root) as temp:
+        data = inspect(archive)
+        with directory.connection() as db:
+            if db.execute(
+                "SELECT 1 FROM businesses WHERE id=?", (data["business"],)
+            ).fetchone():
+                raise ValueError("业务已存在，请在新配置空间恢复")
+        free = available(directory.root)
+        if (
+            free is None
+            or free
+            < sum(data["files"].values())
+            + 3 * archive.getinfo("manifest.json").file_size
+            + 32 * 1024 * 1024
+        ):
+            raise ValueError("无法确认有足够恢复空间")
+        staging = Path(temp)
+        for topic in data["topics"]:
+            rebuild(topic, staging / topic["id"])
+        for name in data["files"]:
+            folder = directory.root / Path(name).parent
+            if folder.is_symlink():
+                raise ValueError("素材目录不允许为链接")
+            folder.mkdir(exist_ok=True)
+            target = directory.root / name
+            if (
+                target.is_symlink()
+                or target.exists()
+                and hashlib.sha256(target.read_bytes()).hexdigest() != target.stem
+            ):
+                raise ValueError("已有素材与备份不匹配")
+            if not target.exists():
+                staged = staging / Path(name).name
+                staged.write_bytes(archive.read(name))
+                publish_exclusive(staged, target)
+        install(directory, data, staging)
+    return {"business": data["business"], "paused": True, "topics": len(data["topics"])}
+
+
+def install(directory, data, staging):
+    business = data["business"]
+    with directory.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM businesses WHERE id=?", (business,)).fetchone():
+            raise ValueError("业务已存在，请在新配置空间恢复")
+        account = uuid.uuid4().hex
+        db.execute("INSERT INTO accounts(id) VALUES (?)", (account,))
+        db.execute(
+            "INSERT INTO businesses(id,name,category,paused,account) VALUES (?,?,?,1,?)",
+            (business, data["name"], data["category"], account),
+        )
+        for item in data["resources"]:
+            if item["kind"] not in RESOURCES:
+                raise ValueError("不支持的业务资源")
+            value = json.loads(item["data"])
+            if item["kind"] == "experience" and value.get("question"):
+                value["status"] = "observing"
+            if item["kind"] == "operator_setting" and item["id"] == "browse":
+                value["enabled"] = False
+            db.execute(
+                "INSERT INTO resources VALUES (?,?,?,?,?)",
+                (business, item["kind"], item["id"], encoded(value), item["created"]),
+            )
+        (directory.root / "topics").mkdir(exist_ok=True)
+        if (directory.root / "topics").is_symlink():
+            raise ValueError("主题目录无效")
+        for topic in data["topics"]:
+            filename = "topics/" + uuid.uuid4().hex + ".db"
+            db.execute(
+                "INSERT INTO topics VALUES (?,?,?,?,0)",
+                (topic["id"], business, topic["name"], filename),
+            )
+            publish_exclusive(staging / topic["id"], directory.root / filename)
+
+
+def local_copy(store):
+    from .storage_inventory import ensure_capacity
+
+    ensure_capacity(store)
+    folder = store.workspace.root / "backups"
+    if folder.is_symlink():
+        raise ValueError("备份目录无效")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / ("operations-" + uuid.uuid4().hex + ".zip")
+    result = export_business(store.workspace, store.scope["business_id"], path)
+    return {**result, "location": str(path)}
+
+
+def main():
+    import argparse
+    from .workspaces import Workspaces
+
+    parser = argparse.ArgumentParser(
+        description="离线业务备份、校验与暂停恢复。请先退出运营，妥善保存包含经营资料的文件。"
+    )
+    parser.add_argument("operation", choices=["list", "export", "verify", "restore"])
+    parser.add_argument("path", nargs="?", type=Path)
+    parser.add_argument("--business")
+    args = parser.parse_args()
+    if args.operation != "list" and not args.path:
+        parser.error("请提供本地备份文件路径")
+    if args.operation == "list":
+        result = [(r["id"], r["name"]) for r in Workspaces().catalog()["businesses"]]
+    elif args.operation == "export":
+        result = export_business(Workspaces(), args.business, args.path)
+    elif args.operation == "verify":
+        result = verify(args.path)
+    else:
+        result = restore(Workspaces(), args.path)
+    print(encoded(result))
+
+
+if __name__ == "__main__":
+    main()

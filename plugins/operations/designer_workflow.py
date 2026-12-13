@@ -41,6 +41,12 @@ def model_step(store, job, phase, brief, image=None):
     finally:
         close_task(context, state)
         settle(store, budget, response, context, 0)
+        usage=getattr(response,"usage",None)
+        receipt=usage if isinstance(usage,dict) else {}
+        from .model_budget_ledger import known_tokens
+        total=known_tokens(usage)
+        store.event("cover_usage",{"budget_id":budget,"manuscript":job.get("origin_id"),"lane":"vision" if image else "text",
+                     "tokens":{"total_tokens":total},"cost":receipt.get("cost"),"currency":receipt.get("currency")})
 
 
 def previous_previews(store, job):
@@ -83,9 +89,10 @@ def design_cover(store, job):
                  ('generated_typography', 'designer_cover', 'generated_magazine'))}
     reference = (job.get('background') or next((key for key in ordered if key in originals), None)
                  or next((key for key in [draft.get('cover_asset_id'), *ordered] if key in available), None))
+    from .operating_goals import context
+    brief['visual_identity']=context(store,local_day(policy))
     brief['topic'] = policy.get('topic', '')
     from .operator_memory import retrieve
-    from .policy import local_day
     preferences = retrieve(store,local_day(policy), '封面 '+brief['topic'], platform='xiaohongshu')
     if preferences:
         brief['business_experience'] = preferences
@@ -117,6 +124,8 @@ def render_round(store, job, brief, image):
     job.update(design=choice["design"], panel=choice["panel"])
     prompt = choice.get("background_prompt")
     if job["mode"] == "ai" and brief["image_model"] and prompt:
+        from .storage_inventory import ensure_capacity
+        ensure_capacity(store)
         jobs.reserve_dispatch(store, job)
         job["background"] = engine.generate_background(store, prompt)
         job["dispatch_pending"] = False
@@ -127,6 +136,8 @@ def render_round(store, job, brief, image):
 
 def review_round(store, job, brief, asset, reason):
     from .cover_assessment import assess, remember_suggestions
+    from .model_fingerprint import fingerprint as digest
+    route=digest("vision")
     from .visual_sets import asset_bytes
     from .outcomes import StageSkipped
 
@@ -162,6 +173,7 @@ def review_round(store, job, brief, asset, reason):
             "panel": job["panel"],
             "reason": reason,
             "review": review,
+            "review_route":route,
         }
     )
     job["asset_id"] = asset

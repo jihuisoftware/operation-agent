@@ -13,6 +13,7 @@ from .store import encoded
 from .writing_agent import complete
 
 PLAN = (
+    "先对照 recent_content，系列续篇交代这篇解决的新问题，保留品牌语气，避免重复案例和结论。结合 objectives 中已确认的经营方向。"
     "你是小红书责任编辑。先策划，不写正文。围绕 selected_topic 回答目标读者的一个具体问题。"
     "优先选择资料中有细节、能解释怎样做或何时适用的角度。区分事实、引述、作者推论和未知事项。"
     "若提供 prior_article，找一个确有资料支持的不同角度。不要替换选题，也不要换同义词冒充新角度。"
@@ -199,7 +200,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
     for row in excerpts:
         row.update(metadata[row["id"]])
     drafting = {
-        **inputs.fields(data, ("policy", "selected_topic", "assets", "analysis", "tasks", "recent_content", "business_context", "business_experience", "operator_direction","platform")),
+        **inputs.fields(data, ("policy", "selected_topic", "assets", "analysis", "tasks", "recent_content", "objectives", "business_context", "business_experience", "operator_direction","platform")),
         "outline": outline,
         "sources": excerpts,
     }

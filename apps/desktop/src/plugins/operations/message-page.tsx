@@ -2,6 +2,7 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
+import { ThreadNote } from './thread-note'
 import { ActionManager } from './management'
 import { MessageBatchActions, type BatchOperation } from './message-batch-actions'
 import { MessageReview, reviewStates, type FlowState, type Proposal } from './message-review'
@@ -352,6 +353,7 @@ function MessageDetail({
       {row && (
         <>
           <MessageHeader row={row} embedded={embedded}/>
+          {row.kind==='reply' && !row.read_only && <ThreadNote key={row.account+row.id} ctx={ctx} id={row.id}/>}
           {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
           {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
             <AnswerField key={row.id+row.revision} row={row} busy={busy} change={change}/>}

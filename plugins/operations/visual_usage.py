@@ -31,6 +31,6 @@ def call(store, record, attempt, operation):
         tokens = {'total_tokens': sum(row['total_tokens'] for row in rows)} if known else None
         cost = (result or {}).get('cost')
         store.event('image_usage', {'day': local_day(store.policy()[1]), 'visual_set_id': record['id'], 'attempt_id': attempt['id'],
-                    'state': state, 'cost': cost, 'tokens': tokens, 'cost_note': '未提供费用回执' if cost is None else '提供方回执'})
+                    'state': state, 'cost': cost, 'currency':(result or {}).get('currency'), 'tokens': tokens, 'cost_note': '未提供费用回执' if cost is None else '提供方回执'})
         if not store.current_run_id:
             finish(store, owner, state)

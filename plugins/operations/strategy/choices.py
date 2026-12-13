@@ -9,6 +9,7 @@ INSTRUCTION = (
     "按 opportunities 中可追溯的机会制定候选方案。同一任务可给两个不同方案，最多六条，保留原安排也是选项。"
     "每个候选增加 benefit、urgency、cost、risk（整数1到5，越高越大），confidence（整数0到100，成功把握）。"
     "mode 取 adjust、later、skip，只有可选的随便逛逛可跳过。其他任务可以降低优先级。"
+    "在 reason 中说明对长期目标的影响、与保留原安排相比的代价和复盘时间。"
     "遇到高风险、依据冲突或执行结果反复不佳时，提出具体的审核问题。"
 )
 SENSITIVE = re.compile(

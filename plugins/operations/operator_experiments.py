@@ -82,10 +82,11 @@ def evidence_for_review(store, row, metrics):
             observation["definition"],
             observation.get("unit") or "",
             observation["platform"],
+            str(observation.get("account_id") or ""),
         )
         groups.setdefault(key, {}).setdefault(observation["content_id"], observation)
     comparisons = []
-    for (definition, unit, platform), points in groups.items():
+    for (definition, unit, platform, account), points in groups.items():
         observed = [
             v
             for k, v in points.items()
@@ -104,6 +105,7 @@ def evidence_for_review(store, row, metrics):
                     "definition": definition,
                     "unit": unit,
                     "platform": platform,
+                    "account_id": account,
                     "sample_size": len(observed) + len(controls),
                     "observed": [v["id"] for v in observed],
                     "controls": [v["id"] for v in controls],
@@ -292,13 +294,14 @@ def record_outcome(row, prior, measures, day):
                 "unit": comparison["unit"],
                 "definition": comparison["definition"],
                 "platform": comparison["platform"],
+                "account_id": comparison.get("account_id",""),
             }
         )
         row["observations"] = previous[-8:]
         recent = previous[-2:]
         if len(recent) == 2 and all(
-            recent[0][k] == recent[1][k]
-            for k in ("result", "unit", "definition", "platform")
+            recent[0].get(k,"") == recent[1].get(k,"")
+            for k in ("result", "unit", "definition", "platform","account_id")
         ):
             positive = trial.get("direction", "higher")
             row["guidance"] = (

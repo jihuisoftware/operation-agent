@@ -13,6 +13,7 @@ TYPES = {
     "从业者案例": 2,
     "用户体验": 1,
     "公开资料": 1,
+    "待核对指标": 0,
     "人工修改记录": 3,
 }
 TOPICS = (
@@ -80,16 +81,18 @@ def source_type(source):
         host == domain or host.endswith("." + domain) for domain in KNOWN
     ) and re.search("创作者中心|官方规则|社区公约|平台规范", title):
         return "平台规则资料"
+    if re.search("论坛|体验|感受|踩坑|吐槽", title):
+        return "用户体验"
     if re.search("报告|标准|论文|指南|研究院|学会", title):
         return "专业资料"
     if re.search("访谈|从业|复盘|实战|经验分享", title):
         return "从业者案例"
-    if re.search("论坛|体验|感受|踩坑|吐槽", title):
-        return "用户体验"
     return "公开资料"
 
 
 def classify(row):
+    if row.get("unverified_metric"):
+        return "待核对指标"
     if row.get("observations") or row.get("candidate_id") and row.get("metric_ids"):
         return "本账号试验"
     sources = [e for e in row.get("evidence", []) if isinstance(e, dict)]

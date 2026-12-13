@@ -37,4 +37,29 @@ function feedBaseUrl(raw) {
   return canonical
 }
 
-module.exports = { darwinFeed, feedBaseUrl }
+/**
+ * Only explicitly configured distribution sources belong to this application.
+ * @param {string|null} channel
+ * @param {string|undefined} base
+ * @param {string|undefined} repository
+ */
+function publishSources(channel, base, repository) {
+  if (!channel) return null
+  if (base) {
+    const url = feedBaseUrl(base)
+    if (!url) return null
+    const target = new URL(url)
+    const hostname = target.hostname.replace(/\.$/, '')
+    if (/(?:^|\.)nousresearch\.(?:com|ai)$/.test(hostname) ||
+        (hostname === 'github.com' && /^\/nousresearch\/hermes-agent(?:\/|$)/i.test(target.pathname))) {
+      throw new Error('请配置营运智能体自己的更新地址')
+    }
+    return [{ provider: /** @type {const} */ ('generic'), url, channel }]
+  }
+  if (!repository || repository.toLowerCase() === 'nousresearch/hermes-agent') return null
+  if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository)) throw new Error('发行仓库名称无效')
+  const [owner, repo] = repository.split('/')
+  return [{provider: /** @type {const} */ ('github'),owner,repo,channel}]
+}
+
+module.exports = { darwinFeed, feedBaseUrl, publishSources }

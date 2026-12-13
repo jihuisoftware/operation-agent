@@ -2,6 +2,8 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { type PublicationWait, PublicationWaiting } from './publication-waiting'
+import { DraftCosts } from './draft-costs'
+import { CoverGrid } from './cover-grid'
 import { Reschedule } from './schedule-actions'
 import { ContentReviewDecision } from './review-policy'
 import type { RecordRow } from './types'
@@ -55,8 +57,11 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: Props &
   if (row.publication_state) { return null }
 
   return <section aria-label="审核与排期" className="space-y-3">
+    {Array.isArray(row.asset_ids) && row.asset_ids.length>0 && <CoverGrid key={JSON.stringify([row.id,row.asset_ids,row.target_account])} id={row.id} ctx={ctx}/>}
+    {Array.isArray(row.overlap_notes) && row.overlap_notes.map((note,i)=><p key={i}>与已发稿《{note.title}》部分相近，建议换一个案例或补充新信息。「{note.quote}」</p>)}
     {visual && <details><summary>查看图片评审详情</summary><p>{visual.reason}</p>
       {visual.issues?.map((issue, index) => <p key={index}>{String(issue)}</p>)}</details>}
+    <DraftCosts key={row.id} id={row.id} ctx={ctx}/>
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
     {release && ['scheduled','waiting_slot'].includes(release.state)
       ? <><p>{release.reviewer === 'automatic' ? '自动审核通过' : '人工审核通过'} · {release.publish_at ? formatTimestamp(release.publish_at) : '等待账号自动排期'}</p>

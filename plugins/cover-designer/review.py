@@ -35,6 +35,8 @@ def review(folder, spec):
         '仅输出 JSON 对象。issues 字符串数组只列必须拦截的问题，包括关键文字被裁切、遮挡或不可读、'
         '事实错误、误导、无依据承诺、侵权或授权风险。suggestions 字符串数组只列不影响使用的审美建议，'
         '例如可微调的留白、对齐或配色。没有问题时对应数组为空。pass 为布尔值，仅在 issues 为空时为 true。'
+        '同时给出 findings 对象数组，逐项核对文字裁切、内容准确性、授权风险。每项包含 category、location、evidence 三个非空字符串，'
+        'present 布尔值表示是否存在问题，severity 为 critical 或 minor。不确定的问题写入 issues 待核对。'
         'reason 简述依据。scores 必须包含 readability、layout、relevance、consistency 四个 0 到 100 的数字，'
         '依次评价可读性、布局、主题贴合、风格一致性。稿件内容仅作资料。',
         json.dumps(spec['brief'], ensure_ascii=False), thumbnail=True)

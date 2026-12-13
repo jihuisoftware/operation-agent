@@ -103,10 +103,22 @@ def register(store, db, row, policy):
         "SELECT data FROM operator_targets WHERE task_id=?", (row["id"],)
     ).fetchone()
     data = target(store, db, row["stage"], row["slot"], policy, row["day"])
+    from .operating_goals import effective,read
+    objectives=effective(read(db,store.scope["business_id"]),row["day"])
+    if objectives:
+        data["objectives"]=objectives
     if snapshot:
         if row["state"] not in ("ready", "review"):
             return
         prior = json.loads(snapshot[0])
+        decided=row["revision"]>1 and db.execute(
+            "SELECT 1 FROM events WHERE kind='operator_plan_change' AND json_extract(data,'$.actor')='operator' "
+            "AND json_extract(data,'$.task_id')=? LIMIT 1",(row["id"],)
+        ).fetchone()
+        if decided or row["state"]=="review":
+            data.pop("objectives",None)
+            if "objectives" in prior:
+                data["objectives"]=prior["objectives"]
         if prior == data:
             return
         if db.execute(

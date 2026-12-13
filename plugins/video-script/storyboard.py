@@ -17,7 +17,7 @@ INSTRUCTIONS = (
 def validate(raw, body, duration):
     if not isinstance(raw, str):
         raise ValueError('模型未返回分镜文本')
-    raw = re.sub(r'^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$', r'\1', raw, flags=re.I)
+    raw = re.sub(r'^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$', r'\1', raw, flags=re.IGNORECASE)
     try:
         script = json.loads(raw)
     except ValueError as exc:

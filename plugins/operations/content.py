@@ -59,7 +59,13 @@ def check_content(store, policy, day, version, content, sources):
          "content": {**inputs.fields(content, ('id', 'title', 'body', 'source_ids', 'asset_ids')), 'selected_topic': inputs.selected_topic(content.get('selected_topic'))},
          "sources": review_sources(content, sources), "assets": inputs.assets(assets), "history": inputs.history(history),
          **({"visual_review": visual} if visual else {})})
-    signature = hashlib.sha256(encoded({'instruction': instruction, 'data': data, 'version': version}).encode()).hexdigest()
+    from .editorial import overlap
+    from .operating_goals import context
+    data['similar_paragraphs']=overlap(content['body'],history)
+    data['objectives']=context(store,day)
+    instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。单独核对价格、日期和承诺依据。'
+    from .model_fingerprint import fingerprint as route_digest
+    signature = hashlib.sha256(encoded({'model':route_digest('text'),'instruction': instruction, 'data': data, 'version': version}).encode()).hexdigest()
     cached = next((row for row in store.objects('check', day) if row.get('input_signature') == signature and row['result'].get('pass') is True), None)
     from .review_policy import get as review_settings
     from .review_scores import score
@@ -114,7 +120,8 @@ def produce_content(store, policy, day, version):
     from .automatic_review import finish_production
     from .operator_evidence import grounded_input
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
-    base = fingerprint(data, version, analysis)
+    from .model_fingerprint import fingerprint as route_digest
+    base = fingerprint({**data,'model_route':route_digest('text')}, version, analysis)
     signature = content_writer.variant_key(store, base)
     draft = pending(store, day, signature)
     mode = getattr(store, 'draft_mode', 'reuse')
@@ -125,6 +132,8 @@ def produce_content(store, policy, day, version):
         return {**finish_production(store, policy, day, version, draft, sources), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
     content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior)
+    from .editorial import overlap
+    content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
     content["analysis_context"] = analysis
     content["selected_topic"] = topic
     if production_topic(store, policy, day) != topic:

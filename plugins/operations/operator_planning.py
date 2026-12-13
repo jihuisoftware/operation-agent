@@ -137,6 +137,7 @@ def inputs(store, day):
             for k in (
                 "id",
                 "content_id",
+                "account_id",
                 "name",
                 "definition",
                 "unit",

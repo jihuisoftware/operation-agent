@@ -23,6 +23,7 @@ export interface PlanTask {
   label: string
   status: string
   revision: number
+  objectives?: {revision:number;week?:string;month?:string;quarter?:string}
   expected_output: string
   window: string[]
   platform: string
@@ -263,6 +264,7 @@ function TaskRow({ task, onChange }: TaskProps) {
         {task.owner} · {task.authorization} {task.publish_at && ' · 排期 ' + formatTimestamp(task.publish_at)}
       </p>
       {waiting && task.deadline && <p>请在 {formatTimestamp(task.deadline)} 前决定</p>}
+      {task.objectives && <p className="text-sm text-muted-foreground">目标版本 {task.objectives.revision} · {[task.objectives.quarter,task.objectives.month,task.objectives.week].filter(Boolean).join(' / ')}</p>}
       <p>{task.reason}</p>
       {task.status === 'manual' && <Button onClick={() => void onChange(task, 'finish')}>办结跟进</Button>}
       <Outcome task={task} />

@@ -46,7 +46,7 @@ export function initialPlan(catalog: BlueprintCatalog): Policy {
     return structuredClone(catalog.policy)
   }
 
-  return selectMode(structuredClone(catalog.policy), 'automatic')
+  return selectMode(structuredClone(catalog.policy), 'content')
 }
 
 export function selectBusiness(policy: Policy, catalog: BlueprintCatalog, business: string): Policy {

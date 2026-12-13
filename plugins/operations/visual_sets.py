@@ -81,6 +81,7 @@ def reserve(store, record, index):
 
 
 def art(store, record, page, index):
+    from .storage_inventory import ensure_capacity
     key = str(index)
     if key in record['art']:
         return asset_bytes(store, record['art'][key])
@@ -94,6 +95,7 @@ def art(store, record, page, index):
         record['art'][key] = identity
         save(store, record)
         return raw
+    ensure_capacity(store)
     attempt = reserve(store, record, index)
     try:
         from .visual_usage import call
@@ -197,7 +199,9 @@ def run(store, identity, content):
             save(store, record)
             cached = for_assets(store, [page['asset_id'] for page in record['pages']])
             record['review'] = cached if cached.get('pass') is True else inspect(store, record)
+            from .model_fingerprint import fingerprint as digest
             record['review_version'] = 'v2'
+            record['review_route']=digest('vision')
             record_result(store, record)
         check(store, record)
         record.update(state='completed', detail='组图已生成，请检查整组文字、插画与顺序；尚未发布', visual_review='checked' if record['review']['pass'] is True else 'human_required')

@@ -44,10 +44,59 @@ def notes(value):
     return [s.strip() for s in value]
 
 
+CLEAR = re.compile(
+    r"(?:没有|不存在|未发现|未见|未|无)(?:明显|任何)?(?:被)?"
+    r"(?:版权风险|侵权风险|侵权|事实错误|裁切|截断|遮挡|缺字|错字|溢出|重叠)"
+    r"(?:(?:或|和|、|及)(?:裁切|截断|遮挡|缺字|错字|溢出|重叠))*"
+)
+
+
+def risky(note):
+    if re.search(
+        "不确定|不能确认|无法确认|无法排除|并非|不是没有|难以判断|不能说|不代表|并不|不排除|未必|很难|是否|不敢说|并不能",
+        note,
+    ):
+        return bool(RISK.search(note))
+    return bool(RISK.search(CLEAR.sub("", note)))
+
+
+def findings(raw):
+    rows = raw.get("findings", [])
+    if not isinstance(rows, list):
+        raise ValueError("视觉检查项目格式无效")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or type(row.get("present")) is not bool
+            or row.get("severity") not in ("critical", "minor")
+            or not all(
+                isinstance(row.get(k), str) and row[k].strip()
+                for k in ("category", "location", "evidence")
+            )
+        ):
+            raise ValueError("视觉检查项目缺少明确依据")
+        if (
+            not row["present"]
+            and risky(row["evidence"])
+            and re.search(
+                "被裁切|被截断|部分缺字|存在侵权|事实错误",
+                CLEAR.sub("", row["evidence"]),
+            )
+        ):
+            raise ValueError("视觉结论与依据矛盾，请核对候选封面")
+        if row["present"]:
+            yield (
+                row["severity"],
+                " · ".join(row[k] for k in ("category", "location", "evidence")),
+            )
+
+
 def classify(raw):
     issues = notes(raw.get("issues"))
     suggestions = notes(raw.get("suggestions", []))
     critical = notes(raw.get("blockers", []))
+    for severity, note in findings(raw):
+        (critical if severity == "critical" else suggestions).append(note)
     reason = str(raw.get("reason") or "")[:800]
     if raw.get("blocked") is True:
         critical.append(reason or "视觉检查明确拦截")
@@ -55,14 +104,15 @@ def classify(raw):
     for issue in issues:
         if (
             legacy
+            and not raw.get("findings")
             and COSMETIC.search(issue)
-            and not RISK.search(issue)
+            and not risky(issue)
             and not re.search("含混|歧义", issue)
         ):
             suggestions.append(issue)
         else:
             critical.append(issue)
-    risks = [s for s in suggestions if RISK.search(s)]
+    risks = [s for s in suggestions if risky(s)]
     critical.extend(risks)
     suggestions = [s for s in suggestions if s not in risks]
     if not raw["pass"] and not issues and not critical:
@@ -75,7 +125,8 @@ def classify(raw):
     blocked = bool(critical) and (
         raw.get("blocked") is True
         or not legacy
-        or any(RISK.search(s) for s in critical)
+        or any(risky(s) for s in critical)
+        or bool(raw.get("findings"))
     )
     return critical, suggestions, blocked
 
@@ -94,6 +145,7 @@ def assess(raw):
     return {
         "pass": eligible,
         "model_pass": raw["pass"],
+        "findings": raw.get("findings", []),
         "blocked": blocked,
         "issues": critical,
         "suggestions": suggestions,

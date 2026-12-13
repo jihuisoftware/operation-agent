@@ -126,13 +126,17 @@ def generate_plan(store, ident, revision, *, draft_only=False):
         item = json.loads(row['item'])
         thread = item.get('thread_id')
         ambiguous = previous_business(store,db,row,thread)
+        from .thread_notes import read as thread_note
+        note=thread_note(db,row)
         previous = []
-        if thread:
+        if thread and note['enabled'] and not ambiguous:
             previous = [dict(r) for r in db.execute(
                 f"SELECT json_extract(item,'$.text') AS message,reply FROM {table(store)} "
                 "WHERE topic=? AND account=? AND kind=? AND id!=? AND json_extract(item,'$.thread_id')=? "
                 "AND status IN ('handled','replied','follow_up') ORDER BY updated DESC LIMIT 4",
                 (row['topic'],row['account'],row['kind'],ident,thread))]
+            if note['text']:
+                previous.insert(0,{'operator_note':note['text']})
     version, policy = store.policy()
     authorization.require(policy,row["kind"],manual=True)
     from .operator_memory import faq
@@ -167,6 +171,8 @@ def generate_plan(store, ident, revision, *, draft_only=False):
         proposal = propose_reply(store,policy,row,item,previous,allowed)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if thread_note(db,row)['revision']!=note['revision']:
+            raise messages.Conflict('跟进记录已变化，请重新生成')
         row = expected(
             store, db, ident, revision, ("auto", "manual", "working", "review_generate")
         )

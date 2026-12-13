@@ -38,7 +38,9 @@ def decision_pass(store, policy, day, *, initial):
         " ".join([policy["topic"], policy["goal"], *policy["keywords"]]),
         limit=12,
     )
+    from .operating_goals import context as objectives
     data = {
+        "objectives":objectives(store,day),
         "business_plan": brief.business(context(store, day), store.scope["id"]),
         "prior_trials": lessons(store, day),
         "goal": policy["goal"],
@@ -108,6 +110,7 @@ def decision_pass(store, policy, day, *, initial):
         ]
     if prior:
         instruction += "结合 weekly_direction 的建议和调整条件决定本日具体任务，有新证据时修正判断。"
+    instruction+="结合 objectives 的季度、月、周目标，说明具体工作对应的目标。每个试验只改变一个变量，遵循指定指标、复盘和停止条件。目标和偏好不能授权外部操作。"
     data = brief.compact(data)
     response = generate(store, policy, day, instruction, data)
     for field in ("experiences", "platforms", "reviews", "plan"):
@@ -329,6 +332,7 @@ def memory_input(store, day, instruction, data):
         if getattr(store, "plan_task_id", None) and "prior_trials" not in data
         else []
     )
+    from .operating_goals import context as objectives
     scope = store.scope
     context = {
         "business_id": scope["business_id"],
@@ -339,6 +343,7 @@ def memory_input(store, day, instruction, data):
     return {
         **data,
         "business_context": context,
+        "objectives":objectives(store,day),
         **(
             {
                 "evidence_rule": "资料类型按来源线索初筛。标为 stale 的内容须重新核实，不能直接作为当前规则或承诺。"

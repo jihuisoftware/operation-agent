@@ -30,6 +30,7 @@ export interface OverviewData {
 
 export function useOverview(ctx: PluginContext, owner: CronBlueprintOwner) {
   const [data, setData] = useState<OverviewData | null>(null)
+  const [loadedFor,setLoadedFor]=useState<PluginContext>()
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const loginRevision = useValue($loginStatusRevision)
@@ -44,7 +45,7 @@ export function useOverview(ctx: PluginContext, owner: CronBlueprintOwner) {
       try {
         const next = await ctx.rest<OverviewData>('/overview', { owner, timeoutMs: 10000 })
 
-        if (!disposed) { setData(next); setError('') }
+        if (!disposed) { setLoadedFor(ctx); setData(next); setError('') }
       } catch (error) {
         if (!disposed) { setError(String(error)) }
       } finally {
@@ -64,5 +65,5 @@ export function useOverview(ctx: PluginContext, owner: CronBlueprintOwner) {
     }
   }, [ctx, owner, revision, loginRevision])
 
-  return { data, error, retry: () => setRevision(value => value + 1) }
+  return { data: loadedFor===ctx?data:null, error, retry: () => setRevision(value => value + 1) }
 }

@@ -29,33 +29,37 @@ def configure(store, body):
 def statistics(store):
     with store.connection() as db:
         categories = [dict(r) for r in db.execute("SELECT kind,count(*) AS count,sum(length(CAST(data AS BLOB))) AS bytes FROM objects "
-                     "WHERE kind IN ('browser_step','browser_evidence','publication_snapshot','manual_conclusion') GROUP BY kind")]
+                     "WHERE kind IN ('browser_step','browser_evidence','publication_snapshot','manual_conclusion','content','writing_draft','source','metric','report','designer_cover_job','visual_set') GROUP BY kind")]
         pages = db.execute('PRAGMA page_count').fetchone()[0]
         size = db.execute('PRAGMA page_size').fetchone()[0]
         free = db.execute('PRAGMA freelist_count').fetchone()[0]
     return {'settings': settings(store), 'categories': categories, 'database_bytes': pages * size, 'reusable_bytes': free * size}
 
 
-def cleanup(store, *, now=None):
+def estimate(store):
+    from .storage_inventory import preview,inventory
+    config=settings(store)
+    cutoff=(datetime.now(UTC)-timedelta(days=config['days'])).isoformat()
+    with store.connection() as db:
+        db.execute('BEGIN')
+        result=preview(db,cutoff)[0]
+    return {**result,**inventory(store)}
+
+
+def cleanup(store, *, now=None, token=None):
+    from .storage_inventory import preview
     now = now or datetime.now(UTC)
     config = settings(store)
     cutoff = (now - timedelta(days=config['days'])).isoformat()
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        eligible = db.execute("SELECT id,data FROM events WHERE kind='browser_step' AND at<? "
-            "AND NOT EXISTS(SELECT 1 FROM actions WHERE actions.id=json_extract(events.data,'$.action_id') "
-            "AND state NOT IN ('published','confirmed','confirmed_not_published','cancelled')) "
-            "AND NOT EXISTS(SELECT 1 FROM commands WHERE commands.id=json_extract(events.data,'$.command_id') AND state IN ('queued','running'))", (cutoff,)).fetchall()
-        for row in eligible:
-            data = json.loads(row['data'])
-            key = f"browser-step:{data['command_id']}:{data['sequence']}:{data['phase']}"
-            db.execute("DELETE FROM objects WHERE id=? AND kind='browser_step'", (key,))
-            db.execute('DELETE FROM events WHERE id=?', (row['id'],))
-        removed = db.execute("DELETE FROM objects AS shot WHERE kind='browser_evidence' AND created<? "
-            "AND NOT EXISTS(SELECT 1 FROM events,json_tree(events.data) j WHERE j.value=shot.id) "
-            "AND NOT EXISTS(SELECT 1 FROM objects AS other,json_tree(other.data) j WHERE other.kind!='browser_evidence' AND j.value=shot.id) "
-            "AND NOT EXISTS(SELECT 1 FROM actions,json_tree(actions.result) j WHERE j.value=shot.id) "
-            "AND NOT EXISTS(SELECT 1 FROM actions WHERE actions.id=json_extract(shot.data,'$.action_id') AND state NOT IN ('published','confirmed','confirmed_not_published','cancelled'))", (cutoff,)).rowcount
+        snapshot, steps, events, shots = preview(db,cutoff)
+        if token is not None and token!=snapshot['token']:
+            raise ValueError('可清理范围有变化，请重新检查')
+        db.executemany("DELETE FROM objects WHERE id=? AND kind='browser_step'", ((key,) for key in steps))
+        db.executemany("DELETE FROM events WHERE id=? AND kind='browser_step'", ((key,) for key in events))
+        db.executemany("DELETE FROM objects WHERE kind='browser_evidence' AND id=?", ((key,) for key in shots))
+        eligible,removed=events,len(shots)
         result = {'steps_deleted': len(eligible), 'screenshots_deleted': removed, 'at': now.isoformat(), 'cutoff': cutoff}
         db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'evidence_cleanup', ?)", (now.isoformat(), encoded(result)))
         db.execute("INSERT OR REPLACE INTO objects VALUES ('evidence-cleanup', 'evidence_maintenance', ?, ?)", (encoded(result), now.isoformat()))

@@ -87,13 +87,17 @@ def retrieve(store, day, query, *, platform=""):
     from .learning.index import candidates
 
     keywords = terms(query)
+    for group in (("配色","色彩","颜色"),("排版","版式","布局"),("回访","复访"),("用户提问","顾客咨询","客户问题"),("口吻","语气","表达风格")):
+        if any(word in query for word in group):
+            for word in group:
+                keywords.update(terms(word))
     rows = candidates(store, day, query, platform, keywords)
     from .learning.evidence import conflicts, provenance
 
     disputed = conflicts(rows, day)
     matches = []
     for row in rows:
-        if row["id"] in disputed:
+        if row["id"] in disputed or row.get("unverified_metric"):
             continue
         # Exact-match replies can only be used by the authorization check in faq().
         if row.get("question") or row["status"] in ("removed", "expired"):

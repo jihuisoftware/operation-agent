@@ -46,7 +46,8 @@ def inspect(store, record, *, manual=False):
 def signature(ids):
     import hashlib
     from .store import encoded
-    return hashlib.sha256(encoded(['magazine-review-scores-v2', ids]).encode()).hexdigest()
+    from .model_fingerprint import fingerprint as digest
+    return hashlib.sha256(encoded(['magazine-review-scores-v2', digest('vision'),ids]).encode()).hexdigest()
 
 
 def record_result(store, record):
@@ -78,17 +79,19 @@ def for_content(store, content):
     require_score = get(store)['mode'] == 'score'
     def usable(value):
         return type(value.get('pass')) is bool and (not require_score or score(value, 'visual') is not None)
-    cached = next((r['result'] for r in store.objects('automatic_visual_review') if r['signature'] == key), {})
+    from .model_fingerprint import fingerprint as digest
+    route=digest('vision')
+    cached = next((r['result'] for r in store.objects('automatic_visual_review') if r['signature'] == key and r.get('route')==route), {})
     if usable(cached):
         return cached
     record = matching_visual_set(store, content, version)
-    if record and record.get('review_version') == 'v2' and usable(record.get('review') or {}):
+    if record and record.get('review_route',route)==route and record.get('review_version') == 'v2' and usable(record.get('review') or {}):
         result = record['review']
     else:
         record = {'pages': [{'asset_id': identity} for identity in content['asset_ids']],
                   'plan': {'pages': [{'title': content['title'], 'body': content['body']}]}}
         result = inspect(store, record)
-    store.put('automatic_visual_review', {'signature': key, 'result': result})
+    store.put('automatic_visual_review', {'signature': key, 'result': result,'route':route})
     return result
 
 
@@ -120,6 +123,7 @@ def remember_cover(db, draft, version, candidate):
     from .store import encoded
     import hashlib
     key = hashlib.sha256(encoded([fingerprint(draft), version, VERSION]).encode()).hexdigest()
-    value = {'signature': key, 'result': candidate['review']}
+    from .model_fingerprint import fingerprint as digest
+    value = {'signature': key, 'result': candidate['review'],'route':candidate.get('review_route') or digest('vision')}
     db.execute('INSERT OR IGNORE INTO objects VALUES (?,?,?,?)',
                ('cover-review:' + key, 'automatic_visual_review', encoded(value), now_iso()))

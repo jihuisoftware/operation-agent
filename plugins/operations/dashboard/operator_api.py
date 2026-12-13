@@ -21,7 +21,22 @@ def overview(day: str = "", since: str = ""):
     token = stamp(store.workspace, business) if not selected else ""
     if token and token == since:
         return {"unchanged": True}
-    return {**snapshot(store.workspace, business, selected), "snapshot_version": token}
+    from ..operating_goals import read
+
+    with store.connection() as db:
+        goals = read(db, business) if not selected else None
+    return {
+        **snapshot(store.workspace, business, selected),
+        "snapshot_version": token,
+        "objectives": goals,
+    }
+
+
+@router.post("/operator/objectives")
+def objectives(body: dict):
+    from ..operating_goals import revise
+
+    return checked(lambda: revise(Store(), body))
 
 
 @router.post("/operator/tasks/{key}")
@@ -114,3 +129,57 @@ def candidates():
             "epoch": store.scope["run_epoch"],
             "active": active(store, db),
         }
+
+
+@router.post("/operator/try-writing")
+def try_writing(body: dict):
+    from ..try_writing import public, trial
+    from ..model_errors import ModelServiceUnavailable
+    from fastapi import HTTPException
+
+    try:
+        return checked(lambda: public(trial(Store(), body)))
+    except ModelServiceUnavailable as exc:
+        raise HTTPException(
+            409, "模型暂不可用，请先核对服务和用量，不会自动重复请求"
+        ) from exc
+
+
+@router.get("/operator/try-writing/{request}")
+def try_state(request: str):
+    from ..try_writing import public, status
+
+    return checked(lambda: public(status(Store(), request)))
+
+
+@router.post("/operator/try-writing/{request}/cancel")
+def cancel_try(request: str):
+    from ..try_writing import public, status
+
+    return checked(lambda: public(status(Store(), request, True)))
+
+
+@router.get("/operator/draft-costs")
+def draft_costs(content: str):
+    from ..draft_costs import summary
+
+    return checked(lambda: summary(Store(), content))
+
+
+@router.get("/operator/cover-grid")
+def cover_grid(content: str):
+    from ..editorial import grid
+
+    return checked(lambda: grid(Store(), content))
+
+
+@router.post("/operator/thread-note")
+def thread_note(body: dict):
+    from ..thread_notes import edit
+
+    def perform():
+        store = Store()
+        result = edit(store, body["id"], body.get("note"))
+        return {**result, "epoch": store.scope["run_epoch"]}
+
+    return checked(perform)

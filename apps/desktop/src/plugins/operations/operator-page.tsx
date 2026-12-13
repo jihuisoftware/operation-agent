@@ -9,7 +9,9 @@ import { ExperienceEntry, type Experience } from './experience-entry'
 
 import { PlatformCandidates, type Candidate } from './platform-candidates'
 
+import { Objectives, type Direction } from './objectives'
 interface Overview extends BusinessCard {
+  objectives?: Direction
   snapshot_version?: string
   strategy?: Strategy
   gaps?: { id: string; question: string; category: string; day: string }[]
@@ -94,9 +96,12 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
       }
     }
     void refresh()
+    const wake=()=>{if(!day && !document.hidden)void refresh(true)}
+    document.addEventListener('visibilitychange',wake)
     const timer = day ? undefined : window.setInterval(() => void refresh(true), 30000)
     return () => {
       live = false
+      document.removeEventListener('visibilitychange',wake)
       window.clearInterval(timer)
     }
   }, [ctx, revision, day])
@@ -201,6 +206,7 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
               平台候选
             </Button>
           </nav>
+          {!day && data.objectives && <Objectives ctx={ctx} initial={data.objectives} epoch={data.epoch} disabled={readOnly} refresh={()=>setRevision(n=>n+1)} key={data.epoch}/>}
           <BusinessDirection strategy={data.strategy} />
           <WeeklySummary data={data} />
           <PendingMessages plan={data} />

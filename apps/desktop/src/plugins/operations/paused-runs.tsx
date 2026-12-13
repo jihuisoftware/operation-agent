@@ -35,9 +35,11 @@ export function PausedRuns({ ctx }: { ctx: PluginContext }) {
     }
 
     void refresh()
-    const timer = setInterval(() => void refresh(), 2000)
+    const wake=()=>{if(!document.hidden)void refresh()}
+    const timer = setInterval(wake, 2000)
+    document.addEventListener('visibilitychange',wake)
 
-    return () => { disposed = true; clearInterval(timer) }
+    return () => { disposed = true; clearInterval(timer); document.removeEventListener('visibilitychange',wake) }
   }, [ctx, revision])
 
   const resume = async (run: PausedRun) => {

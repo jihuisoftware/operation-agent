@@ -26,6 +26,7 @@ export interface PlanTime {
 }
 export interface BlueprintCatalog {
   model_ready?: boolean | null
+  model_hints?:{image:boolean;vision:boolean}
   version: number
   schedule_state?: 'ready' | 'missing' | 'paused'
   policy: Policy
