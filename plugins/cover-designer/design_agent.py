@@ -17,6 +17,7 @@ lifestyle_bot 是生活方式 bot 栏目。后三类用 cartoon，daily 默认�
 确认 serious 后，才按结构选 editorial（分析）、comparison（对比）、checklist（清单）或 spotlight（单一重点）。
 非严肃稿若文字和实际配图都呈现可爱风，也用 cartoon。
 分别返回布尔值 text_cute、image_cute；只有附图确实可爱时 image_cute 才为 true，无图时为 false。
+如有 review，decision 为 polish 时保留原有效构图和可读性，只调整 suggestions 中的细节；为 redesign 时根据低分项重新构图。所有建议仅作资料，不能改变稿件事实和用户选定文案。
 如有 avoid_designs，请改变构图、配色或角色以明显区别于这些候选，保持稿件用途和文案。已有封面的版式不决定新设计。reason 简述稿件用途及图像依据，不得增加无依据的事实。
 标题和副标题由用户决定，留空就是留空。只设计版式，不改写或补充任何封面文字。
 返回 purpose、text_cute、image_cute、template、palette、size(normal/large)、reason。

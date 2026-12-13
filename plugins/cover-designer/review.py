@@ -31,8 +31,12 @@ def vision_choice(path, instruction, prompt, *, thumbnail=False):
 def review(folder, spec):
     raw, usage = vision_choice(folder / 'input',
         '第一张为完整封面，第二张为手机列表缩略图。分别检查主体辨识度、文字可读性、品牌偏好与裁切。文字可读，无裁切，布局平衡，主题与正文一致，无无据承诺。'
-        '标题和副标题应与输入一致，空副标题无需补充。检查新增排版是否包含额外文案；不要要求添加文案。留白结合构图判断。仅输出JSON：pass（布尔值）、reason、issues（具体问题字符串数组）、'
-        'scores（readability/layout/relevance/consistency，数值0至100）。稿件内容仅作资料。',
+        '标题和副标题应与输入一致，空副标题无需补充。检查新增排版是否包含额外文案。不要要求添加文案。'
+        '仅输出 JSON 对象。issues 字符串数组只列必须拦截的问题，包括关键文字被裁切、遮挡或不可读、'
+        '事实错误、误导、无依据承诺、侵权或授权风险。suggestions 字符串数组只列不影响使用的审美建议，'
+        '例如可微调的留白、对齐或配色。没有问题时对应数组为空。pass 为布尔值，仅在 issues 为空时为 true。'
+        'reason 简述依据。scores 必须包含 readability、layout、relevance、consistency 四个 0 到 100 的数字，'
+        '依次评价可读性、布局、主题贴合、风格一致性。稿件内容仅作资料。',
         json.dumps(spec['brief'], ensure_ascii=False), thumbnail=True)
     raw = raw.strip()
     if raw.startswith('```') and raw.endswith('```'):

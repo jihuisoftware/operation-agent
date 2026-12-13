@@ -19,6 +19,11 @@ def industry_response(data):
                          'evidence_ids': [data['evidence'][0]['id']], 'scope': '本次样本', 'counter': '未找到反向证据', 'unknowns': '不能外推全行业'}]}
 
 
+def passing_cover_review():
+    return {"pass": True, "issues": [], "suggestions": [], "reason": "文字清晰、排版合理",
+            "scores": {"readability": 95, "layout": 93, "relevance": 96, "consistency": 92}}
+
+
 def install_test_designer(monkeypatch):
     """Emulate the optional plugin at its exchange boundary for manuscript workflow tests."""
     from contextlib import contextmanager
@@ -38,7 +43,7 @@ def install_test_designer(monkeypatch):
                 result = {'design': {'template': 'editorial', 'title': title}, 'panel': 'bottom',
                           'reason': '适合稿件', 'background_prompt': '', 'usage': {'total_tokens': 10}}
             elif phase == 'review':
-                result = {'review': {'pass': True, 'issues': [], 'reason': '通过'}, 'usage': {'total_tokens': 10}}
+                result = {'review': passing_cover_review(), 'usage': {'total_tokens': 10}}
             else:
                 color = '#' + hashlib.sha256(spec['title'].encode()).hexdigest()[:6]
                 Image.new('RGB', (1080, 1440), color).save(folder / ('cover.jpg' if source else 'cover.png'))

@@ -12,6 +12,24 @@ export interface CoverJob {
   asset_id?: string
   background?: string
   error?: string
+  selected_round?: number
+  selection_reason?: string
+  rounds?: CoverRound[]
+}
+
+interface CoverRound {
+  asset_id: string
+  reason: string
+  design: Record<string, unknown>
+  review: {
+    pass: boolean | null
+    reason: string
+    issues: string[]
+    suggestions?: string[]
+    blocked?: boolean
+    score?: number | null
+    scores?: Record<string, number | { score: number }>
+  }
 }
 
 export interface CoverRequest {

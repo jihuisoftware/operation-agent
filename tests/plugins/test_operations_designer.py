@@ -9,6 +9,7 @@ import pytest
 from plugins.operations import content_release, designer_apply, designer_jobs, designer_render, visual_provider, writing_drafts
 from plugins.operations.store import Store
 from tests.plugins import test_operations_content_review as support
+from tests.plugins.operations_support import passing_cover_review
 
 
 _manuscript = support.manuscript
@@ -63,7 +64,7 @@ def test_auto_quota_is_atomic_and_uncertain_call_never_replayed(tmp_path, monkey
     from plugins.operations import designer_workflow
     monkeypatch.setattr(designer_workflow, 'model_step', lambda owner, job, phase, brief, image=None: (
         {'design': {'title': brief['title'], 'template': 'editorial'}, 'reason': '设计', 'panel': 'bottom', 'background_prompt': '新底图'}
-        if phase == 'design' else {'review': {'pass': True, 'reason': '通过', 'issues': []}}))
+        if phase == 'design' else {'review': passing_cover_review()}))
     calls = []
 
     def uncertain(*args):
@@ -117,7 +118,7 @@ def test_automatic_title_revision_reuses_background_and_cannot_approve_stale_cov
     from plugins.operations import designer_workflow
     monkeypatch.setattr(designer_workflow, 'model_step', lambda owner, job, phase, brief, image=None: (
         {'design': {'title': brief['title'], 'template': 'editorial'}, 'reason': '设计', 'panel': 'bottom', 'background_prompt': '新底图'}
-        if phase == 'design' else {'review': {'pass': True, 'reason': '通过', 'issues': []}}))
+        if phase == 'design' else {'review': passing_cover_review()}))
     calls = []
     monkeypatch.setattr(designer_render, 'check_plugin', lambda: None)
     monkeypatch.setattr(visual_provider, 'available', lambda: True)

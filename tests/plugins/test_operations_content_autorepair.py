@@ -194,7 +194,8 @@ def test_ai_selects_cover_from_the_actual_first_picture(tmp_path, monkeypatch, d
     calls = []
     def model_step(owner, job, phase, brief, image=None):
         if phase == "review":
-            return {"review": {"pass": True, "issues": []}}
+            from tests.plugins.operations_support import passing_cover_review
+            return {"review": passing_cover_review()}
         calls.append(image)
         assert brief['choose_first_image'] and brief['body'] == '正文'
         return {"cover_choice": decision, "reason": "首图构图判断", "panel": "bottom",

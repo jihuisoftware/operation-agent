@@ -290,11 +290,15 @@ def test_visual_scores_reuse_same_input_but_not_changed_text(manuscript, monkeyp
     configure(store,'score')
     calls=[]
     monkeypatch.setattr(visual_review,'inspect',lambda *a: calls.append(1) or good('visual'))
-    visual_review.for_content(store,draft)
+    # The generated single cover now has a scored receipt already.
+    cached = visual_review.for_content(store,draft)
+    assert not calls and cached['scores']['readability'] == 95
+    changed = {**draft,'body':'变更后的内容'}
+    visual_review.for_content(store,changed)
     configure(store,'score',90)
-    visual_review.for_content(store,draft)
+    visual_review.for_content(store,changed)
     assert calls==[1]
-    visual_review.for_content(store,{**draft,'body':'变更后的内容'})
+    visual_review.for_content(store,{**changed,'body':'再次变更后的内容'})
     assert calls==[1,1]
 
 
@@ -302,7 +306,9 @@ def test_existing_magazine_visual_review_is_reused_without_extra_model_call(manu
     from plugins.operations import visual_review, visual_plan
     store, _, _, draft=manuscript
     configure(store,'score')
-    draft={**draft,'visual_set_id':'visual-test'}
+    # A magazine has its own image sequence and therefore a separate fingerprint.
+    from tests.plugins.operations_support import approved_image
+    draft={**draft,'visual_set_id':'visual-test','asset_ids':[*draft['asset_ids'],approved_image(store)]}
     store.put('visual_set',{'state':'completed','policy_version':1,'input_signature':visual_plan.signature(draft),'review_version':'v2',
       'pages':[{'asset_id':i} for i in draft['asset_ids']], 'review':good('visual')},'visual-test')
     monkeypatch.setattr(visual_review,'inspect',lambda *a:pytest.fail('duplicate visual check'))

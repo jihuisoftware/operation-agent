@@ -26,8 +26,12 @@ def manual_candidate(db, job, asset):
     chosen = next((r for r in job.get('rounds', []) if r['asset_id'] == asset), None)
     if job['state'] not in ('completed', 'failed', 'unknown') or not chosen:
         raise ValueError('所选封面不属于已结束的评审轮次')
+    if chosen['review'].get('blocked'):
+        raise ValueError('该版本因严重问题被拦截，请修改后重新生成')
     key = 'designer-choice:' + hashlib.sha256(encoded([job['id'], asset]).encode()).hexdigest()
-    selected = {**job, 'id': key, 'asset_id': asset, 'background': chosen.get('background'), 'automatic': False, 'charged': False, 'state': 'completed',
+    selected = {**job, 'id': key, 'asset_id': asset, 'background': chosen.get('background'), 'design':chosen['design'],
+                'panel':chosen.get('panel',job.get('panel')), 'selected_round':job['rounds'].index(chosen)+1,
+                'selection_reason':'人工选用', 'automatic': False, 'charged': False, 'state': 'completed',
                 'digest': key.split(':')[1], 'parent_job': job['id']}
     selected.pop('applied', None)
     from .policy import now_iso
@@ -92,7 +96,8 @@ def automatic(store, draft, policy, version, *, template_only=False):
                        designer_background_job=job['id'], designer_applied_title=draft['title'], cover_error='', visual_required=False if template_only else current.get('visual_required', False))
         if current['asset_ids'] == [job['asset_id']] and job.get('rounds'):
             from .visual_review import remember_cover
-            remember_cover(db, current, version, job['rounds'][-1])
+            chosen = next(r for r in job['rounds'] if r['asset_id'] == job['asset_id'])
+            remember_cover(db, current, version, chosen)
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(current), draft['id']))
     return {**current, 'id': draft['id']}
 

@@ -65,7 +65,6 @@ def article_images(draft):
 
 def design_cover(store, job):
     from .template_fallback import no_image_model
-    from .visual_sets import asset_bytes
     from .writing_document import project
     draft = check_current(store, job)
     policy = store.policy()[1]
@@ -97,60 +96,162 @@ def design_cover(store, job):
         excluded.add(ordered[0])
     if previous:
         brief['avoid_designs'] = list(previous.values())[:20]
-    job['rounds'] = []
-    for attempt in range(3):
-        check_current(store, job)
-        choose_first = bool(body_images and attempt == 0)
-        brief['choose_first_image'] = choose_first
-        image = body_images[0] if choose_first else reference
-        choice = model_step(store, job, 'design', brief, asset_bytes(store, image) if image else None)
-        if choose_first:
-            decision = choice.get('cover_choice')
-            if decision not in ('use_first', 'design_new'):
-                raise ValueError('封面设计未返回首图判断')
-            job.update(cover_choice=decision, choice_reason=choice['reason'])
-            if decision == 'use_first':
-                check_current(store, job)
-                job.update(state='completed', asset_id=image, background=None)
-                return
-        job.update(design=choice['design'], panel=choice['panel'])
-        check_current(store, job)
-        prompt = choice.get('background_prompt')
-        if job['mode'] == 'ai' and brief['image_model'] and prompt:
-            jobs.reserve_dispatch(store, job)
-            job['background'] = engine.generate_background(store, prompt)
-            job['dispatch_pending'] = False
-            with store.connection() as db:
-                jobs.save(db, job)
-        asset = engine.render(store, job)
-        if asset in excluded:
-            brief.setdefault('avoid_designs', []).append(job['design'])
-            if attempt == 2:
-                raise ValueError('这次没有生成不同的封面，请再试一次')
-            continue
-        if any(r['asset_id'] == asset for r in job['rounds']):
-            raise ValueError('候选封面没有变化，请人工核对上一轮意见')
-        check_current(store, job)
-        try:
-            review = model_step(store, job, 'review', {'title': brief['title'], 'subtitle': brief.get('subtitle', ''), 'body': brief['body'][:1500], 'business_experience':preferences},
-                                asset_bytes(store, asset))['review']
-        except Exception as exc:
-            logging.getLogger(__name__).exception('Cover candidate review failed for %s', job['id'])
-            review = {'pass': None, 'reason': '视觉检查不可用：' + str(exc), 'issues': []}
-        job['rounds'].append({'asset_id': asset, 'background': job.get('background'), 'design': job['design'], 'reason': choice['reason'], 'review': review})
-        job['asset_id'] = asset
+    run_rounds(store, job, brief, reference, body_images, excluded)
+
+
+def render_round(store, job, brief, image):
+    from .visual_sets import asset_bytes
+
+    choice = model_step(
+        store, job, "design", brief, asset_bytes(store, image) if image else None
+    )
+    check_current(store, job)
+    if brief["choose_first_image"]:
+        decision = choice.get("cover_choice")
+        if decision not in ("use_first", "design_new"):
+            raise ValueError("封面设计未返回首图判断")
+        job.update(cover_choice=decision, choice_reason=choice["reason"])
+        if decision == "use_first":
+            job.update(state="completed", asset_id=image, background=None)
+            return None
+    job.update(design=choice["design"], panel=choice["panel"])
+    prompt = choice.get("background_prompt")
+    if job["mode"] == "ai" and brief["image_model"] and prompt:
+        jobs.reserve_dispatch(store, job)
+        job["background"] = engine.generate_background(store, prompt)
+        job["dispatch_pending"] = False
         with store.connection() as db:
             jobs.save(db, job)
+    return engine.render(store, job), choice["reason"]
+
+
+def review_round(store, job, brief, asset, reason):
+    from .cover_assessment import assess, remember_suggestions
+    from .visual_sets import asset_bytes
+    from .outcomes import StageSkipped
+
+    check_current(store, job)
+    context = {
+        "title": brief["title"],
+        "subtitle": brief.get("subtitle", ""),
+        "body": brief["body"][:1500],
+        "business_experience": brief.get("business_experience", []),
+    }
+    try:
+        raw = model_step(store, job, "review", context, asset_bytes(store, asset))[
+            "review"
+        ]
+        review = assess(raw)
+    except StageSkipped:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).exception(
+            "Cover candidate review failed for %s", job["id"]
+        )
+        review = {
+            "pass": None,
+            "reason": "视觉检查不可用：" + str(exc),
+            "issues": [],
+            "decision": "unavailable",
+        }
+    job["rounds"].append(
+        {
+            "asset_id": asset,
+            "background": job.get("background"),
+            "design": job["design"],
+            "panel": job["panel"],
+            "reason": reason,
+            "review": review,
+        }
+    )
+    job["asset_id"] = asset
+    with store.connection() as db:
+        jobs.save(db, job)
+    check_current(store, job)
+    remember_suggestions(store, job, job["rounds"][-1])
+    return review
+
+
+def run_rounds(store, job, brief, reference, body_images, excluded):
+    from .cover_assessment import MAX_ATTEMPTS, best, choose
+    from .outcomes import StageSkipped
+
+    job["rounds"] = []
+    for attempt in range(MAX_ATTEMPTS):
         check_current(store, job)
-        if review.get('pass') is True and not review.get('issues'):
-            job['state'] = 'completed'
+        polishing = best(job) is not None
+        if polishing:
+            # Minor adjustments are layout-only, reusing the current background.
+            brief["image_model"] = False
+        brief["choose_first_image"] = bool(body_images and attempt == 0)
+        image = body_images[0] if brief["choose_first_image"] else reference
+        try:
+            rendered = render_round(store, job, brief, image)
+        except StageSkipped:
+            raise
+        except Exception as exc:
+            if not polishing or job.get("dispatch_pending"):
+                raise
+            job["revision_error"] = str(exc)[:800]
+            choose(store, job, "优化未完成，保留已通过评审的封面")
             return
-        if review.get('pass') is None:
-            raise ValueError(review['reason'])
-        if len(job['rounds']) > 1 and review.get('issues') and review['issues'] == job['rounds'][-2]['review'].get('issues'):
-            raise ValueError('修订后同一问题仍然存在，请查看两版候选')
-        brief.update(previous=job['design'], review=review, has_background=bool(job.get('background')))
-    raise ValueError('封面两轮修订后仍未通过，请查看评审详情')
+        if rendered is None:
+            return
+        asset, reason = rendered
+        if asset in excluded or any(row["asset_id"] == asset for row in job["rounds"]):
+            if polishing:
+                choose(store, job, "优化未产生新版本，保留原封面")
+                return
+            if asset in excluded and attempt + 1 < MAX_ATTEMPTS:
+                brief.setdefault("avoid_designs", []).append(job["design"])
+                continue
+            raise ValueError(
+                "这次没有生成不同的封面，请再试一次"
+                if asset in excluded
+                else "候选封面没有变化，请人工核对上一轮意见"
+            )
+        review = review_round(store, job, brief, asset, reason)
+        if finish_round(store, job, review, polishing, attempt + 1 == MAX_ATTEMPTS):
+            return
+        brief.update(
+            previous=job["design"],
+            review=review,
+            has_background=bool(job.get("background")),
+        )
+        if review["decision"] == "redesign":
+            brief.setdefault("avoid_designs", []).append(job["design"])
+
+
+def finish_round(store, job, review, polishing, at_limit):
+    from .cover_assessment import choose
+
+    if review["decision"] == "block":
+        if polishing:
+            return choose(store, job, "优化版被拦截，保留此前合格的封面")
+        raise ValueError("封面已拦截，需人工处理：" + "；".join(review["issues"]))
+    if review["decision"] == "accept":
+        return choose(store, job, "封面达到 90 分，结束评审")
+    if polishing:
+        return choose(
+            store,
+            job,
+            "优化结束，采用评分最高的合格封面"
+            if review["pass"]
+            else "优化版未通过，保留已通过评审的封面",
+        )
+    if review["pass"] is None:
+        raise ValueError(review["reason"])
+    if (
+        len(job["rounds"]) > 1
+        and review["issues"]
+        and review["issues"] == job["rounds"][-2]["review"]["issues"]
+    ):
+        raise ValueError("修订后同一问题仍然存在，请查看两版候选")
+    if at_limit:
+        if choose(store, job, "已达到修订上限，采用合格封面"):
+            return True
+        raise ValueError("封面两轮修订后仍未通过，请查看评审详情")
+    return False
 
 
 def candidate(store, kind, identity, revision, title, *, automatic, purpose='', subtitle='', manuscript_body='', previous=None):
@@ -164,7 +265,9 @@ def candidate(store, kind, identity, revision, title, *, automatic, purpose='', 
                                 'revision': revision, 'title': title, 'subtitle': subtitle, 'excerpt': manuscript_body[:6000], 'mode': 'reuse' if reuse else 'ai', 'previous': previous},
                         automatic=automatic, synchronous=True)
     if automatic and kind == 'content' and result['state'] == 'failed':
-        result = title_fallback(store, result)
+        from .cover_assessment import allow_template
+        if allow_template(result):
+            result = title_fallback(store, result)
     if result['state'] != 'completed':
         raise ValueError(result.get('error') or '封面设计尚未完成')
     from .designer_apply import verified

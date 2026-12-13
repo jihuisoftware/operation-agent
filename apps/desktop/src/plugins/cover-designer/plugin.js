@@ -1,5 +1,26 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 
+const dimensions = { readability: '可读性', layout: '布局', relevance: '主题贴合', consistency: '风格一致' }
+
+function ReviewRound({round, number, selected, image, select}) {
+  const { review } = round
+  const scored = typeof review.score === 'number'
+  const grade = scored ? ' · ' + review.score + ' 分' : ''
+  const label = review.blocked ? '已拦截' : selected ? '已选用' : review.pass ? '合格' : review.pass === null ? '未评完' : '未通过'
+  return h('article', {className:'space-y-2 border-t py-3'},
+    h('h4',{className:'font-medium'},'第 ' + number + ' 轮' + grade + ' · ' + label),
+    image(round.asset_id),
+    scored && review.scores && h('p', null, Object.entries(dimensions).map(([key,title])=>{
+      const value = review.scores[key]
+      return title + ' ' + (value?.score ?? value)
+    }).join(' · ')),
+    h('p',null, [round.design?.template, round.reason].filter(Boolean).join(' · ')),
+    h('p',null, review.reason),
+    ...(review.issues || []).map((issue,i)=>h('p',{key:'issue'+i},'问题 · ' + issue)),
+    ...(review.suggestions || []).map((note,i)=>h('p',{key:'note'+i},'审美建议 · ' + note)),
+    !review.blocked && !selected && select)
+}
+
 function Designer({ title: originalTitle, latest, detail, start, apply, image }) {
   const [title, setTitle] = useState(originalTitle)
   const [subtitle, setSubtitle] = useState('')
@@ -87,10 +108,15 @@ function Designer({ title: originalTitle, latest, detail, start, apply, image })
       () => generate(mode), mode !== 'ai' && (!file || !authorized)),
     mode !== 'upload' && job?.background && button('复用上张底图重新排版', () => generate('reuse')),
     pending && h('p',{role:'status'},'正在生成，稍后可回到本稿查看'),
-    job?.rounds?.length > 0 && h('details',null,h('summary',null,'查看评审详情'),...job.rounds.map((round,i)=>h('div',{key:i},
-      h('p',null,'第 '+(i+1)+' 轮 · '+round.design.template+' · '+round.reason),
-      image(round.asset_id), h('p',null,round.review.reason),
-      !pending && !round.review.pass && button('人工选用这一版',()=>perform(async()=>{await apply(job.id,round.asset_id);setNotice('已选用，待人工审核')})), ...(round.review.issues || []).map((issue,n)=>h('p',{key:n},String(issue)))))),
+    job?.selection_reason && h('p', {role:'status'}, '已选第 ' + job.selected_round + ' 轮 · ' + job.selection_reason),
+    job?.rounds?.length > 0 && h('details', null, h('summary', null, '查看评审详情'),
+      h('p', {className:'text-xs text-muted-foreground'}, '四项等权平均。90 分起直接采用，80 至不足 90 分可优化一次，低于 80 分重新设计。严重问题直接拦截。'),
+      ...job.rounds.map((round,i)=>h(ReviewRound,{key:round.asset_id, round, number:i+1,
+        selected:job.selected_round===i+1, image,
+        select:pending ? null : button('人工选用这一版',()=>perform(async()=>{
+          await apply(job.id,round.asset_id)
+          setNotice('已选用，待人工审核')
+        }))}))),
     job?.error && h('p',{role:'alert'}, job.error),
     job?.state === 'completed' && h('div', null, h('p',null,'候选封面'), image(job.asset_id),
       button('应用这张候选封面',()=>perform(async()=>{await apply(job.id);setNotice('封面已应用')}))),
