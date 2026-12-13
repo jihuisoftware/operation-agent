@@ -114,6 +114,7 @@ import { pluginDecisions, profiles, skills, toolsets } from './bridge'
 import { composerHost } from './composer'
 import { beginHydrationBackgroundSync } from './hydration-sync'
 import { i18nHost } from './i18n'
+import { focusOpenOrigin } from './open-origin'
 import { planPluginOpenSession } from './plugin-open-session-plan'
 import {
   type PluginProfileRequestOptions,
@@ -312,6 +313,8 @@ export interface PluginOpenSessionOptions {
 }
 
 export interface PluginNewChatOptions {
+  /** Focus the matching open draft in this exact route before creating a new tile. */
+  reuseOpenOrigin?: boolean
   firstMessage?: { toolsets?: string[]; cwd?: string; origin: PluginChatOrigin; requestId: string }
   workspaceMode?: WorkspaceMode
   workspaceOwnerKey?: string
@@ -1232,6 +1235,7 @@ export const host = {
     if (options.firstMessage) {
       const open = $newSessionTabAction.get()
       if (!open || !profile || typeof profile === 'string') throw new Error('无法打开指定配置空间的对话')
+      if (options.reuseOpenOrigin && focusOpenOrigin(options.firstMessage.origin, profile)) return
       return open({ ...options.firstMessage, route: profile })
     }
     if (options.workspaceMode === 'bots') {
@@ -1981,4 +1985,5 @@ export { atom, computed } from 'nanostores'
  *  message text as a preview instead of raw Markdown source. */
 export { Streamdown } from 'streamdown'
 
+export {useChatIdentity, type ChatIdentity} from '@/lib/chat-identity'
 export { useChatSurface } from './chat-surface'

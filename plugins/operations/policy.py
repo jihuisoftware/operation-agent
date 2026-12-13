@@ -8,7 +8,7 @@ from .business_themes import validate_business_selection
 from .model_budget_settings import DEFAULT_CALLS, POLICY_DEFAULTS, topic_config, validate as validate_model_budget
 
 LIMITS = {"source": 10_000, "publish": 1, "comment": 5, "reply": 20, "dm": 10, "follow": 5}
-DEFAULT = {"schema_version": 5, "modules": {k: False for k in TIMES}, "enabled": False, "paused": False, "topic": "", "audience": "", "goal": "",
+DEFAULT = {"schema_version": 5, "manual_confirmation": False, "modules": {k: False for k in TIMES}, "enabled": False, "paused": False, "topic": "", "audience": "", "goal": "",
            "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "account_id": "", "timezone": "Asia/Shanghai",
            "sources": [], "rss_sources": [], "keywords": [], "knowledge": [], "follow_terms": [],
            "notification_platforms": ["xiaohongshu"], "receive_reactions": True, "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
@@ -76,7 +76,7 @@ def validate_policy(value):
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or
                                 any(type(v) is not bool for v in receive.values())):
         raise ValueError('消息接收开关无效')
-    for key in ("enabled", "paused"):
+    for key in ("enabled", "paused", "manual_confirmation"):
         if not isinstance(result[key], bool):
             raise ValueError(f"{key} 必须是布尔值")
     for key in ("topic", "audience", "goal", "style", "account_id", "deadline", "brand", "business_theme", "business_subtype"):

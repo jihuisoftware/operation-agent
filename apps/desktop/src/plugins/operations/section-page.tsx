@@ -2,10 +2,12 @@ import { Button, Codicon, host, type PluginContext, useValue } from '@hermes/plu
 import { lazy, Suspense } from 'react'
 import { Navigate, useLocation, useSearchParams } from 'react-router'
 
+import { openWriter } from './writing/navigation'
 import { useOwnerContext } from './use-owner-context'
 
 const DirectMessages = lazy(() => import('./direct-messages').then(m => ({ default: m.DirectMessages })))
 const MessagePage = lazy(() => import('./message-page').then(m => ({ default: m.MessagePage })))
+const WorkGallery = lazy(() => import('./work-gallery').then(m => ({ default: m.WorkGallery })))
 const WritingList = lazy(() => import('./writing/list').then(m => ({ default: m.WritingList })))
 const SourceLibrary = lazy(() => import('./source-library').then(m => ({ default: m.SourceLibrary })))
 const OrganizedLibrary = lazy(() => import('./organized-library').then(m => ({ default: m.OrganizedLibrary })))
@@ -17,7 +19,7 @@ const BusinessFiles = lazy(() => import('./business-files').then(m => ({ default
 const BusinessPage = lazy(() => import('./business-page').then(m => ({ default: m.BusinessPage })))
 export const sections = {
   materials: {
-    title: '资料',
+    title: '运营资料',
     icon: 'library',
     tabs: [
       ['sources', '采集来源'],
@@ -28,7 +30,7 @@ export const sections = {
     ]
   },
   analysis: {
-    title: '分析',
+    title: '运营报告',
     icon: 'graph',
     tabs: [
       ['analytics', '数据分析'],
@@ -36,19 +38,20 @@ export const sections = {
     ]
   },
   content: {
-    title: '内容',
+    title: '内容作品',
     icon: 'file-media',
     tabs: [
+      ['all', '全部'],
+      ['writing', '草稿'],
       ['drafts', '待审核'],
       ['needs_work', '待完善'],
       ['pending', '已排期'],
       ['published', '发布记录'],
-      ['topics', '选题'],
-      ['writing', '写作草稿'],
+      ['topics', '选题']
     ]
   },
   interactions: {
-    title: '互动',
+    title: '用户互动',
     icon: 'comment-discussion',
     tabs: [
       ['messages', '消息处理'],
@@ -59,7 +62,10 @@ export const sections = {
 }
 export type Section = keyof typeof sections
 
-interface SectionProps { ctx: PluginContext; section: Section }
+interface SectionProps {
+  ctx: PluginContext
+  section: Section
+}
 
 export function SectionPage(props: SectionProps) {
   const [params] = useSearchParams()
@@ -95,6 +101,11 @@ function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
     <header className="flex flex-wrap items-center gap-2 p-4">
       <Codicon name={config.icon} />
       <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
+      {section === 'analysis' && (
+        <Button variant="outline" onClick={() => host.navigate('/overview?tab=reports')}>
+          查看运营日报
+        </Button>
+      )}
       {section === 'interactions' && (
         <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'direct' ? 'messages' : 'direct')}>
           {tab === 'direct' ? '返回消息列表' : '私信'}
@@ -106,9 +117,12 @@ function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
         </Button>
       )}
       {section === 'content' && (
-        <Button onClick={() => host.navigate('/artifacts')} variant="ghost">
-          成果文件
-        </Button>
+        <>
+          <Button variant="ghost" onClick={() => host.navigate('/artifacts')}>
+            成果文件
+          </Button>
+          <Button onClick={() => openWriter()}>新建作品</Button>
+        </>
       )}
     </header>
   )
@@ -126,41 +140,49 @@ function SectionContent({ ctx, section }: SectionProps) {
 
   const [params, setParams] = useSearchParams()
   const config = sections[section]
-  const tab = selectedTab(section, params.get('tab'))
+  const tab = selectedTab(
+    section,
+    params.get('tab') ?? (section === 'content' && params.has('record') ? 'drafts' : null)
+  )
 
   const selectTab = (key: string) =>
     setParams(previous => {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) { next.delete(field) }
+      for (const field of ['record', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
+        next.delete(field)
+      }
 
       return next
     })
 
-  const selectPublicationStatus = (value: string) => setParams(previous => {
-    const next = new URLSearchParams(previous)
-    for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) next.delete(key)
-    if (value !== 'all') next.set('status', value)
-    return next
-  })
+  const selectPublicationStatus = (value: string) =>
+    setParams(previous => {
+      const next = new URLSearchParams(previous)
+      for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) next.delete(key)
+      if (value !== 'all') next.set('status', value)
+      return next
+    })
 
   return (
     <main className="flex h-full min-w-0 flex-col" key={JSON.stringify(owner)}>
       <SectionHeader section={section} tab={tab} selectTab={selectTab} />
-      {section !== 'interactions' && <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
-        {config.tabs.map(([key, label]) => (
-          <Button
-            aria-pressed={tab === key}
-            key={key}
-            onClick={() => selectTab(key)}
-            size="sm"
-            variant={tab === key ? 'secondary' : 'ghost'}
-          >
-            {label}
-          </Button>
-        ))}
-      </nav>}
+      {section !== 'interactions' && (
+        <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
+          {config.tabs.map(([key, label]) => (
+            <Button
+              aria-pressed={tab === key}
+              key={key}
+              onClick={() => selectTab(key)}
+              size="sm"
+              variant={tab === key ? 'secondary' : 'ghost'}
+            >
+              {label}
+            </Button>
+          ))}
+        </nav>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
         <Suspense
           fallback={
@@ -169,44 +191,81 @@ function SectionContent({ ctx, section }: SectionProps) {
             </p>
           }
         >
-          {section === 'analysis' ? (
-            <AnalysisPage
-              ctx={bound}
-              initialReport={params.get('record') || ''}
-              key={params.toString()}
-              stage={tab as 'analytics' | 'industry'}
-            />
-          ) : tab === 'direct' ? <DirectMessages ctx={bound} /> : tab === 'messages' ? <MessagePage ctx={bound} /> : tab === 'sources' ? (
-            <SourceLibrary
-              ctx={bound}
-              initialQuery={params.get('q') || ''}
-              initialSelected={params.get('record')}
-              key={params.toString()}
-            />
-          ) : tab === 'organized' ? (
-            <OrganizedLibrary
-              ctx={bound}
-              initialCategory={params.get('category') || ''}
-              initialQuery={params.get('q') || ''}
-              key={params.toString()}
-            />
-          ) : tab === 'topics' ? (
-            <TopicsPanel ctx={bound} />
-          ) : tab === 'writing' ? <WritingList ctx={bound} /> : section === 'content' ? (
-            <ContentLibrary initialCursor={params.get('before')} focusId={params.get('focus')} onStatusChange={selectPublicationStatus} ctx={bound} initialStatus={params.get('status')} key={params.toString()} record={params.get('record') || ''} tab={tab} />
-          ) : tab === 'files' ? <BusinessFiles ctx={bound} /> : tab === 'business' ? (
-            <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
-          ) : (
-            <LibraryPage
-              ctx={bound}
-              filter={section === 'materials' ? '' : tab}
-              key={params.toString()}
-              record={params.get('record') || ''}
-              section={section === 'materials' ? 'assets' : section}
-            />
-          )}
+          <SectionPanel
+            section={section}
+            tab={tab}
+            bound={bound}
+            params={params}
+            selectPublicationStatus={selectPublicationStatus}
+          />
         </Suspense>
       </div>
     </main>
+  )
+}
+
+interface PanelProps {
+  section: Section
+  tab: string
+  bound: PluginContext
+  params: URLSearchParams
+  selectPublicationStatus: (value: string) => void
+}
+
+function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: PanelProps) {
+  return section === 'analysis' ? (
+    <AnalysisPage
+      ctx={bound}
+      initialReport={params.get('record') || ''}
+      key={params.toString()}
+      stage={tab as 'analytics' | 'industry'}
+    />
+  ) : tab === 'direct' ? (
+    <DirectMessages ctx={bound} />
+  ) : tab === 'messages' ? (
+    <MessagePage ctx={bound} />
+  ) : tab === 'sources' ? (
+    <SourceLibrary
+      ctx={bound}
+      initialQuery={params.get('q') || ''}
+      initialSelected={params.get('record')}
+      key={params.toString()}
+    />
+  ) : tab === 'organized' ? (
+    <OrganizedLibrary
+      ctx={bound}
+      initialCategory={params.get('category') || ''}
+      initialQuery={params.get('q') || ''}
+      key={params.toString()}
+    />
+  ) : tab === 'topics' ? (
+    <TopicsPanel ctx={bound} />
+  ) : tab === 'all' ? (
+    <WorkGallery ctx={bound} />
+  ) : tab === 'writing' ? (
+    <WritingList ctx={bound} />
+  ) : section === 'content' ? (
+    <ContentLibrary
+      initialCursor={params.get('before')}
+      focusId={params.get('focus')}
+      onStatusChange={selectPublicationStatus}
+      ctx={bound}
+      initialStatus={params.get('status')}
+      key={params.toString()}
+      record={params.get('record') || ''}
+      tab={tab}
+    />
+  ) : tab === 'files' ? (
+    <BusinessFiles ctx={bound} />
+  ) : tab === 'business' ? (
+    <BusinessPage ctx={bound} importMetrics={params.get('import') === 'metrics'} />
+  ) : (
+    <LibraryPage
+      ctx={bound}
+      filter={section === 'materials' ? '' : tab}
+      key={params.toString()}
+      record={params.get('record') || ''}
+      section={section === 'materials' ? 'assets' : section}
+    />
   )
 }

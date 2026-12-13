@@ -303,7 +303,13 @@ def read_tool(directory, root, args, call_id, turn_id):
         )
     targets = authorize_targets(directory, root, args.get("topic_ids"))
     if action in ("scope", "topics"):
-        return {"scope": scopes.resolve(directory, root)[0], "topics": targets}
+        kind,businesses,_=scopes.resolve(directory,root)
+        result={"scope":kind,"topics":targets}
+        if kind=="business":
+            from .business_assistant import describe
+            with directory.connection() as db:
+                result["business"]=describe(directory,db,businesses[0])
+        return result
     if action == "receipts":
         with directory.connection() as db:
             return [

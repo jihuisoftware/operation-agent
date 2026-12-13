@@ -18,12 +18,13 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
       <header className="mb-5 space-y-2">
         <h1 className="text-xl font-semibold">运营平台</h1>
         <p className="text-muted-foreground">
-          在任务运行前检查常用平台的登录情况。检查或登录只接管网页，采集和分析仍可继续；完成后在运营画面点击结束接管。
+          登录后核对账号和支持的操作。完成验证后点击「结束接管」。
         </p>
       </header>
-      <AccountCalendar ctx={ctx} key={'calendar:'+JSON.stringify(loginOwner)} />
       <PlatformLoginsPanel ctx={ctx} key={JSON.stringify(loginOwner)} owner={loginOwner} />
       <AccountCandidates ctx={bound} key={ownerKey(owner)} />
+      <details className="mt-4"><summary className="cursor-pointer font-medium">账号发布时段与每日上限</summary>
+      <AccountCalendar ctx={ctx} key={'calendar:'+JSON.stringify(loginOwner)} /></details>
     </section>
   )
 }

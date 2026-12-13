@@ -119,6 +119,7 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
       {policy.publish_method === 'computer_use' && (
         <p className="text-xs text-muted-foreground">每步将当前发布页截图发送给已配置的视觉模型，由模型选择操作和位置。上传和填写使用已审核稿件。</p>
       )}
+      <label className="flex items-center gap-2"><Checkbox checked={Boolean(policy.manual_confirmation)} onCheckedChange={v=>change({...policy,manual_confirmation:v===true})}/>稿件与评论逐项人工确认</label>
       <ModuleFields onChange={change} policy={policy} />
       {['publish', 'comments', 'dm', 'follow'].some(name => policy.modules[name]) && (
         <AccountSelection onChange={change} policy={policy} />

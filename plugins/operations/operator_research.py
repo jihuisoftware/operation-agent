@@ -334,7 +334,11 @@ def memory_input(store, day, instruction, data):
     )
     from .operating_goals import context as objectives
     scope = store.scope
+    from .business_assistant import profile
+    with store.workspace.connection() as db:
+        assistant=profile(db,scope["business_id"])
     context = {
+        "assistant_style":assistant.get("style",""),
         "business_id": scope["business_id"],
         "name": scope["business_name"],
         "topic_id": scope["id"],

@@ -134,6 +134,20 @@ describe('ChatSidebar navigation activity', () => {
     }
   })
 
+  it('keeps old sessions and projects available behind a workspace disclosure', () => {
+    const dispose = registry.register({area: SIDEBAR_NAV_PREFS_AREA, id: 'group-history', data: {sessionListLabel:'会话历史与项目'}})
+    try {
+      renderSidebar('/', 'chat')
+      const toggle = screen.getByRole('button',{name:'会话历史与项目'})
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText('Tile one')).toBeTruthy()
+    } finally {
+      act(() => dispose())
+    }
+  })
+
   it('keeps shortcuts visible while overflow routes open from More and follow registration', async () => {
     const navigate = vi.fn()
     const dispose = registry.register({

@@ -31,7 +31,7 @@ async def request_scope(request: Request):
         directory = Workspaces()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile', '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
         yield
         return
     try:
@@ -51,7 +51,16 @@ async def request_scope(request: Request):
 def catalog():
     from ..business_run import stop_receipt
     directory = Workspaces()
-    return {**directory.catalog(), 'last_stop': stop_receipt(directory)}
+    from ..business_assistant import KEY
+    result=directory.catalog()
+    with directory.connection() as db:
+        profiles={row[0]:json.loads(row[1]) for row in db.execute(
+            "SELECT business_id,data FROM resources WHERE kind='operator_setting' AND id=?",(KEY,)
+        )}
+    for item in result['businesses']:
+        if item['id'] in profiles:
+            item['assistant']=profiles[item['id']]
+    return {**result, 'last_stop': stop_receipt(directory)}
 
 
 @router.put('/workspaces/selection')

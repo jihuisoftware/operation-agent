@@ -65,7 +65,7 @@ export function OwnedOverview({
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold">首页</h1>
+            <h1 className="text-xl font-semibold">运营总览</h1>
             <Badge variant="muted">
               <Codicon name="account" />
               {owner.profile || 'default'}
@@ -79,7 +79,7 @@ export function OwnedOverview({
           </div>
         </header>
         {stopped && <p role="status">最近停止「{stopped.name}」：已停排 {stopped.unscheduled} 篇，已撤销 {stopped.cancelled} 项，{stopped.unresolved} 项待核对</p>}
-        <Open to="/operator">今日计划与运营经验</Open>
+        <Open to="/operator">工作计划</Open>
         <WorkspaceSummary ctx={workspaceCtx} key={String(showSummary)} showAll={showSummary} />
         {error && (
           <p className="text-destructive" role="alert">

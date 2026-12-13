@@ -204,13 +204,14 @@ def listing(store, before=''):
                 SELECT id AS storage_id,json_extract(data,'$.id') AS id,json_extract(data,'$.title') AS title,
                        json_extract(data,'$.updated') AS updated,json_extract(data,'$.revision') AS revision,
                        json_extract(data,'$.last_submission.content_id') AS content_id,
+                       {ARTICLE_ID} AS article_id,json_extract(data,'$.cover_asset_id') AS cover_asset_id,
                        COALESCE('article:' || {ARTICLE_ID},objects.id) AS family
                 FROM objects WHERE kind='writing_draft' AND json_extract(data,'$.archived')=0
                 AND coalesce(json_extract(data,'$.has_content'),writing_has_content(data))
             ), ranked AS (
                 SELECT *,row_number() OVER (PARTITION BY family ORDER BY updated DESC,storage_id DESC) AS position FROM drafts
             )
-            SELECT id,title,updated,revision,content_id FROM ranked
+            SELECT id,title,updated,revision,content_id,article_id,cover_asset_id FROM ranked
             WHERE position=1 AND (?='' OR updated||storage_id<?)
             ORDER BY updated DESC,storage_id DESC LIMIT 31
         """, (before, before)).fetchall()

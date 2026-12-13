@@ -81,6 +81,9 @@ def bind(directory, root, businesses, kind, *, origin=None):
         raise ValueError("业务范围无效")
     with directory.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if kind=="business" and origin:
+            from .business_assistant import require_current
+            require_current(directory,db,ids[0])
         if db.execute(
             "SELECT 1 FROM topic_chats WHERE session_id=?", (root,)
         ).fetchone():

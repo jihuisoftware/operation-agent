@@ -2,7 +2,7 @@ import { type CronBlueprintOwner, type PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 export interface OperationScope { business_id: string; topic_id: string }
-export interface WorkspaceBusiness { folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string }
+export interface WorkspaceBusiness { assistant?:import('./business-chat').AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number }
 export interface WorkspaceCatalog { run_epoch?: number; last_stop?: {name:string; unscheduled:number; cancelled:number; unresolved:number} | null; current_business_id?: string | null; businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
@@ -77,7 +77,7 @@ export function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
     const current = $workspaces.get()[key]?.selected
 
     const topic = catalog.topics.find(t => t.id === current?.topic_id && t.business_id === current.business_id)
-      || catalog.topics.find(t => t.id === catalog.selection?.topic_id && t.business_id === catalog.selection.business_id)
+      || catalog.topics.find(t => t.id === catalog.selection?.topic_id && t.business_id === catalog.selection.business_id && (!catalog.current_business_id || t.business_id === catalog.current_business_id) && !t.archived)
       || catalog.topics.find(t => t.business_id === catalog.current_business_id && !t.archived)
       || catalog.topics[0]
 

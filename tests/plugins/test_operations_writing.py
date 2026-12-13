@@ -188,7 +188,12 @@ def test_opening_article_again_resumes_saved_edits_but_copy_stays_separate(cover
     drafts.save(store, first, request(**{**drafts.fields(stored), 'title': '我的未提交修改'}, expected_revision=1))
     copy = drafts.create(store, request(copy_from=first))
     assert drafts.detail(store, open_article(0))['title'] == '我的未提交修改'
-    assert {r['id'] for r in drafts.listing(store)['items']} == {first, copy['id']}
+    rows = {r['id']: r for r in drafts.listing(store)['items']}
+    assert set(rows) == {first, copy['id']}
+    assert rows[first]['article_id'] == parent['id']
+    assert rows[first]['cover_asset_id'] == stored['cover_asset_id']
+    assert rows[first]['content_id'] is None
+    assert rows[copy['id']]['article_id'] is None
     submission.submit(store, first, request(expected_revision=2, version=1))
     assert open_article(0) == first
 

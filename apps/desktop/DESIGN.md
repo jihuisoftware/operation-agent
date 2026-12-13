@@ -45,11 +45,13 @@ one-off at the call site.
 
 ## Information architecture
 
-- **Creation is the primary window’s cold-start surface.** Open a fresh editor on ordinary launch.
-  During that window’s lifetime, returning to 创作 restores the editor for the current topic. Explicit deep links keep their destination.
-- **Seven primary destinations:** 首页, 任务, 资料, 分析, 内容, 互动, 创作. The single-line workspace
-  picker above them opens the business/topic directory. The footer keeps AI 助手 and 账号
-  alongside 更多, which contains 设置, Token 用量, 扩展工具 and development-only 任务调试.
+- **Ordinary launch opens the active business conversation.** A fresh workspace offers onboarding, a writing trial and the offline demo. A stopped business stays stopped. Explicit deep links keep their destination.
+  内容作品 opens the gallery. 新建作品 and existing editor links use the dedicated writing route.
+- **Business conversations live under 我的业务.** The active business opens its existing conversation.
+  历史业务 opens a read-only transcript. The topic picker still opens the business directory.
+  工作计划, 内容作品, 用户互动, 运营报告 and 运营资料 are the daily destinations. 会话历史与项目
+  expands on request or via the session search shortcut. The footer keeps 运营平台, 设置 and 更多.
+  更多 contains 运营总览, 任务与执行记录, the board, 新建通用会话, 扩展工具 and development-only 任务调试.
   Core navigation consumes contribution preferences and the registered activity indicators.
 - **Tasks group running, upcoming and history, including the scoped operations ledger.** Upcoming steps keep their independent cancellation;
   cancelling a pending occurrence does not undo a started step. Ordinary Cron tasks remain manageable.
@@ -84,6 +86,10 @@ selections remain authoritative for new chats unless a desktop default is set.
 Navigation must preserve context. A background session finishing, a tool result
 arriving, or a project refresh may update badges and cached data; it must not
 replace the foreground transcript or steal focus.
+
+## Business assistant portraits
+
+Use the shared AssistantAvatar for business identities. Default logical diameters are 32 for the current business, 24 for past businesses, 36 for the chat header, 28 for a response group, 64 for a welcome, 24 for a byline, 20 for a notice and 96 for personal details. Compact sizes follow the container. Each response group owns at most one portrait. The transcript, approvals and tools keep their existing rendering and actions. Never infer the identity of a split pane from the selected sidebar business. Keep the app icon for system notifications and the severity indicator for errors.
 
 ## Surfaces & elevation
 

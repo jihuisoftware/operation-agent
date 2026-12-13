@@ -2,6 +2,7 @@ import { Button, type PluginContext, host } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 import type { Policy } from './types'
 import { scopePath, type OperationScope } from './workspace-state'
+import { Problem } from './simple-problem'
 import { writingPath } from './writing/navigation'
 
 interface Result {
@@ -54,8 +55,9 @@ export function WritingTrial({ ctx, policy, version, ready, scope, navigate = ho
   }
   const busy = pending || result.state === 'running'
   return (
-    <section className="space-y-2" aria-label="单次试写">
-      <p>只生成一篇文字草稿，不开启每日运营或联系用户。会使用当前模型额度，可能产生费用。</p>
+    <section className="space-y-2 rounded-lg bg-muted/50 p-4" aria-label="单次试写">
+      <h3 className="font-medium">先看看效果</h3>
+      <p className="text-muted-foreground">只写一篇文字草稿，不会开启每日运营或联系用户。使用 AI 服务可能产生费用。</p>
       <div className="flex flex-wrap items-center gap-2">
         {!busy && !result.draft && !result.state && !error && (
           <Button disabled={!topic.trim() || ready === false || policy.paused} onClick={() => void submit('write')}>
@@ -90,7 +92,7 @@ export function WritingTrial({ ctx, policy, version, ready, scope, navigate = ho
       {result.draft && <p>已保存到「创作」，提交前请核实内容并添加引用来源。</p>}
       {result.state === 'cancelled' && <p>已取消，已发出的模型请求可能计费。</p>}
       {result.state === 'unknown' && <p role="alert">未确认模型结果，请先查看用量和草稿，系统不会自动重试。</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <Problem error={error} navigate={navigate} />}
     </section>
   )
 }

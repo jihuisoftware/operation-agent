@@ -1,6 +1,7 @@
 import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { AssistantAvatar } from './assistant-avatar'
 import { type ActiveBrowserExecution, runBrowserCommand } from './browser-command'
 import { browserDockStyle, useBrowserDock } from './browser-dock'
 import type { ExecutionBlock } from './browser-execution'
@@ -36,9 +37,16 @@ function loginBusy(owner: WorkerOwner) {
 
 interface ReportNotice { id: string; day: string; label?: string; record_id?: string; scope?: OperationScope }
 
-function reportNotice(report: ReportNotice | null | undefined, previous: string, disposed: boolean, owner: WorkerOwner) {
+function noticeIdentity(ctx:PluginContext,owner:WorkerOwner,scope?:OperationScope){
+  if(!scope)return {}
+  const business=$workspaces.get()[ownerKey(owner)]?.catalog?.businesses.find(b=>b.id===scope.business_id)
+  if(!business)return {}
+  return {title:business.name+' · '+(business.assistant?.name||'业务助手'),identity:<AssistantAvatar ctx={ctx} business={business.id} profile={business.assistant} owner={owner} size={20} kind="notice"/>}
+}
+
+function reportNotice(ctx:PluginContext,report: ReportNotice | null | undefined, previous: string, disposed: boolean, owner: WorkerOwner) {
   if (disposed || !report || report.id === previous) { return previous }
-  host.notify({ kind: 'info', message: `${report.label || ''} · ${report.day} 运营日报已生成，请到首页查看`, action: recordAction(owner, report.scope, `/overview?tab=reports&record=${encodeURIComponent(report.record_id || report.id)}`) })
+  host.notify({ kind: 'info', ...noticeIdentity(ctx,owner,report.scope), message: `${report.label || ''} · ${report.day} 运营日报已生成，请到首页查看`, action: recordAction(owner, report.scope, `/overview?tab=reports&record=${encodeURIComponent(report.record_id || report.id)}`) })
 
   return report.id
 }
@@ -173,7 +181,7 @@ function Worker({
               const destination = reminder.report_id
                 ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
                 : '/operator'
-              host.notify({ kind: 'info', message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
+              host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
               reminders.add(reminder.id)
             }
             acknowledged.push(reminder.id)
@@ -184,9 +192,9 @@ function Worker({
           setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
         }
 
-        reportSeen = reportNotice(result.latest_report, reportSeen, disposed, scope)
+        reportSeen = reportNotice(ctx,result.latest_report, reportSeen, disposed, scope)
 
-        publishNotices(result.publication_notices, noticeSeen, disposed, scope)
+        publishNotices(ctx,result.publication_notices, noticeSeen, disposed, scope)
 
         if (!result.command || disposed || running) {
           return
@@ -322,6 +330,7 @@ function OwnedAccountWorker({ ctx, owner, accountId, businessId, topicId, visibl
 }
 
 function publishNotices(
+  ctx:PluginContext,
   notices: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[] | undefined,
   seen: Set<number | string>,
   disposed: boolean,
@@ -339,6 +348,7 @@ function publishNotices(
     seen.add(notice.id)
     host.notify({
       kind: 'info',
+      ...noticeIdentity(ctx,owner,notice.scope),
       action: recordAction(owner, notice.scope, `/content?tab=published&record=${encodeURIComponent(notice.action_id)}`),
       message: `${notice.label || ''} · 发布审核${notice.platform === 'published' ? '已通过' : '未通过'}，请到内容页查看对应记录（${notice.action_id.slice(0, 8)}）`
     })

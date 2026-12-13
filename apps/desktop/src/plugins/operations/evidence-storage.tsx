@@ -34,7 +34,7 @@ const labels: Record<string, string> = {
 }
 const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(2)} MB`
 
-export function EvidenceStorage({ ctx }: { ctx: PluginContext }) {
+export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?:boolean }) {
   const [scan, setScan] = useState<Inventory>()
   const [data, setData] = useState<Storage | null>(null)
   const [days, setDays] = useState(30)
@@ -114,7 +114,7 @@ export function EvidenceStorage({ ctx }: { ctx: PluginContext }) {
   }
 
   return (
-    <details className="space-y-3">
+    <details open={expanded} className="space-y-3">
       <summary className="cursor-pointer">日志与截图存储管理</summary>
       {data && (
         <>

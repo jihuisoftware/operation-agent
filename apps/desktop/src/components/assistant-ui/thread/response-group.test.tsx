@@ -60,13 +60,13 @@ it('keeps background continuations in one response with one action bar and the o
     const actions = container.querySelector('[data-slot="aui_msg-actions"]') as HTMLElement
     // Default Copy reads only the tail reply; the full-response scope is a
     // separate explicit action (#118864).
-    fireEvent.click(within(actions).getByRole('button', { name: /^copy$/i }))
+    fireEvent.click(within(actions).getByRole('button', { name: '复制' }))
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    fireEvent.click(within(actions).getByRole('button', { name: /copy full response/i }))
+    fireEvent.click(within(actions).getByRole('button', { name: '复制完整回复' }))
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
-    fireEvent.click(within(actions).getByRole('button', { name: /branch/i }))
+    fireEvent.click(within(actions).getByRole('button', { name: '在新对话中分支' }))
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [
@@ -113,4 +113,31 @@ it('ends the response at a real user prompt or unrelated system event', () => {
 
   expect(container.querySelectorAll('[data-slot="aui_turn-pair"]')).toHaveLength(2)
   expect(container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(3)
+})
+
+it('displays exactly one assistant avatar per response and no avatar for user messages', async () => {
+  const { ChatIdentityContext } = await import('@/lib/chat-identity')
+  const messages = toChatMessages([
+    { role: 'user', content: '咖啡', timestamp: 1 },
+    { role: 'assistant', content: '选豆', timestamp: 2 },
+    { role: 'assistant', content: '冲泡', timestamp: 3 },
+    { role: 'user', content: '继续', timestamp: 4 },
+    { role: 'assistant', content: '保存方法', timestamp: 5 }
+  ] as SessionMessage[]).map(toRuntimeMessage)
+  const identity = { header: null, welcome: null, avatar: <span data-testid="portrait">人物</span>, name: '小夏' }
+  const { container, rerender } = render(
+    <ThreadRuntime messages={messages}>
+      <ChatIdentityContext.Provider value={identity}>
+        <Thread />
+      </ChatIdentityContext.Provider>
+    </ThreadRuntime>
+  )
+  await waitFor(() => expect(container.querySelectorAll('[data-testid="portrait"]')).toHaveLength(2))
+  expect(container.querySelector('[data-role="user"] [data-testid="portrait"]')).toBeNull()
+  rerender(
+    <ThreadRuntime messages={messages}>
+      <Thread />
+    </ThreadRuntime>
+  )
+  expect(container.querySelector('[data-testid="portrait"]')).toBeNull()
 })

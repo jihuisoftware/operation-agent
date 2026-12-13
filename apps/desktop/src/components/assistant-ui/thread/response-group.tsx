@@ -1,6 +1,7 @@
 import { ThreadPrimitive, useAuiState } from '@assistant-ui/react'
-import { type ComponentProps, createContext, useMemo } from 'react'
+import { type ComponentProps, createContext, useMemo, useContext } from 'react'
 
+import { ChatIdentityContext } from '@/lib/chat-identity'
 import { contentHasVisibleText, messageContentText, PROCESS_NOTIFICATION_RE } from './content'
 
 interface GroupMessage {
@@ -39,11 +40,13 @@ interface ResponseSection {
   key: string
   indices: number[]
   assistantIds: string[]
+  hasAssistant: boolean
   response: boolean
 }
 
 /** Keep message runtimes intact; only their visual container and footer are shared. */
 export function ResponseMessages({ components, indices }: ResponseMessagesProps) {
+  const speaker = useContext(ChatIdentityContext)
   const signature = useAuiState(s =>
     JSON.stringify(
       indices.flatMap(index => {
@@ -73,7 +76,9 @@ export function ResponseMessages({ components, indices }: ResponseMessagesProps)
       const previous = result.at(-1)
 
       const section: ResponseSection =
-        response && previous?.response ? previous : { key: row.id, indices: [], assistantIds: [], response }
+        response && previous?.response
+          ? previous
+          : { key: row.id, indices: [], assistantIds: [], hasAssistant: false, response }
 
       if (section !== previous) {
         result.push(section)
@@ -81,6 +86,7 @@ export function ResponseMessages({ components, indices }: ResponseMessagesProps)
 
       section.indices.push(row.index)
 
+      if (row.role === 'assistant') section.hasAssistant = true
       if (row.role === 'assistant' && row.hasText) {
         section.assistantIds.push(row.id)
       }
@@ -92,10 +98,20 @@ export function ResponseMessages({ components, indices }: ResponseMessagesProps)
   return sections.map(section =>
     section.response ? (
       <ResponseMessageIds.Provider key={section.key} value={section.assistantIds}>
-        <div className="group flex min-w-0 flex-col gap-(--scaffold-block-gap)" data-slot="aui_response-group">
-          {section.indices.map(index => (
-            <ThreadPrimitive.MessageByIndex components={components} index={index} key={index} />
-          ))}
+        <div className="@container/reply min-w-0" data-slot="aui_response-group">
+          <div className="flex flex-col gap-2 @[360px]/reply:flex-row @[480px]/reply:gap-2.5">
+            {speaker && section.hasAssistant && (
+              <span className="inline-flex shrink-0 items-center self-start gap-2 text-xs text-muted-foreground">
+                {speaker.avatar}
+                <span className="@[360px]/reply:sr-only">{speaker.name}</span>
+              </span>
+            )}
+            <div className="group flex min-w-0 flex-1 flex-col gap-(--scaffold-block-gap)">
+              {section.indices.map(index => (
+                <ThreadPrimitive.MessageByIndex components={components} index={index} key={index} />
+              ))}
+            </div>
+          </div>
         </div>
       </ResponseMessageIds.Provider>
     ) : (

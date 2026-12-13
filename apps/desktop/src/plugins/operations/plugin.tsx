@@ -1,4 +1,6 @@
 import { COMPOSER_AREAS } from '@hermes/plugin-sdk'
+import { AssistantHome } from './assistant-home'
+import { SimpleSettings } from './simple-settings'
 import { AssistantCards } from './assistant-cards'
 import { registerAssistantRefresh } from './assistant-refresh'
 import { RecentRunsPage } from './recent-runs-page'
@@ -23,7 +25,7 @@ import { CollectionSettings } from './collection-settings'
 import { AttentionPage } from './attention-page'
 import { LiveViewButton } from './live-view-button'
 import { $loginActivity } from './login-activity'
-import { OperatorPage } from './operator-page'
+import { DailyWork } from './daily-work'
 import { OverviewPage } from './overview'
 import { PauseDetailsPage } from './pause-details'
 import { ExecutionPlanLink, WorkspaceManagement, TopicHistory, TopicPlanLink } from './workspace-management'
@@ -46,16 +48,64 @@ export default {
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
     registerAssistantRefresh(ctx)
-    ctx.register({ id: 'operator', area: ROUTES_AREA, title: '业务运营工作台', data: { path: '/operator' },
-      render: () => <WorkspacePage ctx={ctx}>{scoped => <OperatorPage ctx={scoped} />}</WorkspacePage> })
-    ctx.register({ id: 'operator-nav', area: SIDEBAR_NAV_AREA,
-      data: { path: '/operator', label: '计划与经验', codicon: 'calendar' } satisfies SidebarNavContribution })
-    ctx.register({id:'assistant-cards',area:COMPOSER_AREAS.top,render:()=> <AssistantCards ctx={ctx} />})
-    ctx.onDispose(onProfileCacheChange(change => { void changeProfile(change).catch(error => console.error('写作草稿恢复副本更新失败', error)) }))
-    ctx.register({ id: 'writing', area: ROUTES_AREA, title: '写作草稿', data: { path: '/content/write' }, render: () => <LegacyWriter /> })
-    ctx.register({ id: 'creation', area: ROUTES_AREA, title: '创作', data: { path: '/create' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <CreationPage ctx={scoped} />}</WorkspacePage> })
-    ctx.register({ id: 'creation-nav', area: SIDEBAR_NAV_AREA, data: { path: '/create', label: '创作', codicon: 'edit' } satisfies SidebarNavContribution })
-    ctx.register({ id: 'interruption', area: ROUTES_AREA, title: '原始执行记录', data: { path: '/operations-interruption' }, render: () => <WorkspacePage ctx={ctx}>{scoped => <PauseDetailsPage ctx={scoped} />}</WorkspacePage> })
+    ctx.register({
+      id: 'assistant-home',
+      area: ROUTES_AREA,
+      title: '运营助手',
+      data: { path: '/assistant-home' },
+      render: () => <AssistantHome ctx={ctx} />
+    })
+    ctx.register({
+      id: 'preferences',
+      area: ROUTES_AREA,
+      title: '设置',
+      data: { path: '/operations/preferences' },
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <SimpleSettings ctx={scoped} />}</WorkspacePage>
+    })
+    ctx.register({
+      id: 'operator',
+      area: ROUTES_AREA,
+      title: '工作计划',
+      data: { path: '/operator' },
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <DailyWork ctx={scoped} />}</WorkspacePage>
+    })
+    ctx.register({
+      id: 'operator-nav',
+      area: SIDEBAR_NAV_AREA,
+      data: { path: '/operator', label: '工作计划', codicon: 'calendar' } satisfies SidebarNavContribution
+    })
+    ctx.register({ id: 'assistant-cards', area: COMPOSER_AREAS.top, render: () => <AssistantCards ctx={ctx} /> })
+    ctx.onDispose(
+      onProfileCacheChange(change => {
+        void changeProfile(change).catch(error => console.error('写作草稿恢复副本更新失败', error))
+      })
+    )
+    ctx.register({
+      id: 'writing',
+      area: ROUTES_AREA,
+      title: '写作草稿',
+      data: { path: '/content/write' },
+      render: () => <LegacyWriter />
+    })
+    ctx.register({
+      id: 'creation',
+      area: ROUTES_AREA,
+      title: '创作',
+      data: { path: '/create' },
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <CreationPage ctx={scoped} />}</WorkspacePage>
+    })
+    ctx.register({
+      id: 'creation-nav',
+      area: SIDEBAR_NAV_AREA,
+      data: { path: '/create', label: '创作', codicon: 'edit' } satisfies SidebarNavContribution
+    })
+    ctx.register({
+      id: 'interruption',
+      area: ROUTES_AREA,
+      title: '原始执行记录',
+      data: { path: '/operations-interruption' },
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <PauseDetailsPage ctx={scoped} />}</WorkspacePage>
+    })
     ctx.register({ id: 'workspace-picker', area: SIDEBAR_TOP_AREA, render: () => <WorkspacePicker ctx={ctx} /> })
     ctx.register({
       id: 'overview',
@@ -70,7 +120,13 @@ export default {
       data: { path: '/overview', label: '首页', codicon: 'dashboard' } satisfies SidebarNavContribution
     })
 
-    ctx.register({ id: 'workspaces', area: ROUTES_AREA, title: '业务与主题', data: { path: WORKSPACES_PATH }, render: () => <WorkspaceManagement ctx={ctx} /> })
+    ctx.register({
+      id: 'workspaces',
+      area: ROUTES_AREA,
+      title: '业务与主题',
+      data: { path: WORKSPACES_PATH },
+      render: () => <WorkspaceManagement ctx={ctx} />
+    })
 
     for (const section of Object.keys(sections) as Section[]) {
       const { title, icon } = sections[section]
@@ -79,7 +135,9 @@ export default {
         area: ROUTES_AREA,
         title,
         data: { path: `/${section}` },
-        render: () => <WorkspacePage ctx={ctx}>{scoped => <SectionPage ctx={scoped} section={section} />}</WorkspacePage>
+        render: () => (
+          <WorkspacePage ctx={ctx}>{scoped => <SectionPage ctx={scoped} section={section} />}</WorkspacePage>
+        )
       })
       ctx.register({
         id: `${section}-nav`,
@@ -92,18 +150,17 @@ export default {
       id: 'navigation-order',
       area: SIDEBAR_NAV_PREFS_AREA,
       data: {
-        home: '/create',
+        home: '/assistant-home',
         homeOnLaunch: true,
-        hide: ['upcoming', 'activity', 'artifacts'],
+        hide: ['upcoming', 'activity', 'artifacts', 'operations:creation-nav', 'operations:token-usage-nav'],
         order: [
-          'operations:overview-nav',
           'operations:operator-nav',
-          'cron',
-          'operations:materials-nav',
-          'operations:analysis-nav',
           'operations:content-nav',
           'operations:interactions-nav',
-          'operations:creation-nav',
+          'operations:analysis-nav',
+          'operations:materials-nav',
+          'operations:overview-nav',
+          'cron',
           'new-session',
           'operations:accounts-nav',
           'operations:settings-nav',
@@ -111,23 +168,38 @@ export default {
           'capabilities',
           'operations:debug-nav'
         ],
-        footer: ['new-session', 'operations:accounts-nav'],
-        more: [
-          'operations:settings-nav',
-          'operations:token-usage-nav',
-          'capabilities',
-          'operations:debug-nav'
-        ],
-        labels: { cron: '任务', 'new-session': 'AI 助手', capabilities: '扩展工具' }
+        sessionListLabel: '会话历史与项目',
+        footer: ['operations:accounts-nav', 'operations:settings-nav'],
+        more: ['operations:overview-nav', 'cron', 'kanban:nav', 'new-session', 'capabilities', 'operations:debug-nav'],
+        labels: {
+          cron: '任务与执行记录',
+          'operations:overview-nav': '运营总览',
+          'new-session': '新建通用会话',
+          capabilities: '扩展工具'
+        }
       } satisfies SidebarNavPrefsContribution
     })
     ctx.register({
       id: 'settings-nav',
       area: SIDEBAR_NAV_AREA,
-      data: { path: '/settings', label: '设置', codicon: 'settings-gear' } satisfies SidebarNavContribution
+      data: {
+        path: '/operations/preferences',
+        label: '设置',
+        codicon: 'settings-gear'
+      } satisfies SidebarNavContribution
     })
-    ctx.register({ id: 'token-usage', area: ROUTES_AREA, title: 'Token 用量', data: { path: '/token-usage' }, render: () => <TokenUsagePage ctx={ctx} /> })
-    ctx.register({ id: 'token-usage-nav', area: SIDEBAR_NAV_AREA, data: { path: '/token-usage', label: 'Token 用量', codicon: 'pulse' } satisfies SidebarNavContribution })
+    ctx.register({
+      id: 'token-usage',
+      area: ROUTES_AREA,
+      title: 'Token 用量',
+      data: { path: '/token-usage' },
+      render: () => <TokenUsagePage ctx={ctx} />
+    })
+    ctx.register({
+      id: 'token-usage-nav',
+      area: SIDEBAR_NAV_AREA,
+      data: { path: '/token-usage', label: 'Token 用量', codicon: 'pulse' } satisfies SidebarNavContribution
+    })
 
     if (__OPERATIONS_DEBUG__) {
       let disposed = false
@@ -163,15 +235,52 @@ export default {
       area: CRON_BLUEPRINTS_AREA,
       title: '运营计划',
       data: {
-        managedJobLink: { managedBy: 'operations', label: '查看各主题运行状态', path: '/overview?section=workspace-summary' },
+        managedJobLink: {
+          managedBy: 'operations',
+          label: '查看各主题运行状态',
+          path: '/overview?section=workspace-summary'
+        },
         planPath: workspaceLink('plan'),
-        history: { id: 'operations.failed', render: () => <WorkspacePage ctx={ctx}>{scoped => <><TopicPlanLink /><AttentionPage ctx={scoped} kind="failed_today" /></>}</WorkspacePage> },
-        historyViews: [{ id: 'operations.unverified', label: '结果待核对', render: () => <WorkspacePage ctx={ctx}>{scoped => <AttentionPage ctx={scoped} kind="unverified" />}</WorkspacePage> },
-          { id: 'operations.ledger', label: '运营台账与临时任务', render: () => <WorkspacePage ctx={ctx}>{scoped => <TopicHistory ctx={scoped} />}</WorkspacePage> }],
+        history: {
+          id: 'operations.failed',
+          render: () => (
+            <WorkspacePage ctx={ctx}>
+              {scoped => (
+                <>
+                  <TopicPlanLink />
+                  <AttentionPage ctx={scoped} kind="failed_today" />
+                </>
+              )}
+            </WorkspacePage>
+          )
+        },
+        historyViews: [
+          {
+            id: 'operations.unverified',
+            label: '结果待核对',
+            render: () => (
+              <WorkspacePage ctx={ctx}>{scoped => <AttentionPage ctx={scoped} kind="unverified" />}</WorkspacePage>
+            )
+          },
+          {
+            id: 'operations.ledger',
+            label: '运营台账与临时任务',
+            render: () => <WorkspacePage ctx={ctx}>{scoped => <TopicHistory ctx={scoped} />}</WorkspacePage>
+          }
+        ],
         renderExecution: props => <ExecutionPlanLink {...props} />,
         renderRecent: () => <WorkspacePage ctx={ctx}>{scoped => <RecentRunsPage ctx={scoped} />}</WorkspacePage>,
         renderToday: () => <WorkspacePage ctx={ctx}>{scoped => <TodayTasks ctx={scoped} />}</WorkspacePage>,
-        renderUpcoming: ({ owner, focus }) => <WorkspacePage ctx={ctx} owner={owner}>{scoped => <><TopicPlanLink /><UpcomingOperations ctx={scoped} focus={focus} key={JSON.stringify(owner)} owner={owner} /></>}</WorkspacePage>
+        renderUpcoming: ({ owner, focus }) => (
+          <WorkspacePage ctx={ctx} owner={owner}>
+            {scoped => (
+              <>
+                <TopicPlanLink />
+                <UpcomingOperations ctx={scoped} focus={focus} key={JSON.stringify(owner)} owner={owner} />
+              </>
+            )}
+          </WorkspacePage>
+        )
       } satisfies CronBlueprintContribution
     })
     ctx.register({
@@ -187,7 +296,12 @@ export default {
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    root.render(<><OperationsWorker ctx={ctx} /><WorkspaceNavigationGuard /></>)
+    root.render(
+      <>
+        <OperationsWorker ctx={ctx} />
+        <WorkspaceNavigationGuard />
+      </>
+    )
     ctx.onDispose(() => {
       root.unmount()
       container.remove()

@@ -9,7 +9,7 @@ from .store import encoded
 def apply_policy(db, content):
     settings = review_policy.read(db)
     content["review_policy_revision"] = settings["revision"]
-    if settings["mode"] != "manual":
+    if settings["mode"] != "manual" and not review_policy.requires_manual(db):
         content.update(manual=False, require_operator_release=False, quality={"pass": None, "reason": "等待自动审核"})
 
 
@@ -61,7 +61,7 @@ def waiting_detail(db, content, identity):
         return f"{decision['reason']}，稿件 {identity}"
     settings = review_policy.read(db)
     version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
-    if (settings["mode"] != "manual" and settings["revision"] == content.get("review_policy_revision")
+    if (not review_policy.requires_manual(db) and settings["mode"] != "manual" and settings["revision"] == content.get("review_policy_revision")
             and version == content.get("version") and not content.get("require_operator_release", True)
             and not content.get("review_control_revision")):
         return f"等待自动审核正文和封面，稿件 {identity}"

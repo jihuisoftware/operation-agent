@@ -58,7 +58,7 @@ def schedule_pending(store, now):
     drain(store, now)
     from .review_policy import get
     settings = get(store)
-    if settings['mode'] == 'manual':
+    if settings['mode'] == 'manual' or store.policy()[1].get('manual_confirmation'):
         return
     from .kanban_review import review_next
     review_next(store, settings)

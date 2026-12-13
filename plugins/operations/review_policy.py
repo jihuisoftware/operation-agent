@@ -7,6 +7,11 @@ DEFAULT = {'mode': 'manual', 'threshold': 85, 'revision': 0}
 MODES = {'manual', 'automatic', 'score'}
 
 
+def requires_manual(db):
+    """An assisted plan overrides automatic review without erasing saved preferences."""
+    return bool(db.execute("SELECT json_extract(data,'$.manual_confirmation') FROM settings WHERE id=1").fetchone()[0])
+
+
 def read(db):
     row = db.execute("SELECT data FROM objects WHERE id='review-policy' AND kind='review_policy'").fetchone()
     return json.loads(row[0]) if row else dict(DEFAULT)

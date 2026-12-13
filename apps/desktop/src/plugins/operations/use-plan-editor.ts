@@ -5,7 +5,14 @@ import type { BlueprintCatalog, BlueprintPreview } from './blueprint-types'
 import { withTopicDefaults } from './business-config'
 import { initialPlan } from './plan-config'
 import type { Policy } from './types'
-import { $workspaceDirty, $workspaces, type OperationScope, ownerKey, scopeKey, updateTopicName } from './workspace-state'
+import {
+  $workspaceDirty,
+  $workspaces,
+  type OperationScope,
+  ownerKey,
+  scopeKey,
+  updateTopicName
+} from './workspace-state'
 
 export function replacesSavedValue(change: BlueprintPreview['changes'][number]): boolean {
   if (['enabled', 'paused'].includes(change.field)) {
@@ -66,11 +73,11 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
   useEffect(() => {
     const refresh = (event: Event) => {
       if ((event as CustomEvent).detail !== ownerKey(owner)) return
-      setServerRevision(v => v+1)
+      setServerRevision(v => v + 1)
     }
-    window.addEventListener('operations-settings-updated',refresh)
-    return () => window.removeEventListener('operations-settings-updated',refresh)
-  },[owner])
+    window.addEventListener('operations-settings-updated', refresh)
+    return () => window.removeEventListener('operations-settings-updated', refresh)
+  }, [owner])
   useEffect(() => {
     let disposed = false
     void ctx
@@ -145,7 +152,10 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
       return
     }
 
-    if (catalog.version > 0 && preview.changes.some(replacesSavedValue) && !confirm) {
+    const expanded =
+      preview.changes.some(c => ['manual_confirmation', 'modules', 'allowed', 'receive'].includes(c.field)) &&
+      ['publish', 'comments', 'dm', 'follow'].some(key => policy.modules[key])
+    if (!confirm && (expanded || (catalog.version > 0 && preview.changes.some(replacesSavedValue)))) {
       setConfirm(true)
 
       return
@@ -175,7 +185,7 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
       markDirty('plan', false)
       if (scope) updateTopicName(owner, scope, current.policy.topic)
       setConfirm(false)
-      setNotice(start ? '每日运营已启用，可在今日任务查看进度。' : '已保存，可继续补充详细设置。')
+      setNotice(start ? '每日运营已启用，可在「工作计划 → 进度与排期」查看进度。' : '已保存，可继续补充详细设置。')
     } catch (reason) {
       setError(String(reason))
     } finally {

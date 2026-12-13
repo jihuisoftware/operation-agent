@@ -2,6 +2,8 @@ import { Button, host, type CronBlueprintOwner, type PluginContext, useValue } f
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
+import { AssistantProfileEditor } from './assistant-profile'
+import { BusinessChat, openBusinessConversation } from './business-chat'
 import { ArchivedPlan } from './archived-plan'
 import { LibraryPage } from './library-page'
 import { TopicChats } from './topic-chats'
@@ -36,10 +38,25 @@ export function WorkspaceManagement({ ctx }: { ctx: PluginContext }) {
       </WorkspacePage>
     )
   }
-  return <Directory ctx={ctx} key={ownerKey(owner)} owner={owner} />
+  return (
+    <Directory
+      ctx={ctx}
+      key={ownerKey(owner) + params.get('view')}
+      create={params.get('view') === 'new'}
+      owner={owner}
+    />
+  )
 }
 
-function TopicPlan({ ctx, openSchedule, owner }: { ctx: PluginContext; openSchedule: boolean; owner: CronBlueprintOwner }) {
+function TopicPlan({
+  ctx,
+  openSchedule,
+  owner
+}: {
+  ctx: PluginContext
+  openSchedule: boolean
+  owner: CronBlueprintOwner
+}) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const topic = state?.catalog?.topics.find(t => t.id === state.selected?.topic_id)
   const business = state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)
@@ -92,10 +109,11 @@ export function TopicHistory({ ctx }: { ctx: PluginContext }) {
   )
 }
 
-function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwner }) {
+function Directory({ ctx, owner, create }: { ctx: PluginContext; owner: CronBlueprintOwner; create: boolean }) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const bound = useOwnerContext(ctx, owner)
   const [busy, setBusy] = useState(false)
+  const [chatError, setChatError] = useState('')
   const mounted = useRef(false)
   const saving = useRef(false)
   useEffect(() => {
@@ -111,24 +129,40 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
   const [params] = useSearchParams()
   const focusBusiness = params.get('focus') === 'folder' ? params.get('business_id') : null
   useEffect(() => {
-    if (catalog && focusBusiness) document.getElementById('business-folder-' + focusBusiness)?.scrollIntoView?.({block:'center'})
+    if (catalog && focusBusiness)
+      document.getElementById('business-folder-' + focusBusiness)?.scrollIntoView?.({ block: 'center' })
   }, [catalog, focusBusiness])
-  const { rows, error } = useWorkspaceSummary(bound, catalog)
+  const { rows, error } = useWorkspaceSummary(bound, catalog, !create)
   const open = (scope: OperationScope) => guardWorkspaceChange(owner, () => host.navigate(workspaceLink('plan', scope)))
   const manage: Manage = async body => {
     if (saving.current) return
     saving.current = true
     setBusy(true)
     try {
-      const result = await bound.rest<OperationScope | WorkspaceCatalog>('/workspaces', { method: 'POST', body: { ...body, expected_epoch: catalog?.run_epoch } })
+      const result = await bound.rest<OperationScope | WorkspaceCatalog>('/workspaces', {
+        method: 'POST',
+        body: { ...body, expected_epoch: catalog?.run_epoch }
+      })
       if (ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) return
       await loadWorkspaces(ctx, owner)
       if (!mounted.current || ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) return
       if ('topic_id' in result) {
-        open(result)
+        const next = $workspaces.get()[ownerKey(owner)]?.catalog
+        const business = next?.businesses.find(b => b.id === result.business_id)
+        if (business && !body.business_id && body.action === 'create') {
+          chooseScope(owner, { business_id: result.business_id, topic_id: result.topic_id }, false)
+          const valid = () => mounted.current && ownerKey(host.state.requestOwner.get()) === ownerKey(owner)
+          setChatError('')
+          try {
+            await openBusinessConversation({ ctx, owner, business }, valid)
+          } catch (reason) {
+            if (valid())
+              setChatError(`「${business.name}」已创建。会话暂时无法打开，请从侧栏点击业务名称重试。${String(reason)}`)
+          }
+        } else open(result)
       } else if (body.kind === 'businesses' && body.action === 'resume') {
         const activeTopic = result.topics.find(t => t.business_id === body.id && !t.archived)
-        if (activeTopic) chooseScope(owner, {business_id: activeTopic.business_id, topic_id: activeTopic.id})
+        if (activeTopic) chooseScope(owner, { business_id: activeTopic.business_id, topic_id: activeTopic.id })
       }
     } finally {
       saving.current = false
@@ -143,26 +177,50 @@ function Directory({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprintOwn
       </p>
     )
   return (
-    <main aria-label="业务与主题" className="h-full space-y-4 overflow-auto p-5">
-      <h1 className="text-xl font-semibold">业务与主题</h1>
+    <main aria-label="业务与主题" className="mx-auto h-full max-w-4xl space-y-4 overflow-auto p-5">
+      <h1 className="text-xl font-semibold">{create ? '新建业务' : '业务与主题'}</h1>
+      {chatError && <p role="alert">{chatError}</p>}
       {(error || state.error) && <p role="alert">{error || state.error}</p>}
       <fieldset className="space-y-3" disabled={busy}>
-        {catalog.current_business_id ? <p>新业务保存成功后，当前业务会停止运营。</p> :
-          <p role="status">此处当前没有运行中的业务。选择要运营的业务并恢复运行后，其他业务会保持停止。</p>}
-        <FolderForm ctx={ctx} owner={owner} save={body => manage({ ...body, action: 'create' })} title="新建业务" />
-        {catalog.businesses.map(b => (
-          <BusinessGroup
-            key={b.id}
-            business={b}
-            catalog={catalog}
+        {catalog.current_business_id ? (
+          <p>新业务保存成功后，当前业务会停止运营。</p>
+        ) : (
+          <p role="status">此处当前没有运行中的业务。选择要运营的业务并恢复运行后，其他业务会保持停止。</p>
+        )}
+        {create ? (
+          <FolderForm
+            initiallyOpen
+            cancel={() => host.navigate(WORKSPACES_PATH)}
             ctx={ctx}
             owner={owner}
-            manage={manage}
-            summaries={rows}
-            selected={state.selected}
+            save={body => manage({ ...body, action: 'create' })}
+            title="新建业务"
           />
-        ))}
+        ) : (
+          <Button onClick={() => guardWorkspaceChange(owner, () => host.navigate(WORKSPACES_PATH + '?view=new'))}>
+            新建业务
+          </Button>
+        )}
+        {!create &&
+          catalog.businesses.map(b => (
+            <BusinessGroup
+              key={b.id}
+              business={b}
+              catalog={catalog}
+              ctx={ctx}
+              owner={owner}
+              manage={manage}
+              summaries={rows}
+              selected={state.selected}
+            />
+          ))}
       </fieldset>
+      {!create && (
+        <details className="space-y-2 text-sm">
+          <summary className="cursor-pointer">高级 · 跨业务管理</summary>
+          <ManagerChat ctx={ctx} owner={owner} />
+        </details>
+      )}
     </main>
   )
 }
@@ -177,15 +235,7 @@ interface BusinessGroupProps {
   ctx: PluginContext
 }
 
-function BusinessGroup({
-  business,
-  catalog,
-  owner,
-  manage,
-  summaries,
-  selected,
-  ctx
-}: BusinessGroupProps) {
+function BusinessGroup({ business, catalog, owner, manage, summaries, selected, ctx }: BusinessGroupProps) {
   const topics = catalog.topics.filter(topic => topic.business_id === business.id)
   return (
     <details className="space-y-2 rounded border p-3" id={'business-folder-' + business.id} open>
@@ -195,9 +245,28 @@ function BusinessGroup({
           {business.archived ? '（已归档）' : business.paused ? '（已暂停）' : ''}
         </h2>
       </summary>
-      <ManagerChat business={business} ctx={ctx} owner={owner} />
-      {topics[0] && <FolderControls business={business} ctx={ctx} owner={owner} refresh={() => loadWorkspaces(ctx,owner)}
-        scope={{business_id:business.id,topic_id:(topics.find(t => !t.archived) || topics[0]).id}} />}
+      <BusinessChat business={business} ctx={ctx} owner={owner} />
+      {catalog.current_business_id === business.id &&
+        !business.paused &&
+        !business.archived &&
+        catalog.run_epoch !== undefined && (
+          <AssistantProfileEditor
+            key={business.id + ':' + catalog.run_epoch}
+            business={business}
+            ctx={ctx}
+            owner={owner}
+            epoch={catalog.run_epoch}
+          />
+        )}
+      {topics[0] && (
+        <FolderControls
+          business={business}
+          ctx={ctx}
+          owner={owner}
+          refresh={() => loadWorkspaces(ctx, owner)}
+          scope={{ business_id: business.id, topic_id: (topics.find(t => !t.archived) || topics[0]).id }}
+        />
+      )}
       {!business.archived && <BusinessActions business={business} manage={manage} owner={owner} />}
       {topics.map(t => (
         <TopicRow
@@ -237,11 +306,32 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
       <span>{topic.name}</span>
       {selected && <strong>当前主题</strong>}
       <span>{readonly ? '已归档' : topicStatus(summary)}</span>
-      <TopicChats archived={readonly} ctx={ctx} label={business.name + ' / ' + topic.name} owner={owner} scope={{ business_id: business.id, topic_id: topic.id }} />
+      <details>
+        <summary className="cursor-pointer text-xs text-muted-foreground">高级对话</summary>
+        <TopicChats
+          archived={readonly || Boolean(business.paused)}
+          ctx={ctx}
+          label={business.name + ' / ' + topic.name}
+          owner={owner}
+          scope={{ business_id: business.id, topic_id: topic.id }}
+        />
+      </details>
       {readonly ? (
-        <Button onClick={() => guardWorkspaceChange(owner, () => host.navigate(workspaceLink('plan', {
-          business_id: business.id, topic_id: topic.id
-        })))} size="sm">查看只读详情</Button>
+        <Button
+          onClick={() =>
+            guardWorkspaceChange(owner, () =>
+              host.navigate(
+                workspaceLink('plan', {
+                  business_id: business.id,
+                  topic_id: topic.id
+                })
+              )
+            )
+          }
+          size="sm"
+        >
+          查看只读详情
+        </Button>
       ) : (
         <PlanDialogButton businessId={business.id} ctx={ctx} name={topic.name} owner={owner} topicId={topic.id}>
           打开运营计划
@@ -256,7 +346,12 @@ function TopicRow({ topic, business, owner, manage, selected, summary, ctx }: To
             owner={owner}
             title="复制配置为新主题"
           />
-          <FolderForm ctx={ctx} owner={owner} save={body => manage({ ...body, action:'create', copy_topic:topic.id })} title="复制配置为新业务" />
+          <FolderForm
+            ctx={ctx}
+            owner={owner}
+            save={body => manage({ ...body, action: 'create', copy_topic: topic.id })}
+            title="复制配置为新业务"
+          />
           <WorkspaceAction
             body={{ action: 'archive', kind: 'topics', id: topic.id }}
             impact={`归档「${business.name} / ${topic.name}」后保留只读历史。`}

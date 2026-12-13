@@ -281,11 +281,11 @@ function NotificationItem({ notification, stack }: { notification: AppNotificati
       role={notification.kind === 'error' ? 'alert' : 'status'}
       variant={styles.variant}
     >
-      {notification.icon ? (
+      {notification.identity ?? (notification.icon ? (
         <Codicon className={styles.iconClass} name={notification.icon} size="1rem" style={iconStyle} />
       ) : (
         <Icon className={styles.iconClass} style={iconStyle} />
-      )}
+      ))}
       <div className="col-start-2 min-w-0">
         {notification.title && (
           <AlertTitle className={toastTitleClassName()} title={notification.title}>

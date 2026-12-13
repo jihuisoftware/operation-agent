@@ -1,6 +1,7 @@
 import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
+import { Problem } from './simple-problem'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { publicationStepName } from './action-evidence'
 import { AssetImage } from './asset-image'
@@ -13,7 +14,7 @@ import { type PublicationWait, PublicationWaiting } from './publication-waiting'
 import type { RecordRow } from './types'
 import { openWriter } from './writing/navigation'
 
-interface Summary extends RecordRow {
+export interface Summary extends RecordRow {
   title?: string
   excerpt?: string
   created: string
@@ -66,7 +67,7 @@ function queueLabel(row: Summary) {
   return '等待执行器更新状态'
 }
 
-function label(row: Summary) {
+export function contentStatus(row: Summary) {
   if (row.check_failed) return '未发布：未找到目标笔记'
   const status = row.publication as { platform?: string } | null
 
@@ -80,6 +81,9 @@ function label(row: Summary) {
 
   if (['paused', 'needs_attention'].includes(row.release?.state || '')) { return '排期待处理' }
 
+  if (row.release?.state === 'waiting_slot') return '等待排期'
+  if (row.cover_error) return '待补封面'
+  if (row.quality_pass === false || row.quality_pass === 0) return '待完善'
   return '待审核'
 }
 
@@ -166,7 +170,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
       if (onStatusChange) onStatusChange(value)
       else {setStatus(value); showAll()}
     }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{filterTitle(value, title, data)}</Button>)}</div>}
-    {error && <p role="alert">{error}</p>}
+    {error && <Problem error={error}/>}
     {!data && !error && <p role="status">正在加载内容…</p>}
     {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter)}</p>}
     {rows.map(row => <ContentCard key={row.id} ctx={ctx} row={row} tab={tab} expanded={selected === row.id}
@@ -213,7 +217,7 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover}
 function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }: {
   expanded: boolean; children: ReactNode; ctx: PluginContext; row: Summary; editable: boolean; onEdit: () => void; onCover: () => void
 }) {
-  const status = queueLabel(row) || label(row)
+  const status = queueLabel(row) || contentStatus(row)
   return <div className="flex gap-4 p-4">
         <CardCover ctx={ctx} asset={row.asset_ids?.[0]} editable={editable} onCover={onCover} />
         <div className="min-w-0 flex-1 space-y-2">
@@ -226,8 +230,8 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
           {children}
           <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
           {(row.quality_pass === false || row.quality_pass === 0) && <p className="text-sm">自动检查待完善：{row.quality_reason}</p>}
-          {row.cover_error && <p className="text-sm">待补封面 · {row.cover_error}</p>}
-          {row.retry_error && <p className="text-sm" role="status">上次重试：{row.retry_error}</p>}
+          {row.cover_error && <div className="text-sm">待补封面<Problem error={row.cover_error}/></div>}
+          {row.retry_error && <div className="text-sm">上次重试<Problem error={row.retry_error}/></div>}
           {row.publish_step && <p className="text-xs text-muted-foreground">步骤更新时间：{formatTimestamp(row.publish_step.at)}</p>}
           <PublicationWaiting waiting={row.release?.waiting} />
           {row.release?.detail && <p className="text-sm">{row.release.detail}</p>}

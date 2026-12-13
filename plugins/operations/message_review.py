@@ -155,7 +155,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
                 raise messages.Conflict('业务已停止')
             proposal = {'actions':['reply'],'reply':answer['statement'],'reason':'使用运营人员授权的问答'}
             update(store,db,row,'review_pending',{'event':'proposal',**proposal,'version':version},proposal['reason'])
-            if draft_only:
+            if draft_only or policy.get('manual_confirmation'):
                 return {"ok": True}
             approved = messages.lookup(store,db,ident)
             update(store,db,approved,'review_approved',{'event':'approved','faq_id':answer['id'],'revision':answer['revision']},proposal['reason'])
@@ -481,6 +481,8 @@ def check_execution(store, command_id, worker, submitting=False):
         if not payload['verify_only']:
             approval = next((entry for entry in reversed(json.loads(row['history'])) if entry.get('event')=='approved'), {})
             if approval.get('faq_id'):
+                if policy.get('manual_confirmation'):
+                    raise messages.Conflict('当前需要人工确认回复，请重新审核')
                 from .operator_memory import faq
                 approved = faq(store, db, json.loads(row['item']), policy, row)
                 if not approved or (approved['id'],approved['revision']) != (approval['faq_id'],approval['revision']):

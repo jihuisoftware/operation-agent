@@ -19,6 +19,7 @@ import { $hoveredTreeGroup, $sessionTileDragging, $sessionTileEdgeHover } from '
 import { PromptOverlays } from '@/components/prompt-overlays'
 import { TitleMenuTrigger } from '@/components/ui/title-menu-trigger'
 import { type HermesGateway, type ResolvedOwner } from '@/hermes'
+import { ChatIdentityFrame } from '@/lib/chat-identity'
 import { useI18n } from '@/i18n'
 import type { ChatMessage } from '@/lib/chat-messages'
 import { NEW_SESSION_TITLE, sessionTitle } from '@/lib/chat-runtime'
@@ -460,7 +461,11 @@ export function ChatRuntimeBoundary({
   return (
     <ComposerScopeProvider value={composerScope}>
       <TranscriptWindowProvider value={transcriptWindow}>
-        <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <ChatIdentityFrame scope={JSON.stringify([storedId,composerScope.connectionId,connectionId,composerScope.profile,activeProfile,suppressMessages])}>
+            {children}
+          </ChatIdentityFrame>
+        </AssistantRuntimeProvider>
       </TranscriptWindowProvider>
     </ComposerScopeProvider>
   )

@@ -1,6 +1,7 @@
 import { Button, host, type PluginContext, useChatSurface } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
-import { PlanCard, type BusinessCard } from './operator-tasks'
+import { useBusinessIdentity, type BusinessIdentity } from './chat-persona'
+import { PlanCard, TaskList, type BusinessCard, type PlanTask } from './operator-tasks'
 import { scopePath } from './workspace-state'
 
 interface Scope {
@@ -18,6 +19,7 @@ interface Receipt extends Scope {
   result: { detail?: string; path?: string; report_id?: string; topic_id?: string; name?: string }
 }
 interface Cards {
+  identity?: BusinessIdentity | null
   plan?: BusinessCard | null
   pending: Proposal[]
   receipts: Receipt[]
@@ -64,10 +66,22 @@ function Picture({
 }
 
 export function AssistantCards({ ctx }: { ctx: PluginContext }) {
-  const { storedId, busy, connectionId, profile } = useChatSurface()
+  const surface = useChatSurface()
+  return (
+    <SessionCards
+      key={JSON.stringify([surface.connectionId, surface.profile, surface.storedId])}
+      ctx={ctx}
+      surface={surface}
+    />
+  )
+}
+
+function SessionCards({ ctx, surface }: { ctx: PluginContext; surface: ReturnType<typeof useChatSurface> }) {
+  const { storedId, busy, connectionId, profile } = surface
   const [data, setData] = useState<Cards>()
+  const [revision, refresh] = useState(0)
+  useBusinessIdentity(ctx, surface, data?.identity)
   useEffect(() => {
-    setData(undefined)
     if (!storedId) return
     let active = true
     let loading = false
@@ -91,18 +105,64 @@ export function AssistantCards({ ctx }: { ctx: PluginContext }) {
       active = false
       window.clearInterval(timer)
     }
-  }, [ctx, storedId, busy, connectionId, profile])
+  }, [ctx, storedId, busy, connectionId, profile, revision])
   if (
     !data?.pending?.length &&
     !data?.receipts?.length &&
     !data?.plan?.tasks.length &&
     !data?.plan?.followups?.length &&
+    !data?.plan?.reports?.length &&
     !data?.plan?.shared_at
   )
     return null
   return (
     <section aria-label="运营变更" className="max-h-64 space-y-2 overflow-auto px-3 text-sm">
+      {data.identity && (
+        <div className="flex flex-wrap items-center gap-2">
+          {data.identity.read_only && <span className="text-muted-foreground">已停止 · 无法执行运营任务</span>}
+          {data.plan?.topic_id && (
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() =>
+                host.navigate(
+                  scopePath('/operator', { business_id: data.plan!.business_id, topic_id: data.plan!.topic_id! })
+                )
+              }
+            >
+              今日计划与运营经验
+            </Button>
+          )}
+          {data.plan?.reports?.map(r => (
+            <Button
+              key={r.topic_id + r.id}
+              variant="link"
+              size="sm"
+              onClick={() =>
+                host.navigate(
+                  scopePath('/overview?tab=reports&record=' + encodeURIComponent(r.id), {
+                    business_id: data.plan!.business_id,
+                    topic_id: r.topic_id
+                  })
+                )
+              }
+            >
+              查看{r.topic}日报
+            </Button>
+          ))}
+        </div>
+      )}
       {data.plan && <PlanCard key={data.plan.plan_id} plan={data.plan} />}
+      {data.plan && data.identity && !data.identity.read_only && (
+        <PlanDecisions
+          key={storedId}
+          ctx={ctx}
+          plan={data.plan}
+          epoch={data.identity.epoch}
+          owner={{ connectionId, profile }}
+          refresh={() => refresh(n => n + 1)}
+        />
+      )}
       {data.pending.map(
         p =>
           p.publication && (
@@ -165,5 +225,52 @@ export function AssistantCards({ ctx }: { ctx: PluginContext }) {
         </details>
       )}
     </section>
+  )
+}
+
+interface DecisionProps {
+  ctx: PluginContext
+  plan: BusinessCard
+  epoch: number
+  owner: { connectionId: string | null; profile: string | null }
+  refresh: () => void
+}
+function PlanDecisions({ ctx, plan, epoch, owner, refresh }: DecisionProps) {
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const pending = plan.tasks.filter(task => task.status === 'review')
+  const change = async (task: PlanTask, action: string, instruction?: string) => {
+    if (saving || task.business_id !== plan.business_id) return
+    setSaving(true)
+    setError('')
+    try {
+      await ctx.rest(scopePath('/operator/tasks/' + encodeURIComponent(task.id), task), {
+        method: 'POST',
+        owner,
+        body: { target_topic: task.topic_id, epoch, action, instruction, revision: task.revision }
+      })
+      refresh()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  if (!pending.length) return null
+  return (
+    <details>
+      <summary className="cursor-pointer">处理待决定事项（{pending.length}）</summary>
+      <fieldset disabled={saving}>
+        <TaskList tasks={pending} onChange={change} />
+      </fieldset>
+      {error && (
+        <p role="alert">
+          {error}
+          <Button size="sm" variant="link" onClick={refresh}>
+            刷新计划
+          </Button>
+        </p>
+      )}
+    </details>
   )
 }

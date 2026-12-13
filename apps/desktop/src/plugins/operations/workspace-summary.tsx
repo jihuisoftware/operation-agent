@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { PlanRerunButton, type PlanRerun } from './plan-rerun'
 import { destinations } from './task-destinations'
-import { ManagerChat } from './manager-chat'
-import { TopicChats } from './topic-chats'
+import { BusinessChat } from './business-chat'
 import { PlanDialogButton } from './plan-dialog'
 import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
@@ -21,7 +20,7 @@ export interface SummaryRow {
   counts: Record<string, number>; running: { stage: string; detail: string }[]; latest?: { state: string; detail: string }
 }
 
-export function useWorkspaceSummary(ctx: PluginContext, catalog?: WorkspaceCatalog) {
+export function useWorkspaceSummary(ctx: PluginContext, catalog?: WorkspaceCatalog, enabled = true) {
   const [rows, setRows] = useState<SummaryRow[]>([])
   const [error, setError] = useState('')
   const requests = useRef({ issued: 0, applied: 0 }).current
@@ -48,11 +47,12 @@ export function useWorkspaceSummary(ctx: PluginContext, catalog?: WorkspaceCatal
   }, [ctx, requests])
 
   useEffect(() => {
+    if (!enabled) return
     void refresh()
     const timer = setInterval(() => void refresh(), 10000)
 
     return () => { requests.applied = ++requests.issued; clearInterval(timer) }
-  }, [refresh, catalog, requests])
+  }, [refresh, catalog, requests, enabled])
 
   return { rows, error, refresh }
 }
@@ -121,7 +121,7 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
   const { rows, error, refresh } = useWorkspaceSummary(bound)
 
   return <details className="space-y-3 rounded border p-3" open={showAll || undefined}><summary className="cursor-pointer font-medium"><Codicon name="organization" /> 业务运行汇总</summary>
-    <ManagerChat ctx={ctx} owner={owner} />
+    {current?.catalog?.businesses.filter(b=>b.id===current.selected?.business_id).map(b=><BusinessChat key={b.id} business={b} ctx={ctx} owner={owner} />)}
     <Button aria-pressed={all} onClick={() => setAll(!all)} size="sm" variant="ghost">{all ? '全部业务' : '当前业务'} · 点击切换范围</Button>
     {error && <p className="text-destructive" role="alert">{error}</p>}
     <div className="grid gap-3 sm:grid-cols-2">{rows.filter(r => all || r.business_id === current?.selected?.business_id).map(row => {
@@ -139,8 +139,6 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
         <TopicAttention go={go} row={row} />
         {row.running.map(run => <p key={run.stage}><Codicon name="loading" spinning /> {run.detail}</p>)}
         <div className="flex flex-wrap items-center gap-2">
-          {business && <ManagerChat business={business} ctx={ctx} owner={owner} />}
-          <TopicChats archived={archived} ctx={ctx} label={[business?.name, row.name].filter(Boolean).join(' / ')} owner={owner} scope={{ business_id: row.business_id, topic_id: row.id }} />
           <PlanDialogButton archived={archived} businessId={row.business_id} ctx={ctx} name={row.name} owner={owner} topicId={row.id} variant="ghost">
             打开运营计划
           </PlanDialogButton>

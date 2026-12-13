@@ -3,6 +3,7 @@ export interface Policy {
   business_subtype?: string
   schema_version: number
   modules: Record<string, boolean>
+  manual_confirmation?: boolean
   enabled: boolean
   paused: boolean
   topic: string

@@ -271,7 +271,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
                 artifacts(db, task, *results)
                 tasks.append(task)
             reports.extend(
-                dict(r)
+                dict(r, topic_id=topic['id'], topic=topic['name'])
                 for r in db.execute(
                     "SELECT id,created,substr(json_extract(data,'$.markdown'),1,1600) AS summary FROM objects WHERE kind='report' AND json_extract(data,'$.day')=?",
                     (date,),

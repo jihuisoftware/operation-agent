@@ -1,5 +1,6 @@
 import type { BlueprintCatalog } from './blueprint-types'
 import { seedTemplateDefaults } from './business-config'
+import type { SimpleMode } from './simple-start'
 import type { Policy } from './types'
 
 export type WorkMode = 'research' | 'content' | 'automatic' | 'custom'
@@ -41,12 +42,26 @@ export function selectMode(policy: Policy, mode: WorkMode): Policy {
   }
 }
 
+export function applyMode(policy: Policy, id: SimpleMode): Policy {
+  const content = id === 'content'
+  const automatic = id === 'automatic'
+  const next = selectMode(policy, content ? 'content' : 'automatic')
+  return {
+    ...next,
+    manual_confirmation: id === 'assisted',
+    modules: { ...next.modules, comments: automatic },
+    allowed: { ...policy.allowed, publish: !content, comment: automatic, reply: !content, dm: !content, follow: false },
+    receive: { reply: !content, dm: !content, follow: false },
+    receive_reactions: !content
+  }
+}
+
 export function initialPlan(catalog: BlueprintCatalog): Policy {
   if (catalog.version > 0 || Object.values(catalog.policy.modules).some(Boolean)) {
     return structuredClone(catalog.policy)
   }
 
-  return selectMode(structuredClone(catalog.policy), 'content')
+  return applyMode({ ...structuredClone(catalog.policy), image_mode: 'basic' }, 'content')
 }
 
 export function selectBusiness(policy: Policy, catalog: BlueprintCatalog, business: string): Policy {

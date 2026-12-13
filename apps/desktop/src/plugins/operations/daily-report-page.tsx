@@ -1,4 +1,5 @@
 import { Button, formatTimestampMinute, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import {BusinessByline} from './assistant-avatar'
 import { useEffect, useState } from 'react'
 
 import { ReportCard } from './report-card'
@@ -47,6 +48,7 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
     <header className="flex flex-wrap items-center gap-3">
       <Button onClick={() => go('/overview')} variant="ghost">返回首页</Button>
       <h1 className="text-xl font-semibold">日报与复盘</h1>
+      {business && <BusinessByline ctx={ctx} businessId={business.id}/>}
       {topic && business && <span>{business.name} / {topic.name}</span>}
       <Button onClick={() => setRevision(n => n + 1)} variant="ghost">刷新</Button>
     </header>

@@ -27,6 +27,8 @@ export interface SidebarNavPrefsContribution {
   hide?: string[]
   /** Secondary entries rendered below the primary workspace navigation. */
   footer?: string[]
+  /** Optional disclosure above the existing searchable session and project history. */
+  sessionListLabel?: string
   /** Secondary destinations inside the footer’s More menu. */
   more?: string[]
   labels?: Record<string, string>

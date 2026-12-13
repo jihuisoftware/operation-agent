@@ -163,6 +163,15 @@ def create(directory, body):
         token = uuid.UUID(str(body.get("request_id")))
     except ValueError as error:
         raise ValueError("新建业务需要有效的请求标识") from error
+    from .simple_onboarding import introduction,draft_only
+    brief=introduction(body)
+    from .assistant_portraits import preset
+    portrait=body.get("portrait")
+    assistant=body.get("assistant_name","")
+    style=body.get("assistant_style","")
+    if portrait and (not preset(portrait) or not isinstance(assistant,str) or not isinstance(style,str)
+            or len(assistant)>24 or len(style)>200):
+        raise ValueError("助手资料无效")
     path = candidate(body.get("folder"))
     signature = json.dumps(
         [
@@ -171,6 +180,8 @@ def create(directory, body):
             body.get("copy_topic"),
             body.get("project_id"),
             body.get("category", ""),
+            *([portrait,assistant,style] if portrait else []),
+            *([brief] if brief else []),
         ]
     )
     # Stable identities also recover a marker left after an interrupted transaction.
@@ -194,6 +205,8 @@ def create(directory, body):
     policy, category = new_policy(
         directory, name, None, body.get("category", ""), body.get("copy_topic")
     )
+    if brief:
+        policy=draft_only(policy,brief)
     filename = f"topics/{topic}.db"
     with directory.connection() as db:
         attach_projects(db)
@@ -228,6 +241,12 @@ def create(directory, body):
             "INSERT INTO business_folders VALUES (?,?,?,?,?)",
             (business, str(path), project, token.hex, signature),
         )
+        if portrait:
+            from .business_assistant import KEY
+            from .operator_memory import save
+            from .policy import now_iso
+            save(db,business,"operator_setting",dict(id=KEY,revision=1,name=assistant.strip(),
+                avatar="",portrait=portrait,style=style.strip(),created=now_iso()))
         select(directory, db, business, body.get("expected_epoch"))
     return result
 

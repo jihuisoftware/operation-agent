@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>营运智能体 · 虚拟助手头像布局预览</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#fff;--ink:#183034;--hint:#576e70;--line:#dfe6e4;--wash:#f2f6f5;--brand:#116b60;--tint:#dff2ea;--hot:#a64d1e;--stroke:#142d331a;--base:#e8efee}
+body.dark{color-scheme:dark;--paper:#19272a;--ink:#eef6f4;--hint:#abc1c1;--line:#34484c;--wash:#202f32;--brand:#7fe1bf;--tint:#20453b;--hot:#ffc192;--stroke:#ffffff2b;--base:#111c1f}
+body{margin:0;padding:clamp(12px,3vw,40px);color:var(--ink);background:var(--base);font:14px/1.6 system-ui,"PingFang SC","Microsoft Yahei",sans-serif}
+main{max-width:1190px;margin:auto}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,3vw,30px);line-height:1.4}h2{font-size:17px}small,.hint{color:var(--hint);font-size:12px}
+.top,.row,.controls,.sizes,.speaker{display:flex;align-items:center;gap:10px}
+.top,.sizes{flex-wrap:wrap;justify-content:space-between}.top{margin:0 0 20px}.controls{flex-wrap:wrap;gap:6px}
+button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;background:var(--paper);cursor:pointer;padding:7px 13px;min-height:38px}
+button:hover,button[aria-pressed=true]{background:var(--tint);color:var(--brand);border-color:var(--brand)}
+button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+.frame{border-radius:18px;overflow:hidden;border:1px solid var(--line);display:grid;grid-template-columns:220px minmax(0,1fr) 260px;background:var(--paper);box-shadow:0 8px 26px #102e2e08}
+.side{padding:24px 12px;background:var(--wash);border-right:1px solid var(--line)}
+.subtitle{margin:0 10px 10px;font-weight:600;font-size:12px;color:var(--hint);letter-spacing:1px}
+.business{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 9px;border-radius:10px;background:var(--tint)}
+.business small{color:var(--brand);margin-left:auto}.past{margin:14px 0 0 10px}
+.rule{height:1px;background:var(--line);margin:21px 0}
+.link{display:flex;gap:13px;margin:15px 10px;align-items:center}.link:before{content:"";width:12px;height:12px;border:1.6px solid var(--hint);border-radius:4px}
+.face{width:var(--diam);height:var(--diam);border-radius:50%;flex-shrink:0;position:relative;display:inline-flex;vertical-align:middle;background:#f6d8ac;box-shadow:0 0 0 1px var(--stroke)}
+.face svg{display:block;width:100%;height:100%;border-radius:50%;overflow:hidden}
+
+[data-sizes=true] .face:after{content:attr(data-d);position:absolute;bottom:-7px;right:-7px;border-radius:4px;background:#b5441e;color:white;font:600 10px/15px system-ui;padding:0 3px;z-index:2}
+.conversation{container-type:inline-size;min-width:0}
+header{min-height:60px;display:flex;align-items:center;gap:10px;padding:10px 20px;border-bottom:1px solid var(--line)}
+header .hint{display:block}header strong{font-size:15px}
+.status{margin-left:auto;color:var(--brand);font-size:12px}
+.messages{padding:21px 24px;display:flex;flex-direction:column;gap:23px}
+.time{text-align:center;font-size:12px;color:var(--hint)}
+.mine{background:var(--tint);align-self:flex-end;max-width:83%;border-radius:15px 4px 15px 15px;padding:10px 16px}
+.answer{display:flex;gap:10px;align-items:flex-start}
+.text{min-width:0;flex:1}.text p+p{margin-top:7px}
+.card{margin-top:15px;background:var(--wash);border-radius:12px;padding:14px 16px}
+.item{display:flex;gap:10px;padding:8px 0 0}.item small{min-width:37px}
+.accent{color:var(--brand);font-size:13px;font-weight:600}.decision{color:var(--hot);font-size:12px;margin-left:auto}
+.reply{margin:0 24px 20px;padding:12px 16px;color:var(--hint);border:1px solid var(--line);border-radius:12px}
+.profile{padding:24px 20px;border-left:1px solid var(--line)}
+.bio{text-align:center;padding:20px 0}.bio strong{display:block;font-size:18px;margin-top:10px}
+.focus{font-size:13px;margin:18px 0}.focus p{margin-top:6px}
+.sample{display:flex;gap:10px;justify-content:center}
+.sizes{gap:14px;background:var(--paper);border:1px solid var(--line);border-radius:14px;margin:18px 0 10px;padding:16px 24px}
+.size{display:grid;justify-items:center;gap:10px;font-size:12px}.size b{color:var(--brand);font-weight:600}
+.narrow .frame{display:block;max-width:400px;margin:auto}.narrow .side,.narrow .profile{display:none}
+@media(max-width:1040px){.frame{grid-template-columns:190px minmax(0,1fr)}.profile{grid-column:1/-1;border:0;border-top:1px solid var(--line);display:flex;align-items:center;gap:22px;flex-wrap:wrap}.profile .focus{max-width:230px}.profile .rule{display:none}.profile .bio{padding:0}}
+@media(max-width:698px){.frame{display:block}.side{border:none;padding:12px}.side>:not(.business){display:none}.profile{gap:16px}.profile h2{width:100%}.sizes{padding:14px}}
+@container(max-width:479px){header{min-height:52px;gap:8px;padding:9px 14px}.messages{padding:16px;gap:18px}.answer{gap:8px}.reply{margin:0 16px 16px}.card{padding:12px}.status{display:none}}
+@container(max-width:359px){.answer{display:block}.answer>.face{margin-bottom:10px}.answer:before{content:"小夏";display:inline-block;position:absolute;margin:1px 0 0 38px;font-size:13px;font-weight:600}.mine{max-width:95%}}
+</style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<symbol id="person" viewBox="0 0 100 100">
+<rect width="100" height="100" fill="#fae0be"/>
+<path d="M14 67 Q10 9 46 8 Q88 5 87 64 L93 75 Q57 96 9 75Z" fill="#343137"/>
+<path d="M12 105Q13 83 39 77L60 76Q88 82 91 105" fill="#13857b"/>
+<path d="M41 65H60V77Q51 91 41 77Z" fill="#df906d"/>
+<ellipse cx="24" cy="53" rx="6" ry="7" fill="#f4b083"/><ellipse cx="76" cy="53" rx="6" ry="7" fill="#f4b083"/>
+<path d="M23 34Q23 15 51 14Q78 17 77 40L74 58Q69 73 50 76Q32 73 26 59Z" fill="#ffd0a7"/>
+<path d="M20 48Q10 12 48 9Q85 7 81 51Q63 46 57 26Q49 42 20 48" fill="#343137"/>
+<path d="M35 46Q39 43 42 45M58 45Q62 43 65 46" stroke="#60443a" stroke-width="2.1" fill="none" stroke-linecap="round"/>
+<g fill="#352b2e"><ellipse cx="39" cy="52" rx="2.5" ry="3.4"/><ellipse cx="61" cy="52" rx="2.5" ry="3.4"/></g>
+<path d="M45 63Q50 68 56 63" stroke="#a04741" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+<path d="M34 77L48 86L39 94L28 80M66 77L52 86L61 94L72 80" fill="#f9f7eb"/>
+<circle cx="76" cy="61" r="3" fill="#ffd982"/>
+</symbol>
+<symbol id="other" viewBox="0 0 100 100">
+<rect width="100" height="100" fill="#c4d8fa"/>
+<path d="M11 103 Q17 75 50 76 Q85 76 91 103" fill="#b85a38"/>
+<rect x="40" y="68" width="20" height="16" rx="6" fill="#a76447"/>
+<path d="M23 35 Q18 10 53 12 Q86 10 78 54 Q73 78 50 78 Q25 76 23 35" fill="#e2a47b"/>
+<path d="M20 51 Q10 40 17 30 Q10 17 31 15 Q38 2 55 8 Q74 2 78 18 Q94 28 79 51 L73 31 Q66 39 58 26 Q40 40 29 31 L23 52" fill="#362b2f"/>
+<path d="M25 57Q27 83 50 82Q75 82 77 55 Q67 69 58 62L42 62Q33 69 25 57" fill="#493237"/>
+<g fill="none" stroke="#342934" stroke-width="4"><circle cx="36" cy="50" r="10"/><circle cx="64" cy="50" r="10"/><path d="M46 49h8"/></g>
+<path d="M44 69 Q50 74 56 69" fill="none" stroke="#ffd9b1" stroke-width="3" stroke-linecap="round"/>
+</symbol></defs></svg>
+<main>
+<div class="top"><div><h1>小夏在这里</h1><p class="hint">营运智能体　/　助手头像布局提案　·　示意人物，非正式成图</p></div>
+<div class="controls"><button id="wide" aria-pressed="true">标准布局</button><button id="small" aria-pressed="false">窄分栏</button><button id="dims" aria-pressed="false">标注尺寸</button><button id="night" aria-pressed="false">深色</button></div></div>
+<div class="frame">
+<aside class="side">
+<div class="subtitle">我的业务</div>
+<div class="business"><span class="face" data-d="32"></span><b>街角咖啡店</b><small>小夏</small></div>
+<div class="past">历史业务</div>
+<div class="row past"><span class="face history" data-d="24"></span>周末烘焙<small>只读</small></div>
+<div class="rule"></div>
+<div class="link">首页</div><div class="link">计划与经验</div><div class="link">任务</div><div class="link">内容</div><div class="link">互动</div>
+</aside>
+<div class="conversation">
+<header><span class="face" data-d="36" data-small="32"></span><div><strong>小夏</strong> <small>AI 运营助手</small><span class="hint">街角咖啡店</span></div><span class="status">正在整理选题</span></header>
+<div class="messages">
+<div class="time">今天　09:15</div>
+<p class="mine">最近客人总问，怕酸该怎么挑豆子</p>
+<div class="answer"><span class="face" data-d="28" data-small="24"></span><div class="text"><p>那今天就聊这个吧</p><p>我想从店里最常听到的三个问题写起，把原来的新品介绍挪到明天。你看这样行吗？</p>
+<div class="card"><div class="row"><b>今日计划</b><span class="decision">等你决定</span></div><div class="item"><small>09:30</small>整理客人的选豆问题</div><div class="item"><small>11:00</small>准备选豆指南和封面</div><div class="item"><small>17:00</small>核对当天的留言</div></div>
+</div></div>
+<p class="mine">可以呀　写得像在柜台聊天就好</p>
+<div class="answer"><span class="face" data-d="28" data-small="24"></span><div class="text"><p>好呀　写完先发给你看</p></div></div>
+</div>
+<div class="reply">给小夏发消息…</div>
+</div>
+<aside class="profile"><h2>助手个人资料</h2>
+<div class="bio"><span class="face" data-d="96"></span><strong>小夏</strong><small>街角咖啡店 · AI 运营助手</small></div>
+<div class="focus"><b>工作风格</b><p>像和熟客聊天一样自然，讲清楚每个选择的理由。</p></div>
+<div class="rule"></div>
+<div class="focus"><small>独立计划页的署名</small><div class="row"><span class="face" data-d="24"></span>小夏 · 今日计划</div></div>
+<div class="focus"><small>应用内提醒</small><div class="row"><span class="face" data-d="20"></span>选豆指南等你确认</div></div>
+</aside>
+</div>
+<div class="sizes">
+<div><b>标准尺寸对照</b><p class="hint">浏览器缩放 100% · 单位为逻辑像素</p></div>
+<div class="size"><span class="face" data-d="20"></span><span>提醒 <b>20</b></span></div>
+<div class="size"><span class="face" data-d="24"></span><span>计划 <b>24</b></span></div>
+<div class="size"><span class="face" data-d="28"></span><span>回复 <b>28</b></span></div>
+<div class="size"><span class="face" data-d="32"></span><span>业务 <b>32</b></span></div>
+<div class="size"><span class="face" data-d="36"></span><span>会话 <b>36</b></span></div>
+<div class="size"><span class="face" data-d="72"></span><span>候选 <b>72</b></span></div>
+<div class="size"><span class="face" data-d="96"></span><span>资料 <b>96</b></span></div>
+</div>
+<p class="hint">上方按钮可切换视图。中间是布局样例，不能实际发送或审批。窄分栏以会话窗格自身宽度计算；同一回复内的计划不再重复头像。</p>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+document.querySelectorAll('.face').forEach(node=>{
+ node.dataset.base=node.dataset.d
+ node.setAttribute('aria-hidden','true')
+ const symbol=node.classList.contains('history')?'other':'person'
+ node.innerHTML='<svg viewBox="0 0 100 100"><use href="#'+symbol+'"/></svg>'
+ node.style.setProperty('--diam',node.dataset.d+'px')
+})
+const observer=new ResizeObserver(([entry])=>{
+ document.querySelectorAll('[data-small]').forEach(node=>{
+ node.dataset.d=entry.contentRect.width<480?node.dataset.small:node.dataset.base
+ node.style.setProperty('--diam',node.dataset.d+'px')
+ })
+})
+observer.observe(document.querySelector('.conversation'))
+function press(id,on){$(id).setAttribute('aria-pressed',String(on))}
+for(const id of ['wide','small'])$(id).onclick=()=>{
+ const narrow=id==='small'
+ document.body.classList.toggle('narrow',narrow)
+ press('wide',!narrow);press('small',narrow)
+}
+$('dims').onclick=()=>{const enabled=document.body.dataset.sizes!=='true';document.body.dataset.sizes=String(enabled);press('dims',enabled)}
+$('night').onclick=()=>press('night',document.body.classList.toggle('dark'))
+</script>
+</html>

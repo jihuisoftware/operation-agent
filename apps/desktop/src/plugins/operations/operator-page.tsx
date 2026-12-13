@@ -1,6 +1,9 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { Problem } from './simple-problem'
+import type { PlanView } from './daily-work'
+import { BusinessByline } from './assistant-avatar'
 import { TrialRecord, type TrialDraft } from './trial-record'
 import { BusinessDirection, type Strategy } from './business-direction'
 import { TaskList, PendingMessages, type BusinessCard } from './operator-tasks'
@@ -57,8 +60,21 @@ function WeeklySummary({ data }: { data: Overview }) {
   )
 }
 
-export function OperatorPage({ ctx }: { ctx: PluginContext }) {
+export function OperatorPage({
+  ctx,
+  tab = 'plan',
+  record
+}: {
+  ctx: PluginContext
+  tab?: PlanView
+  record?: string | null
+}) {
   const [data, setData] = useState<Overview>()
+  const ready = Boolean(data)
+  useEffect(() => {
+    if (ready && tab === 'experience' && record)
+      document.getElementById('experience-' + record)?.scrollIntoView?.({ block: 'center' })
+  }, [ready, tab, record])
   const [day, setDay] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -96,12 +112,14 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
       }
     }
     void refresh()
-    const wake=()=>{if(!day && !document.hidden)void refresh(true)}
-    document.addEventListener('visibilitychange',wake)
+    const wake = () => {
+      if (!day && !document.hidden) void refresh(true)
+    }
+    document.addEventListener('visibilitychange', wake)
     const timer = day ? undefined : window.setInterval(() => void refresh(true), 30000)
     return () => {
       live = false
-      document.removeEventListener('visibilitychange',wake)
+      document.removeEventListener('visibilitychange', wake)
       window.clearInterval(timer)
     }
   }, [ctx, revision, day])
@@ -175,7 +193,6 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
   return (
     <main className="space-y-5 p-5">
       <header>
-        <h1>业务运营工作台</h1>
         <label>
           查看运营日期 <input disabled={busy} type="date" value={day} onChange={e => selectDate(e.target.value)} />
         </label>
@@ -188,58 +205,62 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
           刷新
         </Button>
       </header>
-      {error && <p role="alert">{error}</p>}
+      {error && <Problem error={error} />}
       {loadError && <p role="alert">计划读取失败，请刷新后再操作。{loadError}</p>}
       {!data ? (
         !loadError && <p role="status">正在读取运营计划…</p>
       ) : (
         <>
           {!data.active && <p>业务已停止 · 最近停排 {data.stops.reduce((n, r) => n + r.unscheduled, 0)} 篇</p>}
-          <nav className="flex flex-wrap gap-2">
-            <Button variant="link" onClick={() => document.getElementById('today-tasks')?.scrollIntoView()}>
-              今日计划
-            </Button>
-            <Button variant="link" onClick={() => document.getElementById('business-experiences')?.scrollIntoView()}>
-              运营经验
-            </Button>
-            <Button variant="link" onClick={() => document.getElementById('platform-discovery')?.scrollIntoView()}>
-              平台候选
-            </Button>
-          </nav>
-          {!day && data.objectives && <Objectives ctx={ctx} initial={data.objectives} epoch={data.epoch} disabled={readOnly} refresh={()=>setRevision(n=>n+1)} key={data.epoch}/>}
-          <BusinessDirection strategy={data.strategy} />
-          <WeeklySummary data={data} />
-          <PendingMessages plan={data} />
-          <fieldset id="today-tasks" disabled={readOnly} className="space-y-3">
-            <legend>{day ? day + ' 运营计划' : '今日计划'}</legend>
-            <label>
-              <input type="checkbox" checked={data.browse} onChange={() => void toggleBrowse()} />{' '}
-              随便逛逛（使用已有采集额度）
-            </label>
-            {!data.tasks.length && (
-              <p>{day || !data.active ? '当天没有任务记录。' : '调度器将在运营时段生成可执行任务。'}</p>
-            )}
-            {data.briefing && (
-              <p className="text-sm">
-                已完成 {data.briefing.finished} 项 · 待决定 {data.briefing.waiting} 项 · 需跟进 {data.briefing.issues}{' '}
-                项
-              </p>
-            )}
-            <TaskList
-              tasks={data.tasks}
-              onChange={(task, action, instruction) =>
-                change('tasks', task, action, task.topic_id, instruction === undefined ? undefined : { instruction })
-              }
-            />
-            {data.reports.map(report => (
-              <details key={report.id + report.created}>
-                <summary>运营日结 · {new Date(report.created).toLocaleTimeString('zh-CN')}</summary>
-                <p className="whitespace-pre-wrap">{report.summary}</p>
-              </details>
-            ))}
-          </fieldset>
-          <fieldset disabled={readOnly} className="space-y-3">
-            <legend id="business-experiences">运营经验</legend>
+          <div hidden={tab !== 'plan'}>
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm text-muted-foreground">经营目标与每周复盘</summary>
+              {!day && data.objectives && (
+                <Objectives
+                  ctx={ctx}
+                  initial={data.objectives}
+                  epoch={data.epoch}
+                  disabled={readOnly}
+                  refresh={() => setRevision(n => n + 1)}
+                  key={data.epoch}
+                />
+              )}
+              <BusinessDirection strategy={data.strategy} />
+              <WeeklySummary data={data} />
+            </details>
+            <PendingMessages plan={data} />
+            <fieldset id="today-tasks" disabled={readOnly} className="space-y-3">
+              <legend>{day ? day + ' 运营计划' : '今日计划'}</legend>
+              <BusinessByline ctx={ctx} businessId={data.business_id} />
+              <label>
+                <input type="checkbox" checked={data.browse} onChange={() => void toggleBrowse()} />{' '}
+                随便逛逛（使用已有采集额度）
+              </label>
+              {!data.tasks.length && (
+                <p>{day || !data.active ? '当天没有任务记录。' : '调度器将在运营时段生成可执行任务。'}</p>
+              )}
+              {data.briefing && (
+                <p className="text-sm">
+                  已完成 {data.briefing.finished} 项 · 待决定 {data.briefing.waiting} 项 · 需跟进 {data.briefing.issues}{' '}
+                  项
+                </p>
+              )}
+              <TaskList
+                tasks={data.tasks}
+                onChange={(task, action, instruction) =>
+                  change('tasks', task, action, task.topic_id, instruction === undefined ? undefined : { instruction })
+                }
+              />
+              {data.reports.map(report => (
+                <details key={report.id + report.created}>
+                  <summary>运营日结 · {new Date(report.created).toLocaleTimeString('zh-CN')}</summary>
+                  <p className="whitespace-pre-wrap">{report.summary}</p>
+                </details>
+              ))}
+            </fieldset>
+          </div>
+          <fieldset hidden={tab !== 'experience'} disabled={readOnly} className="space-y-3">
+            <legend id="business-experiences">我的偏好与运营经验</legend>
             {!!data.gaps?.length && (
               <details>
                 <summary>待研究的问题 · {data.gaps.length}</summary>
@@ -286,7 +307,7 @@ export function OperatorPage({ ctx }: { ctx: PluginContext }) {
               />
             ))}
           </fieldset>
-          <fieldset disabled={readOnly} className="space-y-3">
+          <fieldset hidden={tab !== 'platforms'} disabled={readOnly} className="space-y-3">
             <legend id="platform-discovery">平台候选与试运营</legend>
             <PlatformCandidates
               candidates={data.candidates}

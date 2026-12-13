@@ -19,7 +19,7 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const { atom } = await import('nanostores')
   const { useStore } = await import('@nanostores/react')
 
-  return { ...sdk, host: { navigate: vi.fn(), state: { requestOwner: atom({ connectionId: 'local', profile: 'test' }) } }, useValue: useStore }
+  return { ...sdk, host: { navigate: vi.fn(), connections:vi.fn(async()=>[]), profileRoutes:vi.fn(async()=>[{connectionId:'local',profile:'test',targetProfile:'test',mode:'local'}]), newChat:vi.fn(), state: { requestOwner: atom({ connectionId: 'local', profile: 'test' }) } }, useValue: useStore }
 })
 const owner = { connectionId: 'local', profile: 'test' }
 const requestOwner = host.state.requestOwner as WritableAtom<typeof owner>
@@ -428,4 +428,40 @@ it('opens the overview system-schedule link with the summary expanded across bus
   fireEvent.click(card.getByRole('button', { name: '检查模型配置' }))
   expect(host.navigate).toHaveBeenLastCalledWith('/settings?tab=providers&business_id=b&topic_id=two')
   expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
+})
+
+it('opens the primary business conversation after an explicit new business save, without enabling a plan', async () => {
+  let created = false
+  const next = { business_id: 'c', topic_id: 'three' }
+  const rest = vi.fn(async (path: string, options?: { method?: string }) => {
+    if (path === '/workspaces' && options?.method === 'POST') {
+      created = true
+      return next
+    }
+    if (path === '/workspaces') return created ? {
+      ...catalog, current_business_id: 'c', run_epoch: 8,
+      businesses: [...catalog.businesses, { id: 'c', name: '新咖啡店', category: '', account: 'aa', archived: 0, paused: 0, folder: '/coffee' }],
+      topics: [...catalog.topics, { id: 'three', name: '咖啡', business_id: 'c', archived: 0 }]
+    } : { ...catalog, current_business_id: 'a', run_epoch: 7 }
+    if (path === '/workspaces/summary') return { items: [] }
+    if (path.startsWith('/workspaces/folder-choice?')) return { path: '/coffee' }
+    if (path.startsWith('/business-folder?')) return { folder: '/coffee' }
+    if (path.startsWith('/assistant/business-chat?')) return { name: '新咖啡店', business: 'c', epoch: 8, read_only: false, assistant: {}, session_id: null }
+    return {}
+  })
+  const ctx = { rest } as unknown as PluginContext
+  render(<MemoryRouter initialEntries={['/operations/workspaces?view=new']}><WorkspaceManagement ctx={ctx}/></MemoryRouter>)
+  const intro = await screen.findByLabelText('你想让我帮你运营什么？')
+  fireEvent.change(intro, {target:{value:'我开了一家新咖啡店'}})
+  await waitFor(() => expect((screen.getByText('确认新建业务') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.change(intro, {target:{value:'我开了一家新咖啡店，希望吸引附近的上班族'}})
+  await waitFor(() => expect((screen.getByText('确认新建业务') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('确认新建业务'))
+  await waitFor(() => expect(host.newChat).toHaveBeenCalledOnce())
+  expect(host.newChat).toHaveBeenCalledWith(expect.objectContaining(owner),expect.objectContaining({
+    firstMessage:expect.objectContaining({cwd:'/coffee',origin:expect.objectContaining({preparePath:'/assistant/prepare?kind=business&business=c'})})
+  }))
+  expect($workspaces.get()[ownerKey(owner)].selected).toEqual(next)
+  expect(rest.mock.calls.some(([path])=>path.startsWith('/quick-start'))).toBe(false)
+  expect(rest).toHaveBeenCalledWith('/workspaces',expect.objectContaining({body:expect.objectContaining({name:'新咖啡店',request_id:expect.stringMatching(/^[a-f0-9-]{36}$/),audience:'附近的上班族'})}))
 })

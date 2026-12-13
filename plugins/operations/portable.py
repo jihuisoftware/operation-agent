@@ -37,6 +37,7 @@ RESOURCES = {
     "knowledge",
     "direction_history",
     "operator_setting",
+    "assistant_portrait",
 }
 FILES = {"asset": "assets", "source_image": "reference-images"}
 
@@ -198,6 +199,13 @@ def inspect(archive):
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
         raise ValueError("不支持的业务备份版本或业务标识")
+    from .assistant_portraits import KIND,verify as verify_portrait
+    for item in data["resources"]:
+        if item["kind"]==KIND:
+            record=json.loads(item["data"])
+            verify_portrait(record)
+            if item["id"]!=record["id"]:
+                raise ValueError("助手头像引用不匹配")
     referenced = set()
     if len({t["id"] for t in data["topics"]}) != len(data["topics"]):
         raise ValueError("备份包含重复主题")

@@ -1,6 +1,5 @@
 import {
   Button,
-  Input,
   type CronBlueprintOwner,
   host,
   type PluginContext,
@@ -15,6 +14,8 @@ import type { BlueprintCatalog } from './blueprint-types'
 import { BudgetFields, ScheduleFields } from './blueprint-fields'
 import { timezoneChoices } from './configuration-presets'
 import { OperationFields, PlanForm } from './plan-form'
+import { Problem } from './simple-problem'
+import { SimplePlan } from './simple-plan'
 import { PlanReadiness } from './plan-readiness'
 import { PlanSave } from './plan-save'
 import { ReviewPolicySettings } from './review-policy'
@@ -73,7 +74,9 @@ function ScheduleSummary({ policy, label }: { policy: Policy; label: string }) {
 
 function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
   const editor = usePlanEditor(ctx, owner, scope)
-  const [simple, setSimple] = useState(false)
+  const [mode, setMode] = useState<'initial' | 'simple' | 'expert'>(initialTab === 'operations' ? 'expert' : 'initial')
+  const [pending, setPending] = useState(false)
+  const simple = mode !== 'expert'
   const [tab, setTab] = useState<string>(initialTab ?? 'content')
   const { catalog, policy, preview, error, notice, change } = editor
 
@@ -107,62 +110,55 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
     >
       <div className="space-y-5">
         <PlanMode
+          onPending={setPending}
           simple={simple}
           policy={policy}
           change={change}
           busy={editor.busy}
           toggle={() => {
-            setSimple(!simple)
+            setPending(false)
+            setMode(simple ? 'expert' : 'simple')
             setTab('content')
           }}
         />
-        <div hidden={simple}>
-          <Tabs onValueChange={setTab} value={tab}>
-            <TabsList aria-label="运营计划设置页签" className="grid w-full grid-cols-2">
-              <TabsTrigger value="content">运营内容</TabsTrigger>
-              <TabsTrigger value="operations">日常操作</TabsTrigger>
-            </TabsList>
-            <TabsContent forceMount hidden={tab !== 'content'} value="content">
-              <fieldset className="min-w-0 space-y-5" disabled={editor.busy}>
-                <PlanForm catalog={catalog} change={change} navigate={navigate} policy={policy} />
-              </fieldset>
-            </TabsContent>
-            <TabsContent className="space-y-5" forceMount hidden={tab !== 'operations'} value="operations">
-              <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                <legend className="font-medium">工作方式与权限</legend>
-                <OperationFields change={change} policy={policy} />
-              </fieldset>
-              <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                <legend className="font-medium">时间与数量</legend>
-                <ScheduleSummary
-                  label={first ? '新计划预览' : editor.canSaveSettings ? '修改预览' : '已保存设置'}
-                  policy={policy}
-                />
-                <ScheduleFields onChange={change} policy={policy} />
-              </fieldset>
-              <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                <legend className="font-medium">每日额度</legend>
-                <BudgetFields onChange={change} policy={policy} />
-              </fieldset>
-              <ReviewPolicySettings ctx={ctx} onDirty={editor.reviewChanged} />
-            </TabsContent>
-          </Tabs>
-        </div>
-        {policy.modules.content && (
-          <p className="text-muted-foreground">
-            文字试写只用文字模型。封面检查需要视觉模型。
-            {policy.image_mode === 'basic' ? '当前使用本地模板，不请求新底图。' : '杂志组图需要生图服务。'}{' '}
-            <Button variant="link" onClick={() => change({ ...policy, image_mode: 'basic' })}>
-              选用本地模板
-            </Button>
-          </p>
+        {mode !== 'initial' && (
+          <div hidden={simple}>
+            <Tabs onValueChange={setTab} value={tab}>
+              <TabsList aria-label="运营计划设置页签" className="grid w-full grid-cols-2">
+                <TabsTrigger value="content">运营内容</TabsTrigger>
+                <TabsTrigger value="operations">日常操作</TabsTrigger>
+              </TabsList>
+              <TabsContent forceMount hidden={tab !== 'content'} value="content">
+                <fieldset className="min-w-0 space-y-5" disabled={editor.busy}>
+                  <PlanForm catalog={catalog} change={change} navigate={navigate} policy={policy} />
+                </fieldset>
+              </TabsContent>
+              <TabsContent className="space-y-5" forceMount hidden={tab !== 'operations'} value="operations">
+                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
+                  <legend className="font-medium">工作方式与权限</legend>
+                  <OperationFields change={change} policy={policy} />
+                </fieldset>
+                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
+                  <legend className="font-medium">时间与数量</legend>
+                  <ScheduleSummary
+                    label={first ? '新计划预览' : editor.canSaveSettings ? '修改预览' : '已保存设置'}
+                    policy={policy}
+                  />
+                  <ScheduleFields onChange={change} policy={policy} />
+                </fieldset>
+                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
+                  <legend className="font-medium">每日额度</legend>
+                  <BudgetFields onChange={change} policy={policy} />
+                </fieldset>
+                {policy.manual_confirmation && (
+                  <p>半自动运营期间，稿件和评论需要人工确认。下面的审核策略仅在取消此限制后生效。</p>
+                )}
+                <ReviewPolicySettings ctx={ctx} onDirty={editor.reviewChanged} />
+              </TabsContent>
+            </Tabs>
+          </div>
         )}
-        {simple && catalog.model_ready === false && (
-          <Button variant="link" onClick={() => navigate('/settings?tab=providers')}>
-            连接文字模型
-          </Button>
-        )}
-        <ModelSummary catalog={catalog} policy={policy} navigate={navigate} />
+        <SetupHints simple={simple} policy={policy} change={change} catalog={catalog} navigate={navigate} />
         <WritingTrial
           ctx={ctx}
           navigate={navigate}
@@ -176,28 +172,22 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
             恢复之前保存的配置草稿
           </Button>
         )}
-        {preview?.readiness && <PlanReadiness navigate={navigate} rows={preview.readiness} />}
-        {preview?.blocking?.length ? <p role="alert">{preview.blocking.join('；')}</p> : null}
-        {simple && ['publish', 'comments', 'dm', 'follow'].some(m => policy.modules[m]) ? (
-          <Button
-            onClick={() => {
-              setSimple(false)
-              setTab('operations')
-            }}
-          >
-            核对日常操作与权限
-          </Button>
-        ) : (
-          <PlanSave {...editor} first={first} />
+        {preview?.readiness && (
+          <details open={!simple}>
+            <summary className="cursor-pointer text-muted-foreground">查看运行条件</summary>
+            <PlanReadiness navigate={navigate} rows={preview.readiness} />
+          </details>
         )}
+        {preview?.blocking?.length ? <p role="alert">{preview.blocking.join('；')}</p> : null}
+        <section className="space-y-2 border-t pt-4">
+          <DailySummary policy={policy} />
+          <PlanSave {...editor} pending={pending} first={first} />
+        </section>
       </div>
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <Problem error={error} navigate={navigate} />}
       {notice && <p role="status">{notice}</p>}
       <Button
+        hidden={simple}
         onClick={() => navigate(scope ? workspaceLink('history', scope) : currentWorkspaceLink('history', owner))}
         variant="link"
       >
@@ -207,46 +197,37 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
   )
 }
 
+function DailySummary({ policy }: { policy: Policy }) {
+  return (
+    <>
+      <h3 className="font-medium">每日运营</h3>
+      <p className="text-muted-foreground">
+        每日目标 {policy.draft_goal ?? 1} 篇 ·{' '}
+        {policy.work_start && policy.work_end && `${policy.work_start}–${policy.work_end} · `}{' '}
+        {policy.model_tokens == null ? '未单独限制 AI 用量' : '每日最多 ' + policy.model_tokens + ' Token'}
+      </p>
+    </>
+  )
+}
+
 interface PlanModeProps {
   simple: boolean
   policy: Policy
   change: (value: Policy) => void
   busy: boolean
+  onPending: (pending: boolean) => void
   toggle: () => void
 }
-function PlanMode({ simple, policy, change, busy, toggle }: PlanModeProps) {
+function PlanMode({ simple, policy, change, busy, toggle, onPending }: PlanModeProps) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" aria-pressed={simple} onClick={toggle}>
+        <h2 className="mr-auto text-lg font-semibold">运营计划</h2>
+        <Button variant="ghost" onClick={toggle}>
           {simple ? '切换到专业模式' : '切换到简易模式'}
         </Button>
-        <span>
-          每日目标 {policy.draft_goal ?? 1} 篇 ·{' '}
-          {policy.model_tokens == null ? '未设置主题 Token 上限' : '每日最多 ' + policy.model_tokens + ' Token'}
-        </span>
       </div>
-      {simple && (
-        <fieldset disabled={busy} className="grid gap-3">
-          <label className="grid gap-1">
-            业务与主题
-            <Input value={policy.topic} onChange={e => change({ ...policy, topic: e.target.value })} />
-          </label>
-          <label className="grid gap-1">
-            主要读者
-            <Input value={policy.audience} onChange={e => change({ ...policy, audience: e.target.value })} />
-          </label>
-          <label className="grid gap-1">
-            想达成什么目标
-            <Input value={policy.goal} onChange={e => change({ ...policy, goal: e.target.value })} />
-          </label>
-          <p>
-            {['publish', 'comments', 'dm', 'follow'].some(m => policy.modules[m])
-              ? '当前计划包含平台操作。开启每日运营前请在专业模式确认权限。'
-              : '建议先准备内容，审核后再安排发布。'}
-          </p>
-        </fieldset>
-      )}
+      {simple && <SimplePlan onPending={onPending} busy={busy} change={change} policy={policy} />}
     </>
   )
 }
@@ -280,5 +261,34 @@ function ModelSummary({ catalog, policy, navigate }: SummaryProps) {
         查看模型连接
       </Button>
     </details>
+  )
+}
+
+function SetupHints({
+  simple,
+  policy,
+  change,
+  catalog,
+  navigate
+}: SummaryProps & { simple: boolean; change: (value: Policy) => void }) {
+  if (simple)
+    return catalog.model_ready === false ? (
+      <Button variant="link" onClick={() => navigate('/settings?tab=providers')}>
+        连接文字模型
+      </Button>
+    ) : null
+  return (
+    <>
+      {policy.modules.content && (
+        <p className="text-muted-foreground">
+          文字试写只用文字模型。封面检查需要视觉模型。
+          {policy.image_mode === 'basic' ? '当前使用本地模板，不请求新底图。' : '杂志组图需要生图服务。'}
+          <Button variant="link" onClick={() => change({ ...policy, image_mode: 'basic' })}>
+            选用本地模板
+          </Button>
+        </p>
+      )}
+      <ModelSummary catalog={catalog} policy={policy} navigate={navigate} />
+    </>
   )
 }

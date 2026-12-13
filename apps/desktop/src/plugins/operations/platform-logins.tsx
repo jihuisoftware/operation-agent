@@ -68,11 +68,16 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
     }
 
     void refresh()
-    const timer = setInterval(() => void refresh(), 5000)
+    const wake = () => {
+      if (!document.hidden) void refresh()
+    }
+    const timer = setInterval(wake, 5000)
+    document.addEventListener('visibilitychange', wake)
 
     return () => {
       disposed = true
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', wake)
     }
   }, [ctx, owner, worker, retry, revision])
 
@@ -83,10 +88,7 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
   return (
     <section className="space-y-3 text-sm">
       <h2 className="font-medium">平台登录状态{data ? ` · ${attention} 个待检查或处理` : ''}</h2>
-      <p className="text-xs text-muted-foreground">
-        状态来自运营内嵌网页，按连接与 Profile
-        隔离。已确认登录后持续保留，只有明确退出或失效才改为需要登录；任务执行前仍核对实际账号与权限。
-      </p>
+      <p className="text-xs text-muted-foreground">登录和授权独立管理。执行前会再次核对账号与权限。</p>
       {error && <p className="text-destructive">登录状态暂不可用：{error}</p>}
       {!data && !error && <p>正在读取登录状态…</p>}
       {data?.platforms.map(platform => (
@@ -97,19 +99,22 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
           {platform.observed_state && platform.state !== platform.observed_state && (
             <span className="text-xs text-muted-foreground">最近检查结果：{loginLabels[platform.observed_state]}</span>
           )}
-          {platform.confirmed_at && platform.state === 'logged_in' && (
-            <span className="text-xs text-muted-foreground">
-              登录确认：{new Date(platform.confirmed_at).toLocaleString('zh-CN')}
-            </span>
-          )}
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">检查记录</summary>
+            {platform.confirmed_at && platform.state === 'logged_in' && (
+              <span className="text-xs text-muted-foreground">
+                登录确认：{new Date(platform.confirmed_at).toLocaleString('zh-CN')}
+              </span>
+            )}
+            <p>
+              {platform.checked_at
+                ? `上次检查：${new Date(platform.checked_at).toLocaleString('zh-CN')}`
+                : '尚无检查记录'}
+            </p>
+          </details>
           {platform.account_id && (
             <span className="text-xs text-muted-foreground">上次识别账号：{platform.account_id}</span>
           )}
-          <span className="text-xs text-muted-foreground">
-            {platform.checked_at
-              ? `上次检查：${new Date(platform.checked_at).toLocaleString('zh-CN')}`
-              : '尚无检查记录'}
-          </span>
           <Button
             aria-label={`${platform.name}检查／登录`}
             disabled={Boolean(navigating)}
@@ -121,7 +126,12 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
           >
             检查／登录
           </Button>
-          {platform.capabilities && <p className="w-full text-xs">已接入　{platform.capabilities.join('、')} · {platform.capabilities.includes('发布')?'按稿件审批执行':'发布需人工办理'}</p>}
+          {platform.capabilities && (
+            <p className="w-full text-xs">
+              已接入　{platform.capabilities.join('、')} ·{' '}
+              {platform.capabilities.includes('发布') ? '按稿件审批执行' : '发布需人工办理'}
+            </p>
+          )}
           <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>
         </div>
       ))}

@@ -23,7 +23,7 @@ export interface PlanTask {
   label: string
   status: string
   revision: number
-  objectives?: {revision:number;week?:string;month?:string;quarter?:string}
+  objectives?: { revision: number; week?: string; month?: string; quarter?: string }
   expected_output: string
   window: string[]
   platform: string
@@ -65,7 +65,7 @@ export interface BusinessCard {
   briefing?: { finished: number; waiting: number; issues: number; reports: number }
   business_id: string
   tasks: PlanTask[]
-  reports: { id: string; created: string; summary: string }[]
+  reports: { id: string; created: string; summary: string; topic_id: string; topic: string }[]
 }
 
 const states: Record<string, string> = {
@@ -213,7 +213,9 @@ function Outcome({ task }: { task: PlanTask }) {
         <Button
           key={ref.id}
           variant="link"
-          onClick={() => document.getElementById('experience-' + ref.id)?.scrollIntoView({ block: 'center' })}
+          onClick={() =>
+            host.navigate(scopePath('/operator?view=experience&record=' + encodeURIComponent(ref.id), task))
+          }
         >
           查看采用的经验 · 版本 {ref.revision}
         </Button>
@@ -264,15 +266,24 @@ function TaskRow({ task, onChange }: TaskProps) {
         {task.owner} · {task.authorization} {task.publish_at && ' · 排期 ' + formatTimestamp(task.publish_at)}
       </p>
       {waiting && task.deadline && <p>请在 {formatTimestamp(task.deadline)} 前决定</p>}
-      {task.objectives && <p className="text-sm text-muted-foreground">目标版本 {task.objectives.revision} · {[task.objectives.quarter,task.objectives.month,task.objectives.week].filter(Boolean).join(' / ')}</p>}
-      <p>{task.reason}</p>
       {task.status === 'manual' && <Button onClick={() => void onChange(task, 'finish')}>办结跟进</Button>}
       <Outcome task={task} />
-      {task.basis?.map((item, index) => (
-        <p key={index} className="text-sm text-muted-foreground">
-          {item}
-        </p>
-      ))}
+      <details open={waiting}>
+        <summary className="cursor-pointer text-sm text-muted-foreground">任务依据与调整记录</summary>
+        {task.objectives && (
+          <p className="text-sm text-muted-foreground">
+            目标版本 {task.objectives.revision} ·{' '}
+            {[task.objectives.quarter, task.objectives.month, task.objectives.week].filter(Boolean).join(' / ')}
+          </p>
+        )}
+        <p>{task.reason}</p>
+        {task.basis?.map((item, index) => (
+          <p key={index} className="text-sm text-muted-foreground">
+            {item}
+          </p>
+        ))}
+        <TaskHistory changes={task.changes || []} />
+      </details>
       {waiting && <p className="font-medium">{task.question || '请确认是否按当前要求继续执行'}</p>}
       {task.detail && <p>{task.detail}</p>}
       {task.status === 'ready' || waiting ? (
@@ -280,14 +291,14 @@ function TaskRow({ task, onChange }: TaskProps) {
       ) : (
         task.instruction && <p>{task.instruction}</p>
       )}
-      <TaskHistory changes={task.changes || []} />
     </article>
   )
 }
 
 export function TaskList({ tasks, onChange }: { tasks: PlanTask[]; onChange: TaskProps['onChange'] }) {
   const pending = tasks.filter(t => t.status === 'review')
-  const open = tasks.filter(t => t.status === 'running' || t.status === 'ready' || t.status === 'manual')
+  const running = tasks.filter(t => t.status === 'running')
+  const open = tasks.filter(t => t.status === 'ready' || t.status === 'manual')
   const closed = tasks.filter(t => !['running', 'ready', 'review', 'manual'].includes(t.status))
   const row = (task: PlanTask) => <TaskRow key={task.id} task={task} onChange={onChange} />
   return (
@@ -298,9 +309,15 @@ export function TaskList({ tasks, onChange }: { tasks: PlanTask[]; onChange: Tas
           {pending.map(row)}
         </section>
       )}
+      {!!running.length && (
+        <section>
+          <h2 className="font-medium">正在进行 · {running.length}</h2>
+          {running.map(row)}
+        </section>
+      )}
       {!!open.length && (
         <section>
-          <h2 className="font-medium">执行中与待办 · {open.length}</h2>
+          <h2 className="font-medium">接下来与跟进 · {open.length}</h2>
           {open.map(row)}
         </section>
       )}
@@ -321,34 +338,65 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
   const focus = waiting.length
     ? waiting
     : plan.tasks.filter(t => t.status === 'running' || t.status === 'ready' || t.status === 'manual')
+  const running = plan.tasks.find(t => t.status === 'running')
+  const reply = plan.followups?.[0]
+  const drafts = new Map<string, string>()
+  for (const task of plan.tasks) {
+    for (const m of task.manuscripts ?? []) {
+      if (m.tab === 'drafts')
+        drafts.set(scopePath('/content?tab=drafts&record=' + encodeURIComponent(m.id), task), m.title)
+    }
+  }
+  const draft = drafts.keys().next().value
   return (
-    <details>
-      <summary className="cursor-pointer">
-        今日计划 · {plan.tasks.length} 项{waiting.length ? ' · ' + waiting.length + ' 项待决定' : ''}
-      </summary>
-      {plan.briefing && (
-        <p>
-          完成 {plan.briefing.finished} 项 · 需跟进 {plan.briefing.issues} 项
-        </p>
-      )}
-      {focus.slice(0, 3).map(task => (
-        <p key={task.id}>
-          {task.topic} · {task.label} · {(task.status === 'review' && task.question) || task.reason}
-        </p>
-      ))}
-      {!!plan.followups?.length && <p>还有 {plan.followups.length} 条互动待跟进</p>}
-      {!!plan.reports?.length && <p>今日已生成 {plan.reports.length} 份日结</p>}
-      <Button
-        variant="link"
-        onClick={() =>
-          host.navigate(
-            scopePath('/operator', { business_id: plan.business_id, topic_id: focus[0]?.topic_id || topic })
-          )
-        }
-      >
-        打开完整计划
-      </Button>
-    </details>
+    <>
+      <div className="flex flex-wrap items-center gap-x-3">
+        {running && <span>正在做 · {running.label}</span>}
+        {plan.briefing && (
+          <span>
+            已完成 {plan.briefing.finished} 项{plan.briefing.issues ? '，需跟进 ' + plan.briefing.issues + ' 项' : ''}
+          </span>
+        )}
+        {draft && (
+          <Button size="sm" variant="link" title={drafts.get(draft)} onClick={() => host.navigate(draft)}>
+            看草稿（{drafts.size}）
+          </Button>
+        )}
+        {reply && (
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() =>
+              host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(reply.id), reply))
+            }
+          >
+            跟进互动（{plan.followups?.length}）
+          </Button>
+        )}
+      </div>
+      <details>
+        <summary className="cursor-pointer">
+          今日计划 · {plan.tasks.length} 项{waiting.length ? ' · ' + waiting.length + ' 项待决定' : ''}
+        </summary>
+        {focus.slice(0, 3).map(task => (
+          <p key={task.id}>
+            {task.topic} · {task.label} · {(task.status === 'review' && task.question) || task.reason}
+          </p>
+        ))}
+        {!!plan.followups?.length && <p>还有 {plan.followups.length} 条互动待跟进</p>}
+        {!!plan.reports?.length && <p>今日已生成 {plan.reports.length} 份日结</p>}
+        <Button
+          variant="link"
+          onClick={() =>
+            host.navigate(
+              scopePath('/operator', { business_id: plan.business_id, topic_id: focus[0]?.topic_id || topic })
+            )
+          }
+        >
+          打开完整计划
+        </Button>
+      </details>
+    </>
   )
 }
 

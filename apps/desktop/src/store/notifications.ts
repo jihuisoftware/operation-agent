@@ -1,4 +1,5 @@
 import { atom } from 'nanostores'
+import type { ReactNode } from 'react'
 
 import { translateNow } from '@/i18n'
 import { isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
@@ -19,6 +20,7 @@ export interface AppNotification {
   id: string
   kind: NotificationKind
   /** When set, renders this codicon instead of the default kind icon. */
+  identity?: ReactNode
   icon?: string
   /** When set, tints the icon and message with this CSS color (severity ramp). */
   accentColor?: string
@@ -40,6 +42,7 @@ export interface AppNotification {
 export interface NotificationInput {
   id?: string
   kind?: NotificationKind
+  identity?: ReactNode
   icon?: string
   accentColor?: string
   meta?: string
@@ -320,6 +323,7 @@ function showNotification(input: NotificationInput, errorCategory: ErrorToastCat
     id,
     kind,
     icon: input.icon,
+    identity:kind==='info'?input.identity:undefined,
     accentColor: input.accentColor,
     meta: input.meta,
     title: input.title,
