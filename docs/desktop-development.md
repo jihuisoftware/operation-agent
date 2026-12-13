@@ -2,7 +2,7 @@
 
 [返回产品首页](../README.md)
 
-下面面向从源码运行、参与开发或打包应用的读者。已有应用包的普通用户可以直接使用上面的操作指南。
+下面面向从源码运行、参与开发或打包应用的读者。已有应用包的用户可以直接阅读[使用指南](user-guide.md)。
 
 ### 本地开发
 
@@ -54,6 +54,18 @@ npm run dist:mac --workspace apps/desktop -- --publish never
 ```
 
 Python 测试需要独立测试环境。完整运行时安装包、签名、公证与发布准备见[构建指南](../apps/desktop/BUILDING.md)；详细命令见[发布命令](../docs/operations-reference.md#发布命令)。开发阶段不维护旧运营数据库兼容，升级前请核对数据格式说明。
+
+### 跨平台测试包
+
+在仓库根目录运行 [release.sh](../release.sh)。从干净的 Git 提交构建，版本取自 `pyproject.toml`。这些是测试包，正式分发前还需完成 Windows 签名、macOS 分发签名和公证。
+
+| 命令 | 构建环境和产物 |
+| --- | --- |
+| `bash release.sh macos` | Apple Silicon 原生终端生成 arm64 DMG 与 ZIP。 |
+| `bash release.sh windows` | Windows x64 使用 Git Bash、Python 3.11+ x64 和 Inno Setup 6.3+ 生成 Setup.exe 与 MSIX。另见 [Windows 开发与测试包](windows-development.md)。 |
+| `bash release.sh all` 或 `bash release.sh` | 通过 GitHub Actions 构建两个平台，等待完成并下载产物。 |
+
+本地构建输出到 `apps/desktop/release/`。本机与指定平台不匹配时也会使用 Actions，产物下载到 `apps/desktop/release/actions/<运行编号>/`。首次使用 Actions 时，先将工作流合入默认分支，推送待打包的提交，并用有 Actions 写权限的账号执行 `gh auth login`。
 
 ### 打包并分发 macOS 应用
 
