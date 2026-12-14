@@ -331,3 +331,9 @@ native/fts5_cjk/*.so
 apps/desktop/.dist-build*
 .ruff_cache/
 .github/
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/desktop-installers.yml
+.gitignore

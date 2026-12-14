@@ -41,6 +41,26 @@ const dial = (connectTimeoutMs = 1000) => {
 // Regression for #41566: the overlay showed the same sentence for an auth rejection, a TLS failure and a
 // silent host, so users verified the gateway with curl and still could not tell what the app hit.
 describe('JsonRpcGatewayClient.connect failure classes', () => {
+  it('can dial again after socket construction throws', async () => {
+    const socket = new StuckSocket()
+    let attempts = 0
+    const client = new JsonRpcGatewayClient({
+      heartbeatIntervalMs: 0,
+      socketFactory: () => {
+        if (++attempts === 1) {throw new Error('Missing ticket')}
+        return socket as unknown as WebSocket
+      }
+    })
+    await expect(client.connect('ws://gateway.test/api/ws')).rejects.toThrow('Missing ticket')
+    expect(client.connectionState).toBe('error')
+    const retry = client.connect('ws://gateway.test/api/ws')
+    socket.readyState = 1
+    socket.dispatchEvent(new Event('open'))
+    await retry
+    expect(client.connectionState).toBe('open')
+    client.close()
+  })
+
   it('a handshake close carries its code and reason, distinct from a timeout', async () => {
     const closed = dial()
     closed.socket.dispatchEvent(new CloseEvent('close', { code: 4403, reason: 'token_mismatch' }))

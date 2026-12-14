@@ -1528,10 +1528,13 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     expect($desktopBoot.get().error).toBeNull()
 
     // The remote comes back: next reconnect attempt opens.
+    const warning = $notifications.get().find(entry => entry.kind === 'warning' && entry.secondaryAction)
+    expect(warning).toBeDefined()
     FakeWebSocket.mode = 'open'
     await advanceBackoff()
 
     expect($gatewayState.get()).toBe('open')
+    expect($notifications.get()).not.toContain(warning)
     expect($desktopBoot.get().error).toBeNull()
   })
 

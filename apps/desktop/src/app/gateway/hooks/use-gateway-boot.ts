@@ -65,7 +65,7 @@ import {
   registerGatewaySwitchLifecycle
 } from '@/store/gateway-switch'
 import { watchLocalRuntimeJobs } from '@/store/local-runtime-jobs'
-import { notify, notifyError, RECOVERY_ACTIONS } from '@/store/notifications'
+import { dismissNotification, notify, notifyError, RECOVERY_ACTIONS } from '@/store/notifications'
 import {
   $activeGatewayProfile,
   currentProfileSelectionRevision,
@@ -380,6 +380,7 @@ export function useGatewayBoot({
     // Reset together with the backoff counters: on a STABLE open (isStableOpen)
     // or a manual/wake-driven reconnect — never on a bare 'open' that dies.
     let escalated = false
+    let disconnectNotice: string | undefined
 
     const resetReconnectBackoff = () => {
       reconnectAttempt = 0
@@ -595,7 +596,8 @@ export function useGatewayBoot({
             escalated = true
             // Non-blocking: chat stays readable/draftable while we keep retrying.
             // Settings / Gateway menu remain reachable without a modal lockout.
-            notify({
+            disconnectNotice = notify({
+              id: disconnectNotice,
               kind: 'warning',
               title: translateNow('boot.errors.gatewayConnectionLost'),
               message: translateNow('boot.errors.gatewayConnectionLostDetail'),
@@ -1110,6 +1112,13 @@ export function useGatewayBoot({
       reportPrimaryGatewayState(st)
 
       if (st === 'open') {
+        if (disconnectNotice) {
+          dismissNotification(disconnectNotice)
+          disconnectNotice = undefined
+          // A later outage can earn its own notice; keep the dial backoff for flapping sockets.
+          reconnectFailingSince = null
+          escalated = false
+        }
         bootSnapshotSuperseded = true
         openedAt = Date.now()
         reauthNotified = false
@@ -1717,6 +1726,7 @@ export function useGatewayBoot({
       offActiveGatewayReauth()
       offActiveStateReauth()
       offState()
+      if (disconnectNotice) {dismissNotification(disconnectNotice)}
       offEvent()
       offRequest()
       offExit()

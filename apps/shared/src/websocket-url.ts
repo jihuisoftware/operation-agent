@@ -40,8 +40,11 @@ export async function resolveGatewayWsUrl(deps: ResolveGatewayWsUrlDeps, conn: G
   const mint = deps.getGatewayWsUrl
   const profile = conn.profile ?? null
 
-  if (conn.authMode === 'oauth') {
+  if (conn.authMode === 'oauth' || conn.authMode === 'native') {
     if (!mint) {
+      if (conn.authMode === 'native') {
+        throw new Error('Native gateway requires a fresh private ticket')
+      }
       throw new Error('This Desktop build cannot refresh OAuth WebSocket tickets. Update Hermes Desktop and try again.')
     }
 
@@ -56,14 +59,14 @@ export async function resolveGatewayWsUrl(deps: ResolveGatewayWsUrlDeps, conn: G
         return result.wsUrl
       }
 
-      if (result.needsOauthLogin) {
+      if (conn.authMode === 'oauth' && result.needsOauthLogin) {
         throw new GatewayReauthRequiredError(
           'Your remote gateway session has expired. Open Settings -> Gateway and click "Sign in" again.',
           { cause: new Error(result.error) }
         )
       }
 
-      throw new Error(result.error || 'Could not refresh the remote gateway WebSocket ticket.')
+      throw new Error(result.error || 'Could not refresh the gateway WebSocket ticket.')
     } catch (error) {
       if (isGatewayReauthRequired(error)) {
         throw error instanceof GatewayReauthRequiredError
