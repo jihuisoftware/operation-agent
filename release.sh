@@ -39,9 +39,28 @@ build_windows() {
     executables+=("${program##*/}")
   done
   [[ ${#executables[@]} == 1 ]] || fail '无法从 win-unpacked 唯一识别桌面主程序。'
-  MSYS2_ARG_CONV_EXCL='*' "$iscc" "/DAppVersion=$version" "/DDesktopExe=${executables[0]}" \
-    "/DBundleDir=$(cygpath -aw "$release_dir/win-unpacked")" "/O$(cygpath -aw "$release_dir")" \
-    "$(cygpath -aw scripts/operations-installer.iss)"
+  # Deeply nested Python packages can exceed Inno Setup's source path limit.
+  # Only the compiler needs the short path. Keep its mapping local to this step.
+  (
+    export MSYS2_ARG_CONV_EXCL='*'
+    bundle=$(cygpath -aw "$release_dir/win-unpacked")
+    for letter in {R..Z} {Q..D}; do
+      drive="$letter:"
+      if subst.exe "$drive" "$bundle" >/dev/null 2>&1; then
+        trap 'subst.exe "$drive" /D || fail "无法解除临时盘符 $drive，请检查 subst 输出。"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        trap 'exit 129' HUP
+        printf '使用临时盘符 %s 封装 %s\n' "$drive" "$bundle"
+        # The installer template appends a backslash and wildcard to BundleDir.
+        "$iscc" "/DAppVersion=$version" "/DDesktopExe=${executables[0]}" \
+          "/DBundleDir=$drive" "/O$(cygpath -aw "$release_dir")" \
+          "$(cygpath -aw scripts/operations-installer.iss)"
+        exit 0
+      fi
+    done
+    fail '无法为 win-unpacked 分配临时盘符，请检查是否有空闲盘符以及 subst.exe 是否可用。'
+  )
   [[ -s "$release_dir/Operations-Agent-$version-Windows-x64-Setup.exe" ]] || fail '未找到生成的 Setup.exe。'
   printf 'Windows 安装包已生成：%s\n' "$PWD/$release_dir"
 }
