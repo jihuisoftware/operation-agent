@@ -8,6 +8,10 @@ on:
         type: choice
         options: [all, windows, macos]
         default: all
+      full:
+        description: 构建 Windows 完整版
+        type: boolean
+        default: false
       commit:
         description: 要打包的完整提交 SHA（留空使用所选分支）
         type: string
@@ -33,11 +37,17 @@ jobs:
           python-version: '3.12'
       - name: 构建并检查安装包
         shell: bash
+        env:
+          FULL_WINDOWS: ${{ inputs.full }}
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           if [[ "$RUNNER_OS" == Windows ]]; then
-            bash release.sh windows
+            if [[ "$FULL_WINDOWS" == true ]]; then
+              bash release.sh windows --full
+            else
+              bash release.sh windows
+            fi
             formats=('*.msix' '*-Setup.exe')
           else
             bash release.sh macos

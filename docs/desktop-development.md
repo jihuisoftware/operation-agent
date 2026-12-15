@@ -62,8 +62,9 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 | 命令 | 构建环境和产物 |
 | --- | --- |
 | `bash release.sh macos` | Apple Silicon 原生终端生成 arm64 DMG 与 ZIP。 |
-| `bash release.sh windows` | Windows x64 使用 Git Bash、Python 3.11+ x64 和 Inno Setup 6.3+ 生成 Setup.exe 与 MSIX。另见 [Windows 开发与测试包](windows-development.md)。 |
-| `bash release.sh all` 或 `bash release.sh` | 通过 GitHub Actions 构建两个平台，等待完成并下载产物。 |
+| `bash release.sh windows` | 在 Windows x64 用 Git Bash、Python 3.11+ x64 和 Inno Setup 6.3+ 生成轻量版 Compact-Setup.exe 与 MSIX。另见 [Windows 开发与测试包](windows-development.md)。 |
+| `bash release.sh windows --full` | 生成包含可选工具和离线依赖缓存的 Windows 完整版。 |
+| `bash release.sh all` 或 `bash release.sh` | 通过 GitHub Actions 构建两个平台，等待完成并下载产物。使用 `bash release.sh all --full` 可为 Windows 选择完整版。 |
 
 本地构建输出到 `apps/desktop/release/`。本机与指定平台不匹配时也会使用 Actions，产物下载到 `apps/desktop/release/actions/<运行编号>/`。首次使用 Actions 时，先将工作流合入默认分支，推送待打包的提交，并用有 Actions 写权限的账号执行 `gh auth login`。
 

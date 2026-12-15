@@ -32,6 +32,12 @@ HERMES_DESKTOP_HERMES_ROOT="$(cygpath -am "$PWD")" npm run dev --workspace apps/
 
 首次使用独立数据目录，需要配置模型和业务账号。不要把正式数据目录用于安装和恢复测试。开发环境命令本身仍需在 Windows 原生机器上验收，不能将 macOS 上通过的参数测试当作 Windows 启动证明。
 
+## 选择 Windows 安装包
+
+在仓库根目录的 Git Bash 里运行 `bash release.sh windows` 生成轻量版，或用 `bash release.sh windows --full` 生成完整版。两者都需要 Inno Setup 6.3+。每次构建会清理上次输出，要保留两版时请先把上一版复制到其他目录。
+
+轻量版保留 Electron 内嵌运营网页、Gateway、Python、Node、FFmpeg 和运营常用的模型及搜索依赖。独立 Chromium、Git、本地推理引擎等可选工具由项目包管理器按需准备。首次使用这些功能或重建 Python 环境可能需要联网，按需安装受 `security.allow_lazy_installs` 设置约束。需要离线依赖缓存时使用完整版。
+
 ## 完整测试包
 
 在 Windows PowerShell 中运行；建议使用 PowerShell 7。构建需要 Git、Python 3.11+ x64，以及依赖编译所需的原生工具。构建器通过 PM 准备锁定的 Node、Python、依赖和打包工具。

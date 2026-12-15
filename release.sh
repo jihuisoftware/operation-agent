@@ -3,9 +3,10 @@ set -euo pipefail
 
 usage() {
   cat <<'HELP'
-用法：bash release.sh [all|windows|macos]
+用法：bash release.sh [all|windows|macos] [--full]
   all      在 GitHub Actions 构建 Windows x64 和 macOS arm64（默认）
-  windows  在 Windows 本机构建 Setup.exe 和 MSIX，其他系统使用 Actions
+  windows  默认生成 Windows x64 轻量版 Setup.exe 和 MSIX，其他系统使用 Actions
+  --full   为 windows 或 all 选择包含可选工具和离线依赖缓存的 Windows 完整版
   macos    在 Apple Silicon 的原生终端构建 arm64 DMG 和 ZIP，其他环境使用 Actions
 
 本地构建需要干净的提交、Git、Python 3.11+ 和平台编译工具。Windows 使用 Git Bash 和 Inno Setup 6.3+。
@@ -18,7 +19,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 build_windows() {
   local iscc base version program
-  local -a executables=()
+  local -a executables=() build_args=() installer_args=()
   iscc=$(command -v ISCC.exe || true)
   if [[ -z $iscc ]]; then
     for base in "$(printenv 'ProgramFiles(x86)' || true)" "${LOCALAPPDATA:-}/Programs"; do
@@ -30,7 +31,14 @@ build_windows() {
   [[ -f $iscc ]] || fail '请安装 Inno Setup 6，或将 ISCC.exe 所在目录加入 PATH。'
   version=$(python -c 'from pathlib import Path; import sys; from scripts.releases.commit_build import version_at; print(version_at(Path.cwd(), sys.argv[1]))' "$commit")
   version=${version%$'\r'}
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-bundle.ps1
+  local installer_name="Operations-Agent-$version-Windows-x64"
+  if [[ $full == false ]]; then
+    build_args+=(-Compact)
+    installer_name+="-Compact"
+    installer_args+=(/DCompact)
+  fi
+  printf '正在构建 %s\n' "$installer_name"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-bundle.ps1 "${build_args[@]}"
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/windows-desktop-smoke.ps1 -AppDirectory "$release_dir/win-unpacked"
 
   for program in "$release_dir"/win-unpacked/*.exe; do
@@ -53,16 +61,16 @@ build_windows() {
         trap 'exit 129' HUP
         printf '使用临时盘符 %s 封装 %s\n' "$drive" "$bundle"
         # The installer template appends a backslash and wildcard to BundleDir.
-        "$iscc" "/DAppVersion=$version" "/DDesktopExe=${executables[0]}" \
-          "/DBundleDir=$drive" "/O$(cygpath -aw "$release_dir")" \
+        "$iscc" "${installer_args[@]}" "/DAppVersion=$version" "/DDesktopExe=${executables[0]}" \
+          "/DBundleDir=$drive" "/F$installer_name-Setup" "/O$(cygpath -aw "$release_dir")" \
           "$(cygpath -aw scripts/operations-installer.iss)"
         exit 0
       fi
     done
     fail '无法为 win-unpacked 分配临时盘符，请检查是否有空闲盘符以及 subst.exe 是否可用。'
   )
-  [[ -s "$release_dir/Operations-Agent-$version-Windows-x64-Setup.exe" ]] || fail '未找到生成的 Setup.exe。'
-  printf 'Windows 安装包已生成：%s\n' "$PWD/$release_dir"
+  [[ -s "$release_dir/$installer_name-Setup.exe" ]] || fail '未找到生成的 Setup.exe。'
+  printf 'Windows 安装包已生成：%s\n' "$PWD/$release_dir/$installer_name-Setup.exe"
 }
 
 build_on_actions() {
@@ -80,7 +88,7 @@ build_on_actions() {
   printf '为 %s 的提交 %s 请求构建 %s。\n' "$repository" "$commit" "$target"
   run=$(gh api -X POST "repos/$repository/actions/workflows/desktop-installers.yml/dispatches" \
     -H 'X-GitHub-Api-Version: 2026-03-10' -f "ref=$branch" -f "inputs[platform]=$target" \
-    -f "inputs[commit]=$commit" --jq .workflow_run_id)
+    -f "inputs[commit]=$commit" -F "inputs[full]=$full" --jq .workflow_run_id)
   run=${run%$'\r'}
   [[ $run =~ ^[0-9]+$ ]] || fail 'GitHub 未返回运行编号，请在 Actions 中查看本次请求。'
   gh run watch "$run" --repo "$repository" --exit-status
@@ -89,8 +97,14 @@ build_on_actions() {
   printf '安装包已下载：%s\n' "$PWD/$destination"
 }
 
-[[ $# -le 1 ]] || { usage >&2; exit 2; }
 target=${1-all}
+full=false
+if [[ $# == 2 && $2 == --full && ( $target == windows || $target == all ) ]]; then
+  full=true
+elif [[ $# -gt 1 ]]; then
+  usage >&2
+  exit 2
+fi
 case $target in
   -h|--help) usage; exit 0 ;;
   all|windows|macos) ;;

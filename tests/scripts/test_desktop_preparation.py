@@ -10,6 +10,26 @@ import sys
 import pytest
 
 
+@pytest.mark.platforms("windows")
+def test_compact_windows_selects_only_runtime_tools_and_keeps_build_identity(tmp_path):
+    from scripts.bundles.desktop_prepare import BuildRequest
+    from scripts.bundles.native import _bundle_package_names, _compact_tool_names
+
+    source, commit = _project(tmp_path)
+    options = dict(tag=None, commit=commit, variant="bundled", work=tmp_path / "job",
+                   cache=tmp_path / "cache", bundle_env={})
+    full = BuildRequest.create(source, **options)
+    compact = BuildRequest.create(source, compact_windows=True, **options)
+    assert BuildRequest.from_data(compact.data()) == compact
+    assert BuildRequest.from_data(full.data()) == full
+    assert full.identity_digest() != compact.identity_digest()
+    tools = set(_compact_tool_names())
+    assert {"python", "uv", "node", "npm", "ffmpeg"} <= tools
+    optional = {"chromium", "git", "llamacpp-cpu", "llamacpp-cuda", "llamacpp-hip", "llamacpp-vulkan"}
+    assert optional.isdisjoint(tools)
+    assert optional <= set(_bundle_package_names())
+
+
 def _project(tmp_path: Path) -> tuple[Path, str]:
     from pm.store import current_target
     source = tmp_path / "source with spaces"
