@@ -1,10 +1,81 @@
 """Read-heavy recovery and account guards cooperate with active SQLite transactions."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+import threading
+
 import pytest
 
 from plugins.operations import execution_pause, execution_resume
 from plugins.operations.workspaces import Workspaces
+
+
+def test_readiness_checks_account_conflicts_while_directory_has_a_writer(tmp_path):
+    from plugins.operations.readiness import conditions
+
+    directory = Workspaces(tmp_path)
+    store = directory.store()
+    _, policy = store.policy()
+    with directory.connection() as db:
+        db.execute("UPDATE accounts SET conflict='other'")
+    with ThreadPoolExecutor(max_workers=1) as pool, directory.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        pending = pool.submit(conditions, store, policy)
+        try:
+            rows = pending.result(timeout=3)
+        finally:
+            db.rollback()
+    assert any('账号与已有账号重复' in reason for reason in rows['publish']['reasons'])
+
+
+def test_worker_heartbeat_visible_before_board_receipt_lookup(tmp_path, monkeypatch):
+    from plugins.operations import kanban_receipts, workspace_broker
+
+    directory = Workspaces(tmp_path)
+    store = directory.store()
+    changed = kanban_receipts.changed
+    seen = []
+
+    def check_receipts(db):
+        with store.connection() as reader:
+            seen.extend(row[0] for row in reader.execute("SELECT id FROM workers"))
+        return changed(db)
+
+    monkeypatch.setattr(kanban_receipts, 'changed', check_receipts)
+    workspace_broker.poll(directory, store.scope['account'], 'window', True)
+    assert seen == ['window']
+
+
+def test_workspace_lookup_keeps_gateway_loop_responsive_and_binds_profile(tmp_path, monkeypatch):
+    from starlette.requests import Request
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+    from plugins.operations.dashboard.workspace_api import request_scope
+    from plugins.operations.workspaces import ACTIVE_SCOPE
+
+    async def probe():
+        loop = asyncio.get_running_loop()
+        original = Workspaces.connection
+
+        def connection(directory):
+            # A blocked database open must leave the same loop free to answer a ticket.
+            answered = threading.Event()
+            loop.call_soon_threadsafe(answered.set)
+            assert answered.wait(3)
+            return original(directory)
+
+        monkeypatch.setattr(Workspaces, 'connection', connection)
+        request = Request({'type': 'http', 'path': '/api/plugins/operations/platforms',
+                           'method': 'GET', 'headers': [], 'query_string': b''})
+        async with request_scope(request):
+            assert ACTIVE_SCOPE.get() == (scope['business_id'], scope['id'])
+        assert ACTIVE_SCOPE.get() is None
+
+    token = set_hermes_home_override(tmp_path)
+    try:
+        scope = Workspaces().resolve()
+        asyncio.run(probe())
+    finally:
+        reset_hermes_home_override(token)
 
 
 @pytest.mark.parametrize('entry', ['store', 'directory'])

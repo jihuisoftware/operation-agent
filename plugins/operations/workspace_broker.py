@@ -35,6 +35,10 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             from .batch_cancellation import worker_commands
             cancellations.extend(worker_commands(db, worker))
             db.execute('INSERT OR REPLACE INTO workers VALUES (?,?)', (worker, time.time()))
+            # Publish the heartbeat before receipt lookups read the shared directory.
+            # Holding a topic write lock across those reads can deadlock a directory writer.
+            db.commit()
+            db.execute('BEGIN')
             report = db.execute("SELECT id,created,json_extract(data,'$.day') AS day FROM objects WHERE kind='report' ORDER BY created DESC LIMIT 1").fetchone()
             if report:
                 reports.append({**dict(report), 'record_id': report['id'], 'id': topic['id'] + ':' + report['id'], 'scope': scope, 'label': label})
