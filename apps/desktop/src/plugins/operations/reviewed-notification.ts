@@ -60,6 +60,7 @@ export async function executeReviewed(
       account: payload.account_id,
       target: payload.target,
       key: payload.item.notification_key,
+      aliases: payload.item.notification_aliases,
       reply: payload.proposal.reply,
       source
     }

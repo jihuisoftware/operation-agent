@@ -6,6 +6,7 @@ export interface ReviewTarget {
   source: 'reply' | 'follow'
   target: string
   key?: string
+  aliases?: string[]
   reply: string
 }
 export type ReviewAction = 'like' | 'reply' | 'follow'
@@ -58,7 +59,8 @@ export async function reviewedRow(
         key = readXhs(row, task.source)?.id
       }
       if (!key) continue
-      if (task.key ? key === task.key : key === task.target) {
+      const alias = !zhihu && task.source === 'reply' && task.aliases?.includes(key)
+      if (task.key ? key === task.key || alias : key === task.target) {
         matches.push(row)
         continue
       }
