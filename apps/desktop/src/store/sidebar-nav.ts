@@ -29,7 +29,7 @@ export interface SidebarNavPrefsContribution {
   footer?: string[]
   /** Optional disclosure above the existing searchable session and project history. */
   sessionListLabel?: string
-  /** Secondary destinations inside the footer’s More menu. */
+  /** Secondary destinations inside the footer’s More menu. An empty array reserves the button. */
   more?: string[]
   labels?: Record<string, string>
   /** Cold-start destination when no previous page or session exists. */
