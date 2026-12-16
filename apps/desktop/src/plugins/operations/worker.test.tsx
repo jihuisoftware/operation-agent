@@ -1,14 +1,15 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { openCollectedNote } from './collected-note-navigation'
+import { AccountsPage } from './accounts'
 import { executeBrowser } from './browser'
+import { openCollectedNote } from './collected-note-navigation'
 import { $loginRequest } from './login-state'
 import { $operationsBrowserActivity, $showOperationsBrowser } from './state'
 import type { Guest } from './types'
 import { OperationsWorker } from './worker'
-import { $workspaceBrowser, $workspaces, chooseScope } from './workspace-state'
+import { $workspaceBrowser, $workspaces, chooseScope, loadWorkspaces } from './workspace-state'
 
 const workerOwner = { connectionId: 'local', profile: 'one', account_id: 'account', business_id: 'b', topic_id: 't' }
 const catalog = { businesses: [{ id: 'b', name: '业务', account: 'account', archived: 0 }], topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }], accounts: [{ id: 'account', identity: '' }] }
@@ -24,6 +25,7 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
       state: { requestOwner: atom({ connectionId: 'local', profile: 'one' }) },
       notify: vi.fn(),
       openWorkspace: vi.fn(() => vi.fn()),
+      revealPane: vi.fn(),
       paneVisibility: () => atom(true)
     },
     useValue: useStore
@@ -91,8 +93,8 @@ it.each(['idle', 'cancel', 'confirm'])('opens a collected note in the mounted op
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(mode === 'confirm')
   const opened = vi.fn()
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
-    if (path.startsWith('/worker/takeover-if-idle?')) return mode === 'idle' ? { held: true } : { needs_confirmation: true }
+    if (path === '/workspaces') {return catalog}
+    if (path.startsWith('/worker/takeover-if-idle?')) {return mode === 'idle' ? { held: true } : { needs_confirmation: true }}
     return { held: true }
   })
   const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
@@ -108,8 +110,8 @@ it.each(['idle', 'cancel', 'confirm'])('opens a collected note in the mounted op
   expect(rest.mock.calls.filter(([path]) => path.startsWith('/worker/takeover?'))).toHaveLength(mode === 'confirm' ? 1 : 0)
   expect($showOperationsBrowser.get()).toBe(mode !== 'cancel')
   expect(opened).toHaveBeenCalledTimes(mode === 'cancel' ? 0 : 1)
-  if (mode === 'cancel') expect(guest.loadURL).not.toHaveBeenCalled()
-  else expect(guest.loadURL).toHaveBeenCalledWith(url)
+  if (mode === 'cancel') {expect(guest.loadURL).not.toHaveBeenCalled()}
+  else {expect(guest.loadURL).toHaveBeenCalledWith(url)}
   expect(container.querySelector('webview')).toBe(guest)
   expect(guest.getAttribute('partition')).toBe(partition)
   confirm.mockRestore()
@@ -413,6 +415,55 @@ it('keeps a background account executing after switching businesses and acknowle
   await act(async () => finish({ state: 'confirmed', error: '' }))
   expect(rest).toHaveBeenCalledWith('/worker/ack?business_id=b&topic_id=t', expect.objectContaining({ body: expect.objectContaining({ id: 'owned-command' }) }))
   expect(executeBrowser).toHaveBeenCalledTimes(1)
+})
+
+it('adds a manual page from Accounts and keeps it isolated from automatic guests', async () => {
+  const page = { id: 'manual-abc', name: '微博', url: 'https://weibo.com/' }
+  let saved: typeof page[] = []
+  const rest = vi.fn(async (path: string, options?: { method?: string; body?: { action: string } }) => {
+    if (path === '/workspaces' && options?.method === 'POST') {
+      saved = options.body?.action === 'remove_platform' ? [] : [page]
+      return { manual_platforms: saved }
+    }
+    if (path === '/workspaces') {
+      return { ...catalog, accounts: [{ ...catalog.accounts[0], manual_platforms: saved }] }
+    }
+    if (path === '/platforms') {return { worker_online: true, platforms: [] }}
+    if (path === '/account/publication-calendar') {return { slots: ['10:00'], timezone: 'Asia/Shanghai', limit: 1, revision: 0 }}
+    return { command: null }
+  })
+  const ctx = { rest } as unknown as PluginContext
+  const { container } = render(<><AccountsPage ctx={ctx} /><OperationsWorker ctx={ctx} /></>)
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: '微博' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+  const open = await screen.findByRole('button', { name: '微博打开／登录' })
+  expect(rest).toHaveBeenCalledWith('/workspaces', expect.objectContaining({
+    method: 'POST', body: { action: 'add_platform', business_id: 'b', account_id: 'account', name: '微博', url: page.url }
+  }))
+  expect(container.querySelector('webview[src="https://weibo.com/"]')).toBeNull()
+  fireEvent.click(open)
+  const frame = await screen.findByRole('region', { name: '微博页面' })
+  await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
+  const guest = frame.querySelector('webview') as Guest
+  expect(guest.getAttribute('src')).toBe(page.url)
+  expect(guest.getAttribute('partition')).not.toBe(container.querySelector('webview')?.getAttribute('partition'))
+  guest.executeJavaScript = vi.fn()
+  fireEvent(guest, new Event('dom-ready'))
+  expect(guest.executeJavaScript).not.toHaveBeenCalled()
+  await act(async () => { await loadWorkspaces(ctx, workerOwner) })
+  const tabs = within(screen.getByRole('navigation', { name: '平台页面' }))
+  fireEvent.click(tabs.getByRole('button', { name: '小红书' }))
+  fireEvent.click(tabs.getByRole('button', { name: '微博' }))
+  expect(screen.getByRole('region', { name: '微博页面' }).querySelector('webview')).toBe(guest)
+  expect(rest.mock.calls.some(([path]) => path.startsWith('/worker/takeover'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '移除微博' }))
+  fireEvent.click(screen.getByRole('button', { name: '移除' }))
+  await waitFor(() => expect(guest.isConnected).toBe(false))
+  await act(async () => { await loadWorkspaces(ctx, workerOwner) })
+  expect(screen.queryByRole('button', { name: '微博打开／登录' })).toBeNull()
+  expect(tabs.queryByRole('button', { name: '微博' })).toBeNull()
+  expect(screen.getByRole('region', { name: '小红书页面' })).toBeTruthy()
 })
 
 it('loads other platform pages only on demand and recovers the failed platform without replacing its siblings', async () => {

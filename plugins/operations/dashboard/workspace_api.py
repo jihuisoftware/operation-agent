@@ -50,10 +50,13 @@ async def request_scope(request: Request):
 @router.get('/workspaces')
 def catalog():
     from ..business_run import stop_receipt
+    from ..manual_platforms import pages
     directory = Workspaces()
     from ..business_assistant import KEY
     result=directory.catalog()
     with directory.connection() as db:
+        for account in result['accounts']:
+            account['manual_platforms'] = pages(db, account['id'])
         profiles={row[0]:json.loads(row[1]) for row in db.execute(
             "SELECT business_id,data FROM resources WHERE kind='operator_setting' AND id=?",(KEY,)
         )}
@@ -80,6 +83,12 @@ def manage(body: dict):
     directory = Workspaces()
     try:
         action = body.get('action')
+        if action in ('add_platform', 'remove_platform'):
+            from ..manual_platforms import change
+            scope = ACTIVE_SCOPE.get()
+            if scope and body.get('business_id') != scope[0]:
+                raise ValueError('当前业务已变化，请刷新后重试')
+            return change(directory, body)
         if action == 'create' and not body.get('business_id'):
             from ..business_folders import create
             return create(directory, body)
