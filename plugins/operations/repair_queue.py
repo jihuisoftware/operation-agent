@@ -1,0 +1,88 @@
+"""Select one rejected daily manuscript. The run ledger owns the per-root repair limit."""
+import json
+
+from .content_release import fingerprint
+from .review_scores import VERSION
+from .revision_lineage import CURRENT
+
+
+def editorial_policy(policy):
+    # These two limits govern new inputs only. Never carry over a publication decision.
+    return {**policy, 'draft_goal': None, 'limits': {**policy['limits'], 'source': None}}
+
+
+def compatible_versions(db, version, policy):
+    from .policy import stored_policy
+
+    allowed = {version}
+    while version > 1:
+        version -= 1
+        row = db.execute("SELECT data FROM objects WHERE kind='policy' AND id=?", (f'policy:{version}',)).fetchone()
+        if not row or editorial_policy(stored_policy(json.loads(row[0])['policy'])) != editorial_policy(policy):
+            break
+        allowed.add(version)
+    return allowed
+
+
+def eligible(draft, versions, settings):
+    decision = draft['automatic_review']
+    if any(draft.get(key) for key in ('manual', 'manual_revision', 'debug_id', 'manual_run_id',
+                                      'kanban_target', 'require_operator_release', 'review_control_revision',
+                                      'visual_error', 'visual_set_id')):
+        return False
+    return (draft.get('production_input') and draft.get('draft_mode') != 'new_variant'
+            and draft.get('version') in versions and decision.get('operating_version') in versions
+            and decision.get('rubric') == VERSION and not decision.get('control_revision')
+            and draft.get('review_policy_revision') == settings['revision'] == decision.get('policy_revision')
+            and decision.get('content_revision') == fingerprint(draft))
+
+
+def repair_kind(db, draft, settings):
+    from .visual_review import evidence
+
+    decision = draft['automatic_review']
+    if draft.get('cover_error') and draft.get('designer_required'):
+        return 'cover', {'reason': draft['cover_error']}
+    if draft.get('review_pending'):
+        # A quota edit can interrupt the first check after the cover was saved.
+        if draft.get('asset_ids') and decision['operating_version'] > draft['version']:
+            return 'check', {}
+        return None
+    text = draft.get('quality') or {}
+    scores = decision.get('scores') or {}
+    threshold = settings['threshold'] if settings['mode'] == 'score' else 0
+    if text.get('pass') is False or text.get('issues') or (scores.get('text') is not None and scores['text'] < threshold):
+        return 'text', text
+    visual = decision.get('visual_feedback') or evidence(db, decision)
+    if not visual or visual.get('pass') is None:
+        return ('check', {}) if visual else None
+    if visual.get('pass') is False or visual.get('issues') or (scores.get('visual') is not None and scores['visual'] < threshold):
+        if draft.get('designer_required') and draft.get('cover_origin') != 'user_selected':
+            return 'cover', visual
+    return None
+
+
+def candidates(store, day, version, policy, settings):
+    with store.connection() as db:
+        versions = compatible_versions(db, version, policy)
+        rows = db.execute(f"""
+            SELECT c.id,c.data FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
+            WHERE c.kind='content' AND json_extract(c.data,'$.day')=? AND r.day=?
+              AND r.stage='content' AND r.slot LIKE 'daily:%' AND r.state='completed'
+              AND json_extract(c.data,'$.automatic_review.approved')=0
+              AND coalesce(json_extract(c.data,'$.automatic_review.retry_pending'),0)=0
+              AND {CURRENT}
+              AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.day=r.day AND x.stage='content_repair'
+                  AND x.slot='repair:'||coalesce(json_extract(c.data,'$.revision_root_id'),c.id))
+              AND NOT EXISTS (SELECT 1 FROM objects WHERE id='content-release:'||c.id)
+              AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.kind='publish' AND json_extract(a.data,'$.content.id')=c.id)
+              AND NOT EXISTS (SELECT 1 FROM objects j WHERE j.kind='designer_cover_job'
+                  AND json_extract(j.data,'$.origin_id')=c.id AND (json_extract(j.data,'$.state') IN ('running','queued','unknown')
+                      OR json_extract(j.data,'$.dispatch_pending')=1))
+            ORDER BY c.created,c.id""", (day, day))
+        for identity, data in rows:
+            draft = {**json.loads(data), 'id': identity}
+            if eligible(draft, versions, settings):
+                action = repair_kind(db, draft, settings)
+                if action:
+                    yield draft, *action

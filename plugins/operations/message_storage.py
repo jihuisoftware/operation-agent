@@ -27,36 +27,43 @@ def message_id(slot, account, kind, target):
 def initialize(store):
     directory = store.workspace
     with directory.connection() if directory else store.connection() as db:
-        if exists(db, "inbound_follow_import"):
+        if exists(db, "inbound_follow_import") and exists(db, "inbound_reply_sender"):
             return
         db.execute("BEGIN IMMEDIATE")
-        if exists(db, "inbound_follow_import"):
-            return
-        follow_only = bool(exists(db, "inbound_messages"))
-        if not follow_only:
-            db.execute(TABLE)
-            db.execute("CREATE INDEX inbound_topic ON inbound_messages(topic,status,kind)")
-        # The marker and backfill commit together, including on pre-existing message databases.
-        db.execute("CREATE TABLE inbound_follow_import(version INTEGER PRIMARY KEY)")
-        db.execute("INSERT INTO inbound_follow_import VALUES(1)")
-        db.execute("CREATE INDEX IF NOT EXISTS inbound_action ON inbound_messages(topic,action_id)")
-        if not directory:
-            import_topic(db, db, "", "", follow_only)
-            return
-        for row in db.execute(
-            "SELECT t.id,t.file,b.account FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.archived<2 ORDER BY t.rowid"
-        ):
-            path = directory.root / row["file"]
-            if path.is_file():
-                with closing(
-                    sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
-                ) as source:
-                    source.row_factory = sqlite3.Row
-                    import_topic(db, source, row["id"], row["account"], follow_only)
+        if not exists(db, "inbound_follow_import"):
+            import_legacy(db, directory)
+        if not exists(db, "inbound_reply_sender"):
+            from .reply_variants import migrate
+
+            migrate(db, directory is not None)
+
+
+def import_legacy(db, directory):
+    follow_only = bool(exists(db, "inbound_messages"))
+    if not follow_only:
+        db.execute(TABLE)
+        db.execute("CREATE INDEX inbound_topic ON inbound_messages(topic,status,kind)")
+    # The marker and backfill commit together, including on pre-existing message databases.
+    db.execute("CREATE TABLE inbound_follow_import(version INTEGER PRIMARY KEY)")
+    db.execute("INSERT INTO inbound_follow_import VALUES(1)")
+    db.execute("CREATE INDEX IF NOT EXISTS inbound_action ON inbound_messages(topic,action_id)")
+    if not directory:
+        import_topic(db, db, "", "", follow_only)
+        return
+    for row in db.execute(
+        "SELECT t.id,t.file,b.account FROM topics t JOIN businesses b ON b.id=t.business_id WHERE t.archived<2 ORDER BY t.rowid"
+    ):
+        path = directory.root / row["file"]
+        if path.is_file():
+            with closing(
+                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
+            ) as source:
+                source.row_factory = sqlite3.Row
+                import_topic(db, source, row["id"], row["account"], follow_only)
 
 
 def exists(db, name):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('table','index') AND name=?", (name,)).fetchone()
 
 
 def import_topic(db, source, topic, slot, follow_only=False):

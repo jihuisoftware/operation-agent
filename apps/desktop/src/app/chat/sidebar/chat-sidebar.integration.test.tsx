@@ -148,6 +148,26 @@ describe('ChatSidebar navigation activity', () => {
     }
   })
 
+  it('reserves a disabled More button beside footer shortcuts when the menu is explicitly empty', () => {
+    const dispose = registry.register({
+      area: SIDEBAR_NAV_PREFS_AREA,
+      id: 'empty-more',
+      data: { footer: ['kanban-nav', 'reports-nav'], more: [] }
+    })
+    try {
+      renderSidebar('/', 'chat')
+      const more = screen.getByRole<HTMLButtonElement>('button', { name: '更多' })
+      const footer = within(more.closest('ul')!)
+      expect(footer.getByRole('button', { name: 'Kanban' })).toBeTruthy()
+      expect(footer.getByRole('button', { name: 'Reports' })).toBeTruthy()
+      expect(more.disabled).toBe(true)
+      fireEvent.keyDown(more, { key: 'ArrowDown' })
+      expect(screen.queryByRole('menu')).toBeNull()
+    } finally {
+      act(() => dispose())
+    }
+  })
+
   it('keeps shortcuts visible while overflow routes open from More and follow registration', async () => {
     const navigate = vi.fn()
     const dispose = registry.register({

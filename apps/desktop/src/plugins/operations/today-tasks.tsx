@@ -1,7 +1,7 @@
 import { Button, formatTimestamp, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { moduleLabels } from './blueprint-types'
+import { stageLabels } from './blueprint-types'
 import { type OperationScope, scopePath } from './workspace-state'
 
 import { destinations } from './task-destinations'
@@ -230,7 +230,7 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
               {data.usage.model_limit === null ? '不限 Token' : `${data.usage.model_limit} ${data.usage.unit}`}</p>
             {data.runs.length === 0 && <p>今天暂无日常执行记录</p>}
             {data.runs.map(run => <p key={run.stage + ':' + run.slot}>
-              {run.slot === 'daily:outreach' ? '主动评论' : moduleLabels[run.stage]} · {states[run.state] || run.state}
+              {run.slot === 'daily:outreach' ? '主动评论' : stageLabels[run.stage]} · {states[run.state] || run.state}
               {run.detail && ` · ${run.detail}`}
             </p>)}
           </div>

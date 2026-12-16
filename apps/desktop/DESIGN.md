@@ -50,8 +50,9 @@ one-off at the call site.
 - **Business conversations live under 我的业务.** The active business opens its existing conversation.
   历史业务 opens a read-only transcript. The topic picker still opens the business directory.
   工作计划, 内容作品, 用户互动, 运营报告 and 运营资料 are the daily destinations. 会话历史与项目
-  expands on request or via the session search shortcut. The footer keeps 运营平台, 设置 and 更多.
-  更多 contains 运营总览, 任务与执行记录, the board, 新建通用会话, 扩展工具 and development-only 任务调试.
+  expands on request or via the session search shortcut. The footer keeps 运营平台, 设置 and 更多 in one row.
+  更多 stays visible and disabled while its menu is empty.
+  The main navigation continues below 运营资料 with 运营总览, 任务与执行记录, the board, 新建通用会话, 扩展工具 and development-only 任务调试.
   Core navigation consumes contribution preferences and the registered activity indicators.
 - **Tasks group running, upcoming and history, including the scoped operations ledger.** Upcoming steps keep their independent cancellation;
   cancelling a pending occurrence does not undo a started step. Ordinary Cron tasks remain manageable.

@@ -163,6 +163,7 @@ export default {
           'operations:materials-nav',
           'operations:overview-nav',
           'cron',
+          'kanban:nav',
           'new-session',
           'operations:accounts-nav',
           'operations:settings-nav',
@@ -172,7 +173,7 @@ export default {
         ],
         sessionListLabel: '会话历史与项目',
         footer: ['operations:accounts-nav', 'operations:settings-nav'],
-        more: ['operations:overview-nav', 'cron', 'kanban:nav', 'new-session', 'capabilities', 'operations:debug-nav'],
+        more: [],
         labels: {
           cron: '任务与执行记录',
           'operations:overview-nav': '运营总览',

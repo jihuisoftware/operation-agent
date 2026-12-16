@@ -2,7 +2,7 @@ import { Button, formatTimestamp, host, type PluginContext } from '@hermes/plugi
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { moduleLabels } from './blueprint-types'
+import { stageLabels } from './blueprint-types'
 import { ActionManager } from './management'
 import type { RecordRow } from './types'
 
@@ -49,7 +49,7 @@ function Items({ ctx, kind, day, record }: { ctx: PluginContext; kind: Attention
     {page?.items.map(row => {
       if (kind === 'failed_today') {
         return <article className="space-y-1 rounded border p-3" key={row.id}>
-          <strong>{moduleLabels[String(row.stage)] || String(row.stage)}</strong> · {formatTimestamp(String(row.started))}
+          <strong>{stageLabels[String(row.stage)] || String(row.stage)}</strong> · {formatTimestamp(String(row.started))}
           <p className="whitespace-pre-wrap">{String(row.detail || '未记录失败原因')}</p>
         </article>
       }

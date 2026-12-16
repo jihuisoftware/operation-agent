@@ -72,3 +72,18 @@ it('clicks the XHS heart wrapper that owns the toggle and leaves a confirmed lik
   await read('commit')
   expect(click).toHaveBeenCalledTimes(1)
 })
+
+it('matches either recorded rendering of one reply and rejects two visible matches', async () => {
+  const row = document.querySelector<HTMLElement>('.container')!
+  delete row.dataset.commentId
+  row.insertAdjacentHTML('beforeend', '<span class="interaction-content">好玩</span><span class="quote-info">原文</span>')
+  const plain = readNotificationRow(row, 'reply')!.id
+  row.querySelector('.interaction-content')!.textContent = '好玩[皱眉R]'
+  const marked = readNotificationRow(row, 'reply')!.id
+  const target = { ...task, key: plain, aliases: [marked] }
+  const observe = () => reviewedRow(target, 'like', 'observe', readNotificationRow, () => 'me')
+  await expect(observe()).resolves.toBe(false)
+  row.after(row.cloneNode(true))
+  row.querySelector('.interaction-content')!.textContent = '好玩'
+  await expect(observe()).rejects.toThrow('唯一')
+})

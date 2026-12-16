@@ -62,12 +62,16 @@ def review(store, policy, day, version, draft, sources):
         draft = child
 
 
-def save_review(store, version, draft, quality):
+def reviewed_fields(draft, quality):
     from .content_revision import REVIEW_VERSION
-    from .content_release import fingerprint
     ready = quality.get('pass') is True and bool(draft.get('asset_ids')) and (not draft.get('visual_required') or (draft.get('visual_review') or {}).get('pass') is True)
-    updated = {**draft, 'quality': quality, 'ready': ready, 'review_pending': False, 'review_version': REVIEW_VERSION,
-               'state': 'pending_review' if ready else 'needs_material' if not draft.get('asset_ids') else 'needs_review'}
+    return {'quality': quality, 'ready': ready, 'review_pending': False, 'review_version': REVIEW_VERSION,
+            'state': 'pending_review' if ready else 'needs_material' if not draft.get('asset_ids') else 'needs_review'}
+
+
+def save_review(store, version, draft, quality):
+    from .content_release import fingerprint
+    updated = {**draft, **reviewed_fields(draft, quality)}
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
@@ -80,7 +84,7 @@ def save_review(store, version, draft, quality):
         db.execute("UPDATE objects SET data=? WHERE kind='content' AND id=?", (encoded(updated), draft['id']))
         from .daily_tasks import record_draft
         record_draft(store, db, updated)
-    store.event('content_review_completed', {'content_id': draft['id'], 'ready': ready, 'state': 'completed' if ready else 'needs_attention',
+    store.event('content_review_completed', {'content_id': draft['id'], 'ready': updated['ready'], 'state': 'completed' if updated['ready'] else 'needs_attention',
                                            'reason': quality.get('reason'), 'issues': quality.get('issues', [])})
     return updated
 

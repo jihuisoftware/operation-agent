@@ -47,6 +47,10 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
             if platform == "zhihu":
                 db.execute("INSERT OR REPLACE INTO directory.preferences VALUES (?,?)",
                            ("notification-identity:zhihu:" + slot, account))
+        if kind == "reply":
+            from .reply_variants import resolve
+
+            items = resolve(db, table(store), slot, account, items)
         for item in items:
             target = item.get("id")
             if (

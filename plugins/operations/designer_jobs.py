@@ -98,6 +98,8 @@ def admit(store, body, automatic):
             job['quick_preview'] = True
         if body.get('excerpt'):
             job['excerpt'] = str(body['excerpt'])[:6000]
+        if automatic and body.get('feedback'):
+            job['feedback'] = body['feedback']
         if job['kind'] == 'content':
             from .content_release import load
             job['release_revision'] = (load(db, job['origin_id']) or {}).get('revision', 0)
