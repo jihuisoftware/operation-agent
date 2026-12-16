@@ -40,7 +40,7 @@ def record_draft(store, db, row):
         getattr(store, "debug_id", None)
         or not (row.get("production_input") or row.get("manual"))
         or row.get("state") not in ("pending_review", "needs_review")
-        or row.get("review_pending")
+        or (row.get("review_pending") and (row.get("automatic_review") or {}).get("approved") is None)
     ):
         return
     root = row.get("revision_root_id") or row["id"]
@@ -67,8 +67,10 @@ def manuscripts(store, day):
     # Root versions count once, even if a child later needs a new cover or is published.
     with store.connection() as db:
         rows = db.execute(
-            """SELECT id,json_extract(data,'$.revision_root_id'),json_extract(data,'$.selected_topic.title'),
-            json_extract(data,'$.title'),json_extract(data,'$.ready'),json_extract(data,'$.state'),json_extract(data,'$.review_pending')
+            """SELECT id,json_extract(data,'$.revision_root_id') AS root,json_extract(data,'$.selected_topic.title') AS topic,
+            json_extract(data,'$.title') AS title,json_extract(data,'$.ready') AS ready,json_extract(data,'$.state') AS state,
+            json_extract(data,'$.review_pending') AS pending,
+            json_extract(data,'$.automatic_review.approved') IS NOT NULL AS decided
             FROM objects WHERE kind='content' AND json_extract(data,'$.day')=?
             AND (json_extract(data,'$.production_input') IS NOT NULL OR json_extract(data,'$.manual')=1) AND json_extract(data,'$.debug_id') IS NULL
             AND coalesce(json_extract(data,'$.draft_mode'),'reuse')!='new_variant'
@@ -76,13 +78,16 @@ def manuscripts(store, day):
                 AND (json_extract(root.data,'$.debug_id') IS NOT NULL OR json_extract(root.data,'$.draft_mode')='new_variant'))""",
             (day,),
         ).fetchall()
+    # Historical runs also saved a negative decision on review errors. Without
+    # a decision, an interrupted check must still be able to resume its draft.
     used = {
-        (row[2] or row[3]).strip().casefold() for row in rows if not row[6] and row[5] != "needs_material"
+        (row["topic"] or row["title"]).strip().casefold() for row in rows
+        if row["decided"] or (not row["pending"] and row["state"] != "needs_material")
     }
     completed = {
-        row[1] or row[0]
+        row["root"] or row["id"]
         for row in rows
-        if row[4] or row[5] in ("needs_review", "pending_review") and not row[6]
+        if row["ready"] or (row["state"] in ("needs_review", "pending_review") and (row["decided"] or not row["pending"]))
     }
     with store.connection() as db:
         for row in db.execute(

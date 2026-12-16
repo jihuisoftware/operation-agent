@@ -37,9 +37,21 @@ def after_production(store, result):
     return {**result, 'automatic_review': decision}
 
 
-def evaluate(store, draft, settings, *, recheck=False, failure=None):
-    from .content import check_content
+def validate_draft(store, draft, version, recheck):
     from .content_release import validate
+    if draft.get('designer_required') and draft.get('designer_applied_title') != draft['title']:
+        raise ValueError('插件封面尚未完成，请重新检查稿件与封面')
+    if draft.get('visual_required') and draft.get('visual_error'):
+        raise ValueError('杂志组图尚未完成，请人工核对当前封面')
+    if draft.get('manual'):
+        raise ValueError('手写稿件仍需人工审核')
+    if draft.get('version') != version and not recheck:
+        raise ValueError('运营规则已变化，请按当前规则重新生成或人工审核')
+    validate(store, draft)
+
+
+def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None):
+    from .content import check_content
     from .visual_review import for_content
     from .model_errors import ModelOutputError, ModelServiceUnavailable
     version, policy = store.policy()
@@ -47,24 +59,19 @@ def evaluate(store, draft, settings, *, recheck=False, failure=None):
     old = draft.get('automatic_review') or {}
     if policy.get('manual_confirmation'):
         raise ValueError('半自动运营需要逐篇人工确认')
-    if not recheck and old.get('content_revision') == signature and old.get('policy_revision') == settings['revision']:
+    if (failure is None and not (recheck or retry) and old.get('content_revision') == signature
+            and old.get('policy_revision') == settings['revision']):
         return old
     text, visual = draft.get('quality') or {}, {}
+    checked_text = False
     account_id, account_scope = '', ''
     try:
-        if failure:
-            raise ValueError(failure)
-        if draft.get('designer_required') and draft.get('designer_applied_title') != draft['title']:
-            raise ValueError('插件封面尚未完成，请重新检查稿件与封面')
-        if draft.get('visual_required') and draft.get('visual_error'):
-            raise ValueError('杂志组图尚未完成，请人工核对当前封面')
-        if draft.get('manual'):
-            raise ValueError('手写稿件仍需人工审核')
-        if draft.get('version') != version and not recheck:
-            raise ValueError('运营规则已变化，请按当前规则重新生成或人工审核')
-        validate(store, draft)
-        if recheck or draft.get('kanban_target'):
+        if failure is not None:
+            raise failure
+        validate_draft(store, draft, version, recheck)
+        if recheck or retry or draft.get('kanban_target'):
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
+            checked_text = True
         if text.get('pass') is True:
             visual = for_content(store, draft)
         approved, reason, scores = decide(settings, text, visual)
@@ -77,16 +84,33 @@ def evaluate(store, draft, settings, *, recheck=False, failure=None):
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
+    if failure is not None:
+        from .review_retries import enqueue
+        enqueue(store, draft, value, failure)
+    return save_decision(store, draft, value, text, checked_text)
+
+
+def save_decision(store, draft, value, text, checked_text):
+    version, revision = value['operating_version'], value['policy_revision']
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (draft['id'],)).fetchone()[0])
-        if current.get('review_control_revision', 0) != draft.get('review_control_revision', 0) or fingerprint(current) != signature or read(db)['revision'] != settings['revision'] or db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
+        row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (draft['id'],)).fetchone()
+        current = json.loads(row[0]) if row else None
+        if (not current or current.get('review_control_revision', 0) != value['control_revision']
+                or fingerprint(current) != value['content_revision'] or read(db)['revision'] != revision
+                or db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version):
             raise ValueError('检查期间稿件或规则变化，结果未应用')
         from .content_release import load
         release = load(db, draft['id'])
         if release and release['state'] != 'cancelled':
             return current.get('automatic_review', value)
-        current.update(automatic_review=value, quality=text, review_policy_revision=settings['revision'])
+        current.update(automatic_review=value, quality=text, review_policy_revision=revision)
+        if current.get('review_pending') and current.get('production_input'):
+            from .content_recovery import reviewed_fields
+            from .daily_tasks import record_draft
+            if checked_text:
+                current.update(reviewed_fields(current, text))
+            record_draft(store, db, {**current, 'id': draft['id']})
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(current), draft['id']))
     store.event('automatic_content_review', {'content_id': draft['id'], **value})
     return value
@@ -140,7 +164,7 @@ def finish_production(store, policy, day, version, draft, sources):
         if policy.get('manual_confirmation') or settings['mode'] == 'manual' or getattr(store, 'debug_id', None):
             raise
         current = manuscript(store, draft['id'])
-        decision = evaluate(store, current, settings, failure=str(exc))
+        decision = evaluate(store, current, settings, failure=exc)
         return {'content_id': draft['id'], 'ready': False, 'missing': ['自动检查不可用'], 'reason': str(exc), 'automatic_review': decision}
     return after_production(store, result)
 

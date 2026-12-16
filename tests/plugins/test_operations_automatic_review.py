@@ -195,6 +195,50 @@ def test_production_failure_retains_a_manual_review_decision(manuscript, monkeyp
     assert content_release.manuscript(store,draft['id'])['body']==draft['body']
 
 
+@pytest.mark.parametrize("outcome", ["pass", "unavailable", "held", "changed", "reject"])
+def test_daily_review_error_gets_one_idle_retry_without_bypassing_approval(manuscript, monkeypatch, outcome):
+    from plugins.operations import content, runtime, daily_tasks
+    from plugins.operations.model_errors import ModelOutputError
+    from plugins.operations.store import Store
+
+    store, policy, day, _ = manuscript
+    configure(store, "automatic")
+    with store.connection() as db:
+        db.execute("DELETE FROM objects WHERE kind IN ('content', 'daily_draft')")
+    calls = []
+
+    def check(*args):
+        calls.append(args[-2]["id"])
+        if len(calls) == 1 or outcome == "unavailable":
+            raise ModelOutputError("模型返回的JSON格式无效")
+        return {"pass": False, "reason": "缺少依据"} if outcome == "reject" else good("text")
+
+    monkeypatch.setattr("plugins.operations.content.check_content", check)
+    monkeypatch.setattr("plugins.operations.visual_review.for_content", lambda *args: good("visual"))
+    monkeypatch.setattr("plugins.operations.operator_plan.steps", lambda *args: ())
+    store.daily_writing = True
+    first = content.produce_content(store, policy, day, 1)
+    draft = content_release.manuscript(store, first["content_id"])
+    assert not first["automatic_review"]["approved"]
+    assert [row["root"] for row in store.objects("daily_draft")] == [draft["id"]]
+    if outcome == "held":
+        automatic_review.require_manual(store, draft["id"], {"content_revision": content_release.fingerprint(draft)})
+    elif outcome == "changed":
+        store.configure({**policy, "style": "新的规则"}, 1)
+    for clock in ("07:00", "10:00", "10:10"):
+        runtime.tick(Store(store.path), datetime.fromisoformat(f"{day}T{clock}:00+08:00"), scheduled=True)
+        if clock == "07:00":
+            assert len(calls) == 1
+    saved = content_release.manuscript(store, draft["id"])
+    assert calls == [draft["id"]] * (1 if outcome in ("held", "changed") else 2)
+    assert saved["automatic_review"]["approved"] is (outcome == "pass")
+    assert len(store.objects("content_release")) == int(outcome == "pass")
+    assert len(daily_tasks.manuscripts(store, day)[0]) == 1
+    if outcome in ("pass", "reject"):
+        assert not saved["review_pending"]
+        assert saved["ready"] is (outcome == "pass")
+
+
 def test_threshold_change_invalidates_waiting_decision_without_calling_model(manuscript, monkeypatch):
     store, _, _, draft = manuscript
     cfg = configure(store, 'automatic')
@@ -242,11 +286,14 @@ def test_new_quality_failure_cannot_reuse_an_old_pass_for_auto_release(manuscrip
     cfg=configure(store,'automatic')
     draft.update(review_policy_revision=cfg['revision'])
     replace_draft(store,draft)
+    monkeypatch.setattr('plugins.operations.visual_review.for_content', lambda *a: good('visual'))
+    assert automatic_review.evaluate(store, draft, cfg)['approved']
     def fail(*a): raise ValueError('达到每日或本轮模型调用额度')
     monkeypatch.setattr('plugins.operations.content_recovery.review',fail)
     monkeypatch.setattr('plugins.operations.visual_review.for_content',lambda *a:pytest.fail('no model call after budget failure'))
     result=automatic_review.finish_production(store,policy,day,1,draft,[])
     assert not result['automatic_review']['approved']
+    automatic_schedule.schedule_pending(store, datetime.now(UTC))
     with store.connection() as db:
         assert content_release.load(db,draft['id']) is None
 

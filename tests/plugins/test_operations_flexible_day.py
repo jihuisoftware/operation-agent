@@ -70,6 +70,47 @@ def write_draft(store, policy, day, version):
     return {"content_id": key, "ready": True}
 
 
+def test_completed_production_with_failed_review_advances_to_next_topic(tmp_path, monkeypatch):
+    store, policy = configured(tmp_path)
+    day = "2026-11-27"
+    store.put("brief", {
+        "day": day, "scope_topic": policy["topic"], "source_ids": ["s"],
+        "result": {"topics": [{"title": title, "source_ids": ["s"]} for title in ("甲", "乙", "丙")]},
+    })
+    attempts = []
+
+    def produce(store, policy, day, version):
+        topic = topics.production_topic(store, policy, day)
+        attempts.append(topic["title"])
+        if len(attempts) > 1:
+            return write_draft(store, policy, day, version)
+        # A persisted decision predating the retry queue still consumes its topic.
+        identity = store.put("content", {
+            "day": day, "state": "needs_review", "review_pending": True, "ready": False,
+            "title": "稿件标题", "selected_topic": topic, "production_input": "first",
+            "automatic_review": {"approved": False, "reason": "模型返回的JSON格式无效"},
+        })
+        return {"content_id": identity, "ready": False}
+
+    monkeypatch.setattr(runtime.workflow, "produce", produce)
+    monkeypatch.setattr(topics, "generate_topics", lambda *args: "已有选题")
+    for clock in ("14:00", "14:10", "14:20"):
+        runtime.tick(Store(store.path), at(day, clock))
+    assert attempts == ["甲", "乙"]
+    assert daily_tasks.today(store, at(day, "14:20"))["completed"] == 2
+    assert not store.objects("content_release")
+
+
+def test_interrupted_draft_can_resume_and_missing_cover_does_not_consume_goal(tmp_path):
+    store, _ = configured(tmp_path)
+    day = "2026-11-27"
+    pending = {"day": day, "state": "needs_review", "production_input": "first", "review_pending": True}
+    store.put("content", {**pending, "title": "待续检"})
+    store.put("content", {**pending, "title": "已生成", "state": "needs_material",
+                          "automatic_review": {"approved": False}})
+    assert daily_tasks.manuscripts(store, day) == (set(), {"已生成"})
+
+
 def test_poll_uses_current_window_and_outreach_has_one_daily_claim(tmp_path):
     store, policy = configured(tmp_path)
     policy["inbox_interval"] = 60

@@ -114,4 +114,4 @@ Desktop `/kanban`：`apps/desktop/src/plugins/kanban/`；私有 API：`plugins/k
 
 ## 可选内容审核
 
-`plugins/operations/review_policy.py` 管理主题独立策略；`automatic_review.py` 管理分数、复检、人工干预与幂等；`automatic_schedule.py` 复用既有审核发布台账。私有入口 `dashboard/review_api.py`，Desktop 设置和详情位于 `review-policy.tsx`。回归入口为 `test_operations_automatic_review.py`、`test_operations_review_policy_http.py` 和 `review-policy.test.tsx`。
+`plugins/operations/review_policy.py` 管理主题独立策略，`automatic_review.py` 管理分数、复检、人工干预与幂等，`automatic_schedule.py` 复用既有审核发布台账。每日写稿在 `daily_tasks.py` 统计成稿和已用选题，[异常复检](../plugins/operations/review_retries.py)在当天空闲轮次处理首次自动检查异常。私有入口 `dashboard/review_api.py`，Desktop 设置和详情位于 `review-policy.tsx`。回归入口为 `test_operations_flexible_day.py`、`test_operations_automatic_review.py`、`test_operations_review_policy_http.py` 和 `review-policy.test.tsx`。
