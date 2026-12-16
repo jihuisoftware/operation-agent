@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { type GatewayEndpoint, isStaleLocalGatewayError, mintLocalGatewayTicket, nativeGatewayHttpHeaders, reservedHome } from './local-gateway'
 import { shortSocketTmpDir } from './local-gateway.test-helpers'
@@ -55,6 +56,25 @@ test('a profile home resolves to exactly the home the gateway reserves for it', 
     expect(await Promise.all(homes.map(reservedHome))).toEqual(await pythonResolve(homes))
   } finally {
     await fs.rm(base, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === 'win32')('a stalled control socket reports the ticket deadline and remains eligible for redial', async () => {
+  const home = await shortSocketTmpDir('gw-deadline-')
+  const socketPath = path.join(home, 'gateway.sock')
+  const server = net.createServer(socket => socket.once('data', () => vi.advanceTimersByTime(5000)))
+
+  try {
+    await once(server.listen(socketPath), 'listening')
+    await fs.chmod(socketPath, 0o600)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const failure = await mintLocalGatewayTicket(endpointFor(home), 'native-http').catch(error => error)
+    expect(failure.message).toMatch(/Gateway ticket.*5000ms/)
+    expect(isStaleLocalGatewayError(failure)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await fs.rm(home, { recursive: true, force: true })
   }
 })
 

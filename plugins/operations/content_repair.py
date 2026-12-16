@@ -1,0 +1,116 @@
+"""Idle, one-shot editorial repair of a daily draft, with normal review and release gates."""
+import logging
+
+from . import content_release, content_revision, review_policy
+from .outcomes import StageSkipped
+from .repair_queue import candidates
+
+LABELS = {'cover': '重做封面', 'text': '修订正文', 'check': '重新检查图文'}
+
+
+def repair_slot(draft):
+    return 'repair:' + (draft.get('revision_root_id') or draft['id'])
+
+
+def upcoming_repairs(store, version, policy, now):
+    from .plan_reruns import day_owner
+    from .review_retries import review_window
+    from .upcoming import item
+
+    window = review_window(store, policy, now)
+    if not window:
+        return
+    day, settings = window
+    with store.connection() as db:
+        if day_owner(db, day):
+            return
+    for draft, kind, _ in candidates(store, day, version, policy, settings):
+        step = item(day, 'content_repair', repair_slot(draft), None)
+        step['intent'] = f"今日空闲时为“{draft['title']}”{LABELS[kind]}，复检通过后按当前规则排期。"
+        yield step
+
+
+def redesign(store, draft, proposed, version, feedback):
+    from .designer_apply import verified
+    from .designer_workflow import article_images, candidate
+    from .template_fallback import no_image_model, unstarted
+
+    if draft.get('visual_required'):
+        with store.connection() as db:
+            if not no_image_model() or not unstarted(db, draft):
+                raise StageSkipped('组图需要人工核对，保留原稿')
+    images = article_images(draft)
+    job = candidate(store, 'content', draft['id'], content_release.fingerprint(draft), proposed['title'],
+                    automatic=True, purpose='review-repair', previous=draft.get('designer_background_job'),
+                    manuscript_body=proposed['body'], feedback={**feedback, 'decision': 'redesign'})
+    with store.connection() as db:
+        verified(store, db, job, retained_images=images)
+    assets = list(dict.fromkeys([job['asset_id'], *images]))
+    if assets == draft.get('asset_ids'):
+        raise ValueError('未生成不同的封面，保留原稿')
+    value = {**proposed, 'asset_ids': assets, 'cover_origin': 'designer', 'designer_background_job': job['id'],
+             'designer_applied_title': proposed['title'], 'visual_required': False, 'cover_error': '',
+             'version': version, 'state': 'needs_review', 'review_pending': True, 'ready': False,
+             'quality': {'pass': False, 'reason': '封面已更新，等待图文复检'}}
+    value.pop('automatic_review', None)
+    return value
+
+
+def repair(store, draft, kind, feedback, version, policy):
+    if kind == 'cover':
+        value = redesign(store, draft, draft, version, feedback)
+        content_revision.guard(store, policy, version, draft)
+        return content_revision.replace_revision(store, draft, value, version)
+    if kind == 'text':
+        sources = [s for s in store.objects('source') if s['id'] in draft['source_ids']]
+        revised, error = content_revision.revise(store, policy, draft['day'], version, draft, sources, repair=True)
+        if revised is None:
+            raise ValueError(error)
+        return revised
+    return draft
+
+
+def execute(store, draft, kind, feedback, version, policy, settings, now):
+    from .automatic_review import evaluate
+    from .automatic_schedule import schedule_one
+
+    identity = draft['id']
+    store.progress(f"正在为“{draft['title']}”{LABELS[kind]}", {'content_id': identity})
+    content_revision.guard(store, policy, version, draft)
+    if review_policy.get(store) != settings or content_release.manuscript(store, identity) != draft:
+        raise StageSkipped('稿件或审核策略已变化，取消本次修复')
+    content_release.validate(store, draft, require_assets=kind != 'cover')
+    updated = repair(store, draft, kind, feedback, version, policy)
+    content_revision.guard(store, policy, version, updated)
+    store.progress('正在按当前策略复检正文和图片', {'content_id': identity})
+    decision = evaluate(store, updated, settings, recheck=True, expected_version=version)
+    if not decision['approved']:
+        feedback = decision.get('visual_feedback') or content_release.manuscript(store, identity).get('quality') or {}
+        detail = feedback.get('reason') if feedback.get('pass') is not True else None
+        return 'needs_attention', ' · '.join(filter(None, (decision['reason'], detail)))
+    release = schedule_one(store, identity, now)
+    return 'completed', '复检通过，已进入发布排期' if release else '复检通过，等待发布条件满足'
+
+
+def repair_next(store, day, version, policy, settings, now):
+    from .analysis_runs import AnalysisCancelled
+    from .execution_pause import ExecutionPaused
+
+    task = next(candidates(store, day, version, policy, settings), None)
+    if not task:
+        return
+    draft, kind, feedback = task
+    run = store.start_run(day, 'content_repair', repair_slot(draft), version)
+    if not run:
+        return
+    try:
+        state, reason = execute(store, draft, kind, feedback, version, policy, settings, now)
+    except (StageSkipped, AnalysisCancelled, ExecutionPaused) as exc:
+        state, reason = 'skipped', str(exc)
+    except ValueError as exc:
+        state, reason = 'needs_attention', str(exc)
+    except Exception as exc:
+        logging.getLogger(__name__).exception('Manuscript repair failed')
+        state, reason = 'failed', str(exc)
+    detail = f"{LABELS[kind]} · {draft['title']} · {reason}"
+    store.finish_run(run, state, detail[:1500])

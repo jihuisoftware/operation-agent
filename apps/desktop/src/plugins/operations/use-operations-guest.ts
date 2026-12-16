@@ -7,7 +7,7 @@ import type { Guest } from './types'
 export const OPERATIONS_HOME = 'https://www.xiaohongshu.com/explore'
 
 /** Cookie ownership is stable across renderer/API reconnects; visibility is not lifecycle. */
-export function useOperationsGuest(owner: CronBlueprintOwner & { account_id?: string }, container: RefObject<HTMLDivElement | null>, home = OPERATIONS_HOME) {
+export function useOperationsGuest(owner: CronBlueprintOwner & { account_id?: string }, container: RefObject<HTMLDivElement | null>, home = OPERATIONS_HOME, manualSite?: string) {
   const [guest, setGuest] = useState(() => document.createElement('webview') as Guest)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -22,6 +22,8 @@ export function useOperationsGuest(owner: CronBlueprintOwner & { account_id?: st
 
     const documentReady = () => {
       ready()
+
+      if (manualSite) {return}
       void guest.executeJavaScript(`(${installPublishEntry.toString()})()`).catch(reason => {
         if (!disposed) { setError(`无法连接网页发布入口：${String(reason)}`) }
       })
@@ -45,7 +47,7 @@ export function useOperationsGuest(owner: CronBlueprintOwner & { account_id?: st
     guest.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes,nodeIntegration=no,backgroundThrottling=no')
     guest.style.cssText = 'width:100%;height:100%;display:flex'
     // Preserve the deployed partition format/order so existing logins remain available.
-    const identity = JSON.stringify({ profile: owner.profile, connectionId: owner.connectionId, account: owner.account_id })
+    const identity = JSON.stringify({ profile: owner.profile, connectionId: owner.connectionId, account: owner.account_id, manualSite })
     void crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity)).then(buffer => {
       if (disposed) { return }
       const key = Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -66,7 +68,7 @@ export function useOperationsGuest(owner: CronBlueprintOwner & { account_id?: st
       guest.removeEventListener('render-process-gone', crashed)
       guest.remove()
     }
-  }, [guest, owner.profile, owner.connectionId, owner.account_id, container, home])
+  }, [guest, owner.profile, owner.connectionId, owner.account_id, container, home, manualSite])
 
   const reopen = async () => {
     setError('')

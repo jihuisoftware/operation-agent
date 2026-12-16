@@ -1,4 +1,4 @@
-import { Button, CopyButton, formatTimestamp, host, LogView, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, CopyButton, formatTimestamp, host, LogView, type PluginContext, PreviewImage, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { RecordRow } from './types'
@@ -112,7 +112,7 @@ function EvidenceDetails({ ctx, row, owner }: { ctx: PluginContext; row: RecordR
         <CopyButton label={`复制步骤 ${step.event_id}`} text={() => JSON.stringify(step, null, 2)}>复制这条记录</CopyButton>
         <LogView className="max-h-64">{JSON.stringify(step, null, 2)}</LogView>
         {step.evidence_id && <Button onClick={() => void loadImage(step.evidence_id!)}>查看现场截图</Button>}
-        {step.evidence_id && images[step.evidence_id] && <img alt="网页步骤现场截图" className="max-w-full" src={images[step.evidence_id]} />}
+        {step.evidence_id && images[step.evidence_id] && <PreviewImage alt="网页步骤现场截图" className="max-w-full" src={images[step.evidence_id]} />}
       </details>)}
     </div>}
   </details>

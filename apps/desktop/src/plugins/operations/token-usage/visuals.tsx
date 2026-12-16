@@ -10,6 +10,7 @@ const moduleLabels: Record<string, string> = {
   industry: '行业分析',
   topics: '选题策划',
   content: '图文内容生产',
+  content_repair: '稿件审核修复',
   publish: '小红书图文发布',
   comments: '评论互动',
   dm: '收到通知处理',

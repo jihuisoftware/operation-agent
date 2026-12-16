@@ -11,7 +11,7 @@ import { BrowserToolbar } from './browser-toolbar'
 import { useCollectedNoteNavigation } from './collected-note-navigation'
 import { createExecutionClock } from './execution-clock'
 import { $loginNavigation, $loginNavigationOwner, type LoginObservation, sameLoginOwner } from './login-state'
-import { PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
+import { ManualPlatformPage, PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
 import { $showOperationsBrowser, beginBrowserActivity } from './state'
 import type { Api, BrowserCommand, Guest } from './types'
 import { useLoginObservation } from './use-login-observation'
@@ -38,10 +38,10 @@ function loginBusy(owner: WorkerOwner) {
 interface ReportNotice { id: string; day: string; label?: string; record_id?: string; scope?: OperationScope }
 
 function noticeIdentity(ctx:PluginContext,owner:WorkerOwner,scope?:OperationScope){
-  if(!scope)return {}
+  if(!scope){return {}}
   const business=$workspaces.get()[ownerKey(owner)]?.catalog?.businesses.find(b=>b.id===scope.business_id)
-  if(!business)return {}
-  return {title:business.name+' · '+(business.assistant?.name||'业务助手'),identity:<AssistantAvatar ctx={ctx} business={business.id} profile={business.assistant} owner={owner} size={20} kind="notice"/>}
+  if(!business){return {}}
+  return {title:business.name+' · '+(business.assistant?.name||'业务助手'),identity:<AssistantAvatar business={business.id} ctx={ctx} kind="notice" owner={owner} profile={business.assistant} size={20}/>}
 }
 
 function reportNotice(ctx:PluginContext,report: ReportNotice | null | undefined, previous: string, disposed: boolean, owner: WorkerOwner) {
@@ -71,7 +71,7 @@ function Worker({
   execution.current.worker = worker
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
 
-  const pages = usePlatformPages(guest)
+  const pages = usePlatformPages(guest, scope)
   const { forNotifications, replaceZhihu } = pages
 
   useEffect(() => {
@@ -238,7 +238,7 @@ function Worker({
     }
   }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replaceZhihu])
 
-  usePlatformLogin({ openPage: pages.openPage, owner: scope, worker, takeOver, onStatus: setStatus })
+  usePlatformLogin({ openPage: pages.openPage, openManual: pages.openManual, owner: scope, worker, takeOver, onStatus: setStatus })
   const observed = useCallback((observation: LoginObservation) => { const context = execution.current.context; if (context?.command.payload.readonly_inventory !== 'zhihu_notifications' && context?.command.payload.platform !== 'zhihu') { context?.observe(observation.state, observation.account_id) } }, [])
   useLoginObservation({ api: loginApi, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, onObservation: observed })
 
@@ -255,7 +255,7 @@ function Worker({
       style={browserDockStyle(visible)}
     >
       <AccountViewHeader scope={scope} taskLabel={taskLabel} />
-      <PlatformPageTabs active={pages.active} opened={pages.opened} owner={scope} select={pages.select} />
+      <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />
       <PlatformPageFrame name="小红书" visible={visible && pages.active === 'xiaohongshu'}>
         <BrowserToolbar
           back={() => void takeOver().then(back).catch(failed)}
@@ -276,7 +276,10 @@ function Worker({
         />
         <div className="min-h-0 flex-1" ref={container} />
       </PlatformPageFrame>
-      {pages.opened.filter(platform => platform !== 'xiaohongshu').map(platform => <PlatformLoginPage
+      {pages.manualPages.filter(page => pages.opened.includes(page.id)).map(page => (
+        <ManualPlatformPage key={page.id} owner={scope} page={page} visible={visible && pages.active === page.id} />
+      ))}
+      {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
         api={loginApi}
         key={platform === 'zhihu' ? platform + pages.zhihuGeneration : platform}
         owner={scope}

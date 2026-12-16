@@ -1,10 +1,4 @@
 import { COMPOSER_AREAS } from '@hermes/plugin-sdk'
-import { AssistantHome } from './assistant-home'
-import { SimpleSettings } from './simple-settings'
-import { AssistantCards } from './assistant-cards'
-import { registerAssistantRefresh } from './assistant-refresh'
-import { RecentRunsPage } from './recent-runs-page'
-import { TodayTasks } from './today-tasks'
 import {
   CRON_BLUEPRINTS_AREA,
   type CronBlueprintContribution,
@@ -21,21 +15,28 @@ import {
 import { createRoot } from 'react-dom/client'
 
 import { AccountsPage } from './accounts'
-import { CollectionSettings } from './collection-settings'
+import { AssistantCards } from './assistant-cards'
+import { AssistantHome } from './assistant-home'
+import { registerAssistantRefresh } from './assistant-refresh'
 import { AttentionPage } from './attention-page'
+import { CollectionSettings } from './collection-settings'
+import { DailyWork } from './daily-work'
 import { LiveViewButton } from './live-view-button'
 import { $loginActivity } from './login-activity'
-import { DailyWork } from './daily-work'
 import { OverviewPage } from './overview'
 import { PauseDetailsPage } from './pause-details'
-import { ExecutionPlanLink, WorkspaceManagement, TopicHistory, TopicPlanLink } from './workspace-management'
-import { workspaceLink, WORKSPACES_PATH } from './workspace-navigation'
+import { platformResearchZh } from './platform-research-zh'
+import { RecentRunsPage } from './recent-runs-page'
 import { type Section, SectionPage, sections } from './section-page'
+import { SimpleSettings } from './simple-settings'
+import { TodayTasks } from './today-tasks'
 import { TokenUsagePage } from './token-usage/page'
 import { UpcomingOperations } from './upcoming'
 import { OperationsWorker } from './worker'
-import { WorkspacePage } from './workspace-page'
+import { ExecutionPlanLink, TopicHistory, TopicPlanLink, WorkspaceManagement } from './workspace-management'
+import { workspaceLink, WORKSPACES_PATH } from './workspace-navigation'
 import { WorkspaceNavigationGuard } from './workspace-navigation-guard'
+import { WorkspacePage } from './workspace-page'
 import { WorkspacePicker } from './workspace-picker'
 import { changeProfile } from './writing/journal'
 import { CreationPage, LegacyWriter } from './writing/page'
@@ -47,6 +48,7 @@ export default {
   name: '每日自动运营',
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
+    ctx.i18n.register({ zh: { platformResearch: platformResearchZh } })
     registerAssistantRefresh(ctx)
     ctx.register({
       id: 'assistant-home',
@@ -161,6 +163,7 @@ export default {
           'operations:materials-nav',
           'operations:overview-nav',
           'cron',
+          'kanban:nav',
           'new-session',
           'operations:accounts-nav',
           'operations:settings-nav',
@@ -170,7 +173,7 @@ export default {
         ],
         sessionListLabel: '会话历史与项目',
         footer: ['operations:accounts-nav', 'operations:settings-nav'],
-        more: ['operations:overview-nav', 'cron', 'kanban:nav', 'new-session', 'capabilities', 'operations:debug-nav'],
+        more: [],
         labels: {
           cron: '任务与执行记录',
           'operations:overview-nav': '运营总览',

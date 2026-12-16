@@ -1,9 +1,10 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { WritableAtom } from 'nanostores'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountsPage } from './accounts'
+import { $workspaces, ownerKey } from './workspace-state'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const sdk = await importOriginal<Record<string, unknown>>()
@@ -12,25 +13,96 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   return { ...sdk, host: { state: { requestOwner: atom({ connectionId: 'local', profile: 'one' }) } } }
 })
 
-afterEach(cleanup)
+const owner = host.state.requestOwner as WritableAtom<{ connectionId: string; profile: string }>
+const initial = { connectionId: 'local', profile: 'one' }
+
+afterEach(() => {
+  cleanup()
+  owner.set(initial)
+  $workspaces.set({})
+})
+
+function setup() {
+  $workspaces.set({
+    [ownerKey(initial)]: {
+      selected: { business_id: 'b', topic_id: 't' },
+      catalog: {
+        businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
+        accounts: [{ id: 'a', identity: '', conflict: '', held: 0 }],
+        topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }]
+      }
+    }
+  })
+
+  const rest = vi.fn(async (path: string) => {
+    if (path.endsWith('publication-calendar')) {
+      return { slots: ['10:00'], timezone: 'Asia/Shanghai', limit: 1, revision: 0 }
+    }
+
+    if (path === '/workspaces') {
+      return { manual_platforms: [{ id: 'manual-1', name: 'example.org', url: 'https://example.org/blog' }] }
+    }
+
+    return { worker_online: false, platforms: [] }
+  })
+
+  render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
+
+  return rest
+}
+
+it('accepts a supplied address for an unknown name and keeps the form open when saving fails', async () => {
+  const rest = setup()
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: '我的社区' } })
+  const save = screen.getByRole('button', { name: '确认添加' })
+  expect(save.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(screen.getByLabelText('平台网址'), { target: { value: 'example.org/forum' } })
+  rest.mockRejectedValueOnce(new Error('保存失败'))
+  fireEvent.click(save)
+  expect((await screen.findByRole('alert')).textContent).toContain('保存失败')
+  expect(rest).toHaveBeenCalledWith('/workspaces', expect.objectContaining({
+    body: { action: 'add_platform', name: '我的社区', url: 'https://example.org/forum', business_id: 'b', account_id: 'a' }
+  }))
+  expect(screen.queryByRole('button', { name: '我的社区打开／登录' })).toBeNull()
+  expect(save.hasAttribute('disabled')).toBe(false)
+})
 
 it('shows account status independently and rebinds requests when the Profile changes', async () => {
-  const rest = vi.fn(async (path: string) => path.endsWith('publication-calendar') ? { slots: ['10:00'], timezone:'Asia/Shanghai', limit:1, revision:0 } : path==='/operator/platforms' ? {candidates:[],epoch:1,active:true} : { worker_online: false, platforms: [] })
-  render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
+  const rest = setup()
   expect(screen.getByRole('heading', { name: '运营平台' })).toBeTruthy()
   await waitFor(() =>
     expect(rest).toHaveBeenCalledWith('/platforms', {
-      owner: { connectionId: 'local', profile: 'one' }
+      owner: { ...initial, account_id: 'a' }
     })
   )
-  // The real host exposes a readonly atom; the fixture owns the mutable store.
-  const owner = host.state.requestOwner as WritableAtom<{ connectionId: string; profile: string }>
+  fireEvent.click(screen.getByRole('button', { name: '添加平台' }))
+  const input = screen.getByLabelText('平台名称或网址')
+  fireEvent.change(input, { target: { value: 'www.zhihu.com' } })
+  expect(screen.getByText('「知乎」已在运营平台中')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'javascript:alert(1)' } })
+  expect(screen.getByRole('button', { name: '确认添加' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.change(input, { target: { value: 'example.org/blog' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+  expect(await screen.findByText('example.org')).toBeTruthy()
+  expect(rest).toHaveBeenCalledWith(
+    '/workspaces',
+    expect.objectContaining({
+      owner: expect.objectContaining(initial),
+      body: {
+        action: 'add_platform',
+        name: 'example.org',
+        url: 'https://example.org/blog',
+        business_id: 'b',
+        account_id: 'a'
+      }
+    })
+  )
   act(() => owner.set({ connectionId: 'remote', profile: 'two' }))
   await waitFor(() =>
     expect(rest).toHaveBeenCalledWith('/platforms', {
       owner: { connectionId: 'remote', profile: 'two' }
     })
   )
-  await waitFor(()=>expect(rest).toHaveBeenCalledWith('/operator/platforms',{owner:{connectionId:'remote',profile:'two'}}))
-  expect(rest.mock.calls.every(([path]) => ['/platforms','/account/publication-calendar','/operator/platforms'].includes(path))).toBe(true)
+  expect(screen.queryByText('example.org')).toBeNull()
 })

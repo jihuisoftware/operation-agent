@@ -1,7 +1,7 @@
 'use client'
 
 import { useStore } from '@nanostores/react'
-import { type ComponentProps, useEffect } from 'react'
+import { type ComponentProps, type ReactNode, useEffect } from 'react'
 
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { useZoomPan } from '@/components/ui/use-zoom-pan'
@@ -91,6 +91,7 @@ export function ZoomableImage({
 export function ImageLightbox({
   alt,
   copy,
+  notice,
   onClick,
   onOpenChange,
   open,
@@ -99,7 +100,8 @@ export function ImageLightbox({
 }: {
   alt?: string
   copy: ImageActionCopy
-  onClick: () => void
+  notice?: ReactNode
+  onClick?: () => void
   onOpenChange: (open: boolean) => void
   open: boolean
   saving: boolean
@@ -196,12 +198,19 @@ export function ImageLightbox({
             style={{ ...style, cursor, touchAction: 'none' }}
             {...stageProps}
           />
-          <ImageActionButton
-            className="group-hover/lightbox:opacity-100"
-            copy={copy}
-            onClick={onClick}
-            saving={saving}
-          />
+          {onClick && (
+            <ImageActionButton
+              className="group-hover/lightbox:opacity-100"
+              copy={copy}
+              onClick={onClick}
+              saving={saving}
+            />
+          )}
+          {notice && (
+            <div className="absolute inset-x-0 bottom-2 mx-auto w-fit rounded-md bg-background/95 px-3 py-1 text-sm">
+              {notice}
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

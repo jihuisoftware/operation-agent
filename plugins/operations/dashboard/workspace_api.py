@@ -3,6 +3,7 @@ import json
 import sqlite3
 from contextlib import asynccontextmanager
 from fastapi import APIRouter, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from ..workspaces import ACTIVE_SCOPE, Workspaces
 
@@ -20,27 +21,44 @@ async def scope_dependency(request: Request):
         raise HTTPException(503, '运营数据库暂时繁忙，请稍后刷新执行记录；不要重复提交执行请求。', headers={'Retry-After': '1'}) from exc
 
 
+def _resolve_scope(path: str, method: str, business: str | None, topic: str | None) -> tuple[str, str] | None:
+    try:
+        directory = Workspaces()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not business and not topic and path.endswith((
+        '/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile',
+        '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces',
+        '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary',
+        '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate',
+    )):
+        return None
+    try:
+        scope = directory.resolve(business, topic)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if (scope['archived'] or scope['business_archived']) and method not in {'GET', 'HEAD'} and not path.endswith((
+        '/workspaces', '/workspaces/worker/poll', '/workspaces/selection', '/resolve',
+    )):
+        raise HTTPException(409, '已归档内容为只读')
+    return scope['business_id'], scope['id']
+
+
 @asynccontextmanager
 async def request_scope(request: Request):
     if '/usage/' in request.url.path:
         yield
         return
-    business = request.query_params.get('business_id')
-    topic = request.query_params.get('topic_id')
-    try:
-        directory = Workspaces()
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    if not business and not topic and request.url.path.endswith(('/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile', '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces', '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate')):
+    # SQLite can wait for a writer. Keep the gateway loop available for tickets,
+    # but bind and reset the scope in the request's own context.
+    scope = await run_in_threadpool(
+        _resolve_scope, request.url.path, request.method,
+        request.query_params.get('business_id'), request.query_params.get('topic_id'),
+    )
+    if scope is None:
         yield
         return
-    try:
-        scope = directory.resolve(business, topic)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    if (scope['archived'] or scope['business_archived']) and request.method not in {'GET', 'HEAD'} and not request.url.path.endswith(('/workspaces', '/workspaces/worker/poll', '/workspaces/selection', '/resolve')):
-        raise HTTPException(409, '已归档内容为只读')
-    token = ACTIVE_SCOPE.set((scope['business_id'], scope['id']))
+    token = ACTIVE_SCOPE.set(scope)
     try:
         yield
     finally:
@@ -50,10 +68,13 @@ async def request_scope(request: Request):
 @router.get('/workspaces')
 def catalog():
     from ..business_run import stop_receipt
+    from ..manual_platforms import pages
     directory = Workspaces()
     from ..business_assistant import KEY
     result=directory.catalog()
     with directory.connection() as db:
+        for account in result['accounts']:
+            account['manual_platforms'] = pages(db, account['id'])
         profiles={row[0]:json.loads(row[1]) for row in db.execute(
             "SELECT business_id,data FROM resources WHERE kind='operator_setting' AND id=?",(KEY,)
         )}
@@ -80,6 +101,12 @@ def manage(body: dict):
     directory = Workspaces()
     try:
         action = body.get('action')
+        if action in ('add_platform', 'remove_platform'):
+            from ..manual_platforms import change
+            scope = ACTIVE_SCOPE.get()
+            if scope and body.get('business_id') != scope[0]:
+                raise ValueError('当前业务已变化，请刷新后重试')
+            return change(directory, body)
         if action == 'create' and not body.get('business_id'):
             from ..business_folders import create
             return create(directory, body)

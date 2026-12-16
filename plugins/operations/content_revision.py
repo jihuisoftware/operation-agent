@@ -1,4 +1,4 @@
-"""At most two durable, source-bound text revisions; no publication authority is created."""
+"""Two in-production revisions and one separately claimed repair, all source-bound."""
 import json
 
 from .policy import now_iso
@@ -29,7 +29,7 @@ def guard(store, policy, version, draft):
         raise StageSkipped('稿件已审核排期或已有发布记录，保留原版本，不自动修订')
 
 
-def reserve(store, draft, version):
+def reserve(store, draft, version, *, repair=False):
     from .run_scope import annotate
     root_id = draft.get('revision_root_id') or draft['id']
     with store.connection() as db:
@@ -38,7 +38,7 @@ def reserve(store, draft, version):
             raise ValueError('规则已变化，停止自动修订')
         saved = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (root_id,)).fetchone()[0])
         count = saved.get('auto_revision_attempts', 0)
-        if count >= MAX_REVISIONS:
+        if count >= MAX_REVISIONS + int(repair):
             return None
         count += 1
         saved['auto_revision_attempts'] = count
@@ -77,7 +77,17 @@ def replace_revision(store, draft, proposed, version):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         require_current(db, identity)
-        current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+        row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()
+        if not row:
+            raise ValueError('稿件已移除，停止自动修订')
+        current = json.loads(row[0])
+        if current.get('review_control_revision') != draft.get('review_control_revision'):
+            raise ValueError('审核状态已变化，停止自动修订')
+        if draft.get('automatic_review'):
+            from .review_policy import read
+            if (current.get('automatic_review') != draft['automatic_review']
+                    or read(db)['revision'] != draft.get('review_policy_revision') or load(db, identity)):
+                raise ValueError('审核决定或策略已变化，停止自动修订')
         if fingerprint(current) != fingerprint(draft) or db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0] != version:
             raise ValueError('稿件或规则已变化，请刷新后修订')
         if (load(db, identity) or {}).get('state') not in (None, 'cancelled') or db.execute(
@@ -94,7 +104,7 @@ def replace_revision(store, draft, proposed, version):
     return value
 
 
-def revise(store, policy, day, version, draft, sources):
+def revise(store, policy, day, version, draft, sources, *, repair=False):
     from .content import validate_content, public_history
     from . import content_writer
     from .outcomes import StageSkipped
@@ -103,7 +113,7 @@ def revise(store, policy, day, version, draft, sources):
     from .model_errors import ModelServiceUnavailable, ModelOutputError
     from . import model_inputs as inputs
     guard(store, policy, version, draft)
-    attempt = reserve(store, draft, version)
+    attempt = reserve(store, draft, version, repair=repair)
     if not attempt:
         return None, '已达到两轮自动修订上限，请人工检查'
     assets = [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')]
@@ -111,7 +121,8 @@ def revise(store, policy, day, version, draft, sources):
         'policy': inputs.policy(policy), 'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
         'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
         'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')), 'history': inputs.history(public_history(store, policy, day))})
-    store.progress(f"正在自动修订第 {attempt['revision']}/2 轮", {'content_id': draft['id'], 'review': draft['quality']})
+    progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
+    store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
     try:
         generated = content_writer.revise(store, policy, day, data)
         guard(store, policy, version, draft)
@@ -146,8 +157,12 @@ def revise(store, policy, day, version, draft, sources):
         if article_images(draft):
             child.pop('designer_applied_title', None)
     try:
+        if repair and child.get('designer_required') and child.get('designer_applied_title') != child['title']:
+            from .content_repair import redesign
+            child = redesign(store, draft, child, version, {'reason': '正文修订后，请根据新标题和正文重做封面'})
+            guard(store, policy, version, draft)
         child = replace_revision(store, draft, child, version)
-    except ValueError as exc:
+    except Exception as exc:
         finish(store, attempt, state='failed', error=str(exc))
         raise
     finish(store, attempt, state='completed', content_id=child['id'])

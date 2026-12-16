@@ -122,6 +122,7 @@ def _tick(store, now, *, one_stage=False):
         return '本轮已处理审核排期'
     from .operator_plan import steps
     from .business_strategy import FLEXIBLE
+    idle = True
     for scheduled_day, stage, slot in steps(store, policy, now, daily_steps(store, policy, now)):
         if stage in FLEXIBLE and getattr(store,'defer_optional',False):
             continue
@@ -129,6 +130,7 @@ def _tick(store, now, *, one_stage=False):
             continue
         identity = store.start_run(scheduled_day, stage, slot, version)
         if identity:
+            idle = False
             store.claimed_optional = stage in FLEXIBLE
             store.daily_slot = slot
             store.collection_stage = stage
@@ -142,6 +144,9 @@ def _tick(store, now, *, one_stage=False):
                 store.trial_research = None
             if one_stage:
                 break
+    if idle and not takeover:
+        from .review_retries import retry_next
+        retry_next(store, now)
     from .publication_waiting import pending_detail
     waiting = pending_detail(store, now) if policy['modules']['publish'] else None
     return waiting or "本轮运营检查完成"

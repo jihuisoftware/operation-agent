@@ -2,6 +2,7 @@
 
 from .operator_memory import remember
 from .platform_discovery import discover
+from .platform_summary import STYLE as PLATFORM_SUMMARY_STYLE
 
 
 PLAN_INSTRUCTION = (
@@ -88,7 +89,9 @@ def decision_pass(store, policy, day, *, initial):
             "研读资料中的行业专家经验、论坛用户体验和视觉设计。区分行业事实与待验证观察。"
             "experiences 数组每项含 category（行业知识、受众反馈、视觉风格、平台特点）、statement、source_id。"
             "platforms 只选择有目标受众的平台，每项含资料中出现的 https url、source_id、reason、trial_task、"
-            "audience、metric、replaces、effort，分别列明公开规则和论坛体验的来源。"
+            "audience、metric、replaces、effort、summary，分别列明公开规则和论坛体验的来源。"
+            "每个平台的 summary 只依据该项 source_id 对应的资料。"
+            f"{PLATFORM_SUMMARY_STYLE}"
             "reviews 数组对到期项目给出 id、metric_ids、conclusion，有可比数据才下结论。平台试运营仅限 trial_subjects 对应的内容。"
             "weekly 对象包含 judgment、next_action、reconsider_if 和 metric_ids。综合触达、回访、分享、有效讨论和咨询，列明数据缺口。没有证据时省略 weekly。"
         )

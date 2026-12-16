@@ -5,8 +5,8 @@ interface Props {
   status: string
   loading: boolean
   error: string
-  takeOver: () => void
-  login: () => void
+  takeOver?: () => void
+  login?: () => void
   hide: () => void
   reopen: () => void
   back: () => void
@@ -14,7 +14,19 @@ interface Props {
   retryCheck?: () => void
 }
 
-export function BrowserToolbar({ status, loading, error, takeOver, login, hide, reopen, back, release, retryCheck, platformName = '小红书' }: Props) {
+export function BrowserToolbar({
+  status,
+  loading,
+  error,
+  takeOver,
+  login,
+  hide,
+  reopen,
+  back,
+  release,
+  retryCheck,
+  platformName = '小红书'
+}: Props) {
   return (
     <>
       <header className="shrink-0 border-b border-(--ui-stroke-secondary) bg-(--ui-bg-secondary)">
@@ -35,20 +47,31 @@ export function BrowserToolbar({ status, loading, error, takeOver, login, hide, 
           <Button onClick={reopen} size="sm" variant="ghost">
             返回首页
           </Button>
-          <Button onClick={takeOver} size="sm" variant="outline">
-            人工接管网页
-          </Button>
+          {takeOver && (
+            <Button onClick={takeOver} size="sm" variant="outline">
+              人工接管网页
+            </Button>
+          )}
           {release && (
             <Button onClick={release} size="sm" variant="outline">
               结束接管
             </Button>
           )}
-          <Button onClick={login} size="sm" variant="ghost">
-            打开{platformName}／登录
-          </Button>
-          {retryCheck && <Button onClick={retryCheck} size="sm" variant="ghost">重试账号检查</Button>}
+          {login && (
+            <Button onClick={login} size="sm" variant="ghost">
+              打开{platformName}／登录
+            </Button>
+          )}
+          {retryCheck && (
+            <Button onClick={retryCheck} size="sm" variant="ghost">
+              重试账号检查
+            </Button>
+          )}
         </div>
-        <p className="border-t border-(--ui-stroke-tertiary) px-3 py-2 text-xs text-muted-foreground" role="status">
+        <p
+          className="break-all border-t border-(--ui-stroke-tertiary) px-3 py-2 text-xs text-muted-foreground"
+          role="status"
+        >
           {status}
         </p>
       </header>

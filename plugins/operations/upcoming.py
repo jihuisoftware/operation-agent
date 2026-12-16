@@ -18,6 +18,8 @@ def upcoming(store, now=None):
     from .assistant_flow import daily_steps, queue_view
     steps = [{**item(day, stage, slot, None), 'readiness': readiness.get(stage, {'ready': True})}
              for day, stage, slot in daily_steps(store, policy, now)] if policy['enabled'] else []
+    from .content_repair import upcoming_repairs
+    steps.extend(upcoming_repairs(store, version, policy, now))
     for occurrence in report_occurrences(policy, now):
         day = occurrence['day']
         nodes = queue_view(store, day, 'day:' + day).workflow_nodes

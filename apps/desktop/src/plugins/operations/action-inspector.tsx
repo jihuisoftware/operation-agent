@@ -1,4 +1,4 @@
-import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, PreviewImage, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
@@ -178,7 +178,7 @@ function ProofImage({ ctx, owner, path }: { ctx: PluginContext; owner: ReturnTyp
     return () => { active = false }
   }, [ctx, owner, path])
 
-  return error ? <p role="alert">{error}</p> : src ? <img alt="内容核对图片" className="max-h-80 max-w-full object-contain" src={src} /> : <Codicon name="loading" spinning />
+  return error ? <p role="alert">{error}</p> : src ? <PreviewImage alt="内容核对图片" className="max-h-80 max-w-full object-contain" src={src} /> : <Codicon name="loading" spinning />
 }
 
 export function downloadDiagnostic(file: { name: string; data: string }) {

@@ -5,10 +5,12 @@ import { browserDockStyle } from './browser-dock'
 import { BrowserToolbar } from './browser-toolbar'
 import { loginPlatform } from './login-page'
 import { $loginNavigation, $loginRequest, type LoginOwner, type LoginRequest } from './login-state'
+import { platformAddress } from './manual-platforms'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
 import { useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
+import { $workspaces, type ManualPlatform, ownerKey } from './workspace-state'
 
 export const LOGIN_PAGES = [
   { id: 'xiaohongshu', name: '小红书', url: 'https://www.xiaohongshu.com/explore' },
@@ -18,20 +20,28 @@ export const LOGIN_PAGES = [
   { id: 'douyin', name: '抖音', url: 'https://www.douyin.com/' }
 ]
 
-export function usePlatformPages(primary: Guest) {
+export function usePlatformPages(primary: Guest, owner: LoginOwner) {
   const [opened, setOpened] = useState(['xiaohongshu'])
   const [active, setActive] = useState('xiaohongshu')
   const guests = useRef(new Map<string, Guest>())
+  const catalog = useValue($workspaces)[ownerKey(owner)]?.catalog
+
+  const manualPages = (catalog?.accounts.find(a => a.id === owner.account_id)?.manual_platforms ?? [])
+    .filter(page => page.id.startsWith('manual-') && platformAddress(page.url)?.href === page.url)
 
   const [zhihuGeneration, setZhihuGeneration] = useState(0)
   const replaceZhihu = useCallback(() => setZhihuGeneration(previous => previous + 1), [])
+
   const forNotifications = useCallback(async () => {
     setOpened(previous => previous.includes('zhihu') ? previous : [...previous, 'zhihu'])
+
     for (let attempt = 0; attempt < 200; attempt++) {
       const guest = guests.current.get('zhihu')
+
       if (guest?.isConnected) { return guest }
       await new Promise(resolve => setTimeout(resolve, 100))
     }
+
     throw new Error('知乎网页尚未就绪，请在账号页检查登录后重试')
   }, [])
 
@@ -39,6 +49,11 @@ export function usePlatformPages(primary: Guest) {
     guests.current.set(platform, guest)
 
     return () => { guests.current.delete(platform) }
+  }, [])
+
+  const openManual = useCallback((id: string) => {
+    setOpened(previous => previous.includes(id) ? previous : [...previous, id])
+    setActive(id)
   }, [])
 
   const openPage = useCallback(async (request: LoginRequest) => {
@@ -55,21 +70,24 @@ export function usePlatformPages(primary: Guest) {
     }
   }, [primary])
 
-  return { opened, active, select: setActive, openPage, register, forNotifications, zhihuGeneration, replaceZhihu }
+  const selected = active.startsWith('manual-') && !manualPages.some(page => page.id === active) ? 'xiaohongshu' : active
+
+  return { opened, active: selected, select: setActive, manualPages, openManual, openPage, register, forNotifications, zhihuGeneration, replaceZhihu }
 }
 
 interface PlatformPageTabsProps {
+  manualPages: ManualPlatform[]
   owner: LoginOwner
   active: string
   opened: string[]
   select: (platform: string) => void
 }
 
-export function PlatformPageTabs({ owner, active, opened, select }: PlatformPageTabsProps) {
+export function PlatformPageTabs({ owner, active, opened, select, manualPages }: PlatformPageTabsProps) {
   const navigating = useValue($loginNavigation)
 
-  return <nav aria-label="平台页面" className="flex shrink-0 flex-wrap gap-1 border-b p-2">
-    {LOGIN_PAGES.map(page => <Button
+  return <nav aria-label="平台页面" className="flex max-h-32 shrink-0 flex-wrap gap-1 overflow-y-auto border-b p-2">
+    {[...LOGIN_PAGES, ...manualPages].map(page => <Button
       aria-pressed={active === page.id}
       disabled={Boolean(navigating)}
       key={page.id}
@@ -82,8 +100,19 @@ export function PlatformPageTabs({ owner, active, opened, select }: PlatformPage
       }}
       size="sm"
       variant={active === page.id ? 'secondary' : 'ghost'}
-    >{page.name}</Button>)}
+    ><span className="max-w-48 truncate">{page.name}</span></Button>)}
   </nav>
+}
+
+export function ManualPlatformPage({ owner, page, visible }: { owner: LoginOwner; page: ManualPlatform; visible: boolean }) {
+  const container = useRef<HTMLDivElement>(null)
+  const { loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, new URL(page.url).origin)
+
+  return <PlatformPageFrame name={page.name} visible={visible}>
+    <BrowserToolbar back={back} error={error} hide={() => $showOperationsBrowser.set(false)}
+      loading={loading} reopen={reopen} status={page.name + ' · 仅手动操作'} />
+    <div className="min-h-0 flex-1" ref={container} />
+  </PlatformPageFrame>
 }
 
 interface PlatformPageFrameProps {
@@ -142,10 +171,12 @@ export function PlatformLoginPage({ owner, platform, visible, worker, api, takeO
       loading={loading}
       login={() => run(async () => {
         await takeOver()
+
         if (loading && !error) { return }
 
         if (error || loginPlatform(guest.getURL()) !== platform) {
           await reopen()
+
           return
         }
 

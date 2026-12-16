@@ -650,14 +650,22 @@ export async function mintLocalGatewayTicket(endpoint: GatewayEndpoint, purpose:
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath)
     let buffer = ''
-    const deadline = setTimeout(() => socket.destroy(new Error('Gateway ticket deadline')), 5000)
-    socket.on('error', () => reject(new Error('Gateway ticket bootstrap failed')))
+    const timeoutMs = 5000
+
+    const fail = (reason: string) => {
+      reject(new Error(`Gateway ticket bootstrap failed: ${reason}`))
+      socket.destroy()
+    }
+
+    const deadline = setTimeout(() => fail(`取票超时（${timeoutMs}ms）`), timeoutMs)
+    // Socket messages can contain the local profile path. Only expose the error code.
+    socket.on('error', (error: NodeJS.ErrnoException) => fail(error.code || '控制连接异常'))
     socket.on('close', () => { clearTimeout(deadline); reject(new Error('Gateway ticket connection closed')) })
     socket.on('connect', () => socket.write(JSON.stringify({ protocol: 1, id: 1, verb: 'session-ticket', params: { profile_id: home, instance_id: endpoint.instance_id, purpose, ...ticketScope(purpose) } }) + '\n'))
     socket.on('data', chunk => {
       buffer += chunk.toString()
 
-      if (buffer.length > 65536) {return socket.destroy(new Error('Oversized gateway ticket response'))}
+      if (buffer.length > 65536) {return fail('取票响应过大')}
 
       if (!buffer.includes('\n')) {return}
 

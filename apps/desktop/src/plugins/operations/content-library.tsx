@@ -286,7 +286,7 @@ function CardCover({ctx, asset, editable, onCover}: {
   if (!asset && !editable) return null
   return <div className="w-20 shrink-0 space-y-1 self-start sm:w-24">
     <div className="aspect-[3/4] overflow-hidden rounded-lg bg-muted">
-      {asset && <AssetImage ctx={ctx} id={asset} className="size-full object-cover" />}
+      {asset && <AssetImage className="size-full object-cover" ctx={ctx} id={asset} thumbnail />}
     </div>
     {editable && <Button className="w-full" onClick={onCover} size="sm" variant="outline">
       <span aria-hidden="true"><Codicon name="file-media" /></span>换封面

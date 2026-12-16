@@ -1,5 +1,5 @@
 import { Badge, Button, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import {
   $loginNavigation,
@@ -15,6 +15,7 @@ import {
 import { PlatformAppIcon } from './platform-app-icon'
 
 interface PlatformLoginsProps {
+  children?: ReactNode
   ctx: PluginContext
   owner: CronBlueprintOwner
 }
@@ -28,7 +29,7 @@ function PlatformName({ id, name }: { id: string; name: string }) {
   )
 }
 
-export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
+export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProps) {
   const current = useValue($loginWorker)
   const workers = useValue($loginWorkers)
   const navigating = useValue($loginNavigation)
@@ -68,9 +69,13 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
     }
 
     void refresh()
+
     const wake = () => {
-      if (!document.hidden) void refresh()
+      if (!document.hidden) {
+        void refresh()
+      }
     }
+
     const timer = setInterval(wake, 5000)
     document.addEventListener('visibilitychange', wake)
 
@@ -128,13 +133,14 @@ export function PlatformLoginsPanel({ ctx, owner }: PlatformLoginsProps) {
           </Button>
           {platform.capabilities && (
             <p className="w-full text-xs">
-              已接入　{platform.capabilities.join('、')} ·{' '}
+              已接入 {platform.capabilities.join('、')} ·{' '}
               {platform.capabilities.includes('发布') ? '按稿件审批执行' : '发布需人工办理'}
             </p>
           )}
           <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>
         </div>
       ))}
+      {children}
       {data && !data.worker_online && (
         <p className="text-xs text-muted-foreground">
           当前 Profile 的桌面执行窗口未连接；授权请求会在窗口连接后打开，已保存的登录状态保留。

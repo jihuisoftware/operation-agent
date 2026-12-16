@@ -1,4 +1,4 @@
-import { Codicon, type PluginContext } from '@hermes/plugin-sdk'
+import { Codicon, type PluginContext, PreviewImage } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
 export interface ReferenceImage {
@@ -55,10 +55,9 @@ export function ReferencePreview({ ctx, image, defer = false }: { ctx: PluginCon
   return (
     <div ref={frame} className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-muted/40">
       {url && !failed ? (
-        <img
+        <PreviewImage
           alt="采集来源的参考图片"
           className="h-full w-full object-contain"
-          loading="lazy"
           onError={() => setFailed(true)}
           src={url}
         />

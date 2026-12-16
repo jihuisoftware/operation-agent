@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { currentWorkspaceLink } from './workspace-navigation'
-import { moduleLabels } from './blueprint-types'
+import { stageLabels } from './blueprint-types'
 
 export interface PauseOrigin {
   cause_run_id?: string
@@ -47,7 +47,7 @@ export function PauseDetailsPage({ ctx }: { ctx: PluginContext }) {
   return <section className="space-y-4 p-4">
     <h1>原始执行记录</h1>
     {error && <p role="alert">{error}</p>}
-    {record ? <><p>{moduleLabels[record.stage] || record.stage} · {new Date(record.started).toLocaleString()} · {record.state}</p>
+    {record ? <><p>{stageLabels[record.stage] || record.stage} · {new Date(record.started).toLocaleString()} · {record.state}</p>
       <p className="whitespace-pre-wrap">{record.detail}</p>
       {record.pause && <p>{record.pause.error}</p>}
       <p>此页仅查看原始记录；账号检查通过不会自动恢复暂停任务。</p></> : !error && <p>正在加载…</p>}

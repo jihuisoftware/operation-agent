@@ -16,6 +16,7 @@ import { $operationsWorkerStatus, $showOperationsBrowser } from './state'
 import { showAccount } from './workspace-state'
 
 interface LoginMonitorProps {
+  openManual?: (platform: string) => void
   openPage: (request: LoginRequest) => Promise<void>
   owner: CronBlueprintOwner
   worker: string
@@ -23,7 +24,14 @@ interface LoginMonitorProps {
   onStatus?: (status: string) => void
 }
 
-export function usePlatformLogin({ openPage, owner, worker, takeOver, onStatus = $operationsWorkerStatus.set }: LoginMonitorProps) {
+export function usePlatformLogin({
+  openPage,
+  openManual,
+  owner,
+  worker,
+  takeOver,
+  onStatus = $operationsWorkerStatus.set
+}: LoginMonitorProps) {
   const request = useValue($loginRequest)
   const handledRequests = useRef(new Set<string>())
   useEffect(() => {
@@ -31,7 +39,9 @@ export function usePlatformLogin({ openPage, owner, worker, takeOver, onStatus =
     $loginWorkers.set({ ...$loginWorkers.get(), [loginOwnerKey(owner)]: worker })
 
     return () => {
-      if ($loginWorker.get()?.worker === worker) { $loginWorker.set(null) }
+      if ($loginWorker.get()?.worker === worker) {
+        $loginWorker.set(null)
+      }
       const entries = { ...$loginWorkers.get() }
 
       if (entries[loginOwnerKey(owner)] === worker) {
@@ -53,14 +63,31 @@ export function usePlatformLogin({ openPage, owner, worker, takeOver, onStatus =
 
     const open = async () => {
       try {
-        if (loginPlatform(request.url) !== request.platform) {
+        const manual = request.platform.startsWith('manual-') && openManual
+
+        if (!manual && loginPlatform(request.url) !== request.platform) {
           throw new Error('平台登录地址不匹配')
         }
 
-        $showOperationsBrowser.set(true)
+        if (manual && $showOperationsBrowser.get()) {
+          host.revealPane('plugin-workspace:operations-browser')
+        } else {
+          $showOperationsBrowser.set(true)
+        }
+
         const account = (owner as { account_id?: string }).account_id
 
-        if (account) { showAccount(owner, account) }
+        if (account) {
+          showAccount(owner, account)
+        }
+
+        // Manual guests resolve the saved URL by ID and never control an automated guest.
+        if (manual) {
+          manual(request.platform)
+
+          return
+        }
+
         onStatus('正在暂停自动动作并打开登录页面…')
         await takeOver()
 
@@ -100,5 +127,5 @@ export function usePlatformLogin({ openPage, owner, worker, takeOver, onStatus =
         $loginRequest.set(null)
       }
     }
-  }, [openPage, owner, request, takeOver, onStatus])
+  }, [openPage, openManual, owner, request, takeOver, onStatus])
 }
