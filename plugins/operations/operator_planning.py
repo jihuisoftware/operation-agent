@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 
 from .strategy.choices import select
@@ -14,59 +14,105 @@ from .planning import reviews
 from .policy import now_iso
 
 
-def planning_stage(store, policy, day, entries):
-    """Allow one extra decision pass when evidence arrives after the initial study."""
+RETRY_DELAYS = (timedelta(minutes=2), timedelta(minutes=10))
+
+
+def _retry_slot(store, db, run, now, attempts):
+    if run["state"] != "failed" or not run["ended"] or attempts > len(RETRY_DELAYS):
+        return None
+    if now < datetime.fromisoformat(run["ended"]) + RETRY_DELAYS[attempts - 1]:
+        return None
+    # Require a failed transport receipt from this exact run. Never infer a
+    # retry from arbitrary error text, or carry a claim into another business run.
+    receipt = db.execute(
+        """SELECT json_extract(e.data,'$.kind'),json_extract(e.data,'$.status_code')
+           FROM operator_tasks t JOIN events e ON e.kind='model_service_error'
+           WHERE t.epoch=? AND t.day=? AND t.stage=? AND t.slot=? AND t.state='ready'
+           AND t.policy_version=? AND t.policy_version=(SELECT version FROM settings WHERE id=1)
+           AND json_extract(e.data,'$.run_id')=? ORDER BY e.id DESC LIMIT 1""",
+        (store.scope["run_epoch"], run["day"], run["stage"], run["slot"], run["version"], run["id"]),
+    ).fetchone()
+    if not receipt:
+        return None
+    kind, status = receipt
+    # Older model_service_error receipts only omitted HTTP status for transport errors.
+    if kind is None and status in (None, 408, 504):
+        kind = "network" if status is None else "timeout"
+    if kind not in ("sleep", "network", "timeout"):
+        return None
+    from .model_auth import route_key
+
+    if db.execute(
+        "SELECT 1 FROM directory.model_auth_state WHERE route=? AND blocked=1",
+        (route_key("text"),),
+    ).fetchone():
+        return None
+    return run["stage"], f"operator:{run['stage']}:retry:{attempts}"
+
+
+def planning_slot(store, policy, day, entries, now):
+    """Only a successful study can unlock one additional decision pass."""
     from .model_budget import remaining_calls
 
     with store.connection() as db:
-        runs = {
-            row["stage"]: row
-            for row in db.execute(
-                "SELECT stage,started,state FROM runs WHERE day=? AND slot IN ('operator:study','operator:replan')",
-                (day,),
-            )
-        }
-        if "replan" in runs:
+        runs = db.execute(
+            """SELECT id,day,stage,slot,state,version,started,ended FROM runs
+               WHERE day=? AND stage IN ('study','replan')
+               AND (slot='operator:'||stage OR slot GLOB 'operator:'||stage||':retry:*')
+               ORDER BY rowid""",
+            (day,),
+        ).fetchall()
+        last = runs[-1] if runs else None
+        study = next((r for r in runs if r["stage"] == "study" and r["state"] == "completed"), None)
+        if study and not any(d == day and stage in ADJUSTABLE for d, stage, _ in entries):
             return None
-        initial = runs.get("study")
-        if initial and (
-            initial["state"] != "completed"
-            or not any(d == day and stage in ADJUSTABLE for d, stage, _ in entries)
-        ):
+        if last and last["state"] != "completed":
+            attempts = sum(row["stage"] == last["stage"] for row in runs)
+            slot = _retry_slot(store, db, last, now, attempts)
+        elif last and last["stage"] == "replan":
             return None
-        since = initial["started"] if initial else ""
+        else:
+            since = study["started"] if study else ""
+            if not _has_evidence(store, db, day, since):
+                return None
+            stage = "replan" if study else "study"
+            slot = (stage, "operator:" + stage)
+    if slot and remaining_calls(store, policy, day) > 0:
+        return slot
+    return None
+
+
+def _has_evidence(store, db, day, since):
+    evidence = db.execute(
+        "SELECT 1 FROM objects WHERE kind IN ('source','metric') AND created>? "
+        "AND coalesce(json_extract(data,'$.visibility'),'public')='public' "
+        "AND json_extract(data,'$.debug_id') IS NULL AND coalesce(json_extract(data,'$.revoked'),0)=0 "
+        "AND ((kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?) "
+        "OR json_extract(data,'$.day')=?) LIMIT 1",
+        (
+            since,
+            (date.fromisoformat(day) - timedelta(days=13)).isoformat(),
+            day,
+            day,
+        ),
+    ).fetchone()
+    if (
+        not evidence
+        and db.execute(
+            "SELECT 1 FROM directory.sqlite_master WHERE name='inbound_messages'"
+        ).fetchone()
+    ):
         evidence = db.execute(
-            "SELECT 1 FROM objects WHERE kind IN ('source','metric') AND created>? "
-            "AND coalesce(json_extract(data,'$.visibility'),'public')='public' "
-            "AND json_extract(data,'$.debug_id') IS NULL AND coalesce(json_extract(data,'$.revoked'),0)=0 "
-            "AND ((kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?) "
-            "OR json_extract(data,'$.day')=?) LIMIT 1",
+            "SELECT 1 FROM directory.inbound_messages WHERE topic=? AND kind IN ('reply','zhihu:reply') "
+            "AND created>? AND json_extract(item,'$.content')!='' LIMIT 1",
             (
-                since,
-                (date.fromisoformat(day) - timedelta(days=13)).isoformat(),
-                day,
-                day,
+                store.scope["id"],
+                since or (date.fromisoformat(day) - timedelta(days=7)).isoformat(),
             ),
         ).fetchone()
-        if (
-            not evidence
-            and db.execute(
-                "SELECT 1 FROM directory.sqlite_master WHERE name='inbound_messages'"
-            ).fetchone()
-        ):
-            evidence = db.execute(
-                "SELECT 1 FROM directory.inbound_messages WHERE topic=? AND kind IN ('reply','zhihu:reply') "
-                "AND created>? AND json_extract(item,'$.content')!='' LIMIT 1",
-                (
-                    store.scope["id"],
-                    since or (date.fromisoformat(day) - timedelta(days=7)).isoformat(),
-                ),
-            ).fetchone()
-        if not evidence and not initial:
-            evidence = reviews.count(store, db, day)
-    if evidence and remaining_calls(store, policy, day) > 0:
-        return "replan" if initial else "study"
-    return None
+    if not evidence and not since:
+        evidence = reviews.count(store, db, day)
+    return bool(evidence)
 
 
 def eligible_tasks(store, db, day):

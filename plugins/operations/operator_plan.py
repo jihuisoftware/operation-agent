@@ -47,10 +47,24 @@ def scheduled(store, policy, now, steps):
             from .operator_targets import purpose
 
             reason = purpose(store, db, stage, slot, policy, LABELS.get(stage, stage))
+            instruction = ""
+            if stage in ("study", "replan") and ":retry:" in slot:
+                previous = db.execute(
+                    """SELECT t.instruction FROM operator_tasks t
+                       JOIN runs r USING(day,stage,slot)
+                       WHERE t.epoch=? AND t.day=? AND t.stage=? AND t.policy_version=?
+                       AND r.version=? AND r.state='failed' AND t.state='ready'
+                       AND t.slot LIKE 'operator:%' ORDER BY r.rowid DESC LIMIT 1""",
+                    (epoch, day, stage, version, version),
+                ).fetchone()
+                if not previous:
+                    continue
+                instruction = previous["instruction"]
+                reason = f"第 {slot.rsplit(':', 1)[1]} 次自动补跑 · {reason}"
             db.execute(
-                "INSERT OR IGNORE INTO operator_tasks(id,epoch,day,stage,slot,policy_version,state,reason,updated) "
-                "VALUES (?,?,?,?,?,?,'ready',?,?)",
-                (key, epoch, day, stage, slot, version, reason, now_iso()),
+                "INSERT OR IGNORE INTO operator_tasks(id,epoch,day,stage,slot,policy_version,state,reason,instruction,updated) "
+                "VALUES (?,?,?,?,?,?,'ready',?,?,?)",
+                (key, epoch, day, stage, slot, version, reason, instruction, now_iso()),
             )
             db.execute(
                 "UPDATE operator_tasks SET policy_version=?,state=CASE WHEN state='ready' AND instruction!='' THEN 'review' ELSE state END,revision=revision+1,updated=? "
@@ -407,11 +421,11 @@ def steps(store, policy, now, base):
     if policy["modules"]["content"] and "content" in stages:
         entries = allocate_trial(store, policy, day, entries)
     if policy["modules"]["industry"] and "industry" in stages:
-        from .operator_planning import planning_stage
+        from .operator_planning import planning_slot
 
-        stage = planning_stage(store, policy, day, entries)
-        if stage:
-            entries.insert(0, (day, stage, "operator:" + stage))
+        planning = planning_slot(store, policy, day, entries, now)
+        if planning:
+            entries.insert(0, (day, *planning))
     return scheduled(store, policy, now, entries)
 
 
