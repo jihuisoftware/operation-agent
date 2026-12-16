@@ -15,7 +15,7 @@ const MIME_EXTENSIONS: Record<string, string> = {
 const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 
 export function imageFilename(src?: string): string {
-  if (!src) {
+  if (!src || src.startsWith('data:')) {
     return 'image'
   }
 

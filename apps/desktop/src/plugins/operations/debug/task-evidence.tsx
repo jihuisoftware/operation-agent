@@ -1,4 +1,4 @@
-import { Button, CopyButton, formatTimestamp, LogView, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, CopyButton, formatTimestamp, LogView, type PluginContext, PreviewImage } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { ActionManager } from '../management'
@@ -29,7 +29,7 @@ function Screenshot({ identity, api }: { identity: string; api: Api }) {
     catch (reason) { setError(String(reason)) }
   }
 
-  return <div>{value ? <img alt="本步骤保存的网页截图" className="max-h-96 max-w-full object-contain" src={value} />
+  return <div>{value ? <PreviewImage alt="本步骤保存的网页截图" className="max-h-96 max-w-full object-contain" src={value} />
     : <Button onClick={() => void show()} variant="outline">查看本步骤网页截图</Button>}{error && <p role="alert">{error}</p>}</div>
 }
 

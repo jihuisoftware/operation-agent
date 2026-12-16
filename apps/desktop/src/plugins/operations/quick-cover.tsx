@@ -1,4 +1,4 @@
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, type PluginContext, PreviewImage } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 import type { JSONContent } from '@tiptap/core'
 
@@ -85,8 +85,8 @@ async function applyUpload(ctx: PluginContext, row: Manuscript, file: File, id: 
 }
 
 function CoverThumbnail({ctx, fileUrl, asset}: {ctx: PluginContext; fileUrl: string; asset?: string}) {
-  return <div className="mx-auto flex aspect-[3/4] w-40 items-center justify-center overflow-hidden rounded-lg bg-muted/40">
-    {fileUrl ? <img alt="新封面预览" className="size-full object-contain" src={fileUrl} /> :
-      asset ? <AssetImage key={asset} id={asset} ctx={ctx} /> : <span className="text-xs text-muted-foreground">暂无封面</span>}
+  return <div className="mx-auto flex aspect-[3/4] w-56 max-w-full items-center justify-center overflow-hidden rounded-lg bg-muted/40">
+    {fileUrl ? <PreviewImage alt="新封面预览" className="size-full object-contain" src={fileUrl} /> :
+      asset ? <AssetImage className="size-full object-contain" ctx={ctx} eager id={asset} key={asset} /> : <span className="text-xs text-muted-foreground">暂无封面</span>}
   </div>
 }

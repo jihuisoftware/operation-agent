@@ -196,7 +196,7 @@ export function Assets({
           .map(row => (
             <div className="min-w-0 space-y-2" key={row.id}>
               <div className="relative aspect-square overflow-hidden rounded-lg bg-(--ui-bg-quaternary)">
-                <AssetImage className="h-full w-full object-cover" ctx={ctx} id={row.id} />
+                <AssetImage className="h-full w-full object-cover" ctx={ctx} id={row.id} thumbnail />
                 {removal.selecting ? (
                   removal.control(row.id, String(row.name), true)
                 ) : (

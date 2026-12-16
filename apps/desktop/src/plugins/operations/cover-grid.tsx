@@ -35,7 +35,7 @@ export function CoverGrid({ ctx, id }: { ctx: PluginContext; id: string }) {
           <div className="grid max-w-lg grid-cols-3 gap-2">
             {[{ asset: grid.candidate, title: '当前候选', similar: false }, ...grid.recent].map((row, index) => (
               <figure key={index + row.asset}>
-                <AssetImage ctx={ctx} id={row.asset} className="aspect-[3/4] w-full rounded object-cover" />
+                <AssetImage className="aspect-[3/4] w-full rounded object-cover" ctx={ctx} id={row.asset} thumbnail />
                 <figcaption className="truncate text-xs">
                   {row.similar ? '构图相近 · ' : ''}
                   {row.title}

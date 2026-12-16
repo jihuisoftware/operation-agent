@@ -1703,6 +1703,7 @@ export { Codicon } from '@/components/ui/codicon'
  *  literal hex drifts off-theme the moment the palette moves. */
 export { ColorSwatches } from '@/components/ui/color-swatches'
 export { ConfirmDialog } from '@/components/ui/confirm-dialog'
+export { PreviewImage } from './preview-image'
 export {
   ContextMenu,
   ContextMenuCheckboxItem,

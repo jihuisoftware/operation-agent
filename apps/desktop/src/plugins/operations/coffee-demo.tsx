@@ -1,4 +1,4 @@
-import { Button, Textarea } from '@hermes/plugin-sdk'
+import { Button, PreviewImage, Textarea } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 import photo from '../../../../../docs/assets/readme/cover.jpg'
 import pen from '../../../../../docs/assets/readme/memo.png'
@@ -27,7 +27,7 @@ export function CoffeeDemo({ close }: { close: () => void }) {
       <p className="text-muted-foreground">今日计划　整理客人提问 → 制作选豆指南 → 店主确认</p>
       <h2 className="text-lg font-semibold">怕酸，怎么选第一包咖啡豆？</h2>
       <div className="grid gap-5 sm:grid-cols-2">
-        <img className="mx-auto w-full max-w-xs" src={covers[cover][1]} alt={covers[cover][0] + '封面'} />
+        <PreviewImage alt={covers[cover][0] + '封面'} className="mx-auto w-full max-w-xs" src={covers[cover][1]} />
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
             {covers.map(([name], i) => (

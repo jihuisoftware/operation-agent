@@ -59,5 +59,8 @@ def test_design_candidates_remain_readable_without_entering_asset_library(tmp_pa
         assert {item['id'] for item in covers.json()['asset']} == expected
         for asset in expected:
             url = '/assets/' + asset
-            assert client.get(url, params={'thumbnail': True}).status_code == 200
+            preview = client.get(url, params={'thumbnail': True}).json()
+            with Image.open(BytesIO(b64decode(preview['data']))) as image:
+                assert image.size == (720, 960)
+                assert image.format == 'PNG'
             assert Image.open(BytesIO(b64decode(client.get(url).json()['data']))).size == (1080, 1440)

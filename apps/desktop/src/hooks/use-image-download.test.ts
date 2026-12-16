@@ -9,6 +9,7 @@ describe('imageFilename', () => {
 
   it('falls back to "image" when there is no usable segment', () => {
     expect(imageFilename('https://example.com/')).toBe('image')
+    expect(imageFilename('data:image/png;base64,abc123')).toBe('image')
     expect(imageFilename(undefined)).toBe('image')
   })
 })

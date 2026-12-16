@@ -1,8 +1,10 @@
 import { Button, host, type PluginContext, useChatSurface } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
-import { useBusinessIdentity, type BusinessIdentity } from './chat-persona'
-import { PlanCard, TaskList, type BusinessCard, type PlanTask } from './operator-tasks'
-import { scopePath } from './workspace-state'
+import { useEffect, useMemo, useState } from 'react'
+
+import { AssetImage } from './asset-image'
+import { type BusinessIdentity, useBusinessIdentity } from './chat-persona'
+import { type BusinessCard, PlanCard, type PlanTask, TaskList } from './operator-tasks'
+import { scopedContext, scopePath } from './workspace-state'
 
 interface Scope {
   business_id: string
@@ -38,31 +40,13 @@ function Picture({
   index: number
   owner: { connectionId: string | null; profile: string | null }
 }) {
-  const [src, setSrc] = useState('')
-  useEffect(() => {
-    let active = true
-    ctx
-      .rest<{ data: string; mime: string }>(
-        scopePath('/assets/' + encodeURIComponent(id) + '?thumbnail=true', proposal),
-        { owner }
-      )
-      .then(r => {
-        if (active) setSrc('data:' + r.mime + ';base64,' + r.data)
-      })
-      .catch(() => {
-        if (active) setSrc('')
-      })
-    return () => {
-      active = false
-    }
-  }, [ctx, id, proposal.business_id, proposal.topic_id, owner.connectionId, owner.profile])
-  return src ? (
-    <img alt={'第' + (index + 1) + '张发布图片'} className="h-20" src={src} />
-  ) : (
-    <span>
-      第{index + 1}张图片 · {id.slice(0, 12)}
-    </span>
+  const { connectionId, profile } = owner
+  const { business_id, topic_id } = proposal
+  const scoped = useMemo(
+    () => scopedContext(ctx, { connectionId, profile }, { business_id, topic_id }),
+    [ctx, connectionId, profile, business_id, topic_id]
   )
+  return <AssetImage alt={'第' + (index + 1) + '张发布图片'} className="h-20" ctx={scoped} id={id} thumbnail />
 }
 
 export function AssistantCards({ ctx }: { ctx: PluginContext }) {

@@ -187,7 +187,6 @@ export function ImageStudio({ ctx, kind, identity, prepare, apply, compact }: Pr
               {index + 1}. {page.title}
             </p>
             <AssetImage ctx={ctx} id={page.asset_id} />
-            <ExpandedImage ctx={ctx} id={page.asset_id} />
             {page.has_art && job.state === 'completed' && (
               <Button
                 disabled={busy || running || job.attempts.length >= 3}
@@ -219,47 +218,4 @@ export function ImageStudio({ ctx, kind, identity, prepare, apply, compact }: Pr
       </p>
     </section>
   )
-}
-
-interface ImageProps {
-  ctx: PluginContext
-  id: string
-}
-
-function ExpandedImage(props: ImageProps) {
-  const [open, setOpen] = useState(false)
-
-  return (
-    <details onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-xs">查看原图</summary>
-      {open && <FullImage {...props} />}
-    </details>
-  )
-}
-
-function FullImage({ ctx, id }: ImageProps) {
-  const [image, setImage] = useState(''),
-    [error, setError] = useState('')
-
-  useEffect(() => {
-    let live = true
-    void ctx
-      .rest<{ data: string; mime?: string }>(`/assets/${id}`)
-      .then(value => {
-        if (live) {
-          setImage(`data:${value.mime || 'image/png'};base64,${value.data}`)
-        }
-      })
-      .catch(reason => {
-        if (live) {
-          setError(String(reason))
-        }
-      })
-
-    return () => {
-      live = false
-    }
-  }, [ctx, id])
-
-  return image ? <img alt="完整组图页面" className="w-full" src={image} /> : <p>{error || '正在加载原图…'}</p>
 }

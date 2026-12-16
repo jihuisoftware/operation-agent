@@ -1,6 +1,8 @@
 import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
-import {DeleteIcon} from './delete-icon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+
+import { AssetImage } from './asset-image'
+import { DeleteIcon } from './delete-icon'
 
 export interface Experience {
   id: string
@@ -49,38 +51,11 @@ interface EntryProps {
 }
 
 function VisualEvidence({ ctx, assets }: { ctx: PluginContext; assets: string[] }) {
-  const [pictures, setPictures] = useState<string[]>([])
-  const key = JSON.stringify(assets)
-  useEffect(() => {
-    let live = true
-    const ids: string[] = JSON.parse(key)
-    void Promise.all(
-      ids.map(async id => {
-        try {
-          const image = await ctx.rest<{ mime: string; data: string }>(
-            '/assets/' + encodeURIComponent(id) + '?thumbnail=true'
-          )
-          return 'data:' + image.mime + ';base64,' + image.data
-        } catch {
-          return ''
-        }
-      })
-    ).then(value => {
-      if (live) setPictures(value)
-    })
-    return () => {
-      live = false
-    }
-  }, [ctx, key])
   return (
     <div className="flex flex-wrap gap-3">
-      {pictures.map((src, index) => (
-        <figure key={assets[index] + index}>
-          {src ? (
-            <img className="h-44 w-36 object-contain" src={src} alt={'视觉依据 ' + (index + 1)} />
-          ) : (
-            <p>素材不可用</p>
-          )}
+      {assets.map((id, index) => (
+        <figure key={id + index}>
+          <AssetImage alt={'视觉依据 ' + (index + 1)} className="h-44 w-36 object-contain" ctx={ctx} id={id} thumbnail />
           <figcaption>{assets.length === 2 ? ['原版', '选用版'][index] : '第 ' + (index + 1) + ' 张'}</figcaption>
         </figure>
       ))}

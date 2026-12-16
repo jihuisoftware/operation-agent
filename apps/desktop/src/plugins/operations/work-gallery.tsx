@@ -198,18 +198,24 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
                 选择
               </label>
             )}
+            <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-lg bg-foreground/5 text-foreground">
+              {row.asset ? (
+                <AssetImage className="h-full min-h-0 w-full object-cover" ctx={ctx} id={row.asset} thumbnail />
+              ) : (
+                <button
+                  className="size-full cursor-pointer px-5"
+                  onClick={() => open(row, row.path ? undefined : row.draft)}
+                  type="button"
+                >
+                  <span className="line-clamp-4 break-words font-medium">{row.title}</span>
+                </button>
+              )}
+            </div>
             <button
-              type="button"
-              className="group block w-full cursor-pointer space-y-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
+              className="group block w-full cursor-pointer space-y-1 pt-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => open(row, row.path ? undefined : row.draft)}
+              type="button"
             >
-              <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-lg bg-foreground/5 text-foreground">
-                {row.asset ? (
-                  <AssetImage key={row.asset} ctx={ctx} id={row.asset} className="h-full min-h-0 w-full object-cover" />
-                ) : (
-                  <span className="line-clamp-4 break-words px-5 text-lg font-medium">{row.title}</span>
-                )}
-              </div>
               <h2 className="truncate font-medium group-hover:text-primary">{row.title}</h2>
               <p className="text-xs text-muted-foreground">
                 {row.status} · {formatTimestampMinute(row.time)}
