@@ -59,6 +59,7 @@ export const moduleLabels: Record<string, string> = {
   follow: '条件回关',
   report: '运营日报与复盘'
 }
+export const stageLabels: Record<string, string> = { ...moduleLabels, content_repair: '稿件审核修复' }
 export const actionModules: Record<string, string> = {
   publish: 'publish',
   comment: 'comments',

@@ -3,6 +3,7 @@ from .modules import TIMES
 from .policy import local_day
 
 STEPS = {
+    'content_repair': ('稿件审核修复', '根据审核意见修订正文或重做封面，复检通过后按当前规则排期'),
     'research': ('信息采集', '检索网页与 RSS，读取正文并保存去重来源'),
     'organize': ('资料整理与归类', '分批归类来源，保存摘要、事实陈述、观点、待核实信息及出处'),
     'analytics': ('数据分析', '计算完整日期范围的来源覆盖、趋势及业务指标，保存统计口径'),

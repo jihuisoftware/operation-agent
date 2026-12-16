@@ -14,6 +14,16 @@ const daily = {
   usage: { source: 5, source_limit: 50, model: 7, model_limit: 200, unit: 'Token' }
 }
 
+it('shows independent manuscript repairs in the daily execution history', async () => {
+  const rest = vi.fn(async () => ({
+    ...daily,
+    runs: [{ stage: 'content_repair', slot: 'repair:article', state: 'needs_attention', detail: '封面仍需核对' }]
+  }))
+  render(<TodayTasks ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByText('今日用量与最近执行结果'))
+  expect(screen.getByText(/稿件审核修复/).textContent).toContain('封面仍需核对')
+})
+
 it('continues the displayed plan and keeps details expanded when its result refreshes', async () => {
   const guidance = { status: '', actions: [{ kind: 'continue', stage: 'content', detail: '写稿服务超时，可重试' }] }
   let retried = false

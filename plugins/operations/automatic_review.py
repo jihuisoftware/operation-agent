@@ -50,11 +50,13 @@ def validate_draft(store, draft, version, recheck):
     validate(store, draft)
 
 
-def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None):
+def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None, expected_version=None):
     from .content import check_content
     from .visual_review import for_content
     from .model_errors import ModelOutputError, ModelServiceUnavailable
     version, policy = store.policy()
+    if expected_version is not None and version != expected_version:
+        raise ValueError('修复期间运营规则已变化，请重新检查')
     signature = fingerprint(draft)
     old = draft.get('automatic_review') or {}
     if policy.get('manual_confirmation'):
@@ -84,6 +86,8 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
+    if visual and not approved:
+        value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions')}
     if failure is not None:
         from .review_retries import enqueue
         enqueue(store, draft, value, failure)
@@ -105,7 +109,7 @@ def save_decision(store, draft, value, text, checked_text):
         if release and release['state'] != 'cancelled':
             return current.get('automatic_review', value)
         current.update(automatic_review=value, quality=text, review_policy_revision=revision)
-        if current.get('review_pending') and current.get('production_input'):
+        if current.get('production_input') and (current.get('review_pending') or checked_text):
             from .content_recovery import reviewed_fields
             from .daily_tasks import record_draft
             if checked_text:

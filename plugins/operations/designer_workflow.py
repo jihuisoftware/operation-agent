@@ -99,6 +99,10 @@ def design_cover(store, job):
     body_images = article_images(draft) if job['automatic'] and job['kind'] == 'content' else []
     previous = previous_previews(store, job)
     excluded = set(previous)
+    if job.get('feedback'):
+        brief['review'] = job['feedback']
+        if ordered and draft.get('cover_origin') == 'designer':
+            excluded.add(ordered[0])
     if job.get('quick_preview') and ordered:
         excluded.add(ordered[0])
     if previous:
@@ -266,17 +270,20 @@ def finish_round(store, job, review, polishing, at_limit):
     return False
 
 
-def candidate(store, kind, identity, revision, title, *, automatic, purpose='', subtitle='', manuscript_body='', previous=None):
+def candidate(store, kind, identity, revision, title, *, automatic, purpose='', subtitle='', manuscript_body='', previous=None, feedback=None):
     version = store.policy()[0]
     key = hashlib.sha256(encoded([kind, identity, version, revision, title, purpose, manuscript_body]).encode()).hexdigest()
     engine.check_plugin()
     prior = prior_background(store, kind, identity, revision, previous, automatic)
     previous = prior['id'] if prior else None
     reuse = bool(prior and prior.get('background'))
-    result = jobs.start(store, {'kind': kind, 'origin_id': identity, 'request_id': key, 'version': version,
-                                'revision': revision, 'title': title, 'subtitle': subtitle, 'excerpt': manuscript_body[:6000], 'mode': 'reuse' if reuse else 'ai', 'previous': previous},
-                        automatic=automatic, synchronous=True)
-    if automatic and kind == 'content' and result['state'] == 'failed':
+    request = {'kind': kind, 'origin_id': identity, 'request_id': key, 'version': version,
+               'revision': revision, 'title': title, 'subtitle': subtitle, 'excerpt': manuscript_body[:6000],
+               'mode': 'reuse' if reuse else 'ai', 'previous': previous}
+    if feedback:
+        request['feedback'] = feedback
+    result = jobs.start(store, request, automatic=automatic, synchronous=True)
+    if automatic and not feedback and kind == 'content' and result['state'] == 'failed':
         from .cover_assessment import allow_template
         if allow_template(result):
             result = title_fallback(store, result)

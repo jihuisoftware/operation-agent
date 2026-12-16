@@ -43,16 +43,10 @@ def candidate(store, day, version, revision):
                 return {**draft, 'id': identity}
 
 
-def retry_next(store, now):
-    # The dispatcher holds the topic lease. The replacement decision consumes the
-    # marker even on a second model error, without changing the production run.
-    from .automatic_review import evaluate
-    from .automatic_schedule import schedule_one
+def review_window(store, policy, now):
     from .daily_tasks import period
-    from .model_budget import remaining_calls
     from .review_policy import get
 
-    version, policy = store.policy()
     local, opened = period(policy, now)
     day = local.date().isoformat()
     if (not opened or not policy['enabled'] or policy['paused'] or not policy['modules']['content']
@@ -60,11 +54,28 @@ def retry_next(store, now):
             or (policy['deadline'] and day > policy['deadline'][:10])):
         return
     settings = get(store)
-    if settings['mode'] == 'manual':
+    if settings['mode'] != 'manual':
+        return day, settings
+
+
+def retry_next(store, now):
+    # The dispatcher holds the topic lease. The replacement decision consumes the
+    # marker even on a second model error, without changing the production run.
+    from .automatic_review import evaluate
+    from .automatic_schedule import schedule_one
+    from .model_budget import remaining_calls
+
+    version, policy = store.policy()
+    window = review_window(store, policy, now)
+    if not window:
         return
+    day, settings = window
     draft = candidate(store, day, version, settings['revision'])
-    if not draft or remaining_calls(store, policy, day) < 1:
+    if remaining_calls(store, policy, day) < 1:
         return
+    if not draft:
+        from .content_repair import repair_next
+        return repair_next(store, day, version, policy, settings, now)
     try:
         decision = evaluate(store, draft, settings, retry=True)
     except ValueError as exc:

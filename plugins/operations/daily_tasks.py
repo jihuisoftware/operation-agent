@@ -361,7 +361,7 @@ def today(store, now=None):
             dict(r)
             for r in db.execute(
                 """SELECT stage,slot,state,detail FROM runs WHERE day=?
-            AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%') ORDER BY rowid DESC LIMIT 60""",
+            AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%' OR stage='content_repair') ORDER BY rowid DESC LIMIT 60""",
                 (day,),
             )
         ]
