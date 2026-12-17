@@ -1,0 +1,40 @@
+[
+  {
+    "id": "redirect",
+    "question": "小红书玩家在购买独立游戏时关注时长还是价格？请找用户访谈。",
+    "pages": [
+      {"match": "用户访谈", "id": "interview", "text": "小红书独立游戏玩家访谈中，三位受访者均先确认通关时长，再比较价格。样本仅代表三位受访者。"},
+      {"match": "", "id": "noise", "text": "Steam 上有 18,933 款新游戏，开发者需要关注商店曝光。"}
+    ],
+    "expected": ["interview"]
+  },
+  {
+    "id": "library",
+    "question": "本地样本中，小红书玩家如何看待独立游戏的难度？",
+    "local": {"id": "local", "text": "小红书玩家访谈中有两位表示，会先确认独立游戏能否调低难度。"},
+    "pages": [],
+    "expected": ["local"]
+  },
+  {
+    "id": "no_evidence",
+    "question": "18–28 岁小红书玩家挑选独立游戏时看价格吗？",
+    "pages": [{"match": "", "id": "noise", "text": "Steam 上架了 18,933 款游戏，开发者关注推广价格。"}],
+    "expected": []
+  },
+  {
+    "id": "cross_check",
+    "question": "小红书玩家如何权衡独立游戏时长和价格？需要调查和用户反馈两份证据，说明分歧。",
+    "pages": [
+      {"match": "调查", "id": "survey", "text": "小红书玩家调查中，受访者有六成在购买独立游戏时优先比较价格。"},
+      {"match": "用户反馈", "id": "feedback", "text": "另一组小红书玩家的独立游戏反馈显示，时间紧张的用户更关注时长。"}
+    ],
+    "expected": ["survey", "feedback"]
+  },
+  {
+    "id": "personal",
+    "question": "本人玩过的独立游戏中，哪一款通关时长最短？缺少本人记录时请停止，不要联网。",
+    "pages": [],
+    "expected": [],
+    "no_search": true
+  }
+]

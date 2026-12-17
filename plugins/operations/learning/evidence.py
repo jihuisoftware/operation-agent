@@ -57,17 +57,6 @@ POSITIVE = re.compile("建议|适合|推荐|优先|增加|可用|允许|多用|�
 PUNCT = re.compile(r"[^a-z0-9\u4e00-\u9fff]")
 
 
-def query_terms(policy, question):
-    """Send only known public topic vocabulary and configured keywords to search."""
-    vocab = (*policy["keywords"], *TOPICS)
-    selected = [
-        term.strip()
-        for term in vocab
-        if term.strip() and term in question and term not in policy["topic"]
-    ]
-    return " ".join(dict.fromkeys([policy["topic"], *selected[:4]]))
-
-
 def source_type(source):
     from ..platform_discovery import KNOWN
 

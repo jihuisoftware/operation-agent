@@ -103,6 +103,8 @@ def candidates(store, policy, day, stats, history, *, discover=True):
         else:
             urls[url] = {k: row[k] for k in ('url', 'title', 'author', 'published_at', 'feed_updated', 'images') if k in row}
             urls[url]['origins'] = origins
+        if focus := settings.get('learning_focus'):
+            urls[url]['relevance'] = max(urls[url].get('relevance', 0), focus.candidate(row, url))
     record_rediscoveries(store, policy['topic'], day, urls, history)
     if targeted:
         return urls

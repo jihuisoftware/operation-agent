@@ -125,12 +125,16 @@ def ordered(urls, history, previous, day, stats, used, prior_rechecks):
         else:
             stats['deferred_rechecks'] += 1
     # A failed previously unseen URL yields to fresh work, even if it was manually configured.
-    fresh.sort(key=lambda it: (previous.get(it[0], {}).get('attempts', 0), priority(it[1])))
+    def fresh_priority(item):
+        url, row = item
+        return previous.get(url, {}).get('attempts', 0), priority(row), -row.get('relevance', 0)
+
+    fresh.sort(key=fresh_priority)
     from itertools import groupby
-    fresh = deque(item for _, group in groupby(fresh, key=lambda it: (previous.get(it[0], {}).get('attempts', 0), priority(it[1])))
+    fresh = deque(item for _, group in groupby(fresh, key=fresh_priority)
                   for item in new_order(group, used - prior_rechecks))
     revisits.sort(key=lambda it: (not bool(it[1].get('feed_updated') and it[1]['feed_updated'] != history[it[0]]['feed_updated']),
-                                  priority(it[1]), history[it[0]]['last_day']))
+                                  priority(it[1]), -it[1].get('relevance', 0), history[it[0]]['last_day']))
     revisits = deque(revisits)
     while fresh or revisits:
         due = bool(revisits and (not fresh or prior_rechecks + stats['rechecks'] < 1 + (used + stats['attempted']) // 5))

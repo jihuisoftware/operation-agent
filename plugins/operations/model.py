@@ -59,8 +59,10 @@ def _generate_response(store, day, instruction, data, budget_id, *, image_parts=
     from agent.token_ledger import bind, LAST_CALL
     from .usage_context import begin
     from .model_auth import AuthenticationRefused, request
+    from . import scheduling
     auth_refused = False
     context = response = None
+    started = scheduling.clock_sample()
     try:
         from .operator_evidence import record_usage
         record_usage(store, day, data["input"] if getattr(store, "flow_inputs", None) and not probe else data)
@@ -84,10 +86,10 @@ def _generate_response(store, day, instruction, data, budget_id, *, image_parts=
     except Exception as exc:
         import traceback
         from .model_errors import service_failure
-        failure = service_failure(exc)
+        failure = service_failure(exc, slept=scheduling.slept_since(started, scheduling.clock_sample()))
         if failure is None:
             raise
-        store.event('model_service_error', {'day': day, 'error': str(exc), 'detail': str(failure),
+        store.event('model_service_error', {'day': day, 'error': str(exc), 'detail': str(failure), 'kind': failure.kind,
                                            'status_code': getattr(exc, 'status_code', None), 'traceback': traceback.format_exc()})
         raise failure from exc
     finally:

@@ -30,6 +30,7 @@ def _current_store(directory, topic, stores, epoch):
 def dispatch(now=None):
     from .workspaces import Workspaces, bind_scope
     from .runtime import tick
+    from .scheduling import waiting_for_wake
 
     directory = Workspaces()
     from .recycle import expire
@@ -41,6 +42,13 @@ def dispatch(now=None):
         if not t["archived"] and t["business_id"] == catalog["current_business_id"]
     ]
     with directory.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if waiting_for_wake(db):
+            return json.dumps([
+                {"business_id": t["business_id"], "topic_id": t["id"], "name": t["name"],
+                 "state": "pending", "detail": "检测到系统睡眠，等待唤醒稳定后再调度"}
+                for t in topics
+            ], ensure_ascii=False)
         row = db.execute("SELECT data FROM preferences WHERE id='cursor'").fetchone()
         cursor = int(row[0]) if row else 0
         db.execute(
