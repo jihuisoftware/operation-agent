@@ -108,7 +108,7 @@ def checked_args(tool, action, data):
             raise ValueError("补丁包含未授权字段或为空")
 
 
-def reviewed(store, identity, boundary, action_requires_review):
+def reviewed(store, identity, boundary, action_requires_review, *, preview_at=None):
     from . import content_release as release
     from .account_calendar import allocation
 
@@ -122,7 +122,7 @@ def reviewed(store, identity, boundary, action_requires_review):
             "content_id": identity,
             "account_scope": scope,
             "account_id": account,
-            "reviewed_at": now_iso(),
+            "reviewed_at": preview_at or now_iso(),
         }
         stamp, reason = allocation(store, db, policy, datetime.now(UTC), payload)
     return {
@@ -131,6 +131,7 @@ def reviewed(store, identity, boundary, action_requires_review):
         "images": content.get("asset_ids", []),
         "account": account,
         "account_scope": scope,
+        "preview_at": payload["reviewed_at"],
         "publish_at": stamp,
         "timing": reason,
         "version": version,
@@ -142,7 +143,7 @@ def reviewed(store, identity, boundary, action_requires_review):
     }
 
 
-def preview(store, action, data):
+def preview(store, action, data, *, preview_at=None):
     version, policy = store.policy()
     result = {
         "topic_id": store.scope["id"],
@@ -155,7 +156,7 @@ def preview(store, action, data):
     }
     since = cutoff(store.workspace)
     settings_preview(store, action, data, policy, since, result)
-    controls_preview(store, action, data, policy, since, result)
+    controls_preview(store, action, data, policy, since, result, preview_at=preview_at)
     output_preview(store, action, data, since, result)
     target_preview(store, action, data, policy, since, result)
     return result
@@ -211,7 +212,7 @@ def settings_preview(store, action, data, policy, since, result):
                 raise ValueError("请先启用流程中包含的内置模块")
 
 
-def controls_preview(store, action, data, policy, since, result):
+def controls_preview(store, action, data, policy, since, result, *, preview_at=None):
     if action == "reschedule":
         from .assistant_calendar import inspect
 
@@ -240,7 +241,7 @@ def controls_preview(store, action, data, policy, since, result):
             raise ValueError("稿件没有排期")
         result["release"] = release
     if action == "schedule":
-        result["publication"] = reviewed(store, data["content_id"], since, True)
+        result["publication"] = reviewed(store, data["content_id"], since, True, preview_at=preview_at)
         if not result["publication"]["publish_at"]:
             raise ValueError(result["publication"]["timing"] or "没有可确认的发送时段")
     if action == "calendar":

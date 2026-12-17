@@ -1,7 +1,7 @@
 """Concurrent reviews reserve shared-account slots in the same transaction as the release."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 import json
 
 from plugins.operations import account_calendar as calendar
@@ -29,6 +29,20 @@ def book(store, identity, now):
         return release
 
 
+def test_default_is_five_minutes_after_review_and_saved_delay_wins(tmp_path):
+    store = Workspaces(tmp_path).store()
+    now = datetime(2026, 11, 27, 1, 58, 23, tzinfo=UTC)
+    first = book(store, "first", now)
+    assert datetime.fromisoformat(first["publish_at"]) == now + timedelta(minutes=5)
+    calendar.configure(store, {
+        "account": store.scope["account"], "revision": 0, "timezone": "Asia/Shanghai",
+        "limit": 1, "mode": "delay", "slots": [], "delay_minutes": 25,
+    })
+    tomorrow = now + timedelta(days=1)
+    second = book(store, "second", tomorrow)
+    assert datetime.fromisoformat(second["publish_at"]) == tomorrow + timedelta(minutes=25)
+
+
 def test_cross_topic_claims_and_legacy_appointment(tmp_path):
     directory = Workspaces(tmp_path)
     first = directory.store()
@@ -37,6 +51,10 @@ def test_cross_topic_claims_and_legacy_appointment(tmp_path):
         directory.create("第二主题", business=first.scope["business_id"])["topic_id"],
     )
     now = datetime(2026, 11, 27, 0, 0, tzinfo=UTC)
+    calendar.configure(first, {
+        "account": first.scope["account"], "revision": 0, "timezone": "Asia/Shanghai",
+        "limit": 1, "mode": "fixed", "slots": ["10:00"],
+    })
     first.put(
         "content_release",
         {

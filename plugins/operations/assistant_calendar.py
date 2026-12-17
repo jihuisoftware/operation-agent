@@ -2,7 +2,7 @@
 
 from datetime import datetime, UTC, timedelta
 import json
-from .account_calendar import allocation, account_key, human_approval_matches
+from .account_calendar import allocation, account_key, human_approval_matches, settings
 from .content_release import fingerprint, load, sources_unchanged
 from .policy import now_iso, stored_policy
 from .store import encoded
@@ -44,8 +44,10 @@ def inspect(store, identity, stamp, db):
     if desired.tzinfo is None or desired <= datetime.now(UTC):
         raise ValueError("请指定带时区的未来发送时间")
     release, policy = checked_release(store, identity, db)
+    # A requested move overrides a relative delay. Legacy fixed calendars still require a matching slot.
+    requested = desired if settings(store, db, policy)["mode"] == "delay" else None
     proposed, reason = allocation(
-        store, db, policy, desired - timedelta(microseconds=1), release
+        store, db, policy, desired - timedelta(microseconds=1), release, requested=requested
     )
     if not proposed or datetime.fromisoformat(proposed) != desired:
         raise ValueError(reason or f"该时间不可用，下一个可用时段为 {proposed}")

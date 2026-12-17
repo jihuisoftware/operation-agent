@@ -60,6 +60,8 @@ def test_explicit_recheck_schedules_once_and_cancellation_cannot_rearm(manuscrip
     result=automatic_review.recheck(store,draft['id'],body)
     assert result['decision']['approved']
     assert result['release']['reviewer']=='automatic'
+    release = result['release']
+    assert datetime.fromisoformat(release['publish_at']) == datetime.fromisoformat(release['reviewed_at']) + timedelta(minutes=5)
     assert datetime.fromisoformat(result['release']['publish_at']) > datetime.now(UTC)
     assert automatic_review.recheck(store,draft['id'],body)==result
     content_release.cancel(store,draft['id'],result['release']['revision'])
@@ -156,7 +158,7 @@ def calendar_settings(store,slots,zone):
     with store.connection() as db:
         current=account_calendar.settings(store,db,store.policy()[1])
         account=account_calendar.account_key(store,db)
-    account_calendar.configure(store,{**current,'account':account,'timezone':zone,'slots':slots})
+    account_calendar.configure(store,{**current,'account':account,'timezone':zone,'slots':slots,'mode':'fixed'})
 
 
 def test_next_slot_respects_timezone_existing_booking_and_capacity(manuscript):

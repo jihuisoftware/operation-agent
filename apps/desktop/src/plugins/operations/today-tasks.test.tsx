@@ -85,11 +85,22 @@ it('keeps the existing continue operation for gateways without daily guidance', 
   expect(screen.getByText('等待新选题或资料')).toBeTruthy()
 })
 
-it('saves publication slots for the displayed account and revision', async () => {
-  const calendar = { account: 'a', revision: 3, limit: 2, timezone: 'Asia/Shanghai', slots: ['10:00'] }
+it('shows the saved account delay in its matching unit', async () => {
+  const calendar = { account: 'a', revision: 2, mode: 'delay', delay_minutes: 120, limit: 1, timezone: 'Asia/Shanghai', slots: [] }
+  render(<AccountCalendar ctx={{ rest: async () => calendar } as unknown as PluginContext} />)
+  expect(await screen.findByLabelText('审核通过后延迟')).toHaveProperty('value', '2')
+  expect(screen.getByLabelText('延迟单位')).toHaveProperty('value', 'hour')
+})
+
+it('offers only delay scheduling and replaces a legacy fixed calendar on save', async () => {
+  const calendar = { account: 'a', revision: 3, mode: 'fixed', delay_minutes: 60, limit: 2, timezone: 'Asia/Shanghai', slots: ['10:00'] }
   const rest = vi.fn(async (_path: string, _options?: unknown) => calendar)
   render(<AccountCalendar ctx={{ rest } as unknown as PluginContext} />)
-  fireEvent.change(await screen.findByLabelText('每日发布时段'), { target: { value: '10:00、18:00' } })
+  await screen.findByText('排期方式')
+  expect(screen.queryByRole('option', { name: '固定发布时间' })).toBeNull()
+  expect(screen.queryByLabelText('每日发布时段')).toBeNull()
+  expect(screen.getByRole('spinbutton', { name: '审核通过后延迟' })).toHaveProperty('value', '5')
+  expect(screen.getByRole('combobox', { name: '延迟单位' })).toHaveProperty('value', 'minute')
   fireEvent.click(screen.getByRole('button', { name: '保存账号排期' }))
   await waitFor(() =>
     expect(rest).toHaveBeenCalledWith('/account/publication-calendar', {
@@ -97,11 +108,11 @@ it('saves publication slots for the displayed account and revision', async () =>
       body: {
         account: 'a',
         revision: 3,
-        mode: 'fixed',
+        mode: 'delay',
         timezone: 'Asia/Shanghai',
         limit: 2,
-        slots: ['10:00', '18:00'],
-        delay_minutes: 60
+        slots: ['10:00'],
+        delay_minutes: 5
       }
     })
   )

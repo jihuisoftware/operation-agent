@@ -1,4 +1,4 @@
-import { Button, Input, formatTimestamp, host, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, formatTimestamp, host, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 interface QueuedDraft {
@@ -21,20 +21,19 @@ interface Calendar {
 }
 type DelayUnit = 'minute' | 'hour' | 'day'
 const path = '/account/publication-calendar'
+const defaultDelay = 5
+
+function delayMinutes(calendar: Calendar) {
+  return calendar.mode === 'delay' ? (calendar.delay_minutes ?? defaultDelay) : defaultDelay
+}
 
 export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
   const [calendar, setCalendar] = useState<Calendar | null>(null)
-  const [times, setTimes] = useState('')
-  const [delayUnit, setDelayUnit] = useState<DelayUnit>('hour')
-  const [delayValue, setDelayValue] = useState(1)
+  const [delayUnit, setDelayUnit] = useState<DelayUnit>('minute')
+  const [delayValue, setDelayValue] = useState(defaultDelay)
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const selectClass = 'h-10 w-full rounded border bg-background px-3'
-  const normalize = (value: Calendar): Calendar => ({
-    ...value,
-    mode: value.mode || 'fixed',
-    delay_minutes: value.delay_minutes || 60
-  })
   const showDelay = (minutes: number) => {
     if (minutes % 1440 === 0) {
       setDelayUnit('day')
@@ -55,40 +54,40 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
       .rest<Calendar>(path)
       .then(value => {
         if (current) {
-          const next = normalize(value)
-          setCalendar(next)
-          setTimes(next.slots.join('、'))
-          showDelay(next.delay_minutes!)
+          setCalendar(value)
+          showDelay(delayMinutes(value))
         }
       })
       .catch(error => {
-        if (current) setNotice(String(error))
+        if (current) {
+          setNotice(String(error))
+        }
       })
     return () => {
       current = false
     }
   }, [ctx])
   async function save() {
-    if (!calendar) return
+    if (!calendar) {
+      return
+    }
     setPending(true)
     try {
-      const delayMinutes = Math.round(delayValue * { minute: 1, hour: 60, day: 1440 }[delayUnit])
+      const minutes = Math.round(delayValue * { minute: 1, hour: 60, day: 1440 }[delayUnit])
       const next = await ctx.rest<Calendar>(path, {
         method: 'PUT',
         body: {
           account: calendar.account,
           revision: calendar.revision,
-          mode: calendar.mode || 'fixed',
+          mode: 'delay',
           timezone: calendar.timezone,
           limit: calendar.limit,
-          slots: times.split(/[、，,\s]+/).filter(Boolean),
-          delay_minutes: delayMinutes
+          slots: calendar.slots,
+          delay_minutes: minutes
         }
       })
-      const normalized = normalize(next)
-      setCalendar({ ...normalized, queue: calendar.queue })
-      setTimes(next.slots.join('、'))
-      showDelay(normalized.delay_minutes!)
+      setCalendar({ ...next, queue: calendar.queue })
+      showDelay(delayMinutes(next))
       setNotice('账号发布排期已保存')
     } catch (error) {
       setNotice(String(error))
@@ -103,64 +102,65 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
         <p className="text-xs text-muted-foreground">设置审核通过后的默认发布时间，同一账号下的主题共享此排期。</p>
       </div>
       {calendar && (
-        <fieldset disabled={pending} className="space-y-4">
+        <fieldset className="space-y-4" disabled={pending}>
           <div className="grid max-w-3xl items-end gap-x-4 gap-y-4 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">排期方式</span>
-              <select
-                className={selectClass}
-                value={calendar.mode || 'fixed'}
-                onChange={event =>
-                  setCalendar({
-                    ...calendar,
-                    mode: event.target.value as Calendar['mode']
-                  })
-                }
-              >
-                <option value="fixed">固定发布时间</option>
+              <select className={selectClass} disabled value="delay">
+                {/* <option value="fixed">固定发布时间</option> */}
                 <option value="delay">审核通过后延迟发布</option>
               </select>
             </label>
             <label className="grid min-w-0 gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">发布时区</span>
-              <Input className="h-10" value={calendar.timezone} onChange={e => setCalendar({ ...calendar, timezone: e.target.value })} />
+              <Input
+                className="h-10"
+                onChange={e => setCalendar({ ...calendar, timezone: e.target.value })}
+                value={calendar.timezone}
+              />
             </label>
-            {(calendar.mode || 'fixed') === 'fixed' ? (
-              <label className="grid min-w-0 gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">每日发布时段</span>
-                <Input className="h-10" placeholder="10:00、18:00" value={times} onChange={e => setTimes(e.target.value)} />
+            <div className="grid min-w-0 gap-1.5">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="publication-delay">
+                审核通过后延迟
               </label>
-            ) : (
-              <label className="grid min-w-0 gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">审核通过后延迟</span>
-                <span className="grid h-10 grid-cols-[minmax(90px,1fr)_96px] overflow-hidden rounded border bg-background">
-                  <Input
-                    className="h-full rounded-none border-0"
-                    min={1}
-                    type="number"
-                    value={delayValue}
-                    onChange={event => setDelayValue(Number(event.target.value))}
-                  />
-                  <select className="h-full w-full border-0 border-l bg-background px-3" value={delayUnit} onChange={event => setDelayUnit(event.target.value as DelayUnit)}>
-                    <option value="minute">分钟</option>
-                    <option value="hour">小时</option>
-                    <option value="day">天</option>
-                  </select>
-                </span>
-              </label>
-            )}
+              <span className="grid h-10 grid-cols-[minmax(90px,1fr)_96px] overflow-hidden rounded border bg-background">
+                <Input
+                  className="h-full rounded-none border-0"
+                  id="publication-delay"
+                  min={1}
+                  onChange={event => setDelayValue(Number(event.target.value))}
+                  type="number"
+                  value={delayValue}
+                />
+                <select
+                  aria-label="延迟单位"
+                  className="h-full w-full border-0 border-l bg-background px-3"
+                  onChange={event => setDelayUnit(event.target.value as DelayUnit)}
+                  value={delayUnit}
+                >
+                  <option value="minute">分钟</option>
+                  <option value="hour">小时</option>
+                  <option value="day">天</option>
+                </select>
+              </span>
+            </div>
             <label className="grid min-w-0 gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">每日发布上限</span>
               <Input
                 className="h-10"
-                min={0}
                 max={1000}
+                min={0}
+                onChange={e => setCalendar({ ...calendar, limit: Number(e.target.value) })}
                 type="number"
                 value={calendar.limit}
-                onChange={e => setCalendar({ ...calendar, limit: Number(e.target.value) })}
               />
             </label>
           </div>
+          {calendar.revision > 0 && calendar.mode !== 'delay' && (
+            <p className="text-sm text-muted-foreground">
+              当前账号仍按 {calendar.slots.join('、')} 排期。保存后，新审核通过的稿件将延迟发布。
+            </p>
+          )}
           <div className="flex items-center justify-start">
             <Button disabled={pending} onClick={() => void save()}>
               {pending ? '保存中…' : '保存账号排期'}
@@ -170,16 +170,13 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
       )}
       {calendar && (
         <p className="text-sm text-muted-foreground">
-          {(calendar.mode || 'fixed') === 'fixed'
-            ? '审核通过后进入下一个可用固定时段。'
-            : '从审核通过时间计算延迟；若额度或账号已占用，会等待下一个可用时间。'}
+          延迟从审核通过时开始计算。若额度或账号已占用，稿件会顺延至下一个可用时间。
           同一账号的所有主题共用此上限，每个主题还受运营计划中的图文发布上限约束。
         </p>
       )}
       {calendar?.queue?.map(draft => (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-2 text-sm" key={draft.content_id}>
           <Button
-            variant="link"
             onClick={() => {
               const params = new URLSearchParams({ tab: 'pending', record: draft.content_id })
               if (draft.business_id && draft.topic_id) {
@@ -188,6 +185,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
               }
               host.navigate('/content?' + params)
             }}
+            variant="link"
           >
             {draft.title || '查看稿件'}
           </Button>
