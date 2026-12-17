@@ -179,7 +179,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
     <div className="space-y-2">
       {(policy.modules.dm||policy.modules.follow)&&<fieldset className="flex flex-wrap gap-4">
         <legend>允许接收和处理通知的平台</legend>
-        {([['xiaohongshu','小红书'],['zhihu','知乎']] as const).map(([id,label])=>
+        {([['xiaohongshu','小红书'],['zhihu','知乎'],['weibo','微博']] as const).map(([id,label])=>
           <label className="flex items-center gap-2" key={id}>
             <Checkbox checked={platforms.includes(id)} onCheckedChange={checked=>change({...policy,
               notification_platforms:checked===true?[...new Set([...platforms,id])]:platforms.filter(p=>p!==id)})}/>
@@ -189,6 +189,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
           <Checkbox checked={policy.receive_reactions??true} onCheckedChange={checked=>change({...policy,receive_reactions:checked===true})}/>
           接收赞和收藏
         </label>}
+        {platforms.includes('weibo') && <p className="w-full text-sm">微博仅支持在「消息处理」手动接收通知，请先到「运营平台」登录微博。</p>}
         <p className="w-full text-sm">平台关闭后，历史通知也会停止自动处理。小红书私信单独授权。</p>
       </fieldset>}
       {permissions

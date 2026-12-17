@@ -5,6 +5,7 @@ import time
 PLATFORMS = (
     ("xiaohongshu", "小红书", "https://www.xiaohongshu.com/explore"),
     ("zhihu", "知乎", "https://www.zhihu.com/"),
+    ("weibo", "微博", "https://weibo.com/"),
     ("bilibili", "B 站", "https://www.bilibili.com/"),
     ("wechat", "微信公众号后台", "https://mp.weixin.qq.com/"),
     ("douyin", "抖音", "https://www.douyin.com/"),

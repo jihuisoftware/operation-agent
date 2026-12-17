@@ -21,6 +21,7 @@ export function inspectLoginPage(platform: string) {
   const hosts: Record<string, string[]> = {
     xiaohongshu: ['www.xiaohongshu.com', 'creator.xiaohongshu.com'],
     zhihu: ['www.zhihu.com'],
+    weibo: ['weibo.com', 'www.weibo.com'],
     bilibili: ['www.bilibili.com', 'passport.bilibili.com'],
     wechat: ['mp.weixin.qq.com'],
     douyin: ['www.douyin.com']
@@ -69,6 +70,7 @@ export function inspectLoginPage(platform: string) {
   const selectors: Record<string, string> = {
     xiaohongshu:
       'nav a[href*="/user/profile/"],aside a[href*="/user/profile/"],[role="navigation"] a[href*="/user/profile/"],.side-bar a[href*="/user/profile/"],.channel-list a[href*="/user/profile/"],.user.side-bar-component a[href*="/user/profile/"],a.user.side-bar-component[href*="/user/profile/"]',
+    weibo: 'header a[href],nav a[href],[role="navigation"] a[href],[class*="Nav_"] a[href],[class*="Frame_top"] a[href],a[title="我的主页"],a[aria-label="我的主页"]',
     zhihu: '.AppHeader-userInfo a[href*="/people/"],.AppHeader-profile a[href*="/people/"]',
     bilibili:
       '.bili-header__bar .header-avatar-wrap a[href*="space.bilibili.com/"],.bili-header__bar a.header-entry-mini[href*="space.bilibili.com/"]',
@@ -77,6 +79,7 @@ export function inspectLoginPage(platform: string) {
 
   const paths: Record<string, RegExp> = {
     xiaohongshu: /^\/user\/profile\/([^/]+)\/?$/,
+    weibo: /^\/u\/(\d{1,24})\/?$/,
     zhihu: /^\/people\/([^/]+)\/?$/,
     bilibili: /^\/(\d+)\/?$/,
     douyin: /^\/user\/([^/]+)\/?$/
@@ -85,6 +88,7 @@ export function inspectLoginPage(platform: string) {
   const accountHosts: Record<string, string> = {
     xiaohongshu: 'www.xiaohongshu.com',
     zhihu: 'www.zhihu.com',
+    weibo: location.hostname,
     bilibili: 'space.bilibili.com',
     douyin: 'www.douyin.com'
   }
@@ -93,6 +97,8 @@ export function inspectLoginPage(platform: string) {
 
   const ids = new Set(
     links.flatMap(e => {
+      if (platform === 'weibo' && e.closest('article,[class*="Feed_"],[data-notification-id],[role="listitem"]')) { return [] }
+
       const labels = [
         text(e),
         e.getAttribute('aria-label') || '',
@@ -162,6 +168,8 @@ export function loginPlatform(url: string): string | null {
     const hosts: Record<string, string> = {
       'www.xiaohongshu.com': 'xiaohongshu',
       'creator.xiaohongshu.com': 'xiaohongshu',
+      'weibo.com': 'weibo',
+      'www.weibo.com': 'weibo',
       'www.zhihu.com': 'zhihu',
       'www.bilibili.com': 'bilibili',
       'passport.bilibili.com': 'bilibili',

@@ -2,7 +2,7 @@ import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { AssistantAvatar } from './assistant-avatar'
-import { type ActiveBrowserExecution, runBrowserCommand } from './browser-command'
+import { type ActiveBrowserExecution, notificationPage, runBrowserCommand } from './browser-command'
 import { browserDockStyle, useBrowserDock } from './browser-dock'
 import type { ExecutionBlock } from './browser-execution'
 import { type BrowserPower, createBrowserPower } from './browser-power'
@@ -72,7 +72,7 @@ function Worker({
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
 
   const pages = usePlatformPages(guest, scope)
-  const { forNotifications, replaceZhihu } = pages
+  const { forNotifications, replacePlatform } = pages
 
   useEffect(() => {
     const active = document.activeElement
@@ -135,16 +135,20 @@ function Worker({
           timeoutMs: workerRequestTimeout(path) })
       }
 
-      const zhihu = command.payload.readonly_inventory === 'zhihu_notifications' || (command.kind === 'message_review' && command.payload.platform === 'zhihu')
+      const platform = notificationPage(command)
       let target: Guest
+
       try {
-        target = zhihu ? await forNotifications() : guest
+        target = platform ? await forNotifications(platform) : guest
+
         if (disposed || manual.current) { throw new Error('执行窗口已切换或已人工接管') }
       } catch (reason) {
         await commandApi('/worker/ack', { id: command.id, worker, result: { state: 'blocked', submitted: false, error: String(reason) } })
+
         return
       }
-      const answer = await runBrowserCommand(command, target, commandApi, worker, execution, clock.sleep, zhihu ? replaceZhihu : replace, () => !disposed, power)
+
+      const answer = await runBrowserCommand(command, target, commandApi, worker, execution, clock.sleep, platform ? () => replacePlatform(platform) : replace, () => !disposed, power)
 
       if (!disposed && !manual.current) {
         setStatus(answer.error || '本次网页任务完成')
@@ -236,7 +240,7 @@ function Worker({
       power.dispose()
       clock.dispose()
     }
-  }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replaceZhihu])
+  }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replacePlatform])
 
   usePlatformLogin({ openPage: pages.openPage, openManual: pages.openManual, owner: scope, worker, takeOver, onStatus: setStatus })
   const observed = useCallback((observation: LoginObservation) => { const context = execution.current.context; if (context?.command.payload.readonly_inventory !== 'zhihu_notifications' && context?.command.payload.platform !== 'zhihu') { context?.observe(observation.state, observation.account_id) } }, [])
@@ -281,8 +285,9 @@ function Worker({
       ))}
       {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
         api={loginApi}
-        key={platform === 'zhihu' ? platform + pages.zhihuGeneration : platform}
+        key={platform + (pages.generations[platform] ?? 0)}
         owner={scope}
+        partitionOrigin={platform === 'weibo' ? pages.weiboSite : undefined}
         platform={platform}
         register={pages.register}
         release={release}

@@ -28,8 +28,8 @@ def slot_for(store, db):
 
 
 def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None):
-    if platform == "zhihu":
-        kind = "zhihu:" + kind
+    if platform in ("zhihu", "weibo"):
+        kind = platform + ":" + kind
     initialize(store)
     from .run_scope import annotate
 
@@ -44,9 +44,8 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
             registered = db.execute("SELECT identity FROM directory.accounts WHERE id=?", (slot,)).fetchone()
             if slot != store.scope["account"] or (platform == "xiaohongshu" and registered and registered[0] and registered[0] != account):
                 raise ValueError("业务关联账号或实际登录账号已变化，请刷新")
-            if platform == "zhihu":
-                db.execute("INSERT OR REPLACE INTO directory.preferences VALUES (?,?)",
-                           ("notification-identity:zhihu:" + slot, account))
+            if platform in ("zhihu", "weibo"):
+                _notification_identity(db, platform, slot, account)
         if kind == "reply":
             from .reply_variants import resolve
 
@@ -196,6 +195,15 @@ def projection(store):
     )
 
 
+def _notification_identity(db, platform, slot, account):
+    key = f"notification-identity:{platform}:{slot}"
+    if platform == "weibo":
+        previous = db.execute("SELECT data FROM directory.preferences WHERE id=?", (key,)).fetchone()
+        if previous and previous[0] != account:
+            raise ValueError("微博登录账号与当前业务上次收件账号不一致，请切回原账号")
+    db.execute("INSERT OR REPLACE INTO directory.preferences VALUES (?,?)", (key, account))
+
+
 def account_query(store, kind="", state="", platform=""):
     if not store.workspace:
         return query(store, kind, state, platform)
@@ -211,8 +219,8 @@ def account_query(store, kind="", state="", platform=""):
         "LEFT JOIN main.actions a ON a.id=m.action_id AND m.topic=? "
         "LEFT JOIN directory.account_actions shared ON shared.topic_id=m.topic "
         "AND shared.action_id=m.action_id AND shared.account_id=m.slot "
-        "LEFT JOIN directory.preferences zh ON zh.id='notification-identity:zhihu:'||m.slot "
-        "WHERE b.id=? AND t.business_id=b.id AND ((m.kind LIKE 'zhihu:%' AND m.account=zh.data) OR (m.kind NOT LIKE 'zhihu:%' AND ((acct.identity!='' AND acct.identity=m.account) "
+        "LEFT JOIN directory.preferences ext ON ext.id='notification-identity:'||substr(m.kind,1,instr(m.kind,':'))||m.slot "
+        "WHERE b.id=? AND t.business_id=b.id AND ((instr(m.kind,':')>0 AND m.account=ext.data) OR (instr(m.kind,':')=0 AND ((acct.identity!='' AND acct.identity=m.account) "
         "OR (m.topic=? AND (acct.identity='' OR m.account='')))))) records) WHERE 1=1"
     )
     topic = owner(store)
@@ -223,14 +231,17 @@ def filters(kind, state, platform=""):
     from .message_review import DISPLAY, STAGES
     if kind not in ("", *KINDS, "reaction") or state not in ("", "attention", *STATES, *("flow_" + s for s in STAGES)):
         raise ValueError("消息筛选无效")
-    if platform not in ("", "xiaohongshu", "zhihu"):
+    if platform not in ("", "xiaohongshu", "zhihu", "weibo"):
         raise ValueError("消息平台无效")
     where, args = [], []
-    if platform:
-        where.append("kind LIKE 'zhihu:%'" if platform == "zhihu" else "kind NOT LIKE 'zhihu:%'")
+    if platform == "xiaohongshu":
+        where.append("instr(kind,':')=0")
+    elif platform:
+        where.append("kind LIKE ?")
+        args.append(platform + ":%")
     if kind:
-        where.append("kind IN (?,?)")
-        args.extend((kind, "zhihu:" + kind))
+        where.append("kind IN (?,?,?)")
+        args.extend((kind, "zhihu:" + kind, "weibo:" + kind))
     if state.startswith("flow_"):
         where.append("(" + DISPLAY + ")=?")
         args.append(state[5:])
@@ -256,7 +267,7 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
         return transfers(store, kind, before, platform, notifications_only=account_view, page=page)
     source, args = (account_query if account_view else query)(store, kind, state, platform)
     if account_view:
-        source += " AND kind IN ('reply','follow','reaction','zhihu:reply','zhihu:follow','zhihu:reaction')"
+        source += " AND kind IN ('reply','follow','reaction','zhihu:reply','zhihu:follow','zhihu:reaction','weibo:reply','weibo:follow','weibo:reaction')"
     with store.connection() as db:
         db.execute("BEGIN")
         rows, info = listing_page(db, source, args, before, page)
@@ -282,7 +293,7 @@ def present(row, detailed=False):
     }
     platform, _, source = row["kind"].partition(":")
     result.update(
-        platform="zhihu" if source and platform == "zhihu" else "xiaohongshu",
+        platform=platform if source else "xiaohongshu",
         kind=source or row["kind"],
         platform_time=item.get("platform_time", ""),
         platform_time_sort=item.get("platform_time_sort"),
@@ -291,7 +302,7 @@ def present(row, detailed=False):
         revision=f"{row['revision']}:{row['delivery'] or ''}",
     )
     from .message_review import display_state, review_record, retry_available
-    result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
+    result["flow_state"] = None if platform == "weibo" else display_state(result["kind"], row["state"], row["action_id"])
     if detailed and row["status"] in (
         "needs_answer", "follow_up", "review_pending",
         "review_approved",

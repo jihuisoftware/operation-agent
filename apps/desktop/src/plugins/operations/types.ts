@@ -26,7 +26,7 @@ export interface Policy {
   keywords: string[]
   knowledge: string[]
   follow_terms: string[]
-  notification_platforms?: ('xiaohongshu'|'zhihu')[]
+  notification_platforms?: ('xiaohongshu'|'zhihu'|'weibo')[]
   receive_reactions?: boolean
   receive?: { reply: boolean; dm: boolean; follow?: boolean } | null
   allowed: Record<string, boolean>

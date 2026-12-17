@@ -11,7 +11,7 @@ from .store import encoded
 from .interaction import authorization
 
 SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
-DISPLAY = """CASE WHEN kind IN ('reaction','zhihu:reaction') THEN NULL
+DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reaction') THEN NULL
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
  WHEN state='needs_answer' THEN 'question'
  WHEN state IN ('working','follow_up') THEN 'tracking'

@@ -173,6 +173,8 @@ def login_ready(store, platform, account):
 
 
 def capabilities(platform):
+    if platform == "weibo":
+        return ["手动收件"]
     return [
         "研究",
         "拟稿",

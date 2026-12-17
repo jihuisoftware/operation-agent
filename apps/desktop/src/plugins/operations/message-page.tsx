@@ -7,6 +7,7 @@ import { ActionManager } from './management'
 import { MessageBatchActions, type BatchOperation } from './message-batch-actions'
 import { MessageReview, reviewStates, type FlowState, type Proposal } from './message-review'
 import { PlatformAppIcon } from './platform-app-icon'
+import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
 import { SourcePagination } from './source-pagination'
 import type { RecordRow } from './types'
 
@@ -26,9 +27,45 @@ const states: Record<string, string> = {
 }
 const statusTabs = [['', '全部'], ...Object.entries(reviewStates).map(([key, label]) => ['flow_' + key, label])]
 const sources: Record<string, string> = { reply: '评论和 @', reaction: '赞和收藏', follow: '新增关注' }
-const platforms = { xiaohongshu: '小红书', zhihu: '知乎' } as const
-type Platform = keyof typeof platforms
-const platformIds = Object.keys(platforms) as Platform[]
+
+function receiveError(reason: unknown) {
+  const message = reason instanceof Error ? reason.message : String(reason)
+  const body = message.match(/\b[45]\d\d:\s*(\{.*\})$/s)?.[1]
+
+  if (!body) { return message }
+
+  try {
+    const { detail } = JSON.parse(body)
+
+    return typeof detail === 'string' && detail.trim() ? detail : message
+  } catch {
+    return message
+  }
+}
+
+function ReceiveHint({ selected, syncing }: { selected: Platform[]; syncing: boolean }) {
+  if (syncing || !selected.includes('weibo')) return null
+  return <p className="text-xs text-muted-foreground">
+    微博仅接收通知。首次接收前，请到「运营平台」登录当前业务的微博账号。
+  </p>
+}
+
+function MessageStatusTabs({ platform, state, disabled, select }: {
+  platform: string
+  state: string
+  disabled: boolean
+  select: (value: string) => void
+}) {
+  if (platform === 'weibo') return null
+  return <nav aria-label="消息状态" className="flex flex-wrap gap-2">
+    {statusTabs.map(([value, label]) => (
+      <Button key={value} aria-pressed={state === value} disabled={disabled} size="sm"
+        variant={state === value ? 'secondary' : 'ghost'} onClick={() => select(value)}>
+        {label}
+      </Button>
+    ))}
+  </nav>
+}
 
 interface Message {
   can_retry?: boolean
@@ -67,7 +104,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [params, setParams] = useSearchParams()
   const platform = params.get('platform') || ''
   const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
-    state = statusFilter(params.get('state')),
+    state = platform === 'weibo' ? '' : statusFilter(params.get('state')),
     selected = params.get('record') || ''
   const pageNumber = params.get('page') || '1'
   const [page, setPage] = useState<Page>()
@@ -75,7 +112,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [revision, setRevision] = useState(0)
   const [batch, setBatch] = useState<BatchOperation | null>(null)
   const [syncing, setSyncing] = useState(false)
-  const [pullPlatforms, setPullPlatforms] = useState<Platform[]>(['xiaohongshu'])
+  const { selected: pullPlatforms, toggle: togglePlatform, saving, error: saveError, localOnly } = usePullPlatforms(ctx)
   const [notice, setNotice] = useState('')
   const refresh = () => setRevision(n => n + 1)
   const receive = async () => {
@@ -84,13 +121,15 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     try {
       const results: string[] = []
       for (const id of pullPlatforms) {
+        if (id === 'weibo') { setNotice([...results, '正在读取内嵌微博页的通知…'].join('；')) }
         try {
-          const counts = await ctx.rest<Record<string, number>>('/messages/sync-notifications', {
+          const counts = await ctx.rest<Record<string, number | string>>('/messages/sync-notifications', {
             method: 'POST', body: { platform: id }, timeoutMs: 420000
           })
           results.push(platforms[id] + ' · ' + Object.entries(sources).filter(([key])=>counts[key]!==undefined).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
+          if (counts.warning) results.push(String(counts.warning))
         } catch (reason) {
-          results.push(platforms[id] + '接收失败 · ' + String(reason))
+          results.push(platforms[id] + '接收失败 · ' + receiveError(reason))
         }
         setNotice(results.join('；'))
       }
@@ -103,6 +142,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     setParams(previous => {
       const next = new URLSearchParams(previous)
       if (key !== 'record') next.delete('record')
+      if (key === 'platform' && value === 'weibo') next.delete('state')
       next.delete('before')
       if (key !== 'record' && key !== 'page') next.delete('page')
       if (value) next.set(key, value)
@@ -137,14 +177,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
 
   return (
     <section aria-label="消息处理" className="space-y-3 p-4">
-      <nav aria-label="消息状态" className="flex flex-wrap gap-2">
-        {statusTabs.map(([value, label]) => (
-          <Button key={value} aria-pressed={state === value} disabled={!!batch} size="sm"
-            variant={state === value ? 'secondary' : 'ghost'} onClick={() => navigate('state', value)}>
-            {label}
-          </Button>
-        ))}
-      </nav>
+      <MessageStatusTabs disabled={!!batch} platform={platform} select={value => navigate('state', value)} state={state} />
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto font-semibold">消息处理 {page && `（${page.total}）`}</h2>
         <label>
@@ -162,7 +195,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           </select>
         </label>
         <div className="inline-flex items-center gap-0.5">
-          <Button className="rounded-r-none" disabled={!!batch || syncing || !pullPlatforms.length} size="sm" onClick={() => void receive()}>{syncing ? '正在接收…' : '接收平台通知'}</Button>
+          <Button className="rounded-r-none" disabled={!!batch || saving || syncing || !pullPlatforms.length} onClick={() => void receive()} size="sm">{syncing ? '正在接收…' : '接收平台通知'}</Button>
           <details className="relative">
             <Button asChild className="rounded-l-none" size="icon-xs">
               <summary aria-label="选择拉取平台" title="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden">
@@ -171,16 +204,13 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
             </Button>
             <fieldset aria-label="拉取平台" disabled={syncing} className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow">
               {platformIds.map(id => <label key={id} className="flex items-center gap-2">
-                <input type="checkbox" checked={pullPlatforms.includes(id)} onChange={event => {
-                  const checked = event.target.checked
-                  setPullPlatforms(previous => checked ? [...previous, id] : previous.filter(value => value !== id))
-                }} />
+                <input checked={pullPlatforms.includes(id)} onChange={event => togglePlatform(id, event.currentTarget.checked)} type="checkbox" />
                 {platforms[id]}
               </label>)}
             </fieldset>
           </details>
         </div>
-        <MessageBatchActions
+        {platform !== 'weibo' && <MessageBatchActions
           busy={batch}
           complete={(operation, count) => {
             if (operation === 'generate' && count > 0) navigate('state', 'flow_review')
@@ -195,8 +225,12 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           setBusy={setBatch}
           source={source}
           state={state}
-        />
+        />}
       </header>
+      {saving && <p className="text-xs text-muted-foreground" role="status">正在保存接收平台…</p>}
+      {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
+      {localOnly && <p className="text-xs text-muted-foreground">当前后端尚不支持保存接收平台。请更新并重启后端，再勾选需要接收的平台。</p>}
+      <ReceiveHint selected={pullPlatforms} syncing={syncing} />
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p role="status">正在读取消息…</p>}
@@ -252,6 +286,7 @@ function statusFilter(value: string | null) {
 }
 
 function messageStatus(row: Message) {
+  if (row.platform === 'weibo') return '仅接收'
   if (row.kind === 'reaction') return ''
   return row.flow_state ? reviewStates[row.flow_state] : states[row.state]
 }
@@ -353,7 +388,7 @@ function MessageDetail({
       {row && (
         <>
           <MessageHeader row={row} embedded={embedded}/>
-          {row.kind==='reply' && !row.read_only && <ThreadNote key={row.account+row.id} ctx={ctx} id={row.id}/>}
+          {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote key={row.account+row.id} ctx={ctx} id={row.id}/>}
           {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
           {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
             <AnswerField key={row.id+row.revision} row={row} busy={busy} change={change}/>}
@@ -413,7 +448,7 @@ function MessageReceipt({ ctx, row, saved, onError }: ReceiptProps) {
 }
 
 function FollowerFacts({ row }: { row: Message }) {
-  if (row.kind !== 'follow' || row.platform === 'zhihu') return null
+  if (row.kind !== 'follow' || (row.platform && row.platform !== 'xiaohongshu')) return null
   return <div className="text-sm">
     <p>平台用户 {row.target || '未知'}</p>
     <p>{row.state === 'followed' || row.already_following ? '已回关' : row.follows_me ? '对方已关注本账号' : '旧记录缺少关系证据'}</p>

@@ -1,10 +1,82 @@
 """Read-only notifications share the actual inbox and do not dispatch replies."""
 from fastapi import FastAPI
+import pytest
 from starlette.testclient import TestClient
 
 from plugins.operations import messages, notification_intake
 from plugins.operations.dashboard.message_api import router
 from plugins.operations.store import Store
+
+
+@pytest.mark.parametrize('code', ['AUTH_REQUIRED', 'VERIFICATION_REQUIRED'])
+def test_manual_sync_after_login_reads_notifications_without_resuming_publication(tmp_path, monkeypatch, code):
+    from plugins.operations import execution_pause, login_status
+    from plugins.operations.policy import local_day
+
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    store = Store()
+    version, policy = store.policy()
+    policy.update(enabled=True, paused=False, topic='通知', goal='收件', account_id='')
+    policy['modules'].update(dm=True, follow=False)
+    policy['receive'] = {'reply': True, 'dm': False, 'follow': False}
+    policy['receive_reactions'] = True
+    store.configure(policy, version)
+    store.claim('desktop', busy=True)
+    run = store.start_run(local_day(policy), 'publish', '10:00', version + 1)
+    pause = execution_pause.pause(store, {'error_code': code, 'error': '原发布暂停', 'submitted': True})
+    store.finish_run(run, 'paused', pause['error'])
+    login_status.observe(store, {'worker': 'desktop', 'platform': 'xiaohongshu', 'state': 'logged_in', 'account_id': 'me'})
+    original = execution_pause.block(store)
+    reads = []
+
+    def read(owner, kind, payload):
+        assert kind == 'account' and payload['resume_probe'] and payload['account_id'] == 'me'
+        assert payload['readonly_inventory'] == 'notifications'
+        command = owner.enqueue(kind, payload)
+        assert owner.claim('desktop')['id'] == command
+        source = payload['notification_source']
+        reads.append(source)
+        result = {'state': 'logged_in', 'account_id': 'me', 'notification_source': source,
+                  'items': [{'id': 'sample-' + source, 'text': '已收到'}]}
+        owner.acknowledge(command, 'desktop', result)
+        return result
+
+    monkeypatch.setattr(notification_intake, 'browser', read)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        response = client.post('/messages/sync-notifications', json={'platform': 'xiaohongshu'})
+        assert response.status_code == 200, response.text
+        assert response.json() == {'reply': 1, 'reaction': 1}
+        assert client.get('/messages').json()['total'] == 2
+    assert reads == ['reply', 'reaction']
+    assert execution_pause.block(store) == original
+    assert execution_pause.load(store, run)['state'] == 'paused'
+
+
+@pytest.mark.parametrize('state, account', [('logged_in', 'other'), ('logged_out', ''), ('verification', '')])
+def test_manual_sync_rejects_wrong_or_unverified_account_after_pause(tmp_path, monkeypatch, state, account):
+    from plugins.operations import execution_pause
+
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    store = Store()
+    version, policy = store.policy()
+    policy.update(enabled=True, paused=False, topic='通知', goal='收件', account_id='me')
+    policy['modules'].update(dm=True)
+    policy['receive_reactions'] = True
+    store.configure(policy, version)
+    execution_pause.pause(store, {'error_code': 'AUTH_REQUIRED', 'error': '此前的登录中断'})
+
+    def read(owner, kind, payload):
+        assert kind == 'account' and payload['account_id'] == 'me'
+        return {'state': state, 'account_id': account, 'notification_source': payload['notification_source'],
+                'items': [{'id': 'other', 'text': '不可导入'}]}
+
+    monkeypatch.setattr(notification_intake, 'browser', read)
+    with pytest.raises(ValueError, match='账号|登录|验证'):
+        notification_intake.sync(store)
+    assert messages.listing(store, account_view=True)['total'] == 0
+    assert execution_pause.block(store)['error_code'] == 'AUTH_REQUIRED'
 
 
 def test_sync_lists_three_categories_and_preserves_direct_messages(tmp_path, monkeypatch):

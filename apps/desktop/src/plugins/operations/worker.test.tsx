@@ -418,7 +418,7 @@ it('keeps a background account executing after switching businesses and acknowle
 })
 
 it('adds a manual page from Accounts and keeps it isolated from automatic guests', async () => {
-  const page = { id: 'manual-abc', name: '微博', url: 'https://weibo.com/' }
+  const page = { id: 'manual-abc', name: '豆瓣', url: 'https://www.douban.com/' }
   let saved: typeof page[] = []
   const rest = vi.fn(async (path: string, options?: { method?: string; body?: { action: string } }) => {
     if (path === '/workspaces' && options?.method === 'POST') {
@@ -435,15 +435,15 @@ it('adds a manual page from Accounts and keeps it isolated from automatic guests
   const ctx = { rest } as unknown as PluginContext
   const { container } = render(<><AccountsPage ctx={ctx} /><OperationsWorker ctx={ctx} /></>)
   fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
-  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: '微博' } })
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: '豆瓣' } })
   fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
-  const open = await screen.findByRole('button', { name: '微博打开／登录' })
+  const open = await screen.findByRole('button', { name: '豆瓣打开／登录' })
   expect(rest).toHaveBeenCalledWith('/workspaces', expect.objectContaining({
-    method: 'POST', body: { action: 'add_platform', business_id: 'b', account_id: 'account', name: '微博', url: page.url }
+    method: 'POST', body: { action: 'add_platform', business_id: 'b', account_id: 'account', name: '豆瓣', url: page.url }
   }))
-  expect(container.querySelector('webview[src="https://weibo.com/"]')).toBeNull()
+  expect(container.querySelector('webview[src="https://www.douban.com/"]')).toBeNull()
   fireEvent.click(open)
-  const frame = await screen.findByRole('region', { name: '微博页面' })
+  const frame = await screen.findByRole('region', { name: '豆瓣页面' })
   await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
   const guest = frame.querySelector('webview') as Guest
   expect(guest.getAttribute('src')).toBe(page.url)
@@ -454,15 +454,15 @@ it('adds a manual page from Accounts and keeps it isolated from automatic guests
   await act(async () => { await loadWorkspaces(ctx, workerOwner) })
   const tabs = within(screen.getByRole('navigation', { name: '平台页面' }))
   fireEvent.click(tabs.getByRole('button', { name: '小红书' }))
-  fireEvent.click(tabs.getByRole('button', { name: '微博' }))
-  expect(screen.getByRole('region', { name: '微博页面' }).querySelector('webview')).toBe(guest)
+  fireEvent.click(tabs.getByRole('button', { name: '豆瓣' }))
+  expect(screen.getByRole('region', { name: '豆瓣页面' }).querySelector('webview')).toBe(guest)
   expect(rest.mock.calls.some(([path]) => path.startsWith('/worker/takeover'))).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: '移除微博' }))
+  fireEvent.click(screen.getByRole('button', { name: '移除豆瓣' }))
   fireEvent.click(screen.getByRole('button', { name: '移除' }))
   await waitFor(() => expect(guest.isConnected).toBe(false))
   await act(async () => { await loadWorkspaces(ctx, workerOwner) })
-  expect(screen.queryByRole('button', { name: '微博打开／登录' })).toBeNull()
-  expect(tabs.queryByRole('button', { name: '微博' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '豆瓣打开／登录' })).toBeNull()
+  expect(tabs.queryByRole('button', { name: '豆瓣' })).toBeNull()
   expect(screen.getByRole('region', { name: '小红书页面' })).toBeTruthy()
 })
 
@@ -565,4 +565,53 @@ it('shows an idle connection after a successful heartbeat instead of waiting for
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(screen.getByText('执行窗口已连接，等待任务')).toBeTruthy()
   expect(screen.queryByText('等待连接')).toBeNull()
+})
+
+it('routes a manual sync to the embedded Weibo tab with the saved account partition', async () => {
+  vi.useFakeTimers()
+  const page = { id: 'manual-legacy', name: '微博', url: 'https://www.weibo.com/home' }
+  const account = { ...catalog.accounts[0], manual_platforms: [page] }
+
+  const command = { id: 'sync', kind: 'account', expires: Date.now() / 1000 + 300,
+    payload: { readonly_inventory: 'weibo_notifications', policy_version: 7, notification_sources: ['reply'] } }
+
+  let claimed = false
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') { return { ...catalog, accounts: [account] } }
+
+    if (path === '/workspaces/worker/poll' && !claimed) {
+      claimed = true
+
+      return { command }
+    }
+
+    if (path.startsWith('/policy?')) {
+      return { version: 7, policy: { enabled: true, notification_platforms: ['weibo'], modules: { dm: true }, receive: { reply: true } } }
+    }
+
+    return { command: null }
+  })
+
+  $showOperationsBrowser.set(true)
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  const weibo = container.querySelector('webview[src="https://weibo.com/"]') as Guest
+  const primary = container.querySelector('webview') as Guest
+  expect(weibo).toBeTruthy()
+  const key = JSON.stringify({ profile: 'one', connectionId: 'local', account: 'account', manualSite: 'https://www.weibo.com' })
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  expect(weibo.getAttribute('partition')).toBe('persist:operations-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))
+  expect(screen.getAllByRole('button', { name: '微博' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: '小红书' }).getAttribute('aria-pressed')).toBe('true')
+  primary.loadURL = vi.fn()
+  Object.assign(weibo, { getURL: () => 'https://weibo.com/', executeJavaScript: vi.fn(async () => ({ state: 'unknown' })), loadURL: vi.fn(async () => {}) })
+  await act(async () => {
+    weibo.dispatchEvent(new Event('dom-ready'))
+  })
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500)
+  })
+  expect(weibo.loadURL).toHaveBeenCalledWith('https://weibo.com/comment/inbox')
+  expect(primary.loadURL).not.toHaveBeenCalled()
 })

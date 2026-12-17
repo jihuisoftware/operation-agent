@@ -5,12 +5,24 @@ import { BrowserExecution, evidenceDeadline } from './browser-execution'
 import { type BrowserPower, interruption } from './browser-power'
 import { BACKEND_MS } from './browser-timeouts'
 import { createBrowserTrace } from './browser-trace'
-import type { Api, BrowserCommand, Guest } from './types'
-
 import { executeReviewed } from './reviewed-notification'
+import type { Api, BrowserCommand, Guest } from './types'
+import { receiveWeibo } from './weibo-notifications'
 import { receiveZhihu } from './zhihu-notifications'
 
 export interface ActiveBrowserExecution { pending: Promise<unknown> | null; worker?: string; context?: BrowserExecution | null }
+
+export function notificationPage(command: BrowserCommand) {
+  if (command.kind === 'message_review' && command.payload.platform === 'zhihu') { return 'zhihu' }
+
+  if (command.kind !== 'account') { return }
+
+  switch (command.payload.readonly_inventory) {
+    case 'weibo_notifications': return 'weibo'
+
+    case 'zhihu_notifications': return 'zhihu'
+  }
+}
 
 export async function runBrowserCommand(command: BrowserCommand, guest: Guest, api: Api, worker: string,
   active: RefObject<ActiveBrowserExecution>, sleep: (ms: number) => Promise<unknown>, replace: () => void, isActive: () => boolean, power?: BrowserPower) {
@@ -35,6 +47,7 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
     const authorizedDM = (command.kind === 'inbox' && command.payload.operator_dm === 'receive') ||
       (command.kind === 'verify' && command.payload.operator_dm === 'verify' && command.payload.verification_action_id && command.payload.item?.thread_id) ||
       (command.kind === 'interact' && command.payload.operator_dm === 'approved' && command.payload.item?.thread_id)
+
     if ((command.payload.kind === 'dm' && !authorizedDM) || (command.kind === 'message_review' && command.payload.source === 'dm')) {
       return { state: 'blocked', submitted: false, error: '互动仅处理通知，历史私信任务已停止' }
     }
@@ -43,8 +56,12 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
       return executeReviewed(command, guest, api, worker, context, sleep)
     }
 
-    if (command.kind === 'account' && command.payload.readonly_inventory === 'zhihu_notifications') {
-      return receiveZhihu(command, guest, api, context, sleep)
+    const platform = notificationPage(command)
+
+    if (platform) {
+      const receive = { zhihu: receiveZhihu, weibo: receiveWeibo }[platform]
+
+      return receive(command, guest, api, context, sleep)
     }
 
     return trace.step('execution', () => executeBrowser(command, guest, api, sleep, trace, worker, context))
