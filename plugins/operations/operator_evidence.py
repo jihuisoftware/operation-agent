@@ -8,14 +8,14 @@ from .organization_segments import segments
 from .source_documents import requires_repair
 
 
-def best_passage(source, query):
+def best_passage(source, query, *, relevance=None):
     blocks = segments(source) if len(source["text"]) > 900 else [source]
     best_score, selected = -1, {}
     for index, block in enumerate(blocks, 1):
         body = block["text"]
         for start in range(0, len(body), 800):
             excerpt = body[start : start + 900]
-            score = len(query & terms(excerpt))
+            score = relevance(source, excerpt) if relevance else len(query & terms(excerpt))
             if score > best_score:
                 best_score = score
                 selected = {
@@ -30,7 +30,7 @@ def best_passage(source, query):
     return best_score, selected
 
 
-def passages(sources, day, query, *, limit=4):
+def passages(sources, day, query, *, limit=4, relevance=None):
     ranked = []
     keywords = terms(query)
     for source in sources:
@@ -42,10 +42,11 @@ def passages(sources, day, query, *, limit=4):
             continue
         if source.get("revoked") or (source.get("day") or "") > day:
             continue
-        score, passage = best_passage(source, keywords)
-        if not passage:
+        score, passage = best_passage(source, keywords, relevance=relevance)
+        if not passage or (relevance and not score):
             continue
-        score += 2 * len(keywords & terms(passage["title"]))
+        if not relevance:
+            score += 2 * len(keywords & terms(passage["title"]))
         ranked.append((score, passage))
     ranked.sort(key=lambda pair: (pair[0], pair[1]["day"] or ""), reverse=True)
     return [item for _, item in ranked[:limit]]
