@@ -28,7 +28,10 @@ def browser(store, kind, payload, action_id=None):
             admitted = bool(command['worker'])
         result = command["result"]
         if result.get("error_code") in CODES:
-            pause(store, result)
+            # Expiry and acknowledgement already recorded the owning command's
+            # interruption. Replaying it here could overwrite a newer failure.
+            if not result.get("cause_command_id"):
+                pause(store, {**result, "cause_command_id": command_id})
             raise ExecutionPaused(result)
         if command["state"] == "done":
             if result.get("error"):

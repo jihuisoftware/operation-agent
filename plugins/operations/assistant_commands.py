@@ -337,13 +337,10 @@ def target_preview(store, action, data, policy, since, result):
     if action == "resume_run":
         from .execution_pause import load
 
-        key = (
-            row["slot"] if row["slot"].startswith(("manual:", "quick:")) else row["id"]
-        )
-        pause = load(store, key)
+        pause = load(store, row["id"]) or load(store, row["slot"])
         if not pause or pause["state"] != "paused":
             raise ValueError("指定运行没有可恢复的暂停记录")
-        result.update(resume_key=key, pause_revision=pause["revision"])
+        result.update(resume_key=pause["id"], pause_revision=pause["revision"])
     if action == "skip_step":
         from .upcoming import upcoming
 

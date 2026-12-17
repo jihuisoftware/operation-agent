@@ -33,6 +33,7 @@ def expire(store, db):
         cancelled = payload_cancelled(db, command)
         if cancelled:
             result = cancellation_receipt(db, command, result)
+        result['cause_command_id'] = command['id']
         db.execute('UPDATE commands SET state=?,result=? WHERE id=?', ('unknown' if uncertain else 'cancelled' if cancelled else 'interrupted', encoded(result), command['id']))
         if command['kind'] == 'message_review':
             from .message_review import accept_receipt
@@ -40,7 +41,6 @@ def expire(store, db):
         if command['action_id']:
             db.execute('UPDATE actions SET state=?,result=? WHERE id=?', ('unknown' if uncertain else 'cancelled' if cancelled else 'blocked', encoded(result), command['action_id']))
         release_account(store, db, command['id'], command['worker'])
-        result['cause_command_id'] = command['id']
         if not cancelled and not json.loads(command['payload']).get('wake_probe'):
             pause(store, result, db=db, payload=json.loads(command['payload']))
 

@@ -9,8 +9,9 @@ from .policy import local_day, now_iso, stored_policy
 
 
 def day_owner(db, day):
+    # Only a successful rerun replaces the rest of the regular schedule.
     return db.execute(
-        "SELECT id,state FROM plan_reruns WHERE day=? AND state!='expired' ORDER BY rowid DESC LIMIT 1",
+        "SELECT id,state FROM plan_reruns WHERE day=? AND state IN ('pending','running','completed') ORDER BY rowid DESC LIMIT 1",
         (day,),
     ).fetchone()
 

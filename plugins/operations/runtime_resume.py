@@ -142,7 +142,7 @@ def resume(key, body, store=None):
     previous_phase = getattr(store, 'report_phase', 'completed')
     previous_required = getattr(store, 'account_required', False)
     store.resume_key = key
-    batch = _batch(key)
+    batch = _batch(key) or (load(store, key) or {}).get('manual_run_id')
     if batch:
         store.manual_run_id = batch
     try:

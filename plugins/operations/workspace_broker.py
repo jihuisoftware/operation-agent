@@ -51,8 +51,8 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only)
         if claimed:
             command = {**claimed, 'scope': scope, 'topic_name': label}
-    from .execution_pause import block
-    execution_block = block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
+    from .execution_pause import dispatch_block
+    execution_block = dispatch_block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
     return {'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
 

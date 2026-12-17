@@ -8,19 +8,21 @@ from plugins.operations.execution_resume import paused_runs
 from plugins.operations.policy import local_day
 
 
-def test_pause_catalog_uses_batch_id_and_explains_inherited_sleep(tmp_path, monkeypatch):
+def test_sleep_only_pauses_its_own_run_and_retains_its_origin(tmp_path, monkeypatch):
     import pytest
     store = configured(tmp_path, monkeypatch)
     first = store.start_run(local_day(store.policy()[1]), 'comments', '11:00', 1)
     pause(store, {'error_code': 'SYSTEM_SUSPENDED', 'error': '电脑进入睡眠，账号检查中断，尚未提交',
                   'state': 'blocked', 'dispatch_state': 'read_only', 'submitted': False})
-    second = store.start_run(local_day(store.policy()[1]), 'publish', '12:00', 1)
     with pytest.raises(ExecutionPaused):
         guard(store, web=True)
+    store.finish_run(first, 'paused', '电脑进入睡眠')
+    second = store.start_run(local_day(store.policy()[1]), 'publish', '12:00', 1)
+    guard(store, web=True)
     rows = {r['id']: r for r in paused_runs(store)}
-    assert first in rows and second in rows
-    assert rows[second]['cause_run_id'] == first
-    assert '本次' in rows[second]['error'] and '未执行' in rows[second]['error']
+    assert first in rows and second not in rows
+    assert rows[first]['cause_run_id'] == first
+    assert rows[first]['dispatch_state'] == 'read_only' and not rows[first]['submitted']
 
 
 def test_wake_probe_deduplicates_and_keeps_pause_after_login(tmp_path, monkeypatch):

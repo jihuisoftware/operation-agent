@@ -5,7 +5,8 @@ import time
 from .policy import local_day, now_iso
 from .store import encoded
 
-CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED', 'ACCOUNT_CHANGED', 'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED', 'SYSTEM_SUSPENDED'}
+TRANSPORT_ERRORS = {'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED', 'SYSTEM_SUSPENDED'}
+CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED', 'ACCOUNT_CHANGED'} | TRANSPORT_ERRORS
 
 
 def needs_account(policy, stage=None):
@@ -40,6 +41,14 @@ def block(store, db=None):
     return data if data and data.get('active') else None
 
 
+def dispatch_block(store, db=None):
+    """Transport failures belong to one command. Every new command checks live login."""
+    reason = block(store, db)
+    if reason and reason.get('error_code') in TRANSPORT_ERRORS:
+        return None
+    return reason
+
+
 def set_block(store, db, result):
     key = 'execution-block:' + account_key(store, db)
     previous = block(store, db)
@@ -69,13 +78,7 @@ def clear_block(store, db):
 
 
 def clear_expiry(store, db=None):
-    """Drop the account latch when its only cause is a command no desktop ever received.
-
-    A ``COMMAND_EXPIRED`` receipt with ``submitted`` False proves nothing was dispatched, so
-    re-queueing is safe. Keeping the latch makes every later publish command expire the same
-    way: ``Store.claim`` hands out only account/verify work while a block is set. Login,
-    verification, browser and suspend latches still hold and are reported back as text.
-    """
+    """Clear the account's unsent expiry during explicit retry, preserving paused runs."""
     if db is None:
         with store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
@@ -86,11 +89,6 @@ def clear_expiry(store, db=None):
     if held.get('error_code') != 'COMMAND_EXPIRED' or held.get('submitted') is not False:
         return held.get('error') or '网页执行已暂停，请先处理账号后继续'
     clear_block(store, db)
-    for row in db.execute("SELECT id,data FROM objects WHERE kind='execution_pause'").fetchall():
-        data = json.loads(row[1])
-        if data.get('state') == 'paused' and data.get('error_code') == 'COMMAND_EXPIRED':
-            data.update(state='cleared', cleared_at=now_iso())
-            db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(data), row[0]))
     return None
 
 
@@ -147,7 +145,10 @@ def save(store, db, key, result, payload=None):
     data.update({k: result[k] for k in FIELDS if k in result})
     data['inherited'] = bool(result.get('cause_run_id') and result['cause_run_id'] != run_id)
     from .resume_artifacts import capture
-    batch = key.removeprefix('manual:') if key.startswith(('debug:', 'manual:', 'quick:')) else None
+    batch = (key.removeprefix('manual:') if key.startswith(('debug:', 'manual:', 'quick:'))
+             else payload.get('manual_run_id') or store.manual_run_id)
+    if batch:
+        data['manual_run_id'] = batch
     data['artifacts'] = capture(store, db, data['day'], policy, (prior or {}).get('artifacts'), batch=batch)
     db.execute("INSERT OR REPLACE INTO objects VALUES (?,'execution_pause',?,?)", ('execution-pause:' + key, encoded(data), now_iso()))
     return data
@@ -159,7 +160,10 @@ def pause(store, result, *, db=None, payload=None):
             connection.execute('BEGIN IMMEDIATE')
             return pause(store, result, db=connection, payload=payload)
     from .pause_origin import enrich
-    result = set_block(store, db, enrich(store, db, result, payload))
+    result = enrich(store, db, result, payload)
+    # An unrelated command timing out while login is blocked cannot clear that restriction.
+    if result.get('error_code') not in TRANSPORT_ERRORS or not dispatch_block(store, db):
+        result = set_block(store, db, result)
     key = identity(store, payload)
     saved = save(store, db, key, result, payload)
     if key:
@@ -183,7 +187,7 @@ def guard(store, *, web=False, db=None):
     check(store, db=db)
     paused = load(store, identity(store), db)
     reason = paused if paused and paused['state'] == 'paused' else None
-    shared = block(store, db) if web else None
+    shared = dispatch_block(store, db) if web else None
     if shared and (not reason or shared.get("cause_at", 0) > reason.get("cause_at", 0)):
         reason = shared
     if reason:

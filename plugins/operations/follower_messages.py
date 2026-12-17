@@ -36,9 +36,9 @@ def eligibility(store, db, row, policy):
             return terms, "业务账号需要重新核对"
     if store.workspace and store.workspace.blocked(store.scope):
         return terms, "业务或主题已暂停或归档"
-    from .execution_pause import block
+    from .execution_pause import dispatch_block
 
-    blocked = block(store, db)
+    blocked = dispatch_block(store, db)
     if blocked:
         return terms, blocked.get("error") or "账号执行已暂停"
     from .store_reads import worker_status

@@ -204,8 +204,12 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         store.finish_run(identity, state, detail)
     except ExecutionPaused as exc:
         store.finish_run(identity, 'paused', str(exc))
+        previous = getattr(store, 'report_phase', 'completed')
         store.report_phase = 'paused'
-        daily_report(store, day)
+        try:
+            daily_report(store, day)
+        finally:
+            store.report_phase = previous
     except AnalysisCancelled as exc:
         store.finish_run(identity, "cancelled", str(exc))
     except StageSkipped as exc:

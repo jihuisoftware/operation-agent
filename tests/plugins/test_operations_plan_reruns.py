@@ -52,6 +52,10 @@ def test_submission_survives_execution_failure_and_stale_queue_expires(tmp_path,
     assert replay['id'] == receipt['id'] and replay['state'] == 'failed'
     with store.connection() as db:
         assert '采集失败' in plan_reruns.latest(db)['steps'][0]['detail']
+        assert plan_reruns.day_owner(db, local_day(policy, now)) is None
+    later = store.start_run(local_day(policy, now), "research", "daily:independent", version)
+    assert later
+    store.finish_run(later, "completed")
     plan_reruns.enqueue(other, {**body, 'version': other.policy()[0]})
     # Only the expired request is inspected here; the next day's normal tick can run.
     plan_reruns.drain(other, now + timedelta(days=1))

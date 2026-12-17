@@ -445,8 +445,8 @@ class Store:
                 return None
             if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
                 return None
-            from .execution_pause import block
-            only_read = block(self, db) is not None
+            from .execution_pause import dispatch_block
+            only_read = dispatch_block(self, db) is not None
             probe_only = wake_only or cfg['paused'] or not cfg['enabled']
             # A saved account conflict permits only a read of the current login, never platform writes.
             login_only = bool(task_conflict(db))
@@ -456,9 +456,6 @@ class Store:
             from .batch_cancellation import payload_cancelled, cancel_commands
             if payload_cancelled(db, row):
                 cancel_commands(db, json.loads(row['payload'])['manual_run_id'])
-                return None
-            from .execution_pause import block
-            if block(self, db) and row['kind'] not in {'account', 'verify'}:
                 return None
             if row["action_id"]:
                 action = db.execute("SELECT * FROM actions WHERE id=?", (row["action_id"],)).fetchone()
