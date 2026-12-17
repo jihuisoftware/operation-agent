@@ -112,13 +112,20 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     const identity = await confirmLogin(
       () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')})`), '网页脚本：登录识别', sleep),
-      () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep
+      () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep,
+      operation === 'account' ? async () => {
+        await check()
+        if (guest.getURL() === `${HOME}/explore` && !guest.isLoadingMainFrame?.()) {
+          await navigateGuest(guest, `${HOME}/explore`, sleep, execution, true)
+        }
+      } : undefined
     )
 
     if (operation === 'account') { return identity }
 
     execution.observe(identity.state, identity.account_id)
     execution.assert()
+    await execution.logLoginCheck?.('during', identity.state, identity.signal)
 
     if (operation === 'collection') {
       if (identity.state !== 'logged_in' || !data.account_id || identity.account_id !== data.account_id) {

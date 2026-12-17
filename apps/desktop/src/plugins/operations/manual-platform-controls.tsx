@@ -17,6 +17,7 @@ import { useState } from 'react'
 
 import { $loginNavigation, $loginRequest } from './login-state'
 import { changePlatform, platformAddress, type PlatformOwner, resolvePlatform } from './manual-platforms'
+import { PlatformAppIcon } from './platform-app-icon'
 import { LOGIN_PAGES } from './platform-pages'
 import type { ManualPlatform } from './workspace-state'
 
@@ -92,7 +93,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
                 setExtra(undefined)
                 setError('')
               }}
-              placeholder="例如 微博 或 weibo.com"
+              placeholder="例如 豆瓣 或 douban.com"
               value={input}
             />
           </label>
@@ -166,9 +167,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
     <>
       {pages.map(page => (
         <div className="flex flex-wrap items-center gap-2 py-1" key={page.id}>
-          <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-muted">
-            <Codicon name="globe" />
-          </span>
+          <PlatformAppIcon platform={page.id} url={page.url} />
           <span className="break-all font-medium">{page.name}</span>
           <Badge variant="muted">仅手动操作</Badge>
           <Button

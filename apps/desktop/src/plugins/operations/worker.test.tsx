@@ -290,7 +290,7 @@ it('shows navigation failure with a recovery action instead of an unexplained bl
   expect(screen.queryByText('正在加载网页，沿用已保存的登录状态…')).toBeNull()
 })
 
-it('opens independent platform pages after takeover and keeps hidden pages reporting login changes', async () => {
+it('updates a hidden platform on a timer without duplicating unchanged login observations', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('crypto', { randomUUID: () => 'worker', subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })
   const order: string[] = []
@@ -356,11 +356,13 @@ it('opens independent platform pages after takeover and keeps hidden pages repor
     '/platforms/observe?business_id=b&topic_id=t',
     expect.objectContaining({
       owner: workerOwner,
-      body: { worker: 'worker', platform: 'zhihu', state: 'logged_in', account_id: 'zhihu-me' }
+      body: { manual: true, worker: 'worker', platform: 'zhihu', state: 'logged_in', account_id: 'zhihu-me' }
     })
   )
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'xhs-me' })
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  const observations = () => rest.mock.calls.filter(([path]) => path.startsWith('/platforms/observe'))
+  expect(observations()).toHaveLength(2)
   expect(rest).toHaveBeenCalledWith('/platforms/observe?business_id=b&topic_id=t', expect.objectContaining({
     body: { worker: 'worker', platform: 'xiaohongshu', state: 'logged_in', account_id: 'xhs-me' }
   }))
@@ -369,7 +371,9 @@ it('opens independent platform pages after takeover and keeps hidden pages repor
   expect(screen.queryByRole('region', { name: '知乎页面' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '知乎' }))
   expect(screen.getByRole('region', { name: '知乎页面' })).toBeTruthy()
+  expect(observations()).toHaveLength(2)
   await act(async () => { $loginRequest.set({ owner: workerOwner, platform: 'zhihu', url: 'https://www.zhihu.com/', id: 'again' }) })
+  expect(observations()).toHaveLength(3)
   expect([...container.querySelectorAll('webview')]).toEqual([guest, zhihu])
   expect(zhihu.loadURL).not.toHaveBeenCalled()
   expect(executeBrowser).not.toHaveBeenCalled()
@@ -418,6 +422,8 @@ it('keeps a background account executing after switching businesses and acknowle
 })
 
 it('adds a manual page from Accounts and keeps it isolated from automatic guests', async () => {
+  const resolveFavicon = vi.fn()
+  vi.stubGlobal('hermesDesktop', { resolveFavicon })
   const page = { id: 'manual-abc', name: '豆瓣', url: 'https://www.douban.com/' }
   let saved: typeof page[] = []
   const rest = vi.fn(async (path: string, options?: { method?: string; body?: { action: string } }) => {
@@ -441,6 +447,7 @@ it('adds a manual page from Accounts and keeps it isolated from automatic guests
   expect(rest).toHaveBeenCalledWith('/workspaces', expect.objectContaining({
     method: 'POST', body: { action: 'add_platform', business_id: 'b', account_id: 'account', name: '豆瓣', url: page.url }
   }))
+  expect(open.parentElement?.querySelector('svg title')?.textContent).toBe('Douban')
   expect(container.querySelector('webview[src="https://www.douban.com/"]')).toBeNull()
   fireEvent.click(open)
   const frame = await screen.findByRole('region', { name: '豆瓣页面' })
@@ -454,6 +461,8 @@ it('adds a manual page from Accounts and keeps it isolated from automatic guests
   await act(async () => { await loadWorkspaces(ctx, workerOwner) })
   const tabs = within(screen.getByRole('navigation', { name: '平台页面' }))
   fireEvent.click(tabs.getByRole('button', { name: '小红书' }))
+  expect(tabs.getByRole('button', { name: '豆瓣' }).querySelector('svg title')?.textContent).toBe('Douban')
+  expect(resolveFavicon).not.toHaveBeenCalled()
   fireEvent.click(tabs.getByRole('button', { name: '豆瓣' }))
   expect(screen.getByRole('region', { name: '豆瓣页面' }).querySelector('webview')).toBe(guest)
   expect(rest.mock.calls.some(([path]) => path.startsWith('/worker/takeover'))).toBe(false)

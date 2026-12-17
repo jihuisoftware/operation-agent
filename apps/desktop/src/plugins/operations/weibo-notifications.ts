@@ -92,6 +92,7 @@ export async function receiveWeibo(
   if (command.payload.expected_uid && uid !== command.payload.expected_uid) {
     return { error: '微博登录账号与当前业务上次收件账号不一致，请到「运营平台」切回原账号', login_signal: 'mismatch' }
   }
+  await context.logLoginCheck?.('before', 'logged_in')
 
   const groups: Partial<Record<Source, unknown[]>> = {}
   const missing: string[] = []
@@ -134,6 +135,7 @@ export async function receiveWeibo(
   }
 
   if (!Object.keys(groups).length) {
+    await context.logLoginCheck?.('during', 'logged_in')
     if (missing.length === 1 && missing[0] === '新增关注') {
       return { error: '当前微博消息页未找到「新增关注」入口，请在微博查看粉丝列表' }
     }

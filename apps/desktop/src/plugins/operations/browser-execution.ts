@@ -1,4 +1,5 @@
 import { WaitDiagnostics } from './browser-wait-diagnostics'
+import type { LoginObservation } from './login-state'
 import type { BrowserCommand, Guest } from './types'
 
 export interface ExecutionBlock { error_code: string; error: string; cause_at?: number }
@@ -27,6 +28,8 @@ export class BrowserExecution {
   private loadingDepth = 0
   private loadingElapsed = 0
   loadingVersion = 0
+  loginSignal?: LoginObservation['signal'] | 'mismatch'
+  logLoginCheck?: (stage: 'before' | 'during', state: LoginObservation['state'], signal?: LoginObservation['signal']) => Promise<void>
 
   remainingMs() { return Math.max(1, this.command.expires * 1000 - Date.now()) }
 
@@ -149,6 +152,7 @@ export class BrowserExecution {
     return { state: this.dispatchState === 'submission_started' ? 'unknown' : 'blocked',
       error: error instanceof Error ? error.message : String(error),
       error_code: error instanceof BrowserExecutionError ? error.code : 'BROWSER_UNAVAILABLE',
+      ...(this.loginSignal ? { login_signal: this.loginSignal } : {}),
       dispatch_state: this.dispatchState, submitted: this.dispatchState === 'submission_started',
       ...(this.timeoutEvidence ? { wait_diagnostics: { ...this.timeoutEvidence, page: this.pageEvidence } } : {}),
       ...(typeof cause === 'number' && Number.isFinite(cause) ? { cause_at: cause } : {}) }

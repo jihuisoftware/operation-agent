@@ -14,7 +14,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
   const send = (body: Record<string, unknown>) => api('/worker/steps', { command_id: command.id, worker, ...body })
 
   const capture = async () => {
-    if (privateMessage) return {}
+    if (privateMessage) { return {} }
     const evidence: Record<string, unknown> = {}
     const expires = Math.min(command.expires || Infinity, Date.now() / 1000 + 3)
 
@@ -50,8 +50,10 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
         const problem = result as { state?: string; error?: string; error_code?: string; publication?: { content: string; platform: string } } | null
         const failed = problem?.error || problem?.error_code || ['unknown', 'blocked'].includes(problem?.state || '') || problem?.publication?.content === 'mismatch'
         const evidence = failed ? { error_code: 'PAGE_RESULT_UNCONFIRMED', ...await capture() } : {}
+        const privateCheck = name === 'account' && problem?.state && ['logged_in', 'logged_out', 'verification'].includes(problem.state)
+          ? { state: problem.state } : undefined
         await evidenceDeadline(() => send({ ...record, phase: failed ? 'failed' : 'completed', ended: new Date().toISOString(),
-          duration_ms: Math.round(performance.now() - tick), url: privateMessage ? '' : guest.getURL(), result: privateMessage ? undefined : result,
+          duration_ms: Math.round(performance.now() - tick), url: privateMessage ? '' : guest.getURL(), result: privateMessage ? privateCheck : result,
           ...evidence }), Date.now() / 1000 + 3)
 
         return result

@@ -15,6 +15,7 @@ from .operator_notices import SCHEMA as NOTICE_SCHEMA
 from .planning.revisions import DIRECTORY as PLAN_REVISIONS
 from .planning.reviews import SCHEMA as REVIEW_SCHEMA
 from .learning.index import SCHEMA as SEARCH_SCHEMA
+from .login_history import SCHEMA as LOGIN_HISTORY
 
 ACTIVE_SCOPE = ContextVar('operations_scope', default=None)
 
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS account_holds(account_id TEXT PRIMARY KEY,worker TEXT
 CREATE TABLE IF NOT EXISTS requests(id TEXT NOT NULL,topic_id TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',PRIMARY KEY(topic_id,id));
 CREATE TABLE IF NOT EXISTS scheduled_queue(topic_id TEXT NOT NULL,stage TEXT NOT NULL,due TEXT NOT NULL,PRIMARY KEY(topic_id,stage));
 CREATE TABLE IF NOT EXISTS resources(business_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(business_id,kind,id));
-""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA
+""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA + LOGIN_HISTORY
 
 
 class Workspaces:

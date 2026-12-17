@@ -3,6 +3,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createBrowserTrace } from './browser-trace'
 import type { Api, BrowserCommand, Guest } from './types'
 
+it('reports only the login state from a private task account check', async () => {
+  const api = vi.fn().mockResolvedValue({})
+  const command: BrowserCommand = { id: 'dm', kind: 'inbox', payload: { kind: 'dm' }, expires: Date.now() / 1000 + 60 }
+  const trace = createBrowserTrace(command, {} as Guest, api, 'worker')
+  await trace.step('account', async () => ({ state: 'logged_in', account_id: 'private', body: 'private' }))
+  expect(api.mock.calls[1][1].result).toEqual({ state: 'logged_in' })
+  expect(JSON.stringify(api.mock.calls)).not.toContain('private')
+})
+
 it('does not start an external action when its durable start cannot be saved', async () => {
   const operation = vi.fn(async () => ({ state: 'submitted' }))
   const api = vi.fn(async () => { throw new Error('台账不可用') })

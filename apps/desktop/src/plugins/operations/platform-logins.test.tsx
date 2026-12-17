@@ -1,5 +1,5 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { $loginNavigation, $loginRequest, $loginWorker, type PlatformLogins } from './login-state'
@@ -29,6 +29,39 @@ afterEach(() => {
   $loginWorker.set(null)
   $loginRequest.set(null)
   $loginNavigation.set(null)
+})
+
+it('opens the current account history on demand and pages through task and platform changes', async () => {
+  const ownerWithAccount = { ...owner, account_id: 'slot' }
+  const latest = {
+    id: 40, at: '2026-12-17T09:35:46Z', platform: 'xiaohongshu', name: '小红书',
+    previous: 'logged_in', state: 'logged_out', source: '任务中 · 图文发布', reason: '页面持续显示登录按钮'
+  }
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/platforms') { return response }
+    if (path === '/platforms/login-history?before=40') {
+      return { items: [{ ...latest, id: 39, source: '运营平台', state: 'logged_in', previous: 'unknown', reason: '' }], before: null }
+    }
+    return { items: [{ ...latest, id: 41, previous: 'logged_out' }, latest], before: 40 }
+  })
+  render(<PlatformLoginsPanel ctx={{ rest } as unknown as PluginContext} owner={ownerWithAccount} />)
+  await screen.findByText('已登录')
+  expect(rest).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: '查看登录日志' }))
+  const panel = within(await screen.findByRole('dialog', { name: '登录日志' }))
+  const table = within(await panel.findByRole('table', { name: '登录检查记录' }))
+  expect(table.getAllByRole('row')).toHaveLength(3)
+  const row = table.getAllByRole('row')[2]
+  expect(row.textContent).toContain('任务中 · 图文发布')
+  expect(row.textContent).toContain('页面持续显示登录按钮')
+  expect(row.textContent).toContain('已登录 → 需要登录')
+  expect(row.textContent).toContain('小红书')
+  expect(row.querySelector('time')?.dateTime).toBe(latest.at)
+  fireEvent.click(panel.getByRole('button', { name: '下一页' }))
+  expect(await panel.findByText('运营平台')).toBeTruthy()
+  expect(rest).toHaveBeenLastCalledWith('/platforms/login-history?before=40', { owner: ownerWithAccount })
+  fireEvent.keyDown(panel.getByRole('table'), { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
 it('keeps confirmed login visible alongside an inconclusive check and an account warning', async () => {

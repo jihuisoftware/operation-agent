@@ -14,6 +14,9 @@ STATES = {"logged_in", "logged_out", "verification", "unknown"}
 
 
 def observe(store, body):
+    from . import login_history
+    from .workspace_execution import observe_account
+
     platform, worker = body.get("platform"), body.get("worker")
     state, account = body.get("state"), body.get("account_id", "")
     if platform not in {p[0] for p in PLATFORMS} or state not in STATES:
@@ -22,20 +25,25 @@ def observe(store, body):
         raise ValueError("执行窗口标识无效")
     if not isinstance(account, str) or len(account) > 128 or any(c in account for c in "\r\n\t"):
         raise ValueError("账号标识格式错误")
-    if set(body) - {"platform", "worker", "state", "account_id"}:
+    signal = body.get("signal")
+    if signal is not None and (not isinstance(signal, str) or signal not in login_history.SIGNALS):
+        raise ValueError("未知登录检查原因")
+    if not isinstance(body.get("manual", False), bool) or set(body) - {"platform", "worker", "state", "account_id", "signal", "manual"}:
         raise ValueError("登录观察只接受状态与账号标识，不接受凭证或网页内容")
     now = time.time()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM workers WHERE id=? AND seen>?", (worker, now - 15)).fetchone():
             raise ValueError("执行窗口离线，请重新连接后检查")
+        source = "运营平台 · 手动检查" if body.get("manual") else "运营平台 · 自动检查"
+        login_history.record(store, db, platform, state, identity=account, signal=signal,
+                             source=source, changes_only=not body.get("manual"))
         db.execute("INSERT OR REPLACE INTO platform_logins VALUES (?,?,?,?,?)",
                    (platform, worker, state, account if state == "logged_in" else "", now))
         if state in {"logged_in", "logged_out"}:
             db.execute("INSERT OR REPLACE INTO platform_login_evidence VALUES (?,?,?,?,?)",
                        (platform, worker, state, account if state == "logged_in" else "", now))
-    from .workspace_execution import observe_account
-    observe_account(store, body)
+        observe_account(store, body, db)
     from .execution_pause import observe as observe_execution
     observe_execution(store, body)
     if state == 'logged_in':

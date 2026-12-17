@@ -6,9 +6,10 @@ import { BrowserToolbar } from './browser-toolbar'
 import { loginPlatform } from './login-page'
 import { $loginNavigation, $loginRequest, type LoginOwner, type LoginRequest } from './login-state'
 import { platformAddress, weiboOrigin } from './manual-platforms'
+import { PlatformAppIcon } from './platform-app-icon'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
-import { useLoginObservation } from './use-login-observation'
+import { requestLoginCheck, useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
 import { $workspaces, type ManualPlatform, ownerKey } from './workspace-state'
 
@@ -25,6 +26,7 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
   const [opened, setOpened] = useState(['xiaohongshu'])
   const [active, setActive] = useState('xiaohongshu')
   const guests = useRef(new Map<string, Guest>())
+  const pendingChecks = useRef(new Map<string, number>())
   const catalog = useValue($workspaces)[ownerKey(owner)]?.catalog
 
   const savedPages = (catalog?.accounts.find(a => a.id === owner.account_id)?.manual_platforms ?? [])
@@ -53,6 +55,9 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
 
   const register = useCallback((platform: string, guest: Guest) => {
     guests.current.set(platform, guest)
+    const pending = pendingChecks.current.get(platform) ?? 0
+    pendingChecks.current.delete(platform)
+    for (let index = 0; index < pending; index++) { requestLoginCheck(guest) }
 
     return () => { guests.current.delete(platform) }
   }, [])
@@ -69,6 +74,11 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
     setOpened(previous => previous.includes(page.id) ? previous : [...previous, page.id])
     setActive(page.id)
     const guest = page.id === 'xiaohongshu' ? primary : guests.current.get(page.id)
+
+    if (!request.openOnly) {
+      if (guest) { requestLoginCheck(guest) }
+      else { pendingChecks.current.set(page.id, (pendingChecks.current.get(page.id) ?? 0) + 1) }
+    }
 
     // Reopening a platform must not reload an in-progress QR code or another logged-in page.
     if (guest?.isConnected && loginPlatform(guest.getURL()) !== page.id) {
@@ -101,12 +111,15 @@ export function PlatformPageTabs({ owner, active, opened, select, manualPages }:
         if ($loginNavigation.get()) { return }
 
         if (opened.includes(page.id)) { select(page.id) } else {
-          $loginRequest.set({ owner, platform: page.id, url: page.url, id: crypto.randomUUID() })
+          $loginRequest.set({ owner, platform: page.id, url: page.url, id: crypto.randomUUID(), openOnly: true })
         }
       }}
       size="sm"
       variant={active === page.id ? 'secondary' : 'ghost'}
-    ><span className="max-w-48 truncate">{page.name}</span></Button>)}
+    >
+      <PlatformAppIcon compact platform={page.id} url={page.url} />
+      <span className="max-w-48 truncate">{page.name}</span>
+    </Button>)}
   </nav>
 }
 

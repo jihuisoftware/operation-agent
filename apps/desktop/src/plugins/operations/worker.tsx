@@ -10,7 +10,7 @@ import { BACKEND_MS, workerRequestTimeout } from './browser-timeouts'
 import { BrowserToolbar } from './browser-toolbar'
 import { useCollectedNoteNavigation } from './collected-note-navigation'
 import { createExecutionClock } from './execution-clock'
-import { $loginNavigation, $loginNavigationOwner, type LoginObservation, sameLoginOwner } from './login-state'
+import { $loginNavigation, $loginNavigationOwner, sameLoginOwner } from './login-state'
 import { ManualPlatformPage, PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
 import { $showOperationsBrowser, beginBrowserActivity } from './state'
 import type { Api, BrowserCommand, Guest } from './types'
@@ -243,8 +243,14 @@ function Worker({
   }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replacePlatform])
 
   usePlatformLogin({ openPage: pages.openPage, openManual: pages.openManual, owner: scope, worker, takeOver, onStatus: setStatus })
-  const observed = useCallback((observation: LoginObservation) => { const context = execution.current.context; if (context?.command.payload.readonly_inventory !== 'zhihu_notifications' && context?.command.payload.platform !== 'zhihu') { context?.observe(observation.state, observation.account_id) } }, [])
-  useLoginObservation({ api: loginApi, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, onObservation: observed })
+
+  const currentTask = useCallback(() => {
+    const context = execution.current.context
+
+    return context?.guest === guest && !context.controller.signal.aborted ? context : undefined
+  }, [guest])
+
+  useLoginObservation({ api: loginApi, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, currentTask })
 
 
   const failed = (reason: unknown) => setStatus(String(reason))
@@ -259,7 +265,7 @@ function Worker({
       style={browserDockStyle(visible)}
     >
       <AccountViewHeader scope={scope} taskLabel={taskLabel} />
-      <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />
+      {visible && <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />}
       <PlatformPageFrame name="小红书" visible={visible && pages.active === 'xiaohongshu'}>
         <BrowserToolbar
           back={() => void takeOver().then(back).catch(failed)}

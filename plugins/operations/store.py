@@ -535,6 +535,8 @@ class Store:
             from .business_run import active
             live = active(self, db) and (not self.workspace or json.loads(row['payload']).get('run_epoch') == self.scope['run_epoch'])
             if live:
+                from . import login_history
+                login_history.receipt(self, db, row, result)
                 receipt(self, db, row, result)
             if json.loads(row['payload']).get('wake_probe'):
                 result.setdefault('wake_checked_at', time.time())

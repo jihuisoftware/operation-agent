@@ -39,8 +39,14 @@ export async function executeReviewed(
     const identity = zhihu
       ? '(() => (' + zhihuAccount.toString() + ')(false))'
       : '(() => (' + inspectLoginPage.toString() + ')("xiaohongshu").account_id)'
+    execution.loginSignal = 'unreadable'
     if (zhihu) await run('(' + zhihuAccount.toString() + ')(true)')
-    await wait(async () => (await run<string>(identity + '()')) === payload.account_id)
+    await wait(async () => {
+      const account = await run<string>(identity + '()')
+      execution.loginSignal = !account ? 'unreadable' : account === payload.account_id ? undefined : 'mismatch'
+      return account === payload.account_id
+    })
+    await execution.logLoginCheck?.('before', 'logged_in')
     const source = payload.source as 'reply' | 'follow'
     await wait(() =>
       zhihu

@@ -96,6 +96,20 @@ it('recognizes a labelled icon-only navigation entry with a relative account lin
   expect(inspectLoginPage('xiaohongshu')).toEqual({ state: 'logged_in', account_id: 'mine' })
 })
 
+it.each([
+  '<nav><a href="/user/profile/mine">我 小明</a></nav>',
+  '<nav><a href="/user/profile/mine"><img alt="我的主页"></a></nav>',
+  '<a class="user side-bar-component" href="/user/profile/mine"><img></a>'
+])('recognizes account navigation despite unrelated help copy: %s', entry => {
+  page('www.xiaohongshu.com', entry + '<div role="dialog">帮助：登录后可以查看消息</div>')
+  expect(inspectLoginPage('xiaohongshu')).toEqual({ state: 'logged_in', account_id: 'mine' })
+})
+
+it('does not infer identity from arbitrary avatars or a nickname starting with 我', () => {
+  page('www.xiaohongshu.com', '<nav><a href="/user/profile/a"><img></a><a href="/user/profile/b">我爱旅行</a></nav>')
+  expect(inspectLoginPage('xiaohongshu').state).toBe('unknown')
+})
+
 it('can execute the serialized probe in a guest without access to module helpers', () => {
   page('www.xiaohongshu.com', '<nav><a href="https://www.xiaohongshu.com/user/profile/mine">我</a></nav>')
   const probe = new Function(`return (${inspectLoginPage.toString()})`)()

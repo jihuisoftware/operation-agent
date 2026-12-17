@@ -27,6 +27,15 @@ export function notificationPage(command: BrowserCommand) {
 export async function runBrowserCommand(command: BrowserCommand, guest: Guest, api: Api, worker: string,
   active: RefObject<ActiveBrowserExecution>, sleep: (ms: number) => Promise<unknown>, replace: () => void, isActive: () => boolean, power?: BrowserPower) {
   const context = new BrowserExecution(command, guest)
+  context.logLoginCheck = async (stage, state, signal) => {
+    context.assert()
+    try {
+      await evidenceDeadline(() => api('/worker/login-check', { id: command.id, worker, stage, state, signal }), command.expires)
+    } catch {
+      console.warn('本次任务的登录检查日志未确认写入')
+    }
+    context.assert()
+  }
   active.current.context = context
   const trace = createBrowserTrace(command, guest, api, worker, context)
 
