@@ -26,7 +26,7 @@ function commandFields(cmd?: BrowserCommand) {
 function reportWriteFailure() {
   if (!writeFailureReported) {
     writeFailureReported = true
-    console.warn('桌面登录诊断写入失败，请检查桌面目录权限。')
+    console.warn('登录诊断写入失败，请检查应用日志目录权限。')
   }
 }
 

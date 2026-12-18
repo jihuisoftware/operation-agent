@@ -49,7 +49,7 @@ const fingerprints = ['partition', 'worker_hash', 'renderer_id', 'profile_hash',
 const identifiers = ['command_id', 'run_id', 'batch_id'] as const
 export interface LoginDiagnosticApi {
   record: (data: LoginDiagnostic) => Promise<void>
-  export: (ids: string[]) => Promise<{ count: number; filename?: string }>
+  export: (ids: string[] | 'all') => Promise<{ count: number; filename?: string }>
 }
 
 export type LoginDiagnostic = {

@@ -18,7 +18,7 @@ async function fileSize(file: string) {
 }
 
 // Writes and exports share a queue so exporting immediately after an abort includes it.
-export function createLoginLog(desktop: string, backup: string, build: string, limit = maxBytes) {
+export function createLoginLog(logDir: string, build: string, limit = maxBytes) {
   let queue = Promise.resolve()
   function enqueue<T>(work: () => Promise<T>) {
     const result = queue.then(work)
@@ -26,36 +26,30 @@ export function createLoginLog(desktop: string, backup: string, build: string, l
     return result
   }
 
-  const current = path.join(desktop, basename + '.txt')
-  const previous = path.join(desktop, basename + '-上一份.txt')
-  const local = path.join(backup, 'login-diagnostics.txt')
-  const oldLocal = path.join(backup, 'login-diagnostics.previous.txt')
-
-  async function append(file: string, old: string, line: string) {
-    const size = await fileSize(file)
-    if (size && size + Buffer.byteLength(line) > limit) { await rename(file, old) }
-    await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
-  }
+  const current = path.join(logDir, 'login-diagnostics.txt')
+  const previous = path.join(logDir, 'login-diagnostics.previous.txt')
 
   return {
     record(raw: LoginDiagnostic) {
       const line = JSON.stringify({ time: new Date().toISOString(), build, ...safeLoginDiagnostic(raw) }) + '\r\n'
+
       return enqueue(async () => {
-        try {
-          await append(current, previous, line)
-        } catch {
-          await mkdir(backup, { recursive: true })
-          await append(local, oldLocal, line)
-          throw new Error('桌面无法写入，登录诊断已保存在应用日志目录')
-        }
+        await mkdir(logDir, { recursive: true })
+        const size = await fileSize(current)
+
+        if (size && size + Buffer.byteLength(line) > limit) { await rename(current, previous) }
+        await appendFile(current, line, { encoding: 'utf8', mode: 0o600 })
       })
     },
-    export(ids: string[]) {
-      const selected = new Set(ids.map(diagnosticId).filter((id): id is string => Boolean(id)))
-      if (!selected.size) { throw new Error('没有有效的任务编号') }
+    export(ids: string[] | 'all', desktop: string) {
+      const selected = ids === 'all' ? null : new Set(ids.map(diagnosticId).filter((id): id is string => Boolean(id)))
+
+      if (selected && !selected.size) { throw new Error('没有有效的任务编号') }
+
       return enqueue(async () => {
         const rows: Array<{ time: string; line: string }> = []
-        for (const file of [previous, current, oldLocal, local]) {
+
+        for (const file of [previous, current]) {
           const size = await fileSize(file)
           if (!size || size > limit) { continue }
           for (const line of (await readFile(file, 'utf8')).split('\n')) {
@@ -63,18 +57,18 @@ export function createLoginLog(desktop: string, backup: string, build: string, l
             try {
               const raw = JSON.parse(line)
               const data = safeLoginDiagnostic(raw)
-              if (![data.run_id, data.command_id, data.batch_id].some(id => id && selected.has(id))) { continue }
+              if (selected && ![data.run_id, data.command_id, data.batch_id].some(id => id && selected.has(id))) { continue }
               const time = new Date(raw.time).toISOString()
               const version = typeof raw.build === 'string' && /^[\da-f.]{1,40}$/i.test(raw.build) ? raw.build : undefined
               rows.push({ time, line: JSON.stringify({ time, build: version, ...data }) })
             } catch {
-              // Ignore incomplete lines after a crash or edits to the desktop file.
+              // An interrupted write can leave an incomplete last line.
               continue
             }
           }
         }
         if (!rows.length) { return { count: 0 } }
-        const filename = basename + '-任务-' + Date.now() + '.txt'
+        const filename = basename + (selected ? '-任务-' : '-') + Date.now() + '.txt'
         // Events in the same millisecond must keep their original write order.
         rows.sort((a, b) => a.time.localeCompare(b.time))
         await writeFile(path.join(desktop, filename), rows.map(row => row.line).join('\r\n') + '\r\n',

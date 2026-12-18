@@ -1,7 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-export function LoginDiagnosticExport({ ids }: { ids: string[] }) {
+export function LoginDiagnosticExport({ ids }: { ids: string[] | 'all' }) {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const api = window.hermesDesktop?.loginDiagnostics
@@ -10,8 +10,10 @@ export function LoginDiagnosticExport({ ids }: { ids: string[] }) {
   const download = async () => {
     setBusy(true)
     try {
-      const result = await api.export([...new Set(ids)])
-      setStatus(result.count ? `已导出 ${result.count} 条记录到桌面：${result.filename}` : '本机没有找到这次任务的登录诊断记录。')
+      const result = await api.export(ids === 'all' ? 'all' : [...new Set(ids)])
+      const empty = ids === 'all' ? '本机暂无登录诊断记录。' : '本机没有找到这次任务的登录诊断记录。'
+
+      setStatus(result.count ? `已将 ${result.count} 条记录导出到桌面文件「${result.filename}」` : empty)
     } catch {
       setStatus('导出失败，请检查桌面文件夹的写入权限。')
     } finally {
