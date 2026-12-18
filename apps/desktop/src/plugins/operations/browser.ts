@@ -111,8 +111,9 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       throw new Error('当前网页不是任务目标平台')
     }
 
+    execution.login.begin(operation)
     const identity = await confirmLogin(
-      () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')})`), '网页脚本：登录识别', sleep),
+      () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')}, true)`), '网页脚本：登录识别', sleep),
       () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep,
       operation === 'account' ? async () => {
         await check()
@@ -226,6 +227,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
   try {
     const identity = await trace.step('account', async () => {
+      execution.login.begin('account')
       await navigate(`${HOME}/explore`)
 
       return page('account')

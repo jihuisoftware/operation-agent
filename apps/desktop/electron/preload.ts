@@ -624,6 +624,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
 
     return () => ipcRenderer.removeListener('hermes:connection:applied', listener)
   },
+  loginDiagnostics: {
+    record: data => ipcRenderer.invoke('hermes:login-diagnostics:record', data),
+    export: ids => ipcRenderer.invoke('hermes:login-diagnostics:export', ids)
+  },
   browserPower: {
     state: owner => ipcRenderer.invoke('hermes:browser-power:state', owner),
     begin: (entry, epoch) => ipcRenderer.invoke('hermes:browser-power:begin', entry, epoch),

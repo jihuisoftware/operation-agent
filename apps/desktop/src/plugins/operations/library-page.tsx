@@ -202,7 +202,7 @@ function HistoryContents({ ctx, data, readOnly, onError, refresh }: Omit<Content
     </>}
     <Records rows={data.task || []} />
     <CopyButton label="复制执行记录" text={JSON.stringify(data.runs, null, 2)} />
-    <Records rows={data.runs || []} />
+    <Records rows={data.runs || []} runs />
   </>
 }
 

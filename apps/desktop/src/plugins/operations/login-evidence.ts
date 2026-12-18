@@ -9,7 +9,7 @@ const negative = (observation: LoginObservation) => ['logged_out', 'verification
 
 /** One page must expose the same negative evidence over time; past login is never an override. */
 export class LoginEvidence {
-  private candidate: { scope: string; state: string; since: number } | null = null
+  private candidate: { scope: string; state: string; since: number; count: number } | null = null
 
   observe(observation: LoginObservation, scope: string): LoginObservation | null {
     if (observation.loading || !negative(observation)) {
@@ -20,12 +20,17 @@ export class LoginEvidence {
 
     const signal = observation.signal || observation.state
     if (!this.candidate || this.candidate.scope !== scope || this.candidate.state !== signal) {
-      this.candidate = { scope, state: signal, since: Date.now() }
+      this.candidate = { scope, state: signal, since: Date.now(), count: 0 }
     }
 
+    this.candidate.count++
     const delay = signal === 'login_button' ? STABLE_LOGIN_BUTTON_MS : STABLE_NEGATIVE_MS
 
     return Date.now() - this.candidate.since >= delay ? observation : null
+  }
+
+  progress() {
+    return { count: this.candidate?.count ?? 0, ms: this.candidate ? Date.now() - this.candidate.since : 0 }
   }
 
   reset() { this.candidate = null }
@@ -44,9 +49,20 @@ export async function confirmLogin(read: () => Promise<LoginObservation>, scope:
     execution.assert()
     const page = scope()
     const loadingVersion = execution.loadingVersion
-    const observation = await execution.wait(read, execution.remainingMs(), false, '账号观察复合步骤')
+    let observation: LoginObservation
+    try {
+      observation = await execution.wait(read, execution.remainingMs(), false, '账号观察复合步骤')
+    } catch (error) {
+      if (!execution.controller.signal.aborted) {
+        execution.login.error('SCRIPT_ERROR', error)
+        execution.login.abort('SCRIPT_ERROR', execution.dispatchState)
+      }
+      throw error
+    }
 
-    if (loadingVersion !== execution.loadingVersion || page !== scope()) {
+    const redirected = page !== scope()
+    if (loadingVersion !== execution.loadingVersion || redirected) {
+      if (redirected) { execution.login.page('redirect') }
       evidence.reset()
       blankSince = undefined
       waitingForIdentity = true
@@ -55,6 +71,7 @@ export async function confirmLogin(read: () => Promise<LoginObservation>, scope:
 
     if (negative(observation)) { waitingForIdentity = true }
     const confirmed = evidence.observe(observation, page)
+    execution.login.sample(observation, Boolean(confirmed), evidence.progress())
 
     blankSince = confirmed?.signal === 'blank' ? blankSince ?? execution.workNow() : undefined
     if (reloadBlank && !reloaded && blankSince !== undefined && execution.workNow() - blankSince >= BLANK_RELOAD_MS) {
@@ -64,15 +81,18 @@ export async function confirmLogin(read: () => Promise<LoginObservation>, scope:
       continue
     }
 
-    if (confirmed && confirmed.state !== 'unknown' && (confirmed.state !== 'logged_in' || !requireIdentity || confirmed.account_id)) {
-      execution.loginSignal = confirmed.signal
-      return confirmed
-    }
+    if (confirmed && (confirmed.state === 'unknown' ? !waitingForIdentity :
+      confirmed.state !== 'logged_in' || !requireIdentity || confirmed.account_id)) {
+      if (confirmed.state !== 'unknown') { execution.loginSignal = confirmed.signal }
+      const { state, account_id, signal } = confirmed
 
-    if (confirmed?.state === 'unknown' && !waitingForIdentity) { return confirmed }
+      return { state, account_id, ...(signal ? { signal } : {}) }
+    }
     await execution.wait(() => sleep(Math.max(0, Math.min(500, deadline - execution.workNow()))), 5000, false, '账号观察时钟')
   }
 
+  execution.login.error('LOGIN_TIMEOUT')
+  execution.login.abort('LOGIN_TIMEOUT', execution.dispatchState)
   execution.loginSignal = blankSince !== undefined ? 'blank' : 'timeout'
   const message = blankSince !== undefined ? '小红书页面仍为空白，请重新打开运营页面后再检查账号' :
     '登录状态仍未确认，请等待页面加载完成后手动继续'

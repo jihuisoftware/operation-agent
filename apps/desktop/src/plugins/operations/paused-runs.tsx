@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { LoginDiagnosticExport } from './login-diagnostic-export'
 import { type PauseOrigin, PauseOriginLink } from './pause-details'
 
 interface PausedRun extends PauseOrigin {
@@ -60,6 +61,7 @@ export function PausedRuns({ ctx }: { ctx: PluginContext }) {
     {runs.map(run => <div className="flex flex-wrap items-center gap-2" key={run.id}>
       <p>{run.day} · 已暂停：{run.error}</p>
       <PauseOriginLink pause={run} />
+      <LoginDiagnosticExport ids={[run.cause_run_id || run.id]} />
       <Button disabled={busy || run.can_resume === false} onClick={() => void resume(run)} variant="outline">检查账号并继续未完成步骤</Button>
       {run.can_resume === false && <p>{run.resume_reason}</p>}
     </div>)}

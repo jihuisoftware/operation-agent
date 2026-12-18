@@ -1,4 +1,5 @@
 import { WaitDiagnostics } from './browser-wait-diagnostics'
+import { diagnosticPlatform, LoginDiagnostics } from './login-diagnostics'
 import type { LoginObservation } from './login-state'
 import type { BrowserCommand, Guest } from './types'
 
@@ -16,6 +17,7 @@ let nextEpoch = 0
 export class BrowserExecution {
   readonly controller = new AbortController()
   readonly epoch = ++nextEpoch
+  readonly login: LoginDiagnostics
   dispatchState: DispatchState = 'not_started'
   quarantined = false
   private pendingGuest = 0
@@ -53,6 +55,7 @@ export class BrowserExecution {
   constructor(readonly command: BrowserCommand, readonly guest: Guest) {
     owners.get(guest)?.abort('网页执行已由新任务接管', 'BROWSER_UNAVAILABLE')
     owners.set(guest, this)
+    this.login = new LoginDiagnostics(guest, diagnosticPlatform(command), command)
   }
 
   assert() {
@@ -66,8 +69,11 @@ export class BrowserExecution {
     }
   }
 
-  abort(message: string, code: string) {
+  abort(message: string, code: string, source: 'task' | 'monitor' = 'task') {
     if (this.controller.signal.aborted || this.ended) { return }
+    if (['AUTH_REQUIRED', 'VERIFICATION_REQUIRED', 'ACCOUNT_CHANGED', 'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED'].includes(code)) {
+      this.login.abort(code, this.dispatchState, source)
+    }
     this.controller.abort(new BrowserExecutionError(message, code))
 
     if (this.pendingGuest > 0) {
@@ -76,13 +82,13 @@ export class BrowserExecution {
     }
   }
 
-  observe(state: string, account: string) {
-    if (state === 'logged_out') { this.abort('平台登录已失效，请重新登录后手动继续', 'AUTH_REQUIRED') }
+  observe(state: string, account: string, source: 'task' | 'monitor' = 'task') {
+    if (state === 'logged_out') { this.abort('平台登录已失效，请重新登录后手动继续', 'AUTH_REQUIRED', source) }
 
-    if (state === 'verification') { this.abort('平台要求安全验证，请完成验证后手动继续', 'VERIFICATION_REQUIRED') }
+    if (state === 'verification') { this.abort('平台要求安全验证，请完成验证后手动继续', 'VERIFICATION_REQUIRED', source) }
 
     if (state === 'logged_in' && this.command.payload.account_id && this.command.payload.account_id !== account) {
-      this.abort('当前登录账号不匹配，已停止执行', 'ACCOUNT_CHANGED')
+      this.abort('当前登录账号不匹配，已停止执行', 'ACCOUNT_CHANGED', source)
     }
   }
 
@@ -120,6 +126,7 @@ export class BrowserExecution {
         this.controller.signal.addEventListener('abort', aborted, { once: true })
         timer = setTimeout(() => {
           this.timeoutEvidence = this.waits.timeout(waitId)
+          if (label.includes('登录识别') || label.includes('账号观察')) { this.login.error('SCRIPT_TIMEOUT') }
           this.abort(remaining <= timeoutMs ? '网页任务已到期，已停止后续操作' : `${label}超时，已停止本次执行，请重新打开网页后手动继续`,
             remaining <= timeoutMs ? 'COMMAND_EXPIRED' : 'BROWSER_UNAVAILABLE')
         }, Math.min(remaining, timeoutMs))
@@ -159,6 +166,7 @@ export class BrowserExecution {
   }
 
   finish() {
+    this.login.finish()
     this.ended = true
 
     if (owners.get(this.guest) === this) { owners.delete(this.guest) }

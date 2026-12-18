@@ -1,6 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
 import { browserPowerWorking, installBrowserPower, sendPowerResume } from './browser-power'
+import { installLoginDiagnostics } from './login-diagnostics'
 import type { GatewayEndpoint } from './local-gateway'
 import { configurePythonGatewayTicketClient, createLocalGatewayDials, createStaleGatewayRestarter, ensureLocalGateway, gatewayOwnerProfile, localGatewayDial, nativeGatewayHttpHeaders, redialLocalGateway, runGatewayEnsure, runGatewayOwnerRestart } from './local-gateway'
 import { closeGatewayTicketBridges, createGatewayTicketResolver } from './local-gateway-python'
@@ -6256,6 +6257,7 @@ function registerPowerResumeListeners() {
   }
 
   powerResumeRegistered = true
+  installLoginDiagnostics(INSTALL_STAMP?.commit?.slice(0, 12) || app.getVersion())
   installBrowserPower(path.join(app.getPath('userData'), 'browser-executions.json'), updateStreamThrottleFromActiveWork)
 
   try {

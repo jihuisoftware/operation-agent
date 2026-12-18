@@ -1,12 +1,13 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 
+import { LoginDiagnosticExport } from './login-diagnostic-export'
 import { useMaterialRemoval } from './material-removal'
 import { DeleteIcon } from './delete-icon'
 import { AssetImage } from './asset-image'
 import type { RecordRow } from './types'
 
-export function Records({ rows }: { rows: RecordRow[] }) {
+export function Records({ rows, runs = false }: { rows: RecordRow[]; runs?: boolean }) {
   return (
     <div className="grid gap-2">
       {rows.length ? (
@@ -15,6 +16,7 @@ export function Records({ rows }: { rows: RecordRow[] }) {
             <summary>
               {String(row.title || row.name || row.stage || row.kind || row.id)} · {String(row.state || row.day || '')}
             </summary>
+            {runs && <LoginDiagnosticExport ids={[row.id]} />}
             <pre className="overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(row, null, 2)}</pre>
           </details>
         ))

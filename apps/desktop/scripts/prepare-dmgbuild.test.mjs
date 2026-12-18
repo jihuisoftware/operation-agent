@@ -6,11 +6,16 @@ import { test } from 'vitest'
 import { prepareDmgbuild } from './prepare-dmgbuild.mjs'
 import { packagingTargetArch } from './prepare-packaging-tools.mjs'
 
-test('packager selects either same-OS payload architecture but refuses foreign OS', () => {
-  for (const arch of ['x64', 'arm64']) assert.equal(packagingTargetArch(`${process.platform}-${arch}`), arch)
+test('packager requires a supported architecture on the host OS', () => {
+  assert.equal(packagingTargetArch(`${process.platform}-x64`), 'x64')
+  if (process.platform === 'win32') {
+    assert.throws(() => packagingTargetArch('win32-arm64'), /Windows x64/)
+  } else {
+    assert.equal(packagingTargetArch('darwin-arm64'), 'arm64')
+  }
   const foreign = process.platform === 'darwin' ? 'win32' : 'darwin'
-  assert.throws(() => packagingTargetArch(`${foreign}-arm64`), /same-OS/)
-  assert.throws(() => packagingTargetArch(`${process.platform}-ia32`), /same-OS/)
+  assert.throws(() => packagingTargetArch(`${foreign}-x64`), /same-OS/)
+  assert.throws(() => packagingTargetArch(`${process.platform}-ia32`), /Windows x64/)
 })
 
 test('explicit PM supplier is copied with paired Python; missing runtime fails before publication', () => {

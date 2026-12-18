@@ -29,6 +29,20 @@ export function pinnedPackageRoot(source, name) {
   return directory
 }
 
+// @electron/get otherwise fetches SHASUMS256.txt even on a cache hit. Use the
+// same lock-pinned manifest as Electron's own installer, including on cold builds.
+/** @param {string} source @param {string} version @param {string} target */
+export function pinnedElectronChecksums(source, version, target) {
+  const root = pinnedPackageRoot(source, 'electron')
+  const archive = `electron-v${version}-${target}.zip`
+  const checksums = JSON.parse(fs.readFileSync(path.join(root, 'checksums.json'), 'utf8'))
+  const digest = checksums[archive]
+  if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/i.test(digest)) {
+    throw new Error(`Missing pinned Electron SHA-256 for ${archive}`)
+  }
+  return { [archive]: digest }
+}
+
 /** @param {string} target @returns {'x64' | 'arm64'} */
 export function packagingTargetArch(target) {
   requireDesktopPlatform()
@@ -90,7 +104,8 @@ async function acquirePackagingTools({ source, out, cache, target, formats, buil
   const resourcesDir = path.join(source, 'apps/desktop', config.directories?.buildResources || 'build')
   const [archive, archiveTool, iconTools] = await Promise.all([
     electronGet.downloadElectronArtifactZip({ version: config.electronVersion, platformName: process.platform, arch: packagingTargetArch(target),
-      artifactName: 'electron', cacheDir: path.join(cache, 'electron') }),
+      artifactName: 'electron', cacheDir: path.join(cache, 'electron'),
+      options: { checksums: pinnedElectronChecksums(source, config.electronVersion, target) } }),
     sevenZip.getPath7za(), icons.getIconsToolsetPath(config.toolsets?.icons, resourcesDir),
   ])
   const electron = copyTool(archive, path.join(out, 'electron.zip'))

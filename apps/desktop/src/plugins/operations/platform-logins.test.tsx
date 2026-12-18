@@ -26,9 +26,22 @@ const response: PlatformLogins = {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   $loginWorker.set(null)
   $loginRequest.set(null)
   $loginNavigation.set(null)
+})
+
+it('exports recent login diagnostics only after the operator clicks export', async () => {
+  const save = vi.fn(async () => ({ count: 2, filename: 'diagnostics.txt' }))
+
+  vi.stubGlobal('hermesDesktop', { loginDiagnostics: { export: save } })
+  render(<PlatformLoginsPanel ctx={{ rest: async () => response } as unknown as PluginContext} owner={owner} />)
+  await screen.findByText('已登录')
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '导出登录诊断' }))
+  await screen.findByText(/diagnostics\.txt/)
+  expect(save).toHaveBeenCalledExactlyOnceWith('all')
 })
 
 it('opens the current account history on demand and pages through task and platform changes', async () => {
