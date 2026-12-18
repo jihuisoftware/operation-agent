@@ -62,6 +62,9 @@ def analyze(store, policy, day, version):
                   coverage=batches['coverage'],
                   detail=f'已分析 {len(covered)}/{len(public) + len(private)} 项证据，形成 {len(findings)} 条结论；未覆盖 {pending} 项；复用已完成证据 {batches["reused"]} 项',
                   state='needs_attention' if pending or not findings else 'completed')
+    comparisons = sum(item.get('analysis_origin') == 'comparison' for item in findings)
+    if comparisons:
+        report['detail'] += f'。其中 {comparisons} 条结论对比了不同批次的证据'
     if batches['coverage']['mode'] == 'sample':
         report['detail'] += '；快速抽样验证，最多新增分析 1 批，未覆盖部分不代表已完成'
     if batches['errors']:

@@ -103,38 +103,13 @@ def test_failed_session_closed_and_resume_uses_saved_outline_in_fresh_history(tm
 
 
 def test_agent_keeps_the_prompt_prefix_through_the_real_turn_loop(tmp_path, monkeypatch):
-    from openai.types.chat import ChatCompletion
+    from tests.plugins.operations_support import record_agent_requests
 
     store, policy, day = configured(tmp_path, monkeypatch)
-    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: {"model": {"default": "fixture"}})
-    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", lambda **_: {
-        "provider": "custom", "api_mode": "chat_completions", "api_key": "fixture", "base_url": "http://127.0.0.1:1/v1",
-    })
     monkeypatch.setattr(content, "check_content", lambda *_: {"pass": True, "reason": "可核对"})
-    requests = []
-
-    def transport(request):
-        assert not request.get("tools")
-        messages = request["messages"]
-        requests.append(json.loads(json.dumps(messages)))
-        data = json.loads(messages[-1]["content"])
-        result = editorial_outline(data) if len(requests) == 1 else draft()
-        return ChatCompletion(
-            id="fixture", model="fixture", created=0, object="chat.completion",
-            choices=[{"index": 0, "finish_reason": "stop",
-                      "message": {"role": "assistant", "content": json.dumps(result)}}],
-            usage={"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
-        )
-
-    original = writing_agent._create
-
-    def create(*args):
-        agent = original(*args)
-        agent._disable_streaming = True
-        agent._interruptible_api_call = transport
-        return agent
-
-    monkeypatch.setattr(writing_agent, "_create", create)
+    requests = record_agent_requests(
+        monkeypatch, lambda data: editorial_outline(data) if data["writing_stage"] == "writing_outline" else draft()
+    )
     assert content.produce_content(store, policy, day, 1)["ready"]
     plan, writing = requests
     assert writing[:len(plan)] == plan

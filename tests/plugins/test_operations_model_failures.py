@@ -10,7 +10,7 @@ import pytest
 from plugins.operations import analytics, industry, model, organization
 from plugins.operations.policy import DEFAULT, local_day
 from plugins.operations.store import Store
-from tests.plugins.operations_support import organized_response
+from tests.plugins.operations_support import mock_industry_transport, organized_response
 
 
 def busy():
@@ -38,6 +38,7 @@ def test_service_failure_retains_partial_organization_and_analysis(tmp_path, mon
         return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))])
 
     monkeypatch.setattr('agent.auxiliary_client.call_llm', provider)
+    mock_industry_transport(monkeypatch, provider)
     result = organization.organize(store, policy, day, 1)
     assert result['added'] == result['usable'] == 4 and result['pending'] == 6
     assert '503' in result['detail'] and '繁忙' in result['detail']

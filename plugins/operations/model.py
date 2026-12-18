@@ -37,22 +37,23 @@ def reserve_call(store, policy, day, *, manual=False):
     return budget_id
 
 
-def generate(store, policy, day, instruction, data, *, image_parts=(), manual=False, completion=None, probe=None, lane=None, output_limit=MAX_OUTPUT_TOKENS):
+def generate(store, policy, day, instruction, data, *, image_parts=(), manual=False, completion=None, probe=None, lane=None, output_limit=MAX_OUTPUT_TOKENS, evidence_only=False):
     from .model_auth import guard
     lane = lane or ('vision' if image_parts else 'text')
-    if not probe:
+    if not probe and not evidence_only:
         from .operator_research import memory_input
         data = memory_input(store, day, instruction, data)
-    if getattr(store, 'flow_inputs', None) and not probe:
+    usage_input = data
+    if getattr(store, 'flow_inputs', None) and not probe and not evidence_only:
         data = {'input':data, 'workflow_outputs':store.flow_inputs}
     stamp = guard(store,lane,probe)
     budget_id = reserve_call(store, policy, day, manual=manual)
     from .model_trace import traced
-    return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, probe=probe, output_limit=output_limit),
+    return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, usage_input=usage_input, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, probe=probe, output_limit=output_limit),
                   options={'timeout_seconds': REQUEST_TIMEOUT, 'max_output_tokens': 64 if probe else min(output_limit, MAX_OUTPUT_TOKENS)})
 
 
-def _generate_response(store, day, instruction, data, budget_id, *, image_parts=(), completion=None, lane, stamp, probe, output_limit):
+def _generate_response(store, day, instruction, data, budget_id, *, usage_input, image_parts=(), completion=None, lane, stamp, probe, output_limit):
     from agent.auxiliary_client import call_llm
     from .model_budget_ledger import settle
     from agent.token_tracking import close_task
@@ -65,7 +66,7 @@ def _generate_response(store, day, instruction, data, budget_id, *, image_parts=
     started = scheduling.clock_sample()
     try:
         from .operator_evidence import record_usage
-        record_usage(store, day, data["input"] if getattr(store, "flow_inputs", None) and not probe else data)
+        record_usage(store, day, usage_input)
         store.progress("正在生成或核对内容", {"task": instruction[:120]})
         context = begin(store, store.current_run_id or budget_id, task_id=budget_id)
         from .model_budget_recovery import attach

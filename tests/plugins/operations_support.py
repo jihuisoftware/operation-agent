@@ -78,6 +78,13 @@ def mock_writing_session(monkeypatch, provider):
     monkeypatch.setattr(content, 'TextSession', lambda: Mock(history=None, side_effect=provider))
 
 
+def mock_industry_transport(monkeypatch, provider):
+    from unittest.mock import Mock
+    from plugins.operations import industry_batches
+
+    monkeypatch.setattr(industry_batches, 'TextSession', lambda: Mock(side_effect=provider))
+
+
 def mock_writer_transport(monkeypatch, provider):
     import json
     from types import SimpleNamespace
@@ -92,6 +99,7 @@ def mock_writer_transport(monkeypatch, provider):
                                usage={'total_tokens': 20})
 
     mock_writing_session(monkeypatch, respond)
+    mock_industry_transport(monkeypatch, provider)
     monkeypatch.setattr(comment_generation, 'complete', provider)
 
 
@@ -120,3 +128,40 @@ def approve_due(store, identity):
     assert release["reviewer"] == "human"
     assert datetime.fromisoformat(release["publish_at"]) <= store.execution_now
     return release
+
+
+def record_agent_requests(monkeypatch, respond):
+    """Run real Hermes turns with a local simulated transport and capture wire messages."""
+    import json
+    from plugins.operations import writing_agent
+    from openai.types.chat import ChatCompletion
+
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: {"model": {"default": "fixture"}})
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", lambda **_: {
+        "provider": "custom", "api_mode": "chat_completions", "api_key": "fixture", "base_url": "http://127.0.0.1:1/v1",
+    })
+    requests = []
+
+    def transport(request):
+        assert not request.get("tools")
+        messages = request["messages"]
+        requests.append(json.loads(json.dumps(messages)))
+        data = json.loads(messages[-1]["content"])
+        result = respond(data)
+        return ChatCompletion(
+            id="fixture", model="fixture", created=0, object="chat.completion",
+            choices=[{"index": 0, "finish_reason": "stop",
+                      "message": {"role": "assistant", "content": json.dumps(result)}}],
+            usage={"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        )
+
+    original = writing_agent._create
+
+    def create(*args):
+        agent = original(*args)
+        agent._disable_streaming = True
+        agent._interruptible_api_call = transport
+        return agent
+
+    monkeypatch.setattr(writing_agent, "_create", create)
+    return requests

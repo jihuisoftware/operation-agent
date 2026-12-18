@@ -32,7 +32,7 @@ def test_industry_resumes_successful_batches_after_restart(tmp_path, monkeypatch
     assert len(store.objects('analytics_report')[0]['evidence']) == 45
     attempts = []
 
-    def generate(*args):
+    def generate(*args, **kwargs):
         ids = {row['id'] for row in args[-1]['evidence']}
         attempts.append(ids)
         if len(attempts) == 2:
@@ -64,7 +64,7 @@ def test_industry_retries_failed_batch_and_invalidates_changed_scope(tmp_path, m
     analytics.analyze(store, policy, day, 1)
     attempts = []
 
-    def generate(*args):
+    def generate(*args, **kwargs):
         attempts.append(args[-1])
         if len(attempts) == 1:
             raise TimeoutError('首次批次超时')
@@ -78,7 +78,8 @@ def test_industry_retries_failed_batch_and_invalidates_changed_scope(tmp_path, m
     industry.analyze(store, policy, day, 1)
     report = store.objects('industry_report')[0]
     assert report['pending'] == 0 and report['model_calls'] == 1
-    assert attempts[0] == attempts[2]
+    assert attempts[0]['evidence'] == attempts[2]['evidence']
+    assert attempts[2]['prior_findings'][0]['evidence_ids'] == [attempts[1]['evidence'][0]['id']]
     assert len(report['findings']) == 2
     store.run_options = None
     analysis_config.configure(store, {'version': 0, 'config': {'region': '华东'}})
