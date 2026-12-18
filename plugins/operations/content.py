@@ -8,6 +8,7 @@ from .organization import production_evidence
 from .outcomes import StageSkipped
 from . import model_inputs as inputs
 from .store import encoded
+from .agent_tools import AgentTools
 from .writing_agent import TextSession
 
 
@@ -97,7 +98,7 @@ def check_content(store, policy, day, version, content, sources):
 
 def produce_content(store, policy, day, version):
     # One live manuscript owns its history. A retry restores only validated checkpoints.
-    with closing(TextSession()) as session:
+    with closing(TextSession(AgentTools(store, policy, day, "content"))) as session:
         return _produce_content(store, policy, day, version, session)
 
 

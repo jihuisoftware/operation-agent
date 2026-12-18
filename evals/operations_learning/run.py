@@ -13,6 +13,12 @@ from unittest.mock import patch
 def response(payload):
     from openai.types.chat import ChatCompletion
 
+    message = {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}
+    if "search" in payload:
+        message = {"role": "assistant", "content": None, "tool_calls": [{
+            "id": f"search_{payload['search']}", "type": "function",
+            "function": {"name": "ops_learn_search", "arguments": json.dumps(payload)},
+        }]}
     return ChatCompletion(
         id="fixture",
         model="fixture",
@@ -21,11 +27,8 @@ def response(payload):
         choices=[
             {
                 "index": 0,
-                "finish_reason": "stop",
-                "message": {
-                    "role": "assistant",
-                    "content": json.dumps(payload, ensure_ascii=False),
-                },
+                "finish_reason": "tool_calls" if "tool_calls" in message else "stop",
+                "message": message,
             }
         ],
         usage={"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
@@ -77,7 +80,8 @@ class Replay:
         return response({"findings": rows})
 
     def transport(self, request):
-        if request.get("tools"):
+        names = {tool["function"]["name"] for tool in request.get("tools", [])}
+        if names != {"ops_learn_search", "ops_source_search", "ops_source_read"}:
             raise AssertionError("研究会话出现通用工具")
         return self.scripted(request["messages"])
 
@@ -185,7 +189,7 @@ def run_case(root, case, arm, live):
         "detail": detail,
         "queries": replay.queries,
         "attempts": result["attempted"],
-        "calls": len(usage),
+        "calls": result.get("rounds") or len(usage),
         "tokens": sum(usage) if live and None not in usage else None,
         "seconds": round(elapsed, 3),
     }

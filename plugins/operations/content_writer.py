@@ -1,5 +1,6 @@
 """Evidence-bound editorial planning, checkpointed drafting and targeted text revision."""
 
+from functools import partial
 import hashlib
 import time
 
@@ -10,6 +11,7 @@ from .model import generate
 from .model_errors import ModelOutputError
 from .outcomes import StageSkipped
 from .store import encoded
+from .agent_tools import AgentTools
 from .writing_agent import complete
 
 # The agent fixes the system prompt on its first turn. Stage instructions travel with each request.
@@ -251,7 +253,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
 def revise(session, store, policy, day, data):
     # A separately scheduled repair has no live production session.
     return turn(
-        session if session is not None else complete,
+        session if session is not None else partial(complete, access=AgentTools(store, policy, day, "content")),
         store,
         policy,
         day,

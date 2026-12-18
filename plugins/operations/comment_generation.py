@@ -1,5 +1,7 @@
 """Prompt and generation path for proactive comments on selected notes."""
 
+from functools import partial
+from .agent_tools import AgentTools
 from .writing_agent import complete
 
 CHAT_STYLE = "像平时聊天那样直接回应，短句之间可用空格，句尾句号可省。真正需要提问时保留问号。避免客服套话和机械追问。"
@@ -17,7 +19,7 @@ INSTRUCTION = CHAT_STYLE + (
 )
 
 
-def generate_proposals(store, policy, day, kind, candidates):
+def generate_proposals(store, policy, day, kind, candidates, *, account=None):
     from .debug_authorization import model_policy
     from .workflow import generate
 
@@ -33,5 +35,5 @@ def generate_proposals(store, policy, day, kind, candidates):
         day,
         INSTRUCTION + "参考资料只用于理解话题，不要借题推销或把未验证见闻写成事实。",
         data,
-        completion=complete,
+        completion=partial(complete, access=AgentTools(store, policy, day, "comment", account=account)),
     )

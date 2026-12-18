@@ -22,7 +22,13 @@ def _group(groups, stage):
 def consumption(scope):
     stages = {row['id']: row['stage'] for row in scope.runs}
     groups, budgets = {}, {}
+    followups = Counter()
     for event in scope.events:
+        if event['kind'] == 'agent_followups':
+            # Extra requests share their originating turn's token receipt.
+            data = json.loads(event['data'])
+            followups[stages.get(data.get('run_id'), '其他')] += data['count']
+            continue
         if event['kind'] not in {'model_call', 'usage', 'image_call', 'image_usage'}:
             continue
         data = json.loads(event['data'])
@@ -53,7 +59,7 @@ def consumption(scope):
     rows = []
     for stage, group in groups.items():
         missing = group['unknown'] + max(0, group['calls'] - group['receipts'])
-        rows.append(f"- {LABELS.get(stage, stage)}：调用 {max(group['calls'], group['receipts'])} 次，已知 Token {group['tokens']:,}" +
+        rows.append(f"- {LABELS.get(stage, stage)}：调用 {max(group['calls'], group['receipts']) + followups[stage]} 次，已知 Token {group['tokens']:,}" +
                     (f"，另有 {missing} 次用量待核对" if missing else ''))
     total = sum(row['tokens'] for row in groups.values())
     return [f'已知 Token 合计：{total:,}；缺失回执不按零用量处理。', *rows]

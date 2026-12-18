@@ -1,0 +1,140 @@
+"""Execution-local tools for one operations session. Never inherit the general operations toolset."""
+
+from contextlib import ExitStack
+from functools import partial
+import json
+from threading import Lock
+from uuid import uuid4
+
+from . import agent_evidence as evidence
+
+TEXT = {"type": "string", "minLength": 1, "maxLength": 160}
+SEARCH = {"query": TEXT}
+LOOKUP = {"id": TEXT}
+TOOLS = {
+    "ops_source_search": ("按关键词在当前任务允许的资料中查找片段。", SEARCH, evidence.search),
+    "ops_source_read": (
+        "按已提供的来源 ID 核对正文，可用 query 定位原文。",
+        {**LOOKUP, **SEARCH},
+        evidence.read,
+    ),
+    "ops_published": ("按关键词查找已发布文章，供去重，不能作为新证据。", SEARCH, evidence.published),
+    "ops_note_detail": ("按本轮候选 ID 核对笔记详情。", LOOKUP, evidence.note),
+    "ops_comment_history": ("按候选 ID 查询本账号已确认的主动评论，避免重复。", LOOKUP, evidence.comments),
+    "ops_industry_history": (
+        "按关键词查找同权限、证据仍有效的历史分析，仅供对照。",
+        SEARCH,
+        evidence.history,
+    ),
+    "ops_verify_public": (
+        "按从 1 开始的公开关键词编号核对外部资料，仅供参考，不新增可引用 ID。",
+        {"index": {"type": "integer", "minimum": 1}},
+        evidence.verify,
+    ),
+    "ops_learn_search": (
+        "选择 options 的 search 编号补充公开证据。可指定 reads 和 public_terms 中的 keywords。",
+        {
+            "search": {"type": "integer"},
+            "reads": {"type": "integer"},
+            "keywords": {"type": "array", "items": TEXT, "maxItems": 3},
+        },
+        evidence.learn,
+    ),
+}
+SOURCES = ("ops_source_search", "ops_source_read")
+ROLES = {
+    "content": (*SOURCES, "ops_published"),
+    "learn": (*SOURCES, "ops_learn_search"),
+    "comment": ("ops_note_detail", "ops_comment_history"),
+    "industry_public": (*SOURCES, "ops_industry_history"),
+    "industry_internal": ("ops_source_search", "ops_industry_history"),
+}
+
+
+class AgentTools:
+    def __init__(self, store, policy, day, role, *, research=None, analytics=None, account=None):
+        self.store, self.policy, self.day = store, policy, day
+        self.role, self.research, self.analytics, self.account = role, research, analytics, account
+        self.toolset = "operations_" + role + "_read"
+        self.names = ROLES[role]
+        self.verified = False
+        self.remaining = 0
+        if role == "industry_public" and policy["modules"].get("research"):
+            self.terms = [term for term in policy["keywords"] if term.strip() and len(term) <= 80][:16]
+            if self.terms:
+                self.names += ("ops_verify_public",)
+        self.scope = "ops-" + uuid4().hex
+        self.cleanup = ExitStack()
+        self.lock = Lock()
+
+    def register(self):
+        from tools.registry import registry
+
+        for name in self.names:
+            description, properties, _ = TOOLS[name]
+            if name == "ops_verify_public":
+                description += "可选关键词 " + json.dumps(dict(enumerate(self.terms, 1)), ensure_ascii=False)
+            schema = {
+                "name": name,
+                "description": description,
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": [next(iter(properties))],
+                    "additionalProperties": False,
+                },
+            }
+            registry.register(name, self.toolset, schema, partial(self.dispatch, name), scope=self.scope)
+            entry = registry.snapshot_registration(name, scope=self.scope)
+            if entry is None:
+                raise ValueError("运营会话工具未注册")
+            self.cleanup.callback(registry.restore_registration, name, entry, None, scope=self.scope)
+
+    def begin(self, message, agent):
+        self.agent = agent
+        data = json.loads(message)
+        self.data = data["input"] if "workflow_outputs" in data else data
+        self.remaining = 3
+
+    def dispatch(self, name, args, **kwargs):
+        from .collection_ledger import check
+
+        with self.lock:
+            if (
+                not self.remaining
+                or name not in self.names
+                or self.agent._api_call_count >= self.agent.max_iterations
+            ):
+                return json.dumps({"error": "当前任务无此权限或工具次数已用完"}, ensure_ascii=False)
+            self.remaining -= 1
+            _, properties, handler = TOOLS[name]
+            try:
+                check(self.store, self.policy)
+                if self.analytics is not None:
+                    from .industry_batches import check_current
+
+                    check_current(
+                        self.store, self.analytics, self.policy, self.day, self.analytics["version"]
+                    )
+                _validate(properties, args)
+                result = handler(self, args)
+            except ValueError:
+                result = {"error": "参数无效、资料不可用或授权已变化"}
+            return json.dumps(result, ensure_ascii=False)
+
+
+def _validate(properties, args):
+    if not isinstance(args, dict) or set(args) - properties.keys() or next(iter(properties)) not in args:
+        raise ValueError
+    for key, value in args.items():
+        kind = properties[key]["type"]
+        if kind == "string" and (not isinstance(value, str) or not 0 < len(value.strip()) <= 160):
+            raise ValueError
+        if kind == "integer" and type(value) is not int:
+            raise ValueError
+        if kind == "array" and (
+            not isinstance(value, list)
+            or len(value) > 3
+            or not all(isinstance(word, str) and 0 < len(word) <= 160 for word in value)
+        ):
+            raise ValueError

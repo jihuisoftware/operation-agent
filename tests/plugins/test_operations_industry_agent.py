@@ -13,7 +13,7 @@ from tests.plugins.test_operations_incremental_cache import configured
 def record_agents(monkeypatch, reply):
     agents = []
 
-    def create(system, max_tokens, timeout):
+    def create(system, max_tokens, timeout, access):
         agent = Mock(history=[], turns=[], session_total_tokens=0)
         agents.append(agent)
 
@@ -137,7 +137,15 @@ def test_real_agent_loop_switches_from_public_documents_to_metrics_then_resets(t
     body, _ = import_csv(store, f"日期,销售额,销量\n{day},7654321,678912\n", dedupe=False, public_metrics=["revenue"])
     business_store.confirm(store, body)
     analytics.analyze(store, policy, day, 1)
-    requests = record_agent_requests(monkeypatch, lambda data: compare(data, 0))
+    def expected(messages):
+        tools = {"ops_source_search", "ops_industry_history"}
+        if json.loads(messages[-1]["content"])["visibility"] == "public":
+            tools.add("ops_source_read")
+            if policy["modules"]["research"] and policy["keywords"]:
+                tools.add("ops_verify_public")
+        return tools
+
+    requests = record_agent_requests(monkeypatch, lambda data: compare(data, 0), expected_tools=expected)
     industry.analyze(store, policy, day, 1)
     documents, metrics, private = requests
     assert metrics[:len(documents)] == documents

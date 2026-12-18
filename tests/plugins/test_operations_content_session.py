@@ -15,7 +15,7 @@ def record_sessions(monkeypatch, replies):
     sessions = []
     outputs = iter(replies)
 
-    def create(system, max_tokens, timeout):
+    def create(system, max_tokens, timeout, access):
         agent = Mock(session_total_tokens=0, turns=[], system=system, history=[])
         sessions.append(agent)
 
@@ -108,7 +108,8 @@ def test_agent_keeps_the_prompt_prefix_through_the_real_turn_loop(tmp_path, monk
     store, policy, day = configured(tmp_path, monkeypatch)
     monkeypatch.setattr(content, "check_content", lambda *_: {"pass": True, "reason": "可核对"})
     requests = record_agent_requests(
-        monkeypatch, lambda data: editorial_outline(data) if data["writing_stage"] == "writing_outline" else draft()
+        monkeypatch, lambda data: editorial_outline(data) if data["writing_stage"] == "writing_outline" else draft(),
+        expected_tools={"ops_source_search", "ops_source_read", "ops_published"},
     )
     assert content.produce_content(store, policy, day, 1)["ready"]
     plan, writing = requests

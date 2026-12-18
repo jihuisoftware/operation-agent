@@ -10,6 +10,7 @@ from ..model_budget import quota_exempt, remaining_calls
 from ..model_budget_ledger import TokenBudgetReached, budget_days
 from ..operator_evidence import passages
 from ..source_library import available_sources
+from ..agent_tools import AgentTools
 from ..writing_agent import TextSession
 from .retrieval import Focus
 
@@ -19,11 +20,11 @@ MAX_READS = 3
 
 DECIDE = (
     "你负责专项研究。先判断现有证据能否回答问题，证据够时直接给结论。"
-    "每轮只能返回一种 JSON 对象。需要补证时，选择 options 中一个尚未使用的检索编号，"
+    "每轮只能返回一种 JSON 对象。需要补证时优先调用 ops_learn_search，工具不可用时选择 options 中一个尚未使用的检索编号，"
     '返回 {"search":编号,"reads":读取篇数}，两项只用整数。'
     "如需聚焦某一条件，可用 keywords 数组从 public_terms 选最多三个词补充本次检索。"
     "不生成网址，不得提供列表外的词。"
-    "依据 last_search 和新增 sources 调整方向，首次尽量只读一篇，为交叉核对留额度。"
+    "依据 last_search 和新增 sources 调整方向，首次尽量只读一篇，为交叉核对留额度。核对原文时以 citation_passage 为引用依据。"
     "需要本人记录、私有信息或实时人工确认时不要联网，直接说明缺口。"
     "options 为空时必须结束。结束时仅返回 findings 和可选的 missing，"
     "只能引用已收到且仍在 allowed_ids 中的来源。"
@@ -49,13 +50,18 @@ def collect_public(store, policy, day, focus, queries, limit):
 
 def public_sources(store, policy, day, *, queries=()):
     # Limit initial recall to today's material and explicitly pinned history.
+    from ..recycle_materials import marker, url_key
+
     sources = available_sources(store, policy, day, include_history=bool(queries))
+    with store.connection() as db:
+        hidden = {row[0] for row in db.execute("SELECT id FROM objects WHERE kind='source_block'")}
     return [
         s
         for s in sources
         if s.get("visibility", "public") == "public"
         and not s.get("debug_id")
         and not s.get("revoked")
+        and (not hidden or marker("source-block", url_key(s.get("url"))) not in hidden)
         and s.get("scope_topic", policy["topic"]) == policy["topic"]
         and (
             not queries or any(o.get("query") in queries for o in s.get("origins", []))
@@ -63,25 +69,27 @@ def public_sources(store, policy, day, *, queries=()):
     ]
 
 
-def unchanged(db, evidence, policy, day, gap):
-    """Check the cited snapshot again under the same lock used for saving findings."""
+def _current_source(db, original, policy, day, gap, focus):
     from ..recycle_materials import blocked
 
+    row = db.execute("SELECT data FROM objects WHERE id=? AND kind='source'", (original["id"],)).fetchone()
+    if not row:
+        return None
+    source = {**json.loads(row[0]), "id": original["id"]}
+    topic = source.get("scope_topic", policy["topic"])
+    same_topic = db.execute("SELECT ? COLLATE ops_topic=?", (topic, policy["topic"])).fetchone()[0]
+    if not same_topic or source.get("debug_id") or blocked(db, source.get("url")):
+        return None
+    if passages([source], day, gap["question"], relevance=focus.passage) != [original]:
+        return None
+    return source
+
+
+def unchanged(db, evidence, policy, day, gap):
+    """Check the cited snapshot again under the same lock used for saving findings."""
     focus = Focus(policy, gap)
-    for key, original in evidence.items():
-        row = db.execute(
-            "SELECT data FROM objects WHERE id=? AND kind='source'", (key,)
-        ).fetchone()
-        if not row:
-            return False
-        source = {**json.loads(row[0]), "id": key}
-        if source.get("debug_id") or blocked(db, source.get("url")):
-            return False
-        if passages([source], day, gap["question"], relevance=focus.passage) != [
-            original
-        ]:
-            return False
-    return True
+    return all(key == row["id"] and _current_source(db, row, policy, day, gap, focus)
+               for key, row in evidence.items())
 
 
 class Research:
@@ -152,6 +160,38 @@ class Research:
         )
         return rows
 
+    def lookup(self, identity):
+        if identity not in self.evidence or self.stop_reason():
+            raise ValueError
+        with self.store.connection() as db:
+            source = _current_source(db, self.evidence[identity], self.policy, self.day, self.gap, self.focus)
+            if not source:
+                raise ValueError
+            return source
+
+    def local_search(self, query):
+        if self.stop_reason():
+            raise ValueError
+        sources = public_sources(self.store, self.policy, self.day)
+        matches = [row for row in sources if query.casefold() in
+                   (str(row.get("title") or "") + row.get("text", "")).casefold()]
+        rows = passages(matches, self.day, self.gap["question"], limit=3, relevance=self.focus.passage)
+        self.evidence.update((row["id"], row) for row in rows)
+        self.counts["relevant"] = len(self.evidence)
+        return {"sources": rows, "allowed_ids": list(self.evidence)}
+
+    def tool_search(self, args, offered):
+        key = args["search"]
+        if (type(key) is not int or key not in self.options or not any(o["id"] == key for o in offered)
+                or self.counts["searches"] >= MAX_SEARCHES or not self.remaining_reads() or self.stop_reason()):
+            raise ValueError
+        rows = self.search(key, args)
+        remaining = self.remaining_reads()
+        options = [o for o in offered if o["id"] in self.options] if (
+            remaining and self.counts["searches"] < MAX_SEARCHES) else []
+        return {"sources": rows, "allowed_ids": list(self.evidence), "last_search": self.last,
+                "remaining_reads": remaining, "options": options}
+
     def turn(self, session, instruction, rows, options):
         data = {
             "sources": rows,
@@ -190,7 +230,7 @@ class Research:
         )
 
     def run(self, instruction):
-        with closing(TextSession()) as session:
+        with closing(TextSession(AgentTools(self.store, self.policy, self.day, "learn", research=self))) as session:
             return self._run(session, instruction)
 
     def stop_reason(self):
@@ -212,11 +252,11 @@ class Research:
 
     def _run(self, session, instruction):
         rows = self.gather()
-        for index in range(MAX_ROUNDS):
+        while self.counts["rounds"] < MAX_ROUNDS:
             if reason := self.stop_reason():
                 return None, reason
             remaining = min(
-                MAX_ROUNDS - index, remaining_calls(self.store, self.policy, self.day)
+                MAX_ROUNDS - self.counts["rounds"], remaining_calls(self.store, self.policy, self.day)
             )
             can_search = (
                 remaining > 1
@@ -226,11 +266,15 @@ class Research:
             options = self.options if can_search else {}
             if not options and not self.evidence:
                 return None, self.empty_reason()
+            session.iterations = remaining
             result = self.turn(session, instruction, rows, options)
+            self.counts["rounds"] += session.followups
             if "search" not in result:
                 return result, ""
             key = result["search"]
-            if type(key) is not int or key not in options or "findings" in result:
+            if (type(key) is not int or key not in options or "findings" in result
+                    or self.counts["rounds"] >= MAX_ROUNDS or self.counts["searches"] >= MAX_SEARCHES
+                    or not self.remaining_reads()):
                 return None, "检索选择无效或超出本轮额度"
             if reason := self.stop_reason():
                 return None, reason

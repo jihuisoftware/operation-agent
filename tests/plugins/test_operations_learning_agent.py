@@ -117,7 +117,7 @@ def test_agent_changes_direction_and_only_cites_observed_sources(session):
     agent.decide = decide
     operator_learning.learn(store, policy, DAY)
     assert len(turns) == 3 and constructor.call_count == 1
-    assert constructor.call_args.kwargs["enabled_toolsets"] == []
+    assert constructor.call_args.kwargs["enabled_toolsets"] == ["operations_learn_read"]
     agent.close.assert_called_once()
     assert searches == [
         turns[0]["options"][0]["query"],
@@ -237,3 +237,28 @@ def test_no_extra_search_after_daily_tokens_are_spent(session):
     agent.decide = lambda data: {"search": 1}
     detail = operator_learning.learn(store, policy, DAY)
     assert "额度" in detail and len(turns) == 1 and searches == []
+
+
+def test_learning_tools_only_admit_relevant_public_text_and_recheck_on_read(session):
+    from types import SimpleNamespace
+    from plugins.operations.agent_tools import AgentTools
+    from plugins.operations.learning.research import Research
+
+    store, policy, _, _, _, searches, _ = session
+    for key, visibility, body in (
+        ("public", "public", GOOD),
+        ("private", "internal", GOOD + "私有记录"),
+        ("noise", "public", "开发者分享了访谈记录。"),
+    ):
+        store.put("source", {"day": DAY, "title": "访谈", "text": body, "visibility": visibility,
+                             "url": "https://example.org/" + key, "scope_topic": policy["topic"]}, key)
+    research = Research(store, policy, DAY, store.learning_gap)
+    access = AgentTools(store, policy, DAY, "learn", research=research)
+    access.begin('{"options":[]}', SimpleNamespace(_api_call_count=1, max_iterations=3))
+    result = json.loads(access.dispatch("ops_source_search", {"query": "访谈"}))
+    assert result["allowed_ids"] == ["public"]
+    assert json.loads(access.dispatch("ops_source_read", {"id": "public"}))["citation_passage"]["text"] == GOOD
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_set(data,'$.revoked',1) WHERE id='public'")
+    assert "error" in json.loads(access.dispatch("ops_source_read", {"id": "public"}))
+    assert not searches

@@ -75,14 +75,14 @@ def mock_writing_session(monkeypatch, provider):
     from unittest.mock import Mock
     from plugins.operations import content
 
-    monkeypatch.setattr(content, 'TextSession', lambda: Mock(history=None, side_effect=provider))
+    monkeypatch.setattr(content, 'TextSession', lambda access: Mock(history=None, side_effect=provider))
 
 
 def mock_industry_transport(monkeypatch, provider):
     from unittest.mock import Mock
     from plugins.operations import industry_batches
 
-    monkeypatch.setattr(industry_batches, 'TextSession', lambda: Mock(history=None, side_effect=provider))
+    monkeypatch.setattr(industry_batches, 'TextSession', lambda access: Mock(history=None, followups=0, side_effect=provider))
 
 
 def mock_writer_transport(monkeypatch, provider):
@@ -130,7 +130,7 @@ def approve_due(store, identity):
     return release
 
 
-def record_agent_requests(monkeypatch, respond):
+def record_agent_requests(monkeypatch, respond, *, expected_tools=()):
     """Run real Hermes turns with a local simulated transport and capture wire messages."""
     import json
     from plugins.operations import writing_agent
@@ -143,15 +143,26 @@ def record_agent_requests(monkeypatch, respond):
     requests = []
 
     def transport(request):
-        assert not request.get("tools")
+        names = {tool["function"]["name"] for tool in request.get("tools", [])}
+        if callable(expected_tools):
+            assert names == expected_tools(request["messages"])
+        else:
+            assert names == set(expected_tools)
         messages = request["messages"]
         requests.append(json.loads(json.dumps(messages)))
         data = json.loads(messages[-1]["content"])
         result = respond(data)
+        message = {"role": "assistant", "content": json.dumps(result)}
+        if isinstance(result, tuple):
+            name, args = result
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"call_{len(requests)}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }]}
         return ChatCompletion(
             id="fixture", model="fixture", created=0, object="chat.completion",
-            choices=[{"index": 0, "finish_reason": "stop",
-                      "message": {"role": "assistant", "content": json.dumps(result)}}],
+            choices=[{"index": 0, "finish_reason": "tool_calls" if "tool_calls" in message else "stop",
+                      "message": message}],
             usage={"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
         )
 

@@ -157,7 +157,7 @@ def interact(store, policy, day, version, *, kinds=("comment",)):
         candidates = owned_candidates(store, kind, candidates)
         if not candidates:
             continue
-        proposals = generate_proposals(store, policy, day, kind, candidates)
+        proposals = generate_proposals(store, policy, day, kind, candidates, account=account)
         by_id = {item["id"]: item for item in candidates}
         chosen = {p.get("id") for p in proposals.get("actions", [])}
         for item in candidates:
