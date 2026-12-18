@@ -18,6 +18,11 @@ def create(body: dict):
     return checked_resource(lambda: drafts.create(Store(), body))
 
 
+@router.get('/from-content/{identity}')
+def start(identity: str):
+    return checked_resource(lambda: drafts.start(Store(), identity))
+
+
 @router.get('/{identity}')
 def detail(identity: str):
     return checked_resource(lambda: drafts.detail(Store(), identity))

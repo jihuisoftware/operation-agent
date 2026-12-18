@@ -151,30 +151,29 @@ it('does not mutate a saved policy when comparing work modes', () => {
   expect(initialPlan({ ...catalog('选豆'), policy: assisted })).toEqual(assisted)
 })
 
-it('keeps draft and submitted versions together and opens actual publication receipts', () => {
+it('keeps independent edits separate from submitted articles and opens actual publication receipts', () => {
   const common = { title: '选豆', asset_ids: [], created: '2026-12-01', id: 'post' }
   const edits = works(
     [{ ...common, cover_error: '缺少图片' }],
     [
       { id: 'continued', title: '修改', updated: '2026-12-02', article_id: 'post', cover_asset_id: 'photo' },
-      { id: 'copy', title: '副本', updated: '2026-12-03' }
+      { id: 'copy', title: '副本', updated: '2026-12-03' },
+      { id: 'another', title: '另一份修改', updated: '2026-12-04', article_id: 'post' }
     ]
   )
-  expect(edits).toHaveLength(2)
-  expect(edits.find(c => c.id === 'post')).toMatchObject({
-    asset: 'photo',
-    status: '待补封面',
-    draft: { id: 'continued' }
+  expect(edits).toHaveLength(4)
+  expect(edits.find(c => c.id === 'post')).toMatchObject({ status: '待补封面' })
+  expect(edits.find(c => c.id === 'writing:continued')).toMatchObject({
+    asset: 'photo', status: '编辑草稿', draft: { id: 'continued' }
   })
   const cards = works(
     [{ ...common, publication_state: 'unknown', publication_action_id: 'action' }],
     [{ title: '选豆改稿', content_id: 'post', id: 'draft', updated: '2026-12-02' }]
   )
-  expect(cards).toHaveLength(1)
-  expect(cards[0]).toMatchObject({
+  expect(cards).toHaveLength(2)
+  expect(cards.find(c => c.id === 'post')).toMatchObject({
     path: '/content?tab=published&record=action',
-    status: '结果待核对',
-    draft: { id: 'draft' }
+    status: '结果待核对'
   })
 })
 

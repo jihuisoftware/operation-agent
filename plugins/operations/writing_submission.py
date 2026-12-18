@@ -3,7 +3,7 @@ import hashlib
 import json
 import uuid
 
-from . import writing_drafts as drafts
+from . import writing_drafts as drafts, writing_origin
 from .writing_document import project
 from .content_release import fingerprint, validate, sources_unchanged
 from .policy import now_iso, local_day
@@ -53,10 +53,18 @@ def build(store, data, version, policy):
         from .content_release import manuscript
         parent = manuscript(store, origin['content_id'])
         if fingerprint(parent) != origin['content_revision']:
-            raise ValueError('原稿依据已变化，请重新打开原稿创建工作副本')
+            raise drafts.DraftConflict('提交期间原文章已变化，请重新选择提交方式')
+    else:
+        parent = data.get('source_evidence')
+    if parent:
         if origin['kind'] == 'derived':
             content['source_ids'] = list(dict.fromkeys(parent.get('source_ids', []) + content['source_ids']))
-        content = proposed(store, parent, content, policy, version, design_cover=False)
+        content = proposed(store, {**parent, 'id': origin.get('content_id')}, content, policy, version, design_cover=False)
+        if parent.get('require_operator_release'):
+            content['require_operator_release'] = True
+        if not origin.get('content_id'):
+            content.pop('parent_content_id', None)
+            content.pop('revision_root_id', None)
     else:
         content.update(manual=True, day=local_day(policy), version=version, scope_topic=policy['topic'], created=now_iso(),
                        ready=bool(content['asset_ids']), state='pending_review' if content['asset_ids'] else 'needs_material', quality={'pass': None, 'reason': '手写稿件，等待人工审核'})
@@ -78,14 +86,6 @@ def submit(store, identity, body, *, kanban_handoff=False):
             return previous
         data = drafts.read(db, identity)
     drafts.check_revision(data, body)
-    last = data.get('last_submission')
-    if last:
-        from .content_release import manuscript
-        target = manuscript(store, last['content_id'])
-        expected = (data['origin'].get('content_revision') if data['origin'].get('content_id') == target['id'] else None) or last.get('content_revision')
-        if (expected and fingerprint(target) != expected) or (not expected and target.get('edit_revision')):
-            raise drafts.DraftConflict('原内容已在其他窗口修改，请重新打开后编辑')
-        data['origin'] = {**data['origin'], 'content_id': target['id'], 'content_revision': expected or fingerprint(target)}
     version, policy = store.policy()
     if body.get('version') != version:
         raise drafts.DraftConflict('运营规则已变化，请刷新发布预览')
@@ -94,12 +94,13 @@ def submit(store, identity, body, *, kanban_handoff=False):
         raise ValueError('；'.join(checked['issues']))
     signature = hashlib.sha256(encoded({'draft': data['input_digest'], 'policy': version}).encode()).hexdigest()
     last = data.get('last_submission')
-    if last and last['signature'] == signature and last.get('content_revision') == data['origin'].get('content_revision'):
-        with store.connection() as db:
+    with store.connection() as db:
+        if last and last.get('revision') == data['revision'] and last.get('signature') == signature:
             db.execute('BEGIN IMMEDIATE')
             drafts.check_revision(drafts.read(db, identity), body)
             previous = drafts.replay(db, request_key, digest)
             return previous or drafts.remember(db, request_key, digest, last)
+        writing_origin.prepare(db, data, body)
     content = build(store, data, version, policy)
     from .writing_integrity import asset_revisions, confirm_assets
     with store.connection() as db:
@@ -113,7 +114,7 @@ def submit(store, identity, body, *, kanban_handoff=False):
         current = drafts.read(db, identity)
         drafts.check_revision(current, body)
         previous_submission = current.get('last_submission') or {}
-        if (previous_submission.get('signature') == signature
+        if (previous_submission.get('revision') == current['revision'] and previous_submission.get('signature') == signature
                 and previous_submission.get('content_revision') == current['origin'].get('content_revision')):
             return drafts.remember(db, request_key, digest, current['last_submission'])
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
@@ -128,7 +129,7 @@ def submit(store, identity, body, *, kanban_handoff=False):
             parent = db.execute("SELECT data FROM objects WHERE id=? AND kind='content'", (origin['content_id'],)).fetchone()
             if not parent or fingerprint(json.loads(parent[0])) != origin['content_revision']:
                 raise drafts.DraftConflict('原稿已变化，请重新核对')
-        content_id = origin.get('content_id') if last or not (data.get('copied_from') or data.get('folder_revision')) else None
+        content_id = origin.get('content_id')
         updated = bool(content_id)
         if content_id:
             from .content_edits import write
@@ -144,7 +145,8 @@ def submit(store, identity, body, *, kanban_handoff=False):
         result = {'id': identity, 'revision': current['revision'], 'content_id': content_id, 'signature': signature,
                   'content_revision': fingerprint(content), 'revision_root_id': content.get('revision_root_id') or content_id,
                   'updated_in_place': updated, 'detail': '已保存到原内容；请重新审核后安排发布' if updated else '已创建待审核内容；尚未授权发布', 'at': now_iso()}
-        current['origin'] = {**origin, 'content_id': content_id, 'content_revision': fingerprint(content)}
+        current['origin'] = {**origin, 'content_id': content_id, 'content_revision': fingerprint(content), 'title': content['title']}
+        current['source_evidence'] = writing_origin.evidence(content)
         current['last_submission'] = result
         current['updated'] = result['at']
         drafts.store_draft(db, current)

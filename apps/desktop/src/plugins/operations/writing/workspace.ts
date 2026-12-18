@@ -1,4 +1,5 @@
 import { atom } from 'nanostores'
+
 import type { Writer } from './controller'
 
 // These belong to the current renderer. A new window starts a new writing session.
@@ -17,26 +18,36 @@ function watchDraft(key: string, writer: Writer) {
   watched.add(writer)
   let revision = writer.state.get().draft.revision
   let lastError = ''
+
   const unsubscribe = writer.state.subscribe(state => {
     report()
+
     if (state.draft.revision !== revision || (!state.draft.revision && state.error !== lastError)) {
       lastError = state.error
       revision = state.draft.revision
       draftListRevision.set(draftListRevision.get() + 1)
     }
   })
+
   return async () => {
     try {
-      if (writer.state.get().draft.revision || writer.state.get().pending) await writer.flush()
-      else if (writer.state.get().dirty) await writer.checkpoint()
+      const { draft, pending, dirty: unsaved } = writer.state.get()
+
+      if (draft.revision || draft.origin.content_id || pending) {
+        await writer.flush()
+      } else if (unsaved) {
+        await writer.checkpoint()
+      }
     } finally {
       unsubscribe()
+
       // A quick return may already have mounted this controller again.
       if (retained.get(key) === writer && !mounted.has(writer) && !dirty(writer)) {
         retained.delete(key)
         watched.delete(writer)
         writer.dispose()
       }
+
       report()
     }
   }
@@ -47,6 +58,7 @@ const mounted = new Set<Writer>()
 export function mountDraft(key: string, writer: Writer) {
   mounted.add(writer)
   const leave = watchDraft(key, writer)
+
   return () => {
     mounted.delete(writer)
     void leave().catch(() => {
@@ -57,8 +69,10 @@ export function mountDraft(key: string, writer: Writer) {
 
 export async function retireOffline(key: string) {
   const writer = retained.get(key)
-  if (!writer) return
-  if (mounted.has(writer)) throw new Error('请先关闭正在编辑的草稿')
+
+  if (!writer) {return}
+
+  if (mounted.has(writer)) {throw new Error('请先关闭正在编辑的草稿')}
   await writer.retireOffline()
   retained.delete(key)
   watched.delete(writer)
@@ -71,5 +85,6 @@ export function cachedDraft(key: string) {
 
 window.addEventListener('hermes-save-documents', event => {
   const { waitUntil } = (event as CustomEvent<{ waitUntil: (work: Promise<void>) => void }>).detail
-  for (const writer of watched) if (dirty(writer)) waitUntil(writer.flush())
+
+  for (const writer of watched) {if (dirty(writer)) {waitUntil(writer.flush())}}
 })

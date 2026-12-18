@@ -47,7 +47,7 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
 
   const check = async () => {
     try {
-      await controller.save()
+      await controller.prepare()
       setPreview(await ctx.rest<Preview>(`${base}/${draft.id}/preview`))
       setError('')
     } catch (reason) {
@@ -57,11 +57,11 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
 
   return (
     <aside className="w-full space-y-5 border-t p-4 xl:w-80 xl:shrink-0 xl:border-l xl:border-t-0">
-      {draft.revision > 0 && <details>
+      {(draft.revision > 0 || draft.origin.content_id) && <details>
         <summary>生成杂志组图 · AI 主视觉与信息图</summary>
         <ImageStudio
           apply={async job => {
-            await controller.save()
+            await controller.prepare()
             const revision = controller.state.get().draft.revision
 
             const result = await ctx.rest<{ asset_ids: string[] }>(`/visual-sets/${encodeURIComponent(job)}/apply`, {
@@ -75,14 +75,14 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
 
             controller.applyImages(result.asset_ids)
             controller.edit({ cover_asset_id: result.asset_ids[0] })
-            await controller.save()
+            await controller.prepare()
           }}
           compact
           ctx={ctx}
           identity={draft.id}
           kind="writing"
           prepare={async () => {
-            await controller.save()
+            await controller.prepare()
 
             return { expected_revision: controller.state.get().draft.revision }
           }}
@@ -140,10 +140,10 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
           </Button>
         )}
       </details>
-      {draft.revision > 0 && <details open={coverOpen} ref={element => { if (initialCover && element && !element.dataset.focused) { element.dataset.focused = 'true'; element.scrollIntoView?.({ block: 'nearest' }) } }} onToggle={event => setCoverOpen(event.currentTarget.open)}>
+      {(draft.revision > 0 || draft.origin.content_id) && <details onToggle={event => setCoverOpen(event.currentTarget.open)} open={coverOpen} ref={element => { if (initialCover && element && !element.dataset.focused) { element.dataset.focused = 'true'; element.scrollIntoView?.({ block: 'nearest' }) } }}>
         <summary>设计封面</summary>
         {draft.cover_asset_id && <AssetImage ctx={ctx} id={draft.cover_asset_id} />}
-        {coverOpen && <DesignerSlot ctx={ctx} row={{ id: draft.id, title: draft.title }} writer={controller} refresh={async () => undefined} />}
+        {coverOpen && <DesignerSlot ctx={ctx} refresh={async () => undefined} row={{ id: draft.id, title: draft.title }} writer={controller} />}
       </details>}
       <details>
         <summary>发布预览与图片顺序</summary>
@@ -153,7 +153,7 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
         <p className="my-2 text-xs">
           发布为纯文本图文，格式会降级。当前通道标题最多 20 字、正文 900 字、图片 18 张。长稿可另存副本后自行精简。
         </p>
-        <Button disabled={!draft.revision} onClick={() => void check()} variant="outline">
+        <Button disabled={!draft.revision && !draft.origin.content_id} onClick={() => void check()} variant="outline">
           保存并检查发布预览
         </Button>
         {dirty && preview && <p className="text-xs">内容已修改，请更新预览。</p>}

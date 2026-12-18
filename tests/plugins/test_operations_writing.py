@@ -48,11 +48,13 @@ def test_original_submit_is_idempotent_and_reuses_content_after_working_draft_sa
     first = submission.submit(store, data['id'], body)
     second = submission.submit(store, data['id'], request(expected_revision=2, version=0))
     assert first['content_id'] == second['content_id']
+    assert drafts.listing(store)['items'] == []
     content = store.objects('content')[0]
     assert content['editor_document'] == fields['document'] and content['source_ids'] == []
     assert content['authorship']['declared'] and content['state'] == 'needs_material'
     assert not content['asset_ids'] and '插件' in content['cover_error']
     drafts.save(store, data['id'], request(**{**fields, 'title': '修改标题'}, expected_revision=2))
+    assert [row['id'] for row in drafts.listing(store)['items']] == [data['id']]
     assert store.objects('content')[0] == content
     assert not store.objects('content_release')
     changed = submission.submit(store, data['id'], request(expected_revision=3, version=0))
@@ -106,13 +108,23 @@ def test_private_draft_api_scope_and_summary_payload(cover_manuscript):
     with TestClient(web_server.app) as client:
         assert client.get(path, params=scope).status_code == 401
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
-        created = client.post(path, params=scope, json=request(from_content=parent['id']))
+        seed = client.get(path + '/from-content/' + parent['id'], params=scope)
+        assert seed.status_code == 200 and not store.objects('writing_draft')
+        draft = seed.json()
+        first = request(from_content=parent['id'], from_revision=draft['origin']['content_revision'],
+                        first_save={**drafts.fields(draft), 'title': '修改路线'})
+        created = client.post(path, params=scope, json=first)
         assert created.status_code == 200, created.text
         identity = created.json()['id']
         detail = client.get(path + '/' + identity, params=scope)
         assert detail.status_code == 200 and detail.json()['source_ids'] == parent['source_ids']
         listing = client.get(path, params=scope).json()
         assert listing['items'][0]['id'] == identity and 'document' not in listing['items'][0]
+        assert client.post(path, params=scope, json=first).json()['id'] == identity
+        result = client.post(path + '/' + identity + '/submit', params=scope,
+                             json=request(expected_revision=1, version=1))
+        assert result.json()['content_id'] == parent['id']
+        assert not client.get(path, params=scope).json()['items']
         invalid = client.get(path + '/' + identity, params={**scope, 'topic_id': 'unrelated'})
         assert invalid.status_code in (400, 403, 404)
 
@@ -176,57 +188,98 @@ def test_first_save_is_atomic_and_legacy_empty_drafts_are_filtered(tmp_path):
     assert drafts.detail(store, 'scratch')['document'] == from_plain('只有正文')
 
 
-def test_opening_article_again_resumes_saved_edits_but_copy_stays_separate(cover_manuscript):
-    from concurrent.futures import ThreadPoolExecutor
+def edit(store, parent, title):
+    item = drafts.create(store, request(from_content=parent['id']))
+    detail = drafts.detail(store, item['id'])
+    drafts.save(store, item['id'], request(**{**drafts.fields(detail), 'title': title}, expected_revision=1))
+    return item['id']
+
+
+def test_multiple_edits_submit_independently_and_require_fresh_consent(cover_manuscript):
     store, _, _, parent = cover_manuscript
-    def open_article(_):
-        return drafts.create(store, request(from_content=parent['id']))['id']
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(open_article, range(2))
-    assert first == second
-    stored = drafts.detail(store, first)
-    drafts.save(store, first, request(**{**drafts.fields(stored), 'title': '我的未提交修改'}, expected_revision=1))
-    copy = drafts.create(store, request(copy_from=first))
-    assert drafts.detail(store, open_article(0))['title'] == '我的未提交修改'
-    rows = {r['id']: r for r in drafts.listing(store)['items']}
-    assert set(rows) == {first, copy['id']}
-    assert rows[first]['article_id'] == parent['id']
-    assert rows[first]['cover_asset_id'] == stored['cover_asset_id']
-    assert rows[first]['content_id'] is None
-    assert rows[copy['id']]['article_id'] is None
-    submission.submit(store, first, request(expected_revision=2, version=1))
-    assert open_article(0) == first
+    first, second, third = [edit(store, parent, title) for title in ('路线一', '路线二', '路线三')]
+    assert {row['id']: row['edit_number'] for row in drafts.listing(store)['items']} == {first: 1, second: 2, third: 3}
+    body = dict(expected_revision=2, version=1)
+    assert submission.submit(store, first, request(**body))['content_id'] == parent['id']
+    assert {row['id'] for row in drafts.listing(store)['items']} == {second, third}
+    choice = drafts.detail(store, second)['submission_target']
+    assert choice['state'] == 'changed'
+    with pytest.raises(drafts.DraftConflict):
+        submission.submit(store, second, request(**body))
+    result = submission.submit(store, second, request(**body, mode='update', target_revision=choice['revision']))
+    assert result['updated_in_place']
+    with pytest.raises(drafts.DraftConflict):
+        submission.submit(store, third, request(**body, mode='update', target_revision=choice['revision']))
+    assert [row['id'] for row in drafts.listing(store)['items']] == [third]
+    result = submission.submit(store, third, request(**body, mode='new'))
+    assert result['content_id'] != parent['id']
+    assert {c['title'] for c in store.objects('content')} == {'路线二', '路线三'}
+    assert drafts.listing(store)['items'] == []
 
 
-def test_legacy_drafts_show_only_latest_entry_per_article(tmp_path):
+def test_deleting_article_preserves_edits_and_copy_with_evidence(cover_manuscript):
+    from tests.plugins.test_operations_recycle import move, target
+    store, _, _, parent = cover_manuscript
+    first = edit(store, parent, '保留的改稿')
+    copy = drafts.create(store, request(copy_from=first))['id']
+    move(store.workspace, **target(store, kind='works', items=[{'kind':'content','id':parent['id']}]))
+    assert {r['id'] for r in drafts.listing(store)['items']} == {first, copy}
+    assert drafts.detail(store, first)['submission_target']['state'] == 'missing'
+    with pytest.raises(drafts.DraftConflict):
+        submission.submit(store, first, request(expected_revision=2, version=1))
+    submission.submit(store, first, request(expected_revision=2, version=1, mode='new'))
+    submission.submit(store, copy, request(expected_revision=1, version=1))
+    assert len(store.objects('content')) == 2
+    for article in store.objects('content'):
+        assert article['analysis_context'] == parent['analysis_context']
+        assert article['source_ids'] == parent['source_ids']
+        assert 'parent_content_id' not in article
+
+
+def test_legacy_drafts_paginate_without_collapsing_edits(tmp_path):
     store = Store(tmp_path / 'old-drafts.db')
     with store.connection() as db:
         from plugins.operations.writing_origin import initial
         for i in range(36):
             data = initial(db, {})
-            origin = {'content_id': 'same-article' if i < 35 else 'different-article', 'content_revision': str(i)}
-            data.update(id=f'draft-{i:02d}', title='同名文章', revision=1, archived=False,
+            origin = {'content_id': 'same-article', 'content_revision': str(i)}
+            data.update(id=f'draft-{i:02d}', title='同名文章', revision=2, archived=False,
                         created='2026-12-01', updated='2026-12-01', origin=origin)
             drafts.store_draft(db, data)
     page = drafts.listing(store)
-    assert [row['id'] for row in page['items']] == ['draft-35', 'draft-34']
-    assert not page['next']
-    assert all('history_count' not in row for row in page['items'])
+    second = drafts.listing(store, page['next'])
+    assert len(page['items']) == 30 and not second['next']
+    assert len({row['id'] for row in page['items'] + second['items']}) == 36
 
 
-def test_changed_article_refreshes_the_same_draft_and_fences_older_saves(cover_manuscript):
-    import json
-    from plugins.operations.store import encoded
+def test_old_copy_survives_changed_cover_and_recycled_original(cover_manuscript):
+    from plugins.operations.content_edits import write
+    from tests.plugins.test_operations_recycle import move, target
+
     store, _, _, parent = cover_manuscript
-    original = drafts.create(store, request(from_content=parent['id']))
+    source = drafts.create(store, request(from_content=parent['id']))['id']
+    assert not drafts.listing(store)['items']
     with store.connection() as db:
-        updated = {**json.loads(db.execute("SELECT data FROM objects WHERE id=?", (parent['id'],)).fetchone()[0]),
-                   'title': '原文新标题'}
-        db.execute("UPDATE objects SET data=? WHERE id=?", (encoded(updated), parent['id']))
-    reopened = drafts.create(store, request(from_content=parent['id']))
-    assert reopened['id'] == original['id'] and reopened['revision'] > original['revision']
-    working = drafts.detail(store, reopened['id'])
-    assert working['title'] == '原文新标题'
-    with pytest.raises(drafts.DraftConflict):
-        drafts.save(store, reopened['id'], request(**drafts.fields(working), expected_revision=original['revision']))
-    assert len(store.objects('writing_draft')) == 1
+        write(db, parent['id'], parent, {**parent, 'asset_ids': []})
+    copy = drafts.create(store, request(copy_from=source))['id']
+    # Old copies predate the evidence snapshot and reference the earlier cover.
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_remove(data,'$.source_evidence') WHERE id=?", (drafts.key(copy),))
+    move(store.workspace, **target(store, kind='works', items=[{'kind': 'content', 'id': parent['id']}]))
+    result = submission.submit(store, copy, request(expected_revision=1, version=1))
+    assert not result['updated_in_place'] and result['content_id'] != parent['id']
+    assert store.objects('content')[0]['asset_ids'] == parent['asset_ids']
+    assert not drafts.listing(store)['items']
+
+
+def test_new_edit_keeps_evidence_after_permanent_removal(cover_manuscript):
+    from plugins.operations.recycle import change
+    from tests.plugins.test_operations_recycle import move, target
+
+    store, _, _, parent = cover_manuscript
+    draft = edit(store, parent, '另一条路线')
+    receipt = move(store.workspace, **target(store, kind='works', items=[{'kind': 'content', 'id': parent['id']}]))
+    change(store.workspace, {'action': 'purge', 'id': receipt, 'confirmed': True})
+    result = submission.submit(store, draft, request(expected_revision=2, version=1, mode='new'))
+    assert result['content_id'] != parent['id']
+    assert store.objects('content')[0]['analysis_context'] == parent['analysis_context']

@@ -118,6 +118,20 @@ try {
     )
   ).toBe(false)
   await page.screenshot({ path: tmp + '/writing.png', fullPage: true })
+  await page.evaluate(() => {
+    window.writingFixture.draft.submission_target = { state: 'changed', title: '初稿', revision: 'v2' }
+  })
+  await page.getByRole('button', { name: '提交审核', exact: true }).click()
+  await expect(page.getByRole('button', { name: '确认更新原文章' })).toBeVisible()
+  await page.getByRole('button', { name: '继续编辑' }).click()
+  await page.evaluate(() => {
+    window.writingFixture.draft.submission_target = { state: 'missing' }
+  })
+  await page.getByRole('button', { name: '提交审核', exact: true }).click()
+  await expect(page.getByText(/原文章已删除/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认更新原文章' })).toHaveCount(0)
+  await page.getByRole('button', { name: '作为新文章提交' }).click()
+  await expect(page.getByText('已提交，前往审核与排期')).toBeVisible()
   const started = Date.now()
   await editor.click()
   await page.keyboard.press('Meta+A')
@@ -139,6 +153,7 @@ try {
         '图片上传、拖动与外链粘贴占位',
         '撤销重做',
         '10万字保存',
+        '原文章变更确认、删除后作为新文章提交',
         '杂志组图生成与整套替换，不触发审核或发布'
       ],
       screenshot: tmp + '/writing.png'

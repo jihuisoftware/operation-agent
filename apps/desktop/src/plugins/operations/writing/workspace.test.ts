@@ -1,11 +1,13 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { expect, it, vi } from 'vitest'
+
 import { writer } from './controller'
 import type { Draft } from './types'
 import { cachedDraft, mountDraft } from './workspace'
 
 const {copies} = vi.hoisted(() => ({copies:new Map()}))
 vi.mock('./journal', () => ({journal: async (key:string, value:unknown) => copies.set(key, structuredClone(value))}))
+
 const draft: Draft = { id:'draft', title:'', document:{type:'doc', content:[{type:'paragraph'}]}, document_version:1,
   original:true, source_ids:[], cover_asset_id:'', updated:'', revision:1, archived:false, origin:{kind:'original'}, policy_version:1 }
 
@@ -38,4 +40,17 @@ it('commits the latest offline draft locally before allowing the window to close
   expect(copies.get('offline')).toMatchObject({dirty:true,draft:{title:'退出前的输入'}})
   leave()
   current.dispose()
+})
+
+it('saves the first article edit on immediate exit without waiting for the timer', async () => {
+  const rest = vi.fn().mockResolvedValue({ revision: 1, updated: 'now' })
+  const seed = { ...draft, revision: 0, origin: { kind: 'original', content_id: 'post', content_revision: 'v1' } }
+  const current = writer({ rest } as unknown as PluginContext, 'exit', { draft: seed, dirty: false })
+  const leave = mountDraft('exit', current)
+
+  current.edit({ title: '立即退出' })
+  leave()
+  await vi.waitFor(() => expect(cachedDraft('exit')).toBeUndefined())
+  expect(rest).toHaveBeenCalledOnce()
+  expect(rest.mock.calls[0][1].body.first_save.title).toBe('立即退出')
 })

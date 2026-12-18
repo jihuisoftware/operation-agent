@@ -1,8 +1,8 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
-import { journal, type Pending, type Recovery } from './journal'
 import { rejectedCover } from './designer-save'
+import { journal, type Pending, type Recovery } from './journal'
 import { base, type Draft, type Fields, fields, hasDraftContent } from './types'
 interface State extends Recovery {
   status: string
@@ -13,7 +13,9 @@ interface State extends Recovery {
 export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   const state = atom<State>({
     ...initial,
-    status: initial.draft.revision === 0 ? '未保存' : initial.dirty ? '有本机恢复内容，等待同步' : '已保存',
+    status: initial.dirty ? '有本机恢复内容，等待同步'
+      : initial.draft.last_submission?.revision === initial.draft.revision ? '已提交审核'
+      : initial.draft.revision ? '已保存' : initial.draft.origin.content_id ? '尚未修改' : '未保存',
     conflict: false,
     error: ''
   })
@@ -43,6 +45,13 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     })
   }
 
+  const prepare = async () => {
+    const { draft } = state.get()
+
+    if (!draft.revision && draft.origin.content_id) {patch({ dirty: true })}
+    await save()
+  }
+
   const attempt = async () => {
     while (state.get().dirty || state.get().pending) {
       if (state.get().conflict) {
@@ -55,7 +64,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
 
       const current = state.get()
 
-      if (!current.pending && !hasDraftContent(current.draft)) return
+      if (!current.pending && !hasDraftContent(current.draft)) {return}
 
       const pending: Pending = current.pending || {
         fields: fields(current.draft),
@@ -67,7 +76,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       await persist().catch(() => undefined)
 
       try {
-        const ack = await savePending(ctx, current.draft.id, pending)
+        const ack = await savePending(ctx, current.draft, pending)
 
         const latest = state.get().draft
         const dirty = JSON.stringify(fields(latest)) !== JSON.stringify(pending.fields)
@@ -125,7 +134,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   const schedule = () => {
     clearTimeout(timer)
 
-    if (!disposed && !composing && state.get().draft.revision > 0) {
+    if (!disposed && !composing && (state.get().draft.revision > 0 || state.get().draft.origin.content_id)) {
       timer = setTimeout(() => {
         void save().catch(() => undefined)
       }, 2000)
@@ -135,9 +144,11 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   return {
     state,
     save,
+    prepare,
     checkpoint: persist,
     async flush() {
       composing = false
+
       try {
         await save()
       } catch {
@@ -204,29 +215,61 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       patch({ draft, dirty: false, pending: undefined, conflict: false, error: '', status: '已重新载入' })
       await persist().catch(() => undefined)
     },
-    async submit() {
-      await save()
+    async submit(mode?: 'new' | 'update', confirmedRevision?: string) {
+      await prepare()
       const current = state.get()
+      const { draft } = current
 
-      if (current.dirty || current.conflict || current.pending) {
+      if (current.dirty || current.conflict || current.pending || !draft.revision) {
         throw new Error('请先完成保存并处理冲突')
       }
 
-      const detail = await ctx.rest<Draft>(`${base}/${current.draft.id}`)
+      const detail = await ctx.rest<Draft>(`${base}/${draft.id}`)
+      const target = detail.submission_target
 
-      return ctx.rest<{ content_id: string }>(`${base}/${current.draft.id}/submit`, {
+      if (detail.revision !== draft.revision || state.get().draft !== draft) {
+        throw new Error('草稿已变化，请核对后重新提交')
+      }
+
+      if (!target && draft.origin.content_id) {
+        throw new Error('请更新后端后再提交编辑草稿')
+      }
+
+      if ((target?.state === 'changed' || target?.state === 'missing') &&
+        mode !== 'new' && !(mode === 'update' && confirmedRevision && confirmedRevision === target.revision)) {
+        return { choice: target }
+      }
+
+      const result = await ctx.rest<{ content_id: string; content_revision: string }>(`${base}/${draft.id}/submit`, {
         method: 'POST',
         body: {
-          expected_revision: current.draft.revision,
+          expected_revision: draft.revision,
           version: detail.policy_version,
-          request_id: crypto.randomUUID()
+          request_id: crypto.randomUUID(),
+          mode,
+          target_revision: confirmedRevision
         }
       })
+
+      const latest = state.get()
+      patch({
+        draft: {
+          ...latest.draft,
+          origin: { ...draft.origin, content_id: result.content_id, content_revision: result.content_revision },
+          last_submission: { content_id: result.content_id, revision: draft.revision },
+          submission_target: { state: 'current', revision: result.content_revision }
+        },
+        status: latest.dirty ? latest.status : '已提交审核'
+      })
+      await persist().catch(() => undefined)
+
+      return { content_id: result.content_id }
     },
     async copy() {
       const current = state.get()
 
-      if (!current.draft.revision) await save()
+      if (!current.draft.revision) {await prepare()}
+
       return ctx.rest<{ id: string }>(base, {
         method: 'POST',
         body: { copy_from: current.draft.id, local: fields(current.draft), request_id: crypto.randomUUID() }
@@ -235,28 +278,35 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     retireOffline() {
       // A first save can be awaiting a receipt. Never discard that request mid-flight.
       if (saving || state.get().draft.revision || state.get().pending?.expected_revision !== 0)
-        throw new Error('草稿正在保存或已经同步，请刷新后再删除')
+        {throw new Error('草稿正在保存或已经同步，请刷新后再删除')}
+
       clearTimeout(timer)
       disposed = true
+
       return writes
     },
     dispose() {
       disposed = true
       clearTimeout(timer)
-      if (state.get().draft.revision || state.get().dirty) void persist().catch(() => undefined)
+
+      if (state.get().draft.revision || state.get().dirty) {void persist().catch(() => undefined)}
     }
   }
 }
 
 export type Writer = ReturnType<typeof writer>
 
-function savePending(ctx: PluginContext, id: string, pending: Pending) {
+function savePending(ctx: PluginContext, draft: Draft, pending: Pending) {
+  const { id, origin } = draft
+
   if (pending.expected_revision === 0) {
     return ctx.rest<Partial<Draft>>(base, {
       method: 'POST',
-      body: { id, request_id: pending.request_id, first_save: pending.fields }
+      body: { id, request_id: pending.request_id, first_save: pending.fields,
+        ...(origin.content_id ? { from_content: origin.content_id, from_revision: origin.content_revision } : {}) }
     })
   }
+
   return ctx.rest<Partial<Draft>>(`${base}/${id}`, {
     method: 'PUT',
     body: {

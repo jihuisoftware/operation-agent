@@ -130,7 +130,7 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
             <p className="text-sm">
               {workspace
                 ? '将停止相关任务并取消排期。平台账号、已发布原文和工作文件夹保持不变。'
-                : '同时移除关联的续写草稿，取消相关审核和排期。不会删除平台原文或发布回执。'}
+                : '删除作品会取消其审核和排期，保留其他草稿、平台原文和发布回执。'}
             </p>
             <div className="flex justify-end gap-2">
               <Button disabled={busy} variant="outline" onClick={() => setPreview(undefined)}>

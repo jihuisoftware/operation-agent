@@ -1,4 +1,4 @@
-import { Button, host, CoverDesignerPanels, type CoverDesignerProps, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, CoverDesignerPanels, type CoverDesignerProps, host, type PluginContext } from '@hermes/plugin-sdk'
 
 import { AssetImage } from './asset-image'
 import type { RecordRow } from './types'
@@ -36,7 +36,7 @@ export function DesignerSlot({ ctx, row, writer, refresh }: SlotProps) {
     latest: () => ctx.rest('/cover-designer?' + new URLSearchParams(origin)),
     image: id => <AssetImage ctx={ctx} id={id} />,
     start: async ({ file, authorized, ...request }) => {
-      await writer?.save()
+      await writer?.prepare()
       const state = writer?.state.get()
 
       if (state?.dirty || state?.conflict) { throw new Error('请先保存草稿后再生成封面') }
@@ -47,7 +47,7 @@ export function DesignerSlot({ ctx, row, writer, refresh }: SlotProps) {
       } })
     },
     apply: async (id, candidateAsset) => {
-      await writer?.save()
+      await writer?.prepare()
 
       const result = await ctx.rest<{ asset_id: string; revision: number; job_id?: string }>(
         '/cover-designer/' + encodeURIComponent(id) + '/apply', { method: 'POST', body: { ...origin, candidate_asset: candidateAsset } })
@@ -66,5 +66,5 @@ export function DesignerSlot({ ctx, row, writer, refresh }: SlotProps) {
     }
   }
 
-  return <CoverDesignerPanels key={kind + ':' + row.id} panel={props} fallback={<Button onClick={() => host.navigate('/capabilities?tab=plugins&plugin=cover-designer')} variant="outline">启用封面设计插件</Button>} />
+  return <CoverDesignerPanels fallback={<Button onClick={() => host.navigate('/capabilities?tab=plugins&plugin=cover-designer')} variant="outline">启用封面设计插件</Button>} key={kind + ':' + row.id} panel={props} />
 }
