@@ -77,7 +77,8 @@ it('saves retention selection before cleanup and reports protected evidence', as
 
  return settings }
 
-    if(path.endsWith('/estimate')) return {token:'revision',steps:2,screenshots:1,bytes:450,asset_bytes:0}
+    if (path.endsWith('/estimate')) { return { token: 'revision', steps: 2, screenshots: 1, bytes: 450, asset_bytes: 0 } }
+
     return path.endsWith('/cleanup') ? { ...stats(), steps_deleted: 2, screenshots_deleted: 1 } : stats()
   })
 
@@ -96,10 +97,17 @@ it('saves retention selection before cleanup and reports protected evidence', as
 
 it('offers a one-time read on a manually failed publication only after a click', async () => {
   let requested = false
+
   const rest = vi.fn(async (path: string) => {
-    if (path.endsWith('/check')) { requested = true; return { command_id: 'verification' } }
+    if (path.endsWith('/check')) {
+      requested = true
+
+      return { command_id: 'verification' }
+    }
+
     return { ...detail, state: 'confirmed_not_published', tracking: { state: requested ? 'queued' : 'manual' } }
   })
+
   render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}} row={{
     id: 'manual', kind: 'publish', state: 'confirmed_not_published', result: {}
   }} />)
@@ -109,4 +117,22 @@ it('offers a one-time read on a manually failed publication only after a click',
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true))
   expect(rest.mock.calls.filter(([path]) => path.endsWith('/check'))).toHaveLength(1)
   expect(rest.mock.calls.some(([path]) => path.endsWith('/retry'))).toBe(false)
+})
+
+it('separates visual matches from historical references and keeps the manuscript image position', async () => {
+  const rest = vi.fn(async (path: string) => path.includes('/images/') ? { name: 'cover.png', data: 'aW1hZ2U=' } : detail)
+
+  const comparisons = [
+    { asset_id: 'second', position: 2, similarity: 0.9987, method: 'visual', reference_only: false },
+    { asset_id: 'third', position: 3, similarity: 0.9999, reference_only: true, reason: '局部亮度或颜色差异过大' },
+    { asset_id: 'old', similarity: 1, pixels_equal: true, reference_only: true }
+  ]
+
+  const result = JSON.stringify({ checks: { images: { comparisons } } })
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}} row={{ id: 'action', kind: 'publish', state: 'submitted', result }} />)
+  fireEvent.click(await screen.findByText('最终稿与内容对比'))
+  expect(await screen.findByText(/图片 2 · 视觉核对通过/)).toBeTruthy()
+  expect(screen.getByText(/图片 3 · 仅作人工参考.*局部亮度或颜色差异过大/)).toBeTruthy()
+  expect(screen.getByText(/仅作人工参考.*解码像素相同/)).toBeTruthy()
 })
