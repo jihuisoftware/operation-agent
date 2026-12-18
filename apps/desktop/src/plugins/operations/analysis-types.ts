@@ -53,11 +53,42 @@ export interface Finding {
   view: string; title: string; dimension: string; text: string; scope: string; counter: string; unknowns: string
   evidence_ids: string[]; visibility: string
 }
+interface SampleQuality {
+  effective: number
+  sites: number
+  days: number
+  period_days: number
+  duplicate_pct: number | null
+  effective_pct: number | null
+  warnings: string[]
+}
+
+export interface TermChange {
+  name: string
+  small_sample: boolean
+  count: number
+  previous: number
+  share_pct: number | null
+  previous_share_pct: number | null
+  growth_pct: number | null
+  change_pp: number | null
+  status: 'new' | 'absent' | 'unavailable' | 'continuing'
+  days: number
+}
+
+export interface SampleComparison {
+  current: SampleQuality
+  previous: SampleQuality
+  keywords: TermChange[]
+  categories: TermChange[]
+  sites: { name: string; small_sample: boolean; collected: number; read: number; organized: number; effective: number; effective_pct: number }[]
+}
+
 export interface AnalysisReport extends ReportSummary {
   revisions?: { at:string; actor:string; reason:string; markdown:string }[]
   current: boolean
   scope_topic: string
-  sources?: { counts: Record<string, number>; previous: Record<string, number>; categories: Record<string, number>; keywords: Record<string, number>; platforms: Record<string, number>; trend: Record<string, number> }
+  sources?: { counts: Record<string, number>; previous: Record<string, number>; categories: Record<string, number>; keywords: Record<string, number>; platforms: Record<string, number>; trend: Record<string, number>; sample?: SampleComparison }
   metrics?: Metric[]
   operational_metrics?: Metric[]
   findings?: Finding[]

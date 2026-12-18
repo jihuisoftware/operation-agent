@@ -60,6 +60,8 @@ def test_separate_conversations_compare_only_verified_evidence_and_reuse(tmp_pat
     industry.analyze(store, policy, day, 1)
     public, internal = agents
     assert [len(a.turns) for a in agents] == [2, 1]
+    assert public.turns[0][0]["sample_context"]["current"]["effective"] == 21
+    assert "sample_context" not in public.turns[1][0] and "sample_context" not in internal.turns[0][0]
     assert "123456" not in str(public.history) and "123456" in str(internal.history)
     assert "工作流内部资料" not in str(public.history) and "内部经验" not in str(public.history)
     assert "source-" not in str(internal.history)

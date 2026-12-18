@@ -1,6 +1,7 @@
 """Keep cohort findings independently reusable and cross-batch conclusions separately grounded."""
 from itertools import islice
 
+from .analysis_samples import agent_context
 from .industry_cache import SOURCE_SCOPE, context, digest, projection, save, signature
 from .model_inputs import fields, pack
 
@@ -12,6 +13,15 @@ COMPARISON = (
     "对照本轮 evidence 与 prior_findings 中已核验的结论，归纳共同趋势或指出矛盾，说明时间、样本和口径差异。"
     "每条对比必须同时引用本轮证据 ID 和所用 prior_findings 的全部证据 ID，不能引用其他历史消息中的 ID。"
     "没有可靠对比时返回空数组。"
+)
+
+# Window diagnostics guide scrutiny, but may never become claims in reusable document findings.
+SAMPLE_GUIDANCE = (
+    "若有 sample_context，它是按采集日期统计的公开样本提示，只用于选择核查重点和识别偏差。"
+    "关键词和分类占比以各期有效资料为分母，change_pp 是占比变化的百分点，growth_pct 是篇数增幅。"
+    "站点有效率是去重后相关资料占该站已采集正文的比例。关注来源集中、样本少、覆盖缺口和篇数与占比变化相反等情况。"
+    "不能把样本变化说成行业热度或市场规模。不可将统计窗口、统计数值或样本提示写进可复用的文档结论和对比。"
+    "只用本轮允许引用的证据支持结论，证据不足就保留待核实项。"
 )
 
 
@@ -52,7 +62,12 @@ def analyze_turn(session, store, policy, day, analytics, config, visibility, kin
     else:
         data['scope_kind'] = 'business'
         data['window'] = analytics['window']
-    result = generate(store, policy, day, INSTRUCTION + COMPARISON, data, completion=session, evidence_only=True)
+    if visibility == 'public' and not session.history:
+        sample = agent_context(analytics)
+        if sample:
+            data['sample_context'] = sample
+    result = generate(store, policy, day, INSTRUCTION + COMPARISON + SAMPLE_GUIDANCE, data,
+                      completion=session, evidence_only=True)
     current = {row['id'] for row in batch}
     local = validate_findings(result, current, visibility)
     return local, _validate_comparisons(result, prior, current, visibility)

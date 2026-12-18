@@ -82,7 +82,7 @@ def mock_industry_transport(monkeypatch, provider):
     from unittest.mock import Mock
     from plugins.operations import industry_batches
 
-    monkeypatch.setattr(industry_batches, 'TextSession', lambda: Mock(side_effect=provider))
+    monkeypatch.setattr(industry_batches, 'TextSession', lambda: Mock(history=None, side_effect=provider))
 
 
 def mock_writer_transport(monkeypatch, provider):

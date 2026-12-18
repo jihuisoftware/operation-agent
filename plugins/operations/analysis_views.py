@@ -4,6 +4,7 @@ from io import StringIO
 import json
 
 from .analysis_config import settings
+from . import analysis_sample_export
 from .analytics import valid
 from .business_store import datasets
 from .business_validation import TEMPLATES, FIELDS
@@ -46,6 +47,7 @@ def export(store, identity, format, public=False):
         raise ValueError('历史报告的范围或数据权限已变化，不能导出为公开材料')
     metrics = report.get('metrics', [])
     findings = report.get('findings', [])
+    sample = report.get('sources', {}).get('sample')
     if public:
         metrics = [m for m in metrics if m['visibility'] == 'public']
         findings = [f for f in findings if f['visibility'] == 'public']
@@ -59,12 +61,15 @@ def export(store, identity, format, public=False):
                 writer.writerow(["'" + str(c) if str(c).startswith(('=', '+', '-', '@')) else c for c in cells])
         for day, value in report.get('sources', {}).get('trend', {}).items():
             writer.writerow(['采集样本', value, '条', '去重来源数量，不代表市场规模', day, 'public'])
+        for measure in analysis_sample_export.measures(sample, report['window']):
+            writer.writerow([*measure, 'public'])
         return {'content': stream.getvalue(), 'name': identity + '.csv', 'mime': 'text/csv;charset=utf-8'}
     if format != 'markdown':
         raise ValueError('仅支持 Markdown 和 CSV')
     lines = ['# ' + ('数据分析' if report['kind'] == 'analytics_report' else '行业分析'),
              '用途：' + ('可公开材料' if public else '内部报告'), report['scope_topic'], str(report['window']), report['detail']]
     lines.extend(f"- {m['name']}：{m['value']} {m['unit']}；口径：{m['definition']}；{m['visibility']}" for m in metrics)
+    lines.extend(analysis_sample_export.markdown(sample))
     for finding in findings:
         lines.extend([f"## {finding['title']} · {finding['visibility']}", finding['text'], '适用范围：' + finding['scope'],
                       '反向证据：' + finding['counter'], '待核实：' + finding['unknowns'], '证据：' + ', '.join(finding['evidence_ids'])])
