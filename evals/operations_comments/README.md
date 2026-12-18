@@ -10,10 +10,13 @@
 export HERMES_HOME="$HOME/hermes-operations-dev"
 export HERMES_RUNTIME_DIR="$HERMES_HOME/tools"
 source ./activate
-python evals/operations_comments/run.py --out /tmp/operations-comment-eval
+python evals/operations_comments/run.py \
+  --out "/tmp/operations-comment-eval-$(date +%Y%m%d-%H%M%S)"
 ```
 
-可用 `--topic`、`--audience`、`--goal`、`--style` 和 `--brand` 指定评测用运营上下文。默认结果目录中已有 `comments.jsonl` 或 `summary.json` 时会拒绝覆盖；请换一个新目录。
+示例用时间戳区分每次评测的结果目录，方便对比多次运行的结果。如果指定目录中已有 `comments.jsonl` 或 `summary.json`，脚本会拒绝覆盖。此时请换一个目录，或等一秒后重新执行上面的命令。
+
+可用 `--topic`、`--audience`、`--goal`、`--style` 和 `--brand` 指定评测用运营上下文。
 
 ## 隔离、费用与结果
 
