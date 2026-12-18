@@ -13,12 +13,18 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
 
   const send = (body: Record<string, unknown>) => api('/worker/steps', { command_id: command.id, worker, ...body })
 
-  const capture = async () => {
-    if (privateMessage) { return {} }
-    const evidence: Record<string, unknown> = {}
+  const capture = async (step: number) => {
+    const evidence = await capturePage()
+    execution?.login.capture(step, Boolean(evidence.screenshot))
+    return evidence
+  }
+
+  const capturePage = async (): Promise<Record<string, unknown>> => {
+    const evidence: Record<string, unknown> = { login_check: execution?.login.evidence() }
+    if (privateMessage) { return evidence }
     const expires = Math.min(command.expires || Infinity, Date.now() / 1000 + 3)
 
-    if (execution?.quarantined) { return { capture_error: '网页已隔离，使用已保存的步骤证据' } }
+    if (execution?.quarantined) { return { ...evidence, capture_error: '网页已隔离，使用已保存的步骤证据' } }
 
     try {
       evidence.page = await evidenceDeadline(() => guest.executeJavaScript(`({ title: document.title, summary: (document.body?.innerText || '').slice(0, 1600) })`), expires)
@@ -37,6 +43,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
   return {
     async step<T>(name: string, operation: () => Promise<T>) {
       const number = ++sequence
+      execution?.login.setStep(number)
       const started = new Date().toISOString()
       const tick = performance.now()
       const record = { sequence: number, name, started }
@@ -49,7 +56,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
         const result = await operation()
         const problem = result as { state?: string; error?: string; error_code?: string; publication?: { content: string; platform: string } } | null
         const failed = problem?.error || problem?.error_code || ['unknown', 'blocked'].includes(problem?.state || '') || problem?.publication?.content === 'mismatch'
-        const evidence = failed ? { error_code: 'PAGE_RESULT_UNCONFIRMED', ...await capture() } : {}
+        const evidence = failed ? { error_code: 'PAGE_RESULT_UNCONFIRMED', ...await capture(number) } : {}
         const privateCheck = name === 'account' && problem?.state && ['logged_in', 'logged_out', 'verification'].includes(problem.state)
           ? { state: problem.state } : undefined
         await evidenceDeadline(() => send({ ...record, phase: failed ? 'failed' : 'completed', ended: new Date().toISOString(),
@@ -58,7 +65,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
 
         return result
       } catch (error) {
-        const evidence = await capture()
+        const evidence = await capture(number)
         await evidenceDeadline(() => send({ ...record, phase: 'failed', ended: new Date().toISOString(), duration_ms: Math.round(performance.now() - tick),
           url: privateMessage ? '' : guest.getURL(), error_code: 'BROWSER_STEP_FAILED', error: privateMessage ? '私信页面核对失败' : String(error), ...evidence }), Date.now() / 1000 + 3)
         throw error

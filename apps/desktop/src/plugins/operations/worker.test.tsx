@@ -1,5 +1,6 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { WritableAtom } from 'nanostores'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountsPage } from './accounts'
@@ -19,10 +20,13 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const { atom } = await import('nanostores')
   const { useStore } = await import('@nanostores/react')
 
+  const requestOwner = atom({ connectionId: 'local', profile: 'one' })
+
   return {
     ...sdk,
     host: {
-      state: { requestOwner: atom({ connectionId: 'local', profile: 'one' }) },
+      state: { requestOwner, gateway: atom('open') },
+      activeConnectionId: () => requestOwner.get().connectionId,
       notify: vi.fn(),
       openWorkspace: vi.fn(() => vi.fn()),
       revealPane: vi.fn(),
@@ -43,8 +47,13 @@ vi.mock('./execution-clock', () => ({
   }
 }))
 
+const route = host.state.requestOwner as WritableAtom<ReturnType<typeof host.state.requestOwner.get>>
+const gateway = host.state.gateway as WritableAtom<string>
+
 afterEach(() => {
   cleanup()
+  route.set({ connectionId: 'local', profile: 'one' })
+  gateway.set('open')
   $workspaces.set({})
   $workspaceBrowser.set({})
   $loginRequest.set(null)
@@ -623,4 +632,169 @@ it('routes a manual sync to the embedded Weibo tab with the saved account partit
   })
   expect(weibo.loadURL).toHaveBeenCalledWith('https://weibo.com/comment/inbox')
   expect(primary.loadURL).not.toHaveBeenCalled()
+})
+
+it('waits for the startup route and keeps the login worker and guest through reconnect', async () => {
+  vi.useFakeTimers()
+  let serial = 0
+  vi.stubGlobal('crypto', { randomUUID: () => 'worker-' + ++serial, subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })
+  const owner = { connectionId: 'local', profile: 'one' }
+  const pending = { connectionId: null, profile: 'one' }
+  const command = { id: 'login-test', kind: 'account', payload: {}, expires: Date.now() / 1000 + 120 }
+  let deliver = false
+  const rest = vi.fn(async (path: string, _options: { owner: typeof pending | typeof owner; body?: { worker: string } }) => {
+    if (path === '/workspaces') { return catalog }
+    if (path === '/workspaces/worker/poll' && deliver) {
+      deliver = false
+
+      return { command }
+    }
+
+    return { command: null }
+  })
+
+  gateway.set('connecting')
+  route.set(pending)
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(16000) })
+  expect(container.querySelector('webview')).toBeNull()
+  expect(rest).not.toHaveBeenCalled()
+  act(() => route.set(owner))
+  act(() => gateway.set('open'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  const guest = container.querySelector('webview') as Guest
+
+  Object.assign(guest, {
+    getURL: () => 'https://www.xiaohongshu.com/explore',
+    executeJavaScript: async () => ({ state: 'logged_in', account_id: 'mine' })
+  })
+  await act(async () => {
+    guest.dispatchEvent(new Event('dom-ready'))
+    await vi.advanceTimersByTimeAsync(2100)
+  })
+  const login = rest.mock.calls.find(([path]) => path.startsWith('/platforms/observe'))?.[1].body
+
+  expect(login).toMatchObject({ state: 'logged_in', worker: expect.any(String) })
+  act(() => { gateway.set('closed'); route.set(pending) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
+  act(() => { route.set(owner); gateway.set('open') })
+  vi.mocked(executeBrowser).mockResolvedValueOnce({ state: 'confirmed' })
+  deliver = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect([...container.querySelectorAll('webview')]).toEqual([guest])
+  expect(rest.mock.calls.every(([, options]) => options.owner.connectionId === 'local')).toBe(true)
+  expect(executeBrowser).toHaveBeenCalledOnce()
+  expect(vi.mocked(executeBrowser).mock.calls[0][1]).toBe(guest)
+  expect(vi.mocked(executeBrowser).mock.calls[0][5]).toBe(login?.worker)
+})
+
+it('retires an untagged legacy route and ignores a late claim after explicit routing', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('crypto', { randomUUID: () => 'worker', subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })
+  route.set({ connectionId: null, profile: 'one' })
+  let resolveClaim!: (result: unknown) => void
+  const rest = vi.fn(async (path: string, options: { owner: { connectionId: string | null } }) => {
+    if (path === '/workspaces') { return catalog }
+    if (path === '/workspaces/worker/poll' && !options.owner.connectionId) {
+      return new Promise(resolve => { resolveClaim = resolve })
+    }
+
+    return { command: null }
+  })
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  const legacy = container.querySelector('webview')!
+
+  expect(legacy.isConnected).toBe(true)
+  act(() => route.set({ connectionId: 'local', profile: 'one' }))
+  await act(async () => {
+    resolveClaim({ command: { id: 'stale', kind: 'account', payload: {}, expires: Date.now() / 1000 + 120 } })
+    await vi.advanceTimersByTimeAsync(4200)
+  })
+  expect(legacy.isConnected).toBe(false)
+  expect(container.querySelectorAll('webview')).toHaveLength(1)
+  expect(executeBrowser).not.toHaveBeenCalled()
+  expect(rest.mock.calls.filter(([path, options]) => path === '/workspaces/worker/poll' && !options.owner.connectionId)).toHaveLength(1)
+})
+
+it('correlates a background claim with its guest after the active connection changes', async () => {
+  vi.useFakeTimers()
+  const { createHash, randomUUID } = await import('node:crypto')
+  vi.stubGlobal('crypto', { randomUUID, subtle: {
+    digest: async (_algorithm: string, input: Uint8Array) => new Uint8Array(createHash('sha256').update(input).digest()).buffer
+  } })
+  const record = vi.fn(async (_row: Record<string, unknown>) => undefined)
+  vi.stubGlobal('hermesDesktop', { loginDiagnostics: { record } })
+
+  const owner = route
+  const initial = owner.get()
+  owner.set({ connectionId: 'named-source', profile: 'private-profile' })
+  const command = { id: 'a'.repeat(32), kind: 'account', payload: { run_id: 'b'.repeat(32) }, expires: Date.now() / 1000 + 120 }
+  let delivered = false
+
+  const rest = async (path: string, options: { owner: { connectionId: string | null } }) => {
+    if (path === '/workspaces') { return catalog }
+
+    if (path === '/workspaces/worker/poll' && options.owner.connectionId === 'named-source' && !delivered) {
+      delivered = true
+
+      return { command }
+    }
+
+    return { command: null }
+  }
+
+  vi.mocked(executeBrowser).mockImplementationOnce(async (_cmd, _guest, _api, _sleep, _trace, _worker, context) => {
+    context!.login.begin('account')
+    context!.observe('logged_out', '', 'monitor')
+
+    return { state: 'blocked', error: 'AUTH_REQUIRED' }
+  })
+  const { container, unmount } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    await act(async () => { owner.set({ connectionId: 'local', profile: 'private-profile' }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    const guests = container.querySelectorAll('webview')
+    expect(guests).toHaveLength(2)
+    guests.forEach((guest, index) => Object.assign(guest, {
+      getURL: () => 'https://www.xiaohongshu.com/explore', getWebContentsId: () => index + 2,
+      executeJavaScript: async () => index === 0 ? { state: 'logged_out', account_id: '' } : { state: 'logged_in', account_id: 'private-user' }
+    }))
+    await act(async () => {
+      guests.forEach(guest => guest.dispatchEvent(new Event('dom-ready')))
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+  } finally {
+    unmount()
+    owner.set(initial)
+  }
+
+  await vi.advanceTimersByTimeAsync(1)
+  const rows = record.mock.calls.map(([row]) => row)
+  const pages = rows.filter(row => row.phase === 'dom_ready')
+  expect(pages).toHaveLength(2)
+  const [old, current] = pages
+  expect(old).toMatchObject({ active_owner: false, connection: 'named', profile: 'named',
+    account_hash: expect.stringMatching(/^[a-f0-9]{12}$/), worker_hash: expect.any(String) })
+  expect(current).toMatchObject({ active_owner: true, connection: 'local', account_hash: old.account_hash,
+    profile_hash: old.profile_hash, renderer_id: old.renderer_id })
+  expect(current.worker_hash).not.toBe(old.worker_hash)
+  expect(current.partition).not.toBe(old.partition)
+  const events = rows.filter(row => row.worker_hash === old.worker_hash && row.source === 'worker')
+  expect(events.map(row => row.event)).toEqual(['WORKER_STARTED', 'WORKER_ACTIVE_CHANGED', 'WORKER_CLAIM', 'WORKER_EXECUTE', 'WORKER_STOPPED'])
+
+  for (const row of events.slice(2, 4)) {
+    expect(row).toMatchObject({ active_owner: false, guest_id: 2, command_id: command.id,
+      run_id: command.payload.run_id, partition: old.partition })
+  }
+
+  expect(rows).toContainEqual(expect.objectContaining({
+    event: 'LOGIN_ABORT', source: 'monitor', error_code: 'AUTH_REQUIRED', active_owner: false,
+    command_id: command.id, worker_hash: old.worker_hash, partition: old.partition, account_hash: current.account_hash
+  }))
+  expect(JSON.stringify(rows)).not.toMatch(/private-profile|private-user|account_id/)
 })

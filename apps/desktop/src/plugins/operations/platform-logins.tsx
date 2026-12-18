@@ -98,6 +98,7 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
         <LoginHistory ctx={ctx} key={loginOwnerKey(owner)} owner={owner} platforms={data?.platforms ?? []} />
       </div>
       <p className="text-xs text-muted-foreground">已打开的平台每 2 秒自动检查，状态不变不重复记日志。点击「检查／登录」可立即核验。</p>
+      {window.hermesDesktop?.loginDiagnostics && <p className="text-xs text-muted-foreground">登录诊断自动保存到桌面的「营运智能体-登录诊断.txt」。</p>}
       {error && <p className="text-destructive">登录状态暂不可用：{error}</p>}
       {!data && !error && <p>正在读取登录状态…</p>}
       {data?.platforms.map(platform => (

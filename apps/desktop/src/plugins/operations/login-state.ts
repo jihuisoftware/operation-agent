@@ -1,4 +1,4 @@
-import type { CronBlueprintOwner } from '@hermes/plugin-sdk'
+import type { CronBlueprintOwner, LoginDiagnostic } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 export interface LoginObservation {
@@ -6,6 +6,7 @@ export interface LoginObservation {
   account_id: string
   loading?: boolean
   signal?: 'login_button' | 'login_panel' | 'expired' | 'blank' | 'unreadable' | 'timeout'
+  diagnostic?: Partial<LoginDiagnostic>
 }
 export interface PlatformLogin {
   capabilities?:string[]

@@ -1,5 +1,5 @@
 /** Pure read-only DOM inspection, serialized into the isolated guest. No cookies or credentials leave it. */
-export function inspectLoginPage(platform: string) {
+export function inspectLoginPage(platform: string, diagnostics = false) {
   const visible = (e: Element) => {
     if (e.closest('[hidden],[aria-hidden="true"]')) { return false }
     const appearance = getComputedStyle(e)
@@ -27,51 +27,40 @@ export function inspectLoginPage(platform: string) {
     douyin: ['www.douyin.com']
   }
 
-  const result = (state: 'logged_in' | 'logged_out' | 'verification' | 'unknown', account_id = '') => ({
-    state,
-    account_id
-  })
+  const facts: Record<string, string | number | boolean> = {}
+  const result = (state: 'logged_in' | 'logged_out' | 'verification' | 'unknown', rule: string, account_id = '') => {
+    if (!diagnostics) { return { state, account_id } }
+    return { state, account_id, diagnostic: {
+      ...facts, rule, ready_state: document.readyState, visibility: document.visibilityState,
+      blank: !(document.body?.innerText ?? document.body?.textContent ?? '').trim()
+    } }
+  }
 
   if (location.protocol !== 'https:' || !hosts[platform]?.includes(location.hostname)) {
-    return result('unknown')
+    return result('unknown', 'unsupported_page')
   }
+  if (document.readyState === 'loading') { return { ...result('unknown', 'loading'), loading: true } }
 
-  if (document.readyState === 'loading') { return { ...result('unknown'), loading: true } }
-
-  const challenge = all('[class*="captcha"],[class*="verify"],[role="dialog"]').some(e =>
+  const challenge = all('[class*="captcha"],[class*="verify"],[role="dialog"]').find(e =>
     /请.*验证|安全验证|安全检查|拖动滑块|验证码验证/.test(text(e))
   )
-
-  if (challenge) {
-    return result('verification')
-  }
-
+  const loginPattern = /扫码登录|手机登录|密码登录|登录注册|账号登录/
   const loginPanels = '[class*="login-container"],[class*="login-panel"],[class*="Login"],[class*="SignFlow"],.login__type__container'
-  const login = all(loginPanels + ',[role="dialog"]').some(element => {
+  const login = all(loginPanels + ',[role="dialog"]').find(element => {
     const label = text(element)
 
-    if (/扫码登录|手机登录|密码登录|登录注册|账号登录/.test(label)) { return true }
+    if (loginPattern.test(label)) { return true }
     if (platform === 'xiaohongshu' && /请先登录|请重新登录/.test(label)) { return true }
 
     return label.includes('登录后') && (platform !== 'xiaohongshu' || element.matches(loginPanels))
   })
 
-  if (login) {
-    return { ...result('logged_out'), signal: 'login_panel' as const }
-  }
-
-  const loginButtons = all(
+  const button = all(
     'header button,header a,nav button,nav a,.side-bar button,.login__type__container button,.login__type__container a'
-  )
-
-  if (platform === 'xiaohongshu' && /^\/(404|login)(\/|$)/.test(location.pathname) &&
-      /登录状态异常|登录已过期|请重新登录|登录失效/.test(document.body?.innerText || document.body?.textContent || '')) {
-    return { ...result('logged_out'), signal: 'expired' as const }
-  }
-
-  if (loginButtons.some(e => /^(登录|登录\/注册|登录注册|立即登录)$/.test(text(e)))) {
-    return platform === 'xiaohongshu' ? { ...result('logged_out'), signal: 'login_button' as const } : result('logged_out')
-  }
+  ).find(e => /^(登录|登录\/注册|登录注册|立即登录)$/.test(text(e)))
+  const expired = platform === 'xiaohongshu' && /^\/(404|login)(\/|$)/.test(location.pathname)
+    ? /登录状态异常|登录已过期|请重新登录|登录失效/.exec(document.body?.innerText || document.body?.textContent || '')
+    : null
 
   const selectors: Record<string, string> = {
     xiaohongshu:
@@ -127,7 +116,9 @@ export function inspectLoginPage(platform: string) {
 
       if (platform === 'douyin' && !labels.some(selfLabel)) { return [] }
 
-      const url = new URL(e.getAttribute('href') || '', location.href)
+      const href = e.getAttribute('href') || ''
+      if (!URL.canParse(href, location.href)) { return [] }
+      const url = new URL(href, location.href)
 
       const id =
         url.protocol === 'https:' && url.hostname === accountHosts[platform]
@@ -138,12 +129,46 @@ export function inspectLoginPage(platform: string) {
     })
   )
 
+  if (diagnostics) {
+    facts.account_links = links.length
+    facts.account_matches = ids.size
+    facts.conflict = ids.size > 0 && Boolean(challenge || login || button || expired)
+    const match = challenge || login || (!expired && button)
+    if (match) {
+      facts.visible = true
+      facts.element = match.tagName
+      if (button === match) {
+        facts.selector = match.closest('header,nav')?.tagName.toLowerCase() ||
+          (match.closest('.side-bar') ? 'side-bar' : 'login__type__container')
+        facts.keyword = text(match)
+      } else {
+        facts.selector = match.getAttribute('role') === 'dialog' ? 'dialog' :
+          ['captcha', 'verify', 'login-container', 'login-panel', 'Login', 'SignFlow', 'login__type__container']
+            .find(name => match.classList.value.includes(name)) || 'dialog'
+        facts.keyword = challenge ? /安全验证|安全检查|拖动滑块|验证码验证/.exec(text(match))?.[0] || '请…验证'
+          : loginPattern.exec(text(match))?.[0] || /请先登录|请重新登录|登录后/.exec(text(match))?.[0] || ''
+      }
+    } else if (expired) {
+      facts.selector = 'body'
+      facts.keyword = expired[0]
+    }
+  }
+  // Keep the established precedence even when an old account link is still visible.
+  if (challenge) { return result('verification', 'challenge') }
+  if (login) { return { ...result('logged_out', 'login_panel'), signal: 'login_panel' as const } }
+  if (expired) { return { ...result('logged_out', 'expired_page'), signal: 'expired' as const } }
+  if (button) {
+    const loggedOut = result('logged_out', 'login_button')
+
+    return platform === 'xiaohongshu' ? { ...loggedOut, signal: 'login_button' as const } : loggedOut
+  }
+
   if (ids.size === 1) {
-    return result('logged_in', [...ids][0])
+    return result('logged_in', 'account_link', [...ids][0])
   }
 
   if (ids.size > 1) {
-    return result('unknown')
+    return result('unknown', 'multiple_accounts')
   }
 
   const zhihuAccountMenuVisible = () => {
@@ -156,7 +181,7 @@ export function inspectLoginPage(platform: string) {
     ))
   }
 
-  if (platform === 'zhihu' && zhihuAccountMenuVisible()) { return result('logged_in') }
+  if (platform === 'zhihu' && zhihuAccountMenuVisible()) { return result('logged_in', 'account_menu') }
 
   // The public article reader is not the official-account console. Never inspect query tokens.
   if (platform === 'wechat') {
@@ -164,17 +189,17 @@ export function inspectLoginPage(platform: string) {
     const logout = all('.weui-desktop-account a,.account a').some(e => /^(退出|退出登录)$/.test(text(e)))
 
     if (account.length === 1 && logout) {
-      return result('logged_in')
+      return result('logged_in', 'account_menu')
     }
   }
 
   if (platform === 'xiaohongshu' && location.pathname === '/explore' && document.readyState === 'complete' &&
       !document.title.trim() && !document.body?.innerText?.trim() &&
       !document.querySelector('img,video,canvas,iframe,input,button,[role="dialog"]')) {
-    return { ...result('unknown'), signal: 'blank' as const }
+    return { ...result('unknown', 'no_identity'), signal: 'blank' as const }
   }
 
-  return result('unknown')
+  return result('unknown', 'no_identity')
 }
 
 export function loginPlatform(url: string): string | null {
