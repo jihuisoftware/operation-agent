@@ -157,3 +157,45 @@ def test_current_resumed_batch_still_pauses_if_it_sleeps_again(tmp_path, monkeyp
         'power_epoch': 'new-wake', 'dispatch_state': 'read_only', 'submitted': False}})
     assert load(store, run)['state'] == 'paused'
     assert block(store)['error'] == '第二次睡眠'
+
+
+def test_wake_heartbeat_allows_login_without_admitting_ordinary_work(tmp_path, monkeypatch):
+    import pytest
+    from plugins.operations.login_status import catalog, observe
+    from plugins.operations.workspace_broker import poll
+
+    store = configured(tmp_path, monkeypatch)
+    account = store.scope['account']
+    ordinary = store.enqueue('account', {})
+    observation = {'platform': 'xiaohongshu', 'worker': 'window', 'state': 'logged_in', 'account_id': 'account'}
+    store.claim('window', busy=True)
+    assert store.online()
+    for busy in (True, False):
+        receipt = poll(store.workspace, account, 'window', busy, wake_only=True)
+        assert receipt['command'] is None
+        assert not store.online()
+        assert store.scope['id'] in receipt['heartbeat_topics']
+        assert catalog(store, 'window')['worker_online']
+        assert observe(store, observation)['ok']
+        with pytest.raises(ValueError, match='执行窗口离线'):
+            observe(store, {**observation, 'worker': 'other'})
+    assert poll(store.workspace, account, 'window', False)['command']['id'] == ordinary
+    assert store.online()
+
+
+def test_recovery_heartbeat_expires_and_isolated_from_other_windows(tmp_path, monkeypatch):
+    import pytest
+    from plugins.operations.login_status import catalog, observe
+
+    store = configured(tmp_path, monkeypatch)
+    store.claim('ready', busy=True)
+    store.claim('recovering', busy=True, wake_only=True)
+    assert store.online()
+    assert catalog(store, 'recovering')['worker_online']
+    with store.connection() as db:
+        db.execute("UPDATE wake_workers SET seen=? WHERE id='recovering'", (time.time() - 16,))
+    assert not catalog(store, 'recovering')['worker_online']
+    assert catalog(store, 'ready')['worker_online']
+    with pytest.raises(ValueError, match='执行窗口离线'):
+        observe(store, {'worker': 'recovering', 'platform': 'xiaohongshu', 'state': 'logged_out'})
+    assert block(store) is None

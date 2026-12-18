@@ -57,6 +57,7 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
     guests.current.set(platform, guest)
     const pending = pendingChecks.current.get(platform) ?? 0
     pendingChecks.current.delete(platform)
+
     for (let index = 0; index < pending; index++) { requestLoginCheck(guest) }
 
     return () => { guests.current.delete(platform) }
@@ -160,6 +161,7 @@ export function PlatformPageFrame({ name, visible, children }: PlatformPageFrame
 }
 
 interface PlatformLoginPageProps {
+  connection: () => symbol | null
   partitionOrigin?: string
   owner: LoginOwner
   platform: string
@@ -171,7 +173,7 @@ interface PlatformLoginPageProps {
   register: (platform: string, guest: Guest) => () => void
 }
 
-export function PlatformLoginPage({ owner, platform, partitionOrigin, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
+export function PlatformLoginPage({ connection, owner, platform, partitionOrigin, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
   const page = LOGIN_PAGES.find(p => p.id === platform)!
   const container = useRef<HTMLDivElement>(null)
   const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, partitionOrigin)
@@ -179,7 +181,7 @@ export function PlatformLoginPage({ owner, platform, partitionOrigin, visible, w
   useEffect(() => {
     if (!loading) { return register(platform, guest) }
   }, [register, platform, guest, loading])
-  useLoginObservation({ api, guest, worker, platform, onStatus: setStatus })
+  useLoginObservation({ api, connection, guest, worker, platform, onStatus: setStatus })
 
   const run = (action: () => Promise<void>) => { void action().catch(reason => setStatus(String(reason))) }
 

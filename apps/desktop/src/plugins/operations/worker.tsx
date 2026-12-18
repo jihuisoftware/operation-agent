@@ -40,7 +40,9 @@ interface ReportNotice { id: string; day: string; label?: string; record_id?: st
 function noticeIdentity(ctx:PluginContext,owner:WorkerOwner,scope?:OperationScope){
   if(!scope){return {}}
   const business=$workspaces.get()[ownerKey(owner)]?.catalog?.businesses.find(b=>b.id===scope.business_id)
+
   if(!business){return {}}
+
   return {title:business.name+' · '+(business.assistant?.name||'业务助手'),identity:<AssistantAvatar business={business.id} ctx={ctx} kind="notice" owner={owner} profile={business.assistant} size={20}/>}
 }
 
@@ -68,6 +70,7 @@ function Worker({
   const [worker] = useState(() => crypto.randomUUID())
 
   const powerControl = useRef<BrowserPower | null>(null)
+  const connection = useCallback(() => powerControl.current?.currentConnection() ?? null, [])
   execution.current.worker = worker
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
 
@@ -155,46 +158,71 @@ function Worker({
       }
     }
 
+    const pollWindow = async (allowed: boolean, revision: number, sentAt: number) => {
+      const observedControl = controlRevision.current
+
+      // Poll also heartbeats during a command; the server serializes the account across windows.
+      const result = await api<{
+        heartbeat_topics?: string[]
+        command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
+        takeover?: WebControlState
+        execution_block?: ExecutionBlock | null
+        cancel_commands?: string[]
+        operator_notices?: { id: string; message: string; scope: OperationScope; report_id?: string | null }[]
+        latest_report?: ReportNotice
+        publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
+      }>('/worker/poll', {
+        worker, operator_notices: true, notice_ack: acknowledged,
+        busy: !allowed || running || manual.current || loginBusy(scope),
+        takeover: manual.current,
+        ...(!allowed || power.probeOnly ? { wake_only: true } : {})
+      })
+
+      power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
+
+      if (!disposed) {
+        acknowledged = []
+
+        for (const reminder of result.operator_notices || []) {
+          if (!reminders.has(reminder.id)) {
+            const destination = reminder.report_id
+              ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
+              : '/operator'
+
+            host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
+            reminders.add(reminder.id)
+          }
+
+          acknowledged.push(reminder.id)
+        }
+
+        reconcile(result.takeover, observedControl)
+        execution.current.context?.block(result.execution_block)
+        execution.current.context?.cancel(result.cancel_commands)
+        setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
+      }
+
+      return result
+    }
+
     const poll = async () => {
       if (disposed || polling || !guest.isConnected) {
         return
       }
 
+      // A slow revalidation must not hold the heartbeat lock. Other ticks can
+      // still report presence with busy + wake_only, never claiming a command.
+      const revision = power.revision
+      const allowed = await power.beforePoll(manual.current)
+
+      if (disposed || polling || revision !== power.revision || power.suspended || !guest.isConnected) { return }
       polling = true
+      const sentAt = Date.now()
+      let ownsPoll = true
 
       try {
-        if (!await power.beforePoll(manual.current)) { return }
         const pollEpoch = power.epoch
-        const observedControl = controlRevision.current
-
-        // Poll also heartbeats during a command; the server serializes the account across windows.
-        const result = await api<{
-          command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
-          takeover?: WebControlState
-          execution_block?: ExecutionBlock | null
-          cancel_commands?: string[]
-          operator_notices?: { id: string; message: string; scope: OperationScope; report_id?: string | null }[]
-          latest_report?: ReportNotice
-          publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
-        }>('/worker/poll', { worker, operator_notices:true, notice_ack:acknowledged, busy: running || manual.current || loginBusy(scope), takeover: manual.current, ...(power.probeOnly ? { wake_only: true } : {}) })
-
-        if (!disposed) {
-          acknowledged = []
-          for (const reminder of result.operator_notices || []) {
-            if (!reminders.has(reminder.id)) {
-              const destination = reminder.report_id
-                ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
-                : '/operator'
-              host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
-              reminders.add(reminder.id)
-            }
-            acknowledged.push(reminder.id)
-          }
-          reconcile(result.takeover, observedControl)
-          execution.current.context?.block(result.execution_block)
-          execution.current.context?.cancel(result.cancel_commands)
-          setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
-        }
+        const result = await pollWindow(allowed, revision, sentAt)
 
         reportSeen = reportNotice(ctx,result.latest_report, reportSeen, disposed, scope)
 
@@ -205,6 +233,7 @@ function Worker({
         }
 
         if (!await power.admit(result.command, worker, pollEpoch)) { return }
+        ownsPoll = false
         polling = false
         running = true
         const endActivity = beginBrowserActivity(scope, result.command.kind)
@@ -219,11 +248,13 @@ function Worker({
           running = false
         }
       } catch (error) {
+        if (ownsPoll) { power.heartbeat(revision, sentAt, false) }
+
         if (!disposed) {
           setStatus(error instanceof Error ? error.message : '连接异常')
         }
       } finally {
-        polling = false
+        if (ownsPoll) { polling = false }
       }
     }
 
@@ -238,6 +269,8 @@ function Worker({
       guest.removeEventListener('render-process-gone', unavailable)
       finishActivity?.()
       power.dispose()
+
+      if (powerControl.current === power) { powerControl.current = null }
       clock.dispose()
     }
   }, [scope, api, ctx, guest, worker, manual, controlRevision, reconcile, replace, forNotifications, replacePlatform])
@@ -250,7 +283,7 @@ function Worker({
     return context?.guest === guest && !context.controller.signal.aborted ? context : undefined
   }, [guest])
 
-  useLoginObservation({ api: loginApi, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, currentTask })
+  useLoginObservation({ api: loginApi, connection, guest, worker, platform: 'xiaohongshu', onStatus: setStatus, currentTask })
 
 
   const failed = (reason: unknown) => setStatus(String(reason))
@@ -291,6 +324,7 @@ function Worker({
       ))}
       {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
         api={loginApi}
+        connection={connection}
         key={platform + (pages.generations[platform] ?? 0)}
         owner={scope}
         partitionOrigin={platform === 'weibo' ? pages.weiboSite : undefined}

@@ -92,11 +92,15 @@ it.each(['idle', 'cancel', 'confirm'])('opens a collected note in the mounted op
   vi.stubGlobal('crypto', { randomUUID: () => 'worker', subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(mode === 'confirm')
   const opened = vi.fn()
+
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces') {return catalog}
+
     if (path.startsWith('/worker/takeover-if-idle?')) {return mode === 'idle' ? { held: true } : { needs_confirmation: true }}
+
     return { held: true }
   })
+
   const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
   await act(async () => { await vi.advanceTimersByTimeAsync(1) })
   const guest = container.querySelector('webview') as Guest
@@ -110,8 +114,10 @@ it.each(['idle', 'cancel', 'confirm'])('opens a collected note in the mounted op
   expect(rest.mock.calls.filter(([path]) => path.startsWith('/worker/takeover?'))).toHaveLength(mode === 'confirm' ? 1 : 0)
   expect($showOperationsBrowser.get()).toBe(mode !== 'cancel')
   expect(opened).toHaveBeenCalledTimes(mode === 'cancel' ? 0 : 1)
+
   if (mode === 'cancel') {expect(guest.loadURL).not.toHaveBeenCalled()}
   else {expect(guest.loadURL).toHaveBeenCalledWith(url)}
+
   expect(container.querySelector('webview')).toBe(guest)
   expect(guest.getAttribute('partition')).toBe(partition)
   confirm.mockRestore()
@@ -426,18 +432,25 @@ it('adds a manual page from Accounts and keeps it isolated from automatic guests
   vi.stubGlobal('hermesDesktop', { resolveFavicon })
   const page = { id: 'manual-abc', name: '豆瓣', url: 'https://www.douban.com/' }
   let saved: typeof page[] = []
+
   const rest = vi.fn(async (path: string, options?: { method?: string; body?: { action: string } }) => {
     if (path === '/workspaces' && options?.method === 'POST') {
       saved = options.body?.action === 'remove_platform' ? [] : [page]
+
       return { manual_platforms: saved }
     }
+
     if (path === '/workspaces') {
       return { ...catalog, accounts: [{ ...catalog.accounts[0], manual_platforms: saved }] }
     }
+
     if (path === '/platforms') {return { worker_online: true, platforms: [] }}
+
     if (path === '/account/publication-calendar') {return { slots: ['10:00'], timezone: 'Asia/Shanghai', limit: 1, revision: 0 }}
+
     return { command: null }
   })
+
   const ctx = { rest } as unknown as PluginContext
   const { container } = render(<><AccountsPage ctx={ctx} /><OperationsWorker ctx={ctx} /></>)
   fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
@@ -576,6 +589,17 @@ it('shows an idle connection after a successful heartbeat instead of waiting for
   expect(screen.queryByText('等待连接')).toBeNull()
 })
 
+// Web Crypto completes outside the fake clock, before each guest is attached.
+function mountedGuest(container: HTMLElement, selector: string) {
+  return vi.waitFor(async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    const page = container.querySelector(selector) as Guest
+    expect(page).toBeTruthy()
+
+    return page
+  }, { timeout: 3000 })
+}
+
 it('routes a manual sync to the embedded Weibo tab with the saved account partition', async () => {
   vi.useFakeTimers()
   const page = { id: 'manual-legacy', name: '微博', url: 'https://www.weibo.com/home' }
@@ -604,10 +628,8 @@ it('routes a manual sync to the embedded Weibo tab with the saved account partit
 
   $showOperationsBrowser.set(true)
   const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
-  const weibo = container.querySelector('webview[src="https://weibo.com/"]') as Guest
+  const weibo = await mountedGuest(container, 'webview[src="https://weibo.com/"]')
   const primary = container.querySelector('webview') as Guest
-  expect(weibo).toBeTruthy()
   const key = JSON.stringify({ profile: 'one', connectionId: 'local', account: 'account', manualSite: 'https://www.weibo.com' })
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
   expect(weibo.getAttribute('partition')).toBe('persist:operations-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))
@@ -623,4 +645,68 @@ it('routes a manual sync to the embedded Weibo tab with the saved account partit
   })
   expect(weibo.loadURL).toHaveBeenCalledWith('https://weibo.com/comment/inbox')
   expect(primary.loadURL).not.toHaveBeenCalled()
+})
+
+it('keeps login sync alive through a slow or failed wake check without claiming ordinary work', async () => {
+  vi.useFakeTimers()
+  const state = vi.fn(async () => ({ epoch: 'wake', suspended: false, slept: true, entries: [] }))
+  vi.stubGlobal('hermesDesktop', { browserPower: { state, onChange: () => () => {} } })
+  let finish!: (response: { state: string; detail: string }) => void
+  const probe = new Promise(resolve => { finish = resolve })
+  let online = false
+  let topics = ['other']
+  let ready = false
+
+  const rest = vi.fn(async (path: string, options?: { body: Record<string, unknown> }) => {
+    if (path === '/workspaces') { return catalog }
+
+    if (path === '/workspaces/worker/revalidate') {
+      return ready ? { state: 'ready', detail: '账号已确认' } : probe
+    }
+
+    if (path === '/workspaces/worker/poll') {
+      if (!online) { throw new Error('连接中断') }
+
+      return { command: null, heartbeat_topics: topics }
+    }
+
+    return { ok: true }
+  })
+
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const guest = await mountedGuest(container, 'webview')
+  Object.assign(guest, { getURL: () => 'https://www.xiaohongshu.com/explore',
+    executeJavaScript: async () => ({ state: 'logged_in', account_id: 'me' }) })
+  await act(async () => { guest.dispatchEvent(new Event('dom-ready')) })
+  const calls = (prefix: string) => rest.mock.calls.filter(([path]) => path.startsWith(prefix))
+  const polls = () => calls('/workspaces/worker/poll')
+  await advance(4000)
+  expect(calls('/platforms/observe')).toHaveLength(0)
+  expect(calls('/workspaces/worker/revalidate')).toHaveLength(0)
+  online = true
+  await advance(4000)
+  expect(calls('/platforms/observe')).toHaveLength(0)
+  expect(calls('/workspaces/worker/revalidate')).toHaveLength(0)
+  topics = ['t']
+  await advance(20000)
+  expect(calls('/workspaces/worker/revalidate')).toHaveLength(1)
+  expect(calls('/platforms/observe')).toHaveLength(1)
+  const pending = polls().length
+  expect(pending).toBeGreaterThan(7)
+  finish({ state: 'failed', detail: '账号重验未通过' })
+  await advance(18000)
+  expect(polls().length).toBeGreaterThan(pending + 5)
+
+  for (const [, options] of polls()) {
+    expect(options?.body).toMatchObject({ busy: true, wake_only: true })
+  }
+
+  expect(calls('/workspaces/worker/revalidate')).toHaveLength(1)
+  ready = true
+  fireEvent.click(screen.getByRole('button', { name: '重试账号检查', hidden: true }))
+  await advance(4000)
+  expect(polls().at(-1)?.[1]?.body.busy).toBe(false)
+  expect(polls().at(-1)?.[1]?.body.wake_only).toBeUndefined()
+  expect(executeBrowser).not.toHaveBeenCalled()
 })

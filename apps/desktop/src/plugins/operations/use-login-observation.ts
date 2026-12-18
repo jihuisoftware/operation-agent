@@ -16,6 +16,7 @@ export function requestLoginCheck(guest: Guest) {
 }
 
 interface LoginObservationProps {
+  connection: () => symbol | null
   api: Api
   guest: Guest
   worker: string
@@ -42,7 +43,7 @@ async function inspectWithDeadline(guest: Guest, platform: string): Promise<Logi
   }
 }
 
-export function useLoginObservation({ api, guest, worker, platform, onStatus, currentTask }: LoginObservationProps) {
+export function useLoginObservation({ api, connection, guest, worker, platform, onStatus, currentTask }: LoginObservationProps) {
   // API/owner callbacks can change while the same guest remains mounted and ready.
   const readyGuest = useRef<Guest | null>(null)
 
@@ -55,7 +56,59 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
     const evidence = new LoginEvidence()
     let lastProblem = ''
     let lastReported: LoginObservation | undefined
+    let session: symbol | null = null
+    let reportKey = ''
+    let failures = 0
+    let retryAt = 0
     let deadline = 0
+
+    const report = async (observation: LoginObservation, manual: boolean, started: number, connected: symbol) => {
+      const key = JSON.stringify([observation.state, observation.account_id, observation.signal])
+
+      if (manual || key !== reportKey) {
+        reportKey = key
+        failures = 0
+        retryAt = 0
+      }
+
+      if (!manual && lastReported?.state === observation.state && lastReported.account_id === observation.account_id) {
+        return false
+      }
+
+      if (Date.now() < retryAt) { return false }
+
+      if (manual) { manualChecks.set(guest, (manualChecks.get(guest) ?? 1) - 1) }
+
+      const current = () => !disposed && started === generation && connected === connection()
+
+      try {
+        await api('/platforms/observe', {
+          worker, platform, state: observation.state, account_id: observation.account_id,
+          ...(manual ? { manual: true } : {}),
+          ...(observation.signal ? { signal: observation.signal } : {})
+        })
+      } catch (error) {
+        if (!current()) { return false }
+        failures += 1
+        retryAt = Date.now() + ([5000, 15000][failures - 1] ?? Infinity)
+        onStatus(`登录状态未同步：${String(error)}${failures >= 3 ? '；请手动检查登录状态' : ''}`)
+
+        return true
+      }
+
+      if (!current()) { return false }
+      reportKey = ''
+      lastReported = observation
+      $loginStatusRevision.set($loginStatusRevision.get() + 1)
+
+      if (['logged_out', 'verification'].includes(observation.state) && lastProblem !== observation.state) {
+        host.notify({ kind: 'info', message: '平台页面需要登录或验证，请到“平台登录状态”处理后再执行重复任务。' })
+      }
+
+      lastProblem = observation.state
+
+      return true
+    }
 
     const observe = async () => {
       if (disposed || busy || readyGuest.current !== guest || !guest.isConnected) {
@@ -64,6 +117,19 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
 
       const manual = !!manualChecks.get(guest)
       const task = currentTask?.()
+      const connected = connection()
+
+      // Local task safety checks must still see logout/verification during network loss.
+      if (!connected && !task) { return }
+
+      if (connected !== session) {
+        session = connected
+        lastReported = undefined
+        reportKey = ''
+        evidence.reset()
+        deadline = 0
+      }
+
       const url = guest.getURL()
 
       if (loginPlatform(url) !== platform) {
@@ -71,6 +137,8 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
       }
 
       const started = generation
+      let reported = false
+
       if (manual && !deadline) { deadline = Date.now() + LOGIN_MS }
       busy = true
 
@@ -92,53 +160,29 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
         if (!confirmed && (!manual || Date.now() < deadline)) { return }
         observation = confirmed ?? { state: 'unknown', account_id: '', signal: 'timeout' }
         deadline = 0
+
         if (!manual && task) {
           task.observe(observation.state, observation.account_id)
+
           if (task.controller.signal.aborted) {
             lastReported = undefined
+
             return
           }
         }
 
-        if (!manual && lastReported?.state === observation.state && lastReported.account_id === observation.account_id) {
-          return
-        }
-        if (manual) { manualChecks.set(guest, (manualChecks.get(guest) ?? 1) - 1) }
-        await api('/platforms/observe', {
-          worker, platform, state: observation.state, account_id: observation.account_id,
-          ...(manual ? { manual: true } : {}),
-          ...(observation.signal ? { signal: observation.signal } : {})
-        })
-        lastReported = observation
-
-        if (!disposed) {
-          $loginStatusRevision.set($loginStatusRevision.get() + 1)
-        }
-
-        if (disposed) {
-          return
-        }
-
-        if (
-          ['logged_out', 'verification'].includes(observation.state) &&
-          lastProblem !== observation.state
-        ) {
-          host.notify({ kind: 'info', message: '平台页面需要登录或验证，请到“平台登录状态”处理后再执行重复任务。' })
-        }
-
-        lastProblem = observation.state
-      } catch (error) {
-        if (!disposed) {
-          onStatus(`登录状态未同步：${String(error)}`)
-        }
+        if (!connected || connected !== connection()) { return }
+        reported = await report(observation, manual, started, connected)
       } finally {
         busy = false
-        if (!disposed && !deadline && manualChecks.get(guest)) { inspect() }
+
+        if (!disposed && reported && !deadline && manualChecks.get(guest)) { inspect() }
       }
     }
 
     const navigate = () => {
       generation += 1
+      reportKey = ''
       evidence.reset()
       readyGuest.current = null
     }
@@ -153,6 +197,7 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
 
     const ready = () => {
       readyGuest.current = guest
+
       if (manualChecks.get(guest) || currentTask?.()) { inspect() }
     }
 
@@ -162,6 +207,7 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
     guest.addEventListener('did-navigate-in-page', ready)
     guest.addEventListener('operations-login-check', inspect)
     const timer = setInterval(inspect, 2000)
+
     if (manualChecks.get(guest)) { inspect() }
 
     return () => {
@@ -173,5 +219,5 @@ export function useLoginObservation({ api, guest, worker, platform, onStatus, cu
       guest.removeEventListener('did-stop-loading', ready)
       guest.removeEventListener('did-navigate-in-page', ready)
     }
-  }, [api, guest, worker, platform, onStatus, currentTask])
+  }, [api, connection, guest, worker, platform, onStatus, currentTask])
 }

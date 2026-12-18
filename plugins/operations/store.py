@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS platform_logins (platform TEXT NOT NULL, worker TEXT 
 CREATE TABLE IF NOT EXISTS platform_login_evidence (platform TEXT NOT NULL, worker TEXT NOT NULL, state TEXT NOT NULL,
  account_id TEXT NOT NULL, checked REAL NOT NULL, PRIMARY KEY(platform, worker));
 CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS wake_workers (id TEXT PRIMARY KEY, seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, token TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands BEGIN
@@ -431,7 +432,8 @@ class Store:
     def claim(self, worker, busy=False, *, takeover=None, wake_only=False):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("INSERT OR REPLACE INTO workers VALUES (?,?)", (worker, time.time()))
+            from .worker_heartbeat import heartbeat as record_heartbeat
+            record_heartbeat(db, worker, wake_only)
             from .business_run import active
             if not active(self, db):
                 return None

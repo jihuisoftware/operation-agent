@@ -15,7 +15,9 @@ vi.mock('@hermes/plugin-sdk', async () => {
 })
 const owner = { connectionId: 'local', profile: 'one' }
 
-function fixture() {
+const connected = Symbol()
+
+function fixture(connection: () => symbol | null = () => connected) {
   const guest = window.document.createElement('div') as unknown as Guest
   window.document.body.append(guest)
   guest.getURL = vi.fn(() => 'https://www.xiaohongshu.com/explore')
@@ -30,7 +32,7 @@ function fixture() {
 
   function Monitor({ currentApi = api }: { currentApi?: Api }) {
     usePlatformLogin({ openPage, owner, worker: 'window', takeOver })
-    useLoginObservation({ api: currentApi, guest, worker: 'window', platform: 'xiaohongshu', onStatus })
+    useLoginObservation({ api: currentApi, connection, guest, worker: 'window', platform: 'xiaohongshu', onStatus })
 
     return null
   }
@@ -252,4 +254,30 @@ it('does not combine negative evidence from different navigations into one logou
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(api).toHaveBeenCalledTimes(1)
   expect(api).toHaveBeenLastCalledWith('/platforms/observe', expect.objectContaining({ state: 'logged_in' }))
+})
+
+it('holds manual checks until connected, then bounds automatic retries and refreshes on reconnect', async () => {
+  vi.useFakeTimers()
+  let session: symbol | null = null
+  const { api, guest } = fixture(() => session)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await act(async () => {
+    guest.dispatchEvent(new Event('dom-ready'))
+    requestLoginCheck(guest)
+  })
+  await advance(8000)
+  expect(api).not.toHaveBeenCalled()
+  session = Symbol()
+  await advance(4000)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledWith('/platforms/observe', expect.objectContaining({ manual: true }))
+  vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'next' })
+  vi.mocked(api).mockRejectedValue(new Error('执行窗口离线'))
+  await advance(90000)
+  expect(api).toHaveBeenCalledTimes(4)
+  session = Symbol()
+  vi.mocked(api).mockResolvedValue({ ok: true })
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(5)
+  expect(api).toHaveBeenLastCalledWith('/platforms/observe', expect.objectContaining({ account_id: 'next' }))
 })

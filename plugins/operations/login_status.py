@@ -2,6 +2,8 @@
 from datetime import datetime, UTC
 import time
 
+from .worker_heartbeat import connected
+
 PLATFORMS = (
     ("xiaohongshu", "小红书", "https://www.xiaohongshu.com/explore"),
     ("zhihu", "知乎", "https://www.zhihu.com/"),
@@ -33,7 +35,7 @@ def observe(store, body):
     now = time.time()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute("SELECT 1 FROM workers WHERE id=? AND seen>?", (worker, now - 15)).fetchone():
+        if not connected(db, worker):
             raise ValueError("执行窗口离线，请重新连接后检查")
         source = "运营平台 · 手动检查" if body.get("manual") else "运营平台 · 自动检查"
         login_history.record(store, db, platform, state, identity=account, signal=signal,
@@ -53,13 +55,9 @@ def observe(store, body):
 
 
 def catalog(store, worker=None):
-    now = time.time()
     _, policy = store.policy()
     with store.connection() as db:
-        online = bool(
-            db.execute("SELECT 1 FROM workers WHERE id=? AND seen>?", (worker, now - 15)).fetchone()
-            if worker else db.execute("SELECT 1 FROM workers WHERE seen>?", (now - 15,)).fetchone()
-        )
+        online = connected(db, worker)
         rows = []
         for platform, name, url in PLATFORMS:
             record = db.execute("SELECT * FROM platform_logins WHERE platform=? ORDER BY checked DESC, rowid DESC LIMIT 1",

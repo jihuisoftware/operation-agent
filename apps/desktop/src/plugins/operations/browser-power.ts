@@ -33,11 +33,18 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
   let checking = false
   let paused = false
   let needsReplacement = false
+  let revision = 0
+  let connectedUntil = 0
+  let connection = Symbol()
+  const currentConnection = () => !disposed && !state?.suspended && Date.now() < connectedUntil ? connection : null
   const admissions = new Map<string, string>()
 
   const off = native?.onChange(next => {
     if (state && next.epoch === state.epoch && next.suspended === state.suspended) { return }
     state = { ...next, entries: [] }
+    revision += 1
+    connectedUntil = 0
+    paused = false
     checkedEpoch = ''; retries = 0; nextAttempt = 0
 
     if (next.suspended) {
@@ -54,32 +61,76 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
     }
   }
 
-  const probeAccount = async (snapshot: BrowserPowerState) => {
+  const probeAccount = async (snapshot: BrowserPowerState, started: number) => {
     const probe = await api<Probe>('/workspaces/worker/revalidate', { account_id: owner.account_id,
       worker: active.current.worker || '', wake_epoch: snapshot.epoch + ':' + retryGeneration,
       request_id: snapshot.epoch + ':' + retryGeneration })
 
-    if (disposed) { return false }
+    if (disposed || started !== revision) { return false }
     status(probe.detail)
 
-    if (probe.state === 'ready') { checkedEpoch = snapshot.epoch;
+    if (probe.state === 'ready') {
+      checkedEpoch = snapshot.epoch
 
- return true }
+      return true
+    }
 
     if (probe.state === 'failed') { paused = true }
 
     return probe.state === 'checking'
   }
 
+  const prepareWindow = async (started: number) => {
+    const snapshot = await native!.state(owner)
+
+    if (disposed || started !== revision) { return false }
+
+    if (state && snapshot.epoch !== state.epoch) { connectedUntil = 0 }
+    state = snapshot
+
+    if (snapshot.suspended) { return false }
+
+    if (snapshot.recovery_error) { throw new Error(snapshot.recovery_error) }
+
+    if (active.current.pending && snapshot.entries.some(entry => entry.interrupted)) { return false }
+    await recover(snapshot)
+
+    if (disposed || started !== revision) { return false }
+
+    if (snapshot.entries.some(entry => entry.interrupted)) {
+      replace()
+
+      return false
+    }
+
+    if (!snapshot.slept || checkedEpoch === snapshot.epoch) { return true }
+
+    if (!currentConnection()) { return false }
+
+    return probeAccount(snapshot, started)
+  }
+
   return {
     get epoch() { return state?.epoch },
+    get suspended() { return state?.suspended },
+    get revision() { return revision },
+    currentConnection,
+    heartbeat(started: number, sentAt: number, confirmed: boolean) {
+      if (disposed || started !== revision) { return }
+
+      if (!currentConnection()) { connection = Symbol() }
+      // Use send time and leave headroom before the server expires a window at 15s.
+      connectedUntil = confirmed ? sentAt + 10000 : 0
+    },
     async admit(command: BrowserCommand, worker: string, expected: string | undefined) {
       if (!native) { return true }
       const latest = await native.state(owner)
 
-      if (!latest.suspended && latest.epoch === expected) { admissions.set(command.id, latest.epoch);
+      if (!latest.suspended && latest.epoch === expected) {
+        admissions.set(command.id, latest.epoch)
 
- return true }
+        return true
+      }
 
       await api(scopePath('/worker/interrupted', { business_id: command.payload.business_id || owner.business_id!, topic_id: command.payload.topic_id || owner.topic_id! }),
         { id: command.id, worker, result: { state: 'blocked', dispatch_state: 'not_started', submitted: false,
@@ -88,7 +139,14 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
       return false
     },
     get probeOnly() { return Boolean(native && state?.slept && checkedEpoch !== state.epoch) },
-    retry() { retries = 0; nextAttempt = 0; checkedEpoch = ''; retryGeneration = crypto.randomUUID(); paused = false },
+    retry() {
+      revision += 1
+      retries = 0
+      nextAttempt = 0
+      checkedEpoch = ''
+      retryGeneration = crypto.randomUUID()
+      paused = false
+    },
     async beforePoll(manual: boolean) {
       if (!native) { return true }
 
@@ -99,26 +157,12 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
 
       if (paused || Date.now() < nextAttempt) { return false }
       checking = true
+      const started = revision
 
       try {
-        const snapshot = await native.state(owner)
-        state = snapshot
-
-        if (disposed || snapshot.suspended) { return false }
-
-        if (snapshot.recovery_error) { throw new Error(snapshot.recovery_error) }
-
-        if (active.current.pending && snapshot.entries.some(entry => entry.interrupted)) { return false }
-        await recover(snapshot)
-
-        if (snapshot.entries.some(entry => entry.interrupted)) { replace();
-
- return false }
-
-        if (!snapshot.slept || checkedEpoch === snapshot.epoch) { return true }
-
-        return await probeAccount(snapshot)
+        return await prepareWindow(started)
       } catch (error) {
+        if (disposed || started !== revision) { return false }
         retries += 1; nextAttempt = Date.now() + [0, 5000, 15000][Math.min(retries, 2)]
 
         if (retries >= 3) { paused = true }
