@@ -10,6 +10,28 @@ from plugins.operations import execution_pause, execution_resume
 from plugins.operations.workspaces import Workspaces
 
 
+def test_interrupted_workspace_creation_can_be_retried_without_an_obsolete_database(tmp_path, monkeypatch):
+    from plugins.operations import workspaces
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workspaces, 'SCHEMA', workspaces.SCHEMA + '\nSELECT * FROM missing_bootstrap_input;')
+        with pytest.raises(sqlite3.OperationalError, match='missing_bootstrap_input'):
+            Workspaces(tmp_path)
+
+    directory = Workspaces(tmp_path)
+    assert len(directory.catalog()['accounts']) == 1
+    assert Workspaces(tmp_path).resolve()['id'] == directory.resolve()['id']
+
+
+def test_existing_unversioned_topics_still_require_explicit_recovery(tmp_path):
+    from contextlib import closing
+
+    with closing(sqlite3.connect(tmp_path / 'workspaces.db')) as db:
+        db.execute('CREATE TABLE topics(id TEXT PRIMARY KEY)')
+    with pytest.raises(ValueError, match='开发数据格式已变化'):
+        Workspaces(tmp_path)
+
+
 def test_readiness_checks_account_conflicts_while_directory_has_a_writer(tmp_path):
     from plugins.operations.readiness import conditions
 

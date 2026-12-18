@@ -62,9 +62,10 @@ class Workspaces:
                 raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
             from .storage_schema import ready, upgrade_business_files
             if not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone():
-                db.executescript(SCHEMA)
+                # Publish the schema, version and initial account together. A concurrent
+                # opener must never see a new topics table as an unversioned legacy DB.
+                db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
                 db.execute('PRAGMA user_version=1')
-                db.execute('BEGIN IMMEDIATE')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)
             if not db.execute("SELECT 1 FROM preferences WHERE id='assistant_cutoff'").fetchone():
