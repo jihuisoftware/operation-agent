@@ -37,7 +37,9 @@ def verify_for_start(store, version):
     if current and current['state'] == 'paused':
         raise ExecutionPaused(current)
     from .web_control import release_for_task
-    release_for_task(store)
+    # Resume already handled ownership before its probe. A later takeover must win.
+    if not getattr(store, 'resume_key', None):
+        release_for_task(store)
     old = block(store)
     if not old or not recoverable(old):
         return None

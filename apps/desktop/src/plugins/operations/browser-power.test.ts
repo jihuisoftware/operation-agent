@@ -112,3 +112,35 @@ it('expires a heartbeat before the backend cutoff and ignores slow poll response
     vi.useRealTimers()
   }
 })
+
+it('rechecks transient wake failures twice with new idempotent probes and bounded delays', async () => {
+  vi.useFakeTimers()
+
+  try {
+    const state = async () => ({ epoch: 'wake', suspended: false, slept: true, entries: [] })
+    vi.stubGlobal('hermesDesktop', { browserPower: { state, onChange: () => () => {} } })
+    const api = vi.fn().mockResolvedValue({ state: 'failed', retryable: true, detail: '页面未就绪' })
+    const power = createBrowserPower(entry, api, { current: { pending: null, worker: 'window' } }, vi.fn())
+
+    const tick = async (ms: number) => {
+      vi.advanceTimersByTime(ms)
+      power.heartbeat(power.revision, Date.now(), true)
+      expect(await power.beforePoll(false)).toBe(false)
+      expect(power.probeOnly).toBe(true)
+    }
+
+    await tick(0)
+    await tick(4900)
+    expect(api).toHaveBeenCalledTimes(1)
+    await tick(100)
+    await tick(14900)
+    expect(api).toHaveBeenCalledTimes(2)
+    await tick(100)
+    await tick(60000)
+    expect(new Set(api.mock.calls.map(([, body]) => body.wake_epoch)).size).toBe(3)
+    expect(api).toHaveBeenCalledTimes(3)
+    power.dispose()
+  } finally {
+    vi.useRealTimers()
+  }
+})

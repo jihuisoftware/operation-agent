@@ -12,7 +12,8 @@ def choose(store, policy, day, content_id):
     debug = bool(getattr(store, 'debug_id', None))
     if debug and not allowed(store, policy, 'publish'):
         raise StageSkipped('本次调试发布尚未授权')
-    release = scheduled_release(store, content_id, human_only=debug)
+    from .publication_recovery import for_resume
+    release = for_resume(store) or scheduled_release(store, content_id, human_only=debug)
     return manuscript(store, release['content_id']), release
 
 

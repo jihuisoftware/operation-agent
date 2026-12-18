@@ -8,7 +8,9 @@ import type { Api, BrowserCommand, Guest } from './types'
 import { scopePath } from './workspace-state'
 
 interface Owner extends BrowserPowerOwner { business_id?: string; topic_id?: string }
-interface Probe { state: string; detail: string }
+interface Probe { state: string; detail: string; retryable?: boolean }
+
+const PROBE_DELAYS = [5000, 15000]
 
 export function interruption(entry: BrowserPowerEntry) {
   const unknown = entry.phase === 'submission_started'
@@ -27,6 +29,7 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
   let state: BrowserPowerState | undefined
   let checkedEpoch = ''
   let retries = 0
+  let probeRetries = 0
   let nextAttempt = 0
   let retryGeneration = 'initial'
   let disposed = false
@@ -46,6 +49,8 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
     connectedUntil = 0
     paused = false
     checkedEpoch = ''; retries = 0; nextAttempt = 0
+    probeRetries = 0
+    retryGeneration = 'initial'
 
     if (next.suspended) {
       needsReplacement = Boolean(active.current.context || active.current.pending)
@@ -62,11 +67,21 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
   }
 
   const probeAccount = async (snapshot: BrowserPowerState, started: number) => {
+    const key = snapshot.epoch + ':' + retryGeneration + (probeRetries ? ':retry-' + probeRetries : '')
+
     const probe = await api<Probe>('/workspaces/worker/revalidate', { account_id: owner.account_id,
-      worker: active.current.worker || '', wake_epoch: snapshot.epoch + ':' + retryGeneration,
-      request_id: snapshot.epoch + ':' + retryGeneration })
+      worker: active.current.worker || '', wake_epoch: key, request_id: key })
 
     if (disposed || started !== revision) { return false }
+
+    if (probe.state === 'failed' && probe.retryable && probeRetries < PROBE_DELAYS.length) {
+      const delay = PROBE_DELAYS[probeRetries++]
+      nextAttempt = Date.now() + delay
+      status(`账号暂时无法确认，${delay / 1000} 秒后自动重试（${probeRetries}/${PROBE_DELAYS.length}）`)
+
+      return false
+    }
+
     status(probe.detail)
 
     if (probe.state === 'ready') {
@@ -142,6 +157,7 @@ export function createBrowserPower(owner: Owner, api: Api, active: { current: Ac
     retry() {
       revision += 1
       retries = 0
+      probeRetries = 0
       nextAttempt = 0
       checkedEpoch = ''
       retryGeneration = crypto.randomUUID()

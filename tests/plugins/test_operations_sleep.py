@@ -199,3 +199,18 @@ def test_recovery_heartbeat_expires_and_isolated_from_other_windows(tmp_path, mo
     with pytest.raises(ValueError, match='执行窗口离线'):
         observe(store, {'worker': 'recovering', 'platform': 'xiaohongshu', 'state': 'logged_out'})
     assert block(store) is None
+
+
+def test_wake_only_rechecks_explicitly_unsent_transient_timeouts(tmp_path, monkeypatch):
+    from plugins.operations.wake_revalidation import revalidate
+    store = configured(tmp_path, monkeypatch)
+    for code, retryable in [('BROWSER_UNAVAILABLE', True), ('COMMAND_EXPIRED', True),
+                            ('VERIFICATION_REQUIRED', False), ('AUTH_REQUIRED', False)]:
+        body = {'account_id': store.scope['account'], 'worker': 'worker', 'wake_epoch': code, 'request_id': code}
+        probe = revalidate(store.workspace, body)
+        command = store.claim('worker', wake_only=True)
+        assert command['id'] == probe['command_id']
+        store.acknowledge(command['id'], 'worker', {'state': 'blocked', 'error_code': code, 'error': '账号检查失败',
+                                                    'submitted': False, 'dispatch_state': 'read_only'})
+        result = revalidate(store.workspace, body)
+        assert result['state'] == 'failed' and result['retryable'] is retryable

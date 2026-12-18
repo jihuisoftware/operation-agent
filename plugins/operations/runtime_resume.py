@@ -136,6 +136,13 @@ def resume(key, body, store=None):
     token = 'resume:' + uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError('已有任务执行中，本次继续未启动')
+    try:
+        return resume_locked(store, key, body)
+    finally:
+        store.release(token)
+
+
+def resume_locked(store, key, body, *, automatic=False):
     previous_options, previous_batch = store.run_options, store.manual_run_id
     previous_key = getattr(store, 'resume_key', None)
     previous_attempt = getattr(store, 'resume_attempt', 0)
@@ -148,7 +155,7 @@ def resume(key, body, store=None):
     try:
         check_daily_window(store,key)
         store.run_options = _options(store, batch)
-        data, repeated = execution_resume.prepare(store, key, body)
+        data, repeated = execution_resume.prepare(store, key, body, automatic=automatic)
         if repeated:
             return data.get('result', data)
         return _continue(store, key, body, data)
@@ -157,4 +164,3 @@ def resume(key, body, store=None):
         store.resume_key = previous_key
         store.resume_attempt, store.report_phase = previous_attempt, previous_phase
         store.account_required = previous_required
-        store.release(token)
