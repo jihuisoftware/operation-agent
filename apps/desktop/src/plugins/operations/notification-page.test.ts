@@ -10,7 +10,7 @@ it('waits through loading and ignores stale likes on the comments tab', () => {
   expect(notificationPage('reply', false).ready).toBe(false)
   const panel = document.querySelector('.tabs-content-container')!
   panel.innerHTML = '<div class="container" note-id="n"><div class="user-info"><a href="/user/profile/u">昵称</a></div><div class="interaction-hint"><span>赞了你的评论</span><span class="interaction-time">昨天</span></div></div>'
-  expect(notificationPage('reply', false)).toEqual({ ready: false, items: [] })
+  expect(notificationPage('reply', false)).toMatchObject({ ready: false, items: [], reason: expect.stringContaining('已选中') })
   panel.querySelector('.interaction-hint span')!.textContent = '回复了你的评论'
   const first = notificationPage('reply', false)
   panel.querySelector('.interaction-time')!.textContent = '前天'

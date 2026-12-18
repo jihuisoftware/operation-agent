@@ -3,7 +3,7 @@ import { navigateGuest } from './browser-navigation'
 import { SCRIPT_MS, READINESS_MS } from './browser-timeouts'
 import { waitForRead } from './browser-wait'
 import { inspectLoginPage } from './login-page'
-import { notificationPage, readNotificationRow } from './notification-page'
+import { readNotificationRow, waitForNotifications } from './notification-page'
 import { reviewedRow, type ReviewAction, type ReviewPhase, type ReviewTarget } from './reviewed-notification-page'
 import type { Api, BrowserCommand, Guest } from './types'
 import { zhihuAccount, zhihuSources, zhihuTab } from './zhihu-notifications'
@@ -48,19 +48,11 @@ export async function executeReviewed(
     })
     await execution.logLoginCheck?.('before', 'logged_in')
     const source = payload.source as 'reply' | 'follow'
-    await wait(() =>
-      zhihu
-        ? run('(' + zhihuTab.toString() + ')(' + JSON.stringify(zhihuSources[source]) + ',true)')
-        : run(
-            '(' +
-              notificationPage.toString() +
-              ')(' +
-              JSON.stringify(source) +
-              ',true,(' +
-              readNotificationRow.toString() +
-              ')).ready'
-          )
-    )
+    if (zhihu) {
+      await wait(() => run('(' + zhihuTab.toString() + ')(' + JSON.stringify(zhihuSources[source]) + ',true)'))
+    } else {
+      await waitForNotifications(source, run, execution, sleep)
+    }
     const target: ReviewTarget = {
       platform: payload.platform,
       account: payload.account_id,

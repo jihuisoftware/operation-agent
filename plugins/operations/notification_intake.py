@@ -42,8 +42,8 @@ def _read_after_pause(store, policy, payload):
     receipt = {"block_before": block(store), "started": time.time()}
     if receipt["block_before"] and retry_account(store, policy) != payload["account_id"]:
         raise ValueError("当前收件账号或网页状态已变化，请重新接收")
-    # Desktop verifies the live account before opening the specified notification tab.
-    result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications"})
+    result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications",
+                                        "notification_pause": _pause_key(receipt["block_before"])})
     if result.get("state") != "logged_in" or result.get("account_id") != payload["account_id"]:
         raise ValueError("未能确认小红书收件账号，请到「运营平台」检查登录")
     with store.connection() as db:
@@ -104,33 +104,117 @@ def receive_locked(store, policy, version, platform, sources, *, retry=None):
         raise ValueError("通知平台或接收范围已变化")
     if platform == "zhihu":
         return receive_zhihu(store, policy, version, sources)
-    account = retry or resolve_account(store, policy)
+    account = retry or policy["account_id"]
+    if not account:
+        with store.connection() as db:
+            account = _bound_account(store, db, "")
+    if not account:
+        account = resolve_account(store, policy)
+    return _receive_xhs(store, policy, version, sources, account, retry)
+
+
+def _receive_xhs(store, policy, version, sources, account, retry):
     counts = {}
-    for kind in sources:
-        payload = {"kind": kind, "notification_source": kind, "account_id": account, "intake_version":version}
+    for index, kind in enumerate(sources):
+        payload = {"kind": kind, "notification_source": kind, "account_id": account, "intake_version": version,
+                   "notification_started": time.time()}
+        if not index:
+            payload["notification_sources"] = list(sources)
         if retry:
             result = _read_after_pause(store, policy, payload)
         else:
             result = browser(store, "inbox", payload)
-        if result.get("account_id") != account or result.get("notification_source") != kind or not isinstance(result.get("items"), list):
-            raise ValueError("桌面端未确认通知来源与账号，请刷新 Desktop 后重试")
+        if result.get("account_id") != account:
+            raise ValueError("收件账号已变化，请重新核对账号")
         if store.policy()[0] != version:
             raise ValueError("接收期间规则已变化，请刷新后重试")
-        items = result["items"]
-        observed = observation_time()
-        for item in items:
-            item.update(platform_fields(item, observed))
-            identity = item.get("id")
-            if not isinstance(identity, str) or not identity:
-                raise ValueError("通知条目缺少标识")
-            if kind == "reply" and item.get("note_id") and item.get("sender_id"):
-                item["thread_id"] = json.dumps([item["sender_id"],item["note_id"]])
-            item["notification_key"] = identity
-            if identity.startswith("["):
-                item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
+        if not index and "notification_counts" in result:
+            return _batch_counts(result, sources)
+        if result.get("notification_source") != kind or not isinstance(result.get("items"), list):
+            raise ValueError("桌面端未确认通知来源与账号，请刷新 Desktop 后重试")
+        items = _normalize(kind, result["items"])
         read_items(store, kind, account, items, auto=False, day=local_day(policy))
         counts[kind] = len(items)
     return counts
+
+
+def _batch_counts(result, sources):
+    counts, failures = result["notification_counts"], result.get("failures")
+    if (not isinstance(counts, dict) or not isinstance(failures, dict)
+            or set(counts) & set(failures) or set(counts) | set(failures) != set(sources)
+            or any(type(count) is not int or count < 0 for count in counts.values())
+            or any(not isinstance(reason, str) or not reason for reason in failures.values())):
+        raise ValueError("小红书通知栏目回执不完整，请重新接收")
+    if failures:
+        warning = "；".join(failures.values())
+        if not counts:
+            raise ValueError(warning)
+        return {**counts, "warning": warning}
+    return counts
+
+
+def _normalize(kind, items):
+    observed = observation_time()
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
+            raise ValueError("通知条目缺少标识")
+        item.update(platform_fields(item, observed))
+        identity = item["id"]
+        if kind == "reply" and item.get("note_id") and item.get("sender_id"):
+            item["thread_id"] = json.dumps([item["sender_id"], item["note_id"]])
+        item["notification_key"] = identity
+        if identity.startswith("["):
+            item["id"] = "notification:" + hashlib.sha256(identity.encode()).hexdigest()
+    return items
+
+
+def _pause_key(reason):
+    return hashlib.sha256(json.dumps(reason, sort_keys=True).encode()).hexdigest()
+
+
+def save_tab(store, body):
+    source, account, items = body.get("source"), body.get("account_id"), body.get("items")
+    if source not in SOURCES or not isinstance(account, str) or not account or not isinstance(items, list):
+        raise ValueError("通知来源、账号或列表格式无效")
+    version, policy = store.policy()
+    if source not in selected_sources(policy, "xiaohongshu"):
+        raise ValueError("当前计划未授权该通知栏目")
+    read_items(store, source, account, _normalize(source, items), auto=False, day=local_day(policy),
+               notification_check=(body["id"], body["worker"], version))
+    return {"count": len(items)}
+
+
+def verify_tab(store, db, source, account, check):
+    from .batch_cancellation import payload_cancelled
+    from .business_run import active
+    from .execution_pause import block
+    from .execution_resume import _check_probe
+
+    command_id, worker, version = check
+    command = db.execute(
+        "SELECT * FROM commands WHERE id=? AND worker=? AND state='running' AND expires>?",
+        (command_id, worker, time.time()),
+    ).fetchone()
+    if not command or not active(store, db) or payload_cancelled(db, command):
+        raise ValueError("收件任务已结束或执行窗口不匹配")
+    payload = json.loads(command["payload"])
+    probe = command["kind"] == "account" and payload.get("readonly_inventory") == "notifications"
+    if not (probe or command["kind"] == "inbox") or source not in payload.get("notification_sources", []):
+        raise ValueError("执行任务未授权该通知栏目")
+    if not _matches_plan(store, db, payload, account, version):
+        raise ValueError("收件账号、来源或运营计划已变化")
+    from .execution_pause import dispatch_block
+    stopped = block(store, db) if probe else dispatch_block(store, db)
+    if (probe and payload.get("notification_pause") != _pause_key(stopped)) or (not probe and stopped):
+        raise ValueError("收件期间账号中断状态发生变化，请重新核验")
+    _bound_account(store, db, account)
+    _check_probe(store, db, {"block_before": block(store, db), "started": payload["notification_started"]}, {"account_id": account})
+
+
+def _matches_plan(store, db, payload, account, version):
+    return (payload.get("account_id") == account and payload.get("intake_version") == version
+            and db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0] == version
+            and (not store.workspace or payload.get("run_epoch") == store.scope["run_epoch"]))
 
 
 def receive_zhihu(store, policy, version, sources=SOURCES):

@@ -35,6 +35,12 @@ def task_login_check(body: dict):
     return checked(lambda: task_check(Store(), body))
 
 
+@router.post("/worker/notification-items")
+def notification_items(body: dict):
+    from ..notification_intake import save_tab
+    return checked(lambda: save_tab(Store(), body))
+
+
 @router.post("/worker/ack")
 def ack(body: dict):
     checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"]))
