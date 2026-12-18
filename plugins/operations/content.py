@@ -1,4 +1,5 @@
 """Content production and quality checks, independent of external publishing."""
+from contextlib import closing
 import hashlib
 import json
 from .model import generate
@@ -7,6 +8,7 @@ from .organization import production_evidence
 from .outcomes import StageSkipped
 from . import model_inputs as inputs
 from .store import encoded
+from .writing_agent import TextSession
 
 
 def content_digest(content):
@@ -94,6 +96,12 @@ def check_content(store, policy, day, version, content, sources):
 
 
 def produce_content(store, policy, day, version):
+    # One live manuscript owns its history. A retry restores only validated checkpoints.
+    with closing(TextSession()) as session:
+        return _produce_content(store, policy, day, version, session)
+
+
+def _produce_content(store, policy, day, version, session):
     from .review_policy import get as review_settings
     review_revision = review_settings(store)['revision']
     from .topics import production_topic
@@ -129,9 +137,9 @@ def produce_content(store, policy, day, version):
         validate_content(draft, sources, assets)
         store.event('content_reused', {'content_id': draft['id'], 'source_ids': draft['source_ids'], 'revision_index': draft.get('revision_index', 0)})
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
-        return {**finish_production(store, policy, day, version, draft, sources), 'writing_state': 'reused', 'draft_mode': mode}
+        return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
-    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior)
+    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior, session)
     from .editorial import overlap
     content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
     content["analysis_context"] = analysis
@@ -161,7 +169,7 @@ def produce_content(store, policy, day, version):
         if len(completed) >= policy['draft_goal']:
             raise StageSkipped('今日新稿目标已完成')
     draft['id'] = store.put('content', draft)
-    return {**finish_production(store, policy, day, version, draft, sources), 'writing_state': writing_state, 'draft_mode': mode}
+    return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': writing_state, 'draft_mode': mode}
 
 
 def public_history(store, policy, day):

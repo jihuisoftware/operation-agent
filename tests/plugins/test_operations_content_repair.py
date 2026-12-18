@@ -47,7 +47,7 @@ def test_repair_exhausted_text_at_most_twice_and_only_schedule_passing_result(da
     reject_text(store, draft, settings)
     calls = []
 
-    def revise(store, policy, day, data):
+    def revise(session, store, policy, day, data):
         calls.append(data["review"]["issues"][0]["message"])
         return dict(data["draft"], body="路线开放时间为九点，请留意开放时间。" if len(calls) == 1 else "请留意现场公告。")
 

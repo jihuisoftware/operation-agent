@@ -23,7 +23,7 @@ def pending(store, day, signature):
     return max(candidates, key=lambda row: (row.get('created', ''), row.get('revision_index', 0)), default=None)
 
 
-def review(store, policy, day, version, draft, sources):
+def review(store, policy, day, version, draft, sources, session):
     from .template_fallback import no_image_model, unstarted
     from .content import check_content
     from .content_revision import guard, root, revise, REVIEW_VERSION, MAX_REVISIONS
@@ -56,7 +56,7 @@ def review(store, policy, day, version, draft, sources):
             return outcome(draft, count, '已达到两轮自动修订上限，需人工检查' if not draft['quality'].get('pass') else '')
         if remaining_calls(store, policy, day) < 2:
             return outcome(draft, count, '剩余模型额度不足以完成修订和复检，草稿已保存')
-        child, error = revise(store, policy, day, version, draft, sources)
+        child, error = revise(store, policy, day, version, draft, sources, session=session)
         if child is None:
             return outcome(draft, root(store, draft).get('auto_revision_attempts', 0), error)
         draft = child

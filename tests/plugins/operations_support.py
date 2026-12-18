@@ -63,7 +63,7 @@ def mock_content_model(monkeypatch, respond):
     from plugins.operations import content, content_writer
 
     def editorial(store, policy, day, instruction, data, **kwargs):
-        if instruction == content_writer.PLAN:
+        if data.get('writing_stage') == 'writing_outline':
             return editorial_outline(data)
         return respond(store, policy, day, instruction, data)
 
@@ -71,20 +71,27 @@ def mock_content_model(monkeypatch, respond):
     monkeypatch.setattr(content, 'generate', respond)
 
 
+def mock_writing_session(monkeypatch, provider):
+    from unittest.mock import Mock
+    from plugins.operations import content
+
+    monkeypatch.setattr(content, 'TextSession', lambda: Mock(history=None, side_effect=provider))
+
+
 def mock_writer_transport(monkeypatch, provider):
     import json
     from types import SimpleNamespace
-    from plugins.operations import comment_generation, content_writer
+    from plugins.operations import comment_generation
 
     def respond(**kwargs):
-        messages = kwargs['messages']
-        if content_writer.PLAN not in messages[0]['content']:
+        data = json.loads(kwargs['messages'][1]['content'])
+        if data.get('writing_stage') != 'writing_outline':
             return provider(**kwargs)
-        outline = editorial_outline(json.loads(messages[1]['content']))
+        outline = editorial_outline(data)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(outline)))],
                                usage={'total_tokens': 20})
 
-    monkeypatch.setattr(content_writer, 'complete', respond)
+    mock_writing_session(monkeypatch, respond)
     monkeypatch.setattr(comment_generation, 'complete', provider)
 
 

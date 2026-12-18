@@ -105,7 +105,7 @@ def replace_revision(store, draft, proposed, version):
     return value
 
 
-def revise(store, policy, day, version, draft, sources, *, repair=False):
+def revise(store, policy, day, version, draft, sources, *, repair=False, session=None):
     from .content import validate_content, public_history
     from . import content_writer
     from .outcomes import StageSkipped
@@ -127,7 +127,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False):
     progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
     store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
     try:
-        generated = content_writer.revise(store, policy, day, data)
+        generated = content_writer.revise(session, store, policy, day, data)
         guard(store, policy, version, draft)
     except AnalysisCancelled as exc:
         finish(store, attempt, state='cancelled', error=str(exc))

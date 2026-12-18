@@ -191,7 +191,7 @@ def test_production_failure_retains_a_manual_review_decision(manuscript, monkeyp
     from plugins.operations.model_errors import ModelServiceUnavailable
     def fail(*args): raise ModelServiceUnavailable('模型超时')
     monkeypatch.setattr('plugins.operations.content_recovery.review',fail)
-    result=automatic_review.finish_production(store,policy,day,1,draft,[])
+    result=automatic_review.finish_production(store,policy,day,1,draft,[],session=None)
     assert result['ready'] is False and '模型超时' in result['reason']
     assert not result['automatic_review']['approved']
     assert content_release.manuscript(store,draft['id'])['body']==draft['body']
@@ -293,7 +293,7 @@ def test_new_quality_failure_cannot_reuse_an_old_pass_for_auto_release(manuscrip
     def fail(*a): raise ValueError('达到每日或本轮模型调用额度')
     monkeypatch.setattr('plugins.operations.content_recovery.review',fail)
     monkeypatch.setattr('plugins.operations.visual_review.for_content',lambda *a:pytest.fail('no model call after budget failure'))
-    result=automatic_review.finish_production(store,policy,day,1,draft,[])
+    result=automatic_review.finish_production(store,policy,day,1,draft,[],session=None)
     assert not result['automatic_review']['approved']
     automatic_schedule.schedule_pending(store, datetime.now(UTC))
     with store.connection() as db:
