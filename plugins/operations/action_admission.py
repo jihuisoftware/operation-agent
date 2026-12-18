@@ -7,6 +7,7 @@ from .outcomes import StageSkipped
 class ActionDeferred(StageSkipped, ValueError):
     def __init__(self, row, *, scope=None, publication=False, completed=False):
         data = json.loads(row['data']) if row.get('data') else {}
+        self.image_ids = (data.get('content') or {}).get('asset_ids') if publication else None
         original = {key: row.get(key) for key in ('id', 'kind', 'state', 'created')}
         original.update({key: (scope or {}).get(key) or data.get(key) for key in ('business_id', 'topic_id')})
         original['batch_id'] = data.get('manual_run_id') or data.get('run_id')

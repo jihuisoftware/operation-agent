@@ -1,11 +1,12 @@
 import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { type PublicationWait, PublicationWaiting } from './publication-waiting'
-import { DraftCosts } from './draft-costs'
 import { CoverGrid } from './cover-grid'
-import { Reschedule } from './schedule-actions'
+import { DraftCosts } from './draft-costs'
+import { reviewError, type VerificationHold } from './publication-conflict'
+import { type PublicationWait, PublicationWaiting } from './publication-waiting'
 import { ContentReviewDecision } from './review-policy'
+import { Reschedule } from './schedule-actions'
 import type { RecordRow } from './types'
 
 interface Props {
@@ -14,24 +15,32 @@ interface Props {
   refresh: () => Promise<unknown>
 }
 
-export function ApproveContent({ctx, row, refresh}: Props) {
+export function ApproveContent({ctx, row, refresh, onHold}: Props & { onHold?: (value: VerificationHold) => void }) {
+  const held = (row.release as VerificationHold | undefined)?.state === 'awaiting_verification'
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const approve = async () => {
     setBusy(true)
+    setNotice('')
     setError('')
     try {
       const release = row.release as {revision?: number} | undefined
-      await ctx.rest(`/content/${encodeURIComponent(row.id)}/approve`, {method:'POST', body:{
+      const result = await ctx.rest<VerificationHold | {state: string}>(`/content/${encodeURIComponent(row.id)}/approve`, {method:'POST', body:{
         expected_revision: release?.revision ?? 0, version: row.policy_version, content_revision: row.content_revision
       }})
+      if (result?.state === 'awaiting_verification' && 'conflict' in result) {
+        if (held) { setNotice('仍有同文发布记录，未安排发布。') }
+        else { onHold?.(result) }
+      }
       await refresh()
-    } catch (reason) { setError(String(reason)) }
+    } catch (reason) { setError(reviewError(reason)) }
     finally { setBusy(false) }
   }
   return <div className="space-y-1 text-right">
     <Button disabled={busy || !row.content_revision || !(row.asset_ids as string[] | undefined)?.length}
-      onClick={() => void approve()} size="sm">{busy ? '正在审核…' : '审核通过'}</Button>
+      onClick={() => void approve()} size="sm">{busy ? '正在检查…' : held ? '重新检查并排期' : '审核通过'}</Button>
+    {notice && <p className="text-sm" role="status">{notice}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>
 }
@@ -69,12 +78,14 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: Props &
             <Button disabled={pending} onClick={() => void cancelSchedule()} variant="outline">取消排期</Button>
             <Reschedule ctx={ctx} row={row} refresh={refresh} />
           </div></>
+      : release?.state === 'awaiting_verification'
+        ? <Button disabled={pending} onClick={() => void cancelSchedule()} variant="outline">撤销审核</Button>
       : showApprove && <ApproveContent ctx={ctx} row={row} refresh={refresh} />}
     {row.visual_error && row.cover_origin === 'generated_typography' ? (
       <p className="text-sm">当前使用本地文字封面。杂志组图尚未完成：{String(row.visual_error)}</p>
     ) : null}
     <PublicationWaiting waiting={release?.waiting} />
-    {release?.detail && <p>{release.detail}</p>}
+    {release?.state !== 'awaiting_verification' && release?.detail && <p>{release.detail}</p>}
     {release?.state === 'scheduled' && <p className="text-sm">保存封面修改会更新原内容并取消当前排期，重新审核后由账号自动排期。</p>}
     {error && <p role="alert">{error}</p>}
   </section>

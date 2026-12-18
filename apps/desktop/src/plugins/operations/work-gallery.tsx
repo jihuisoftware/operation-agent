@@ -47,7 +47,7 @@ function article(row: Summary): Work {
   const action = row.publication_action_id
   const tab = action
     ? 'published'
-    : ['scheduled', 'waiting_slot'].includes(row.release?.state || '')
+    : ['scheduled', 'waiting_slot', 'awaiting_verification'].includes(row.release?.state || '')
       ? 'pending'
       : 'drafts'
   const record = String(action || row.id)

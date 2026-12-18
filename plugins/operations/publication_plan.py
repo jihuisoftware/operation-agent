@@ -41,6 +41,9 @@ def publish_due(store, now, *, content_id=None):
     if not due or not store.online():
         return False
     (scheduled_day,stage,slot), release = min(due,key=lambda item:item[1]['publish_at'])
+    from .publication_conflict import hold_if_due_conflict
+    if hold_if_due_conflict(store, release):
+        return True
     from .automatic_schedule import defer_for_capacity
     if defer_for_capacity(store, release, policy, now):
         return False

@@ -89,12 +89,6 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         previous = load(db, identity)
         if (previous or {}).get('revision', 0) != body.get('expected_revision'):
             raise ValueError('审核排期已变化，请刷新')
-        from .content import content_digest
-        from .publication_attempts import guard
-        action = {'kind': 'publish', 'account_id': who, 'target': content_digest(content)}
-        guard(db, action)
-        from .publication_shared import history
-        history(store, db, action)
         now = getattr(store, 'execution_now', None) or datetime.now(UTC)
         value = {'content_id': identity, 'content_revision': fingerprint(content), 'revision': body['expected_revision'] + 1,
                  'version': version, 'account_id': who, 'account_scope': scope, 'state': 'scheduled',
@@ -107,13 +101,14 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
             if (automatic.get('account_id'), automatic.get('account_scope')) != (who, scope):
                 raise ValueError('账号已变化，自动审核已失效')
             value.update(reviewer='automatic', automatic_review=automatic)
-        from .account_calendar import assign, approval_policy
+        from .account_calendar import approval_policy
+        from .publication_conflict import assign_after_review
         value.update(approval_policy=approval_policy(policy), reviewed_version=version)
         if store.workspace:
             from .account_calendar import account_key
             if scope != account_key(store,db):
                 raise ValueError('关联账号已变化，请重新审核')
-        assign(store, db, policy, now, value, preview_at=preview_at)
+        assign_after_review(store, db, policy, now, value, content, preview_at)
         if preview_at and (not value['publish_at'] or datetime.fromisoformat(value['publish_at']) <= now):
             raise ValueError('确认的发布时间已失效，请重新预览')
         if 'confirmed_sources' in body and source_signatures != body['confirmed_sources']:
@@ -140,7 +135,8 @@ def cancel(store, identity, revision):
         from .content_edits import latest_action
         if latest_action(db, identity, manuscript(store, identity)):
             raise ValueError('发布动作已建立，请在执行记录中核对或取消，不能假定撤回成功')
-        value.update(state='cancelled', revision=revision + 1)
+        value.pop('conflict', None)
+        value.update(state='cancelled', revision=revision + 1, detail='已取消审核与排期')
         from .review_policy import hold_manuscript
         hold_manuscript(db, identity, '人工取消排期，等待人工审核')
         db.execute("UPDATE objects SET data=? WHERE id=?", (encoded(value), 'content-release:' + identity))
