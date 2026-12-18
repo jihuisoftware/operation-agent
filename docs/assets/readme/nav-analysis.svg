@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="76" viewBox="0 0 248 76" role="img" aria-label="数据分析">
+  <title>数据分析</title>
+  <rect width="248" height="76" rx="16" fill="#edeaff"/>
+  <path d="M220 76q0-32 28-43v27q0 16-16 16Z" fill="#d7d1ff"/>
+  <g transform="translate(33 20) scale(1.07)" fill="none" stroke="#5c42af" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v25h26M10 22v-5m8 5V12m8 10V7"/><path d="M9 11l8-6"/></g>
+  <text x="81" y="49" fill="#5c42af" font-size="29" font-weight="650" font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,system-ui,sans-serif">数据分析</text>
+</svg>

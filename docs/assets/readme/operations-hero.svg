@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="420" viewBox="0 0 1440 420" role="img" aria-labelledby="title desc">
+  <title id="title">你定主题和目标，AI 按计划自动运营</title>
+  <desc id="desc">对话气泡里升起一条曲线，周围是日历、图文、纸飞机和数据图表。</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="1" y1=".25" y2=".67">
+      <stop stop-color="#102b49"/><stop offset=".45" stop-color="#103951"/><stop offset=".84" stop-color="#186477"/><stop offset="1" stop-color="#237b89"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop stop-color="#55ecd1" stop-opacity=".66"/><stop offset="1" stop-color="#76f7de" stop-opacity="0"/></radialGradient>
+    <linearGradient id="sea" x2=".95" y2=".9">
+      <stop stop-color="#78f4d8"/><stop offset=".52" stop-color="#3ad7c4"/><stop offset="1" stop-color="#0fa4ae"/>
+    </linearGradient>
+    <linearGradient id="side" x2="0" y2="1"><stop stop-color="#458fba"/><stop offset=".6" stop-color="#136d97"/><stop offset="1" stop-color="#134564"/></linearGradient>
+    <linearGradient id="glass" x2=".4" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#c3e4ff"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".7" y2="1"><stop stop-color="#fff6aa"/><stop offset="1" stop-color="#ffac59"/></linearGradient>
+    <linearGradient id="peach" x2=".75" y2="1"><stop stop-color="#ffc99b"/><stop offset="1" stop-color="#fa7679"/></linearGradient>
+    <linearGradient id="ink" x2=".8" y2="1"><stop stop-color="#324879"/><stop offset="1" stop-color="#1a395d"/></linearGradient>
+    <linearGradient id="lilac" x2=".6" y2="1"><stop stop-color="#b3bdff"/><stop offset="1" stop-color="#8a78ed"/></linearGradient>
+    <linearGradient id="titleInk"><stop stop-color="#80ffe1"/><stop offset="1" stop-color="#71e3ff"/></linearGradient>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.7" fill="#9affed" opacity=".26"/></pattern>
+    <linearGradient id="fade"><stop offset=".36" stop-color="black"/><stop offset=".74" stop-color="white"/></linearGradient>
+    <mask id="right"><rect width="1440" height="420" fill="url(#fade)"/></mask>
+    <clipPath id="bounds"><rect width="1440" height="420" rx="32"/></clipPath>
+    <filter id="lift" x="-.45" y="-.6" width="2" height="2.35">
+      <feDropShadow dx="-3" dy="18" stdDeviation="15" flood-color="#091938" flood-opacity=".35"/>
+    </filter>
+    <path id="star" d="M0-24Q3-4 21 0Q3 3 0 24Q-3 4-21 0Q-3-3 0-24"/>
+    <path id="bubble" d="M54 0H208Q264 0 264 56V151Q264 205 208 205H116L47 243Q33 250 33 233V200Q0 188 0 151V56Q0 0 54 0Z"/>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <rect width="1440" height="420" fill="url(#sky)"/>
+    <ellipse cx="1084" cy="207" rx="451" ry="332" fill="url(#glow)"/>
+    <rect width="1440" height="420" fill="url(#dots)" mask="url(#right)"/>
+    <path d="M-70 422 Q270 290 545 403T1030 350T1530 221V540H-70Z" fill="#58dbc8" opacity=".07"/>
+    <path d="M504 463C824 453 814 143 1251 375S1764 143 1729 43M945-63C673 30 630 385 317 428M1480 32Q1370-66 1110-46" fill="none" stroke="#b4fff9" opacity=".1" stroke-width="2"/>
+    <g fill="none" transform="rotate(-14 1065 210)">
+      <ellipse cx="1065" cy="210" rx="420" ry="156" stroke="#cffeff" stroke-width="2" opacity=".25"/>
+      <ellipse cx="1065" cy="210" rx="340" ry="135" stroke="#ddfffa" stroke-width="3" stroke-dasharray="6 11" opacity=".52"/>
+    </g>
+    <g font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,system-ui,sans-serif" font-weight="700">
+      <text x="83" y="177" fill="#f4fbff" font-size="69">你定主题和目标</text>
+      <text x="80" y="278" fill="url(#titleInk)" font-size="76">AI 按计划自动运营</text>
+    </g>
+    <g transform="translate(774 79) rotate(-13 74 72)" filter="url(#lift)">
+      <rect x="-3" y="6" width="147" height="130" rx="23" fill="#648dbd"/>
+      <rect width="147" height="130" rx="23" fill="url(#glass)" stroke="#fff" stroke-width="2"/>
+      <path d="M0 43V22Q0 0 22 0H125Q147 0 147 22V43Z" fill="url(#peach)"/>
+      <path d="M36-7V19M111-7V19" stroke="#294b76" stroke-width="12" stroke-linecap="round"/>
+      <g fill="#96b3d7">
+        <rect x="22" y="60" width="22" height="16" rx="5"/><rect x="61" y="60" width="22" height="16" rx="5"/><rect x="99" y="60" width="22" height="16" rx="5"/>
+        <rect x="22" y="91" width="22" height="16" rx="5"/><rect x="61" y="91" width="22" height="16" rx="5"/>
+      </g>
+      <circle cx="118" cy="109" r="28" fill="#0abb9d" stroke="#dffefa" stroke-width="4"/>
+      <path d="m105 109 9 9 17-19" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g transform="translate(1180 207) rotate(12 83 74)" filter="url(#lift)">
+      <rect x="2" y="6" width="187" height="144" rx="26" fill="#6d69bf"/>
+      <rect width="187" height="144" rx="26" fill="url(#glass)" stroke="#fff" stroke-width="2"/>
+      <path d="M29 25H81" stroke="#7898ca" stroke-width="9" stroke-linecap="round"/>
+      <rect x="25" y="79" width="25" height="39" rx="7" fill="url(#lilac)"/>
+      <rect x="62" y="57" width="25" height="61" rx="7" fill="url(#sea)"/>
+      <rect x="99" y="69" width="25" height="49" rx="7" fill="url(#lilac)"/>
+      <rect x="136" y="34" width="25" height="84" rx="7" fill="url(#sea)"/>
+    </g>
+    <g transform="translate(925 97) rotate(-7 132 102)" filter="url(#lift)">
+      <use href="#bubble" transform="translate(-8 14)" fill="url(#side)"/>
+      <use href="#bubble" fill="url(#sea)" stroke="#bcfff2" stroke-width="3"/>
+      <path d="M53 20H207Q243 20 243 56V150Q243 183 207 183H110L56 212V181Q21 181 21 150V56Q21 20 53 20Z" fill="url(#ink)" stroke="#39b8bb" stroke-width="3"/>
+      <path d="M58 139C93 139 92 87 120 97S151 153 180 90L190 69" stroke="url(#sea)" stroke-width="19" stroke-linecap="round" fill="none"/>
+      <circle cx="190" cy="69" r="14" fill="#80f7dc"/>
+      <use href="#star" x="146" y="59" fill="url(#sun)"/>
+      <circle cx="221" cy="33" r="10" fill="#ff966f"/>
+    </g>
+    <g transform="translate(806 266) rotate(10 55 46)" filter="url(#lift)">
+      <rect x="1" y="6" width="112" height="97" rx="19" fill="#5368ad"/>
+      <rect width="112" height="97" rx="19" fill="url(#lilac)" stroke="#d9e2ff" stroke-width="2"/>
+      <path d="M17 74 43 44Q47 39 51 44L68 62 78 52Q82 48 86 54L98 74Z" fill="#f1f7ff"/>
+      <circle cx="76" cy="28" r="10" fill="url(#sun)"/>
+    </g>
+    <g transform="translate(1187 48) rotate(-6 79 53)" filter="url(#lift)" stroke-linejoin="round">
+      <path d="M0 35 166 0 83 126 63 72Z" fill="url(#sun)" stroke="#ffeac3" stroke-width="2"/>
+      <path d="M41 61 166 0 61 79 43 102Z" fill="#ff856c"/>
+      <path d="M43 102 61 79 68 93Z" fill="#d45264"/>
+      <path d="M0 35 166 0 41 61Z" fill="#fff4ca"/>
+    </g>
+    <g fill="#dffefa">
+      <use href="#star" transform="translate(731 263) scale(.72)"/>
+      <use href="#star" transform="translate(963 49) scale(.53)"/>
+      <use href="#star" transform="translate(1384 159) scale(.59)"/>
+      <use href="#star" transform="translate(1132 372) scale(.65)" fill="#ffd38d"/>
+      <circle cx="896" cy="41" r="6" fill="#ffd38d"/>
+      <circle cx="730" cy="174" r="5"/><circle cx="1223" cy="387" r="5"/>
+      <circle cx="1407" cy="233" r="8" fill="#ffc892"/><circle cx="788" cy="345" r="6" fill="#9eacff"/>
+    </g>
+  </g>
+</svg>

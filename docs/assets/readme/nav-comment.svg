@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="76" viewBox="0 0 248 76" role="img" aria-label="自动评论">
+  <title>自动评论</title>
+  <rect width="248" height="76" rx="16" fill="#ffefdf"/>
+  <path d="M220 76q0-32 28-43v27q0 16-16 16Z" fill="#ffdfbb"/>
+  <g transform="translate(33 20) scale(1.07)" fill="none" stroke="#a64a10" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6H8a5 5 0 0 0-5 5v13a5 5 0 0 0 5 5h14a5 5 0 0 0 5-5v-3"/><path d="m12 16 13-13c2-2 7 3 5 5L17 21l-7 2Z M22 6l5 5"/></g>
+  <text x="81" y="49" fill="#a64a10" font-size="29" font-weight="650" font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,system-ui,sans-serif">自动评论</text>
+</svg>
