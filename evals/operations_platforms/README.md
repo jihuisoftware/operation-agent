@@ -72,6 +72,19 @@ scripts/run_tests.sh tests/plugins/test_operations_budget_receipts.py tests/plug
 
 前三个进程分别在预留后、两次提供方尝试均已记录后、第二次尝试仍在运行时强制退出。重启后应有 3 次预留、25 个已知 Token 和 2 条用量待核对记录。第四个任务模拟跨过核对时限，补入 17 个 Token，再重投三次。重开后应保持 4 次预留、42 个已知 Token、2 条用量待核对和一笔模拟金额。超时通过注入核对时间验证，未实际等待六分钟。
 
+## 运营数据升级与旧版回读
+
+从仓库根目录运行[升级演练](package_upgrade.py)。第一条使用本地测试环境。第二条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
+```
+
+四次独立启动[检查进程](upgrade_probe.py)。先从本地 Git 归档载入 v0.3.0 的运营插件，准备一个已领取、结果未知的合成评论。新插件打开后读取未决统计并保存一条带采样时间的手机指标。旧插件回读，再由新插件打开。每次核对主题和账号归属、运营规则、来源、未知结果、命令和扣费。跨端指标应保留，同一评论不能再次入队。每个进程只操作本轮临时目录，限制网络和子进程。
+
+应用模式核对包内架构、提交号、运行时路径和模块实际加载位置。四步共用新包提供的 Python 与共享运行时，仅切换运营插件。没有验证整套旧版应用、系统更新器、真实密钥、登录状态或系统签名。含迁移防重记录的新格式仍需下方的拒绝回退检查。
+
 ## 业务备份中断与旧版读取
 
 从仓库根目录，使用项目测试环境执行以下命令。需要本地 Git 历史包含 v0.3.0 的提交 `1992246c0c`，不会切换工作树、下载依赖或连接真实平台。

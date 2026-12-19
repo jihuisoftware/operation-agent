@@ -31,6 +31,7 @@ def bootstrap_environment(source: Path, work: Path, cache: Path,
     owned = {"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HERMES_HOME", "HERMES_RUNTIME_DIR",
              "HERMES_PYTHON_SRC_ROOT", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
              "UV_CACHE_DIR", "NPM_CONFIG_CACHE", "NPM_EXECPATH", "NPM_NODE_EXECPATH",
+             "ELECTRON_CONFIG_CACHE", "ELECTRON_USE_REMOTE_CHECKSUMS", "NPM_CONFIG_ELECTRON_USE_REMOTE_CHECKSUMS",
              "NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG", "NPM_CONFIG_PREFIX",
              "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR"}
     result = {key: value for key, value in env.items() if key.upper() not in _INSTALL_ENV | owned}
@@ -59,6 +60,9 @@ def bootstrap_environment(source: Path, work: Path, cache: Path,
         # job-local home above; keep its archives in the transported native domain.
         "VCPKG_DEFAULT_BINARY_CACHE": str(cache / "native/vcpkg-archives"),
         "npm_config_cache": str(cache / "npm"),
+        # Electron's installer and prepare-packaging-tools.mjs use the same
+        # locked archive and checksum file. Keep it out of the disposable HOME.
+        "electron_config_cache": str(cache / "packager/electron"),
         "npm_config_userconfig": os.devnull,
         "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
     })

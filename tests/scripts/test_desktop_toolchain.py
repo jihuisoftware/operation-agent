@@ -37,6 +37,10 @@ def test_bootstrap_environment_isolates_owned_paths_without_mutating_caller(tmp_
         "PYTHONPATH": str(original_home / "site"),
         "UV_CACHE_DIR": str(original_home / "uv-cache"),
         "npm_config_cache": str(original_home / "npm-cache"),
+        "ELECTRON_CONFIG_CACHE": str(original_home / "private-archives"),
+        "electron_config_cache": str(original_home / "another-cache"),
+        "electron_use_remote_checksums": "1",
+        "NPM_CONFIG_ELECTRON_USE_REMOTE_CHECKSUMS": "true",
         "npm_execpath": str(original_home / "foreign-npm.js"),
         "NPM_CONFIG_USERCONFIG": str(original_home / "credentials.npmrc"),
         "CARGO_HOME": str(original_home / "custom-cargo"),
@@ -56,6 +60,9 @@ def test_bootstrap_environment_isolates_owned_paths_without_mutating_caller(tmp_
     assert Path(environment["HERMES_RUNTIME_DIR"]) == cache / "tools"
     assert Path(environment["UV_CACHE_DIR"]) == cache / "python/runtime"
     assert Path(environment["npm_config_cache"]) == cache / "npm"
+    assert Path(environment["electron_config_cache"]) == cache / "packager/electron"
+    assert "ELECTRON_CONFIG_CACHE" not in environment
+    assert not any(key.lower().endswith("electron_use_remote_checksums") for key in environment)
     assert "npm_execpath" not in environment
     assert "NPM_CONFIG_USERCONFIG" not in environment
     assert environment["npm_config_userconfig"] == os.devnull

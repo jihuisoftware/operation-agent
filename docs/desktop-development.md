@@ -72,6 +72,10 @@ Mac 公开预览版由 `release.sh macos` 调用 `scripts/build-bundle.sh --vari
 
 ### 运营预览版的安装身份
 
+本机打包的 Electron 安装阶段与打包器共用 `.cache/desktop-inputs/packager/electron`。二者使用锁定版本的校验清单。重复构建可复用已校验的压缩包，其他依赖首次准备仍可能需要网络。构建过程不会使用个人目录中由 `electron_config_cache` 指定的归档。
+
+轻量版构建后可用[运营数据升级与旧版回读演练](../evals/operations_platforms/README.md#运营数据升级与旧版回读)检查内嵌运行时，验证新旧插件交替打开普通业务数据后仍然保留未决动作和防重记录。该步骤与原生安装、签名、公证和应用内更新验收分开记录。
+
 轻量提交构建通过构建器传入的 `OPERATIONS_DESKTOP_PREVIEW` 选择固定的应用身份，保留独立的后台启动器。只有 Apple Silicon 的运营轻量预览版启用 GitHub 版本检查和用户点击下载。完整包、开发构建和其他分发渠道继续沿用原来的更新策略。验证升级时使用临时配置目录，不要将开发环境凭证放进测试包。
 
 `windows-check-v0.3.0` 这类标签只触发 Windows x64 构建和启动验收，产物留在 Actions。它不发布 GitHub Release，不能替代真实电脑上的安装、升级、卸载和平台登录验收。

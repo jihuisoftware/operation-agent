@@ -1,0 +1,110 @@
+"""One fresh interpreter for each step of package_upgrade.py."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+
+def enforce(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def offline(event, _args):
+    if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen", "os.system"}:
+        raise PermissionError("升级演练不允许联网或启动外部进程")
+
+
+def comment():
+    return {"kind": "comment", "target": "note:offline", "account_id": "synthetic", "text": "演练评论"}
+
+
+def seed(store):
+    from plugins.operations.policy import local_day
+
+    version, policy = store.policy()
+    policy.update(enabled=True, topic="升级前的演练主题", goal="核对原始记录", account_id="synthetic")
+    policy["modules"]["comments"] = True
+    version = store.configure(policy, version)
+    day = local_day(policy)
+    store.put("source", {"day": day, "title": "保留资料", "text": "未公开内容", "url": "https://example.org"}, "original")
+    action = store.reserve_action(comment(), version, day)
+    enforce(action, "旧版未建立动作")
+    command = store.claim("synthetic-window")
+    enforce(command and command["kind"] == "interact", "旧版未领取评论")
+    store.acknowledge(command["id"], "synthetic-window", {"state": "unknown", "submitted": True})
+    expected = {"business": store.scope["business_id"], "topic": store.scope["id"], "slot": store.scope["account"],
+                "action": action, "day": day, "version": version, "command": command["id"]}
+    Path("expected.json").write_text(json.dumps(expected))
+
+
+def unchanged(store, expected):
+    version, policy = store.policy()
+    enforce(store.scope["business_id"] == expected["business"] and store.scope["id"] == expected["topic"]
+            and store.scope["account"] == expected["slot"], "主题或账号归属改变")
+    enforce(version == expected["version"] and policy["goal"] == "核对原始记录"
+            and policy["topic"] == "升级前的演练主题" and not policy["modules"]["publish"], "规则或授权变化")
+    source, = store.objects("source")
+    enforce(source["id"] == "original" and source["text"] == "未公开内容", "原资料丢失")
+    enforce(not store.reserve_action(comment(), version, expected["day"]), "旧评论可重复领取")
+    with store.connection() as db:
+        enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "主题库损坏")
+        enforce(list(map(tuple, db.execute("SELECT id,state FROM actions"))) == [(expected["action"], "unknown")],
+                "未决动作被覆盖")
+        enforce(list(map(tuple, db.execute("SELECT id,state FROM commands WHERE kind='interact'"))) ==
+                [(expected["command"], "done")], "增加了第二次提交")
+        enforce(db.execute("SELECT count(*) FROM directory.charges WHERE kind='comment'").fetchone()[0] == 1,
+                "扣费次数不符")
+
+
+def current_checks(store, expected, stage):
+    from plugins.operations import service
+    from plugins.operations.execution.quality import report
+    from plugins.operations.planning.limits import capture
+    from plugins.operations.session_authority import capture as authority
+
+    enforce(capture(store, store.policy()[1]).version == expected["version"], "主题执行范围错误")
+    enforce(authority(store, None).topic == expected["topic"], "会话归属变化")
+    stats = report(store, expected["day"])
+    enforce(stats["pending"] == {"total": 1, "untimed": 1, "oldest": None}, "旧版核对时间被编造")
+    group, = stats["groups"]
+    enforce(group["confirmed"] == 0 and group["unknown"] == group["claimed"] == 1, "未知结果被计入成功")
+    if stage == "upgrade":
+        service.add_record(store, "metric", {"id": "sample", "name": "收藏", "source": "演练", "value": 1,
+            "definition": "当日新增", "day": expected["day"], "content_id": "demo", "publication_id": "external",
+            "platform": "forum", "account_id": "synthetic", "surface": "app", "window_hours": 24,
+            "observed_at": expected["day"] + "T09:00:00+08:00"})
+
+
+def exercise(stage, current):
+    import plugins
+
+    legacy = stage in ("seed", "rollback")
+    base = Path.cwd() / "legacy" if legacy else current
+    if legacy:
+        plugins.__path__.insert(0, str(base / "plugins"))
+    from plugins.operations import workspaces
+
+    enforce(Path(workspaces.__file__).resolve().is_relative_to(base.resolve()), "代码来源错误")
+    directory = workspaces.Workspaces()
+    enforce(directory.root.is_relative_to(Path.cwd().resolve()), "数据目录不在临时业务空间中")
+    store = directory.store()
+    if stage == "seed":
+        seed(store)
+    expected = json.loads(Path("expected.json").read_text())
+    unchanged(store, expected)
+    if not legacy:
+        current_checks(store, expected, stage)
+    if stage != "seed":
+        sample, = store.objects("metric")
+        enforce(sample["publication_key"] == hashlib.sha256(b"external").hexdigest()
+                and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
+    print(stage, "ok", flush=True)
+
+
+if __name__ == "__main__":
+    enforce(Path.cwd().name.startswith("operations-upgrade-") and Path(os.environ["HOME"]) == Path.cwd() / "home",
+            "仅接受隔离演练目录")
+    sys.addaudithook(offline)
+    exercise(sys.argv[1], Path(sys.argv[2]))
