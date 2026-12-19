@@ -39,6 +39,7 @@ def reserve_call(store, policy, day, *, manual=False):
 
 def generate(store, policy, day, instruction, data, *, image_parts=(), manual=False, completion=None, probe=None, lane=None, output_limit=MAX_OUTPUT_TOKENS, evidence_only=False):
     from .model_auth import guard
+    from .writing_agent import TextSession
     lane = lane or ('vision' if image_parts else 'text')
     if not probe and not evidence_only:
         from .operator_research import memory_input
@@ -46,7 +47,8 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
     usage_input = data
     if getattr(store, 'flow_inputs', None) and not probe and not evidence_only:
         data = {'input':data, 'workflow_outputs':store.flow_inputs}
-    stamp = guard(store,lane,probe)
+    stamp = (completion.authorize(store, lane, probe) if isinstance(completion, TextSession)
+             else guard(store, lane, probe))
     budget_id = reserve_call(store, policy, day, manual=manual)
     from .model_trace import traced
     return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, usage_input=usage_input, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, probe=probe, output_limit=output_limit),

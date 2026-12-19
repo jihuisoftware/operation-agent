@@ -74,17 +74,40 @@ class TextSession:
         self.total = 0
         self.iterations = 3
         self.followups = 0
+        self._route = None
+        self._closed = False
+
+    def authorize(self, store, lane, probe):
+        """Pin the route, but read its current credential block before reserving each turn."""
+        from .model_auth import guard
+        if self._closed or (self.access and self.access.store is not store):
+            raise ValueError("运营会话已结束或任务不匹配")
+        if self.access:
+            self.access.check_session()
+        if self._route is None:
+            stamp = guard(store, lane, probe)
+            self._route = (store, lane, stamp[0])
+            return stamp
+        owner, original_lane, route = self._route
+        if store is not owner or lane != original_lane:
+            raise ValueError("运营会话不能切换主题或模型用途")
+        return guard(store, lane, probe, route=route)
 
     def __call__(self, *, messages, max_tokens, timeout):
         from tools.registry import session_tool_scope
 
+        if self._closed:
+            raise ValueError("运营会话已结束")
         self.followups = 0
         if not self.access:
             return self._run(messages, max_tokens, timeout)
         with session_tool_scope(self.access.scope):
             if self.agent is None:
                 self.access.register()
-            return self._run(messages, max_tokens, timeout)
+            try:
+                return self._run(messages, max_tokens, timeout)
+            finally:
+                self.access.end_turn()
 
     def _run(self, messages, max_tokens, timeout):
         from agent.token_ledger import CONTEXT
@@ -126,6 +149,8 @@ class TextSession:
             error = ModelServiceUnavailable(str(reason))
             error.turn_exit_reason = result.get("turn_exit_reason")
             raise error
+        if self.access:
+            self.access.check_session()
         self.history = result.get("messages")
         total = self.agent.session_total_tokens - self.total
         self.total = self.agent.session_total_tokens
@@ -147,6 +172,11 @@ class TextSession:
         )
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self.access:
+            self.access.revoke()
         try:
             if self.agent is not None:
                 self.agent.close()

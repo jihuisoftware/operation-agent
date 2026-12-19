@@ -1,12 +1,14 @@
 """Execution-local tools for one operations session. Never inherit the general operations toolset."""
 
 from contextlib import ExitStack
+from copy import deepcopy
 from functools import partial
 import json
 from threading import Lock
 from uuid import uuid4
 
 from . import agent_evidence as evidence
+from . import session_authority
 
 TEXT = {"type": "string", "minLength": 1, "maxLength": 160}
 SEARCH = {"query": TEXT}
@@ -53,7 +55,7 @@ ROLES = {
 
 class AgentTools:
     def __init__(self, store, policy, day, role, *, research=None, analytics=None, account=None):
-        self.store, self.policy, self.day = store, policy, day
+        self.store, self.policy, self.day = store, deepcopy(policy), day
         self.role, self.research, self.analytics, self.account = role, research, analytics, account
         self.toolset = "operations_" + role + "_read"
         self.names = ROLES[role]
@@ -64,14 +66,42 @@ class AgentTools:
             if self.terms:
                 self.names += ("ops_verify_public",)
         self.scope = "ops-" + uuid4().hex
+        self._tools = {name: deepcopy(TOOLS[name]) for name in self.names}
+        self._authority = None
+        self._closed = False
+        self._turn = None
         self.cleanup = ExitStack()
+        self.cleanup.callback(self.revoke)
         self.lock = Lock()
+
+    def check_session(self):
+        if self._closed:
+            raise ValueError(session_authority.STALE)
+        try:
+            current = session_authority.capture(self.store, self.account)
+        except ValueError:
+            self.revoke()
+            raise
+        if self._authority is None:
+            self._authority = current
+        elif current != self._authority:
+            self.revoke()
+            raise ValueError(session_authority.STALE)
+
+    def end_turn(self):
+        self.remaining = 0
+        self._turn = None
+
+    def revoke(self):
+        self._closed = True
+        self.end_turn()
 
     def register(self):
         from tools.registry import registry
 
+        self.check_session()
         for name in self.names:
-            description, properties, _ = TOOLS[name]
+            description, properties, _ = self._tools[name]
             if name == "ops_verify_public":
                 description += "可选关键词 " + json.dumps(dict(enumerate(self.terms, 1)), ensure_ascii=False)
             schema = {
@@ -79,7 +109,7 @@ class AgentTools:
                 "description": description,
                 "parameters": {
                     "type": "object",
-                    "properties": properties,
+                    "properties": deepcopy(properties),
                     "required": [next(iter(properties))],
                     "additionalProperties": False,
                 },
@@ -91,33 +121,39 @@ class AgentTools:
             self.cleanup.callback(registry.restore_registration, name, entry, None, scope=self.scope)
 
     def begin(self, message, agent):
+        self.check_session()
         self.agent = agent
         data = json.loads(message)
         self.data = data["input"] if "workflow_outputs" in data else data
+        self._turn = object()
         self.remaining = 3
 
-    def dispatch(self, name, args, **kwargs):
+    def _check_access(self):
         from .collection_ledger import check
+        self.check_session()
+        check(self.store, self.policy)
+        if self.analytics is not None:
+            from .industry_batches import check_current
+            check_current(self.store, self.analytics, self.policy, self.day, self.analytics["version"])
 
+    def dispatch(self, name, args, **kwargs):
         with self.lock:
+            turn = self._turn
             if (
-                not self.remaining
+                turn is None or not self.remaining
                 or name not in self.names
                 or self.agent._api_call_count >= self.agent.max_iterations
             ):
                 return json.dumps({"error": "当前任务无此权限或工具次数已用完"}, ensure_ascii=False)
             self.remaining -= 1
-            _, properties, handler = TOOLS[name]
+            _, properties, handler = self._tools[name]
             try:
-                check(self.store, self.policy)
-                if self.analytics is not None:
-                    from .industry_batches import check_current
-
-                    check_current(
-                        self.store, self.analytics, self.policy, self.day, self.analytics["version"]
-                    )
+                self._check_access()
                 _validate(properties, args)
                 result = handler(self, args)
+                self._check_access()
+                if self._turn is not turn:
+                    raise ValueError(session_authority.STALE)
             except ValueError:
                 result = {"error": "参数无效、资料不可用或授权已变化"}
             return json.dumps(result, ensure_ascii=False)

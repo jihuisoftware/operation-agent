@@ -82,8 +82,8 @@ def released_run(store, db, run_id):
     )
 
 
-def guard(store, lane, probe=None):
-    key = route_key(lane)
+def guard(store, lane, probe=None, *, route=None):
+    key = route if route is not None else route_key(lane)
     with store.connection() as db:
         row = db.execute(
             f"SELECT generation,blocked FROM {prefix(store)}model_auth_state WHERE route=?",
