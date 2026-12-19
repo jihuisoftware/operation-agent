@@ -1,0 +1,111 @@
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { type ArticleMode, type ArticleResponse, inspectArticle } from './article-reader'
+import type { Guest } from './types'
+
+const origin = 'https://news.example'
+const path = '/post/lesson'
+const recent = { search: 'search-token', ids: ['post_lesson'] }
+
+const current: ArticleResponse = {
+  session: 's'.repeat(64), revision: 5,
+  article: { protocol: 1, rule: { route: 'post', layout: 'article' }, passes: 2 }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  document.body.replaceChildren()
+})
+
+function setup(mode: ArticleMode = 'read') {
+  vi.stubGlobal('location', new URL(origin + path))
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 30 }] as unknown as DOMRectList)
+  document.body.innerHTML = '<main><article><h1>茶</h1><p>用温水冲泡茶叶，依次记录用水比例、浸泡时间和最后的颜色。</p></article></main>'
+  const sample = vi.fn((element: Element) => element.textContent)
+
+  for (const node of document.querySelectorAll('h1,p')) {
+    Object.defineProperty(node, 'innerText', { get: () => sample(node) })
+  }
+
+  const executeJavaScript = vi.fn(async (script: string) => (0, eval)(script))
+  const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href }) as unknown as Guest
+  const assertCurrent = vi.fn()
+
+  const api = vi.fn(async (action: string, _fields: Record<string, unknown>): Promise<ArticleResponse> => {
+    if (action === 'article_begin') {return { ...current, mode, attempt: 'token', expires: Date.now() / 1000 + 5 }}
+
+    return { ...current, preview: 'saved' }
+  })
+
+  const inspect = () => inspectArticle({ guest, origin, site: 'news', assertCurrent }, recent, mode, current, api)
+
+  return { inspect, sample, guest, api, executeJavaScript, assertCurrent }
+}
+
+it.each(['teach', 'trial'] as const)('never reads strings during %s', async mode => {
+  const { inspect, sample, api } = setup(mode)
+  await inspect()
+  expect(sample).not.toHaveBeenCalled()
+  expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ layout: 'article', digest: '' }))
+})
+
+it('sends only a digest until explicit approval of the preview', async () => {
+  const { inspect, api } = setup()
+  expect((await inspect()).preview?.text).toContain('浸泡时间')
+  expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ digest: expect.stringMatching(/^[a-f0-9]{64}$/) }))
+  expect(JSON.stringify(api.mock.calls)).not.toContain('浸泡时间')
+})
+
+it.each(['<input type="password">', '<input autocomplete="one-time-code">', '<input autocomplete="cc-number">',
+  '<section data-private>私信</section>', '<iframe></iframe>', '<textarea></textarea>', '<form method="post"></form>'])(
+  'cancels before reading any text near %s', async markup => {
+    const { inspect, api, sample } = setup()
+    document.body.insertAdjacentHTML('beforeend', markup)
+    await expect(inspect()).rejects.toThrow(/敏感/)
+    expect(sample).not.toHaveBeenCalled()
+    expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'token' })
+  })
+
+it.each(['/dm/lesson', '/post/private', '/post/lesson?secret=1', '/post/lesson#frag', '@other.example/post/lesson'])(
+  'rejects an unrelated or annotated URL before requesting access %s', async suffix => {
+    const { inspect, api, executeJavaScript } = setup()
+    vi.stubGlobal('location', new URL(origin + suffix))
+    await expect(inspect()).rejects.toThrow()
+    expect(api).not.toHaveBeenCalled()
+    expect(executeJavaScript).not.toHaveBeenCalled()
+  })
+
+it('does not extract after a same-address navigation during permit delivery', async () => {
+  const { api, guest, executeJavaScript, inspect } = setup()
+  api.mockImplementationOnce(async () => {
+    guest.dispatchEvent(new Event('did-start-navigation'))
+
+    return { ...current, mode: 'read', attempt: 'delayed', expires: Date.now() / 1000 + 5 }
+  })
+  await expect(inspect()).rejects.toThrow(/变化/)
+  expect(executeJavaScript).not.toHaveBeenCalled()
+  expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'delayed' })
+})
+
+it('revokes during a stalled page read and discards its late response', async () => {
+  const { guest, executeJavaScript, api, assertCurrent } = setup()
+  const controller = new AbortController()
+  let finish!: (result: unknown) => void
+  executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const request = inspectArticle({ guest, origin, site: 'news', signal: controller.signal, assertCurrent }, recent, 'read', current, api)
+  await vi.waitFor(() => expect(executeJavaScript).toHaveBeenCalledOnce())
+  controller.abort()
+  expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'token' })
+  finish({ layout: 'article', title: '延迟', text: '测试' })
+  await expect(request).rejects.toThrow(/变化/)
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it('does not show a late preview after the authorization is withdrawn', async () => {
+  const { inspect, api } = setup()
+  api.mockResolvedValueOnce({ ...current, mode: 'read', attempt: 'token', expires: Date.now() / 1000 + 5 })
+    .mockRejectedValueOnce(new Error('账号已变更'))
+  await expect(inspect()).rejects.toThrow(/账号已变更/)
+  expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'token' })
+})

@@ -1,0 +1,221 @@
+import { type LessonPage, publicContext, SearchInterrupted } from './search-lesson-reader'
+
+export type ArticleMode = 'teach' | 'trial' | 'read'
+export type Layout = 'article' | 'main'
+export interface ArticleRule {
+  route: string
+  layout: Layout
+}
+
+export interface ArticleLesson {
+  protocol: number
+  version?: number
+  rule?: ArticleRule
+  previous?: ArticleRule
+  blocked?: boolean
+  passes?: number
+}
+
+export interface SearchResults {
+  search: string
+  ids: string[]
+}
+
+export interface ArticleResponse {
+  revision: number
+  article?: ArticleLesson
+  session?: string
+  expires?: number
+  mode?: ArticleMode
+  attempt?: string
+  candidate?: string
+  preview?: string
+  source_id?: string
+}
+
+export interface Preview {
+  path: string
+  title: string
+  text: string
+  preview: string
+}
+
+export interface Candidate {
+  path: string
+  layout: Layout
+  candidate: string
+}
+
+export type ArticleApi = (action: string, fields: Record<string, unknown>) => Promise<ArticleResponse>
+const invalid = '请在当前窗口手动打开最近一次搜索中的一篇公开文章'
+const stale = '页面或授权已变化，请重新确认'
+
+export function articlePath(page: LessonPage, recent: SearchResults) {
+  page.assertCurrent()
+  const url = new URL(page.guest.getURL())
+  const match = url.pathname.match(/^\/(article|post|item|note|story|docs|p)\/([a-zA-Z0-9_-]{1,80})\/?$/)
+
+  if (!match || url.protocol !== 'https:' || url.href !== page.origin + url.pathname ||
+    !recent.ids.includes(match[1] + '_' + match[2]) || page.guest.isLoadingMainFrame?.()) {
+    throw new SearchInterrupted(invalid)
+  }
+
+  return url.pathname
+}
+
+// This function is serialized into the guest. No form values, URLs, markup or raw
+// strings leave it on demonstration, trial, structural drift or a sensitive page.
+function publicArticle(origin: string, path: string, approved: string, allowed: typeof publicContext,
+  visible: typeof visibleBlocks, extract: typeof excerpt) {
+  if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
+    'textarea,input:not([type="search" i]),[role="log"],[data-private],[data-sensitive],video,audio,embed,object'
+  )) { return null }
+
+  const roots = document.querySelectorAll('main,[role="main"]')
+
+  if (roots.length !== 1 || roots[0].querySelector('form,button,input,[role="textbox"]')) { return null }
+  const articles = roots[0].querySelectorAll('article')
+
+  if (articles.length > 1) { return { layout: 'changed' } }
+  const layout = articles.length ? 'article' : 'main'
+  const root = articles[0] ?? roots[0]
+
+  if (approved && approved !== layout) { return { layout: 'changed' } }
+  const titles = root.querySelectorAll(':scope > h1')
+  const paragraphs = root.querySelectorAll(':scope > p')
+
+  if (titles.length !== 1 || root.querySelectorAll('h1').length !== 1 ||
+    !paragraphs.length || paragraphs.length > 30 || root.querySelectorAll('p').length !== paragraphs.length) {
+    return { layout: 'changed' }
+  }
+
+  const nodes = [titles[0], ...paragraphs] as HTMLElement[]
+
+  if (!visible(nodes)) { return null }
+
+  return approved ? extract(nodes, layout) : { layout }
+}
+
+function visibleBlocks(nodes: HTMLElement[]) {
+  for (const node of nodes) {
+    if (node.children.length || !node.getClientRects().length || node.closest('[hidden],[inert],[aria-hidden="true"]')) { return false }
+
+    for (let ancestor: HTMLElement | null = node; ancestor; ancestor = ancestor.parentElement) {
+      const style = getComputedStyle(ancestor)
+
+      if (style.visibility !== 'visible' || style.opacity === '0' || style.display === 'none') { return false }
+    }
+  }
+
+  return true
+}
+
+function excerpt(nodes: HTMLElement[], layout: Layout) {
+  const [title, ...lines] = nodes.map(node => node.innerText.trim())
+  const text = lines.join('\n').trim()
+  const privateText = /https?:\/\/|www\.|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[ -]?){7,}|验证码|私信|密码|信用卡|银行卡|收款码|付款码|password|one.time.code|bearer\s|(?:token|cookie|secret|api.key)\s*[:=]|[<>\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069]/iu
+
+  if (!title || title.length > 160 || title.includes('\n') || text.length < 20 || text.length > 6000 ||
+    privateText.test(title + ' ' + text.replaceAll('\n', ' '))) { return null }
+
+  return { layout, title, text }
+}
+
+async function fingerprint(path: string, title: string, text: string) {
+  const content = new TextEncoder().encode(JSON.stringify([path, title, text]))
+  const hash = await crypto.subtle.digest('SHA-256', content)
+
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
+}
+
+function checkPermit(permit: ArticleResponse, mode: ArticleMode, current: ArticleResponse, started: number) {
+  if (!permit.attempt || permit.mode !== mode || permit.revision !== current.revision || !permit.session ||
+      permit.session !== current.session || permit.article?.protocol !== 1 || permit.article.blocked && mode !== 'teach' ||
+      !Number.isFinite(permit.expires) || permit.expires! * 1000 <= Date.now() || performance.now() - started >= 5000) {
+    throw new SearchInterrupted(stale)
+  }
+}
+
+function validateSample(mode: ArticleMode, layout: string, value: { title?: unknown; text?: unknown }) {
+  if (mode !== 'read' || layout === 'changed') {return}
+
+  if (typeof value.title !== 'string' || !value.title || value.title.length > 160 ||
+      typeof value.text !== 'string' || value.text.length < 20 || value.text.length > 6000) {
+    throw new SearchInterrupted('正文格式不符，未生成预览')
+  }
+}
+
+export async function inspectArticle(page: LessonPage, recent: SearchResults, mode: ArticleMode,
+  current: ArticleResponse, api: ArticleApi) {
+  const path = articlePath(page, recent)
+  const binding = { search: recent.search, revision: current.revision }
+  const started = performance.now()
+  let changed = false
+
+  const invalidate = () => { changed = true }
+  const events = ['did-start-navigation', 'did-navigate-in-page']
+
+  const check = () => {
+    if (changed || page.signal?.aborted || articlePath(page, recent) !== path) { throw new SearchInterrupted(stale) }
+  }
+
+  let active: string | undefined
+
+  const cancel = () => {
+    if (!active) {return}
+
+    const attempt = active
+    active = undefined
+    void api('cancel', { revision: current.revision, attempt }).catch(() => { /* Lease expires independently. */ })
+  }
+
+  for (const event of events) { page.guest.addEventListener(event, invalidate) }
+  page.signal?.addEventListener('abort', cancel, { once: true })
+
+  try {
+    const permit = await api('article_begin', { ...binding, path, mode })
+    active = permit.attempt
+    checkPermit(permit, mode, current, started)
+    check()
+    const approved = mode === 'read' ? current.article?.rule?.layout : ''
+
+    if (mode === 'read' && (!approved || permit.article?.passes !== 2 || approved !== permit.article.rule?.layout)) {
+      throw new SearchInterrupted(stale)
+    }
+
+    const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContext.toString(),
+      visibleBlocks.toString(), excerpt.toString()]
+
+    const value = await page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')')
+      .catch(() => null)
+
+    check()
+
+    if (!value || !['main', 'article', 'changed'].includes(value.layout)) {
+      throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
+    }
+
+    validateSample(mode, value.layout, value)
+    const reading = mode === 'read' && value.layout === approved
+    const digest = reading ? await fingerprint(path, value.title, value.text) : ''
+    check()
+    const result = await api('article_finish', { ...binding, attempt: active, layout: value.layout, digest })
+    active = undefined
+    check()
+
+    if (result.session !== current.session || result.article?.protocol !== 1) { throw new SearchInterrupted(stale) }
+
+    const candidate: Candidate | undefined = mode === 'teach' && result.candidate
+      ? { candidate: result.candidate, path, layout: value.layout } : undefined
+
+    const preview: Preview | undefined = reading && result.preview && !result.article.blocked
+      ? { preview: result.preview, path, title: value.title, text: value.text } : undefined
+
+    return { result, candidate, preview }
+  } finally {
+    for (const event of events) { page.guest.removeEventListener(event, invalidate) }
+
+    page.signal?.removeEventListener('abort', cancel)
+    cancel()
+  }
+}

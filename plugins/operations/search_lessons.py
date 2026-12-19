@@ -6,6 +6,7 @@ import time
 import uuid
 
 from . import search_lesson_quality as quality
+from . import article_lessons
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -26,6 +27,7 @@ CREATE TRIGGER IF NOT EXISTS lesson_remove AFTER DELETE ON search_lessons BEGIN
         AND command_id=json_extract(OLD.data,'$.pending.id'); END;
 """ + versions.SCHEMA
 _FIELDS = {
+    **article_lessons.FIELDS,
     "status": set(), "save": {"revision", "rule"}, "disable": {"revision"},
     "begin": {"revision", "mode", "keyword", "guard_version"}, "finish": {"revision", "attempt", "ids"},
     "gate": {"revision", "attempt", "phase"},
@@ -85,8 +87,10 @@ def _begin(store, db, body, lesson, window):
         raise ValueError("该账号正在执行其他任务，请稍后再试")
     # A successful claim proves the preceding lease is no longer live.
     quality.complete(lesson, "unknown")
+    lesson.pop("recent", None)
     lesson.pop("rejected_cleanup", None)
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "next": "navigate", **binding}
+    article_lessons.bind_search(store, db, lesson)
     return {"attempt": attempt, "guard_version": 1, **(binding if "entry" in binding else {"track_stop": True})}
 
 
@@ -104,6 +108,8 @@ def _finish(store, db, body, lesson, window):
             return False
     if not pending or pending["id"] != body["attempt"]:
         raise ValueError("本次搜索已结束或已停用")
+    if pending.get("detail") and body["action"] != "cancel":
+        raise ValueError("正文许可不能用于搜索")
     owner = db.execute("""SELECT expires FROM directory.account_leases WHERE account_id=?
                        AND topic_id=? AND worker=? AND command_id=?""",
                        (body["account"], store.scope["id"], body["worker"], pending["id"])).fetchone()
@@ -116,6 +122,8 @@ def _finish(store, db, body, lesson, window):
         if owner[0] <= time.time() or pending["window"] != window:
             raise ValueError("搜索窗口已变化，请重新试跑")
         outcome = _outcome(body, lesson, pending)
+        if outcome == "success" and pending.get("mode") == "search":
+            article_lessons.remember(store, db, lesson, pending, body["ids"])
     release_account(store, db, pending["id"], body["worker"])
     quality.complete(lesson, outcome, empty=outcome == "success" and body.get("ids") == [])
     rejected = body["action"] == "finish" and outcome == "failed"
@@ -191,7 +199,7 @@ def _change(store, db, body, lesson, window, key):
 def _action(body):
     action = body.get("action")
     extra = set()
-    if isinstance(action, str) and action in access.INTERACTIVE:
+    if isinstance(action, str) and (action in access.INTERACTIVE or action in article_lessons.FIELDS):
         if "session" not in body:
             raise ValueError("请更新桌面端并重新打开学习搜索")
         extra.add("session")
@@ -224,7 +232,11 @@ def request(store, body):
         elif action != "status":
             if type(body["revision"]) is not int or body["revision"] != revision:
                 raise ValueError("搜索规则已变化，请重新打开学习搜索")
-            if action in ("begin", "probe"):
+            if action in article_lessons.FIELDS:
+                extra, changed = article_lessons.handle(store, db, lesson, body, window, response["session"], origin)
+                response.update(extra)
+                revision += int(changed)
+            elif action in ("begin", "probe"):
                 response.update(_begin(store, db, body, lesson, window))
             elif action == "gate":
                 response.update(access.gate(store, db, body, lesson, window))
@@ -236,7 +248,7 @@ def request(store, body):
             db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                           ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                        (*key, revision, json.dumps(lesson)))
-        result = {**response, **versions.public(lesson), "revision": revision}
+        result = {**response, **versions.public(lesson), **article_lessons.view(lesson), "revision": revision}
     # A valid but unsuccessful trial is terminal. Commit the outcome and release
     # before reporting the negative result to the existing HTTP caller.
     if rejected:

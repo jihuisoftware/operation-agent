@@ -468,7 +468,8 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces/search-lessons?business_id=b&topic_id=t') {
       return { items: [
-        { site: page.id, version: 2, passes: 2, blocked: 'layout', quality, template: { ...template, origin: page.url, keyword: 'private', permit: 'never-export' } },
+        { site: page.id, version: 2, passes: 2, blocked: 'layout', quality, article: { version: 1, passes: 2 },
+          template: { ...template, origin: page.url, keyword: 'private', permit: 'never-export' } },
         { site: 'removed', version: 3, passes: 2, template }
       ] }
     }
@@ -484,6 +485,7 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   fireEvent.click(screen.getByRole('button', { name: '搜索技能' }))
   expect(await screen.findByText('书库 · 版本 2')).toBeTruthy()
   expect(screen.getByText('已暂停 · 结果布局变化')).toBeTruthy()
+  expect(screen.getByText('公开正文 · 版本 1 · 随搜索技能暂停')).toBeTruthy()
   expect(screen.queryByText(/版本 3/)).toBeNull()
   expect(screen.getByText('试跑 · 成功 2/2 次（100%）')).toBeTruthy()
   expect(screen.getByText('单次搜索 · 成功 2/8 次（25%）')).toBeTruthy()

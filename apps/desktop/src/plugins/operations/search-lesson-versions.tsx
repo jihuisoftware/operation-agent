@@ -21,6 +21,7 @@ export interface SavedVersion extends Metadata {
 }
 
 interface CatalogItem extends Metadata {
+  article?: { version: number; passes: number; blocked?: boolean }
   site: string
   revision: number
   template: { schema: 1; intent: 'content.search'; surface: 'web'; rule: SearchRule }
@@ -78,6 +79,18 @@ function templateText(item: CatalogItem) {
   validateRule(rule)
 
   return JSON.stringify({ schema: 1, intent: 'content.search', surface: 'web', rule }, null, 2)
+}
+
+function articleStatus(item: CatalogItem) {
+  const state = item.article
+
+  if (!state) {return null}
+
+  if (item.paused || item.blocked) {return '随搜索技能暂停'}
+
+  if (state.blocked) {return '版式已变化，请重新示范'}
+
+  return state.passes === 2 ? '已验证，逐次确认' : `试跑 ${state.passes}/2`
 }
 
 export function SearchCatalog({ ctx, pages, owner, scope, topic }: CatalogProps) {
@@ -150,6 +163,7 @@ export function SearchCatalog({ ctx, pages, owner, scope, topic }: CatalogProps)
           <strong>{pages.find(page => page.id === item.site)?.name} · 版本 {item.version}</strong>
           <p>{describe(item)}</p>
           <p className="text-muted-foreground">{describeRule(item.template.rule)}</p>
+          {item.article && <p>公开正文 · 版本 {item.article.version} · {articleStatus(item)}</p>}
           <VersionQuality quality={item.quality} />
           {!item.blocked && Number.isSafeInteger(epoch) && Number.isSafeInteger(item.revision) &&
             <Button disabled={loading || !!error} onClick={() => void toggle(item)} size="sm" variant="outline">

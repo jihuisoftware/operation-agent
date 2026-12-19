@@ -1,6 +1,8 @@
 import { Button, ConfirmDialog, host, Input, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { ArticleLessonPanel } from './article-lesson'
+import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, SearchDiscoveryPanel } from './search-discovery-panel'
@@ -23,7 +25,7 @@ interface Session extends LessonProps {
   topic: string
 }
 
-interface Lesson extends SearchPermit {
+interface Lesson extends SearchPermit, ArticleResponse {
   rule: SearchRule | null
   origin: string
   passes: number
@@ -76,6 +78,7 @@ function lessonLabel(lesson: Lesson) {
 
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
+  const [recent, setRecent] = useState<SearchResults>()
   const [sample, setSample] = useState<Awaited<ReturnType<typeof demonstrateSearch>>>()
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
@@ -94,6 +97,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     cancelActive(reason)
     setBusy(false)
     setLesson(undefined)
+    setRecent(undefined)
     setSample(undefined)
     setWord('')
     setError('')
@@ -111,7 +115,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }, [cancelActive, pause])
 
   const api = async (action: string, fields: Record<string, unknown> = {}) => {
-    const confirmation = ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
+    const confirmation = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
 
     if (confirmation && !lesson?.session) { throw new Error('请更新运营后端并重新打开学习搜索') }
 
@@ -187,6 +191,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       const result = await api(action, data)
       reader.assertCurrent()
       setLesson(action === 'disable' ? undefined : result)
+      setRecent(undefined)
       setSample(undefined)
       setWord('')
 
@@ -268,6 +273,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     if (!lesson?.rule || lesson.blocked || !validKeyword(word)) { return }
     const { revision, passes, rule: saved } = lesson
     const mode = passes === 2 ? 'search' : 'trial'
+    setRecent(undefined)
     void task(async (reader, work) => {
       const permit = await api('begin', { revision, mode, keyword: word.trim(), guard_version: 1 })
       const attempt = permit.attempt
@@ -300,6 +306,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         const result = await api('finish', { revision, attempt, ids: observation.ids })
         work.cancel = undefined
         reader.assertCurrent()
+
+        if (mode === 'search' && observation.ids.length) {setRecent({ search: attempt, ids: [...observation.ids] })}
         setLesson(result)
         setWord('')
         setMessage(`已核对 ${observation.ids.length} 条结果。${result.passes === 1 ? '请更换关键词再试一次。' : ''}`)
@@ -330,6 +338,14 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
             placeholder={lesson.passes === 1 ? '换一个公开关键词' : '输入公开关键词'} value={word} />
           <Button disabled={busy || !validKeyword(word)} onClick={run} size="sm">{lesson.passes === 2 ? '仅搜索一次' : '允许本次试跑'}</Button>
         </div>
+        <ArticleLessonPanel api={api} busy={busy} current={lesson} guest={guest}
+          key={recent?.search} recent={recent} task={task} topic={topic}
+          update={(result, text, clear) => {
+            setLesson({ ...lesson, article: result.article, revision: result.revision })
+            setMessage(text)
+
+            if (clear) {setRecent(undefined)}
+          }} />
       </>}
     </>}
     {busy && <p role="status">正在核对，请保持此页面打开…</p>}
@@ -392,7 +408,7 @@ function DeleteLesson({ busy, onDelete, topic }: DeleteProps) {
   return <>
     <Button disabled={busy} onClick={() => setOpen(true)} size="sm" variant="ghost">停用并删除规则</Button>
     {open && <ConfirmDialog confirmLabel="删除全部版本"
-      description={`将删除「${topic}」为此网站保存的所有搜索版本，无法恢复。手动平台入口与其他主题不受影响。`}
+      description={`将删除「${topic}」为此网站保存的搜索和正文规则及历史版本，无法恢复。已保存的资料和手动平台入口不受影响。`}
       dismissOnConfirm onClose={() => setOpen(false)} onConfirm={onDelete} open title="删除搜索规则？" />}
   </>
 }

@@ -1,0 +1,197 @@
+"""A foreground article lesson scoped to one verified search and window."""
+import hashlib
+import json
+import re
+import time
+import uuid
+
+from . import article_sources, phone_control, search_lesson_quality as quality
+from .execution_pause import ExecutionPaused
+from .session_authority import revision
+from .web_control import block_reason
+from .workspace_execution import claim_account, release_account
+
+FIELDS = {
+    "article_begin": {"revision", "search", "mode", "path"},
+    "article_finish": {"revision", "search", "attempt", "layout", "digest"},
+    "article_adopt": {"revision", "search", "path", "layout", "candidate"},
+    "article_save": {"revision", "search", "path", "title", "text", "preview"},
+    "article_restore": {"revision"}, "article_forget": {"revision"},
+}
+PATH = re.compile(r"/(article|post|item|note|story|docs|p)/([a-zA-Z0-9_-]{1,80})/?")
+STALE = "结果、页面或许可已变化，请重新搜索后再确认"
+
+
+def _hash(lesson, value):
+    return hashlib.sha256((lesson["salt"] + value).encode()).hexdigest()
+
+
+def _scope(store, db, session):
+    business = store.scope["business_id"]
+    account = store.scope["account"]
+    version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
+    return [session, version, revision(db, "binding", business), revision(db, "login", account),
+            phone_control.revision(store, db)]
+
+
+def bind_search(store, db, lesson):
+    pending = lesson["pending"]
+    if pending.get("mode") == "search":
+        pending["scope"] = _scope(store, db, pending["session"])
+
+
+def remember(store, db, lesson, pending, ids):
+    if ids and pending.get("scope") == _scope(store, db, pending["session"]):
+        lesson["recent"] = {"scope": pending["scope"], "expires": time.time() + 300,
+                            "token": _hash(lesson, pending["id"]), "items": [_hash(lesson, key) for key in ids]}
+
+
+def view(lesson):
+    if not lesson.get("rule") or lesson.get("passes") != 2:
+        return {}
+    article = lesson.get("article", {})
+    return {"article": {"protocol": 1, **{key: article[key] for key in (
+        "rule", "version", "passes", "blocked", "previous") if key in article}}}
+
+
+def _target(lesson, recent, path):
+    match = PATH.fullmatch(path) if isinstance(path, str) else None
+    if not match:
+        raise ValueError(STALE)
+    route, item = match.groups()
+    digest = _hash(lesson, route + "_" + item)
+    if digest not in recent["items"]:
+        raise ValueError("仅可选择最近一次搜索返回的公开结果")
+    return route, digest
+
+
+def _begin(store, db, lesson, body, window, recent):
+    from .recycle_materials import blocked
+    from .manual_platforms import learning_origin
+
+    route, item = _target(lesson, recent, body["path"])
+    article = lesson.get("article", {})
+    mode = body["mode"]
+    if mode != "teach":
+        if (article.get("blocked") or article.get("rule", {}).get("route") != route
+                or mode != ("read" if article.get("passes") == 2 else "trial")):
+            raise ValueError("请核对正文路径并按顺序完成示范和试跑")
+        if mode == "trial" and item in article.get("examples", []):
+            raise ValueError("请选择不同于示范和之前试跑的另一篇文章")
+    if blocked(db, learning_origin(db, body["site"], body["account"]) + body["path"]):
+        raise ValueError("该链接已设置为不再采集")
+    attempt = "article-" + uuid.uuid4().hex
+    expires = time.time() + 5
+    try:
+        ok = claim_account(store, db, {"id": attempt, "kind": "search_lesson", "expires": expires}, body["worker"])
+    except ExecutionPaused as exc:
+        raise ValueError(STALE) from exc
+    if not ok:
+        raise ValueError("该账号正在执行其他任务，请稍后再试")
+    quality.complete(lesson, "unknown")
+    recent.pop("decision", None)
+    lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
+                         "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
+    return {"attempt": attempt, "expires": expires, "mode": mode}, False
+
+
+def _finish(store, db, lesson, body, window, recent):
+    pending = lesson.get("pending", {})
+    if (not pending.get("detail") or pending["id"] != body["attempt"] or pending["window"] != window
+            or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
+        raise ValueError(STALE)
+    mode, layout = pending["detail"], body["layout"]
+    if layout not in ("article", "main", "changed") or (mode != "read" and body["digest"] != ""):
+        raise ValueError("无法识别文章布局")
+    release_account(store, db, pending["id"], body["worker"])
+    del lesson["pending"]
+    article = lesson.get("article", {})
+    if mode != "teach" and layout != article["rule"]["layout"]:
+        article["blocked"] = True
+        return {}, True
+    if mode == "trial":
+        article["passes"] += 1
+        article["examples"].append(pending["item"])
+        if article["passes"] == 2:
+            del article["examples"]
+        return {}, True
+    if layout == "changed":
+        raise ValueError("未识别到唯一的公开正文")
+    token = uuid.uuid4().hex
+    decision = {"expires": time.time() + 90, "path_hash": pending["path_hash"], "mode": mode,
+                "layout": layout, "token": _hash(lesson, token)}
+    if mode == "read":
+        if not isinstance(body["digest"], str) or not re.fullmatch("[a-f0-9]{64}", body["digest"]):
+            raise ValueError("正文预览摘要无效")
+        decision["digest"] = body["digest"]
+    recent["decision"] = decision
+    return {"preview" if mode == "read" else "candidate": token}, False
+
+
+def _replace(lesson, rule, examples):
+    previous = lesson.get("article", {})
+    current = {"rule": rule, "passes": 0, "examples": examples, "version": previous.get("version", 0) + 1}
+    if previous.get("passes") == 2:
+        current["previous"] = previous["rule"]
+    elif previous.get("previous") != rule and previous.get("previous"):
+        current["previous"] = previous["previous"]
+    lesson["article"] = current
+
+
+def _confirm(store, db, lesson, body, origin, recent):
+    route, item = _target(lesson, recent, body["path"])
+    save = body["action"] == "article_save"
+    token = body["preview" if save else "candidate"]
+    decision = recent.pop("decision", {})
+    if (decision.get("mode") != ("read" if save else "teach") or decision["expires"] <= time.time()
+            or decision["path_hash"] != _hash(lesson, body["path"]) or not isinstance(token, str)
+            or _hash(lesson, token) != decision["token"]):
+        raise ValueError(STALE)
+    if save:
+        if decision["digest"] != article_sources.fingerprint(body):
+            raise ValueError("预览内容变化，请重新读取")
+        identity = article_sources.save(store, db, origin + body["path"], body, lesson["article"]["version"])
+        return {"source_id": identity}, False
+    if decision["layout"] != body["layout"]:
+        raise ValueError(STALE)
+    _replace(lesson, {"route": route, "layout": body["layout"]}, [item])
+    return {}, True
+
+
+def _manage(store, db, lesson, body):
+    from .search_lesson_versions import require_idle
+    key = (store.scope["id"], body["account"], body["site"])
+    pending = lesson.get("pending", {})
+    if body["action"] == "article_forget" and pending.get("detail"):
+        db.execute("""DELETE FROM directory.account_leases
+                      WHERE topic_id=? AND account_id=? AND command_id=?""", (*key[:2], pending["id"]))
+        del lesson["pending"]
+    else:
+        require_idle(db, key, lesson)
+    lesson.pop("recent", None)
+    if body["action"] == "article_forget":
+        lesson.pop("article", None)
+        return
+    old = lesson.get("article", {}).get("previous")
+    if not old:
+        raise ValueError("没有可恢复的正文版本")
+    _replace(lesson, old, [])
+
+
+def handle(store, db, lesson, body, window, session, origin):
+    action = body["action"]
+    if (not lesson.get("rule") or lesson.get("passes") != 2 or lesson.get("blocked")
+            or session != body["session"] or block_reason(db)):
+        raise ValueError(STALE)
+    if action in ("article_restore", "article_forget"):
+        _manage(store, db, lesson, body)
+        return {}, True
+    recent = lesson.get("recent")
+    if (not recent or recent["expires"] <= time.time() or not isinstance(body["search"], str)
+            or recent["token"] != _hash(lesson, body["search"]) or _scope(store, db, session) != recent["scope"]):
+        raise ValueError(STALE)
+    if action == "article_begin":
+        return _begin(store, db, lesson, body, window, recent)
+    if action == "article_finish":
+        return _finish(store, db, lesson, body, window, recent)
+    return _confirm(store, db, lesson, body, origin, recent)

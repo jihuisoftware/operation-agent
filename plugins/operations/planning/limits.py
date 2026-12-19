@@ -17,6 +17,10 @@ def _state(data):
         return "已停用"
     if not data.get("rule"):
         return "未示范"
+    if article := data.get("article"):
+        if article.get("blocked"):
+            return "搜索已验证，正文版式已变化"
+        return "搜索与正文已验证，逐次确认" if article.get("passes") == 2 else "搜索已验证，正文待验证"
     return "已验证，逐次确认" if data.get("passes") == 2 else "待验证"
 
 
@@ -83,7 +87,7 @@ class Limits:
         if self.lessons:
             counts = Counter(state for _, _, state in self.lessons)
             items = "、".join(f"{name} {count} 个" for name, count in sorted(counts.items()))
-            result.append(f"手动平台共 {len(self.lessons)} 个，{items}。只支持用户逐次确认的搜索。")
+            result.append(f"手动平台共 {len(self.lessons)} 个，{items}。搜索与正文读取均须用户逐次确认。")
         return result
 
     def question(self, proposal, task):

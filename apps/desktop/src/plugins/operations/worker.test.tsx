@@ -1017,6 +1017,72 @@ it('teaches only the selected topic, validates twice and revokes without closing
   expect(executeBrowser).not.toHaveBeenCalled()
 })
 
+it('keeps an article preview local and imports the exact displayed content only after confirmation', async () => {
+  const origin = 'https://public.example'
+  const page = { id: 'manual-reading', name: '公共文库', url: origin + '/' }
+  const selected = { business_id: 'b', topic_id: 't' }
+
+  const state = { ...catalog, current_business_id: 'b', run_epoch: 8, selection: selected,
+    accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
+
+  const rule = { path: '/find', parameter: 'q', layout: 'list' }
+  const article = { protocol: 1, version: 1, passes: 2, rule: { route: 'post', layout: 'article' } }
+  const saved = { origin, rule, passes: 2, revision: 6, session: 'b'.repeat(64), article }
+  const events: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path === '/workspaces') { return state }
+
+    if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
+    const body = options!.body!
+    events.push(body)
+
+    if (body.action === 'article_begin') {
+      return { ...saved, attempt: 'read', expires: Date.now() / 1000 + 5, mode: body.mode }
+    }
+
+    if (body.action === 'article_finish') { return { ...saved, preview: 'review-this' } }
+
+    if (body.action === 'article_save') { return { ...saved, source_id: 'article-id' } }
+
+    return { ...saved, attempt: 'one-search', guard_version: 1, phase: body.phase, expires: Date.now() / 1000 + 5 }
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await waitFor(() => expect(Object.values($workspaces.get())[0]?.selected).toEqual(selected))
+  act(() => { $loginRequest.set({ owner: workerOwner, platform: page.id, url: page.url, openOnly: true, id: 'public' }) })
+  const frame = await screen.findByRole('region', { name: '公共文库页面' })
+  await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
+  const guest = frame.querySelector('webview') as Guest
+  const panel = within(frame)
+  const text = '这篇公开文章只在本机显示，直到用户明确选择把它加入资料库。'
+  let url = origin + '/'
+  guest.getURL = () => url
+  guest.loadURL = vi.fn(async next => { url = next })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ layout: 'list', ids: ['post_demo'] })
+    .mockResolvedValue({ layout: 'article', title: '公开文章', text })
+  fireEvent(guest, new Event('dom-ready'))
+  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: '咖啡' } })
+  fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
+  await panel.findByRole('button', { name: '仅预览当前正文' })
+  url = origin + '/post/demo'
+  fireEvent(guest, new Event('did-start-navigation'))
+  fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
+  await panel.findByText(text)
+  expect(JSON.stringify(events)).not.toContain(text)
+  fireEvent(guest, new Event('did-navigate-in-page'))
+  expect(panel.queryByText(text)).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
+  fireEvent.click(await panel.findByRole('button', { name: '确认公开并加入资料库' }))
+  await panel.findByText(/已保存到当前主题的资料库/)
+  expect(events.filter(event => event.text)).toEqual([expect.objectContaining({
+    action: 'article_save', session: saved.session, preview: 'review-this', path: '/post/demo', text, search: 'one-search'
+  })])
+  expect(guest.loadURL).toHaveBeenCalledOnce()
+  expect(executeBrowser).not.toHaveBeenCalled()
+})
+
 it('freezes a changed layout, confirms a new demonstration and stages a rollback without navigating', async () => {
   const origin = 'https://community.example'
   const page = { id: 'manual-new', name: '新社区', url: origin + '/' }

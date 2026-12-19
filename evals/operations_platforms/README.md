@@ -12,6 +12,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 
 [临时业务库](search-service.mjs)使用实际的 FastAPI 私有路由和执行窗口登记。脚本在导航许可之前停用技能，应有零次新增网页请求。在读取许可之前停用，应有一次新增请求。两种情况下都不得提取结果，恢复后只能手动发起新任务。面板、重新选择和旧窗口失效另由 `worker.test.tsx` 与 `tests/plugins/test_operations_search_lessons.py` 验证。上述测试不代表打包版 Electron 的完整联调或真实站点兼容性。
 
+## 搜索结果与公开正文
+
+使用上文相同的测试环境，在仓库根目录运行以下命令。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs
+```
+
+[正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库，在 Chrome 中分别打开主区域和文章布局。每站从搜索开始，使用一篇文章示范、两篇文章试跑、第四篇文章预览并确认入库。检查示范和试跑只返回结构、保存前请求体不含标题或正文、读取没有产生网页请求。敏感内容返回空结果，版式变化冻结正文且保留搜索。所有站点请求在本地拦截。更多换页、撤权及额度用例见[桌面读取测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)和[私有接口测试](../../tests/plugins/test_operations_article_lessons.py)。
+
 ## 连续运行与中断对账
 
 在仓库根目录用项目测试环境的 Python 运行。下面两种运行方式任选其一。短测默认 60 秒。每次启动都在临时目录内新建独立的 Profile 和运行目录，第一行输出保存路径。`--parent` 可指定已有的本机目录。复核时将命令里的路径换成原输出路径。

@@ -18,7 +18,12 @@ const fixture = [
   'app=FastAPI()',
   'app.include_router(workspace_api.router, dependencies=[Depends(workspace_api.scope_dependency)])',
   'directory=Workspaces()',
-  's=directory.store().scope',
+  'store=directory.store()',
+  's=store.scope',
+  'version,policy=store.policy()',
+  'policy.update(enabled=True,topic="茶",goal="阅读公开文章")',
+  'policy["modules"]["research"]=True',
+  'store.configure(policy,version)',
   'params=dict(business_id=s["business_id"], topic_id=s["id"])',
   'page=change(directory,dict(action="add_platform", business_id=s["business_id"],account_id=s["account"],name="演示站",url=sys.argv[1]+"/"))["manual_platforms"][0]',
   'binding=dict(site=page["id"],account=s["account"],epoch=s["run_epoch"])',
@@ -26,13 +31,19 @@ const fixture = [
   '    for line in sys.stdin:',
   '        data=json.loads(line)',
   '        action=data["action"]',
-  '        if action in ("status","begin","probe"):',
+  '        if action != "article_save":',
+  '            assert "title" not in data and "text" not in data',
+  '        if action in ("status","begin","probe","article_begin"):',
   '            poll(directory,s["account"],"desktop",True,read_protocol=2)',
   '        if action in ("pause","resume"):',
   '            response=client.post("/workspaces/search-lessons",params=params,json={**binding,**data})',
   '        else:',
   '            response=client.post("/workspaces/search-lesson",params=params,json={**binding,"worker":"desktop",**data})',
   '        print(json.dumps([response.status_code,response.json()]))',
+  '        if action=="article_save" and response.status_code==200:',
+  '            source,=store.objects("source")',
+  '            assert source["id"]==response.json()["source_id"] and source["text"]==data["text"]',
+  '            assert not store.objects("content")',
   'with directory.connection() as db:',
   '    assert not db.execute("SELECT 1 FROM account_leases").fetchone()'
 ].join('\n')
@@ -47,8 +58,9 @@ export async function lessonService(reader, page) {
   const exited = new Promise(resolve => child.once('close', resolve))
   let revision = 0
   let sessionKey
+  let recent
   async function api(action, fields = {}) {
-    const binding = ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
+    const binding = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
     child.stdin.write(JSON.stringify({ action, ...(action === 'status' ? {} : { revision }), ...binding, ...fields }) + '\n')
     const response = await lines.next()
     assert.ok(!response.done, 'Lesson API stopped')
@@ -76,6 +88,7 @@ export async function lessonService(reader, page) {
     try {
       const result = await task(session)
       await api(entry ? 'suggest' : 'finish', { ...token, ...(entry ? result : { ids: result.ids }) })
+      if (input.mode === 'search') recent = { search: permit.attempt, ids: result.ids }
       return result
     } catch (error) {
       if (interrupt) {
@@ -91,6 +104,8 @@ export async function lessonService(reader, page) {
     }
   }
   return {
+    api,
+    results: () => recent,
     save: rule => api('save', { rule }),
     replace: rule => api('replace', { rule }),
     probe: (scan, entry, word) => attempt(word, entry, host => reader.probeEntry(host, scan, entry, word)),

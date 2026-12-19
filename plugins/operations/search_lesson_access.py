@@ -83,6 +83,7 @@ def deselect(db, selected):
 
 
 def _pause(store, db, key, lesson):
+    lesson.pop("recent", None)
     if not lesson.get("rule"):
         raise ValueError("当前规则无法停用，请刷新")
     pending = lesson.get("pending")

@@ -62,6 +62,7 @@ def suspend(lesson, reason):
     # Older backends also require 'rule' to begin a search. Leave it absent
     # while quarantined, even if this was a previously verified version.
     lesson["suspended"] = lesson.pop("rule")
+    lesson.pop("recent", None)
     lesson["blocked"] = reason
     for field in ("word", "results", "salt"):
         lesson.pop(field, None)
@@ -109,5 +110,7 @@ def catalog_item(site, data, topic, lease, revision):
     rule = view.pop("rule")
     if not rule:
         return None
+    if article := lesson.get("article"):
+        view["article"] = {key: article[key] for key in ("version", "passes", "blocked") if key in article}
     template = {"schema": 1, "intent": "content.search", "surface": "web", "rule": rule}
     return {"site": site, "revision": revision, "template": template, **view, **quality.project(lesson, topic=topic, lease=lease)}
