@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, test } from 'vitest'
 import * as prepared from './prepared-packaging.mjs'
+import { pinnedElectronChecksums } from './prepare-packaging-tools.mjs'
 import { validatePreparedBuilderArgs } from './run-electron-builder.mjs'
 import { spawnSync } from 'node:child_process'
 
@@ -30,6 +31,23 @@ function fixture() {
   fs.writeFileSync(path.join(icons, 'icon-tool.js'), 'icon tool fixture')
   return { source, out, electron, sevenZip, icons }
 }
+
+test('packaging pins the target archive to the installed Electron checksum and rejects unsupported inputs', () => {
+  const { source } = fixture()
+  const root = path.join(source, 'node_modules/electron')
+  const version = '44.9.3'
+  const archive = 'electron-v44.9.3-win32-x64.zip'
+  const digest = 'b'.repeat(64)
+  fs.mkdirSync(root, { recursive: true })
+  fs.writeFileSync(path.join(root, 'index.js'), '')
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'electron', version }))
+  fs.writeFileSync(path.join(source, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/electron': { version } } }))
+  fs.writeFileSync(path.join(root, 'checksums.json'), JSON.stringify({ [archive]: digest, 'other.zip': 'invalid' }))
+  assert.deepEqual(pinnedElectronChecksums(source, version, 'win32-x64'), { [archive]: digest })
+  assert.throws(() => pinnedElectronChecksums(source, version, 'darwin-arm64'), /Missing pinned Electron SHA-256/)
+  fs.writeFileSync(path.join(root, 'checksums.json'), JSON.stringify({ [archive]: 'invalid' }))
+  assert.throws(() => pinnedElectronChecksums(source, version, 'win32-x64'), /Missing pinned Electron SHA-256/)
+})
 
 test('a failed preparation invalidates an earlier completion claim before loading suppliers', () => {
   const { source, out } = fixture()

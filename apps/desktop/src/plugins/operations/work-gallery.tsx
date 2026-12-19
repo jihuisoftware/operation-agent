@@ -16,6 +16,8 @@ interface Draft {
   content_id?: string
   revision?: number
   article_id?: string
+  edit_number?: number
+  copied_from?: string
   local?: boolean
   cover_asset_id?: string
 }
@@ -45,7 +47,7 @@ function article(row: Summary): Work {
   const action = row.publication_action_id
   const tab = action
     ? 'published'
-    : ['scheduled', 'waiting_slot'].includes(row.release?.state || '')
+    : ['scheduled', 'waiting_slot', 'awaiting_verification'].includes(row.release?.state || '')
       ? 'pending'
       : 'drafts'
   const record = String(action || row.id)
@@ -60,21 +62,15 @@ function article(row: Summary): Work {
 }
 export function works(content: Summary[], drafts: Draft[]) {
   const items = new Map(content.map(c => [c.id, article(c)]))
-  for (const draft of [...drafts].sort((a, b) => b.updated.localeCompare(a.updated))) {
-    const key = draft.article_id || draft.content_id || 'writing:' + draft.id
-    const match = items.get(key)
-    if (match?.draft) continue
-    if (match) {
-      match.draft = draft
-      match.asset ||= draft.cover_asset_id
-      continue
-    }
+  for (const draft of drafts) {
+    const key = 'writing:' + draft.id
+    const label = draft.edit_number ? `编辑草稿 ${draft.edit_number}` : '编辑草稿'
     items.set(key, {
       id: key,
       title: draft.title || '未命名草稿',
       time: draft.updated,
       asset: draft.cover_asset_id,
-      status: draft.local ? '本机暂存' : draft.content_id ? '有提交记录' : '草稿',
+      status: draft.local ? '本机暂存' : draft.article_id || draft.content_id ? label : draft.copied_from ? '副本' : '草稿',
       draft,
       path: ''
     })
@@ -225,11 +221,6 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
               (row.draft?.local
                 ? removal.localButton(row.draft.id, row.title, true)
                 : removal.button(target(row), '删除作品：' + row.title, busy, true))}
-            {row.path && row.draft && (
-              <Button variant="link" size="sm" onClick={() => open(row, row.draft)}>
-                继续编辑草稿
-              </Button>
-            )}
           </article>
         ))}
       </div>

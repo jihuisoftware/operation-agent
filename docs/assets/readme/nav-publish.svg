@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="76" viewBox="0 0 248 76" role="img" aria-label="自动发帖">
+  <title>自动发帖</title>
+  <rect width="248" height="76" rx="16" fill="#dcf8f0"/>
+  <path d="M220 76q0-32 28-43v27q0 16-16 16Z" fill="#a4e9d6"/>
+  <g transform="translate(33 20) scale(1.07)" fill="none" stroke="#006b5a" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14 31 3 21 32l-6-12Z"/><path d="M15 20 31 3M5 24l-3 3m9-1-5 5"/></g>
+  <text x="81" y="49" fill="#006b5a" font-size="29" font-weight="650" font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,system-ui,sans-serif">自动发帖</text>
+</svg>

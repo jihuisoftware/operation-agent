@@ -30,6 +30,16 @@ npm ci
 HERMES_DESKTOP_HERMES_ROOT="$(cygpath -am "$PWD")" npm run dev --workspace apps/desktop
 ```
 
+如果后台已按上面的步骤启动，也可以在项目根目录打开 PowerShell，运行以下命令启动桌面端。
+
+```powershell
+$env:HERMES_HOME = "$env:LOCALAPPDATA\hermes-operations-dev"
+$env:HERMES_RUNTIME_DIR = "$env:HERMES_HOME\tools"
+$env:HERMES_DESKTOP_HERMES_ROOT = $PWD.Path
+
+npm.cmd run dev --workspace apps/desktop
+```
+
 首次使用独立数据目录，需要配置模型和业务账号。不要把正式数据目录用于安装和恢复测试。开发环境命令本身仍需在 Windows 原生机器上验收，不能将 macOS 上通过的参数测试当作 Windows 启动证明。
 
 ## 选择 Windows 安装包

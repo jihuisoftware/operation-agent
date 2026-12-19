@@ -25,7 +25,11 @@ def annotate(db, rows):
     now = datetime.now(UTC)
     for row in rows:
         if not row.get('publication_state') and row.get('release'):
-            row['release'] = project(db, row['release'], now=now, worker=worker)
+            if row['release']['state'] == 'awaiting_verification':
+                from .publication_conflict import refresh_status
+                refresh_status(db, row['release'])
+            else:
+                row['release'] = project(db, row['release'], now=now, worker=worker)
 
 
 def pending_detail(store, now):

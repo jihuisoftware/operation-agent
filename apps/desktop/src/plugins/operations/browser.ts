@@ -10,7 +10,7 @@ import { xhsCommentDom } from './comment-dom'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
 import { inspectLoginPage } from './login-page'
-import { notificationPage, readNotificationRow } from './notification-page'
+import { waitForNotifications } from './notification-page'
 import { xhsPage } from './page'
 import { xhsReady } from './page-ready'
 import { publicationBaseline, resolvePublication, submissionReceipt } from './publication'
@@ -19,6 +19,7 @@ import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 import { visualPublishAction } from './visual-publish-page'
+import { receiveXhs } from './xhs-notifications'
 
 const HOME = 'https://www.xiaohongshu.com'
 
@@ -110,8 +111,9 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       throw new Error('当前网页不是任务目标平台')
     }
 
+    execution.login.begin(operation)
     const identity = await confirmLogin(
-      () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')})`), '网页脚本：登录识别', sleep),
+      () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')}, true)`), '网页脚本：登录识别', sleep),
       () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep,
       operation === 'account' ? async () => {
         await check()
@@ -126,6 +128,8 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     execution.observe(identity.state, identity.account_id)
     execution.assert()
     await execution.logLoginCheck?.('during', identity.state, identity.signal)
+
+    if (operation === 'notification-check') { return identity }
 
     if (operation === 'collection') {
       if (identity.state !== 'logged_in' || !data.account_id || identity.account_id !== data.account_id) {
@@ -166,7 +170,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     ), `网页脚本：${operation}`, sleep, commit ? permit : undefined)
   }
 
-  const navigate = async (url: string) => {
+  const navigate = async (url: string, reload = false) => {
     await check()
     const target = new URL(url)
 
@@ -174,7 +178,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       throw new Error('导航地址不属于小红书')
     }
 
-    await navigateGuest(guest, target.href, sleep, execution)
+    await navigateGuest(guest, target.href, sleep, execution, reload)
   }
 
   const ready = async (phase: string, data = payload) => {
@@ -223,6 +227,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
   try {
     const identity = await trace.step('account', async () => {
+      execution.login.begin('account')
       await navigate(`${HOME}/explore`)
 
       return page('account')
@@ -245,13 +250,25 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       follow: `${HOME}/user/profile/${encodeURIComponent(payload.account_id)}`
     }
 
+    if (payload.notification_sources && (command.kind === 'inbox' ||
+      (command.kind === 'account' && payload.readonly_inventory === 'notifications'))) {
+      if (!worker) { throw new Error('收件任务缺少执行窗口') }
+      const result = await trace.step('inventory', () => receiveXhs(payload.notification_sources, {
+        commandId: command.id, worker, account: identity.account_id, api, execution, sleep,
+        open: reload => navigate(locations.reply, reload),
+        check: async () => { await page('notification-check') },
+        run: script => pageScript(guest, execution, () => evaluateGuest(guest, script), '读取通知页签', sleep)
+      }))
+      return { ...identity, ...result }
+    }
+
     if (command.kind === 'account') {
       if (!payload.readonly_inventory) { return identity }
       if (payload.readonly_inventory === 'xiaohongshu_collection') {
         return await readCollection(payload, initial.policy.modules.research, navigate, page, execution, sleep)
       }
       if (payload.readonly_inventory === 'notifications') {
-        return trace.step('inventory', async () => ({
+        return await trace.step('inventory', async () => ({
           ...identity, ...await readNotifications(payload.notification_source, identity.account_id, guest, execution, navigate, locations.reply, sleep)
         }))
       }
@@ -378,10 +395,8 @@ function accountMismatch(kind: BrowserCommand['kind'], actual: string, expected?
 async function readNotifications(source: string, account: string, guest: Guest, execution: BrowserExecution,
   navigate: (url: string) => Promise<void>, url: string, sleep?: (ms: number) => Promise<unknown>) {
   await navigate(url)
-  const read = (select: boolean) => pageScript(guest, execution, () => evaluateGuest(guest,
-    `(${notificationPage.toString()})(${JSON.stringify(source)},${select},(${readNotificationRow.toString()}))`), '读取通知页签', sleep)
-  await waitForRead(() => read(true), result => result.ready, READINESS_MS, false, sleep, execution)
-  const result = await waitForRead(() => read(false), value => value.ready, READINESS_MS, false, sleep, execution)
+  const items = await waitForNotifications(source, script =>
+    pageScript(guest, execution, () => evaluateGuest(guest, script), '读取通知页签', sleep), execution, sleep)
 
-  return { items: result.items, notification_source: source, account_id: account }
+  return { items, notification_source: source, account_id: account }
 }

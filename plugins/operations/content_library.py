@@ -18,8 +18,8 @@ STATES = {
 JOIN = ("FROM objects c LEFT JOIN objects r ON r.id='content-release:'||c.id AND r.kind='content_release' "
         "LEFT JOIN actions a ON a.rowid=(SELECT max(x.rowid) FROM actions x WHERE x.kind='publish' "
         "AND json_extract(x.data,'$.content.id')=c.id AND " + action_match("x") + ") WHERE c.kind='content'")
-FILTERS = {'drafts': CURRENT + " AND a.id IS NULL AND COALESCE(json_extract(r.data,'$.state'),'') NOT IN ('scheduled','waiting_slot')",
-           'pending': "a.id IS NULL AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot')", '': CURRENT}
+FILTERS = {'drafts': CURRENT + " AND a.id IS NULL AND COALESCE(json_extract(r.data,'$.state'),'') NOT IN ('scheduled','waiting_slot','awaiting_verification')",
+           'pending': "a.id IS NULL AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot','awaiting_verification')", '': CURRENT}
 
 
 def summaries(rows):
@@ -56,7 +56,7 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   "json_extract(c.data,'$.quality.pass') AS quality_pass,substr(json_extract(c.data,'$.quality.reason'),1,240) AS quality_reason,"
                   "json_extract(c.data,'$.cover_error') AS cover_error,json_extract(c.data,'$.automatic_review') AS automatic_review_json,"
                   "CASE WHEN r.id IS NOT NULL THEN json_object('revision',json_extract(r.data,'$.revision'),'state',json_extract(r.data,'$.state'),'publish_at',json_extract(r.data,'$.publish_at'),"
-                  "'reviewer',json_extract(r.data,'$.reviewer'),'account_id',json_extract(r.data,'$.account_id'),'detail',substr(json_extract(r.data,'$.detail'),1,300)) END AS release_json")
+                  "'conflict',json_extract(r.data,'$.conflict'),'reviewer',json_extract(r.data,'$.reviewer'),'account_id',json_extract(r.data,'$.account_id'),'detail',substr(json_extract(r.data,'$.detail'),1,300)) END AS release_json")
         rows = db.execute('SELECT ' + (fields if compact else 'c.rowid AS cursor,c.*') + ' ' + JOIN + ' AND ' + condition +
                           " AND (?='' OR c.id=?) AND (?=0 OR c.rowid<?) ORDER BY c.rowid DESC LIMIT ?",
                           (record, record, before, before, size + 1)).fetchall()

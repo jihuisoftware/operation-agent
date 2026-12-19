@@ -1989,3 +1989,4 @@ export { Streamdown } from 'streamdown'
 
 export {useChatIdentity, type ChatIdentity} from '@/lib/chat-identity'
 export { useChatSurface } from './chat-surface'
+export { type LoginDiagnostic, safeLoginDiagnostic } from '../../electron/login-diagnostic-data'

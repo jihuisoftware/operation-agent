@@ -7,6 +7,11 @@ export interface Fields {
   original: boolean
   cover_asset_id: string
 }
+export interface SubmissionTarget {
+  state: 'new' | 'current' | 'changed' | 'missing'
+  revision?: string
+  title?: string
+}
 export interface Draft extends Fields {
   id: string
   revision: number
@@ -14,7 +19,10 @@ export interface Draft extends Fields {
   archived: boolean
   origin: { kind: string; content_id?: string; content_revision?: string }
   policy_version: number
-  last_submission?: { content_id: string }
+  last_submission?: { content_id: string; revision?: number }
+  submission_target?: SubmissionTarget
+  copied_from?: string
+  folder_revision?: boolean
 }
 export interface Preview {
   body: string
@@ -39,7 +47,8 @@ export function blankDraft(id: string): Draft {
 }
 
 function nodeHasContent(node: JSONContent): boolean {
-  if (node.type === 'image' && node.attrs?.assetId) return true
+  if (node.type === 'image' && node.attrs?.assetId) {return true}
+
   return Boolean(node.text?.trim() || node.content?.some(nodeHasContent))
 }
 

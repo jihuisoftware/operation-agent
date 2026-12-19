@@ -1,12 +1,13 @@
-import { Button, host, useValue, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { openWriter, writingPath } from './navigation'
-import { draftListRevision } from './workspace'
-import { locallySavedDrafts } from './journal'
-import { $workspaces, ownerKey, scopeKey } from '../workspace-state'
 import { useWorkRemoval } from '../recycle-controls'
+import { $workspaces, ownerKey, scopeKey } from '../workspace-state'
+
+import { locallySavedDrafts } from './journal'
+import { openWriter, writingPath } from './navigation'
 import { base } from './types'
+import { draftListRevision } from './workspace'
 interface Summary {
   id: string
   title: string
@@ -14,6 +15,19 @@ interface Summary {
   revision: number
   local?: boolean
   content_id?: string
+  article_id?: string
+  edit_number?: number
+  origin_title?: string
+  copied_from?: string
+}
+
+function draftLabel(row: Summary) {
+  if (row.local) {return '本机暂存'}
+  const label = row.article_id ? '编辑草稿' : row.copied_from ? '副本' : ''
+
+  if (!label) {return ''}
+
+  return [label + ' ' + (row.edit_number ?? row.id.slice(-6)), row.origin_title && '来自《' + row.origin_title + '》'].filter(Boolean).join(' · ')
 }
 
 interface Props {
@@ -28,6 +42,7 @@ export function WritingList({ ctx, compact, selected }: Props) {
   const scopeId = scope && scopeKey(owner, scope)
   const [local, setLocal] = useState<Summary[]>([])
   const updates = useValue(draftListRevision)
+
   const [rows, setRows] = useState<Summary[] | null>(null),
     [error, setError] = useState(''),
     [before, setBefore] = useState(''),
@@ -55,33 +70,38 @@ export function WritingList({ ctx, compact, selected }: Props) {
     return () => {
       live = false
     }
-  }, [ctx, before, revision, updates])
+  }, [ctx, before, revision, updates, scopeId])
 
   useEffect(() => {
     let live = true
+
     if (scopeId && !before) {
       void locallySavedDrafts(scopeId)
         .then(values => {
-          if (live) setLocal(values)
+          if (live) {setLocal(values)}
         })
         .catch(() => {
-          if (live) setLocal([])
+          if (live) {setLocal([])}
         })
     }
+
     return () => {
       live = false
     }
   }, [scopeId, before, updates, revision])
+
   const visible =
     before || !local.length
       ? rows
       : [...(rows || []), ...local.filter(item => !rows?.some(row => row.id === item.id))].sort((a, b) =>
           b.updated.localeCompare(a.updated)
         )
+
   const open = (row: Summary) =>
     host.navigate(writingPath((row.local ? 'new=' : 'draft=') + encodeURIComponent(row.id)))
 
   const removal = useWorkRemoval(ctx, scope, () => setBefore(''))
+
   const copyDraft = async (row: Summary) => {
     setBusy(true)
 
@@ -94,6 +114,7 @@ export function WritingList({ ctx, compact, selected }: Props) {
         }
       })
 
+      draftListRevision.set(draftListRevision.get() + 1)
       host.navigate(writingPath(`draft=${result.id}`))
     } catch (reason) {
       setError(String(reason))
@@ -103,19 +124,19 @@ export function WritingList({ ctx, compact, selected }: Props) {
   }
 
   if (compact)
-    return (
+    {return (
       <nav aria-label="创作草稿" className="space-y-1 p-2">
         <div className="flex items-center justify-between px-2 py-1">
           <h2 className="text-xs font-medium text-muted-foreground">最近草稿</h2>
           <Button
             aria-label="新建文章"
-            title="新建文章"
-            size="icon-xs"
-            variant="ghost"
             onClick={() => {
               setBefore('')
               openWriter()
             }}
+            size="icon-xs"
+            title="新建文章"
+            variant="ghost"
           >
             ＋
           </Button>
@@ -123,12 +144,13 @@ export function WritingList({ ctx, compact, selected }: Props) {
         {error && <p role="alert">{error}</p>}
         {visible?.map(row => (
           <button
-            key={row.id}
             aria-current={row.id === selected ? 'page' : undefined}
             className="block w-full rounded px-3 py-2 text-left hover:bg-muted/50 aria-[current=page]:bg-secondary"
+            key={row.id}
             onClick={() => open(row)}
           >
             <span className="block truncate text-sm font-medium">{row.title || '未命名草稿'}</span>
+            <span className="block truncate text-xs text-muted-foreground">{draftLabel(row)}</span>
             <time className="text-xs text-muted-foreground" dateTime={row.updated}>
               {new Date(row.updated).toLocaleString('zh-CN')}
             </time>
@@ -145,7 +167,7 @@ export function WritingList({ ctx, compact, selected }: Props) {
           </Button>
         )}
       </nav>
-    )
+    )}
 
   return (
     <main className="mx-auto w-full max-w-4xl space-y-8 px-6 py-8 sm:px-10">
@@ -157,7 +179,7 @@ export function WritingList({ ctx, compact, selected }: Props) {
       <section aria-label="最近草稿">
         <div className="flex items-center justify-between border-b pb-2">
           <h2 className="font-medium">最近草稿</h2>
-          <Button size="sm" variant="ghost" onClick={() => setRevision(n => n + 1)}>
+          <Button onClick={() => setRevision(n => n + 1)} size="sm" variant="ghost">
             刷新
           </Button>
         </div>
@@ -168,7 +190,7 @@ export function WritingList({ ctx, compact, selected }: Props) {
               <span className="block truncate font-medium hover:underline">{row.title || '未命名草稿'}</span>
               <span className="text-xs text-muted-foreground">
                 {new Date(row.updated).toLocaleString('zh-CN')}
-                {row.content_id ? ' · 已提交过审核' : ''}
+                {draftLabel(row) && ' · ' + draftLabel(row)}
               </span>
             </button>
             <Button disabled={busy || row.local} onClick={() => void copyDraft(row)} size="sm" variant="ghost">

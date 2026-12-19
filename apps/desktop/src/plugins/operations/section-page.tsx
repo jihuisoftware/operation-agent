@@ -45,7 +45,7 @@ export const sections = {
       ['writing', '草稿'],
       ['drafts', '待审核'],
       ['needs_work', '待完善'],
-      ['pending', '已排期'],
+      ['pending', '发布排期'],
       ['published', '发布记录'],
       ['topics', '选题']
     ]

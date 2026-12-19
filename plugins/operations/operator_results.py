@@ -64,7 +64,7 @@ def manuscript(db, key):
     release = load(db, key) or {}
     action = latest_action(db, key, content)
     tab = (
-        "pending" if release.get("state") in ("scheduled", "waiting_slot") else "drafts"
+        "pending" if release.get("state") in ("scheduled", "waiting_slot", "awaiting_verification") else "drafts"
     )
     info = {
         "id": key,

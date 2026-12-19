@@ -135,3 +135,41 @@ it('keeps a blank new editor and unsaved typing out of the draft collection unti
   expect(controller.state.get().draft.revision).toBe(1)
   controller.dispose()
 })
+
+it('starts editing from the article without storing a draft until the first edit', async () => {
+  vi.useFakeTimers()
+  const rest = vi.fn().mockResolvedValue({ revision: 1, updated: 'now' })
+  const origin = { kind: 'derived', content_id: 'post', content_revision: 'v1' }
+
+  const controller = writer({ rest } as unknown as PluginContext, 'editing', {
+    draft: { ...draft, revision: 0, origin, title: '原文' }, dirty: false
+  })
+
+  await controller.flush()
+  expect(rest).not.toHaveBeenCalled()
+  controller.edit({ title: '第一稿' })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(rest).toHaveBeenCalledWith('/content/writing-drafts', expect.objectContaining({
+    body: expect.objectContaining({ from_content: 'post', from_revision: 'v1', first_save: expect.objectContaining({ title: '第一稿' }) })
+  }))
+  controller.dispose()
+})
+
+it('asks again when the original changes during confirmation and permits a new article after deletion', async () => {
+  const detail = (revision: string) => ({ ...draft, submission_target: { state: 'changed', revision } })
+
+  const rest = vi.fn().mockResolvedValueOnce(detail('v2')).mockResolvedValueOnce(detail('v3'))
+    .mockResolvedValue({ ...draft, submission_target: { state: 'missing' } })
+
+  const controller = writer({ rest } as unknown as PluginContext, 'choice', { draft, dirty: false })
+  expect((await controller.submit()).choice?.revision).toBe('v2')
+  expect((await controller.submit('update', 'v2')).choice?.revision).toBe('v3')
+  expect((await controller.submit()).choice?.state).toBe('missing')
+  expect(rest.mock.calls.every(call => call.length === 1)).toBe(true)
+  rest.mockResolvedValueOnce({ ...draft, submission_target: { state: 'missing' } })
+    .mockResolvedValueOnce({ content_id: 'fresh', content_revision: 'r1' })
+  expect((await controller.submit('new')).content_id).toBe('fresh')
+  expect(rest.mock.calls.at(-1)?.[1].body.mode).toBe('new')
+  expect(controller.state.get().draft.last_submission).toMatchObject({ content_id: 'fresh', revision: 1 })
+  controller.dispose()
+})

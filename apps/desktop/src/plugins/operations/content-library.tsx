@@ -3,6 +3,7 @@ import {$workspaces,ownerKey} from "./workspace-state"
 import { host,useValue,Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
+import { PublicationConflict, type VerificationHold } from './publication-conflict'
 import { Problem } from './simple-problem'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { publicationStepName } from './action-evidence'
@@ -84,6 +85,11 @@ export function contentStatus(row: Summary) {
 
   if (['paused', 'needs_attention'].includes(row.release?.state || '')) { return '排期待处理' }
 
+  if (row.release?.state === 'awaiting_verification') {
+    const prior = (row.release as VerificationHold).conflict
+    if (prior.state === 'cleared') { return '已审核 · 可重新排期' }
+    return ['published', 'confirmed'].includes(prior.state) ? '已审核 · 同文已发布' : '已审核 · 待核对'
+  }
   if (row.release?.state === 'waiting_slot') return '等待排期'
   if (row.material_problem) return '待补资料'
   if (row.cover_error) return '待补封面'
@@ -93,7 +99,7 @@ export function contentStatus(row: Summary) {
 
 function ContentToolbar({ counts, restricted, refresh, showAll, children }: { children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh?: () => Promise<unknown>; showAll: () => void }) {
   return <div className="flex flex-wrap items-center gap-3 text-sm">
-    {counts && <p className="mr-auto text-muted-foreground">{counts.needs_work !== undefined && `待完善 ${counts.needs_work} · `}待审核 {counts.drafts} · 已排期 {counts.pending} · 发布记录 {counts.published}</p>}
+    {counts && <p className="mr-auto text-muted-foreground">{counts.needs_work !== undefined && `待完善 ${counts.needs_work} · `}待审核 {counts.drafts} · 发布排期 {counts.pending} · 发布记录 {counts.published}</p>}
     {restricted && <Button onClick={showAll} variant="outline">查看全部记录</Button>}
     {children}
     {refresh && <Button onClick={() => void refresh()} variant="outline">刷新内容</Button>}
@@ -119,6 +125,7 @@ function refreshInterval(tab: string, active = false) {
 
 export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', initialCursor = '', focusId = '', onStatusChange }: { initialCursor?: string | null; focusId?: string | null; onStatusChange?: (value:string)=>void; initialStatus?: string | null; ctx: PluginContext; tab: string; record?: string }) {
   const [data, setData] = useState<Catalog | null>(null)
+  const [held, setHeld] = useState<{ row: Summary; release: VerificationHold }>()
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState(initialCursor || '')
   const [status, setStatus] = useState(() => initialPublicationStatus(initialStatus))
@@ -176,11 +183,13 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
       if (onStatusChange) onStatusChange(value)
       else {setStatus(value); showAll()}
     }} size="sm" variant={status === value ? 'secondary' : 'ghost'}>{filterTitle(value, title, data)}</Button>)}</div>}
+    {held && !rows.some(row => row.id === held.row.id) &&
+      <PublicationConflict ctx={ctx} hold={held.release} images={held.row.asset_ids.length} key={held.row.id} title={held.row.title || '未命名图文'} />}
     {removal.notice}
     {error && <Problem error={error}/>}
     {!data && !error && <p role="status">正在加载内容…</p>}
     {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter)}</p>}
-    {rows.map(row => <ContentCard remove={tab!=='published' && removal.button([{kind:'content',id:row.id}],'删除作品：'+(row.title||'未命名图文'))} key={row.id} ctx={ctx} row={row} tab={tab} expanded={selected === row.id}
+    {rows.map(row => <ContentCard onHold={release => setHeld({ row, release })} remove={tab!=='published' && removal.button([{kind:'content',id:row.id}],'删除作品：'+(row.title||'未命名图文'))} key={row.id} ctx={ctx} row={row} tab={tab} expanded={selected === row.id}
       toggle={() => setSelected(selected === row.id ? null : row.id)} refresh={refresh}
       onEdit={() => openWriter(row.id, {cursor})} onCover={() => setCover(row.id)} />)}
     {cover && <QuickCover ctx={ctx} id={cover} close={() => setCover(null)} saved={refresh}
@@ -193,7 +202,8 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
 }
 
 
-function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,remove}: {
+function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,remove, onHold}: {
+  onHold: (release: VerificationHold) => void
   remove:ReactNode
   ctx: PluginContext; row: Summary; tab: string; expanded: boolean; toggle: () => void
   refresh: () => Promise<unknown>; onEdit: () => void; onCover: () => void
@@ -201,7 +211,10 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
   const progress = queueLabel(row)
   const failed = Boolean(row.check_failed) || ['failed', 'blocked', 'cancelled', 'confirmed_not_published'].includes(row.publication_state || '')
   const editable = tab !== 'published' && !row.publication_state
-  const approve = editable && !['scheduled', 'waiting_slot'].includes(row.release?.state || '')
+  const hold = row.release?.state === 'awaiting_verification' ? row.release as VerificationHold : undefined
+  const scheduled = ['scheduled', 'waiting_slot'].includes(row.release?.state || '')
+  const published = hold && ['published', 'confirmed'].includes(hold.conflict.state)
+  const approve = editable && !scheduled && !published
   return <article className="overflow-hidden rounded-xl border" data-content={row.id}>
     <CardSummary expanded={expanded} ctx={ctx} editable={editable} onEdit={onEdit} onCover={onCover} row={row}>
       <Button aria-expanded={expanded} onClick={toggle} size="sm" variant="link">
@@ -211,13 +224,14 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
         refresh={refresh} showApprove={!approve} publicationQueueLabel={progress}
         snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release])} />}
     </CardSummary>
+    {hold && <PublicationConflict ctx={ctx} hold={hold} images={row.asset_ids.length} key={hold.revision} title={row.title || '未命名图文'} />}
     <div className="flex items-start justify-end gap-2 px-4 pb-3">
       {remove}
       {tab === 'published' && !progress && (row.can_retry || failed) && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} needsConfirmation={!row.can_retry} />}
-      {tab === 'pending' && editable && !approve && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
-      {approve ? <ApproveContent ctx={ctx} row={row} refresh={refresh} /> :
+      {tab === 'pending' && editable && scheduled && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
+      {approve ? <ApproveContent ctx={ctx} onHold={onHold} refresh={refresh} row={row} /> :
         <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggle}>
-          {expanded ? '收起详情' : editable ? '查看或调整排期' : '查看发布结果'}
+          {expanded ? '收起详情' : published ? '查看审核详情' : editable ? '查看或调整排期' : '查看发布结果'}
         </Button>}
     </div>
   </article>
@@ -244,7 +258,7 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
           {row.retry_error && <div className="text-sm">上次重试<Problem error={row.retry_error}/></div>}
           {row.publish_step && <p className="text-xs text-muted-foreground">步骤更新时间：{formatTimestamp(row.publish_step.at)}</p>}
           <PublicationWaiting waiting={row.release?.waiting} />
-          {row.release?.detail && <p className="text-sm">{row.release.detail}</p>}
+          {row.release?.state !== 'awaiting_verification' && row.release?.detail && <p className="text-sm">{row.release.detail}</p>}
         </div>
       </div>
 }

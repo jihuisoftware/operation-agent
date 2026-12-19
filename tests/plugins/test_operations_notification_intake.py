@@ -5,6 +5,7 @@ from starlette.testclient import TestClient
 
 from plugins.operations import messages, notification_intake
 from plugins.operations.dashboard.message_api import router
+from plugins.operations.dashboard.worker_api import router as workers
 from plugins.operations.store import Store
 
 
@@ -89,26 +90,89 @@ def test_sync_lists_three_categories_and_preserves_direct_messages(tmp_path, mon
     store.configure(policy, version)
     messages.read_items(store, 'dm', 'me', [{'id': 'old', 'inbound': True}], auto=False, day='2026-11-27')
 
+    calls = []
+
     def read(owner, kind, payload):
         assert kind == 'inbox' and owner.lease_token
-        source = payload['notification_source']
-        return {'notification_source': source, 'account_id': 'me',
-                'items': [{'id': 'target', 'text': source, 'follows_me': source == 'follow'}]}
+        assert payload['notification_sources'] == ['reply', 'reaction', 'follow']
+        command = owner.enqueue(kind, payload)
+        assert owner.claim('desktop')['id'] == command
+        calls.append(command)
+        counts = {}
+        for source in payload['notification_sources']:
+            body = {'id': command, 'worker': 'desktop', 'source': source, 'account_id': 'me',
+                    'items': [{'id': 'target', 'text': source, 'follows_me': source == 'follow'}]}
+            assert client.post('/worker/notification-items', json={**body, 'worker': 'other'}).status_code == 400
+            saved = client.post('/worker/notification-items', json=body)
+            assert saved.status_code == 200, saved.text
+            counts[source] = saved.json()['count']
+        result = {'account_id': 'me', 'notification_counts': counts, 'failures': {}}
+        owner.acknowledge(command, 'desktop', result)
+        return result
 
     monkeypatch.setattr(notification_intake, 'browser', read)
     app = FastAPI()
     app.include_router(router)
+    app.include_router(workers)
     with TestClient(app) as client:
         for _ in range(2):
             response = client.post('/messages/sync-notifications', json={})
             assert response.status_code == 200, response.text
             assert response.json() == {'reply': 1, 'reaction': 1, 'follow': 1}
+        assert len(calls) == 2
         assert client.get('/messages').json()['total'] == 3
         assert client.get('/messages', params={'source':'dm'}).json()['items'] == []
         assert messages.listing(store,kind='dm')['total'] == 1
         for kind in ('reply', 'reaction', 'follow'):
             page = client.get('/messages', params={'source': kind}).json()
             assert [item['kind'] for item in page['items']] == [kind]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_one_queue_command_checkpoints_tabs_even_when_likes_fail(tmp_path, monkeypatch, paused):
+    from plugins.operations import execution_pause, login_status
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = Store()
+    version, policy = store.policy()
+    policy.update(enabled=True, paused=False, topic="收件", goal="通知", account_id="", receive_reactions=True)
+    policy["modules"].update(dm=True, follow=True)
+    policy["receive"] = {"reply": True, "dm": False, "follow": True}
+    store.configure(policy, version)
+    store.claim("desktop", busy=True)
+    if paused:
+        execution_pause.pause(store, {"error_code": "AUTH_REQUIRED", "error": "历史发布暂停"})
+    login_status.observe(store, {"worker": "desktop", "platform": "xiaohongshu", "state": "logged_in", "account_id": "me"})
+    original = execution_pause.block(store)
+    get_command = store.command
+    commands = []
+
+    def consume(identity):
+        command = store.claim("desktop")
+        assert command["id"] == identity
+        assert command["kind"] == ("account" if paused else "inbox")
+        assert command["payload"]["notification_sources"] == ["reply", "reaction", "follow"]
+        commands.append(identity)
+        body = {"id": identity, "worker": "desktop", "account_id": "me", "source": "reply",
+                "items": [{"id": "message", "text": "评论"}]}
+        assert client.post("/worker/notification-items", json={**body, "account_id": "other"}).status_code == 400
+        assert client.post("/worker/notification-items", json=body).json() == {"count": 1}
+        assert messages.listing(store, account_view=True)["total"] == 1
+        follow = {**body, "source": "follow", "items": [{"id": "fan", "text": "关注", "follows_me": True}]}
+        assert client.post("/worker/notification-items", json=follow).json() == {"count": 1}
+        result = {"state": "logged_in", "account_id": "me", "notification_counts": {"reply": 1, "follow": 1},
+                  "failures": {"reaction": "赞和收藏切换失败"}}
+        store.acknowledge(identity, "desktop", result)
+        assert client.post("/worker/notification-items", json=body).status_code == 400
+        return get_command(identity)
+
+    app = FastAPI()
+    app.include_router(workers)
+    monkeypatch.setattr(store, "command", consume)
+    with TestClient(app) as client:
+        assert notification_intake.sync(store) == {"reply": 1, "follow": 1, "warning": "赞和收藏切换失败"}
+    assert len(commands) == 1 and execution_pause.block(store) == original
+    assert messages.listing(store, account_view=True)["total"] == 2
 
 
 def test_platform_order_crosses_pages_and_missing_platform_time_is_last(tmp_path, monkeypatch):

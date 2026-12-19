@@ -97,6 +97,12 @@ const ctx = {
       return { ...projection(state.draft.document), issues: [], warnings: [], automatic_cover: true }
     }
 
+    if (path.endsWith('/submit')) {
+      if (options?.body?.mode !== 'new') {throw new Error('不能覆盖原文')}
+
+      return { content_id: 'new-post', content_revision: 'new-version' }
+    }
+
     if (options?.method === 'PUT') {
       if (options.body?.expected_revision !== state.draft.revision) {
         throw new Error('409 conflict')

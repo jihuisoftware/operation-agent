@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="76" viewBox="0 0 248 76" role="img" aria-label="制定计划">
+  <title>制定计划</title>
+  <rect width="248" height="76" rx="16" fill="#e4f2ff"/>
+  <path d="M220 76q0-32 28-43v27q0 16-16 16Z" fill="#bcdcff"/>
+  <g transform="translate(33 20) scale(1.07)" fill="none" stroke="#1855af" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="26" height="26" rx="5"/><path d="M10 2v6m14-6v6M4 12h26M11 21l4 4 8-8"/></g>
+  <text x="81" y="49" fill="#1855af" font-size="29" font-weight="650" font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,system-ui,sans-serif">制定计划</text>
+</svg>

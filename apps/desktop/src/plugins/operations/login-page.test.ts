@@ -126,6 +126,16 @@ it('prioritizes explicit logout over a stale account link and recognizes the log
 })
 
 
+it('explains a visible login prompt alongside the account link without changing the verdict', () => {
+  page('www.xiaohongshu.com', '<nav><a href="/user/profile/secret">我</a></nav><div role="dialog">扫码登录 12345</div>')
+  const observation = inspectLoginPage('xiaohongshu', true)
+  expect(observation).toMatchObject({
+    state: 'logged_out', signal: 'login_panel',
+    diagnostic: { selector: 'dialog', keyword: '扫码登录', conflict: true, account_matches: 1, rule: 'login_panel' }
+  })
+  expect(JSON.stringify(observation)).not.toMatch(/secret|12345/)
+})
+
 it('does not treat a login button in a still-loading document as logout evidence', () => {
   page('www.xiaohongshu.com', '<nav><button>登录</button></nav>')
   vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading')

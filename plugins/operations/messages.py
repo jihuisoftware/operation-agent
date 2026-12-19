@@ -27,7 +27,7 @@ def slot_for(store, db):
     return ""
 
 
-def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None):
+def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None, notification_check=None):
     if platform in ("zhihu", "weibo"):
         kind = platform + ":" + kind
     initialize(store)
@@ -36,6 +36,9 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
     accepted = []
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if notification_check is not None:
+            from .notification_intake import verify_tab
+            verify_tab(store, db, kind, account, notification_check)
         slot = slot_for(store, db)
         if dm_version is not None:
             from .direct_messages import verify_access

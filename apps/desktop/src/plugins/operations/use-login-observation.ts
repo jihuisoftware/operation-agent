@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 
 import type { BrowserExecution } from './browser-execution'
 import { LOGIN_MS } from './browser-timeouts'
+import { LoginDiagnostics } from './login-diagnostics'
 import { LoginEvidence } from './login-evidence'
 import { inspectLoginPage, loginPlatform } from './login-page'
 import { $loginStatusRevision, type LoginObservation } from './login-state'
@@ -32,7 +33,7 @@ async function inspectWithDeadline(guest: Guest, platform: string): Promise<Logi
   try {
     return await Promise.race([
       guest.executeJavaScript(
-        `(${inspectLoginPage.toString()})(${JSON.stringify(platform)})`
+        `(${inspectLoginPage.toString()})(${JSON.stringify(platform)}, true)`
       ) as Promise<LoginObservation>,
       new Promise<LoginObservation>((_, reject) => {
         timer = setTimeout(() => reject(new Error('登录检查超时')), 5000)
@@ -61,6 +62,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
     let failures = 0
     let retryAt = 0
     let deadline = 0
+    const diagnostics = new LoginDiagnostics(guest, platform)
 
     const report = async (observation: LoginObservation, manual: boolean, started: number, connected: symbol) => {
       const key = JSON.stringify([observation.state, observation.account_id, observation.signal])
@@ -89,6 +91,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
         })
       } catch (error) {
         if (!current()) { return false }
+        diagnostics.error('OBSERVE_FAILED', error)
         failures += 1
         retryAt = Date.now() + ([5000, 15000][failures - 1] ?? Infinity)
         onStatus(`登录状态未同步：${String(error)}${failures >= 3 ? '；请手动检查登录状态' : ''}`)
@@ -136,6 +139,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
         return
       }
 
+      diagnostics.begin('account')
       const started = generation
       let reported = false
 
@@ -147,7 +151,11 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
 
         try {
           observation = await inspectWithDeadline(guest, platform)
-        } catch {
+        } catch (error) {
+          if (!disposed && started === generation) {
+            diagnostics.error(error instanceof Error && error.message === '登录检查超时' ? 'SCRIPT_TIMEOUT' : 'SCRIPT_ERROR', error)
+          }
+
           observation = { state: 'unknown', account_id: '', signal: 'unreadable' }
         }
 
@@ -157,12 +165,14 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
 
         const confirmed = evidence.observe(observation, `${task?.epoch ?? 'page'}:${started}:${url}`)
 
+        diagnostics.sample(observation, Boolean(confirmed), evidence.progress())
+
         if (!confirmed && (!manual || Date.now() < deadline)) { return }
         observation = confirmed ?? { state: 'unknown', account_id: '', signal: 'timeout' }
         deadline = 0
 
         if (!manual && task) {
-          task.observe(observation.state, observation.account_id)
+          task.observe(observation.state, observation.account_id, 'monitor')
 
           if (task.controller.signal.aborted) {
             lastReported = undefined
@@ -183,6 +193,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
     const navigate = () => {
       generation += 1
       reportKey = ''
+      diagnostics.page('start')
       evidence.reset()
       readyGuest.current = null
     }
@@ -190,17 +201,36 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
     const inspect = () => {
       void observe().catch(error => {
         if (!disposed) {
+          diagnostics.error('SCRIPT_ERROR', error)
           onStatus(`登录页面暂不可读取：${String(error)}`)
         }
       })
     }
 
-    const ready = () => {
+    const loadFailure = (event: Event) => {
+      const detail = event as Event & { isMainFrame: boolean; errorCode: number }
+
+      if (detail.isMainFrame && detail.errorCode !== -3) {
+        diagnostics.page('load_failed', detail.errorCode)
+        diagnostics.error('NAVIGATION_FAILED', undefined, detail.errorCode)
+      }
+    }
+
+    const crashed = (event: Event) => {
+      const detail = event as Event & { details?: { reason?: string } }
+      diagnostics.page('renderer_gone', undefined, detail.details?.reason)
+      diagnostics.error('RENDERER_GONE')
+    }
+
+    const ready = (event: Event) => {
+      diagnostics.page(event.type === 'dom-ready' ? 'dom_ready' : event.type === 'did-stop-loading' ? 'loaded' : 'in_page')
       readyGuest.current = guest
 
       if (manualChecks.get(guest) || currentTask?.()) { inspect() }
     }
 
+    guest.addEventListener('did-fail-load', loadFailure)
+    guest.addEventListener('render-process-gone', crashed)
     guest.addEventListener('did-start-loading', navigate)
     guest.addEventListener('dom-ready', ready)
     guest.addEventListener('did-stop-loading', ready)
@@ -212,8 +242,11 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
 
     return () => {
       disposed = true
+      diagnostics.finish()
       clearInterval(timer)
       guest.removeEventListener('operations-login-check', inspect)
+      guest.removeEventListener('did-fail-load', loadFailure)
+      guest.removeEventListener('render-process-gone', crashed)
       guest.removeEventListener('did-start-loading', navigate)
       guest.removeEventListener('dom-ready', ready)
       guest.removeEventListener('did-stop-loading', ready)

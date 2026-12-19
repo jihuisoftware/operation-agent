@@ -247,6 +247,121 @@ it.each([true, false])('submits only once after delayed editor and send readines
   expect(guest.loadURL).not.toHaveBeenCalledWith('https://www.xiaohongshu.com/explore/target')
 })
 
+it.each(['normal', 'reload', 'stuck', 'switch', 'logout'] as const)('reads three XHS tabs in one account session: %s', async mode => {
+  const test = fixture('success')
+  const load = vi.mocked(test.guest.loadURL)
+  const navigate = load.getMockImplementation()!
+  const saved: string[] = []
+  let visits = 0
+  load.mockImplementation(async url => {
+    await navigate(url)
+    if (!url.endsWith('/notification')) { return }
+    visits++
+    document.body.innerHTML = `
+      <nav><a href="/user/profile/me">我</a></nav>
+      <div class="reds-tabs-list">
+        <div class="reds-tab-item active"><span>评论和 @</span></div>
+        <div class="reds-tab-item" id="reaction"><span>赞和收藏</span></div>
+        <div class="reds-tab-item" id="follow"><span>新增关注</span></div>
+      </div><div class="tabs-content-container">暂无评论</div>`
+    for (const tab of document.querySelectorAll<HTMLElement>('.reds-tab-item[id]')) {
+      tab.onclick = () => {
+        if (tab.id === 'reaction' && (mode === 'stuck' || (mode === 'reload' && visits === 1))) { return }
+        document.querySelector('.active')!.classList.remove('active')
+        tab.classList.add('active')
+        if (mode === 'switch') { document.querySelector('nav a')!.setAttribute('href', '/user/profile/other') }
+        if (mode === 'logout') { document.body.insertAdjacentHTML('beforeend', '<div role="dialog">扫码登录</div>') }
+        document.querySelector('.tabs-content-container')!.textContent = tab.id === 'reaction' ? '暂无点赞' : '暂无关注'
+      }
+    }
+  })
+  const api = (async (path: string, body: { source: string }) => {
+    if (path !== '/worker/notification-items') { return test.api(path, body) }
+    saved.push(body.source)
+    return { count: 0 }
+  }) as Api
+  const payload = { policy_version: 1, account_id: 'me', kind: 'reply', notification_source: 'reply',
+    notification_sources: ['reply', 'reaction', 'follow'] }
+  const pending = executeBrowser({ ...test.command, kind: 'inbox', payload }, test.guest, api, undefined, undefined, 'desktop')
+  await vi.runAllTimersAsync()
+  const receipt = await pending
+  expect(visits).toBe(mode === 'reload' || mode === 'stuck' ? 2 : 1)
+  expect(load.mock.calls.filter(([url]) => url.endsWith('/explore'))).toHaveLength(1)
+  expect(test.submissions()).toBe(0)
+  if (mode === 'switch' || mode === 'logout') {
+    expect(receipt).toMatchObject({ state: 'blocked', error_code: mode === 'switch' ? 'ACCOUNT_CHANGED' : 'AUTH_REQUIRED' })
+    expect(saved).toEqual(['reply'])
+  } else {
+    expect(saved).toEqual(mode === 'stuck' ? ['reply', 'follow'] : payload.notification_sources)
+    expect(receipt.notification_counts).toEqual(Object.fromEntries(saved.map(source => [source, 0])))
+    if (mode === 'stuck') { expect(receipt.failures.reaction).toContain('赞和收藏') }
+  }
+})
+
+it.each(['inbox', 'account'] as const)('recovers a missed notification tab click and waits for the matching list: %s', async kind => {
+  const test = fixture('success')
+  const load = vi.mocked(test.guest.loadURL)
+  const navigate = load.getMockImplementation()!
+  let clicks = 0
+  load.mockImplementation(async url => {
+    await navigate(url)
+    if (!url.endsWith('/notification')) { return }
+    document.body.innerHTML = `
+      <nav class="reds-tabs-list">
+        <div class="reds-tab-item active"><span>评论和 @</span></div>
+        <div class="reds-tab-item" id="likes"><span>赞和收藏</span></div>
+      </nav>
+      <div class="tabs-content-container"><div class="container">
+        <div class="user-info"><a href="/user/profile/user">用户</a></div>
+        <div class="interaction-hint"><span>回复了你的评论</span></div>
+      </div></div>`
+    const likes = document.querySelector<HTMLElement>('#likes')!
+    likes.onclick = () => {
+      clicks++
+      if (clicks === 1) { return }
+      document.querySelector('.active')!.classList.remove('active')
+      likes.classList.add('active')
+      setTimeout(() => { document.querySelector('.interaction-hint span')!.textContent = '赞了你的笔记' }, 2500)
+    }
+  })
+  const payload = { policy_version: 1, account_id: 'me', kind: 'reaction', notification_source: 'reaction',
+    ...(kind === 'account' ? { resume_probe: true, readonly_inventory: 'notifications' } : {}) }
+  const pending = executeBrowser({ ...test.command, kind, payload }, test.guest, test.api)
+  await vi.runAllTimersAsync()
+  const receipt = await pending
+  expect(receipt).toMatchObject({ notification_source: 'reaction', items: [{ text: '用户 · 赞了你的笔记' }] })
+  expect(clicks).toBe(2)
+  expect(test.submissions()).toBe(0)
+})
+
+it('stops retrying an unresponsive notification tab without importing the previous tab', async () => {
+  const test = fixture('success')
+  const load = vi.mocked(test.guest.loadURL)
+  const navigate = load.getMockImplementation()!
+  const attempts: number[] = []
+  load.mockImplementation(async url => {
+    await navigate(url)
+    if (!url.endsWith('/notification')) { return }
+    document.body.innerHTML = `
+      <nav class="reds-tabs-list">
+        <div class="reds-tab-item active"><span>评论和 @</span></div>
+        <div class="reds-tab-item" id="likes"><span>赞和收藏</span></div>
+      </nav>
+      <div class="tabs-content-container">暂无评论</div>`
+    document.querySelector<HTMLElement>('#likes')!.onclick = () => { attempts.push(Date.now()) }
+  })
+  const payload = { policy_version: 1, account_id: 'me', kind: 'reaction', notification_source: 'reaction' }
+  const pending = executeBrowser({ ...test.command, kind: 'inbox', payload }, test.guest, test.api)
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject({
+    state: 'blocked', error_code: 'PAGE_NOT_READY', error: expect.stringContaining('「赞和收藏」页签未能切换'), submitted: false
+  })
+  expect(attempts).toHaveLength(3)
+  expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(2000)
+  expect(Date.now() - attempts[0]).toBeLessThan(20000)
+  expect(test.submissions()).toBe(0)
+})
+
 it('reads notifications after an old login pause without resuming publication', async () => {
   const test = fixture('success')
   const load = vi.mocked(test.guest.loadURL)

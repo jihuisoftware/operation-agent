@@ -11,6 +11,7 @@ import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
 import { requestLoginCheck, useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
+import { useWorkerDiagnostics } from './use-worker-diagnostics'
 import { $workspaces, type ManualPlatform, ownerKey } from './workspace-state'
 
 export const LOGIN_PAGES = [
@@ -181,6 +182,7 @@ export function PlatformLoginPage({ connection, owner, platform, partitionOrigin
   useEffect(() => {
     if (!loading) { return register(platform, guest) }
   }, [register, platform, guest, loading])
+  useWorkerDiagnostics(guest, worker, owner, false)
   useLoginObservation({ api, connection, guest, worker, platform, onStatus: setStatus })
 
   const run = (action: () => Promise<void>) => { void action().catch(reason => setStatus(String(reason))) }

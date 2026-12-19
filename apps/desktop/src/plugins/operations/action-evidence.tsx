@@ -1,6 +1,7 @@
 import { Button, CopyButton, formatTimestamp, host, LogView, type PluginContext, PreviewImage, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { LoginDiagnosticExport } from './login-diagnostic-export'
 import type { RecordRow } from './types'
 
 interface StepRecord {
@@ -102,6 +103,7 @@ function EvidenceDetails({ ctx, row, owner }: { ctx: PluginContext; row: RecordR
     <summary className="cursor-pointer">网页执行步骤与证据</summary>
     {open && <div className="space-y-3 py-3">
       <div className="flex gap-3">
+        <LoginDiagnosticExport ids={steps.map(step => step.command_id)} />
         <CopyButton label="复制完整网页过程" text={() => JSON.stringify({ action: row, steps }, null, 2)}>复制完整过程</CopyButton>
         <CopyButton label="仅复制网页错误" text={() => JSON.stringify({ action_id: row.id, errors }, null, 2)}>仅复制错误</CopyButton>
       </div>

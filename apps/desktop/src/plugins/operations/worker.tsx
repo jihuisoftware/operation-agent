@@ -10,6 +10,7 @@ import { BACKEND_MS, workerRequestTimeout } from './browser-timeouts'
 import { BrowserToolbar } from './browser-toolbar'
 import { useCollectedNoteNavigation } from './collected-note-navigation'
 import { createExecutionClock } from './execution-clock'
+import { recordWorkerCommand } from './login-diagnostics'
 import { $loginNavigation, $loginNavigationOwner, sameLoginOwner } from './login-state'
 import { ManualPlatformPage, PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
 import { $showOperationsBrowser, beginBrowserActivity } from './state'
@@ -18,6 +19,7 @@ import { useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
 import { usePlatformLogin } from './use-platform-login'
 import { useWebTakeover, type WebControlState } from './use-web-takeover'
+import { useWorkerDiagnostics } from './use-worker-diagnostics'
 import { WorkerBoundary } from './worker-boundary'
 import { AccountViewHeader } from './workspace-browser-header'
 import { recordAction } from './workspace-notices'
@@ -27,6 +29,15 @@ interface WorkerOwner extends ReturnType<typeof host.state.requestOwner.get> {
   account_id?: string
   business_id?: string
   topic_id?: string
+}
+
+// Tagged requests remain pinned when another profile is visible. Untagged requests
+// follow the primary route, so a legacy worker is safe only while it still owns it.
+function ownsWorkerRoute(owner: WorkerOwner) {
+  if (owner.connectionId) { return true }
+
+  return host.state.gateway.get() === 'open' && !host.activeConnectionId() &&
+    ownerKey(host.state.requestOwner.get()) === ownerKey(owner)
 }
 
 function loginBusy(owner: WorkerOwner) {
@@ -74,6 +85,7 @@ function Worker({
   execution.current.worker = worker
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
 
+  useWorkerDiagnostics(guest, worker, scope, true)
   const pages = usePlatformPages(guest, scope)
   const { forNotifications, replacePlatform } = pages
 
@@ -117,6 +129,7 @@ function Worker({
   useEffect(() => {
     const executionState = execution.current
     let disposed = false
+    const ownsRoute = () => !disposed && ownsWorkerRoute(scope)
     let running = false
     let polling = false
     let reportSeen = ''
@@ -144,14 +157,18 @@ function Worker({
       try {
         target = platform ? await forNotifications(platform) : guest
 
-        if (disposed || manual.current) { throw new Error('执行窗口已切换或已人工接管') }
+        if (!ownsRoute()) { return }
+
+        if (manual.current) { throw new Error('执行窗口已切换或已人工接管') }
       } catch (reason) {
+        if (!ownsRoute()) { return }
         await commandApi('/worker/ack', { id: command.id, worker, result: { state: 'blocked', submitted: false, error: String(reason) } })
 
         return
       }
 
-      const answer = await runBrowserCommand(command, target, commandApi, worker, execution, clock.sleep, platform ? () => replacePlatform(platform) : replace, () => !disposed, power)
+      recordWorkerCommand('WORKER_EXECUTE', target, command)
+      const answer = await runBrowserCommand(command, target, commandApi, worker, execution, clock.sleep, platform ? () => replacePlatform(platform) : replace, ownsRoute, power)
 
       if (!disposed && !manual.current) {
         setStatus(answer.error || '本次网页任务完成')
@@ -178,35 +195,34 @@ function Worker({
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
       })
 
+      if (!ownsRoute()) { return }
       power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
 
-      if (!disposed) {
-        acknowledged = []
+      acknowledged = []
 
-        for (const reminder of result.operator_notices || []) {
-          if (!reminders.has(reminder.id)) {
-            const destination = reminder.report_id
-              ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
-              : '/operator'
+      for (const reminder of result.operator_notices || []) {
+        if (!reminders.has(reminder.id)) {
+          const destination = reminder.report_id
+            ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
+            : '/operator'
 
-            host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
-            reminders.add(reminder.id)
-          }
-
-          acknowledged.push(reminder.id)
+          host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
+          reminders.add(reminder.id)
         }
 
-        reconcile(result.takeover, observedControl)
-        execution.current.context?.block(result.execution_block)
-        execution.current.context?.cancel(result.cancel_commands)
-        setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
+        acknowledged.push(reminder.id)
       }
+
+      reconcile(result.takeover, observedControl)
+      execution.current.context?.block(result.execution_block)
+      execution.current.context?.cancel(result.cancel_commands)
+      setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
 
       return result
     }
 
     const poll = async () => {
-      if (disposed || polling || !guest.isConnected) {
+      if (polling || !guest.isConnected || !ownsRoute()) {
         return
       }
 
@@ -215,7 +231,7 @@ function Worker({
       const revision = power.revision
       const allowed = await power.beforePoll(manual.current)
 
-      if (disposed || polling || revision !== power.revision || power.suspended || !guest.isConnected) { return }
+      if (!ownsRoute() || polling || revision !== power.revision || power.suspended || !guest.isConnected) { return }
       polling = true
       const sentAt = Date.now()
       let ownsPoll = true
@@ -224,15 +240,19 @@ function Worker({
         const pollEpoch = power.epoch
         const result = await pollWindow(allowed, revision, sentAt)
 
+        if (!result || !ownsRoute()) { return }
+
         reportSeen = reportNotice(ctx,result.latest_report, reportSeen, disposed, scope)
 
         publishNotices(ctx,result.publication_notices, noticeSeen, disposed, scope)
 
-        if (!result.command || disposed || running) {
+        if (!result.command || running) {
           return
         }
 
-        if (!await power.admit(result.command, worker, pollEpoch)) { return }
+        recordWorkerCommand('WORKER_CLAIM', guest, result.command)
+
+        if (!await power.admit(result.command, worker, pollEpoch) || !ownsRoute()) { return }
         ownsPoll = false
         polling = false
         running = true
@@ -248,9 +268,9 @@ function Worker({
           running = false
         }
       } catch (error) {
-        if (ownsPoll) { power.heartbeat(revision, sentAt, false) }
+        if (ownsPoll && ownsRoute()) { power.heartbeat(revision, sentAt, false) }
 
-        if (!disposed) {
+        if (ownsRoute()) {
           setStatus(error instanceof Error ? error.message : '连接异常')
         }
       } finally {
@@ -343,8 +363,19 @@ export function OperationsWorker({ ctx }: { ctx: PluginContext }) {
   const active = useValue(host.state.requestOwner)
   const shown = useValue($showOperationsBrowser)
   const visible = useBrowserDock(shown)
-  const [owners, setOwners] = useState([active])
-  useEffect(() => { setOwners(previous => previous.some(o => ownerKey(o) === ownerKey(active)) ? previous : [...previous, active]) }, [active])
+  const gateway = useValue(host.state.gateway)
+  const [pinned, setPinned] = useState<WorkerOwner[]>([])
+
+  // Boot publishes the request scope before the gateway has resolved its source.
+  // Only a confirmed, explicitly routed owner can safely stay in the background.
+  useEffect(() => {
+    if (gateway !== 'open' || !active.profile || !active.connectionId) { return }
+
+    setPinned(previous => previous.some(owner => ownerKey(owner) === ownerKey(active)) ? previous : [...previous, active])
+  }, [active, gateway])
+
+  const legacy = gateway === 'open' && active.profile && !active.connectionId && ownsWorkerRoute(active)
+  const owners = legacy ? [...pinned, active] : pinned
 
   return <>{owners.map(owner => <AccountWorkers ctx={ctx} key={ownerKey(owner)} owner={owner} visible={visible && ownerKey(owner) === ownerKey(active)} />)}</>
 }

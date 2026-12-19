@@ -1,6 +1,7 @@
 import { Button, CopyButton, formatTimestamp, LogView, type PluginContext, PreviewImage } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { LoginDiagnosticExport } from '../login-diagnostic-export'
 import { ActionManager } from '../management'
 import type { RecordRow } from '../types'
 
@@ -70,6 +71,7 @@ export function TaskEvidence({ detail, api, base, ctx, refresh, error }: { detai
     <section className="space-y-2"><h2 className="font-semibold">本步骤结果与历次尝试</h2>
       <p role="status">{states[detail.step.state] || detail.step.state}{detail.step.duration_ms !== undefined && ` · ${(detail.step.duration_ms / 1000).toFixed(1)} 秒`}</p>
       <p className="break-all text-xs text-muted-foreground">批次 {detail.run.id} · 规则 v{detail.run.version ?? '未知'} · {detail.run.day}</p>
+      <LoginDiagnosticExport ids={[detail.run.id, ...detail.attempts.map(attempt => attempt.id)]} />
       <p className="whitespace-pre-wrap">{detail.step.detail}</p>
       {detail.task === 'content' && <ManuscriptLink run={detail.run} result={detail.step.result} />}
       {detail.task === 'publish' && <ActionBlocker result={detail.step.result} />}

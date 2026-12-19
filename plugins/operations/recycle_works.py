@@ -90,13 +90,6 @@ def collect(db, item, entries, counts):
         data.get("title"),
         fingerprint([row[0], release and release[0], states]),
     )
-    for linked in db.execute(
-        f"""SELECT id,data FROM objects WHERE kind='writing_draft'
-        AND json_extract(data,'$.archived')=0 AND {writing_drafts.ARTICLE_ID}=?""",
-        (identity,),
-    ):
-        draft = json.loads(linked[1])
-        entries[linked[0]] = ("writing_draft", draft["title"], draft["revision"])
 
 
 def inspect(db, items):

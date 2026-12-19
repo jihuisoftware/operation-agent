@@ -17,7 +17,19 @@ test('validate-only admits real prepared inputs without launching tools and reje
     fs.writeFileSync(electron, 'fixture archive')
     const toolsets = { sevenZip: path.join(out, 'sevenZip'), icons: path.join(out, 'icons') }
     for (const dir of Object.values(toolsets)) fs.mkdirSync(dir)
-    const manifest = await publishPackagingInputs({ source, out, target: `${process.platform}-${process.arch}`, formats: ['dir'], electron, toolsets })
+    let windows = null
+    if (process.platform === 'win32') {
+      toolsets.winCodeSign = path.join(out, 'winCodeSign')
+      const kit = path.join(toolsets.winCodeSign, 'x64')
+      fs.mkdirSync(kit, { recursive: true })
+      windows = { makeappx: path.join(kit, 'makeappx.exe'), signtool: path.join(kit, 'signtool.exe'),
+        dlib: path.join(kit, 'Azure.CodeSigning.Dlib.dll'), dotnetRoot: path.join(out, 'dotnet') }
+      fs.mkdirSync(windows.dotnetRoot)
+      for (const file of [windows.makeappx, windows.signtool, windows.dlib, path.join(windows.dotnetRoot, 'dotnet.exe')]) {
+        fs.writeFileSync(file, 'fixture only')
+      }
+    }
+    const manifest = await publishPackagingInputs({ source, out, target: `${process.platform}-${process.arch}`, formats: ['dir'], electron, toolsets, windows })
     const nativeDeps = path.join(out, 'native')
     fs.mkdirSync(path.join(nativeDeps, 'node-pty'), { recursive: true })
     fs.writeFileSync(path.join(nativeDeps, 'node-pty/package.json'), '{}')
@@ -34,15 +46,19 @@ test('validate-only admits real prepared inputs without launching tools and reje
   }
 })
 
-test('source multiarch prepares isolated native and packaging inputs before each strict invocation', () => {
+test('source builds prepare isolated native and packaging inputs for each supported architecture', () => {
   const calls = []
   const spawn = (_node, args) => { calls.push(args); return { status: 0 } }
-  assert.equal(runElectronBuilder(['--mac', '--x64', '--arm64', '--dir'], { spawn }), 0)
-  for (const arch of ['x64', 'arm64']) {
+  const windows = process.platform === 'win32'
+  const target = windows ? '--win' : '--mac'
+  const arches = windows ? ['x64'] : ['x64', 'arm64']
+  const flags = [target, ...arches.map(arch => '--' + arch)]
+  assert.equal(runElectronBuilder([...flags, '--dir'], { spawn }), 0)
+  for (const arch of arches) {
     const native = calls.find(args => args[0].endsWith('stage-native-deps.mjs') && args.includes(arch))
     assert.ok(native)
-    assert.equal(native[native.indexOf('--platform') + 1], 'darwin')
-    const prepare = calls.find(args => args[0].endsWith('prepare-packaging-tools.mjs') && args.includes(`darwin-${arch}`))
+    assert.equal(native[native.indexOf('--platform') + 1], process.platform)
+    const prepare = calls.find(args => args[0].endsWith('prepare-packaging-tools.mjs') && args.includes(`${process.platform}-${arch}`))
     assert.ok(prepare)
     const strict = calls.find(args => args[0].endsWith('run-electron-builder.mjs') && args.includes(`--${arch}`))
     assert.ok(strict)
@@ -50,8 +66,13 @@ test('source multiarch prepares isolated native and packaging inputs before each
     assert.equal(strict[strict.indexOf('--native-deps') + 1], native[native.indexOf('--out') + 1])
     assert.equal(strict.filter(arg => ['--x64', '--arm64'].includes(arg)).length, 1)
   }
-  assert.equal(calls.length, 6)
-  assert.notEqual(calls[0][calls[0].indexOf('--out') + 1], calls[3][calls[3].indexOf('--out') + 1])
+  assert.equal(calls.length, 3 * arches.length)
+  if (windows) {
+    assert.throws(() => runElectronBuilder(['--win', '--arm64', '--dir'], { spawn }), /Windows x64/)
+    assert.throws(() => runElectronBuilder(['--mac', '--arm64', '--dir'], { spawn }), /native operating system/)
+  } else {
+    assert.notEqual(calls[0][calls[0].indexOf('--out') + 1], calls[3][calls[3].indexOf('--out') + 1])
+  }
   // Each per-target native dir is one stage-native-deps.mjs may publish: its product guard admits
   // only generated homes in the tree (an arch flag on a source build failed there before staging).
   const source = path.resolve(import.meta.dirname, '../../..')
@@ -63,8 +84,8 @@ test('source multiarch prepares isolated native and packaging inputs before each
   assert.equal(runElectronBuilder(['--dir'], { spawn }), 0)
   assert.equal(calls.filter(args => args[0].endsWith('prepare-packaging-tools.mjs')).length, 1)
   assert.equal(calls.filter(args => args[0].endsWith('run-electron-builder.mjs')).length, 1)
-  assert.throws(() => runElectronBuilder(['--mac', '--universal'], { spawn }), /No prepared universal native payload/)
-  assert.equal(runElectronBuilder(['--mac', '--x64', '--arm64'], { spawn: () => ({ status: 7 }) }), 7)
+  assert.throws(() => runElectronBuilder([target, '--universal'], { spawn }), /No prepared universal native payload/)
+  assert.equal(runElectronBuilder(flags, { spawn: () => ({ status: 7 }) }), 7)
 })
 
 test('strict builder refuses absent inputs before loading electron-builder', () => {
