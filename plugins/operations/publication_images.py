@@ -1,4 +1,4 @@
-"""Exact image evidence; CDN transformations are reported as unverified, never guessed equal."""
+"""Verify ordered, authorized originals and distinguish file, pixel and visual matches."""
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import hashlib
@@ -34,13 +34,26 @@ def verify_images(store, command_id, worker, urls):
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(copy_context().run, inspect_image, store, payload, assets[asset_id], url) for asset_id, url in zip(expected, urls)]
             results = [future.result() for future in futures]
-            hashes = [result['hash'] for result in results]
     except (ValueError, OSError, httpx.HTTPError) as exc:
         return {'state': 'incomplete', 'evidence': '无法下载核对平台图片：' + type(exc).__name__}
-    if hashes != expected:
-        comparisons = [result['comparison'] for result in results if result.get('comparison')]
-        return {'state': 'incomplete', 'evidence': '图片发生转码或内容变化，无法按原文件精确核对', 'hashes': hashes, 'comparisons': comparisons}
-    return {'state': 'matched', 'evidence': '全部平台图片按顺序与授权原图 SHA-256 一致', 'hashes': hashes}
+    return _verdict(expected, results)
+
+
+def _verdict(expected, results):
+    hashes = [result['hash'] for result in results]
+    if hashes == expected:
+        return {'state': 'matched', 'method': 'sha256', 'evidence': '全部平台图片按顺序与授权原图 SHA-256 一致', 'hashes': hashes}
+    comparisons = [dict(item['comparison'], position=index) for index, item in enumerate(results, 1) if 'comparison' in item]
+    evidence = {'hashes': hashes, 'comparisons': comparisons}
+    # A positive identity at the wrong position outranks any approximate match.
+    misplaced = any(actual != wanted and actual in expected for actual, wanted in zip(hashes, expected))
+    if misplaced or len(set(hashes)) != len(set(expected)):
+        return {**evidence, 'state': 'incomplete', 'evidence': '图片顺序或重复情况与原稿不一致，请核对'}
+    if any(item.get('method') not in {'pixels', 'visual'} or item.get('reference_only') for item in comparisons):
+        return {**evidence, 'state': 'incomplete', 'evidence': '部分图片未通过核对，请查看原图和平台图'}
+    if any(item['method'] == 'visual' for item in comparisons):
+        return {**evidence, 'state': 'matched', 'method': 'visual', 'evidence': '图片按顺序通过视觉核对，部分文件与原图哈希不同'}
+    return {**evidence, 'state': 'matched', 'method': 'pixels', 'evidence': '图片按顺序核对一致，部分文件哈希不同但解码像素相同'}
 
 
 def inspect_image(store, payload, asset, url):

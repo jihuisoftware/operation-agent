@@ -65,3 +65,19 @@ test('stable and canary use their own native build-time quads', () => {
     fs.rmSync(desktop, { recursive: true, force: true })
   }
 })
+
+test('commit package manifest accepts a zero major version', () => {
+  const template = '<Identity Version="${version}" />'
+  assert.equal(
+    msix.nativeManifestTemplate(template, '0.0.0.0'),
+    '<Identity Version="0.0.0.0" />',
+  )
+  assert.throws(
+    () => msix.nativeManifestTemplate(template, '65536.0.0.0'),
+    /four 16-bit numeric fields/,
+  )
+  assert.throws(
+    () => msix.storeManifestTemplate(template, '0.0.0.0'),
+    /nonzero major/,
+  )
+})

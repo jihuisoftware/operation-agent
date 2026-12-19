@@ -84,7 +84,7 @@ def _saved(receipt, body):
     return receipt
 
 
-def _begin(store, key, body):
+def _begin(store, key, body, *, automatic=False):
     import os
     import time
     import psutil
@@ -103,11 +103,13 @@ def _begin(store, key, body):
         data = load(store, key, db)
         if not data:
             raise ValueError('没有可恢复的暂停记录')
-        validate(store, data, body, db)
+        policy = validate(store, data, body, db)
+        from .publication_recovery import check
+        check(store, db, data, policy, automatic=automatic)
         receipt = {'id': key, 'request_id': request, 'expected_revision': body['expected_revision'],
                    'attempt': data['attempt'], 'state': 'checking', 'receipt_id': receipt_id,
                    'pid': os.getpid(), 'process_started': psutil.Process().create_time(), 'started': time.time(),
-                   'lease_token': store.lease_token, 'block_before': block(store, db)}
+                   'lease_token': store.lease_token, 'block_before': block(store, db), 'automatic': automatic}
         db.execute("INSERT INTO objects VALUES (?,'execution_resume',?,?)", (receipt_id, encoded(receipt), now_iso()))
     return receipt, data
 
@@ -133,7 +135,9 @@ def _activate(store, key, body, receipt, identity):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = load(store, key, db)
-        validate(store, current, body, db)
+        policy = validate(store, current, body, db)
+        from .publication_recovery import check
+        check(store, db, current, policy, automatic=receipt['automatic'], observed_account=identity['account_id'])
         _check_probe(store, db, receipt, identity)
         clear_block(store, db)
         current.update(state='running', revision=current['revision'] + 1, attempt=current['attempt'] + 1,
@@ -146,16 +150,17 @@ def _activate(store, key, body, receipt, identity):
     return current
 
 
-def prepare(store, key, body):
+def prepare(store, key, body, *, automatic=False):
     recover(store)
-    receipt, data = _begin(store, key, body)
+    receipt, data = _begin(store, key, body, automatic=automatic)
     if data is None:
         return receipt, True
     try:
         from .resume_validation import check
         check(store, data)
         from .web_control import release_for_task
-        release_for_task(store)
+        if not automatic:
+            release_for_task(store)
         from .workflow import browser
         identity = browser(store, 'account', {'resume_probe': True})
         if identity.get('state') != 'logged_in' or not identity.get('account_id'):
@@ -183,6 +188,8 @@ def complete(store, key, body, result):
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(receipt), receipt_id))
         data = load(store, key, db)
         if data and data['state'] == 'running' and data['attempt'] == receipt['attempt']:
+            from .publication_recovery import finish
+            finish(db, data, result)
             data.update(state=result.get('state', 'completed'), ended=now_iso())
             db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(data), 'execution-pause:' + key))
     return result

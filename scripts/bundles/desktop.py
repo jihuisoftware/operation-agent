@@ -147,6 +147,8 @@ def main() -> None:
     parser.add_argument("--work", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--compact-windows", action="store_true",
+                        help="Ship the Windows runtime with on-demand optional tools and no offline seed")
     parser.add_argument("--clean", action="store_true",
                         help="Remove this checkout's previous build outputs, under the checkout lock, before preparing")
     parser.add_argument("--prepared", type=Path)
@@ -156,7 +158,7 @@ def main() -> None:
     try:
         if args.prepared:
             if (args.tag or args.commit_build or args.release_commit or args.channel_request
-                    or args.prepare_only or args.work or args.cache or args.clean):
+                    or args.prepare_only or args.work or args.cache or args.clean or args.compact_windows):
                 parser.error("--prepared supplies the complete build request")
             build_prepared(args.prepared, builder_args, args.variant)
         else:
@@ -169,7 +171,7 @@ def main() -> None:
                                           bundle_env=decode(os.environ.get("HERMES_BUNDLE_ENV_JSON", "")),
                                           channel_request=json.loads(args.channel_request.read_text(encoding="utf-8-sig"))
                                           if args.channel_request else None,
-                                          release_commit=args.release_commit)
+                                          release_commit=args.release_commit, compact_windows=args.compact_windows)
             if args.prepare_only and builder_args:
                 parser.error("builder arguments belong to the build phase")
             result = prepare(request, clean=args.clean)

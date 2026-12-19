@@ -23,10 +23,14 @@ def selected(policy, platform, sources=None):
     ]
 
 
+def automated_platforms(policy):
+    return [p for p in policy["notification_platforms"] if p in ("xiaohongshu", "zhihu")]
+
+
 def eligible(policy, sources=None, *, writing=False):
     return [
         ("zhihu:" if platform == "zhihu" else "") + source
-        for platform in policy["notification_platforms"]
+        for platform in automated_platforms(policy)
         for source in selected(policy, platform, sources)
         if source in ("reply", "follow") and (not writing or policy["allowed"][source])
     ]
@@ -36,6 +40,8 @@ def require(policy, kind, *, writing=False, manual=False, approval=False):
     from ..messages import Conflict
 
     platform, source = route(kind)
+    if platform == "weibo":
+        raise Conflict("微博仅支持手动接收通知")
     # An explicit operator approval can authorize a single follow on a legacy plan
     # without an independent receive field. It cannot override an explicit opt-out.
     single_follow = (

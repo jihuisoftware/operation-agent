@@ -39,7 +39,7 @@ def finding(rows):
 def test_inserted_source_and_next_day_reuse_completed_batch_members(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
     calls = []
-    monkeypatch.setattr(industry, 'generate', lambda *args: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
     analytics.analyze(store, policy, day, 1)
     industry.analyze(store, policy, day, 1)
     assert len(calls) == 3
@@ -58,7 +58,7 @@ def test_inserted_source_and_next_day_reuse_completed_batch_members(tmp_path, mo
 def test_quick_analysis_reuses_results_and_only_adds_one_batch(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
     calls = []
-    monkeypatch.setattr(industry, 'generate', lambda *args: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
     store.run_options = {'quick': True}
     analytics.analyze(store, policy, day, 1)
     industry.analyze(store, policy, day, 1)
@@ -83,7 +83,7 @@ def test_verified_legacy_checkpoint_migrates_without_regenerating(tmp_path, monk
     result = finding(rows)
     store.put('industry_batch', {'day': day, 'findings': [result], 'covered_ids': [row['id'] for row in rows], 'created': '2026-11-04T01:00:00+00:00'}, 'industry-batch:' + digest)
     store.put('industry_report', {**report, 'findings': [result], 'pending': 0, 'covered_ids': [row['id'] for row in rows]})
-    monkeypatch.setattr(industry, 'generate', lambda *_: (_ for _ in ()).throw(AssertionError('valid historical work must be reused')))
+    monkeypatch.setattr(industry, 'generate', lambda *_, **kwargs: (_ for _ in ()).throw(AssertionError('valid historical work must be reused')))
     tomorrow = '2026-11-05'
     analytics.analyze(store, policy, tomorrow, 1)
     industry.analyze(store, policy, tomorrow, 1)
@@ -113,7 +113,7 @@ def test_complete_identical_source_can_map_new_id_but_partial_source_cannot(tmp_
     original = store.objects('source')[0]
     configure(store, {'version': 0, 'config': {'period': '1'}})
     calls = []
-    monkeypatch.setattr(industry, 'generate', lambda *args: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
     analytics.analyze(store, policy, day, 1)
     industry.analyze(store, policy, day, 1)
     tomorrow = '2026-11-05'
@@ -164,7 +164,7 @@ def test_window_exit_and_semantic_configuration_change_invalidate_only_valid_coh
     save(store, 'source', earlier['id'], {**earlier, 'day': '2026-11-03'})
     analysis_config.configure(store, {'version': 0, 'config': {'period': 'custom', 'start': '2026-11-03', 'end': day}})
     calls = []
-    monkeypatch.setattr(industry, 'generate', lambda *args: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: calls.append(args[-1]) or {'findings': [finding(args[-1]['evidence'])]})
     analytics.analyze(store, policy, day, 1)
     industry.analyze(store, policy, day, 1)
     assert len(calls) == 1

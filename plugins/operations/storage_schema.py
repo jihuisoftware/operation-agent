@@ -52,14 +52,16 @@ def _upgrade_url_metadata(db):
 
 def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
+    from .login_history import SCHEMA as LOGIN_HISTORY
     from .collection_failures import remove_failed_sources
     from .business_store import SCHEMA as BUSINESS_SCHEMA
     from .workspace_storage import ready as ownership_ready, initialize as initialize_ownership
     with store.connection() as db:
-        complete = ready(db, SCHEMA + BUSINESS_SCHEMA)
+        schema = SCHEMA + BUSINESS_SCHEMA + ("" if store.workspace else LOGIN_HISTORY)
+        complete = ready(db, schema)
         owned = not store.scope or ownership_ready(db, store.scope)
         if not complete:
-            db.executescript(SCHEMA + BUSINESS_SCHEMA)
+            db.executescript(schema)
         _upgrade_url_metadata(db)
         row = db.execute('SELECT data FROM settings WHERE id=1').fetchone()
         if not row:

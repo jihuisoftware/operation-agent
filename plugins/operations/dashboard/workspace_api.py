@@ -30,7 +30,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
         '/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile',
         '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces',
         '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary',
-        '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/worker/revalidate',
+        '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/workspaces/worker/revalidate',
     )):
         return None
     try:
@@ -38,7 +38,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     if (scope['archived'] or scope['business_archived']) and method not in {'GET', 'HEAD'} and not path.endswith((
-        '/workspaces', '/workspaces/worker/poll', '/workspaces/selection', '/resolve',
+        '/workspaces', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/resolve',
     )):
         raise HTTPException(409, '已归档内容为只读')
     return scope['business_id'], scope['id']
@@ -73,6 +73,8 @@ def catalog():
     from ..business_assistant import KEY
     result=directory.catalog()
     with directory.connection() as db:
+        saved = db.execute("SELECT data FROM preferences WHERE id='pull_platforms'").fetchone()
+        result['pull_platforms'] = json.loads(saved[0]) if saved else None
         for account in result['accounts']:
             account['manual_platforms'] = pages(db, account['id'])
         profiles={row[0]:json.loads(row[1]) for row in db.execute(
@@ -82,6 +84,18 @@ def catalog():
         if item['id'] in profiles:
             item['assistant']=profiles[item['id']]
     return {**result, 'last_stop': stop_receipt(directory)}
+
+
+@router.put('/workspaces/pull-platforms')
+def save_pull_platforms(body: dict):
+    """A manual inbox preference, independent of the active topic's authorization."""
+    from ..policy import valid_notification_platforms
+    platforms = body.get('platforms')
+    if not valid_notification_platforms(platforms):
+        raise HTTPException(400, '接收平台选择无效')
+    with Workspaces().connection() as db:
+        db.execute("INSERT OR REPLACE INTO preferences VALUES ('pull_platforms',?)", (json.dumps(platforms),))
+    return {'pull_platforms': platforms}
 
 
 @router.put('/workspaces/selection')

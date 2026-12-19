@@ -13,7 +13,7 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
   const generation = useRef(0)
   useEffect(() => {
     let active = true
-    generation.current += 1
+    generation.current++
     setValue(null)
     setError('')
     setBusy(false)
@@ -31,7 +31,7 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
     )
     return () => {
       active = false
-      generation.current += 1
+      generation.current++
     }
   }, [ctx])
   const save = async () => {
@@ -64,7 +64,7 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
     <section aria-label="内容审核策略" className="space-y-3 rounded border p-3">
       <h3 className="font-medium">内容审核策略</h3>
       <p className="text-sm text-muted-foreground">
-        独立保存，仅适用于后续 AI 新稿。手写稿仍需人工审核，历史稿件需逐篇复检。自动通过后进入下一个发布时段。
+        独立保存，仅适用于后续 AI 新稿。手写稿仍需人工审核，历史稿件需逐篇复检。自动通过后按账号发布设置排期。
       </p>
       {value && (
         <>
@@ -73,9 +73,9 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
             <select
               aria-label="审核模式"
               className="rounded border bg-background p-2"
-              value={value.mode}
               disabled={busy}
               onChange={e => { onDirty?.(true); setValue({ ...value, mode: e.target.value as ReviewPolicy['mode'] }) }}
+              value={value.mode}
             >
               <option value="manual">始终人工审核</option>
               <option value="automatic">自动检查通过后放行</option>
@@ -87,12 +87,12 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
               自动放行门槛（正文与图片分别达标）
               <input
                 aria-label="自动放行门槛"
-                type="number"
-                min={0}
-                max={100}
-                value={value.threshold}
                 disabled={busy}
+                max={100}
+                min={0}
                 onChange={e => { onDirty?.(true); setValue({ ...value, threshold: Number(e.target.value) }) }}
+                type="number"
+                value={value.threshold}
               />
             </label>
           )}
@@ -161,7 +161,7 @@ export function ContentReviewDecision({
     }
   }
   return (
-    <section className="space-y-2" aria-label="自动审核结果">
+    <section aria-label="自动审核结果" className="space-y-2">
       {decision && (
         <>
           <p>{row.release?.state === 'scheduled' ? '审核已通过，等待排期执行' : decision.reason}</p>
@@ -174,12 +174,12 @@ export function ContentReviewDecision({
         </>
       )}
       {decision?.approved && !row.publication_state && (
-        <Button disabled={busy} variant="outline" onClick={() => void manual()}>
+        <Button disabled={busy} onClick={() => void manual()} variant="outline">
           转人工审核
         </Button>
       )}
       {!row.manual && !row.publication_state && (!row.release || row.release.state === 'cancelled') && (
-        <Button disabled={busy} variant="outline" onClick={() => void recheck()}>
+        <Button disabled={busy} onClick={() => void recheck()} variant="outline">
           {busy ? '正在检查…' : '重新检查并应用当前策略'}
         </Button>
       )}

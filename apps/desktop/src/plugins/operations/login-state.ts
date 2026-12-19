@@ -5,6 +5,7 @@ export interface LoginObservation {
   state: 'logged_in' | 'logged_out' | 'verification' | 'unknown'
   account_id: string
   loading?: boolean
+  signal?: 'login_button' | 'login_panel' | 'expired' | 'blank' | 'unreadable' | 'timeout'
 }
 export interface PlatformLogin {
   capabilities?:string[]
@@ -25,6 +26,7 @@ export interface PlatformLogins {
   worker_online: boolean
 }
 export interface LoginRequest {
+  openOnly?: boolean
   owner: LoginOwner
   platform: string
   url: string

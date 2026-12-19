@@ -6,7 +6,12 @@ DefaultDirName={localappdata}\Programs\HermesOperations
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 OutputBaseFilename=Operations-Agent-{#AppVersion}-Windows-x64-Setup
+#ifdef Compact
+Compression=lzma2/fast
+SolidCompression=yes
+#else
 Compression=lzma2
+#endif
 UninstallDisplayIcon={app}\{#DesktopExe}
 
 [Files]

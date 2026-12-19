@@ -53,7 +53,7 @@ def account(store, policy):
     return identity, scope
 
 
-def review(store, identity, body, *, automatic=None):
+def review(store, identity, body, *, automatic=None, preview_at=None):
     if 'publish_at' in body:
         raise ValueError('稿件改为按账号自动排期，请刷新后重新审核')
     if type(body.get('expected_revision')) is not int or body['expected_revision'] < 0:
@@ -113,7 +113,9 @@ def review(store, identity, body, *, automatic=None):
             from .account_calendar import account_key
             if scope != account_key(store,db):
                 raise ValueError('关联账号已变化，请重新审核')
-        assign(store, db, policy, now, value)
+        assign(store, db, policy, now, value, preview_at=preview_at)
+        if preview_at and (not value['publish_at'] or datetime.fromisoformat(value['publish_at']) <= now):
+            raise ValueError('确认的发布时间已失效，请重新预览')
         if 'confirmed_sources' in body and source_signatures != body['confirmed_sources']:
             raise ValueError('资料依据已变化，请重新确认')
         confirmed = body.get('confirmed_target')

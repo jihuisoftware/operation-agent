@@ -1,7 +1,7 @@
 """Show current login observations separately from the durable manual-resume interlock."""
 import json
 
-from .execution_pause import account_key, block
+from .execution_pause import TRANSPORT_ERRORS, account_key, block
 
 AUTH_CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED'}
 
@@ -50,6 +50,10 @@ def describe(store, reason, db=None):
 
 
 def _wake_view(store, view, db):
+    if (view.get('id') and view.get('stage') == 'publish' and (view.get('slot') or '').startswith('content-release:')
+            and view.get('error_code') in TRANSPORT_ERRORS and not view.get('inherited')):
+        _release_view(view, db)
+        return view
     if not store.workspace:
         return view
     account = account_key(store, db)
@@ -60,3 +64,24 @@ def _wake_view(store, view, db):
         view.update(revalidation=status, historical_error=view.get('historical_error', view['error']),
                     error=view['error'] + '；账号已确认，等待手动继续')
     return view
+
+
+def _release_view(view, db):
+    from .publication_attempts import unsent_receipt
+    row = db.execute("""SELECT data FROM objects WHERE kind='execution_resume'
+                         AND json_extract(data,'$.id')=? ORDER BY rowid DESC LIMIT 1""", (view['id'],)).fetchone()
+    if row:
+        receipt = json.loads(row[0])
+        if receipt['state'] in ('checking', 'running'):
+            message = '正在检查账号并继续原稿件排期'
+        elif receipt['state'] == 'rejected':
+            message = '未能继续原稿件排期，请核对后手动继续。' + receipt['error']
+        elif view.get('state') != 'paused':
+            message = '原稿件已继续执行，请查看后续发布记录'
+        else:
+            return
+    elif unsent_receipt(view):
+        message = '网页操作中断。连接恢复后，调度器会核对提交记录、账号和排期，符合条件时自动继续一次。'
+    else:
+        return
+    view.update(historical_error=view['error'], error=message)

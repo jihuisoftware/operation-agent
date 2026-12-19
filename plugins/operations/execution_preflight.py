@@ -2,7 +2,7 @@
 import time
 from dataclasses import dataclass
 
-from .execution_pause import ExecutionPaused, account_key, block, clear_block, propagate
+from .execution_pause import TRANSPORT_ERRORS, ExecutionPaused, account_key, block, clear_block, propagate
 from .policy import local_day
 
 AUTH_CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED'}
@@ -11,7 +11,7 @@ AUTH_CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED'}
 def recoverable(reason):
     # A fresh account probe restores the executor, never the old submission.
     # Original uncertain actions remain fenced by manuscript/batch admission.
-    return reason.get('error_code') in AUTH_CODES | {'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED', 'SYSTEM_SUSPENDED'}
+    return reason.get('error_code') in AUTH_CODES | TRANSPORT_ERRORS
 
 
 def _snapshot(store, version, db, *, login_check=False):
@@ -37,7 +37,9 @@ def verify_for_start(store, version):
     if current and current['state'] == 'paused':
         raise ExecutionPaused(current)
     from .web_control import release_for_task
-    release_for_task(store)
+    # Resume already handled ownership before its probe. A later takeover must win.
+    if not getattr(store, 'resume_key', None):
+        release_for_task(store)
     old = block(store)
     if not old or not recoverable(old):
         return None

@@ -78,9 +78,13 @@ export async function receiveZhihu(command: BrowserCommand, guest: Guest, api: A
   await check()
   await navigateGuest(guest, 'https://www.zhihu.com/notifications', sleep, context, true)
   const identity = async () => {
-    return wait<string>(() => run(`(${zhihuAccount.toString()})(true)`), Boolean)
+    context.loginSignal = 'unreadable'
+    const current = await wait<string>(() => run(`(${zhihuAccount.toString()})(true)`), Boolean)
+    context.loginSignal = undefined
+    return current
   }
   const account = await identity()
+  await context.logLoginCheck?.('before', 'logged_in')
   const groups: Record<string, unknown[]> = {}
   for (const [source, label] of Object.entries(zhihuSources)) {
     if(!requested.includes(source))continue
@@ -89,7 +93,10 @@ export async function receiveZhihu(command: BrowserCommand, guest: Guest, api: A
     await wait(() => tab(true), Boolean)
     groups[source] = await wait(async () => await tab(false) ? run(`(${zhihuRows.toString()})()`) : null, Array.isArray)
   }
-  if (await identity() !== account) { throw new Error('知乎登录账号已变化，请重新接收') }
+  if (await identity() !== account) {
+    context.loginSignal = 'mismatch'
+    throw new Error('知乎登录账号已变化，请重新接收')
+  }
 
   return { notification_platform: 'zhihu', platform_identity: account, groups }
 }

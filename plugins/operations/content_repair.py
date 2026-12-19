@@ -1,15 +1,11 @@
-"""Idle, one-shot editorial repair of a daily draft, with normal review and release gates."""
+"""Bounded idle repairs of daily drafts, with normal review and release gates."""
 import logging
 
 from . import content_release, content_revision, review_policy
 from .outcomes import StageSkipped
-from .repair_queue import candidates
+from .repair_queue import MAX_REPAIRS, candidates
 
 LABELS = {'cover': '重做封面', 'text': '修订正文', 'check': '重新检查图文'}
-
-
-def repair_slot(draft):
-    return 'repair:' + (draft.get('revision_root_id') or draft['id'])
 
 
 def upcoming_repairs(store, version, policy, now):
@@ -24,9 +20,10 @@ def upcoming_repairs(store, version, policy, now):
     with store.connection() as db:
         if day_owner(db, day):
             return
-    for draft, kind, _ in candidates(store, day, version, policy, settings):
-        step = item(day, 'content_repair', repair_slot(draft), None)
-        step['intent'] = f"今日空闲时为“{draft['title']}”{LABELS[kind]}，复检通过后按当前规则排期。"
+    for draft, kind, _, slot, attempt in candidates(store, day, version, policy, settings):
+        step = item(day, 'content_repair', slot, None)
+        step['intent'] = (f"第 {attempt}/{MAX_REPAIRS} 次修复 · 今日空闲时为“{draft['title']}”"
+                          f"{LABELS[kind]}，复检通过后按当前规则排期。")
         yield step
 
 
@@ -40,8 +37,10 @@ def redesign(store, draft, proposed, version, feedback):
             if not no_image_model() or not unstarted(db, draft):
                 raise StageSkipped('组图需要人工核对，保留原稿')
     images = article_images(draft)
+    # A failed design is cached by request ID. Only deduplicate within this repair run.
     job = candidate(store, 'content', draft['id'], content_release.fingerprint(draft), proposed['title'],
-                    automatic=True, purpose='review-repair', previous=draft.get('designer_background_job'),
+                    automatic=True, purpose=f'review-repair:{store.current_run_id}',
+                    previous=draft.get('designer_background_job'),
                     manuscript_body=proposed['body'], feedback={**feedback, 'decision': 'redesign'})
     with store.connection() as db:
         verified(store, db, job, retained_images=images)
@@ -99,8 +98,8 @@ def repair_next(store, day, version, policy, settings, now):
     task = next(candidates(store, day, version, policy, settings), None)
     if not task:
         return
-    draft, kind, feedback = task
-    run = store.start_run(day, 'content_repair', repair_slot(draft), version)
+    draft, kind, feedback, slot, attempt = task
+    run = store.start_run(day, 'content_repair', slot, version)
     if not run:
         return
     try:
@@ -112,5 +111,5 @@ def repair_next(store, day, version, policy, settings, now):
     except Exception as exc:
         logging.getLogger(__name__).exception('Manuscript repair failed')
         state, reason = 'failed', str(exc)
-    detail = f"{LABELS[kind]} · {draft['title']} · {reason}"
+    detail = f"第 {attempt}/{MAX_REPAIRS} 次修复 · {LABELS[kind]} · {draft['title']} · {reason}"
     store.finish_run(run, state, detail[:1500])

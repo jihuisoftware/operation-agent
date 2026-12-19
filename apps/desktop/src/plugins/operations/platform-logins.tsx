@@ -1,6 +1,7 @@
 import { Badge, Button, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useState } from 'react'
 
+import { LoginHistory } from './login-history'
 import {
   $loginNavigation,
   $loginRequest,
@@ -92,8 +93,11 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
 
   return (
     <section className="space-y-3 text-sm">
-      <h2 className="font-medium">平台登录状态{data ? ` · ${attention} 个待检查或处理` : ''}</h2>
-      <p className="text-xs text-muted-foreground">登录和授权独立管理。执行前会再次核对账号与权限。</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium">平台登录状态{data ? ` · ${attention} 个待检查或处理` : ''}</h2>
+        <LoginHistory ctx={ctx} key={loginOwnerKey(owner)} owner={owner} platforms={data?.platforms ?? []} />
+      </div>
+      <p className="text-xs text-muted-foreground">已打开的平台每 2 秒自动检查，状态不变不重复记日志。点击「检查／登录」可立即核验。</p>
       {error && <p className="text-destructive">登录状态暂不可用：{error}</p>}
       {!data && !error && <p>正在读取登录状态…</p>}
       {data?.platforms.map(platform => (

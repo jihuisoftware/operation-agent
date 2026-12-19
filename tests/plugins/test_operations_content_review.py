@@ -198,10 +198,14 @@ def test_legacy_debug_publish_and_automatic_schedule_cannot_use_debug_permission
 
 
 def test_manual_reschedule_keeps_approval_and_rejects_stale_updates(manuscript):
+    from plugins.operations import assistant_calendar
     from plugins.operations.manual_schedule import change
     store, _, _, draft = manuscript
     due, _, release = approve(store, draft)
     new_time = due + timedelta(days=1, minutes=17)
+    with store.connection() as db:
+        proposed = assistant_calendar.inspect(store, draft['id'], new_time.isoformat(), db)
+    assert proposed['after'] == new_time.isoformat()
     body = {'expected_revision': release['revision'], 'content_revision': release['content_revision'],
             'publish_at': new_time.isoformat()}
     updated = change(store, draft['id'], body)
@@ -263,6 +267,7 @@ def test_scheduled_tick_keeps_original_time_after_quota_change(manuscript):
     from plugins.operations.account_calendar import drain
     store, policy, _, draft = manuscript
     due, _, release = approve(store, draft)
+    assert due == datetime.fromisoformat(release['reviewed_at']) + timedelta(minutes=5)
     updated = deepcopy(policy)
     updated['limits']['publish'] += 1
     version = store.configure(updated, 1)

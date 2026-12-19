@@ -1,6 +1,6 @@
 # 主动评论质量评测
 
-评测与生产共用主动评论入口。单轮 `AIAgent` 按当前运营提示词为 10 条原创候选笔记生成评论，可跳过不适合回应的笔记。每条生成的评论再交给独立的模型调用按固定维度评分。
+评测与生产共用主动评论入口。10 条原创候选笔记各自使用独立的 `AIAgent` 会话，按当前运营提示词生成评论，也可以跳过。会话可核对当前候选详情。评测未绑定真实账号，历史评论工具返回空列表。每条生成的评论再交给独立的模型调用按固定维度评分。
 
 ## 运行
 
@@ -10,15 +10,18 @@
 export HERMES_HOME="$HOME/hermes-operations-dev"
 export HERMES_RUNTIME_DIR="$HERMES_HOME/tools"
 source ./activate
-python evals/operations_comments/run.py --out /tmp/operations-comment-eval
+python evals/operations_comments/run.py \
+  --out "/tmp/operations-comment-eval-$(date +%Y%m%d-%H%M%S)"
 ```
 
-可用 `--topic`、`--audience`、`--goal`、`--style` 和 `--brand` 指定评测用运营上下文。默认结果目录中已有 `comments.jsonl` 或 `summary.json` 时会拒绝覆盖；请换一个新目录。
+示例用时间戳区分每次评测的结果目录，方便对比多次运行的结果。如果指定目录中已有 `comments.jsonl` 或 `summary.json`，脚本会拒绝覆盖。此时请换一个目录，或等一秒后重新执行上面的命令。
+
+可用 `--topic`、`--audience`、`--goal`、`--style` 和 `--brand` 指定评测用运营上下文。
 
 ## 隔离、费用与结果
 
 - 使用当前 Hermes 配置的模型路由和凭据。脚本在每次运行的临时目录中创建运营库和独立的用量库 `state.db`，运行结束后一起清理。评测调用的 Token 记录只写入临时用量库。
-- 一般最多进行 10 次评论生成和 10 次模型初评；没有生成评论的样本不再评审。模型路由自身的重试/回退也可能增加实际请求和费用。请先确认当前模型配置及预算。
+- 每条笔记最多进行 3 次生成阶段的模型迭代，包含工具返回后的追加请求。生成评论后再进行 1 次模型初评，10 条样本合计最多 40 次常规模型请求。跳过的样本不再评审。模型路由自身的重试/回退也可能增加实际请求和费用。请先确认当前模型配置及预算。
 - 不打开浏览器，不创建动作、不提交队列、不发布评论。所有候选笔记均为本地原创样本。
 - 评分前按生产规则检查评论文本与知识引用。模型返回空动作代表合法跳过。超长或空白评论、无效的知识引用计入生成错误。
 - `comments.jsonl` 保存逐条结果和待人工填写的 `human_review`。`summary.json` 分别统计合法跳过（`skipped_cases`）、生成错误（`generation_errors`）、评审错误（`judge_errors`），并汇总有效评分和疑问标点比例。

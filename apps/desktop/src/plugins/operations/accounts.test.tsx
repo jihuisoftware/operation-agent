@@ -18,11 +18,12 @@ const initial = { connectionId: 'local', profile: 'one' }
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   owner.set(initial)
   $workspaces.set({})
 })
 
-function setup() {
+function setup(url = 'https://example.org/blog') {
   $workspaces.set({
     [ownerKey(initial)]: {
       selected: { business_id: 'b', topic_id: 't' },
@@ -40,7 +41,7 @@ function setup() {
     }
 
     if (path === '/workspaces') {
-      return { manual_platforms: [{ id: 'manual-1', name: 'example.org', url: 'https://example.org/blog' }] }
+      return { manual_platforms: [{ id: 'manual-1', name: 'example.org', url }] }
     }
 
     return { worker_online: false, platforms: [] }
@@ -105,4 +106,28 @@ it('shows account status independently and rebinds requests when the Profile cha
     })
   )
   expect(screen.queryByText('example.org')).toBeNull()
+})
+
+it('loads the saved site icon by origin, reuses it after a remount and falls back on a broken image', async () => {
+  const image = 'data:image/png;base64,iVBORw0KGgo='
+  const resolveFavicon = vi.fn(async () => image)
+  vi.stubGlobal('hermesDesktop', { resolveFavicon })
+  const url = 'https://douban.com.example.org/blog?view=personal#private'
+
+  const rest = setup(url)
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: url } })
+  expect(resolveFavicon).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+  const row = (await screen.findByRole('button', { name: 'example.org打开／登录' })).parentElement!
+  await waitFor(() => expect(row.querySelector('img')?.src).toBe(image))
+  expect(resolveFavicon).toHaveBeenCalledWith('https://douban.com.example.org')
+  cleanup()
+  render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
+  const restored = (await screen.findByRole('button', { name: 'example.org打开／登录' })).parentElement!
+  expect(restored.querySelector('img')?.src).toBe(image)
+  expect(resolveFavicon).toHaveBeenCalledTimes(1)
+  fireEvent.error(restored.querySelector('img')!)
+  expect(restored.querySelector('img')).toBeNull()
+  expect(restored.querySelector('.codicon-globe')).toBeTruthy()
 })

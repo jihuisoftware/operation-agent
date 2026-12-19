@@ -60,6 +60,8 @@ def test_explicit_recheck_schedules_once_and_cancellation_cannot_rearm(manuscrip
     result=automatic_review.recheck(store,draft['id'],body)
     assert result['decision']['approved']
     assert result['release']['reviewer']=='automatic'
+    release = result['release']
+    assert datetime.fromisoformat(release['publish_at']) == datetime.fromisoformat(release['reviewed_at']) + timedelta(minutes=5)
     assert datetime.fromisoformat(result['release']['publish_at']) > datetime.now(UTC)
     assert automatic_review.recheck(store,draft['id'],body)==result
     content_release.cancel(store,draft['id'],result['release']['revision'])
@@ -156,7 +158,7 @@ def calendar_settings(store,slots,zone):
     with store.connection() as db:
         current=account_calendar.settings(store,db,store.policy()[1])
         account=account_calendar.account_key(store,db)
-    account_calendar.configure(store,{**current,'account':account,'timezone':zone,'slots':slots})
+    account_calendar.configure(store,{**current,'account':account,'timezone':zone,'slots':slots,'mode':'fixed'})
 
 
 def test_next_slot_respects_timezone_existing_booking_and_capacity(manuscript):
@@ -189,7 +191,7 @@ def test_production_failure_retains_a_manual_review_decision(manuscript, monkeyp
     from plugins.operations.model_errors import ModelServiceUnavailable
     def fail(*args): raise ModelServiceUnavailable('模型超时')
     monkeypatch.setattr('plugins.operations.content_recovery.review',fail)
-    result=automatic_review.finish_production(store,policy,day,1,draft,[])
+    result=automatic_review.finish_production(store,policy,day,1,draft,[],session=None)
     assert result['ready'] is False and '模型超时' in result['reason']
     assert not result['automatic_review']['approved']
     assert content_release.manuscript(store,draft['id'])['body']==draft['body']
@@ -291,7 +293,7 @@ def test_new_quality_failure_cannot_reuse_an_old_pass_for_auto_release(manuscrip
     def fail(*a): raise ValueError('达到每日或本轮模型调用额度')
     monkeypatch.setattr('plugins.operations.content_recovery.review',fail)
     monkeypatch.setattr('plugins.operations.visual_review.for_content',lambda *a:pytest.fail('no model call after budget failure'))
-    result=automatic_review.finish_production(store,policy,day,1,draft,[])
+    result=automatic_review.finish_production(store,policy,day,1,draft,[],session=None)
     assert not result['automatic_review']['approved']
     automatic_schedule.schedule_pending(store, datetime.now(UTC))
     with store.connection() as db:

@@ -78,7 +78,16 @@ export function Favicon({
   return (
     <span className={cn('inline-grid size-full place-items-center', className)} title={title}>
       {icon ? (
-        <img alt="" aria-hidden className="size-full object-contain" src={icon} />
+        <img
+          alt=""
+          aria-hidden
+          className="size-full object-contain"
+          onError={() => {
+            if (url) { resolved.set(url, '') }
+            setIcon('')
+          }}
+          src={icon}
+        />
       ) : pending ? (
         <Loader2 aria-hidden className="h-1/2 w-1/2 animate-spin opacity-60" />
       ) : (

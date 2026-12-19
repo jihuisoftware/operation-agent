@@ -28,7 +28,10 @@ def browser(store, kind, payload, action_id=None):
             admitted = bool(command['worker'])
         result = command["result"]
         if result.get("error_code") in CODES:
-            pause(store, result)
+            # Expiry and acknowledgement already recorded the owning command's
+            # interruption. Replaying it here could overwrite a newer failure.
+            if not result.get("cause_command_id"):
+                pause(store, {**result, "cause_command_id": command_id})
             raise ExecutionPaused(result)
         if command["state"] == "done":
             if result.get("error"):
@@ -154,7 +157,7 @@ def interact(store, policy, day, version, *, kinds=("comment",)):
         candidates = owned_candidates(store, kind, candidates)
         if not candidates:
             continue
-        proposals = generate_proposals(store, policy, day, kind, candidates)
+        proposals = generate_proposals(store, policy, day, kind, candidates, account=account)
         by_id = {item["id"]: item for item in candidates}
         chosen = {p.get("id") for p in proposals.get("actions", [])}
         for item in candidates:

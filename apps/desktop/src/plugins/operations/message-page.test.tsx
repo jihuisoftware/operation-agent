@@ -1,10 +1,26 @@
-import type { PluginContext } from '@hermes/plugin-sdk'
+import { host, type PluginContext, type PluginStorage } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { SectionPage } from './section-page'
 
-afterEach(cleanup)
+import { SectionPage } from './section-page'
+import { $workspaces, loadWorkspaces } from './workspace-state'
+
+afterEach(() => {
+  cleanup()
+  $workspaces.set({})
+})
+
+function messageContext(rest: unknown, saved = new Map<string, unknown>()) {
+  const storage: PluginStorage = {
+    get: <T,>(key: string, fallback: T) => saved.has(key) ? saved.get(key) as T : fallback,
+    set: (key, value) => saved.set(key, value),
+    remove: key => saved.delete(key)
+  }
+
+  return { rest, storage } as PluginContext
+}
+
 function Address() {
   return <output aria-label="地址">{useLocation().search}</output>
 }
@@ -14,7 +30,7 @@ it.each([
   ['dm', 'source', 'dm'],
   ['follow', 'source', 'follow']
 ])('opens legacy %s at the matching filter and scope', async (old, key, value) => {
-  const ctx = { rest: vi.fn(async () => ({ total: 0, items: [], next: null })) } as unknown as PluginContext
+  const ctx = messageContext(vi.fn(async () => ({ total: 0, items: [], next: null })))
   render(
     <MemoryRouter initialEntries={['/interactions?tab=' + old + '&business_id=b&topic_id=t']}>
       <SectionPage ctx={ctx} section="interactions" />
@@ -28,7 +44,7 @@ it.each([
 
 it('redirects the former review tab to scoped task history and retains its selected action', async () => {
   const { Route, Routes } = await import('react-router')
-  const ctx = { rest: vi.fn() } as unknown as PluginContext
+  const ctx = messageContext(vi.fn())
   render(<MemoryRouter initialEntries={['/interactions?tab=unverified&business_id=b&topic_id=t&action=a']}>
     <Routes><Route path="/interactions" element={<SectionPage ctx={ctx} section="interactions" />} />
       <Route path="/cron" element={<Address />} /></Routes></MemoryRouter>)
@@ -46,7 +62,7 @@ it('shows a follow proposal for review and requires approval for a no-op', async
     return path === '/messages/fan' ? msg() : {total:1,items:[msg()],next:null}
   })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=follow&record=fan']}>
-    <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/></MemoryRouter>)
+    <SectionPage ctx={messageContext(rest)} section="interactions"/></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button',{name:'审核通过'}))
   await waitFor(()=>expect(rest).toHaveBeenCalledWith('/messages/fan',expect.objectContaining({body:{operation:'approve',revision:'2:'}})))
   expect(await screen.findByText(/新增关注 · 已处理/)).toBeTruthy()
@@ -57,7 +73,7 @@ it('shows a shared message with its handling topic and keeps handling in that to
     revision: '1:', created: '2026-11-27T01:00:00Z', read_only: true, owner_topic: '主题甲' }
   const rest = vi.fn(async (path: string) => path === '/messages/shared' ? row : { total: 1, items: [row], next: null })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /主题甲.*开门时间/ }))
   expect(await screen.findByText('此消息由「主题甲」处理，可切换到该主题办理。')).toBeTruthy()
@@ -68,7 +84,7 @@ it('shows a shared message with its handling topic and keeps handling in that to
 it('offers the three notification sources and filters likes separately from private messages', async () => {
   const rest = vi.fn(async () => ({ total: 0, items: [], next: null }))
   render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   const source = await screen.findByLabelText('来源')
   expect([...source.querySelectorAll('option')].map(option => option.textContent)).toEqual(['全部', '评论和 @', '赞和收藏', '新增关注'])
@@ -85,7 +101,7 @@ it('switches status from the top navigation and restores passive notifications u
     return { total: items.length, items, next: null }
   })
   render(<MemoryRouter initialEntries={['/interactions?platform=zhihu']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   await screen.findByRole('button', { name: /一个赞/ })
   fireEvent.click(screen.getByRole('button', { name: '待审核' }))
@@ -102,7 +118,7 @@ it('filters the display independently of the checked sync platforms', async () =
   const rest = vi.fn(async (path: string) => path.startsWith('/messages?')
     ? { total: 0, items: [], next: null } : { follow: 2, reaction: 1, reply: 0 })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   fireEvent.change(await screen.findByLabelText('平台'), { target: { value: 'xiaohongshu' } })
   await waitFor(() => expect(rest.mock.calls.some(([path]) => path.includes('platform=xiaohongshu'))).toBe(true))
@@ -118,19 +134,179 @@ it('filters the display independently of the checked sync platforms', async () =
   ])
 })
 
+it('keeps the local selection when the connected backend predates saved platform choices', async () => {
+  const saved = new Map<string, unknown>()
+
+  const rest = vi.fn(async (path: string, options?: { body: { platform: string } }) => {
+    if (path.startsWith('/messages?')) { return { total: 0, items: [], next: null } }
+
+    if (options?.body.platform === 'weibo') { throw new Error('网页暂不可用') }
+
+    return { reply: 1 }
+  })
+
+  const open = async () => {
+    const view = render(<MemoryRouter initialEntries={['/interactions?tab=messages&platform=xiaohongshu']}>
+      <SectionPage ctx={messageContext(rest, saved)} section="interactions" />
+    </MemoryRouter>)
+
+    fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+
+    return view
+  }
+
+  const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name })
+  const first = await open()
+  expect(box('小红书').checked).toBe(true)
+  fireEvent.click(box('小红书'))
+  fireEvent.click(box('微博'))
+  fireEvent.click(box('知乎'))
+  first.unmount()
+
+  const second = await open()
+  expect(box('小红书').checked).toBe(false)
+  expect(box('微博').checked).toBe(true)
+  expect(box('知乎').checked).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '接收平台通知' }))
+  await screen.findByText(/微博接收失败.*知乎 · 评论和 @ 1 条/)
+  expect(rest.mock.calls.filter(([path]) => path === '/messages/sync-notifications')
+    .map(([, options]) => options?.body.platform)).toEqual(['weibo', 'zhihu'])
+  second.unmount()
+
+  const third = await open()
+  expect(box('微博').checked).toBe(true)
+  fireEvent.click(box('微博'))
+  fireEvent.click(box('知乎'))
+  third.unmount()
+
+  await open()
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '接收平台通知' }).disabled).toBe(true)
+})
+
+it('restores confirmed choices with a fresh renderer store and serializes rapid changes', async () => {
+  let platforms: string[] | null = ['weibo']
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const writes: string[][] = []
+
+  const rest = vi.fn(async (path: string, options?: { body: { platforms: string[] } }) => {
+    if (path === '/workspaces') {
+      return { businesses: [], accounts: [], topics: [], pull_platforms: platforms }
+    }
+
+    if (path === '/workspaces/pull-platforms') {
+      const next = options!.body.platforms
+      writes.push(next)
+
+      if (writes.length === 1) { await pending }
+      platforms = next
+
+      return { pull_platforms: next }
+    }
+
+    return { total: 0, items: [] }
+  })
+
+  const open = async () => {
+    const ctx = messageContext(rest)
+    await loadWorkspaces(ctx, host.state.requestOwner.get())
+
+    const view = render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+      <SectionPage ctx={ctx} section="interactions" />
+    </MemoryRouter>)
+
+    fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+
+    return view
+  }
+
+  const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name })
+  const first = await open()
+  expect(box('微博').checked).toBe(true)
+  expect(box('小红书').checked).toBe(false)
+  fireEvent.click(box('知乎'))
+  await waitFor(() => expect(writes).toEqual([['weibo', 'zhihu']]))
+  fireEvent.click(box('微博'))
+  expect(box('微博').checked).toBe(false)
+  expect(writes).toHaveLength(1)
+  first.unmount()
+  release()
+  await waitFor(() => expect(platforms).toEqual(['zhihu']))
+  $workspaces.set({})
+  const second = await open()
+  expect(box('知乎').checked).toBe(true)
+  fireEvent.click(box('知乎'))
+  await waitFor(() => expect(platforms).toEqual([]))
+  second.unmount()
+  $workspaces.set({})
+  await open()
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
+  expect(writes).toEqual([['weibo', 'zhihu'], ['zhihu'], []])
+})
+
+it('restores the last confirmed choice if the server cannot save a change', async () => {
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') {
+      return { businesses: [], accounts: [], topics: [], pull_platforms: [] }
+    }
+
+    if (path === '/workspaces/pull-platforms') { throw new Error('暂时离线') }
+
+    return { total: 0, items: [] }
+  })
+
+  const ctx = messageContext(rest)
+  await loadWorkspaces(ctx, host.state.requestOwner.get())
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={ctx} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+  fireEvent.click(screen.getByRole('checkbox', { name: '微博' }))
+  await screen.findByText(/接收平台保存失败/)
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '接收平台通知' }).disabled).toBe(true)
+})
+
+it('receives Weibo on explicit selection and keeps its notifications out of bulk actions', async () => {
+  const row = { id: 'wb', platform: 'weibo', kind: 'reply', state: 'manual', text: '微博评论', account: '123', revision: '1:' }
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/messages/sync-notifications') return { reply: 1, warning: '未能核对赞' }
+    if (path === '/messages/wb') return row
+    return { total: 1, items: [row], next: null }
+  })
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.change(await screen.findByLabelText('平台'), { target: { value: 'weibo' } })
+  fireEvent.click(screen.getByLabelText('选择拉取平台'))
+  fireEvent.click(screen.getByRole('checkbox', { name: '小红书' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '微博' }))
+  fireEvent.click(screen.getByRole('button', { name: '接收平台通知' }))
+  await screen.findByText(/微博 · 评论和 @ 1 条.*未能核对赞/)
+  expect(rest.mock.calls.filter(([path]) => path === '/messages/sync-notifications')).toEqual([
+    ['/messages/sync-notifications', expect.objectContaining({ body: { platform: 'weibo' } })]
+  ])
+  expect(rest.mock.calls.some(([path]) => path.includes('platform=weibo'))).toBe(true)
+  expect(screen.queryByRole('button', { name: '一键互动生成' })).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: /微博评论/ }))
+  await screen.findByText(/平台账号 · 123/)
+  expect(screen.queryByRole('button', { name: '人工接手对话' })).toBeNull()
+})
+
 it('receives both checked platforms even when the first reports an error', async () => {
   const rest = vi.fn(async (path: string, options?: { body: { platform: string } }) => {
     if (path.startsWith('/messages?')) return { total: 0, items: [], next: null }
-    if (options?.body.platform === 'xiaohongshu') throw new Error('网页暂不可用')
+    if (options?.body.platform === 'xiaohongshu') throw new Error(`Error invoking remote method 'hermes:api': Error: 400: {"detail":"网页暂不可用"}`)
     return { follow: 0, reaction: 1, reply: 2 }
   })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   fireEvent.click(await screen.findByLabelText('选择拉取平台'))
   fireEvent.click(screen.getByRole('checkbox', { name: '知乎' }))
   fireEvent.click(screen.getByRole('button', { name: '接收平台通知' }))
-  await screen.findByText(/小红书接收失败.*知乎 · 评论和 @ 2 条/)
+  await screen.findByText(/小红书接收失败 · 网页暂不可用；知乎 · 评论和 @ 2 条/)
   expect(rest.mock.calls.filter(([path]) => path === '/messages/sync-notifications')
     .map(([, options]) => options?.body.platform)).toEqual(['xiaohongshu', 'zhihu'])
 })
@@ -154,7 +330,7 @@ it('generates pending notifications across pages for the chosen platform and ope
       : {items:[message('two','follow')], total:4, next:null}
   })
   render(<MemoryRouter initialEntries={['/interactions?tab=messages&platform=zhihu']}>
-    <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions"/><Address/>
+    <SectionPage ctx={messageContext(rest)} section="interactions"/><Address/>
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('button',{name:'一键互动生成'}))
   await screen.findByText('已生成 2 条互动方案，请审核。')
@@ -169,7 +345,7 @@ it('expands details beneath the selected message and keeps the summaries in orde
   const rest = vi.fn(async (path: string) =>
     path.startsWith('/messages?') ? {items, total:3, next:null} : items[Number(path.split('/').at(-1))])
   render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
-    <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   const first = await screen.findByRole('button', {name:/第一条/})
   const second = screen.getByRole('button', {name:/第二条/})
@@ -204,7 +380,7 @@ it('approves the current topic’s pending proposals across pages without execut
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   try {
     render(<MemoryRouter initialEntries={['/interactions?platform=zhihu&state=flow_review']}>
-      <SectionPage ctx={{rest} as unknown as PluginContext} section="interactions" />
+      <SectionPage ctx={messageContext(rest)} section="interactions" />
     </MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', {name:'一键通过'}))
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('2 条待审核方案')))
@@ -243,7 +419,7 @@ it('executes only approved proposals from the pending execution tab', async () =
   try {
     render(
       <MemoryRouter initialEntries={['/interactions?state=flow_execute']}>
-        <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+        <SectionPage ctx={messageContext(rest)} section="interactions" />
         <Address />
       </MemoryRouter>
     )
@@ -269,7 +445,7 @@ it('jumps to a numbered message page and resets to the first page after filterin
       total:21, page, total_pages:3, next:null}
   })
   render(<MemoryRouter initialEntries={['/interactions']}>
-    <SectionPage ctx={{ rest } as unknown as PluginContext} section="interactions" />
+    <SectionPage ctx={messageContext(rest)} section="interactions" />
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', {name:'末页'}))
   await screen.findByText('当前消息页 3')

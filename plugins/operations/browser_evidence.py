@@ -121,6 +121,9 @@ def record_step(store, command_id, worker, body):
             db.execute("INSERT OR IGNORE INTO objects VALUES (?, 'browser_evidence', ?, ?)",
                        (shot[0], encoded({'image': shot[1], 'command_id': command_id}), now_iso()))
             data['evidence_id'] = shot[0]
+        if name == 'account' and phase == 'completed' and not data.get('late_evidence'):
+            from .login_history import account_step
+            account_step(store, db, command, data.get('result'))
         db.execute("INSERT INTO objects VALUES (?, 'browser_step', ?, ?)", (key, encoded(data), now_iso()))
         db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'browser_step', ?)", (now_iso(), encoded(data)))
     return data

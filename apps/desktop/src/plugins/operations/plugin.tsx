@@ -15,6 +15,7 @@ import {
 import { createRoot } from 'react-dom/client'
 
 import { AccountsPage } from './accounts'
+import { analysisSamplesZh } from './analysis-samples-zh'
 import { AssistantCards } from './assistant-cards'
 import { AssistantHome } from './assistant-home'
 import { registerAssistantRefresh } from './assistant-refresh'
@@ -48,7 +49,7 @@ export default {
   name: '每日自动运营',
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
-    ctx.i18n.register({ zh: { platformResearch: platformResearchZh } })
+    ctx.i18n.register({ zh: { platformResearch: platformResearchZh, analysisSamples: analysisSamplesZh } })
     registerAssistantRefresh(ctx)
     ctx.register({
       id: 'assistant-home',

@@ -62,15 +62,19 @@ def stored_policy(value):
     return result
 
 
+def valid_notification_platforms(platforms):
+    return (isinstance(platforms, list)
+            and all(p in ("xiaohongshu", "zhihu", "weibo") for p in platforms)
+            and len(set(platforms)) == len(platforms))
+
+
 def validate_policy(value):
     if not isinstance(value, dict) or set(value) - set(DEFAULT):
         raise ValueError("未知运营配置字段")
     if value.get('schema_version', 5) != 5:
         raise ValueError('不支持旧运营规则，请重新配置')
     result = deepcopy(stored_policy(value))
-    platforms = result['notification_platforms']
-    if (not isinstance(platforms, list) or any(p not in ('xiaohongshu', 'zhihu') for p in platforms)
-            or len(set(platforms)) != len(platforms) or type(result['receive_reactions']) is not bool):
+    if not valid_notification_platforms(result['notification_platforms']) or type(result['receive_reactions']) is not bool:
         raise ValueError('通知接收配置无效')
     receive = result['receive']
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or

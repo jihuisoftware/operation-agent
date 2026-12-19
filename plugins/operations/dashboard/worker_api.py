@@ -24,9 +24,15 @@ def poll(body: dict):
         control = control_state(store, db, worker)
         from plugins.operations.batch_cancellation import worker_commands
         cancellations = worker_commands(db, worker)
-    from plugins.operations.execution_pause import block
-    return {"command": command, 'cancel_commands': cancellations, "execution_block": block(store), 'takeover': control, "latest_report": dict(report) if report else None,
+    from plugins.operations.execution_pause import dispatch_block
+    return {"command": command, 'cancel_commands': cancellations, "execution_block": dispatch_block(store), 'takeover': control, "latest_report": dict(report) if report else None,
             'publication_notices': [{**json.loads(n['data']), 'id': n['id']} for n in notices]}
+
+
+@router.post("/worker/login-check")
+def task_login_check(body: dict):
+    from ..login_history import task_check
+    return checked(lambda: task_check(Store(), body))
 
 
 @router.post("/worker/ack")
@@ -51,6 +57,12 @@ def take_idle_browser(body: dict):
 def platforms(worker: str | None = None):
     from plugins.operations.login_status import catalog
     return catalog(Store(), worker)
+
+
+@router.get("/platforms/login-history")
+def login_history(platform: str | None = None, before: int | None = None):
+    from ..login_history import history
+    return checked(lambda: history(Store(), platform, before))
 
 
 @router.post("/platforms/observe")

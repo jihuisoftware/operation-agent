@@ -158,11 +158,11 @@ def recheck(store, identity, body):
         store.release(token)
 
 
-def finish_production(store, policy, day, version, draft, sources):
+def finish_production(store, policy, day, version, draft, sources, session):
     from .content_recovery import review
     from .model_errors import ModelServiceUnavailable
     try:
-        result = review(store, policy, day, version, draft, sources)
+        result = review(store, policy, day, version, draft, sources, session)
     except (ValueError, ModelServiceUnavailable, TimeoutError, ConnectionError) as exc:
         settings = get(store)
         if policy.get('manual_confirmation') or settings['mode'] == 'manual' or getattr(store, 'debug_id', None):

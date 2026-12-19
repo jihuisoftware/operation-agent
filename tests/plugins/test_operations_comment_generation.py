@@ -11,7 +11,8 @@ def test_generation_uses_the_authorized_interaction_policy_and_candidate(monkeyp
         return authorized_policy
 
     def generate(store, policy, day, instruction, data, *, completion):
-        assert completion is complete
+        assert completion.func is complete
+        assert completion.keywords["access"].role == "comment"
         observed["generation"] = (store, policy, day, instruction, data)
         return {"actions": []}
 

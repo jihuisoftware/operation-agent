@@ -23,7 +23,7 @@ def frozen_store(tmp_path, monkeypatch):
     analytics.analyze(store, policy, day, 1)
     finding = {'view': 'content', 'dimension': '需求', 'title': '原批次结论', 'text': '原批次依据', 'scope': '这份文档',
                'counter': '反证待查', 'unknowns': '不外推', 'evidence_ids': ['source'], 'visibility': 'public'}
-    monkeypatch.setattr(industry, 'generate', lambda *_: {'findings': [finding]})
+    monkeypatch.setattr(industry, 'generate', lambda *_, **kwargs: {'findings': [finding]})
     industry.analyze(store, policy, day, 1)
     monkeypatch.setattr(topics, 'generate', lambda *_: {'topics': [{'title': '原批次题目', 'source_ids': ['source']}]})
     topics.generate_topics(store, policy, day, 1)

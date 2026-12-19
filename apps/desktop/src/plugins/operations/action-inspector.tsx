@@ -1,8 +1,29 @@
 import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, PreviewImage, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import type { RecordRow } from './types'
+
+interface ImageComparison {
+  asset_id: string
+  evidence_id?: string
+  position?: number
+  method?: 'pixels' | 'visual'
+  reference_only?: boolean
+  similarity?: number
+  pixels_equal?: boolean
+  error?: string
+  reason?: string
+}
+
+function comparisonLabel(item: ImageComparison) {
+  const methods = { pixels: '解码像素一致', visual: '视觉核对通过' }
+  const label = item.method && item.reference_only === false ? methods[item.method] : '仅作人工参考'
+  const score = item.similarity === undefined ? item.error : `相似度 ${(item.similarity * 100).toFixed(2)}%`
+  const pixels = item.pixels_equal === undefined || item.method === 'pixels' ? '' : `解码像素${item.pixels_equal ? '相同' : '不同'}`
+
+  return [label, score, pixels, item.reason].filter(Boolean).join(' · ')
+}
 
 interface FinalSnapshot {
   id?: string
@@ -40,9 +61,10 @@ function canRequestCheck(row: RecordRow) {
 }
 
 function IssueSummary({ detail, queueLabel }: { detail: Detail; queueLabel?: string }) {
-  if (queueLabel) return <p role="status" className="font-medium">{queueLabel}</p>
+  if (queueLabel) { return <p className="font-medium" role="status">{queueLabel}</p> }
+
   return <>
-      <div role="status" className="flex items-center gap-2"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
+      <div className="flex items-center gap-2" role="status"><Codicon name={detail.issue.kind === 'resolved' ? 'pass' : 'info'} /><strong>{detail.issue.title}</strong></div>
       <p className="text-sm text-muted-foreground">{detail.issue.help}</p>
       {detail.tracking.next_check_at && <p>{detail.tracking.state === 'checking' ? '正在只读核对' : detail.tracking.state === 'queued' ? '只读核对已排队' : `下次核对：${formatTimestamp(detail.tracking.next_check_at)}`} · 已核对 {detail.tracking.attempts || 0} 次</p>}
   </>
@@ -55,10 +77,17 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const observed = useRef('')
-  const refreshRef = useRef(refresh)
-  refreshRef.current = refresh
   const checking = ['queued', 'checking'].includes(detail?.tracking.state || '')
   const result = typeof row.result === 'string' ? JSON.parse(row.result) : row.result || {}
+
+  const refreshOnCheck = useEffectEvent(async (next: Detail) => {
+    const stamp = next.tracking.checked_at
+
+    if (!stamp || stamp === observed.current) { return }
+    observed.current = stamp
+
+    if (stamp !== result.last_check?.at || next.state !== row.state) { await refresh() }
+  })
 
   useEffect(() => {
     let active = true
@@ -74,11 +103,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
         if (active) {
           setDetail(next)
           setLoadError('')
-          const stamp = next.tracking.checked_at || ''
-          if (stamp && stamp !== observed.current) {
-            observed.current = stamp
-            if (stamp !== result.last_check?.at || next.state !== row.state) await refreshRef.current()
-          }
+          await refreshOnCheck(next)
         }
       } catch (reason) { if (active) { setLoadError(String(reason)) } }
       finally { loading = false }
@@ -105,11 +130,13 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
   const retry = async () => {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner, timeoutMs: PUBLICATION_RETRY_MS})
     } catch (reason) { setError(String(reason)) }
     finally {
       setRevision(n => n + 1)
+
       try { await refresh() } finally { setBusy(false) }
     }
   }
@@ -158,8 +185,8 @@ function SnapshotView({ ctx, owner, row, snapshot, result }: { ctx: PluginContex
           {snapshot.sources.length > 0 && <details><summary>引用来源（{snapshot.sources.length}）</summary>{snapshot.sources.map(source => <p className="break-all" key={source.id}>{source.title || source.id} · {source.url}</p>)}</details>}
           {result.actual && <div><h3 className="font-semibold">平台实际内容</h3><p>{result.actual.title}</p><p className="whitespace-pre-wrap">{result.actual.body}</p></div>}
           {result.checks && <details><summary>逐项核对结果</summary><LogView>{JSON.stringify(result.checks, null, 2)}</LogView></details>}
-          {result.checks?.images?.comparisons?.map((comparison: { asset_id: string; evidence_id?: string; similarity?: number; pixels_equal?: boolean; error?: string }, index: number) => <div className="space-y-2" key={index}>
-            <p>图片 {index + 1} · 仅作人工参考：{comparison.similarity !== undefined ? `相似度 ${(comparison.similarity * 100).toFixed(1)}% · 解码像素${comparison.pixels_equal ? '相同' : '不同'}` : comparison.error}</p>
+          {result.checks?.images?.comparisons?.map((comparison: ImageComparison, index: number) => <div className="space-y-2" key={index}>
+            <p>图片 {comparison.position ?? index + 1} · {comparisonLabel(comparison)}</p>
             <div className="grid grid-cols-2 gap-3"><figure><ProofImage ctx={ctx} owner={owner} path={image(comparison.asset_id)} /><figcaption>原图</figcaption></figure>{comparison.evidence_id && <figure><ProofImage ctx={ctx} owner={owner} path={`/browser-evidence/${encodeURIComponent(comparison.evidence_id)}`} /><figcaption>平台图参考缩略图</figcaption></figure>}</div>
           </div>)}
         </div>}

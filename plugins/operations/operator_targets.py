@@ -47,7 +47,8 @@ def account_identity(db, slot, platform):
 def target(store, db, stage, slot, policy, day):
     platforms, account, due, content_id = [], "", "", ""
     if stage in ("dm", "follow"):
-        platforms = policy.get("notification_platforms", [])
+        from .interaction.authorization import automated_platforms
+        platforms = automated_platforms(policy)
     elif stage in ("publish", "comments", "content"):
         platforms = ["xiaohongshu"]
     elif stage == "trial":

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
-import { useLoginObservation } from './use-login-observation'
+import { requestLoginCheck, useLoginObservation } from './use-login-observation'
 import { usePlatformLogin } from './use-platform-login'
 
 vi.mock('@hermes/plugin-sdk', async () => {
@@ -15,7 +15,9 @@ vi.mock('@hermes/plugin-sdk', async () => {
 })
 const owner = { connectionId: 'local', profile: 'one' }
 
-function fixture() {
+const connected = Symbol()
+
+function fixture(connection: () => symbol | null = () => connected) {
   const guest = window.document.createElement('div') as unknown as Guest
   window.document.body.append(guest)
   guest.getURL = vi.fn(() => 'https://www.xiaohongshu.com/explore')
@@ -25,20 +27,19 @@ function fixture() {
   const takeOver = vi.fn(async (): Promise<void> => undefined)
 
   const onStatus = vi.fn()
-  const onObservation = vi.fn()
 
   const openPage = async (request: { url: string }) => { await guest.loadURL(request.url) }
 
   function Monitor({ currentApi = api }: { currentApi?: Api }) {
     usePlatformLogin({ openPage, owner, worker: 'window', takeOver })
-    useLoginObservation({ api: currentApi, guest, worker: 'window', platform: 'xiaohongshu', onStatus, onObservation })
+    useLoginObservation({ api: currentApi, connection, guest, worker: 'window', platform: 'xiaohongshu', onStatus })
 
     return null
   }
 
   const view = render(<Monitor />)
 
-  return { guest, api, takeOver, onObservation, ...view, replaceApi: (currentApi: Api) => view.rerender(<Monitor currentApi={currentApi} />) }
+  return { guest, api, takeOver, ...view, replaceApi: (currentApi: Api) => view.rerender(<Monitor currentApi={currentApi} />) }
 }
 
 afterEach(() => {
@@ -52,13 +53,22 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('deduplicates unchanged DOM and sends one notification per login problem transition', async () => {
+it('polls ready guests but only reports changed automatic results and every manual request', async () => {
   vi.useFakeTimers()
   const { guest, api } = fixture()
   await act(async () => {
     guest.dispatchEvent(new Event('dom-ready'))
+    guest.dispatchEvent(new Event('did-stop-loading'))
+    await vi.advanceTimersByTimeAsync(60000)
   })
+  expect(vi.mocked(guest.executeJavaScript).mock.calls.length).toBeGreaterThan(1)
+  expect(api).toHaveBeenCalledTimes(1)
   expect(api).toHaveBeenCalledWith('/platforms/observe', {
+    worker: 'window', platform: 'xiaohongshu', state: 'logged_in', account_id: 'me'
+  })
+  await act(async () => { requestLoginCheck(guest); requestLoginCheck(guest) })
+  expect(api).toHaveBeenCalledWith('/platforms/observe', {
+    manual: true,
     worker: 'window',
     platform: 'xiaohongshu',
     state: 'logged_in',
@@ -67,12 +77,15 @@ it('deduplicates unchanged DOM and sends one notification per login problem tran
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60000)
   })
-  expect(api).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledTimes(3)
+  vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'next' })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(api).toHaveBeenLastCalledWith('/platforms/observe', expect.objectContaining({ account_id: 'next' }))
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_out', account_id: '' })
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60000)
   })
-  expect(api).toHaveBeenCalledTimes(2)
+  expect(api).toHaveBeenCalledTimes(5)
   expect(host.notify).toHaveBeenCalledTimes(1)
   expect(guest.loadURL).not.toHaveBeenCalled()
 })
@@ -113,6 +126,7 @@ it('drops an observation after navigation and does not navigate after its owner 
   )
   await act(async () => {
     guest.dispatchEvent(new Event('dom-ready'))
+    requestLoginCheck(guest)
   })
   await act(async () => {
     guest.dispatchEvent(new Event('did-start-loading'))
@@ -137,18 +151,20 @@ it('drops an observation after navigation and does not navigate after its owner 
   expect(guest.loadURL).not.toHaveBeenCalled()
 })
 
-it('reports a completed SPA login within two seconds without waiting for navigation', async () => {
+it('finishes a pending manual check after a transient SPA login prompt', async () => {
   vi.useFakeTimers()
   const { guest, api } = fixture()
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_out', account_id: '' })
   await act(async () => {
     guest.dispatchEvent(new Event('dom-ready'))
+    requestLoginCheck(guest)
   })
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'mine' })
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000)
   })
   expect(api).toHaveBeenLastCalledWith('/platforms/observe', {
+    manual: true,
     worker: 'window',
     platform: 'xiaohongshu',
     state: 'logged_in',
@@ -157,31 +173,34 @@ it('reports a completed SPA login within two seconds without waiting for navigat
   expect(guest.loadURL).not.toHaveBeenCalled()
 })
 
-it('continues checking an already loaded page after the API binding changes', async () => {
+it('resumes polling an already loaded page after the API binding changes', async () => {
   vi.useFakeTimers()
   const { guest, replaceApi } = fixture()
   await act(async () => { guest.dispatchEvent(new Event('dom-ready')) })
   const nextApi = vi.fn(async () => ({ ok: true })) as unknown as Api
   replaceApi(nextApi)
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(nextApi).toHaveBeenCalledTimes(1)
+  await act(async () => { requestLoginCheck(guest) })
   expect(nextApi).toHaveBeenCalledWith('/platforms/observe', {
-    worker: 'window', platform: 'xiaohongshu', state: 'logged_in', account_id: 'me'
+    manual: true, worker: 'window', platform: 'xiaohongshu', state: 'logged_in', account_id: 'me'
   })
 })
 
-it('resumes checks when loading stops without another dom-ready event', async () => {
+it('defers a requested check until loading stops without another dom-ready event', async () => {
   vi.useFakeTimers()
   const { guest, api } = fixture()
   await act(async () => { guest.dispatchEvent(new Event('dom-ready')) })
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'next' })
   await act(async () => {
     guest.dispatchEvent(new Event('did-start-loading'))
+    requestLoginCheck(guest)
     await vi.advanceTimersByTimeAsync(2000)
   })
-  expect(api).toHaveBeenCalledTimes(1)
+  expect(api).not.toHaveBeenCalled()
   await act(async () => { guest.dispatchEvent(new Event('did-stop-loading')) })
   expect(api).toHaveBeenLastCalledWith('/platforms/observe', {
-    worker: 'window', platform: 'xiaohongshu', state: 'logged_in', account_id: 'next'
+    manual: true, worker: 'window', platform: 'xiaohongshu', state: 'logged_in', account_id: 'next'
   })
 })
 
@@ -200,11 +219,10 @@ it('surfaces takeover failure without opening a page and permits a new authoriza
 
 it('does not persist a transient login button while the same account cookies are restored', async () => {
   vi.useFakeTimers()
-  const { guest, api, onObservation } = fixture()
+  const { guest, api } = fixture()
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_out', account_id: '' })
-  await act(async () => { guest.dispatchEvent(new Event('dom-ready')) })
+  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); requestLoginCheck(guest) })
   expect(api).not.toHaveBeenCalled()
-  expect(onObservation).not.toHaveBeenCalled()
   await act(async () => { await vi.advanceTimersByTimeAsync(2700) })
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'me' })
   await act(async () => { await vi.advanceTimersByTimeAsync(1300) })
@@ -216,13 +234,12 @@ it('does not persist a transient login button while the same account cookies are
 
 it.each(['logged_out', 'verification'] as const)('still reports stable %s evidence after confirmation', async state => {
   vi.useFakeTimers()
-  const { guest, api, onObservation } = fixture()
+  const { guest, api } = fixture()
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state, account_id: '' })
-  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); await vi.advanceTimersByTimeAsync(2999) })
+  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); requestLoginCheck(guest); await vi.advanceTimersByTimeAsync(2999) })
   expect(api).not.toHaveBeenCalled()
   await act(async () => { await vi.advanceTimersByTimeAsync(1001) })
-  expect(api).toHaveBeenCalledWith('/platforms/observe', { worker: 'window', platform: 'xiaohongshu', state, account_id: '' })
-  expect(onObservation).toHaveBeenCalledWith({ state, account_id: '' })
+  expect(api).toHaveBeenCalledWith('/platforms/observe', { manual: true, worker: 'window', platform: 'xiaohongshu', state, account_id: '' })
   expect(host.notify).toHaveBeenCalledTimes(1)
 })
 
@@ -230,11 +247,37 @@ it('does not combine negative evidence from different navigations into one logou
   vi.useFakeTimers()
   const { guest, api } = fixture()
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_out', account_id: '' })
-  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); await vi.advanceTimersByTimeAsync(2500) })
+  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); requestLoginCheck(guest); await vi.advanceTimersByTimeAsync(2500) })
   await act(async () => { guest.dispatchEvent(new Event('did-start-loading')); guest.dispatchEvent(new Event('dom-ready')); await vi.advanceTimersByTimeAsync(1500) })
   expect(api).not.toHaveBeenCalled()
   vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'me' })
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(api).toHaveBeenCalledTimes(1)
   expect(api).toHaveBeenLastCalledWith('/platforms/observe', expect.objectContaining({ state: 'logged_in' }))
+})
+
+it('holds manual checks until connected, then bounds automatic retries and refreshes on reconnect', async () => {
+  vi.useFakeTimers()
+  let session: symbol | null = null
+  const { api, guest } = fixture(() => session)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await act(async () => {
+    guest.dispatchEvent(new Event('dom-ready'))
+    requestLoginCheck(guest)
+  })
+  await advance(8000)
+  expect(api).not.toHaveBeenCalled()
+  session = Symbol()
+  await advance(4000)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledWith('/platforms/observe', expect.objectContaining({ manual: true }))
+  vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'next' })
+  vi.mocked(api).mockRejectedValue(new Error('执行窗口离线'))
+  await advance(90000)
+  expect(api).toHaveBeenCalledTimes(4)
+  session = Symbol()
+  vi.mocked(api).mockResolvedValue({ ok: true })
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(5)
+  expect(api).toHaveBeenLastCalledWith('/platforms/observe', expect.objectContaining({ account_id: 'next' }))
 })

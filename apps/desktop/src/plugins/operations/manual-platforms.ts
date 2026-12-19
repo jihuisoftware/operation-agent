@@ -47,6 +47,13 @@ export function platformAddress(input: string) {
   }
 }
 
+// Keep the original origin in the partition key when promoting a saved Weibo shortcut.
+export function weiboOrigin(page: ManualPlatform) {
+  const origin = platformAddress(page.url)?.origin
+
+  return origin === 'https://weibo.com' || origin === 'https://www.weibo.com' ? origin : undefined
+}
+
 export function resolvePlatform(input: string) {
   const value = input.trim()
   const address = platformAddress(value)

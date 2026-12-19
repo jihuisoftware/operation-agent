@@ -2,6 +2,7 @@ import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 
 import { AccountCalendar } from './account-calendar'
 import { AddPlatform, ManualPlatforms } from './manual-platform-controls'
+import { weiboOrigin } from './manual-platforms'
 import { PlatformLoginsPanel } from './platform-logins'
 import { $workspaces, ownerKey } from './workspace-state'
 
@@ -11,7 +12,7 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const account = state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)?.account
   const loginOwner = { ...owner, account_id: account }
   const business = state?.selected?.business_id
-  const pages = state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []
+  const pages = (state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
   const platformOwner = account && business ? { ...owner, account_id: account, business_id: business } : null
 
   return (

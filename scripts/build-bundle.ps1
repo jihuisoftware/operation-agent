@@ -1,6 +1,6 @@
 # Build the checked-out commit as a native Windows x64 MSIX. No uploads or channel promotion.
 # Run from a developer shell with Git and Python 3.11+; PM supplies the pinned build tools.
-param([switch]$Signed, [switch]$PrepareOnly)
+param([switch]$Signed, [switch]$PrepareOnly, [switch]$Compact)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -and $env:OS -ne 'Windows_NT') { throw 'This entry requires Windows x64.' }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -26,6 +26,7 @@ try {
   }
   $arguments = @('scripts/bundles/desktop.py', '--commit', $commit, '--variant', 'bundled', '--clean')
   if ($PrepareOnly) { $arguments += '--prepare-only' }
+  if ($Compact) { $arguments += '--compact-windows' }
   if ($Signed) { $arguments += @('--', '-c.forceCodeSigning=true') }
   & $python @arguments
   if ($LASTEXITCODE -ne 0) { throw "Windows bundle failed: $LASTEXITCODE" }

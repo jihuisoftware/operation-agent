@@ -118,6 +118,9 @@ def _tick(store, now, *, one_stage=False):
     with store.connection() as db:
         takeover = day_owner(db, day)
     permits_publish = takeover or nodes is None or any(node['id']=='publish' for node in eligible(store,day))
+    from .publication_recovery import retry_due
+    if permits_publish and one_stage and retry_due(store, policy, now, version):
+        return '本轮已处理暂停的图文排期'
     if permits_publish and publish_due(store, now) and one_stage:
         return '本轮已处理审核排期'
     from .operator_plan import steps
@@ -204,8 +207,12 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         store.finish_run(identity, state, detail)
     except ExecutionPaused as exc:
         store.finish_run(identity, 'paused', str(exc))
+        previous = getattr(store, 'report_phase', 'completed')
         store.report_phase = 'paused'
-        daily_report(store, day)
+        try:
+            daily_report(store, day)
+        finally:
+            store.report_phase = previous
     except AnalysisCancelled as exc:
         store.finish_run(identity, "cancelled", str(exc))
     except StageSkipped as exc:

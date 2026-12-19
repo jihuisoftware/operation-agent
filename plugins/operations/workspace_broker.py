@@ -1,6 +1,7 @@
 """Account workers heartbeat every owning topic and claim work in rotation."""
 import json
-import time
+
+from .worker_heartbeat import heartbeat
 
 
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False):
@@ -25,6 +26,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         start = cursor % len(topics)
         topics = topics[start:] + topics[:start]
     command, reports, notices, cancellations = None, [], [], []
+    heartbeat_topics = []
     for topic in topics:
         store = directory.store(topic['business_id'], topic['id'])
         if store.scope["run_epoch"] != catalog["run_epoch"]:
@@ -34,7 +36,8 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         with store.connection() as db:
             from .batch_cancellation import worker_commands
             cancellations.extend(worker_commands(db, worker))
-            db.execute('INSERT OR REPLACE INTO workers VALUES (?,?)', (worker, time.time()))
+            heartbeat(db, worker, wake_only)
+            heartbeat_topics.append(topic['id'])
             # Publish the heartbeat before receipt lookups read the shared directory.
             # Holding a topic write lock across those reads can deadlock a directory writer.
             db.commit()
@@ -51,9 +54,9 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only)
         if claimed:
             command = {**claimed, 'scope': scope, 'topic_name': label}
-    from .execution_pause import block
-    execution_block = block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
-    return {'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
+    from .execution_pause import dispatch_block
+    execution_block = dispatch_block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
+    return {'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
 
 

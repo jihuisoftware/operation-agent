@@ -73,16 +73,17 @@ def advance(store, now, request_id, *, one_stage=False, expected_version=None):
             identity = store.start_run(day, stage, slot, version)
             if not identity:
                 continue
-            state = _run_stage(store, policy, day, version, stage, identity, readiness)
-            if state == 'paused':
-                return 'paused', '批次已暂停；已保存完成结果，请处理账号后手动继续'
+            _run_stage(store, policy, day, version, stage, identity, readiness)
             if one_stage:
                 with store.connection() as db:
                     done = {r[0] for r in db.execute('SELECT stage FROM runs WHERE slot=?', (slot,))}
                 if any(policy['modules'].get(key,key.startswith('custom_')) and key not in done for key in order):
                     return 'running', '手动批次执行中'
                 break
-        return 'completed', summary(store, day, slot)
+        detail = summary(store, day, slot)
+        with store.connection() as db:
+            pending = db.execute("SELECT 1 FROM runs WHERE slot=? AND state='paused'", (slot,)).fetchone()
+        return ('paused' if pending else 'completed'), detail
     finally:
         store.manual_run_id = None
         store.account_required = previous_required
@@ -100,9 +101,14 @@ def _run_stage(store, policy, day, version, stage, identity, readiness):
     elif stage in EXTERNAL and not store.online():
         store.finish_run(identity, "skipped", "桌面执行器离线，未执行网页动作")
     else:
-        _execute(store, policy, day, version, stage, identity)
-    with store.connection() as db:
-        return db.execute('SELECT state FROM runs WHERE id=?', (identity,)).fetchone()[0]
+        # Keep the batch for budgets and provenance, but scope interruption and
+        # explicit resume to this stage, including in the desktop command payload.
+        previous = getattr(store, 'resume_key', None)
+        store.resume_key = identity
+        try:
+            _execute(store, policy, day, version, stage, identity)
+        finally:
+            store.resume_key = previous
 
 
 def summary(store, day, slot):

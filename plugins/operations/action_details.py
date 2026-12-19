@@ -41,7 +41,7 @@ def issue(row):
     if 'upload' in error or '上传' in error:
         return {'kind': 'upload', 'title': '图片上传未完成', 'help': '检查素材与网络；先确认未提交成功，再选择重新执行。'}
     if status.get('content') == 'incomplete':
-        return {'kind': 'images', 'title': '内容核对不完整', 'help': '查看逐项检查和原图、平台图；图片相似度只作参考，不代表精确一致。'}
+        return {'kind': 'images', 'title': '内容核对不完整', 'help': '展开最终稿与内容对比，查看未通过的原因并核对原图与平台图。'}
     return {'kind': 'pending', 'title': '等待核对结果', 'help': '结果不明时只检查原动作，不重新发布。'}
 
 

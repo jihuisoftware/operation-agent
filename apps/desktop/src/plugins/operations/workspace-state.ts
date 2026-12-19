@@ -2,13 +2,15 @@ import { type CronBlueprintOwner, type PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 import type { AssistantProfile } from './business-chat'
+import type { Policy } from './types'
 
 export interface OperationScope { business_id: string; topic_id: string }
 export interface WorkspaceBusiness { assistant?: AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface ManualPlatform { id: string; name: string; url: string }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number; manual_platforms?: ManualPlatform[] }
-export interface WorkspaceCatalog { run_epoch?: number; last_stop?: {name:string; unscheduled:number; cancelled:number; unresolved:number} | null; current_business_id?: string | null; businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
+type PullPlatforms = NonNullable<Policy['notification_platforms']>
+export interface WorkspaceCatalog { pull_platforms?: PullPlatforms | null; run_epoch?: number; last_stop?: {name:string; unscheduled:number; cancelled:number; unresolved:number} | null; current_business_id?: string | null; businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
 export interface WorkspaceState { catalog?: WorkspaceCatalog; selected?: OperationScope; error?: string }
 export const $workspaces = atom<Record<string, WorkspaceState>>({})
 // The foreground editor can belong to a topic other than the sidebar selection.
@@ -67,6 +69,22 @@ export function chooseScope(owner: CronBlueprintOwner, selected: OperationScope,
 }
 
 const loading = new Map<string, Promise<void>>()
+
+export async function savePullPlatforms(ctx: PluginContext, owner: CronBlueprintOwner, platforms: PullPlatforms) {
+  const key = ownerKey(owner)
+
+  const result = await ctx.rest<{ pull_platforms: PullPlatforms }>('/workspaces/pull-platforms', {
+    owner, method: 'PUT', body: { platforms }
+  })
+
+  // A catalog request already in flight may still return the previous selection.
+  await loading.get(key)
+  const state = $workspaces.get()[key]
+
+  if (!state?.catalog) { return }
+  $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, pull_platforms: result.pull_platforms } } })
+}
+
 export async function updateManualPlatforms(owner: CronBlueprintOwner, accountId: string, pages: ManualPlatform[]) {
   const key = ownerKey(owner)
   // A directory refresh that started before the save may still hold the old list.

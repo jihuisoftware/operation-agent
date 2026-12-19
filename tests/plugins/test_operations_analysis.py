@@ -82,7 +82,7 @@ def test_model_privacy_publication_permissions_and_revocation(configured, monkey
     assert '13812345678' not in str(preview['model_sample']) and 'a@example.org' not in str(preview['model_sample'])
     receipt = business.confirm(store, body)
     calls = []
-    monkeypatch.setattr(industry, 'generate', lambda *args: calls.append(args[-1]) or finding(args[-1]))
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: calls.append(args[-1]) or finding(args[-1]))
     analytics.analyze(store, policy, day, 1)
     industry.analyze(store, policy, day, 1)
     assert len(calls) == 2
@@ -109,7 +109,7 @@ def test_full_coverage_more_than_forty_and_model_budget(configured, monkeypatch)
     store.run_options = {'model_calls': 4}  # Three downstream calls reserved, one analysis batch.
     store.configure(policy, 1)
     analytics.analyze(store, policy, day, 2)
-    monkeypatch.setattr(industry, 'generate', lambda *args: finding(args[-1]))
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: finding(args[-1]))
     result = industry.analyze(store, policy, day, 2)
     report = store.objects('industry_report')[0]
     assert len(store.objects('analytics_report')[0]['evidence']) == 45
@@ -192,7 +192,7 @@ def test_permission_change_during_model_call_discards_result(configured, monkeyp
     body, _ = import_csv(store, f'日期,销售额\n{day},200\n', dedupe=False, public_metrics=['revenue'])
     business.confirm(store, body)
     analytics.analyze(store, policy, day, 1)
-    def changed(*args):
+    def changed(*args, **kwargs):
         dataset = business.datasets(store)[0]
         options = {'version': dataset['version'], 'active': True, 'model_mode': 'local'}
         preview = business.permission_preview(store, dataset['id'], options)
@@ -225,7 +225,7 @@ def test_analysis_reuses_historical_evidence_for_next_topic(configured, monkeypa
     store.put('source', {'day': yesterday, 'scope_topic': policy['topic'], 'title': '昨日资料', 'url': 'https://example.org/history', 'text': '历史方法资料', 'state': 'read'}, 'history')
     prepare_materials(store, policy, yesterday, monkeypatch)
     analytics.analyze(store, policy, day, 1)
-    monkeypatch.setattr(industry, 'generate', lambda *args: finding(args[-1]))
+    monkeypatch.setattr(industry, 'generate', lambda *args, **kwargs: finding(args[-1]))
     industry.analyze(store, policy, day, 1)
     def propose(*args):
         assert args[-1]['analysis']['findings'] and args[-1]['sources'][0]['id'] == 'history'

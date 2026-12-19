@@ -80,6 +80,13 @@ describe('desktop connection scope', () => {
 })
 
 describe('resolveGatewayWsUrl', () => {
+  it('propagates native mint failures so a retry obtains a fresh ticket', async () => {
+    const conn = { authMode: 'native', wsUrl: 'ws://localhost/api/ws?native_dial=unminted' }
+    const fresh = 'ws://localhost/api/ws?native_dial=1&ticket=new'
+    const getGatewayWsUrl = vi.fn().mockRejectedValueOnce(new Error('Gateway unavailable')).mockResolvedValue(fresh)
+    await expect(resolveGatewayWsUrl({ getGatewayWsUrl }, conn)).rejects.toThrow('Gateway unavailable')
+    await expect(resolveGatewayWsUrl({ getGatewayWsUrl }, conn)).resolves.toBe(fresh)
+  })
   describe('oauth mode', () => {
     it('uses the freshly minted URL', async () => {
       const getGatewayWsUrl = vi.fn().mockResolvedValue('ws://host/api/ws?ticket=fresh')

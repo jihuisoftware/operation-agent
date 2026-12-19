@@ -17,6 +17,19 @@ from pm.lock import Facts
 from pm.registry import get_package, walk
 from pm.store import current_target
 
+# Keep the normal desktop extras and the operations providers. Additional
+# integrations can be provisioned through PM when selected.
+_WINDOWS_COMPACT_EXTRAS = ("all", "anthropic", "ddgs", "exa", "firecrawl", "fal", "edge-tts",
+                           "doc-extract", "vision", "mistral", "vertex", "azure-identity", "bedrock")
+
+
+def _compact_tool_names() -> list[str]:
+    from pm.registry import tool_roots
+
+    # uv is internal, but the installed app needs it for later dependency changes.
+    return [*tool_roots(_lockfile().names()), "uv"]
+
+
 def _bundle_package_names() -> list[str]:
     names = [
         n
@@ -146,7 +159,7 @@ def prune_staged_store(store_dir: Path, names: list[str]) -> None:
 
 
 def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
-                   tools: Path | None = None, env: dict | None = None) -> Path:
+                   tools: Path | None = None, env: dict | None = None, compact_windows: bool = False) -> Path:
     """Prepare final payload dependencies inside the caller's isolated PM process.
 
     The caller supplies its compiler environment; only the full standalone
@@ -154,6 +167,8 @@ def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     """
     from scripts.bundles.native_prepared import preparation_lock, prepared_path
 
+    if compact_windows and current_target() != "win32-x64":
+        raise ValueError("compact desktop payloads require Windows x64")
     out = Path(out).absolute()
     if out != out.resolve():
         raise ValueError("symlinked native output")
@@ -162,11 +177,11 @@ def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
         prepared_path(out).unlink(missing_ok=True)
         (out / "manifest.json").unlink(missing_ok=True)
         return _prepare_native(out=out, ref=ref, source=Path(source).resolve(),
-                               cache=Path(cache).absolute(), tools=tools, env=env)
+                               cache=Path(cache).absolute(), tools=tools, env=env, compact_windows=compact_windows)
 
 
 def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
-                    tools: Path | None, env: dict | None) -> Path:
+                    tools: Path | None, env: dict | None, compact_windows: bool) -> Path:
     from pm import paths
     from pm.package import InstallError
 
@@ -186,7 +201,7 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     build_env = os.environ if env is None else env
 
     names = [
-        n for n in _bundle_package_names()
+        n for n in (_compact_tool_names() if compact_windows else _bundle_package_names())
         if get_package(n).missing_reason(current_target()) is None
     ]
     from pm import prepare_tools, stage_tools
@@ -234,9 +249,10 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
 
     # Cold native wheels need a larger budget than interactive installs.
     build_environment(source=repo_dir, python=python_bin, out=venv_dir,
-                      env=env, cache=cache, all_extras=True, sealed=True, explicit=True,
+                      env=env, cache=cache, extras=_WINDOWS_COMPACT_EXTRAS if compact_windows else (),
+                      all_extras=not compact_windows, sealed=True, explicit=True,
                       timeout=2 * 60 * 60)
-    print("✓ venv (all extras, on the staged interpreter)")
+    print("✓ venv (Windows compact)" if compact_windows else "✓ venv (all extras, on the staged interpreter)")
 
     # Inventory the staged interpreter before publishing the bundle contract.
     from pm.features import installed_extras, write_features
@@ -260,7 +276,9 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     if payload_cache.exists():
         shutil.rmtree(payload_cache, ignore_errors=True)
     src_cache = cache
-    if src_cache.is_dir():
+    if compact_windows:
+        print("  uv-cache: omitted; future environment rebuilds may need network access")
+    elif src_cache.is_dir():
         print(f"  uv-cache: copying {src_cache} → payload...", flush=True)
         stage_uv_cache(src_cache, payload_cache)
         pruned = prune_uv_cache_to_lock(payload_cache, repo_dir)

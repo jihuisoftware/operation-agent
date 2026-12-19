@@ -1,7 +1,8 @@
-"""Two in-production revisions and one separately claimed repair, all source-bound."""
+"""Source-bound production revisions and separately claimed idle repairs."""
 import json
 
 from .policy import now_iso
+from .repair_queue import MAX_REPAIRS
 from .store import encoded
 
 MAX_REVISIONS = 2
@@ -38,7 +39,7 @@ def reserve(store, draft, version, *, repair=False):
             raise ValueError('规则已变化，停止自动修订')
         saved = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (root_id,)).fetchone()[0])
         count = saved.get('auto_revision_attempts', 0)
-        if count >= MAX_REVISIONS + int(repair):
+        if count >= MAX_REVISIONS + (MAX_REPAIRS if repair else 0):
             return None
         count += 1
         saved['auto_revision_attempts'] = count
@@ -104,7 +105,7 @@ def replace_revision(store, draft, proposed, version):
     return value
 
 
-def revise(store, policy, day, version, draft, sources, *, repair=False):
+def revise(store, policy, day, version, draft, sources, *, repair=False, session=None):
     from .content import validate_content, public_history
     from . import content_writer
     from .outcomes import StageSkipped
@@ -115,6 +116,8 @@ def revise(store, policy, day, version, draft, sources, *, repair=False):
     guard(store, policy, version, draft)
     attempt = reserve(store, draft, version, repair=repair)
     if not attempt:
+        if repair:
+            return None, '已达到稿件审核修复上限，请人工检查'
         return None, '已达到两轮自动修订上限，请人工检查'
     assets = [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')]
     data = inputs.checked(store, 'content_revision', {'task': 'revise_content', 'revision': attempt['revision'],
@@ -124,7 +127,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False):
     progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
     store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
     try:
-        generated = content_writer.revise(store, policy, day, data)
+        generated = content_writer.revise(session, store, policy, day, data)
         guard(store, policy, version, draft)
     except AnalysisCancelled as exc:
         finish(store, attempt, state='cancelled', error=str(exc))

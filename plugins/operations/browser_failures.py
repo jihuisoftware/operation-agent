@@ -1,4 +1,4 @@
-"""Recover only readiness failures proved to precede submission; preserve uncertain action guards."""
+"""Isolate pre-submit failures from subsequent tasks and retain uncertain action guards."""
 import json
 
 from .policy import now_iso
@@ -11,7 +11,8 @@ LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交'
 def retryable(db, command, result):
     if result.get('state') != 'blocked':
         return False
-    structured = result.get('submitted') is False and result.get('error_code') in CODES
+    structured = result.get('submitted') is False and result.get('dispatch_state') != 'submission_started' and (
+        result.get('error_code') in CODES or result.get('dispatch_state') in {'not_started', 'read_only'})
     legacy = (result.get('submitted') is not True and result.get('dispatch_state') != 'submission_started'
               and str(result.get('error', '')).rstrip('。 .').endswith(LEGACY_TIMEOUT))
     if not structured and not legacy:

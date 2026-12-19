@@ -188,6 +188,7 @@ def control(store, p, key, actor):
                     "publish_at": r["publish_at"],
                 },
             },
+            preview_at=r["preview_at"],
         )
     if action == "reschedule":
         from .assistant_calendar import apply
@@ -382,7 +383,9 @@ def projected_result(action, result, p):
 def execute(store, p, key, actor, signature):
     from .assistant_commands import preview, patch_for
 
-    if preview(store, p["action"], p["parameters"]) != p:
+    # A delayed publication must be rechecked against the exact instant shown for consent.
+    preview_at = p.get("publication", {}).get("preview_at")
+    if preview(store, p["action"], p["parameters"], preview_at=preview_at) != p:
         raise ValueError("确认后对象或权限已变化，请重新预览")
     action, data = p["action"], p["parameters"]
     if action == "create_topic":

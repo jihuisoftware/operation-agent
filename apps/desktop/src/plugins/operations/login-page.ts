@@ -21,6 +21,7 @@ export function inspectLoginPage(platform: string) {
   const hosts: Record<string, string[]> = {
     xiaohongshu: ['www.xiaohongshu.com', 'creator.xiaohongshu.com'],
     zhihu: ['www.zhihu.com'],
+    weibo: ['weibo.com', 'www.weibo.com'],
     bilibili: ['www.bilibili.com', 'passport.bilibili.com'],
     wechat: ['mp.weixin.qq.com'],
     douyin: ['www.douyin.com']
@@ -45,30 +46,37 @@ export function inspectLoginPage(platform: string) {
     return result('verification')
   }
 
-  const login = all(
-    '[class*="login-container"],[class*="login-panel"],[class*="Login"],[class*="SignFlow"],.login__type__container,[role="dialog"]'
-  ).some(e => /扫码登录|手机登录|密码登录|登录后|登录注册|账号登录/.test(text(e)))
+  const loginPanels = '[class*="login-container"],[class*="login-panel"],[class*="Login"],[class*="SignFlow"],.login__type__container'
+  const login = all(loginPanels + ',[role="dialog"]').some(element => {
+    const label = text(element)
+
+    if (/扫码登录|手机登录|密码登录|登录注册|账号登录/.test(label)) { return true }
+    if (platform === 'xiaohongshu' && /请先登录|请重新登录/.test(label)) { return true }
+
+    return label.includes('登录后') && (platform !== 'xiaohongshu' || element.matches(loginPanels))
+  })
 
   if (login) {
-    return result('logged_out')
+    return { ...result('logged_out'), signal: 'login_panel' as const }
   }
 
   const loginButtons = all(
     'header button,header a,nav button,nav a,.side-bar button,.login__type__container button,.login__type__container a'
   )
 
-  if (loginButtons.some(e => /^(登录|登录\/注册|登录注册|立即登录)$/.test(text(e)))) {
-    return result('logged_out')
-  }
-
   if (platform === 'xiaohongshu' && /^\/(404|login)(\/|$)/.test(location.pathname) &&
       /登录状态异常|登录已过期|请重新登录|登录失效/.test(document.body?.innerText || document.body?.textContent || '')) {
-    return result('logged_out')
+    return { ...result('logged_out'), signal: 'expired' as const }
+  }
+
+  if (loginButtons.some(e => /^(登录|登录\/注册|登录注册|立即登录)$/.test(text(e)))) {
+    return platform === 'xiaohongshu' ? { ...result('logged_out'), signal: 'login_button' as const } : result('logged_out')
   }
 
   const selectors: Record<string, string> = {
     xiaohongshu:
       'nav a[href*="/user/profile/"],aside a[href*="/user/profile/"],[role="navigation"] a[href*="/user/profile/"],.side-bar a[href*="/user/profile/"],.channel-list a[href*="/user/profile/"],.user.side-bar-component a[href*="/user/profile/"],a.user.side-bar-component[href*="/user/profile/"]',
+    weibo: 'header a[href],nav a[href],[role="navigation"] a[href],[class*="Nav_"] a[href],[class*="Frame_top"] a[href],a[title="我的主页"],a[aria-label="我的主页"]',
     zhihu: '.AppHeader-userInfo a[href*="/people/"],.AppHeader-profile a[href*="/people/"]',
     bilibili:
       '.bili-header__bar .header-avatar-wrap a[href*="space.bilibili.com/"],.bili-header__bar a.header-entry-mini[href*="space.bilibili.com/"]',
@@ -77,6 +85,7 @@ export function inspectLoginPage(platform: string) {
 
   const paths: Record<string, RegExp> = {
     xiaohongshu: /^\/user\/profile\/([^/]+)\/?$/,
+    weibo: /^\/u\/(\d{1,24})\/?$/,
     zhihu: /^\/people\/([^/]+)\/?$/,
     bilibili: /^\/(\d+)\/?$/,
     douyin: /^\/user\/([^/]+)\/?$/
@@ -85,14 +94,25 @@ export function inspectLoginPage(platform: string) {
   const accountHosts: Record<string, string> = {
     xiaohongshu: 'www.xiaohongshu.com',
     zhihu: 'www.zhihu.com',
+    weibo: location.hostname,
     bilibili: 'space.bilibili.com',
     douyin: 'www.douyin.com'
   }
 
   const links = selectors[platform] ? all(selectors[platform]) : []
 
+  const selfLabel = (label: string) => /^(我|我的|我的主页|个人主页|个人中心)$/.test(label.replace(/\s+/g, ''))
+  const xhsAccountEntry = (link: HTMLElement) => {
+    if (/^(我|我的主页|个人中心)\s+\S/.test(text(link))) { return true }
+    const avatar = link.querySelector('img')
+
+    return Boolean(avatar && visible(avatar) && (selfLabel(avatar.alt) || link.closest('.user.side-bar-component')))
+  }
+
   const ids = new Set(
     links.flatMap(e => {
+      if (platform === 'weibo' && e.closest('article,[class*="Feed_"],[data-notification-id],[role="listitem"]')) { return [] }
+
       const labels = [
         text(e),
         e.getAttribute('aria-label') || '',
@@ -100,12 +120,12 @@ export function inspectLoginPage(platform: string) {
         text(e.closest('.side-bar-component,.channel-list li') || e)
       ]
 
-      if (
-        ['xiaohongshu', 'douyin'].includes(platform) &&
-        !labels.some(label => /^(我|我的|我的主页|个人主页|个人中心)$/.test(label.replace(/\s+/g, '')))
-      ) {
-        return []
+      if (platform === 'xiaohongshu') {
+        if (e.closest('article,[class*="note-item"],[role="feed"]')) { return [] }
+        if (!labels.some(selfLabel) && !xhsAccountEntry(e)) { return [] }
       }
+
+      if (platform === 'douyin' && !labels.some(selfLabel)) { return [] }
 
       const url = new URL(e.getAttribute('href') || '', location.href)
 
@@ -148,6 +168,12 @@ export function inspectLoginPage(platform: string) {
     }
   }
 
+  if (platform === 'xiaohongshu' && location.pathname === '/explore' && document.readyState === 'complete' &&
+      !document.title.trim() && !document.body?.innerText?.trim() &&
+      !document.querySelector('img,video,canvas,iframe,input,button,[role="dialog"]')) {
+    return { ...result('unknown'), signal: 'blank' as const }
+  }
+
   return result('unknown')
 }
 
@@ -162,6 +188,8 @@ export function loginPlatform(url: string): string | null {
     const hosts: Record<string, string> = {
       'www.xiaohongshu.com': 'xiaohongshu',
       'creator.xiaohongshu.com': 'xiaohongshu',
+      'weibo.com': 'weibo',
+      'www.weibo.com': 'weibo',
       'www.zhihu.com': 'zhihu',
       'www.bilibili.com': 'bilibili',
       'passport.bilibili.com': 'bilibili',

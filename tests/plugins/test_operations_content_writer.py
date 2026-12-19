@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from devtools import operations_debug as debug
 from plugins.operations import content, content_writer as writer
 from plugins.operations.model_errors import ModelOutputError
-from tests.plugins.operations_support import editorial_outline
+from tests.plugins.operations_support import editorial_outline, mock_writing_session
 from tests.plugins.test_operations_content_autorepair import configured
 
 
@@ -31,7 +31,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(
         automatic_review,
         "finish_production",
-        lambda store, policy, day, version, row, sources: {"content_id": row["id"], "ready": False},
+        lambda store, policy, day, version, row, sources, session: {"content_id": row["id"], "ready": False},
     )
     return store, policy, day
 
@@ -54,7 +54,7 @@ def test_resume_outline_after_provider_error_and_shorten_only_once(tmp_path, mon
         assert "901" in payload["editor_feedback"] and payload["sources"][0]["text"]
         return response(draft())
 
-    monkeypatch.setattr(writer, "complete", provider)
+    mock_writing_session(monkeypatch, provider)
     from plugins.operations.model_errors import ModelServiceUnavailable
 
     with pytest.raises(ModelServiceUnavailable, match="撰写正文"):
@@ -80,7 +80,7 @@ def test_debug_new_variant_preserves_original_and_replaying_request_is_free(tmp_
             return response(editorial_outline(data))
         return response(draft(f"正文角度{len(plans)}"))
 
-    monkeypatch.setattr(writer, "complete", provider)
+    mock_writing_session(monkeypatch, provider)
     original = content.produce_content(store, policy, day, 1)
     body = {"task": "content", "version": 1, "request_id": "another", "draft_mode": "new_variant"}
     new = debug.execute(body, store.path)
@@ -112,7 +112,7 @@ def test_changed_source_prevents_saving_stale_manuscript(tmp_path, monkeypatch):
         return response(draft())
 
     from plugins.operations.outcomes import StageSkipped
-    monkeypatch.setattr(writer, "complete", provider)
+    mock_writing_session(monkeypatch, provider)
     with pytest.raises(StageSkipped):
         content.produce_content(store, policy, day, 1)
     assert not store.objects("content")

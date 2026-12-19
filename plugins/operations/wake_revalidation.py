@@ -22,6 +22,19 @@ def is_probe(command):
             and bool(json.loads(command['payload']).get('wake_probe')))
 
 
+def _transient(result, observed, record, owner):
+    if result.get('state') != 'blocked' or result.get('error_code') not in {'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED'}:
+        return False
+    if result.get('submitted') is not False or result.get('dispatch_state') not in {'read_only', 'not_started'}:
+        return False
+    if result.get('login_signal') == 'mismatch' or observed.get('state') in {'logged_out', 'verification', 'mismatch'}:
+        return False
+    if record['version'] != owner.policy()[0]:
+        return False
+    expected = record['expected_account']
+    return not expected or all(not item.get('account_id') or item['account_id'] == expected for item in (result, observed))
+
+
 def revalidate(directory, body):
     account, worker, epoch, request = (_text(body, key) for key in ('account_id', 'worker', 'wake_epoch', 'request_id'))
     catalog = directory.catalog()
@@ -69,9 +82,9 @@ def revalidate(directory, body):
     observed = json.loads(latest[0]) if latest else {}
     if observed.get('checked', 0) >= checked and observed.get('state') != 'unknown':
         valid = valid and observed.get('state') == 'logged_in' and observed.get('account_id') == result.get('account_id')
-    status = {**record, 'state': 'ready' if valid else 'failed',
+    status = {**record, 'state': 'ready' if valid else 'failed', 'retryable': _transient(result, observed, record, owner),
               'checked_at': datetime.fromtimestamp(checked, UTC).isoformat() if checked else now_iso(), 'checked_epoch': checked,
-              'detail': '账号已确认；暂停批次仍需手动继续' if valid else '账号重验未通过，请检查页面后手动重试'}
+              'detail': '账号已确认，已恢复普通任务轮询' if valid else '账号重验未通过，请检查页面后手动重试'}
     with directory.connection() as db:
         db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('wake-status:' + account, encoded(status)))
     return status

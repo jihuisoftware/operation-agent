@@ -63,7 +63,7 @@ def mock_content_model(monkeypatch, respond):
     from plugins.operations import content, content_writer
 
     def editorial(store, policy, day, instruction, data, **kwargs):
-        if instruction == content_writer.PLAN:
+        if data.get('writing_stage') == 'writing_outline':
             return editorial_outline(data)
         return respond(store, policy, day, instruction, data)
 
@@ -71,20 +71,35 @@ def mock_content_model(monkeypatch, respond):
     monkeypatch.setattr(content, 'generate', respond)
 
 
+def mock_writing_session(monkeypatch, provider):
+    from unittest.mock import Mock
+    from plugins.operations import content
+
+    monkeypatch.setattr(content, 'TextSession', lambda access: Mock(history=None, side_effect=provider))
+
+
+def mock_industry_transport(monkeypatch, provider):
+    from unittest.mock import Mock
+    from plugins.operations import industry_batches
+
+    monkeypatch.setattr(industry_batches, 'TextSession', lambda access: Mock(history=None, followups=0, side_effect=provider))
+
+
 def mock_writer_transport(monkeypatch, provider):
     import json
     from types import SimpleNamespace
-    from plugins.operations import comment_generation, content_writer
+    from plugins.operations import comment_generation
 
     def respond(**kwargs):
-        messages = kwargs['messages']
-        if content_writer.PLAN not in messages[0]['content']:
+        data = json.loads(kwargs['messages'][1]['content'])
+        if data.get('writing_stage') != 'writing_outline':
             return provider(**kwargs)
-        outline = editorial_outline(json.loads(messages[1]['content']))
+        outline = editorial_outline(data)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(outline)))],
                                usage={'total_tokens': 20})
 
-    monkeypatch.setattr(content_writer, 'complete', respond)
+    mock_writing_session(monkeypatch, respond)
+    mock_industry_transport(monkeypatch, provider)
     monkeypatch.setattr(comment_generation, 'complete', provider)
 
 
@@ -113,3 +128,51 @@ def approve_due(store, identity):
     assert release["reviewer"] == "human"
     assert datetime.fromisoformat(release["publish_at"]) <= store.execution_now
     return release
+
+
+def record_agent_requests(monkeypatch, respond, *, expected_tools=()):
+    """Run real Hermes turns with a local simulated transport and capture wire messages."""
+    import json
+    from plugins.operations import writing_agent
+    from openai.types.chat import ChatCompletion
+
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: {"model": {"default": "fixture"}})
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", lambda **_: {
+        "provider": "custom", "api_mode": "chat_completions", "api_key": "fixture", "base_url": "http://127.0.0.1:1/v1",
+    })
+    requests = []
+
+    def transport(request):
+        names = {tool["function"]["name"] for tool in request.get("tools", [])}
+        if callable(expected_tools):
+            assert names == expected_tools(request["messages"])
+        else:
+            assert names == set(expected_tools)
+        messages = request["messages"]
+        requests.append(json.loads(json.dumps(messages)))
+        data = json.loads(messages[-1]["content"])
+        result = respond(data)
+        message = {"role": "assistant", "content": json.dumps(result)}
+        if isinstance(result, tuple):
+            name, args = result
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"call_{len(requests)}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }]}
+        return ChatCompletion(
+            id="fixture", model="fixture", created=0, object="chat.completion",
+            choices=[{"index": 0, "finish_reason": "tool_calls" if "tool_calls" in message else "stop",
+                      "message": message}],
+            usage={"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        )
+
+    original = writing_agent._create
+
+    def create(*args):
+        agent = original(*args)
+        agent._disable_streaming = True
+        agent._interruptible_api_call = transport
+        return agent
+
+    monkeypatch.setattr(writing_agent, "_create", create)
+    return requests

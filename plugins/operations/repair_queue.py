@@ -5,6 +5,20 @@ from .content_release import fingerprint
 from .review_scores import VERSION
 from .revision_lineage import CURRENT
 
+MAX_REPAIRS = 2
+
+
+def next_repair(draft, claims):
+    root = draft.get('revision_root_id') or draft['id']
+    for attempt in range(1, MAX_REPAIRS + 1):
+        # Keep the original slot for existing runs and pending cancellation requests.
+        slot = f'repair:{root}' if attempt == 1 else f'repair-{attempt}:{root}'
+        if slot not in claims:
+            return slot, attempt
+        if claims[slot] not in ('needs_attention', 'failed'):
+            return None
+    return None
+
 
 def editorial_policy(policy):
     # These two limits govern new inputs only. Never carry over a publication decision.
@@ -65,6 +79,7 @@ def repair_kind(db, draft, settings):
 def candidates(store, day, version, policy, settings):
     with store.connection() as db:
         versions = compatible_versions(db, version, policy)
+        claims = dict(db.execute("SELECT slot,state FROM runs WHERE day=? AND stage='content_repair'", (day,)))
         rows = db.execute(f"""
             SELECT c.id,c.data FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
             WHERE c.kind='content' AND json_extract(c.data,'$.day')=? AND r.day=?
@@ -72,8 +87,6 @@ def candidates(store, day, version, policy, settings):
               AND json_extract(c.data,'$.automatic_review.approved')=0
               AND coalesce(json_extract(c.data,'$.automatic_review.retry_pending'),0)=0
               AND {CURRENT}
-              AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.day=r.day AND x.stage='content_repair'
-                  AND x.slot='repair:'||coalesce(json_extract(c.data,'$.revision_root_id'),c.id))
               AND NOT EXISTS (SELECT 1 FROM objects WHERE id='content-release:'||c.id)
               AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.kind='publish' AND json_extract(a.data,'$.content.id')=c.id)
               AND NOT EXISTS (SELECT 1 FROM objects j WHERE j.kind='designer_cover_job'
@@ -82,7 +95,8 @@ def candidates(store, day, version, policy, settings):
             ORDER BY c.created,c.id""", (day, day))
         for identity, data in rows:
             draft = {**json.loads(data), 'id': identity}
-            if eligible(draft, versions, settings):
+            pending = next_repair(draft, claims)
+            if pending and eligible(draft, versions, settings):
                 action = repair_kind(db, draft, settings)
                 if action:
-                    yield draft, *action
+                    yield draft, *action, *pending

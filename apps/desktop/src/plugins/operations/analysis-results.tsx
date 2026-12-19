@@ -1,8 +1,9 @@
 import { Badge, Button, Codicon, formatTimestamp } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { IndustryFindings } from './industry-findings'
+import { AnalysisSamples } from './analysis-samples'
 import type { AnalysisApi, AnalysisReport, Metric } from './analysis-types'
+import { IndustryFindings } from './industry-findings'
 
 function Bars({ title, values }: { title: string; values: Record<string, number> }) {
   const rows = Object.entries(values)
@@ -61,6 +62,7 @@ export function AnalysisResults({ report, view, api, onSource, heading }: Analys
     {report.sources && <>
       <div className="grid gap-3 sm:grid-cols-3">{[['read', '去重可读来源', '条'], ['organized', '已整理资料', '条'], ['failed', '读取失败次数', '次']].map(([key, label, unit]) => <div className="space-y-2 bg-muted/30 p-4" key={key}><Codicon name="graph" /><p>{label}</p><strong className="text-2xl">{report.sources!.counts[key] || 0}</strong><p className="text-xs text-muted-foreground">前期 {report.sources!.previous[key] || 0} {unit}</p></div>)}</div>
       <p className="text-xs text-muted-foreground">采集量是样本覆盖，不代表行业规模。不同币种、平台及指标口径分别展示。</p>
+      {report.sources.sample && <AnalysisSamples key={report.id} sample={report.sources.sample} />}
       <div className="grid gap-8 md:grid-cols-2"><Bars title="来源趋势" values={report.sources.trend} /><Bars title="资料分类" values={report.sources.categories} /><Bars title="需求与主题关键词" values={report.sources.keywords} /><Bars title="来源站点覆盖" values={report.sources.platforms} /></div>
       <h3 className="font-medium">业务指标</h3><div className="grid gap-3 md:grid-cols-2">{report.metrics?.map(metric => <MetricCard key={metric.id} metric={metric} />)}</div>
       {!report.metrics?.length && <p className="text-muted-foreground">未导入当前主题业务数据。</p>}
@@ -68,7 +70,7 @@ export function AnalysisResults({ report, view, api, onSource, heading }: Analys
       {!report.operational_metrics?.length && <p className="text-muted-foreground">未获取平台指标，不推断增长或转化。</p>}
     </>}
     {report.findings && <IndustryFindings
-      findings={findings} evidenceItems={report.evidence} onSource={onSource}
+      evidenceItems={report.evidence} findings={findings} onSource={onSource}
     />}
     <div className="flex flex-wrap items-center gap-2"><Button onClick={() => setPublicExport(!publicExport)} variant="outline">导出范围：{publicExport ? '可公开材料' : '内部报告'}</Button><Button onClick={() => void exportReport('markdown')} variant="outline">导出 Markdown</Button>{report.sources && <Button onClick={() => void exportReport('csv')} variant="outline">导出图表 CSV</Button>}
       {publicExport && <Button onClick={() => void api<{path:string}>(`/reports/${report.id}/save-public-file`,{}).then(r => setSavedFile(r.path)).catch(reason => setError(String(reason)))} variant="outline">保存可公开材料到业务文件夹</Button>}

@@ -30,12 +30,12 @@ def remaining_batch_calls(store, day, db):
     if type(allowance) is not int or allowance < 0:
         return inf
     rows = [json.loads(row[0]) for row in db.execute(
-        "SELECT data FROM events WHERE kind='model_call' AND json_extract(data,'$.day')=? "
+        "SELECT data FROM events WHERE kind IN ('model_call','agent_followups') AND json_extract(data,'$.day')=? "
         "AND COALESCE(json_extract(data,'$.quota_exempt'),0)!=1", (day,))]
     batch = store.manual_run_id
     if batch:
         ids = {row['id'] for row in runs_for_batch(db, day, batch)}
-        used = sum(belongs(row, batch, ids) for row in rows)
+        used = sum(row.get('count', 1) for row in rows if belongs(row, batch, ids))
     else:
-        used = sum(row.get('run_id') == store.current_run_id for row in rows)
+        used = sum(row.get('count', 1) for row in rows if row.get('run_id') == store.current_run_id)
     return max(0, allowance - used)

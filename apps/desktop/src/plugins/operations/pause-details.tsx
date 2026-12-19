@@ -2,8 +2,8 @@ import { Button, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { currentWorkspaceLink } from './workspace-navigation'
 import { stageLabels } from './blueprint-types'
+import { currentWorkspaceLink } from './workspace-navigation'
 
 export interface PauseOrigin {
   cause_run_id?: string
@@ -50,7 +50,7 @@ export function PauseDetailsPage({ ctx }: { ctx: PluginContext }) {
     {record ? <><p>{stageLabels[record.stage] || record.stage} · {new Date(record.started).toLocaleString()} · {record.state}</p>
       <p className="whitespace-pre-wrap">{record.detail}</p>
       {record.pause && <p>{record.pause.error}</p>}
-      <p>此页仅查看原始记录；账号检查通过不会自动恢复暂停任务。</p></> : !error && <p>正在加载…</p>}
+      <p>此页仅展示原始记录。已审核的图文排期在确认未提交且符合条件时可自动继续一次，其他暂停任务需手动继续。</p></> : !error && <p>正在加载…</p>}
     <Button onClick={() => host.navigate(currentWorkspaceLink('plan'))} variant="link">查看所属运营计划</Button>
     <Button onClick={() => host.navigate(currentWorkspaceLink('history'))}>返回运营台账</Button>
   </section>

@@ -54,7 +54,8 @@ def browser_work_pending(store, db):
 
 
 def login_problems(stage, policy, platforms):
-    keys = policy["notification_platforms"] if stage in ("dm", "follow") else ["xiaohongshu"]
+    from .interaction.authorization import automated_platforms
+    keys = automated_platforms(policy) if stage in ("dm", "follow") else ["xiaohongshu"]
     for key in keys:
         login = platforms[key]
         mismatch = key == "xiaohongshu" and policy["account_id"] and login["account_id"] != policy["account_id"]

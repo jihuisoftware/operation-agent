@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .daily_tasks import valid_clock
 from .store import encoded
 
+DEFAULT_DELAY_MINUTES = 5
+
 
 def approval_policy(policy):
     import hashlib
@@ -50,9 +52,10 @@ def saved_calendar(store, db):
 
 
 def normalized_calendar(value):
+    # Calendars saved before the mode field used explicit daily slots.
     return {
-        "mode": "fixed",
-        "delay_minutes": 60,
+        "mode": "fixed" if "slots" in value else "delay",
+        "delay_minutes": DEFAULT_DELAY_MINUTES,
         **value,
     }
 
@@ -75,10 +78,10 @@ def settings(store, db, policy):
         else policy["limits"]
     )
     return {
-        "mode": "fixed",
+        "mode": "delay",
         "timezone": limits.get("_timezone", policy["timezone"]),
-        "slots": ["10:00"],
-        "delay_minutes": 60,
+        "slots": [],
+        "delay_minutes": DEFAULT_DELAY_MINUTES,
         "limit": limits["publish"],
         "revision": 0,
     }
@@ -86,8 +89,9 @@ def settings(store, db, policy):
 
 def configure(store, body):
     _, policy = store.policy()
-    mode, slots, limit = body.get("mode", "fixed"), body.get("slots"), body.get("limit")
-    delay_minutes = body.get("delay_minutes", 60)
+    calendar = normalized_calendar(body)
+    mode, slots, limit = calendar["mode"], body.get("slots", []), body.get("limit")
+    delay_minutes = calendar["delay_minutes"]
     if mode not in ("fixed", "delay"):
         raise ValueError("排期方式应为固定时段或审核后延迟")
     if (
@@ -236,7 +240,7 @@ def enforce_limit(store, db, policy):
         raise ValueError("已达到账号每日发布额度")
 
 
-def allocation(store, db, policy, now, release, *, requested=None):
+def allocation(store, db, policy, now, release, *, requested=None, preview_at=None):
     config = settings(store, db, policy)
     if (
         not policy["enabled"]
@@ -294,7 +298,7 @@ def allocation(store, db, policy, now, release, *, requested=None):
         slots = (requested.astimezone(zone),)
         allow_past = False
     elif config["mode"] == "delay":
-        reviewed = release.get("reviewed_at")
+        reviewed = preview_at or release.get("reviewed_at")
         try:
             target = datetime.fromisoformat(reviewed) if reviewed else now
         except (TypeError, ValueError):
@@ -336,8 +340,8 @@ def allocation(store, db, policy, now, release, *, requested=None):
     return None, "当前可排日期额度已满，等待下一个可用时段"
 
 
-def assign(store, db, policy, now, release):
-    stamp, reason = allocation(store, db, policy, now, release)
+def assign(store, db, policy, now, release, *, preview_at=None):
+    stamp, reason = allocation(store, db, policy, now, release, preview_at=preview_at)
     release.update(state="scheduled" if stamp else "waiting_slot", publish_at=stamp, detail=reason)
 
 

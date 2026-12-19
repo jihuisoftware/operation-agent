@@ -1,12 +1,13 @@
 """Manually receive the three notification tabs into the bound account inbox."""
 import hashlib
 import json
+import time
 import uuid
 
 from .message_time import observation_time, platform_fields
 from .messages import read_items
 from .policy import local_day
-from .interaction.authorization import selected as selected_sources
+from .interaction.authorization import automated_platforms, selected as selected_sources
 from .workflow import browser, resolve_account
 from .workspace_execution import check_running
 
@@ -14,48 +15,71 @@ SOURCES = ("reply", "reaction", "follow")
 
 
 def retry_account(store, policy, platform="xiaohongshu"):
-    """Only a terminal, unsubmitted notification read can authorize a new read-only probe."""
+    """A manual read can recheck login without authorizing any paused writes."""
     from .execution_pause import block
-    from .readiness import web_block_reason
+    from .execution_preflight import recoverable
 
     with store.connection() as db:
         stopped = block(store, db)
-        if not stopped or stopped.get("error_code") not in ("BROWSER_UNAVAILABLE", "SYSTEM_SUSPENDED", "COMMAND_EXPIRED"):
+        if not stopped or not recoverable(stopped):
             return None
-        if stopped.get("submitted") is not False or stopped.get("dispatch_state") not in ("read_only", "not_started"):
-            return None
-        row = db.execute("SELECT payload FROM commands WHERE id=? AND kind IN ('inbox','account') "
-                         "AND action_id IS NULL AND state IN ('done','interrupted')",
-                         (stopped.get("cause_command_id"),)).fetchone()
-        if not row:
-            return None
-        payload = json.loads(row["payload"])
-        if platform == "zhihu" and payload.get("readonly_inventory") == "zhihu_notifications":
+        if platform in ("zhihu", "weibo"):
             return True
-        account = payload.get("account_id")
-        if not account or payload.get("notification_source") not in SOURCES:
-            return None
-        held = web_block_reason(db)
-        if held:
-            raise ValueError(held)
-        if store.workspace:
-            linked = db.execute("SELECT identity FROM directory.accounts WHERE id=?", (store.scope["account"],)).fetchone()
-            if not linked or (linked["identity"] and linked["identity"] != account):
-                raise ValueError("原收件账号与当前绑定不一致，请重新核对账号")
-        if policy["account_id"] and account != policy["account_id"]:
-            raise ValueError("原收件账号与当前计划不一致，请重新核对账号")
+        # A new read targets the current binding, even if an old command never
+        # passed login discovery and its receipt contains no command or user ID.
+        account = policy["account_id"] or stopped.get("account_id")
+        account = _bound_account(store, db, account)
+        if not account:
+            raise ValueError("请先到「运营平台」检查小红书登录，确认收件账号")
         return account
 
 
+def _read_after_pause(store, policy, payload):
+    from .execution_pause import block
+    from .execution_resume import _check_probe
+
+    check_running(store)
+    receipt = {"block_before": block(store), "started": time.time()}
+    if receipt["block_before"] and retry_account(store, policy) != payload["account_id"]:
+        raise ValueError("当前收件账号或网页状态已变化，请重新接收")
+    # Desktop verifies the live account before opening the specified notification tab.
+    result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications"})
+    if result.get("state") != "logged_in" or result.get("account_id") != payload["account_id"]:
+        raise ValueError("未能确认小红书收件账号，请到「运营平台」检查登录")
+    with store.connection() as db:
+        _check_probe(store, db, receipt, result)
+        _bound_account(store, db, payload["account_id"])
+    return result
+
+
+def _bound_account(store, db, account):
+    from .readiness import web_block_reason
+    from .execution_pause import account_key
+
+    check_running(store)
+    held = web_block_reason(db)
+    if held:
+        raise ValueError(held)
+    if store.workspace:
+        slot = account_key(store, db)
+        linked = db.execute("SELECT identity FROM directory.accounts WHERE id=?", (slot,)).fetchone()
+        if slot != store.scope["account"] or not linked or (account and linked["identity"] and linked["identity"] != account):
+            raise ValueError("收件账号与当前绑定不一致，请重新核对账号")
+        return account or linked["identity"]
+    return account
+
+
 def sync(store, *, platform="xiaohongshu"):
-    if platform not in ("xiaohongshu", "zhihu"):
-        raise ValueError("请选择小红书或知乎")
+    if platform not in ("xiaohongshu", "zhihu", "weibo"):
+        raise ValueError("请选择小红书、知乎或微博")
     version, policy = store.policy()
     check_running(store)
     if not policy["enabled"] or policy["paused"]:
         raise ValueError("请启用当前主题计划并解除暂停，再接收平台通知")
     sources = selected_sources(policy, platform)
     if not sources:
+        if platform == "weibo":
+            raise ValueError("请在运营计划的「日常操作」开启微博和要接收的通知来源")
         raise ValueError("请先开启该平台和需要接收的通知来源")
     token = uuid.uuid4().hex
     if not store.lease(token):
@@ -66,6 +90,9 @@ def sync(store, *, platform="xiaohongshu"):
         retry = retry_account(store, policy, platform)
         if not retry:
             check_running(store, web=True)
+        if platform == "weibo":
+            from .weibo_notifications import receive
+            return receive(store, policy, version, sources)
         return receive_locked(store, policy, version, platform, sources, retry=retry)
     finally:
         store.release(token)
@@ -73,7 +100,7 @@ def sync(store, *, platform="xiaohongshu"):
 
 def receive_locked(store, policy, version, platform, sources, *, retry=None):
     """Receive selected notification tabs under the caller's topic lease."""
-    if not sources or set(sources) != set(selected_sources(policy,platform,sources)) or store.policy()[0]!=version:
+    if platform not in automated_platforms(policy) or not sources or set(sources) != set(selected_sources(policy,platform,sources)) or store.policy()[0]!=version:
         raise ValueError("通知平台或接收范围已变化")
     if platform == "zhihu":
         return receive_zhihu(store, policy, version, sources)
@@ -82,10 +109,7 @@ def receive_locked(store, policy, version, platform, sources, *, retry=None):
     for kind in sources:
         payload = {"kind": kind, "notification_source": kind, "account_id": account, "intake_version":version}
         if retry:
-            check_running(store)
-            if retry_account(store, policy) != account:
-                check_running(store, web=True)
-            result = browser(store, "account", {**payload, "resume_probe": True, "readonly_inventory": "notifications"})
+            result = _read_after_pause(store, policy, payload)
         else:
             result = browser(store, "inbox", payload)
         if result.get("account_id") != account or result.get("notification_source") != kind or not isinstance(result.get("items"), list):
@@ -142,7 +166,7 @@ def receive_zhihu(store, policy, version, sources=SOURCES):
 
 def receive_selected(store,policy,version,sources):
     """Persist the authorized public categories before any decisions for this pass."""
-    for platform in policy["notification_platforms"]:
+    for platform in automated_platforms(policy):
         selected = selected_sources(policy,platform,sources)
         if selected:
             check_running(store, web=True)

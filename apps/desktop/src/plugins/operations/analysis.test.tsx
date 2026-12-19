@@ -2,8 +2,13 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+// Register the Chinese bundle as the Desktop plugin host does.
+// eslint-disable-next-line no-restricted-imports
+import { registerPluginLocales } from '@/i18n/plugin-i18n'
+
 import { OwnedAnalysisPage } from './analysis-page'
 import { AnalysisResults } from './analysis-results'
+import { analysisSamplesZh } from './analysis-samples-zh'
 import type { AnalysisApi, AnalysisCatalog, AnalysisReport } from './analysis-types'
 import { BusinessImport } from './business-import'
 
@@ -19,6 +24,39 @@ beforeAll(() => {
 })
 afterEach(cleanup)
 
+it('compares sample shares, distinguishes missing baselines and resets the page for each view', () => {
+  const dispose = registerPluginLocales('operations', { zh: { analysisSamples: analysisSamplesZh } })
+  const quality = { effective: 10, sites: 2, days: 5, period_days: 7, duplicate_pct: 10, effective_pct: 50, warnings: ['有 2 天没有有效资料'] }
+  const term = { name: '新手攻略', small_sample: true, previous: 0, count: 2, share_pct: 20, previous_share_pct: 0, growth_pct: null, change_pp: 20, status: 'new' as const, days: 1 }
+
+  const sample = {
+    current: quality, previous: quality,
+    keywords: Array.from({ length: 11 }, (_, i) => ({ ...term, name: '关键词' + (i + 1) })),
+    categories: [{ ...term, name: '攻略', previous_share_pct: null, change_pp: null, status: 'unavailable' as const }],
+    sites: [{ name: 'example.org', small_sample: false, collected: 12, read: 10, organized: 9, effective: 6, effective_pct: 50 }]
+  }
+
+  try {
+    const updated = { ...report, sources: { ...report.sources!, sample } }
+    render(<AnalysisResults api={vi.fn()} onSource={vi.fn()} report={updated} view="content" />)
+    const first = screen.getByRole('row', { name: /^关键词1 / })
+    expect(first.textContent).toContain('本期新增')
+    expect(first.textContent).toContain('小样本')
+    expect(first.textContent).toContain('+20 个百分点')
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(screen.getByText('关键词11')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '分类变化' }))
+    const category = screen.getByRole('row', { name: /攻略/ })
+    expect(category.textContent).toContain('不可比较')
+    expect(category.textContent).not.toContain('本期新增')
+    fireEvent.click(screen.getByRole('button', { name: '来源质量' }))
+    expect(screen.getByRole('row', { name: /example.org/ }).textContent).toContain('50%')
+  } finally {
+    cleanup()
+    dispose()
+  }
+})
+
 it.each([
   ['analytics', '分析概览', '业务数据', '历史结果'],
   ['industry', '内容运营', '市场经营', '证据与历史']
@@ -31,6 +69,7 @@ it.each([
   fireEvent.click(await screen.findByRole('button', { name: history }))
   expect(screen.getByRole('heading', { name: '执行过程与记录' })).toBeTruthy()
   expect(screen.getByText(/执行失败详情/)).toBeTruthy()
+
   for (const name of [first, second]) {
     fireEvent.click(screen.getByRole('button', { name }))
     expect(screen.queryByRole('heading', { name: '执行过程与记录' })).toBeNull()
@@ -48,9 +87,11 @@ it.each([
     { id: 'december', created: new Date(2024, 11, 1, 12).toISOString(), detail: '年末报告' },
     { id: 'leap', created: new Date(2024, 1, 29, 12).toISOString(), detail: '闰日报告' }
   ].map(row => ({ ...report, ...row, kind: `${stage}_report` }))
+
   const rest = vi.fn(async (path: string) => path === '/analysis'
     ? { ...catalog, reports }
     : reports.find(row => path === `/analysis/reports/${row.id}`))
+
   render(<OwnedAnalysisPage ctx={{ rest } as unknown as PluginContext} owner={{ connectionId: 'a', profile: 'a' }} stage={stage} />)
   fireEvent.click(await screen.findByRole('button', { name: history }))
   await screen.findByText('周五报告')
@@ -88,8 +129,10 @@ it('pages findings per industry view and starts a newly selected report on its f
       }))),
     evidence: [{ id: 'source', title: '来源文章', url: 'https://example.org/source' }]
   }))
+
   const rest = vi.fn(async (path: string) => path === '/analysis' ? { ...catalog, reports }
     : reports.find(row => path === `/analysis/reports/${row.id}`))
+
   render(<OwnedAnalysisPage ctx={{ rest } as unknown as PluginContext} owner={{ connectionId: 'a', profile: 'a' }} stage="industry" />)
 
   await screen.findByText('本期-content-1')
@@ -132,10 +175,13 @@ it('reads, refreshes and switches full logs inside the selected run', async () =
   const runs = ['first', 'second'].map(id => ({
     id, detail: id, stage: 'analytics', state: 'completed', started: '2026-11-01T00:00:00Z'
   }))
+
   let reads = 0
+
   const rest = vi.fn(async (path: string) => path === '/analysis'
     ? { ...catalog, runs }
     : { run: {}, events: [`日志 ${++reads} ${path}`], errors: [] })
+
   const owner = { connectionId: 'a', profile: 'a' }
   render(<OwnedAnalysisPage ctx={{ rest } as unknown as PluginContext} owner={owner} stage="analytics" />)
   fireEvent.click(await screen.findByRole('button', { name: '历史结果' }))
@@ -143,10 +189,12 @@ it('reads, refreshes and switches full logs inside the selected run', async () =
   for (const [index, id] of ['first', 'first', 'second'].entries()) {
     const summary = screen.getByText(new RegExp(`· ${id}$`))
     const row = summary.closest('details')!
-    if (!row.open) fireEvent.click(summary)
+
+    if (!row.open) {fireEvent.click(summary)}
     fireEvent.click(within(row).getByRole('button', { name: '读取完整过程' }))
     expect(await within(row).findByText(new RegExp(`日志 ${index + 1} /analysis/logs/${id}`))).toBeTruthy()
   }
+
   expect(screen.queryByText(/日志 .*first/)).toBeNull()
 })
 
@@ -159,14 +207,18 @@ it('keeps missing metrics distinct from zero and does not imply market coverage'
 
 it('opens each cited article below its summary without displaying the source URL', () => {
   const onSource = vi.fn()
+
   const evidence = [
     { id: 'a', title: '卧室布局', summary: '床下利用抽屉收纳', url: 'https://example.org/a' },
     { id: 'b', title: '厨房收纳', summary: '橱柜使用分层隔板', url: 'https://example.org/b' }
   ]
+
   const finding = { view: 'content', title: '需求变化', dimension: '需求', text: '样本中的需求', scope: '本批资料',
     counter: '暂无', unknowns: '待验证', evidence_ids: evidence.map(item => item.id), visibility: 'public' }
+
   render(<AnalysisResults api={vi.fn()} onSource={onSource} report={{ ...report, sources: undefined, findings: [finding], evidence }} view="content" />)
   fireEvent.click(screen.getByText('依据、适用范围与待核实事项'))
+
   for (const item of evidence) {
     const title = screen.getByText(item.title)
     const row = within(title.closest('li')!)

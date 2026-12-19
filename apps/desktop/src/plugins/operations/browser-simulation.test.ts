@@ -112,6 +112,41 @@ function fixture(mode: 'success' | 'custom' | 'disabled' | 'pause' | 'disconnect
   return { guest, api, command, decide, submissions: () => submissions }
 }
 
+it.each([true, false])('waits for a transient login button before publishing; cookies restored: %s', async restored => {
+  const test = fixture('success')
+  await test.guest.loadURL('https://www.xiaohongshu.com/explore')
+  document.querySelector('nav')!.insertAdjacentHTML('beforeend', '<button id="login">登录</button>')
+  if (restored) { setTimeout(() => document.querySelector('#login')?.remove(), 4000) }
+  const pending = executeBrowser(test.command, test.guest, test.api)
+  await vi.advanceTimersByTimeAsync(3900)
+  expect(test.submissions()).toBe(0)
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject(restored ? { state: 'submitted' } : { error_code: 'AUTH_REQUIRED', submitted: false })
+  expect(test.submissions()).toBe(restored ? 1 : 0)
+})
+
+it.each([true, false])('reloads an empty reused account page once before publication; recovered: %s', async recovered => {
+  const test = fixture('success')
+  const home = 'https://www.xiaohongshu.com/explore'
+  await test.guest.loadURL(home)
+  document.body.replaceChildren()
+  const load = vi.mocked(test.guest.loadURL)
+  const navigate = load.getMockImplementation()!
+  load.mockClear()
+  if (!recovered) {
+    load.mockImplementation(async url => {
+      await navigate(url)
+      document.body.replaceChildren()
+    })
+  }
+  const pending = executeBrowser(test.command, test.guest, test.api)
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject(recovered ? { state: 'submitted' } :
+    { error_code: 'BROWSER_UNAVAILABLE', error: expect.stringContaining('空白'), submitted: false })
+  expect(load.mock.calls.filter(([url]) => url === home)).toHaveLength(1)
+  expect(test.submissions()).toBe(recovered ? 1 : 0)
+})
+
 it.each(['success', 'custom', 'disabled', 'pause', 'disconnect'] as const)('executes the actual DOM adapter with delayed image and receipt: %s', async mode => {
   const test = fixture(mode)
   const pending = executeBrowser(test.command, test.guest, test.api)
@@ -210,6 +245,30 @@ it.each([true, false])('submits only once after delayed editor and send readines
   expect(await result).toMatchObject({ state: receipt ? 'confirmed' : 'unknown' })
   expect(sent).toBe(1)
   expect(guest.loadURL).not.toHaveBeenCalledWith('https://www.xiaohongshu.com/explore/target')
+})
+
+it('reads notifications after an old login pause without resuming publication', async () => {
+  const test = fixture('success')
+  const load = vi.mocked(test.guest.loadURL)
+  const navigate = load.getMockImplementation()!
+  load.mockImplementation(async url => {
+    await navigate(url)
+    if (url.endsWith('/explore')) {
+      document.body.innerHTML = '<nav><a href="/user/profile/me">我 小明</a></nav><div role="dialog">帮助：登录后可以查看消息</div>'
+    } else if (url.endsWith('/notification')) {
+      document.body.innerHTML = '<nav class="reds-tabs-list"><div class="reds-tab-item active"><span>评论和 @</span></div></nav><div class="tabs-content-container">暂无评论</div>'
+    }
+  })
+  const api = (async () => ({
+    version: 1, policy: { enabled: true, paused: false, account_id: 'me' },
+    execution_block: { error_code: 'AUTH_REQUIRED', error: '历史发布暂停' }
+  })) as Api
+  const pending = executeBrowser({ ...test.command, kind: 'account', payload: {
+    policy_version: 1, account_id: 'me', resume_probe: true, readonly_inventory: 'notifications', notification_source: 'reply'
+  } }, test.guest, api)
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject({ state: 'logged_in', account_id: 'me', notification_source: 'reply', items: [] })
+  expect(test.submissions()).toBe(0)
 })
 
 it('reads actual search DOM during an account diagnostic without any submit path', async () => {

@@ -11,7 +11,7 @@ def _pauses(scope, db):
         "SELECT data FROM objects WHERE kind='execution_pause' AND json_extract(data,'$.day')=?", (scope.day,))]
     if scope.batch:
         key = scope.batch if scope.batch.startswith(('debug:', 'manual:', 'quick:')) else 'manual:' + scope.batch
-        return [row for row in rows if row['id'] == key]
+        return [row for row in rows if row['id'] == key or row.get('manual_run_id') == scope.batch]
     return rows
 
 
@@ -41,8 +41,10 @@ def snapshot(scope):
         if step:
             represented.add(step['id'])
         item = {**row, 'title': step.get('title', LABELS.get(row['stage'], row['stage']))}
-        reason = next((pause for pause in pauses if scope.batch or row['id'] in {pause['id'], pause.get('run_id')}
-                       or row['slot'] == pause.get('slot')), None)
+        reason = next((pause for pause in pauses if row['id'] in {pause['id'], pause.get('run_id')}), None)
+        if not reason:
+            reason = next((p for p in pauses if p['id'] == scope.batch or
+                           (row['slot'] == p.get('slot') and row['stage'] == p.get('stage'))), None)
         if row['state'] == 'paused' and reason:
             item['historical_detail'] = row['detail']
             item['detail'] = views[reason['id']]['error']

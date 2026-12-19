@@ -5,15 +5,17 @@ import { browserDockStyle } from './browser-dock'
 import { BrowserToolbar } from './browser-toolbar'
 import { loginPlatform } from './login-page'
 import { $loginNavigation, $loginRequest, type LoginOwner, type LoginRequest } from './login-state'
-import { platformAddress } from './manual-platforms'
+import { platformAddress, weiboOrigin } from './manual-platforms'
+import { PlatformAppIcon } from './platform-app-icon'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
-import { useLoginObservation } from './use-login-observation'
+import { requestLoginCheck, useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
 import { $workspaces, type ManualPlatform, ownerKey } from './workspace-state'
 
 export const LOGIN_PAGES = [
   { id: 'xiaohongshu', name: '小红书', url: 'https://www.xiaohongshu.com/explore' },
+  { id: 'weibo', name: '微博', url: 'https://weibo.com/' },
   { id: 'zhihu', name: '知乎', url: 'https://www.zhihu.com/' },
   { id: 'bilibili', name: 'B 站', url: 'https://www.bilibili.com/' },
   { id: 'wechat', name: '微信公众号后台', url: 'https://mp.weixin.qq.com/' },
@@ -24,29 +26,39 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
   const [opened, setOpened] = useState(['xiaohongshu'])
   const [active, setActive] = useState('xiaohongshu')
   const guests = useRef(new Map<string, Guest>())
+  const pendingChecks = useRef(new Map<string, number>())
   const catalog = useValue($workspaces)[ownerKey(owner)]?.catalog
 
-  const manualPages = (catalog?.accounts.find(a => a.id === owner.account_id)?.manual_platforms ?? [])
+  const savedPages = (catalog?.accounts.find(a => a.id === owner.account_id)?.manual_platforms ?? [])
     .filter(page => page.id.startsWith('manual-') && platformAddress(page.url)?.href === page.url)
 
-  const [zhihuGeneration, setZhihuGeneration] = useState(0)
-  const replaceZhihu = useCallback(() => setZhihuGeneration(previous => previous + 1), [])
+  const manualPages = savedPages.filter(page => !weiboOrigin(page))
+  const weiboSite = savedPages.map(weiboOrigin).find(Boolean) ?? 'https://weibo.com'
+  const [generations, setGenerations] = useState<Record<string, number>>({})
 
-  const forNotifications = useCallback(async () => {
-    setOpened(previous => previous.includes('zhihu') ? previous : [...previous, 'zhihu'])
+  const replacePlatform = useCallback((platform: string) => {
+    setGenerations(previous => ({ ...previous, [platform]: (previous[platform] ?? 0) + 1 }))
+  }, [])
+
+  const forNotifications = useCallback(async (platform: 'zhihu' | 'weibo') => {
+    setOpened(previous => previous.includes(platform) ? previous : [...previous, platform])
 
     for (let attempt = 0; attempt < 200; attempt++) {
-      const guest = guests.current.get('zhihu')
+      const guest = guests.current.get(platform)
 
       if (guest?.isConnected) { return guest }
       await new Promise(resolve => setTimeout(resolve, 100))
     }
 
-    throw new Error('知乎网页尚未就绪，请在账号页检查登录后重试')
+    throw new Error(`${platform === 'weibo' ? '微博' : '知乎'}网页尚未就绪，请到「运营平台」检查登录后重试`)
   }, [])
 
   const register = useCallback((platform: string, guest: Guest) => {
     guests.current.set(platform, guest)
+    const pending = pendingChecks.current.get(platform) ?? 0
+    pendingChecks.current.delete(platform)
+
+    for (let index = 0; index < pending; index++) { requestLoginCheck(guest) }
 
     return () => { guests.current.delete(platform) }
   }, [])
@@ -64,6 +76,11 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
     setActive(page.id)
     const guest = page.id === 'xiaohongshu' ? primary : guests.current.get(page.id)
 
+    if (!request.openOnly) {
+      if (guest) { requestLoginCheck(guest) }
+      else { pendingChecks.current.set(page.id, (pendingChecks.current.get(page.id) ?? 0) + 1) }
+    }
+
     // Reopening a platform must not reload an in-progress QR code or another logged-in page.
     if (guest?.isConnected && loginPlatform(guest.getURL()) !== page.id) {
       await guest.loadURL(page.url)
@@ -72,7 +89,7 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
 
   const selected = active.startsWith('manual-') && !manualPages.some(page => page.id === active) ? 'xiaohongshu' : active
 
-  return { opened, active: selected, select: setActive, manualPages, openManual, openPage, register, forNotifications, zhihuGeneration, replaceZhihu }
+  return { opened, active: selected, select: setActive, manualPages, openManual, openPage, register, forNotifications, generations, replacePlatform, weiboSite }
 }
 
 interface PlatformPageTabsProps {
@@ -95,12 +112,15 @@ export function PlatformPageTabs({ owner, active, opened, select, manualPages }:
         if ($loginNavigation.get()) { return }
 
         if (opened.includes(page.id)) { select(page.id) } else {
-          $loginRequest.set({ owner, platform: page.id, url: page.url, id: crypto.randomUUID() })
+          $loginRequest.set({ owner, platform: page.id, url: page.url, id: crypto.randomUUID(), openOnly: true })
         }
       }}
       size="sm"
       variant={active === page.id ? 'secondary' : 'ghost'}
-    ><span className="max-w-48 truncate">{page.name}</span></Button>)}
+    >
+      <PlatformAppIcon compact platform={page.id} url={page.url} />
+      <span className="max-w-48 truncate">{page.name}</span>
+    </Button>)}
   </nav>
 }
 
@@ -141,6 +161,8 @@ export function PlatformPageFrame({ name, visible, children }: PlatformPageFrame
 }
 
 interface PlatformLoginPageProps {
+  connection: () => symbol | null
+  partitionOrigin?: string
   owner: LoginOwner
   platform: string
   visible: boolean
@@ -151,15 +173,15 @@ interface PlatformLoginPageProps {
   register: (platform: string, guest: Guest) => () => void
 }
 
-export function PlatformLoginPage({ owner, platform, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
+export function PlatformLoginPage({ connection, owner, platform, partitionOrigin, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
   const page = LOGIN_PAGES.find(p => p.id === platform)!
   const container = useRef<HTMLDivElement>(null)
-  const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url)
+  const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, partitionOrigin)
   const [status, setStatus] = useState('登录状态会自动检查；切换平台后仍保留此页面')
   useEffect(() => {
     if (!loading) { return register(platform, guest) }
   }, [register, platform, guest, loading])
-  useLoginObservation({ api, guest, worker, platform, onStatus: setStatus })
+  useLoginObservation({ api, connection, guest, worker, platform, onStatus: setStatus })
 
   const run = (action: () => Promise<void>) => { void action().catch(reason => setStatus(String(reason))) }
 

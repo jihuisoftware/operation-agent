@@ -198,7 +198,7 @@ export function storeManifestTemplate(template, version) {
 
 /** @param {string} template @param {string} version */
 export function nativeManifestTemplate(template, version) {
-  if (!/^[1-9]\d*\.\d+\.\d+\.\d+$/.test(version) || version.split('.').some(part => Number(part) > 65535)) {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(version) || version.split('.').some(part => Number(part) > 65535)) {
     throw new Error('Native package version must contain four 16-bit numeric fields')
   }
   if (template.split('${version}').length !== 2) throw new Error('MSIX template must contain exactly one version macro')

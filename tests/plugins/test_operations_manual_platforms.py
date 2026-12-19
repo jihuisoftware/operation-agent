@@ -15,16 +15,17 @@ def test_manual_platform_directory(tmp_path, monkeypatch):
         business = catalog["businesses"][0]
         request = {
             "action": "add_platform", "business_id": business["id"], "account_id": business["account"],
-            "name": "微博", "url": "https://weibo.com/",
+            "name": "豆瓣", "url": "https://douban.com/",
         }
         scope = {"business_id": business["id"], "topic_id": catalog["topics"][0]["id"]}
         assert client.post(path, params=scope, json=request).status_code == 200
         pages = client.get(path).json()["accounts"][0]["manual_platforms"]
-        assert [(p["name"], p["url"]) for p in pages] == [("微博", "https://weibo.com/")]
+        assert [(p["name"], p["url"]) for p in pages] == [("豆瓣", "https://douban.com/")]
         for change in (
             {"account_id": "other"}, {"url": "javascript:alert(1)", "name": "非法"},
             {"url": "https://user:pass@example.org/", "name": "含密码"},
-            {"url": "https://www.weibo.com/feed", "name": "重复网址"},
+            {"url": "https://www.douban.com/feed", "name": "重复网址"},
+            {"url": "https://weibo.com/", "name": "微博"},
             {"url": "https://www.zhihu.com/", "name": "内置平台"},
         ):
             assert client.post(path, json={**request, **change}).status_code == 400
