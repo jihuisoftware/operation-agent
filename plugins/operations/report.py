@@ -187,8 +187,10 @@ def _consumption(scope, source_count, action_count):
         hours = metric.get("window_hours")
         window = f"观察 {hours} 小时" if hours else "观察时长未记录"
         reading = f"{value}{metric.get('unit') or ''}" if value is not None else "缺失"
+        client = {"app": "手机", "web": "网页"}.get(str(metric.get("surface")))
         lines.append(f"- {metric['name']} · {reading} · "
                      f"{metric.get('definition', '口径未提供')} · {window} · 来源 {metric.get('source', '人工录入')} · "
+                     + (f"采样端 {client} · " if client else "") +
                      f"统计时间 {metric.get('observed_at') or metric.get('day', '未提供')}")
     if not metrics:
         lines.append("- 未取得平台指标，不生成增长或转化率结论。")

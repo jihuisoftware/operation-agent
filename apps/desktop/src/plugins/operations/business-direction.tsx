@@ -1,4 +1,8 @@
+import { type MetricSample, SampleTime } from './metric-samples'
+
 interface Influence {
+  conflicts?: number[]
+  latest_samples?: (MetricSample | null)[]
   account_id?: string
   windows?: string[]
   window_hours?: number
@@ -81,13 +85,18 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
                           <p className="text-xs">{signal.window_hours ? `观察 ${signal.window_hours} 小时` : '观察时长未记录'}</p>
                           {signal.windows && <p className="text-xs text-muted-foreground">{signal.windows[0]} 至 {signal.windows[2]}</p>}
                         </td>
-                        <td className="p-2">{signal.previous === null ? '暂无数据' : signal.previous + signal.unit}</td>
+                        <td className="p-2">
+                          {signal.previous === null ? '暂无数据' : signal.previous + signal.unit}
+                          <SampleTime latest sample={signal.latest_samples?.[0]} />
+                        </td>
                         <td className="p-2">
                           {signal.value === null ? '暂无数据' : signal.value + signal.unit}
+                          <SampleTime latest sample={signal.latest_samples?.[1]} />
                         </td>
                         <td className="p-2">
                           <p>有效 {signal.samples.join(' / ')}</p>
                           {signal.missing && <p>缺失 {signal.missing.join(' / ')}</p>}
+                          {signal.conflicts?.some(Boolean) && <p>其中读数冲突 {signal.conflicts.join(' / ')}</p>}
                         </td>
                       </tr>
                     ))}

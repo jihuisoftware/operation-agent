@@ -35,11 +35,20 @@ it('binds the publication to an account and collects the observation length inde
   fireEvent.change(screen.getByLabelText('观察时长（小时）'), { target: { value: '24' } })
   fireEvent.click(measure)
   expect(change).toHaveBeenCalledWith('measure', expect.objectContaining({ value: '0', window_hours: '24' }))
+  fireEvent.change(screen.getByLabelText('采样端'), { target: { value: 'app' } })
+  fireEvent.click(measure)
+  expect(change).toHaveBeenCalledTimes(2)
+  fireEvent.change(screen.getByLabelText('采样时刻（本机时间）'), { target: { value: '12:05' } })
+  fireEvent.click(measure)
+  expect(change).toHaveBeenCalledWith('measure', expect.objectContaining({
+    surface: 'app', observed_at: new Date('2026-12-11T12:05').toISOString()
+  }))
 })
 
 it('shows the duration and denominators and keeps missing readings distinct from zero', () => {
   const signal = { dimension: '业务结果', name: '咨询', platform: '论坛', account_id: 'storeA',
-    definition: '去重咨询', unit: '次', samples: [2, 0], previous: 0, value: null, missing: [1, 3], window_hours: 24 }
+    definition: '去重咨询', unit: '次', samples: [2, 0], previous: 0, value: null, missing: [1, 3], window_hours: 24,
+    conflicts: [0, 1], latest_samples: [{ surface: 'app', observed_at: '2026-12-03T02:05:00Z' }, null] }
 
   render(<BusinessDirection strategy={{ topics: [
     { topic_id: 't', topic: '咖啡', day: draft.day, reason: '测试', goal: '经营', direction: '继续观察', signals: [signal] }
@@ -50,4 +59,6 @@ it('shows the duration and denominators and keeps missing readings distinct from
   expect(screen.getByText('暂无数据')).toBeTruthy()
   expect(screen.getByText('有效 2 / 0')).toBeTruthy()
   expect(screen.getByText('缺失 1 / 3')).toBeTruthy()
+  expect(screen.getByText('其中读数冲突 0 / 1')).toBeTruthy()
+  expect(screen.getByText(/最近采样 · 手机/).querySelector('time')?.dateTime).toBe('2026-12-03T02:05:00Z')
 })

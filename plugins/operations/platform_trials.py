@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from .business_run import active
 from .metric_basis import duration, publication_key
+from .metric_samples import fields as sample_fields
 from .operator_memory import identity
 from .policy import now_iso, local_day, public_url
 from .store import encoded
@@ -77,7 +78,8 @@ def measurement(body, day, receipt):
     value = float(body["value"])
     if not isfinite(value) or isinstance(body["value"], bool):
         raise ValueError("指标必须是有效数值")
-    return {**fields, "value": value, "day": observed, "window_hours": duration(body.get("window_hours"))}
+    return {**fields, **sample_fields(body), "value": value, "day": observed,
+            "window_hours": duration(body.get("window_hours"))}
 
 
 def _account(draft, receipt, body):
@@ -134,6 +136,8 @@ def record(store, key, body):
             dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]
             if sample["window_hours"] is not None:
                 dimensions.append(sample["window_hours"])
+            if sample.get("observed_at"):
+                dimensions.extend([sample.get("surface"), sample["observed_at"]])
             ident = "metric:" + identity(*dimensions)
             metric = {
                 **sample,
@@ -150,7 +154,7 @@ def record(store, key, body):
                 "INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
                 (ident, encoded(metric), now_iso()),
             ).rowcount:
-                raise ValueError("同一稿件当天已有该口径和时长的记录")
+                raise ValueError("同一稿件已有该口径、时长和采样时刻的记录")
             receipt["measurements"].append({**sample, "id": ident})
         else:
             raise ValueError("请先登记人工发布，再记录观察指标")

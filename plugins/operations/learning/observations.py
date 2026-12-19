@@ -16,6 +16,7 @@ FIELDS = (
     "day",
     "unit",
     "observed_at",
+    "surface",
     "window_hours",
 )
 

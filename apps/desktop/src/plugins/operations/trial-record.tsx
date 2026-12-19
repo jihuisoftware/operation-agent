@@ -1,6 +1,8 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
+
 export interface TrialDraft {
   id: string
   topic_id: string
@@ -16,7 +18,16 @@ export interface TrialDraft {
   publication_account?: string
   publication_url?: string
   revision: number
-  measurements?: { day: string; id: string; name: string; value: number; unit: string; definition: string; window_hours?: number | null }[]
+  measurements?: Measurement[]
+}
+interface Measurement extends MetricSample {
+  day: string
+  id: string
+  name: string
+  value: number
+  unit: string
+  definition: string
+  window_hours?: number | null
 }
 interface Props {
   row: TrialDraft
@@ -27,6 +38,8 @@ export function TrialRecord({ row, change }: Props) {
   const [url, setUrl] = useState('')
   const [sample, setSample] = useState({ name: '', definition: '', unit: '', day: '', value: '', window_hours: '' })
   const [account, setAccount] = useState('')
+  const [surface, setSurface] = useState('')
+  const [time, setTime] = useState('')
   const bound = row.publication_account || (row.account === '人工发布' ? '' : row.account)
 
   const accountField = bound ? <p>发布账号 · {bound}</p> : (
@@ -58,13 +71,19 @@ export function TrialRecord({ row, change }: Props) {
               <p key={m.id}>
                 {m.day} · {m.name} {m.value}
                 {m.unit} · {m.definition} · {m.window_hours ? `观察 ${m.window_hours} 小时` : '观察时长未记录'}
+                <SampleTime sample={m} />
               </p>
             ))}
             <form
               className="flex flex-wrap gap-2"
               onSubmit={e => {
                 e.preventDefault()
-                void change('measure', { ...sample, ...attribution })
+
+                const observed: Record<string, string> = surface
+                  ? { surface, observed_at: new Date(sample.day + 'T' + time).toISOString() }
+                  : {}
+
+                void change('measure', { ...sample, ...attribution, ...observed })
               }}
             >
               {accountField}
@@ -91,6 +110,7 @@ export function TrialRecord({ row, change }: Props) {
                   />
                 </label>
               ))}
+              <SampleFields setSurface={setSurface} setTime={setTime} surface={surface} time={time} />
               <Button className="self-end" type="submit">
                 登记指标
               </Button>

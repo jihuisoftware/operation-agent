@@ -41,20 +41,11 @@ def changes(db, day):
     boundary = (start - timedelta(days=6)).isoformat()
     series = defaultdict(lambda: (Readings(), Readings()))
     for row in db.execute(
-        """WITH readings AS (
-        SELECT id,data,coalesce(julianday(json_extract(data,'$.observed_at')),julianday(created)) AS stamp,
-            rowid AS seq,row_number() OVER (
-            PARTITION BY json_extract(data,'$.day')>=?,
-            json_extract(data,'$.name'),json_extract(data,'$.definition'),
-            coalesce(json_extract(data,'$.account_id'),''),
-            json_extract(data,'$.platform'),coalesce(json_extract(data,'$.unit'),''),
-            json_extract(data,'$.window_hours'),json_extract(data,'$.content_id')
-            ORDER BY json_extract(data,'$.day') DESC, coalesce(julianday(json_extract(data,'$.observed_at')),julianday(created)) DESC,created DESC,rowid DESC
-        ) AS n FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
+        """SELECT id,data FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
         AND coalesce(json_extract(data,'$.debug_id'),'') IN ('',0)
-        AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public'))
-        SELECT id,data FROM readings WHERE n=1 ORDER BY json_extract(data,'$.day') DESC,stamp DESC,seq DESC""",
-        (boundary, previous, day),
+        AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public')
+        ORDER BY created DESC,rowid DESC""",
+        (previous, day),
     ):
         item = {**json.loads(row["data"]), "id": row["id"]}
         key = basis(item)
@@ -80,6 +71,8 @@ def changes(db, day):
                 "value": round(mean(v["value"] for v in new.values()), 3) if new else None,
                 "samples": [len(old), len(new)],
                 "missing": [prior.missing, latest.missing],
+                "conflicts": [prior.conflicts, latest.conflicts],
+                "latest_samples": [prior.latest(), latest.latest()],
                 "metric_ids": [v["id"] for v in (*old.values(), *new.values())][:12],
             }
         )

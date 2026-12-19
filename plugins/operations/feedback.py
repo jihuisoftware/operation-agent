@@ -57,13 +57,17 @@ def review(store, day, *, scope=None):
                 f"按{item['name']}（{item['definition']}）比较，"
                 f"「{top['title'] or top['content_id']}」为 {top['value']}{item['unit']}，{rank}。"
             )
+    conflicts = sum(group.conflicts for group in groups.values())
     result = {
         "day": day,
+        "conflicts": conflicts,
         "suggestions": suggestions,
         "reason": "同口径有数值的内容指标排序"
         if suggestions
         else "需至少两篇不同作品的有效读数，请核对平台、账号、指标口径、单位和观察时长",
     }
+    if conflicts:
+        result["reason"] += f"。有 {conflicts} 组同一时刻的读数冲突，已排除，请核对后补充新的采样"
     store.put(
         "review",
         result,

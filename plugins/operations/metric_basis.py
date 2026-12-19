@@ -9,6 +9,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .collection_validation import canonical_url
+from .metric_samples import Sample, fields, instant
 
 
 class Basis(NamedTuple):
@@ -49,7 +50,7 @@ def publication_key(value):
 
 
 def normalized(body):
-    row = dict(body)
+    row = {**body, **fields(body)}
     for key in ("id", "platform", "account_id", "content_id", "unit", "name", "definition", "source"):
         if row.get(key) is not None:
             if not isinstance(row[key], str):
@@ -85,26 +86,49 @@ def basis(row):
 
 @dataclass
 class Readings:
-    """Accept newest first. A missing value still occupies its observation slot."""
-    valid: dict = field(default_factory=dict)
-    missing: int = 0
-    _contents: set = field(default_factory=set)
-    _publications: set = field(default_factory=set)
+    """Each manuscript and each known external publication contributes at most once."""
+    _contents: dict = field(default_factory=dict)
 
     def add(self, row):
         content = row["content_id"]
-        public = row.get("publication_key")
-        if content in self._contents:
-            return
-        self._contents.add(content)
-        if public:
-            if public in self._publications:
-                return
-            self._publications.add(public)
-        if numeric(row.get("value")):
-            self.valid[content] = row
-        else:
-            self.missing += 1
+        sample = Sample(row, instant(row.get("observed_at")))
+        previous = self._contents.get(content)
+        self._contents[content] = previous.combine(sample) if previous else sample
+
+    def subjects(self):
+        grouped = {}
+        for content, sample in self._contents.items():
+            public = sample.row.get("publication_key")
+            key = ("post", public) if public else ("draft", content)
+            previous = grouped.get(key)
+            grouped[key] = previous.combine(sample) if previous else sample
+        return grouped.values()
+
+    @property
+    def valid(self):
+        return {s.row["content_id"]: s.row for s in self.subjects()
+                if not s.conflict and numeric(s.row.get("value"))}
+
+    @property
+    def missing(self):
+        return sum(s.conflict or not numeric(s.row.get("value")) for s in self.subjects())
+
+    @property
+    def conflicts(self):
+        return sum(s.conflict for s in self.subjects())
+
+    def latest(self):
+        latest = max((s for s in self.subjects() if s.stamp), key=lambda s: s.stamp, default=None)
+        return latest.label() if latest else None
+
+
+def daily(rows):
+    """Exclude contradictory observations from evidence without losing missing values."""
+    groups = {}
+    for row in rows:
+        if key := basis(row):
+            groups.setdefault((row.get("day"), key), Readings()).add(row)
+    return [s.row for group in groups.values() for s in group.subjects() if not s.conflict]
 
 
 def independent(days, previous, hours):

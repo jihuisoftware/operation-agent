@@ -177,23 +177,11 @@ def inputs(store, day):
             "[已隐去联系方式]",
             message["question"],
         )
+    from .metric_samples import projected
+    fields = ("id", "content_id", "account_id", "publication_key", "window_hours",
+              "name", "definition", "unit", "value", "day", "platform")
     metrics = [
-        {
-            k: r.get(k)
-            for k in (
-                "id",
-                "content_id",
-                "account_id",
-                "publication_key",
-                "window_hours",
-                "name",
-                "definition",
-                "unit",
-                "value",
-                "day",
-                "platform",
-            )
-        }
+        {**{k: r.get(k) for k in fields}, **projected(r)}
         for r in store.objects("metric", limit=100)
         if not r.get("debug_id")
         and r.get("visibility", "public") == "public"

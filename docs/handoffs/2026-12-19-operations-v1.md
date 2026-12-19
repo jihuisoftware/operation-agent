@@ -273,3 +273,10 @@
 - [条件投影](../../plugins/operations/planning/limits.py)汇总账号与手动平台验证状态，模型和计划仅收到手动站点的分类计数。停止业务、停用或暂停主题在研读前退出。涉及未核实账号或手动搜索的改排建议进入人工核对，本地选题可照常调整。模型返回后在原任务写事务中重读条件，变更则跳过旧结果。学习问题与改排、通知一起提交或回滚。[桌面提示](../../apps/desktop/src/plugins/operations/planning-limits.tsx)可在已停止的业务展开，历史日期不套用当前限制。普通登录刷新、尚未结束的单次搜索不触发多余的计划更新。
 - [11 项行为测试](../../tests/plugins/test_operations_plan_limits.py)包括 HTTP 试跑、页面改版后按版本刷新、保存通知失败回滚及恢复。完整 `scripts/run_tests.sh tests/plugins/test_operations*.py` 148 文件 1,197 项通过。桌面相关 109 文件 947 项通过。拆出历史日期显示判断后复测计划页 7 项、typecheck 和改动文件 ESLint。12 项仓库检查通过。本机 Darwin arm64 生产构建 sourceHash `7ef66444568e51bcb09bc6c2b18e69650ba62ff676f39a3adb05ed22404d9eb0`，outputHash `2415635693df3cf09ebb84311797d243dfc02ba39f068c36618449fb130a504c`，有 advancedChunks 弃用提示。没有制作或发布安装包。
 - 回退前停调度、核对现有待审调整并备份，桌面与插件同步回退。本批沿用已有目录和事件结构。旧版不展示执行条件，也不检查本批的在途变化。未验收实际平台和设备，提示不代表获得平台执行权。下一步复核 T19 各端采样时间和去重。
+
+## 第二十九批 · 网页和手机的指标采样（12 月 20 日）
+
+- 起点 `44eddcfe78`，工作树干净。T19 的初始测试在原版复现九项后端失败和两项桌面失败。手机 10:01（东八区）读数 8，网页 02:00（UTC）读数 100，网页记录晚导入时原日报会取 100。现按观察日期及实际时刻选择 8，逆序导入结果一致。
+- [采样字段](../../plugins/operations/metric_samples.py)和[比较规则](../../plugins/operations/metric_basis.py)统一日内复盘、计划证据、两周均值和试验读数。按原口径、稿件与明确的外部作品标识去重。当天优先有时区的明确读数，较新的缺失值不能用旧数补齐。同刻冲突计入缺失，保留原始读数，排除冲突组的建议和排名，等待更新的观察。无时刻的旧记录沿用导入先后。历史报告仍为快照。[用户说明](../user-guide.md)包含导入样例，试运营稿可按网页或手机手动登记。经营重点展示最近采样和冲突篇数，日报详情保留来源和时刻。
+- [13 项采样测试](../../tests/plugins/test_operations_metric_samples.py)、原试运营登记的多端观察测试及桌面表单与展示测试均通过。完整 `scripts/run_tests.sh tests/plugins/test_operations*.py` 149 文件 1,210 项，桌面相关 109 文件 947 项，typecheck、修改文件 ESLint、本机 Darwin arm64 生产构建通过。sourceHash `f5e22155e8167960e723f5ddedc189b6b8dece634edda16e99592defff6989bf`，outputHash `ba0a4064ba7c1eacdee758363bd1c81af74a996880d2b2b6b9927572bedb1d96`，仍有 advancedChunks 弃用提示。
+- 本批只使用合成数据、人工登记与 JSON 指标接口，未采集实际手机应用数据。规划沿用最近 100 条记录的输入范围，未验证不同设备系统时钟的准确性或真实平台统计口径。停调度、保存业务备份后可一并回退桌面和插件，未新增数据库结构，旧版无法解释同刻冲突。下一步复核 T20 设备解绑、残留数据和旧连接隔离。

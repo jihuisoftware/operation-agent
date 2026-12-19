@@ -495,7 +495,19 @@ def test_manual_platform_receipt_binds_domain_revision_and_campaign(shop, monkey
         platform_trials.record(shop, draft["id"], updated)
     saved = platform_trials.record(shop, draft["id"], {**updated, "window_hours": "12"})
     assert [r["window_hours"] for r in saved["measurements"]] == [24, 12]
+    timed = {**sample, "revision": saved["revision"], "surface": "web", "observed_at": day + "T01:00:00Z"}
+    saved = platform_trials.record(shop, draft["id"], timed)
+    with pytest.raises(ValueError, match="采样时刻"):
+        platform_trials.record(shop, draft["id"], {**timed, "revision": saved["revision"],
+                                                  "observed_at": day + "T09:00:00+08:00"})
+    app = {**timed, "revision": saved["revision"], "surface": "app", "observed_at": day + "T09:10:00+08:00", "value": 5}
+    saved = platform_trials.record(shop, draft["id"], app)
+    assert saved["measurements"][-1]["observed_at"] == day + "T01:10:00Z"
+    assert saved["measurements"][-1]["surface"] == "app"
+    from plugins.operations import business_strategy
     with shop.connection() as db:
+        signal = next(row for row in business_strategy.changes(db, day) if row["window_hours"] == 24)
+        assert signal["value"] == 5 and signal["samples"] == [0, 1]
         assert db.execute("SELECT count(*) FROM commands").fetchone()[0] == 0
 
 

@@ -1,6 +1,6 @@
 """Trim decision context before calling the model. Keep the full ledgers for review."""
 
-from ..metric_basis import basis
+from ..metric_basis import daily
 from ..model_inputs import pack
 
 
@@ -60,7 +60,7 @@ def measures(metrics, due):
         for group in row.get("comparisons", []):
             required.update(group["observed"] + group["controls"])
     ranked = sorted(
-        (m for m in metrics if basis(m)),
+        daily(metrics),
         key=lambda m: m["id"] not in required and str(m["content_id"]) not in required,
     )
     # The local comparison ledger owns the external identity used for deduplication.
