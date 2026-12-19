@@ -7,9 +7,11 @@ import { rehashPayloadDigests } from './payload-digests.mjs'
 
 // Electron's original resource seals no longer match the renamed application.
 // Seal the shell inside out without touching the already-hashed agent payload.
+/** @param {string} app */
 export function signMacPreview(app) {
   const frameworks = path.join(app, 'Contents', 'Frameworks')
   const entries = readdirSync(frameworks)
+  /** @param {string} file @param {string} [plist] */
   const sign = (file, plist) => {
     const options = plist ? ['--entitlements', path.join(import.meta.dirname, '..', 'electron', plist)] : []
     execFileSync('codesign', ['--force', '--sign', '-', ...options, file], { stdio: 'inherit' })

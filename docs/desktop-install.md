@@ -6,6 +6,8 @@
 
 > **Mac 预览版**　标签以 `mac-preview-` 开头的安装包未使用 Developer ID 分发签名，也未通过 Apple 公证。macOS 可能阻止打开。若需要经过公证的版本，请等待正式发行。预览版可能按构建提交使用独立数据目录，升级前请备份。
 
+请使用 [0.1.0-r3 的 DMG](https://github.com/jihuisoftware/operation-agent/releases/tag/mac-preview-v0.1.0-r3) 或更新版本。r2 存在应用签名不匹配的问题。r3 已重新签署应用和内嵌组件，并通过临时签名完整性校验。安装后应用名为 `Hermes Agent edacbbf`，末尾七位对应构建提交。
+
 ## 选择安装包
 
 | 电脑 | 下载文件 | 如何安装 |

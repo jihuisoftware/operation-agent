@@ -20,14 +20,13 @@
 <a id="下载与试用"></a>
 
 <!-- desktop-downloads:start -->
-<p align="center"><strong>Mac 预览版正在更新</strong><br>请暂缓安装 r2，等待通过应用完整性检查的版本。下方提供源码运行指南。</p>
+<p align="center"><strong>下载营运智能体 · v0.1.0-r3 · Mac 预览版</strong><br>未公证，可能被 macOS 拦截 · Windows 验证中</p>
 
 <p align="center">
-  <a href="docs/desktop-development.md#本地开发"><img src="docs/assets/readme/download-macos.svg" width="280" alt="macOS 源码运行指南"></a>
-  <a href="docs/windows-development.md#开发运行"><img src="docs/assets/readme/download-windows.svg" width="280" alt="Windows 源码运行指南"></a>
+  <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.0-r3/Operations-Agent-macOS-arm64.dmg"><img src="docs/assets/readme/download-macos.svg" width="280" alt="下载 macOS · DMG"></a>
 </p>
 
-<p align="center">Windows 验证中 · <a href="https://github.com/jihuisoftware/operation-agent/releases">查看发行记录</a></p>
+<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.0-r3/Operations-Agent-macOS-arm64.dmg">macOS · DMG</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.0-r3/SHA256SUMS.txt">SHA-256 校验</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases">全部版本</a></p>
 <!-- desktop-downloads:end -->
 
 **安装后先试写**　连接文字模型 → 输入主题和读者 → 打开第一篇草稿。无需登录小红书，试写不会发布。模型服务可能收费。[安装说明](docs/desktop-install.md) · [试写示例](#第一次使用) · [源码运行](#源码运行)
