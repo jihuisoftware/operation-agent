@@ -337,3 +337,6 @@ apps/desktop/.dist-build*
 /.github/workflows/*
 !/.github/workflows/desktop-installers.yml
 .gitignore
+
+# Older checkouts may retain this retired, independent working tree.
+/tinker-atropos/

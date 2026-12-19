@@ -56,10 +56,16 @@ def stage(source: Path, destination: Path, version: str, platform: str, full: bo
     (destination / SUMS).write_bytes(manifest(digests))
 
 
+def installer_version(tag: str) -> str | None:
+    if tag.startswith(PREVIEW_PREFIX):
+        tag = re.sub(r"-r[1-9][0-9]*$", "", tag.removeprefix(PREVIEW_PREFIX))
+    return version_from_tag(tag)
+
+
 def verified_installers(release: dict, tag: str | None) -> set[str]:
     actual = release["tag_name"]
     wrong_version = actual != tag if tag else release["prerelease"]
-    if not version_from_tag(actual.removeprefix(PREVIEW_PREFIX)) or wrong_version:
+    if not installer_version(actual) or wrong_version:
         raise ValueError("版本号不匹配")
     if release["draft"] or not release["published_at"]:
         raise ValueError("需要已公开的指定版本或最新正式版")
@@ -116,8 +122,8 @@ def render_downloads(release: dict, tag: str | None) -> str:
 
 
 def update_readme(path: Path, tag: str | None) -> None:
-    if tag is not None and not version_from_tag(tag.removeprefix(PREVIEW_PREFIX)):
-        raise ValueError("版本格式应为 vX.Y.Z")
+    if tag is not None and not installer_version(tag):
+        raise ValueError("请指定 vX.Y.Z 或 mac-preview-vX.Y.Z 预览标签")
     source = path.read_text(encoding="utf-8-sig")
     if source.count(START) != 1 or source.count(END) != 1 or source.index(START) > source.index(END):
         raise ValueError("README 下载区域标记异常")

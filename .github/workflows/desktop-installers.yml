@@ -58,7 +58,8 @@ jobs:
           head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEFAULT_BRANCH" --jq .sha)
           version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
           test "$GITHUB_SHA" = "$head_sha"
-          test "$GITHUB_REF_NAME" = "mac-preview-v$version"
+          suffix=${GITHUB_REF_NAME#"mac-preview-v$version"}
+          [[ "$GITHUB_REF_NAME" == "mac-preview-v$version"* && ( -z "$suffix" || "$suffix" =~ ^-r[1-9][0-9]*$ ) ]]
       - name: 构建并检查安装包
         shell: bash
         env:
@@ -160,7 +161,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "mac-preview-$RELEASE_TAG"
+          test "${GITHUB_REF_NAME%%-r*}" = "mac-preview-$RELEASE_TAG"
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/upload/"* \
             --verify-tag --prerelease --latest=false \
             --title "营运智能体 $RELEASE_TAG · Mac 预览版（未公证）" \

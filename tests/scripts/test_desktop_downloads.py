@@ -84,10 +84,10 @@ def test_public_links_only_for_verified_platforms_and_stable_latest(tmp_path, mo
     assert f"/latest/download/{downloads.MAC}" in readme.read_text()
 
 
-def test_unnotarized_mac_preview_is_pinned_and_never_eligible_for_latest(tmp_path):
+@pytest.mark.parametrize("tag", ["mac-preview-v0.1.0", "mac-preview-v0.1.0-r2"])
+def test_unnotarized_mac_preview_is_pinned_and_never_eligible_for_latest(tmp_path, tag):
     (tmp_path / "HermesBundled-0.1.0-mac-arm64.dmg").write_bytes(b"disk image")
     downloads.stage(tmp_path, tmp_path / "assets", "0.1.0", "macos", False)
-    tag = "mac-preview-v0.1.0"
     release = public_release(tmp_path / "assets", tag)
     links = downloads.render_downloads(release, tag)
     assert "未公证" in links and f"/download/{tag}/{downloads.MAC}" in links

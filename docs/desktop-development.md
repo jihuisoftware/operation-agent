@@ -101,7 +101,7 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 仅在维护者确认可以公开未公证包时，推送形如 `mac-preview-v0.1.0` 的新标签。**推送该标签会直接公开发行**，与上方手动运行的草稿流程相互独立。这个标签必须指向默认分支当前提交，版本须与该提交一致。工作流只构建 Apple Silicon 版，检查磁盘映像和应用信息文件后，使用[未公证说明](mac-preview.md)发布 GitHub 预览版，不设为最新版。请勿把令牌、用户资料或开发环境文件放进构建输入。
 
-公开后用 `python3 -m scripts.releases.desktop_downloads readme mac-preview-v0.1.0` 生成带有未公证提示的固定链接。此模式不包含 Windows，不能用于正式版本。
+构建失败且需要新提交时，保留原标签，改用带重试序号的标签（如 `mac-preview-v0.1.0-r2`）。公开后用实际发布标签运行 `python3 -m scripts.releases.desktop_downloads readme mac-preview-v0.1.0-r2` 生成带有未公证提示的固定链接。此模式不包含 Windows，不能用于正式版本。
 
 ### 打包并分发 macOS 应用
 
