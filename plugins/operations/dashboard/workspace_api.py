@@ -246,6 +246,17 @@ def search_lesson(request: Request, body: dict):
     return checked(lambda: handle(Store(), body))
 
 
+@router.post('/workspaces/phone-lesson')
+def phone_lesson(request: Request, body: dict):
+    from ..phone_lessons import handle
+    from ..store import Store
+    from .request_errors import checked
+
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请先选择手机示范所属的业务和主题")
+    return checked(lambda: handle(Store(), body))
+
+
 @router.get('/workspaces/search-lessons')
 def search_lessons(request: Request):
     from ..search_lessons import catalog as lessons

@@ -4,11 +4,11 @@ import json
 import re
 import time
 import uuid
-from urllib.parse import urlsplit
 
 from . import search_lesson_quality as quality
 from . import search_lesson_versions as versions
 from .business_run import active
+from .manual_platforms import learning_origin, selected_topic
 from .policy import now_iso
 from .execution.endpoints import current_window
 from .execution.search import SearchRequest
@@ -34,32 +34,10 @@ _FIELDS = {
 _CONTEXT = {"action", "site", "account", "worker", "epoch"}
 
 
-def _origin(db, site, account):
-    row = db.execute("SELECT data FROM directory.preferences WHERE id=?", ("manual-platforms:" + account,)).fetchone()
-    page = next((item for item in json.loads(row[0]) if item["id"] == site), None) if row else None
-    if not page:
-        raise ValueError("手动平台已移除或账号不匹配")
-    parsed = urlsplit(page["url"])
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
-        raise ValueError("学习搜索仅支持 HTTPS 网站")
-    return "https://" + parsed.hostname + (f":{parsed.port}" if parsed.port not in (None, 443) else "")
-
-
-def _selected(store, db):
-    scope = store.scope
-    topic = db.execute(
-        """SELECT t.id FROM directory.topics t JOIN directory.businesses b ON b.id=t.business_id
-           WHERE b.id=? AND b.account=? AND t.archived=0
-           ORDER BY t.id=(SELECT json_extract(data,'$.topic_id') FROM directory.preferences WHERE id='selection')
-           DESC, t.rowid LIMIT 1""", (scope["business_id"], scope["account"])
-    ).fetchone()
-    return topic and topic[0] == scope["id"]
-
-
 def _binding(store, db, body):
     scope = store.scope
     if (type(body["epoch"]) is not int or body["epoch"] != scope["run_epoch"]
-            or body["account"] != scope["account"] or (body["action"] != "cancel" and not _selected(store, db))):
+            or body["account"] != scope["account"] or (body["action"] != "cancel" and not selected_topic(store, db))):
         raise ValueError("业务、主题或账号已变化，请重新选择")
     if body["action"] in ("disable", "cancel"):
         return None
@@ -224,7 +202,7 @@ def request(store, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         window = _binding(store, db, body)
-        origin = _origin(db, body["site"], body["account"])
+        origin = learning_origin(db, body["site"], body["account"])
         row = db.execute("SELECT revision,data FROM directory.search_lessons WHERE topic=? AND account=? AND site=?",
                          key).fetchone()
         revision, lesson = (row[0], json.loads(row[1])) if row else (0, {"passes": 0})
@@ -256,7 +234,7 @@ def catalog(store):
     """Directory reads do not need a running webview or access to browser cookies."""
     with store.connection() as db:
         db.execute("BEGIN")
-        if not active(store, db) or not _selected(store, db):
+        if not active(store, db) or not selected_topic(store, db):
             raise ValueError("请切换到正在运行的业务与当前主题")
         account = store.scope["account"]
         lease = quality.live_lease(store, db)

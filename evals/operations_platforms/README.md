@@ -14,6 +14,8 @@ node evals/operations_platforms/search.mjs
 
 ## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 
+手机应用关联与示范的验收使用独立的 [Android 教学场和专用模拟器](android-lab/README.md)。下列合成设备测试可以单独执行。
+
 在已安装工作区依赖的机器上，从仓库根目录使用 Node 22 执行。第一条使用本机 Android SDK 的 ADB 客户端。第二条会打开独立的 Electron 窗口。第三条需本机有 `/bin/sh`、`sha256sum` 和支持 `-n` 的 `mv`。均无需启动 Gateway、连接手机或登录平台。
 
 ```sh

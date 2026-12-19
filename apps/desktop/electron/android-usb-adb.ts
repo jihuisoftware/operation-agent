@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 import { phoneFiles } from './android-export'
+import { phoneLessonReader } from './android-lesson-adb'
 import { UsbError } from './android-usb-types'
 import { type LocalNetwork, wifiAdb } from './android-wifi'
 
@@ -82,8 +83,8 @@ export function sameTransport(a: UsbTransport, b: UsbTransport) {
 
 function requireUnlocked(power: string, policy: string) {
   const awake = /^\s*mWakefulness=Awake\s*$/m.test(power)
-  const unlocked = /^\s*KeyguardServiceDelegate\s+showing=false\s+inputRestricted=false\b/m.test(policy)
-  const restricted = /^\s*(?:showing|inputRestricted|dreaming)=true\b/m.test(policy)
+  const unlocked = /^\s*KeyguardServiceDelegate\s+showing=false\s+(?:showingAndNotOccluded=false\s+)?inputRestricted=false\b/m.test(policy)
+  const restricted = /^\s*(?:showing|showingAndNotOccluded|inputRestricted|dreaming)=true\b/m.test(policy)
 
   if (!awake || !unlocked || restricted) {
     throw new UsbError('手机可能已锁屏或无法确认解锁状态。请解锁后再试。')
@@ -176,6 +177,7 @@ export function usbAdb(run: Run = runAdb, networks?: () => LocalNetwork[]) {
     validate,
     screen,
     files: phoneFiles(run),
+    lessons: phoneLessonReader(run),
     wifi,
     async inspect(device: UsbTransport, signal: AbortSignal) {
       await validate(device, signal)

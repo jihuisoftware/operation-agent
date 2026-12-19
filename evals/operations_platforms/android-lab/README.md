@@ -1,0 +1,54 @@
+# 离线 Android 营运教学场
+
+这个测试应用将搜索三个虚构条目和填本地草稿分开。它不联网，没有发布、登录、支付或私信功能。用户点「向电脑展示这次示范」才允许读取一次示范的结构化结果，点具体试跑方式才允许电脑执行该方式一次。切换账号、清空、失焦、进入后台和超时都会使原许可失效。示范和草稿仅留在应用内存。桌面业务库会单独保留脱敏的学习记录，删除方法见[使用说明](../../../docs/user-guide.md#关联手机应用与示范学习开发版)。
+
+## 构建
+
+在仓库根目录执行。需要 JDK 17、Android SDK Platform 36、Build Tools 36.1.0、`zip` 和 `shasum`，并设置 `JAVA_HOME`、`ANDROID_HOME`。
+
+```sh
+bash evals/operations_platforms/android-lab/build.sh
+```
+
+脚本仅在新临时目录内编译，调用 SDK 的 `apksigner` 验证签名。最后一行给出 APK 的 SHA-256 和绝对路径。每次生成新的测试密钥，不能用新包原地覆盖另一个密钥签出的旧包。测试密钥和 APK 都不纳入版本库，不可作为发布密钥。真实桌面使用时请在首次关联或重连后选择与安装时同一个可信 APK。桌面比较已安装基础包和所选文件的摘要，不上传 APK。摘要相同只说明字节一致，不能证明文件来源。
+
+## 专用模拟器验收
+
+首轮在 Apple Silicon 上使用 Emulator 37.3.10、Platform Tools 37、`system-images;android-30;aosp_atd;arm64-v8a`、Pixel 6 配置和空白临时目录。需要已安装并获许可的 SDK 组件，以及本项目已激活的测试环境、Node 22 和工作区依赖。先按仓库约定隔离运行环境。以下命令只适用于测试机，保证 17431、5676、5677 端口空闲，勿连接实体设备。在同一个终端依次运行，将 `APK` 设置为上一步生成的绝对路径。
+
+```sh
+export HERMES_PYTHON="$__HERMES_TEST_PYTHON"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+lab="$(mktemp -d)"
+export HOME="$lab/user" ANDROID_USER_HOME="$lab/home" ANDROID_AVD_HOME="$lab/avds"
+mkdir -p "$HOME" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+export ANDROID_ADB_SERVER_PORT=17431 ADB_LOCAL_TRANSPORT_MAX_PORT=5553
+export ADB_MDNS_AUTO_CONNECT=0 ADB_MDNS=0 ADB_LIBUSB=0
+unset ADB_SERVER_SOCKET
+"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n OPLessonATD \
+  -k 'system-images;android-30;aosp_atd;arm64-v8a' --device pixel_6 \
+  --path "$ANDROID_AVD_HOME/OPLessonATD.avd" < /dev/null
+adb -P 17431 --one-device OPLesson_NoPhysicalUSB start-server
+"$ANDROID_HOME/emulator/emulator" @OPLessonATD -port 5676 -no-window -no-metrics \
+  -no-boot-anim -no-audio -no-snapshot -no-sim -gpu off -feature -Vulkan -cores 1 \
+  -memory 2048 -skin 480x800 -dns-server 127.0.0.1 -http-proxy http://127.0.0.1:9 \
+  > "$lab/boot.log" 2>&1 &
+adb -P 17431 -s emulator-5676 emu avd name
+adb -P 17431 -s emulator-5676 shell getprop sys.boot_completed
+```
+
+等待设备名为 `OPLessonATD`，启动状态为 `1`。脚本固定使用专用端口与模拟器，拒绝真实手机。测试前会核对模拟器标志和 APK 摘要，重新启动教学场，将显示密度临时调至 160，结束时恢复默认值。
+
+```sh
+adb -P 17431 -s emulator-5676 install -t "$APK"
+for mode in search title summary; do
+  node evals/operations_platforms/android-lab/exercise.mjs \
+    "$ANDROID_HOME/platform-tools/adb" "$APK" "$mode" || break
+done
+adb -P 17431 -s emulator-5676 emu kill
+adb -P 17431 kill-server
+```
+
+- [验收脚本](exercise.mjs)用 Android 原生控件模拟用户示范「山野」「海岸」，要求两次结果能归纳出同一操作。用未参与示范的「书店」试跑。搜索结果应为「书店一日」。三轮草稿分别为空、书店一日、在窗边读一本书。摘要场景故意丢弃调用返回值，必须经 `pending → finish → verified`，调用次数仍为 1。
+- 桌面生产代码不列出模拟器。验收脚本模拟 USB 枚举和确认回复，将传输路由到指定模拟器，实际运行主进程会话、ADB 读取、安装包与前台识别、教学场应用、私有路由和隔离工作区数据库。使用 FastAPI TestClient，不启动 Gateway。它没有验证物理连接、实际 Mac 确认弹窗、桌面窗口焦点或第三方 App 兼容性。
+- [教学接口](LessonProvider.java)只对 Android shell 提供固定投影和一次性试跑，校验调用方及前台状态。试跑的操作名和一次性编号受限。产品代码不使用测试脚本里的控件树转储或点击坐标。参考 Android 的 [ContentProvider 权限说明](https://developer.android.com/guide/topics/providers/content-provider-creating)、[包清单输出](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)、[content 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)和[模拟器命令行参数](https://developer.android.com/studio/run/emulator-commandline)。

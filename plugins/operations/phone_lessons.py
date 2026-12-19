@@ -1,0 +1,136 @@
+"""Scoped mobile associations and bounded, offline demonstration records. No platform grants."""
+import json
+import re
+import uuid
+
+from .business_run import active
+from .manual_platforms import learning_origin, selected_topic
+from .web_control import block_reason
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS phone_lessons(
+    topic TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    account TEXT NOT NULL, site TEXT NOT NULL, device TEXT NOT NULL,
+    revision INTEGER NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(topic, account, site, device));
+"""
+
+LAB = "org.operations.lessonlab"
+_BASE = {"action", "account", "site", "epoch", "device"}
+_FIELDS = {
+    "status": set(), "bind": {"revision", "app"}, "discard": {"revision"},
+    **{key: {"revision", "app", "sample"} for key in ("sample", "begin", "finish")},
+}
+_PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+"
+_DIGEST = r"[0-9a-f]{64}"
+
+
+def _matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
+def _application(app):
+    if not isinstance(app, dict) or set(app) != {"package", "version", "installer", "digest"}:
+        raise ValueError("只接受应用身份字段")
+    if (not _matches(_PACKAGE, app["package"]) or len(app["package"]) > 151
+            or not _matches(r"[1-9][0-9]{0,18}", app["version"])
+            or not _matches(_DIGEST, app["digest"])
+            or not _matches(f"(?:null|{_PACKAGE})", app["installer"]) or len(app["installer"]) > 180):
+        raise ValueError("无法确认应用身份")
+    return app
+
+
+def _sample(sample, phase):
+    if (not isinstance(sample, dict) or set(sample) != {"nonce", "phase", "account", "query", "result", "draft"}
+            or sample["phase"] != phase or sample["account"] not in ("alpha", "beta")
+            or not _matches(r"q[012]", sample["query"])
+            or not _matches("[a-f0-9-]{36}", sample["nonce"]) or str(uuid.UUID(sample["nonce"])) != sample["nonce"]):
+        raise ValueError("教学场示范已失效或包含未知字段")
+    index = sample["query"][1]
+    expected = "none" if phase == "armed" else "item" + index
+    if sample["result"] != expected:
+        raise ValueError("搜索结果与示范素材不一致")
+    if sample["draft"] == "none":
+        return "search"
+    for field in ("title", "summary"):
+        if phase != "armed" and sample["draft"] == field + index:
+            return field
+    raise ValueError("草稿内容与示范素材不一致")
+
+
+def _verify(body, lesson):
+    if (lesson.get("app") != body["app"] or body["app"]["package"] != LAB
+            or body["sample"]["account"] != lesson.get("login")):
+        raise ValueError("应用身份、版本或演示账号已变化，停止学习")
+
+
+def _next(body, lesson):
+    action = body["action"]
+    stage = lesson.get("stage", "none")
+    if action == "discard":
+        return {}
+    if action == "bind" and stage == "none":
+        app = _application(body["app"])
+        if app["package"] != LAB:
+            return {"stage": "linked", "app": app}
+        first = body["sample"]
+        mode = _sample(first, "sample")
+        return {"stage": "one", "app": app, "login": first["account"], "mode": mode,
+                "queries": [first["query"]], "first": first["nonce"]}
+    if action == "bind" or stage not in ("one", "candidate", "pending"):
+        raise ValueError("教学状态已变化，请刷新后再操作")
+    sample = body["sample"]
+    mode = _sample(sample, {"sample": "sample", "begin": "armed", "finish": "receipt"}[action])
+    _verify(body, lesson)
+    if action == "sample" and stage == "one":
+        if sample["query"] in lesson["queries"] or sample["nonce"] == lesson["first"] or mode != lesson["mode"]:
+            raise ValueError("请换一组素材，按相同的步骤再示范一次")
+        lesson.pop("first")
+        return {**lesson, "stage": "candidate", "queries": [*lesson["queries"], sample["query"]]}
+    if action == "begin" and stage == "candidate" and sample["query"] not in lesson["queries"]:
+        return {**lesson, "stage": "pending", "attempt": sample["nonce"], "test": sample["query"]}
+    if action == "finish" and stage == "pending" and sample["nonce"] == lesson["attempt"]:
+        verified = sample["query"] == lesson["test"] and mode == lesson["mode"]
+        lesson.pop("attempt")
+        return {**lesson, "stage": "verified" if verified else "drift"}
+    raise ValueError("需要第三组素材或原试跑回执，不能重复执行")
+
+
+def _validate(store, db, body):
+    action = body.get("action")
+    if not isinstance(action, str) or action not in _FIELDS:
+        raise ValueError("未知教学操作")
+    fields = _BASE | _FIELDS[action]
+    if action == "bind" and _application(body.get("app"))["package"] == LAB:
+        fields.add("sample")
+    if (set(body) != fields or not _matches(_DIGEST, body.get("device"))
+            or not _matches("manual-[a-f0-9]{32}", body.get("site"))):
+        raise ValueError("只接受已选手机和平台的教学字段")
+    scope = store.scope
+    if (type(body["epoch"]) is not int or body["epoch"] != scope["run_epoch"]
+            or body["account"] != scope["account"] or not active(store, db) or not selected_topic(store, db)):
+        raise ValueError("业务、主题或账号已变化，请重新选择")
+    return learning_origin(db, body["site"], body["account"])
+
+
+def handle(store, body):
+    with store.connection() as db:
+        db.execute("BEGIN" if body.get("action") == "status" else "BEGIN IMMEDIATE")
+        origin = _validate(store, db, body)
+        blocked = bool(block_reason(db))
+        if blocked and body["action"] not in ("status", "discard"):
+            raise ValueError("账号正在接管或需要处理冲突")
+        key = store.scope["id"], body["account"], body["site"], body["device"]
+        row = db.execute("""SELECT revision,data FROM directory.phone_lessons
+                         WHERE topic=? AND account=? AND site=? AND device=?""", key).fetchone()
+        lesson, revision = (json.loads(row["data"]), row["revision"]) if row else ({}, 0)
+        if body["action"] != "status":
+            if type(body["revision"]) is not int or body["revision"] != revision:
+                raise ValueError("已有更新的教学记录，请刷新")
+            lesson = _next(body, lesson)
+            revision += 1
+            db.execute("""INSERT INTO directory.phone_lessons VALUES (?,?,?,?,?,?)
+                ON CONFLICT(topic,account,site,device) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
+                       (*key, revision, json.dumps(lesson)))
+        return {"stage": lesson.get("stage", "none"), "revision": revision, "origin": origin, "blocked": blocked,
+                "permission": "none", **{k: lesson[k] for k in ("app", "mode", "login", "queries") if k in lesson}}

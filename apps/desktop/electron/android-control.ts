@@ -8,7 +8,7 @@ export type DeviceDispatch = (request: {
   method: 'POST' | 'GET'
   profile: string
   timeoutMs: number
-  body?: { action: 'pause' | 'status' | 'release'; id: string } & Partial<PhoneScope>
+  body?: { action: string; id?: string } & Partial<PhoneScope> & Record<string, unknown>
 }, connection: 'local') => Promise<unknown>
 
 interface Context {

@@ -2,8 +2,9 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogT
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AndroidAsset } from './android-asset'
+import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
 import { AndroidWifi, type PairFields } from './android-wifi'
-import type { OperationScope } from './workspace-state'
+import type { ManualPlatform, OperationScope } from './workspace-state'
 
 type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
@@ -14,6 +15,7 @@ type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
 type UsbPhone = Extract<UsbReply, { kind: 'connected' }>['phone']
 
 interface Props {
+  pages: ManualPlatform[]
   account: string
   epoch?: number
   ctx: PluginContext
@@ -51,7 +53,8 @@ export function AndroidUsb(props: Props) {
   </>
 }
 
-function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
+function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
+  const [lesson, setLesson] = useState<LessonResult>()
   const [wifi, setWifi] = useState(false)
   const [message, setMessage] = useState('')
   const [devices, setDevices] = useState<UsbChoice[]>()
@@ -77,6 +80,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
     setMessage('')
     setSnapshot(undefined)
     setPhone(undefined)
+    setLesson(undefined)
     setDevices(undefined)
     setBusy(undefined)
     setError('')
@@ -107,7 +111,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
     setError('连接已过期或授权已撤销，请重新选择手机。')
   }), [api, disconnect])
 
-  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields | { asset: Asset } | { scope: ControlScope }) => {
+  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson }) => {
     if (current.current.operation && action !== 'pause') { return }
     const operation = Symbol()
     current.current = { ticket, operation }
@@ -125,6 +129,12 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
       if (current.current.operation !== operation) { return }
 
       switch (result.kind) {
+        case 'lesson':
+          setLesson(result)
+          setMessage(result.message)
+
+          break
+
         case 'transfer':
           setPhone(result.phone)
           setMessage({
@@ -228,14 +238,8 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
         })} size="sm" variant="secondary">{busy === 'pause' ? '正在停止操作…' : '接管手机并暂停账号'}</Button>}
         <Button onClick={disconnect} size="sm" variant="outline">断开手机</Button>
       </div>
-      {phone.pending ? <div className="space-y-1">
-        <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。若文件损坏，请在手机上移除该次导出的独立目录再核对。</p>
-        <Button disabled={!!busy} onClick={() => void perform('verify', phone.ticket)} size="sm">仅核对传输结果</Button>
-      </div> : scope && phone.apiLevel >= 30 && !snapshot && <AndroidAsset busy={!!busy} ctx={ctx}
-        send={(digest, covers) => void perform('export', phone.ticket, { asset: {
-          business: scope.business_id, topic: scope.topic_id, digest, covers
-        } })} />}
-      {busy === 'export' && <p role="status">正在核对素材与手机，请保持手机解锁…</p>}
+      <PhoneActions account={account} busy={busy} ctx={ctx} epoch={epoch} lesson={lesson} pages={pages}
+        perform={perform} phone={phone} preview={!!snapshot} scope={scope} />
     </>}
     {snapshot && <div className="space-y-1">
       <p className="break-all text-xs text-muted-foreground">{snapshot.packageName} · 静态画面</p>
@@ -244,6 +248,32 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
     </div>}
     {error && <p role="alert">{error}</p>}
   </section>
+}
+
+interface ActionProps extends Omit<Props, 'api' | 'profile'> {
+  busy?: UsbAction
+  phone: UsbPhone
+  preview: boolean
+  lesson?: LessonResult
+  perform: (action: UsbAction, ticket?: string, fields?: { asset: Asset } | { scope: ControlScope; lesson: Lesson }) => Promise<void>
+}
+
+function PhoneActions({ account, busy, ctx, epoch, lesson, pages, perform, phone, preview, scope }: ActionProps) {
+  return <>
+    {phone.pending ? <div className="space-y-1">
+      <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。若文件损坏，请在手机上移除该次导出的独立目录再核对。</p>
+      <Button disabled={!!busy} onClick={() => void perform('verify', phone.ticket)} size="sm">仅核对传输结果</Button>
+    </div> : scope && phone.apiLevel >= 30 && !preview && <AndroidAsset busy={!!busy} ctx={ctx}
+      send={(digest, covers) => void perform('export', phone.ticket, { asset: {
+        business: scope.business_id, topic: scope.topic_id, digest, covers
+      } })} />}
+    {busy === 'export' && <p role="status">正在核对素材与手机，请保持手机解锁…</p>}
+    {busy === 'lesson' && <p role="status">正在核对应用和教学进度…</p>}
+    {scope && epoch !== undefined && phone.apiLevel >= 30 && !preview && !phone.pending && <AndroidLesson busy={!!busy} pages={pages} result={lesson}
+      send={input => void perform('lesson', phone.ticket, {
+        scope: { business: scope.business_id, topic: scope.topic_id, account, epoch }, lesson: input
+      })} />}
+  </>
 }
 
 interface PickerProps {

@@ -23,7 +23,7 @@ afterEach(() => {
   $workspaces.set({})
 })
 
-function setup(url = 'https://example.org/blog') {
+function setup(url = 'https://example.org/blog', teaching = false) {
   $workspaces.set({
     [ownerKey(initial)]: {
       selected: { business_id: 'b', topic_id: 't' },
@@ -31,7 +31,9 @@ function setup(url = 'https://example.org/blog') {
         current_business_id: 'b',
         run_epoch: 7,
         businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
-        accounts: [{ id: 'a', identity: '', conflict: '', held: 0 }],
+        accounts: [{ id: 'a', identity: '', conflict: '', held: 0, ...(teaching ? {
+          manual_platforms: [{ id: 'manual-1', name: '示范站', url }]
+        } : {}) }],
         topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }]
       }
     }
@@ -61,6 +63,46 @@ function setup(url = 'https://example.org/blog') {
 
   return rest
 }
+
+it('binds a lesson to the selected site and offers only verification after a missing trial receipt', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action, lesson }: { action: string; lesson?: { operation: string } }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'lesson') {
+      const pending = lesson?.operation === 'begin'
+
+      return { kind: 'lesson', site: 'manual-1', message: '', state: {
+        stage: pending ? 'pending' : 'candidate', revision: pending ? 3 : 2, mode: 'title',
+        queries: ['q0', 'q1'], origin: 'https://example.org'
+      } }
+    }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup('https://example.org', true)
+  fireEvent.click(await screen.findByText('连接手机'))
+  fireEvent.click(await screen.findByText('检查 USB 设备'))
+  fireEvent.click(await screen.findByText('只读连接'))
+  fireEvent.click(await screen.findByText('关联应用与示范学习'))
+  fireEvent.change(screen.getByLabelText('手机应用对应的网站'), { target: { value: 'manual-1' } })
+  expect(invoke.mock.calls.some(([args]) => args.action === 'lesson')).toBe(false)
+  fireEvent.click(screen.getByText('查看关联记录'))
+  await screen.findByText(/在教学场选「书店」/)
+  fireEvent.click(screen.getByText('试跑第三组素材'))
+  await screen.findByText('仅核对试跑结果')
+  expect(screen.queryByText('试跑第三组素材')).toBeNull()
+  expect(invoke).toHaveBeenLastCalledWith({
+    action: 'lesson', ticket: 'current', connectionId: 'local', profile: 'one',
+    scope: { business: 'b', topic: 't', account: 'a', epoch: 7 },
+    lesson: { operation: 'begin', site: 'manual-1', revision: 2 }
+  })
+})
 
 it('pauses while a preview is pending, hides late pixels and requires fresh connection after release', async () => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }

@@ -5,6 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerMoni
 import { androidBindings } from './android-bindings'
 import type { DeviceDispatch } from './android-control'
 import type { ExportReview } from './android-export'
+import { confirmLesson } from './android-lesson-confirm'
 import { createUsbSession, usbRequest } from './android-usb-session'
 import type { UsbReply, UsbRequest } from './android-usb-types'
 import type { WindowConnectionRoute } from './window-connection-route'
@@ -180,6 +181,7 @@ export function installAndroidUsb(host: UsbHost) {
     return sessions.invoke({
       id: event.sender.id, current,
       dispatch: host.dispatch,
+      confirmLesson: (review, signal) => confirmLesson(win, request.profile, review, signal),
       confirmResume: (name, packageName, signal) => confirmResume(win, request.profile, name, packageName, signal),
       confirmExport: (info, signal) => confirmExport(win, request.profile, info, signal),
       notify: ticket => {

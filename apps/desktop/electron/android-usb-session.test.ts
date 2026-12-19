@@ -121,7 +121,16 @@ it('does not inspect or capture before the corresponding explicit confirmation',
   expect(run.mock.calls.every(([args]) => !args.includes('shell'))).toBe(true)
 })
 
+it('recognizes the Android 11 ATD keyguard layout without relaxing the input gate', async () => {
+  const { invoke, connect, state } = fixture()
+  const ticket = await connect()
+  state.policy = 'KeyguardServiceDelegate\n showing=false\n showingAndNotOccluded=false\n inputRestricted=false\n occluded=false\n dreaming=false'
+  expect((await invoke('frame', ticket)).kind).toBe('frame')
+})
+
 it.each(['showing=true', '', 'showing=false\nshowing=true', 'showing=false',
+  'KeyguardServiceDelegate\n showing=false\n showingAndNotOccluded=true\n inputRestricted=false',
+  'KeyguardServiceDelegate\n showing=false\n showingAndNotOccluded=false\n inputRestricted=true',
   'KeyguardServiceDelegate\n showing=false\n inputRestricted=true',
   'KeyguardServiceDelegate\n showing=false\n inputRestricted=false\n dreaming=true'])('rejects unknown or locked keyguard state: %s', async policy => {
   const { invoke, connect, state, capture } = fixture()

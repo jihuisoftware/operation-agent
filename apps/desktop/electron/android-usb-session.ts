@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
 import { assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
+import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
@@ -14,6 +15,7 @@ interface Selection {
 }
 
 interface Session {
+  trust?: { digest?: string }
   profile: string
   expires: number
   choices: Selection[]
@@ -25,6 +27,7 @@ interface Session {
 }
 
 export interface UsbCaller {
+  confirmLesson?: (review: LessonReview, signal: AbortSignal) => Promise<boolean>
   dispatch?: DeviceDispatch
   confirmResume?: (name: string, packageName: string, signal: AbortSignal) => Promise<boolean>
   confirmExport?: (info: ExportReview, signal: AbortSignal) => Promise<boolean>
@@ -51,6 +54,13 @@ const ticketActions = ['open', 'check', 'frame', 'close', 'forget', 'verify', 'r
 
 function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
   profile: string, connectionId: 'local'): UsbRequest | null {
+  if (action === 'lesson' && size === 6) {
+    const scope = controlScope(body.scope)
+    const lesson = lessonInput(body.lesson)
+
+    return scope && lesson && { action, profile, connectionId, ticket, scope, lesson }
+  }
+
   if (action === 'pause' && size === 5) {
     const scope = controlScope(body.scope)
 
@@ -278,6 +288,21 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { kind: 'connected', phone }
   }
 
+  function lesson(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal) {
+    const { phone, selected } = session
+
+    if (!phone || !selected?.device || !request.scope || !request.lesson || !registry) { throw new UsbError(invalid) }
+
+    if (phone.pending) { throw new UsbError('请先核对上次图片传输结果。') }
+
+    if (phone.apiLevel < 30) { throw new UsbError('应用教学需要 Android 11 或更高版本。') }
+
+    return phoneLesson({
+      phone, caller, signal, registry, adb, profile: session.profile, scope: request.scope,
+      lesson: request.lesson, device: selected.device, trust: session.trust ??= {}, check: () => check(caller, session)
+    })
+  }
+
   async function perform(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
     if (request.action === 'list') { return list(caller, session, signal) }
 
@@ -293,6 +318,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     if (phone.control || request.action === 'pause' || request.action === 'resume') {
       return manual(caller, request, session, signal)
     }
+
+    if (request.action === 'lesson') { return lesson(caller, request, session, signal) }
 
     if (request.action === 'export' || request.action === 'verify') {
       if (!registry || (request.action === 'export' && !request.asset)) { throw new UsbError(invalid) }

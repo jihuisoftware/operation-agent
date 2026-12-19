@@ -12,6 +12,28 @@ def pages(db, account):
     return json.loads(row[0]) if row else []
 
 
+def learning_origin(db, site, account):
+    row = db.execute("SELECT data FROM directory.preferences WHERE id=?", ("manual-platforms:" + account,)).fetchone()
+    page = next((item for item in json.loads(row[0]) if item["id"] == site), None) if row else None
+    if not page:
+        raise ValueError("手动平台已移除或账号不匹配")
+    parsed = urlsplit(page["url"])
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+        raise ValueError("学习仅支持 HTTPS 网站")
+    return "https://" + parsed.hostname + (f":{parsed.port}" if parsed.port not in (None, 443) else "")
+
+
+def selected_topic(store, db):
+    scope = store.scope
+    topic = db.execute(
+        """SELECT t.id FROM directory.topics t JOIN directory.businesses b ON b.id=t.business_id
+           WHERE b.id=? AND b.account=? AND t.archived=0
+           ORDER BY t.id=(SELECT json_extract(data,'$.topic_id') FROM directory.preferences WHERE id='selection')
+           DESC, t.rowid LIMIT 1""", (scope["business_id"], scope["account"])
+    ).fetchone()
+    return topic and topic[0] == scope["id"]
+
+
 def _host(url):
     return urlsplit(url).hostname.lower().rstrip(".").removeprefix("www.")
 
@@ -52,6 +74,7 @@ def change(directory, body):
             if not isinstance(body.get("id"), str):
                 raise ValueError("请选择要移除的平台")
             items = [item for item in items if item["id"] != body["id"]]
+            db.execute("DELETE FROM phone_lessons WHERE account=? AND site=?", (account, body["id"]))
             db.execute("DELETE FROM search_lessons WHERE account=? AND site=?", (account, body.get("id")))
         db.execute("INSERT OR REPLACE INTO preferences VALUES (?,?)",
                    ("manual-platforms:" + account, json.dumps(items, ensure_ascii=False)))

@@ -30,7 +30,24 @@ export interface PhoneScope {
   epoch: number
 }
 
-export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume'
+export interface PhoneLesson {
+  site: string
+  operation: 'status' | 'bind' | 'sample' | 'begin' | 'finish' | 'discard' | 'recheck'
+  revision: number
+}
+
+export interface PhoneLessonState {
+  stage: 'none' | 'linked' | 'one' | 'candidate' | 'pending' | 'verified' | 'drift'
+  revision: number
+  origin: string
+  packageName?: string
+  version?: string
+  login?: 'alpha' | 'beta'
+  mode?: 'search' | 'title' | 'summary'
+  queries?: string[]
+}
+
+export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume' | 'lesson'
 
 export interface UsbRequest {
   action: UsbAction
@@ -39,11 +56,13 @@ export interface UsbRequest {
   ticket?: string
   asset?: PhoneAsset
   scope?: PhoneScope
+  lesson?: PhoneLesson
   address?: string
   code?: string
 }
 
 export type UsbReply =
+  | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'missing' | 'cancelled'; location: string }
   | { kind: 'devices'; devices: UsbChoice[] }
   | { kind: 'connected'; phone: UsbPhone }
