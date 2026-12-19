@@ -1,0 +1,51 @@
+# 营运智能体 v1.0 验收记录
+
+2026-12-20 · 开发分支 `operation` · 构建提交 `66642a32648fa96cb3b4100028c2e994a64d48f1`
+
+**当前不满足 v1.0 发行条件。** 本表用[交付设计的 T01–T20](04-delivery.md)核对现有实现。每行只说明已经取得的证据。真实平台写入、真实设备、外部试点和正式发行分别需要独立验收。现有公开下载仍是 v0.3.0。
+
+## 验收矩阵
+
+| 编号 | 可复核的结果 | 尚待验证或实现 |
+| --- | --- | --- |
+| T01 | [练习板](../../tests/plugins/test_operations_phone_lessons.py)在三个竞争者间只保存一次。[写许可](../../tests/plugins/test_operations_write_attempts.py)限制一份有效许可并返回占用原因。 | 同一稿件在真实网页与两部手机间的提交互斥。练习板没有向第三方发布。 |
+| T02 | [断线演练](../../evals/operations_platforms/write-attempts.mjs)点击前和点击后断线各领取、许可、扣费一次，分别收到 0 和 1 次提交事件，都没有自动重试。[迟到回执](../../tests/plugins/test_operations_write_attempts.py)核对原尝试。 | 真实平台的结果查询与弱网下迟到时序。 |
+| T03 | [素材跨通道核对](../../apps/desktop/electron/android-export.test.ts)忽略过期 USB 响应。练习板旧回执不能释放新租约。 | 真机换线、切换业务和手机应用重启同时发生。 |
+| T04 | [实际账号台账](../../tests/plugins/test_operations_principal_ledger.py)覆盖槽位切换、原账号恢复、额度、身份不明与旧客户端。 | 多个真实账号、不同平台的稳定标识及并行隔离。 |
+| T05 | [窗口绑定](../../apps/desktop/electron/android-usb-session.test.ts)、[远程路由](../../apps/desktop/electron/desktop-remote-route.test.ts)及[隔离窗口](../../evals/operations_platforms/android-ipc.mjs)验证归属和拒绝远程操作。 | 原生焦点、确认框与实机连接的组合。Electron 联测使用模拟焦点。 |
+| T06 | [手机接管](../../tests/plugins/test_operations_phone_control.py)、[睡眠与重验](../../tests/plugins/test_operations_sleep.py)和[桌面接管](../../apps/desktop/electron/android-control.test.ts)覆盖接管、锁屏和迟到结果。 | 真实睡眠、系统验证页、手机触摸、敏感应用和厂商差异。 |
+| T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
+| T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
+| T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
+| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在两种布局检查入口、参数、敏感页、改版和 POST 冻结。 | 更广泛的新平台、语言、恶意页面以及需要登录的流程。 |
+| T11 | 读取器对密码、一次性验证码及支付字段停止导航。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 真实敏感页面从采样到模型、日志、截图、诊断、导出的全路径取证。 |
+| T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
+| T13 | [命令协议](../../tests/plugins/test_operations_execution_contract.py)与[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)覆盖旧命令、未知意图、只读限制及过期结果。 | 两套实装的旧新客户端与后端分别交叉协商。 |
+| T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
+| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[普通库回读](../../evals/operations_platforms/package_upgrade.py)另测升级与回退。 | 真实旧安装包到新安装包、重启和系统级回滚。 |
+| T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
+| T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
+| T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
+| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。 | 自动获取平台和 App 读数，核对设备时钟与指标语义。目前支持人工登记和 JSON。 |
+| T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
+
+## 本机打包与升级
+
+在独立的 Apple Silicon 工作副本中执行 `bash scripts/build-bundle.sh --variant bundled --compact`。测试应用的包标识为 `com.jihuisoftware.operations.preview`，版本号沿用 0.3.0。下表只对应本次本地构建。文件名附加提交号以区别于公开下载，未上传任何产物。
+
+| 本地文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.3.0-66642a3264-local-arm64.dmg | 472845677 | `ce1e2c02140f0bc2b26d2f710f71cea6d474d5e6f6cfc2618603ef0659859f13` |
+| Operations-Agent-0.3.0-66642a3264-local-arm64.zip | 479393741 | `e0b32a2bd1219b51b2c245d7349603ec795dbfb58fbe9a907aadb7b631ee3383` |
+
+1. 通过 `hdiutil verify` 与 `plutil -lint`。构建目录和 ZIP 解压后的应用均通过 `codesign --verify --deep --strict`。签名为 ad hoc，没有开发者团队标识，未经 Apple 公证。签名完整性通过不代表系统会放行。
+2. 从包内运行[新旧运营插件回读](../../evals/operations_platforms/README.md#运营数据升级与旧版回读)。普通业务库保留主题、账号、资料、规则、跨端读数和原未决评论。确认仍只有一条评论命令、一次扣费，未向外部平台写入。
+3. 在独立临时目录用 ZIP 中的启动器先停止该配置的 Gateway，再执行[轻量版运行检查](../../scripts/bundles/mac_compact_smoke.py)。沙箱内首次启动未成功。允许本机后台启动后，离线依赖导入、就绪检查和停止均通过。运行后再次核验应用签名通过。
+4. 没有替换已安装的应用。正式发行仍需 Developer ID 签名、公证、系统安装与卸载、旧版应用内升级和回退、真实用户试点、Windows x64 和外部平台验收。旧插件回读只切换运营插件代码，两个版本共用新包的 Python 和运行时。
+
+## 记录方法与门槛
+
+- [后端与桌面交接](../handoffs/2026-12-19-operations-v1.md)按批次列出提交、回归范围和回退条件。最近一次完整运营回归覆盖 154 个后端测试文件的 1,253 项和 109 个桌面相关文件的 953 项。打包工具单测另有 43 项通过和 2 项非本机平台跳过。
+- [隔离运行与对账](../../evals/operations_platforms/README.md)给出浏览器、USB、Wi-Fi、预算、迁移、异常回执和持续运行的复现步骤。连续运行以 `04937d21fd` 的插件快照为准。首轮北京时间 12 月 20 日 05:05:26，至少到 12 月 27 日同一时刻才能复核 168 小时。运行完成前不得勾选。该进程不覆盖之后的统计、打包或界面变更。
+- [动作统计](../../plugins/operations/execution/quality.py)按已领取动作计算确认率，[通知统计](../../plugins/operations/execution/notification_quality.py)按已批准并发起执行的步骤归因。当前分母不覆盖尚未入队的到期计划，不能据此宣布达到 95% 的可靠性目标。出现重复提交、越权或跨配置泄露时应停止受影响能力，保存原始凭据并人工核对。
+- 新一轮真实验收需另记平台、客户端版本、设备与系统版本、业务范围、审批依据、动作与尝试编号、许可、终端实际接收次数、回执、扣费、核对时延和回滚结果。仅保存脱敏证据，不能将模拟服务接收数标为真实平台回执。

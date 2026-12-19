@@ -86,6 +86,8 @@
 
 已有行为可从 [工作区](../../tests/plugins/test_operations_workspaces.py)、[HTTP 归属](../../tests/plugins/test_operations_workspace_http.py)、[账号共享](../../tests/plugins/test_operations_workspace_accounts.py)、[同文与重排](../../tests/plugins/test_operations_duplicate_review.py)、[审核消息](../../tests/plugins/test_operations_message_review.py)、[睡眠](../../tests/plugins/test_operations_sleep.py)、[预算恢复](../../tests/plugins/test_operations_model_recovery.py)、[会话工具](../../tests/plugins/test_operations_agent_tools.py)和[桌面 Worker](../../apps/desktop/src/plugins/operations/worker.test.tsx)开始。新增测试验证副作用、账本与回执，不能依靠源码关键字。
 
+本节定义目标和验收方法。已验证的范围和仍需补齐的条件分别记录在[验收矩阵](05-acceptance.md#验收矩阵)。
+
 ## 5. 度量、上线与退出
 
 | 指标 | 如何计算 | 放量条件 |
