@@ -4,6 +4,7 @@ import json
 
 from .message_storage import initialize, message_id, owner, table
 from .policy import now_iso
+from . import shared_inbox
 
 KINDS = ("reply", "dm", "follow")
 STATE = """CASE WHEN status!='action' THEN status
@@ -88,6 +89,7 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
                 ),
             )
             row = db.execute(f"SELECT topic,status,item FROM {table(store)} WHERE id=?", (ident,)).fetchone()
+            shared_inbox.web(store, db, kind, ident, item, row["topic"])
             if row["topic"] != owner(store):
                 continue
             if kind == "dm" and json.loads(row["item"]).get("thread_id") != item.get("thread_id"):
@@ -349,6 +351,8 @@ def detail(store, ident, *, account_view=False):
         result = present(row, True)
         if result.get("read_only"):
             return result
+        if store.workspace and row["kind"] == "reply":
+            result["observations"] = shared_inbox.sources(db, row)
         if row['kind'] == 'follow':
             from .follower_messages import eligibility
             result['matching_terms'], result['follow_disabled_reason'] = eligibility(store, db, row, store.policy()[1])

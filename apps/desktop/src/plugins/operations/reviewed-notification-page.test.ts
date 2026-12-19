@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { readNotificationRow } from './notification-page'
+
+import { readNotificationRow } from './notification-row'
 import { reviewedRow, type ReviewTarget } from './reviewed-notification-page'
 
 const task: ReviewTarget = {
@@ -10,8 +11,10 @@ const task: ReviewTarget = {
   target: 'c',
   reply: '谢谢你'
 }
+
 const read = (phase: 'observe' | 'commit', account = 'me') =>
   reviewedRow(task, 'like', phase, readNotificationRow, () => account)
+
 beforeEach(() => {
   vi.stubGlobal('location', new URL('https://www.xiaohongshu.com/notification'))
   vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
@@ -22,6 +25,34 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+})
+
+it('requires both native comment id and original post before acting on a shared row', async () => {
+  const row = document.querySelector<HTMLElement>('.container')!
+  row.setAttribute('note-id', 'post')
+  expect(readNotificationRow(row, 'reply')).toMatchObject({ comment_id: 'c', note_id: 'post' })
+  const click = vi.fn()
+  document.querySelector('button')!.onclick = click
+  const run = () => reviewedRow({ ...task, post: 'post' }, 'like', 'commit', readNotificationRow, () => 'me')
+  row.setAttribute('note-id', 'different')
+  await expect(run()).rejects.toThrow(/定位/)
+  row.setAttribute('note-id', 'post')
+  delete row.dataset.commentId
+  row.dataset.notificationId = 'c'
+  expect(readNotificationRow(row, 'reply')?.comment_id).toBeUndefined()
+  await expect(run()).rejects.toThrow(/定位/)
+  expect(click).not.toHaveBeenCalled()
+})
+
+it('does not send when the editor switches the original post during input', async () => {
+  const row = document.querySelector<HTMLElement>('.container')!
+  row.setAttribute('note-id', 'post')
+  row.insertAdjacentHTML('beforeend', '<textarea></textarea><button class="send-btn">发送</button>')
+  const click = vi.fn()
+  row.querySelector<HTMLButtonElement>('.send-btn')!.onclick = click
+  row.querySelector('textarea')!.oninput = () => row.setAttribute('note-id', 'replaced')
+  await expect(reviewedRow({ ...task, post: 'post' }, 'reply', 'commit', readNotificationRow, () => 'me')).rejects.toThrow(/目标/)
+  expect(click).not.toHaveBeenCalled()
 })
 
 it('checks a like on the exact notification and never toggles off an existing like', async () => {

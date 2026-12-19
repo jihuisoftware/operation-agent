@@ -16,6 +16,8 @@ node evals/operations_platforms/search.mjs
 
 手机应用关联与示范的验收使用独立的 [Android 教学场和专用模拟器](android-lab/README.md)。下列合成设备测试可以单独执行。
 
+T07 使用[营运收件的 Android 分享与合成网页联测](../../apps/android-share/README.md#离线联测)。这条路径还验证两种到达顺序、缺少评论编号、审核和单次回复回执。用 `scripts/run_tests.sh tests/plugins/test_operations_shared_inbox.py` 验证并发上报、账号和主题隔离、撤回和防重。
+
 在已安装工作区依赖的机器上，从仓库根目录使用 Node 22 执行。第一条使用本机 Android SDK 的 ADB 客户端。第二条会打开独立的 Electron 窗口。第三条需本机有 `/bin/sh`、`sha256sum` 和支持 `-n` 的 `mv`。均无需启动 Gateway、连接手机或登录平台。
 
 ```sh

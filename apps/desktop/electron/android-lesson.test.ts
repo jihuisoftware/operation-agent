@@ -216,10 +216,10 @@ it('recovers from a lost receipt across sessions by reading only, never exportin
 
 it('uses separate device aliases for each profile and platform, invalidated on forget', () => {
   const { registry } = fixture()
-  const first = registry.lessonDevice('shop', 'demo', site)
-  expect(registry.lessonDevice('shop', 'demo', site + 'b')).not.toBe(first)
-  expect(registry.lessonDevice('other', 'demo', site)).not.toBe(first)
+  const first = registry.deviceAlias('shop', 'demo', site)
+  expect(registry.deviceAlias('shop', 'demo', site + 'b')).not.toBe(first)
+  expect(registry.deviceAlias('other', 'demo', site)).not.toBe(first)
   const binding = registry.bind('shop', 'demo', 'adb-demo-aabb', registry.revision())
   registry.remove('shop', binding)
-  expect(registry.lessonDevice('shop', 'demo', site)).not.toBe(first)
+  expect(registry.deviceAlias('shop', 'demo', site)).not.toBe(first)
 })

@@ -1,0 +1,172 @@
+/** T07: synthesized web markup and test account, real share activity, provider and store. */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { emulator } from './emulator.mjs'
+
+const [sdk, apk] = process.argv.slice(2)
+const active = 'org.operations.inbox'
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const temp = await mkdtemp(path.join(tmpdir(), 'inbox-emulator-'))
+const { session, usbRequest, sha, adb, controls, tap, serial, focus } = await emulator(sdk, apk, active, temp)
+const bundle = await build({
+  stdin: { contents: "export * from './notification-row'; export * from './reviewed-notification-page'",
+    resolveDir: path.join(root, 'apps/desktop/src/plugins/operations') },
+  bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
+})
+const { readNotificationRow, reviewedRow } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+globalThis.location = new URL('https://www.xiaohongshu.com/notification')
+const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', `
+import json, sys
+from fastapi import FastAPI, Depends
+from starlette.testclient import TestClient
+from plugins.operations.dashboard.workspace_api import scope_dependency
+from plugins.operations.dashboard.message_api import router
+from plugins.operations.workspaces import Workspaces
+from plugins.operations import login_status, messages, message_review, workflow
+from plugins.operations.notification_intake import _normalize
+app = FastAPI()
+app.include_router(router, prefix='/api/plugins/operations', dependencies=[Depends(scope_dependency)])
+store=Workspaces().store()
+scope=store.scope
+version,policy=store.policy()
+policy.update(enabled=True,paused=False,topic="公开评论",goal="收件",receive={"reply":True,"dm":False,"follow":False})
+policy["modules"].update(dm=True)
+store.configure(policy,version)
+store.claim("web",busy=True)
+login_status.observe(store,dict(platform="xiaohongshu",state="logged_in",worker="web",account_id="fixture"))
+workflow.generate=lambda *args: dict(actions=["reply"],reply="演示答复",reason="合成通知")
+print(json.dumps(dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],epoch=scope["run_epoch"])))
+with TestClient(app) as client:
+    for line in sys.stdin:
+        req=json.loads(line)
+        if "web" in req:
+            items=_normalize("reply",[req["web"]])
+            messages.read_items(store,"reply","fixture",items,auto=False,day="2026-12-19")
+            print(json.dumps([200,True]))
+        elif "results" in req:
+            rows=messages.listing(store)["items"]
+            details=[messages.detail(store,r["id"])["observations"] for r in rows]
+            with store.connection() as db:
+                assert not db.execute("SELECT 1 FROM commands").fetchone()
+            print(json.dumps([200,details]))
+        elif "approve" in req:
+            row,=[m for m in messages.listing(store)["items"] if m["target"]==req["approve"]]
+            for op in ("generate","approve","execute"):
+                revision=messages.detail(store,row["id"])["revision"]
+                message_review.decide(store,row["id"],dict(operation=op,revision=revision))
+            command=store.claim("web")
+            assert command["kind"]=="message_review" and store.claim("other") is None
+            message_review.check_execution(store,command["id"],"web",submitting=True)
+            print(json.dumps([200,command]))
+        elif "ack" in req:
+            store.acknowledge(req["ack"],"web",dict(state="confirmed",verified={"reply":"合成页面原评论已显示回复"}))
+            assert store.claim("other") is None
+            print(json.dumps([200,True]))
+        else:
+            reply=client.post(req["path"],json=req["body"])
+            print(json.dumps([reply.status_code,reply.json()]))
+`], { cwd: root, env: { PATH: process.env.PATH, HOME: temp, HERMES_HOME: temp, HERMES_RUNTIME_DIR: temp, PYTHONDONTWRITEBYTECODE: '1' },
+  stdio: ['pipe', 'pipe', 'inherit'] })
+const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]()
+const receive = async () => JSON.parse((await lines.next()).value)
+async function request(data) {
+  python.stdin.write(JSON.stringify(data) + '\n')
+  const [status, result] = await receive()
+  assert.equal(status, 200, JSON.stringify(result))
+  return result
+}
+const caller = {
+  id: 42, current: () => true, confirm: async () => true,
+  confirmReference: async review => review.digest === sha && review.principal === 'fixture',
+  dispatch: async (req, connection) => {
+    assert.equal(connection, 'local')
+    assert.ok(!JSON.stringify(req).includes(serial))
+    assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
+    return request(req)
+  }
+}
+const invoke = async (action, fields = {}) => {
+  const input = usbRequest({ connectionId: 'local', profile: 'lab', action, ...fields })
+  assert.ok(input)
+  const result = await session.invoke(caller, input)
+  assert.notEqual(result.kind, 'error', JSON.stringify(result))
+  return result
+}
+async function share(post, comment) {
+  const link = 'https://www.xiaohongshu.com/explore/' + post + '?xsec_token=SECRET'
+  await adb('shell', 'am', 'start', '-W', '-S', '-n', active + '/.ShareActivity', '-a', 'android.intent.action.SEND',
+    '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', link)
+  const screen = await controls()
+  assert.ok(screen.includes(post))
+  assert.ok(!screen.includes('SECRET'))
+  for (const [name, value] of [['收件账号 ID', 'fixture'], ['评论编号（可选）', comment]]) {
+    if (!value) continue
+    await tap(name)
+    await focus()
+    await adb('shell', 'input', 'text', value)
+    if ((await adb('shell', 'dumpsys', 'input_method')).includes('mInputShown=true')) await adb('shell', 'input', 'keyevent', 'BACK')
+  }
+  await tap('允许电脑读取本条线索')
+}
+try {
+  const scope = await receive()
+  const sourcePages = new Map()
+  await adb('shell', 'wm', 'density', '160')
+  for (const [post, comment, order] of [['post1', 'comment1', 'phone'], ['post2', 'comment2', 'web'], ['post3', '', 'manual']]) {
+    const dom = new JSDOM('<div class="tabs-content-container"><div class="container" note-id="' + post + '" data-comment-id="' + comment + '">' +
+      '<div class="user-info"><a href="/user/profile/user">访客</a></div><div class="interaction-hint"><span>评论了你的笔记</span></div>' +
+      '<div class="interaction-content">可以介绍一下吗</div></div></div>')
+    const web = readNotificationRow(dom.window.document.querySelector('.container'), 'reply')
+    if (comment) sourcePages.set(comment, dom.window)
+    if (order === 'web') await request({ web })
+    await share(post, comment)
+    const ticket = (await invoke('list')).devices[0].ticket
+    await invoke('open', { ticket })
+    const response = await invoke('reference', { scope, ticket })
+    assert.match(response.message, order === 'web' ? /已关联/ : order === 'manual' ? /人工核对/ : /等待网页/)
+    await invoke('close', { ticket })
+    if (order === 'phone') await request({ web })
+    await tap('停止并清空')
+    assert.equal(await adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'), 'Row: 0 reference=closed')
+    console.log(order, response.message)
+  }
+  const rows = await request({ results: true })
+  assert.equal(rows.length, 2)
+  for (const row of rows) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])
+  console.log('Two orders, two messages with two sources each, weak reference isolated; no action before approval.')
+  for (const [comment, win] of sourcePages) {
+    const { id, payload } = await request({ approve: comment })
+    assert.equal(payload.target, comment)
+    for (const name of ['document', 'Event', 'HTMLTextAreaElement', 'HTMLInputElement', 'MutationObserver']) {
+      globalThis[name] = win[name]
+    }
+    win.HTMLElement.prototype.getClientRects = () => [{}]
+    const row = document.querySelector('.container')
+    row.insertAdjacentHTML('beforeend', '<textarea></textarea><button class="send-btn">发送</button>')
+    let count = 0
+    row.querySelector('button').onclick = () => {
+      count++
+      assert.equal(row.querySelector('textarea').value, payload.proposal.reply)
+      row.insertAdjacentHTML('beforeend', '<div class="my-reply">演示答复</div><span role="status">回复成功</span>')
+    }
+    const invokeRow = phase => reviewedRow({ ...payload, account: payload.account_id, post: payload.item.note_id,
+      key: payload.item.notification_key, reply: payload.proposal.reply }, 'reply', phase, readNotificationRow, () => 'fixture')
+    assert.equal(await invokeRow('commit'), true)
+    assert.equal(await invokeRow('verify'), true)
+    assert.equal(count, 1)
+    await request({ ack: id })
+    console.log(comment, 'one approved reply in isolated DOM, receipt accepted')
+  }
+} finally {
+  python.stdin.end()
+  await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
+  await adb('shell', 'wm', 'density', 'reset')
+  await rm(temp, { recursive: true, force: true })
+}

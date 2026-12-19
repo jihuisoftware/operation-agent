@@ -1,21 +1,9 @@
-import type { AndroidBindings } from './android-bindings'
+import { changed, ensure, foreground, type PhoneAppContext, same } from './android-app'
 import { lab, type PhoneApp } from './android-lesson-adb'
-import type { usbAdb, UsbTransport } from './android-usb-adb'
-import type { UsbCaller } from './android-usb-session'
-import { type PhoneLesson, type PhoneLessonState, type PhoneScope, UsbError, type UsbPhone, type UsbReply } from './android-usb-types'
+import { type PhoneLesson, type PhoneLessonState, UsbError, type UsbReply } from './android-usb-types'
 
-interface Context {
-  device: UsbTransport
-  adb: ReturnType<typeof usbAdb>
-  registry: AndroidBindings
-  caller: UsbCaller
-  phone: UsbPhone
-  profile: string
-  scope: PhoneScope
+interface Context extends PhoneAppContext {
   lesson: PhoneLesson
-  signal: AbortSignal
-  check: () => void
-  trust: { digest?: string }
 }
 
 export interface LessonReview {
@@ -34,7 +22,6 @@ interface State extends PhoneLessonState {
 }
 
 const unsupported = '教学记录或运营范围已变化，请刷新并核对当前平台。'
-const changed = '前台应用、版本或安装来源已变化。已停止教学，请在手机上核对。'
 const uncertain = '试跑结果待核对。请保留手机上的结果，仅核对原回执，切勿重复试跑。'
 const operations = new Set(['status', 'bind', 'sample', 'begin', 'finish', 'discard', 'recheck'])
 
@@ -50,7 +37,7 @@ export function lessonInput(value: unknown): PhoneLesson | null {
 
 function service(ctx: Context) {
   const { registry, profile, device, caller, scope, lesson } = ctx
-  const token = registry.lessonDevice(profile, device.serial, lesson.site)
+  const token = registry.deviceAlias(profile, device.serial, lesson.site)
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
   const path = '/api/plugins/operations/workspaces/phone-lesson?' + query
 
@@ -79,31 +66,6 @@ function reply(site: string, state: State, message = ''): UsbReply {
   const { stage, revision, origin, app, login, mode, queries } = state
 
   return { kind: 'lesson', site, message, state: { stage, revision, origin, login, mode, queries, packageName: app?.package, version: app?.version } }
-}
-
-function same(a: PhoneApp, b?: PhoneApp) {
-  return a.package === b?.package && a.version === b.version && a.digest === b.digest && a.installer === b.installer
-}
-
-async function foreground(ctx: Context) {
-  const { device, signal, adb } = ctx
-  ctx.check()
-  const before = await adb.screen(device, signal)
-
-  if (await adb.inspect(device, signal) !== ctx.phone.apiLevel) { throw new UsbError(changed) }
-  const app = await adb.lessons.identify(device, signal, before.packageName)
-  const current = await adb.screen(device, signal)
-  ctx.check()
-
-  if (before.windowId !== current.windowId || app.package !== current.packageName) { throw new UsbError(changed) }
-
-  return { app, window: current.windowId }
-}
-
-async function ensure(ctx: Context, start: Awaited<ReturnType<typeof foreground>>) {
-  const current = await foreground(ctx)
-
-  if (!same(current.app, start.app) || start.window !== current.window) { throw new UsbError(changed) }
 }
 
 function allowed(operation: PhoneLesson['operation'], stage: State['stage']) {

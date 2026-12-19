@@ -129,6 +129,11 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
       if (current.current.operation !== operation) { return }
 
       switch (result.kind) {
+        case 'reference':
+          setMessage(result.message)
+
+          break
+
         case 'lesson':
           setLesson(result)
           setMessage(result.message)
@@ -255,10 +260,13 @@ interface ActionProps extends Omit<Props, 'api' | 'profile'> {
   phone: UsbPhone
   preview: boolean
   lesson?: LessonResult
-  perform: (action: UsbAction, ticket?: string, fields?: { asset: Asset } | { scope: ControlScope; lesson: Lesson }) => Promise<void>
+  perform: (action: UsbAction, ticket?: string, fields?: { asset: Asset } | { scope: ControlScope; lesson?: Lesson }) => Promise<void>
 }
 
 function PhoneActions({ account, busy, ctx, epoch, lesson, pages, perform, phone, preview, scope }: ActionProps) {
+  const owner = scope && epoch !== undefined && phone.apiLevel >= 30 && !preview && !phone.pending
+    ? { business: scope.business_id, topic: scope.topic_id, account, epoch } : undefined
+
   return <>
     {phone.pending ? <div className="space-y-1">
       <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。若文件损坏，请在手机上移除该次导出的独立目录再核对。</p>
@@ -269,10 +277,18 @@ function PhoneActions({ account, busy, ctx, epoch, lesson, pages, perform, phone
       } })} />}
     {busy === 'export' && <p role="status">正在核对素材与手机，请保持手机解锁…</p>}
     {busy === 'lesson' && <p role="status">正在核对应用和教学进度…</p>}
-    {scope && epoch !== undefined && phone.apiLevel >= 30 && !preview && !phone.pending && <AndroidLesson busy={!!busy} pages={pages} result={lesson}
-      send={input => void perform('lesson', phone.ticket, {
-        scope: { business: scope.business_id, topic: scope.topic_id, account, epoch }, lesson: input
-      })} />}
+    {owner && <>
+      <details className="space-y-2">
+        <summary className="cursor-pointer font-medium">接收手机评论线索</summary>
+        <p>在手机上把小红书公开笔记长链接分享给「营运收件」，核对收件账号、笔记及评论编号，点「允许电脑读取本条线索」。首次使用需选择本地收件 APK 核验。</p>
+        <p>没有评论编号的线索只供人工核对。请在「消息处理」接收网页原通知，手机线索不会自动触发回复。</p>
+        <Button disabled={!!busy} onClick={() => void perform('reference', phone.ticket, { scope: owner })} size="sm">
+          {busy === 'reference' ? '正在核对收件线索…' : '读取本条线索'}
+        </Button>
+      </details>
+      <AndroidLesson busy={!!busy} pages={pages} result={lesson}
+        send={input => void perform('lesson', phone.ticket, { scope: owner, lesson: input })} />
+    </>}
   </>
 }
 

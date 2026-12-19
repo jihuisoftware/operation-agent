@@ -117,7 +117,7 @@ export function androidBindings(file: () => string) {
     read().pending?.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
 
   return {
-    lessonDevice(profile: string, serial: string, site: string) {
+    deviceAlias(profile: string, serial: string, site: string) {
       const rows = read().lessons ?? []
       let key = rows.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
 

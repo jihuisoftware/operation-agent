@@ -4,6 +4,7 @@ import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
 import { assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
 import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
+import { phoneReference, type ReferenceReview } from './android-reference'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
@@ -27,6 +28,7 @@ interface Session {
 }
 
 export interface UsbCaller {
+  confirmReference?: (review: ReferenceReview, signal: AbortSignal) => Promise<boolean>
   confirmLesson?: (review: LessonReview, signal: AbortSignal) => Promise<boolean>
   dispatch?: DeviceDispatch
   confirmResume?: (name: string, packageName: string, signal: AbortSignal) => Promise<boolean>
@@ -61,7 +63,7 @@ function ticketRequest(body: Record<string, unknown>, action: unknown, size: num
     return scope && lesson && { action, profile, connectionId, ticket, scope, lesson }
   }
 
-  if (action === 'pause' && size === 5) {
+  if ((action === 'pause' || action === 'reference') && size === 5) {
     const scope = controlScope(body.scope)
 
     return scope && { action, profile, connectionId, ticket, scope }
@@ -288,19 +290,25 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { kind: 'connected', phone }
   }
 
-  function lesson(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal) {
+  function appAction(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal) {
     const { phone, selected } = session
 
-    if (!phone || !selected?.device || !request.scope || !request.lesson || !registry) { throw new UsbError(invalid) }
+    if (!phone || !selected?.device || !request.scope || !registry) { throw new UsbError(invalid) }
 
     if (phone.pending) { throw new UsbError('请先核对上次图片传输结果。') }
 
-    if (phone.apiLevel < 30) { throw new UsbError('应用教学需要 Android 11 或更高版本。') }
+    if (phone.apiLevel < 30) { throw new UsbError('此操作需要 Android 11 或更高版本。') }
 
-    return phoneLesson({
+    const ctx = {
       phone, caller, signal, registry, adb, profile: session.profile, scope: request.scope,
-      lesson: request.lesson, device: selected.device, trust: session.trust ??= {}, check: () => check(caller, session)
-    })
+      device: selected.device, trust: session.trust ??= {}, check: () => check(caller, session)
+    }
+
+    if (request.action === 'reference') { return phoneReference(ctx) }
+
+    if (!request.lesson) { throw new UsbError(invalid) }
+
+    return phoneLesson({ ...ctx, lesson: request.lesson })
   }
 
   async function perform(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
@@ -319,7 +327,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return manual(caller, request, session, signal)
     }
 
-    if (request.action === 'lesson') { return lesson(caller, request, session, signal) }
+    if (['lesson', 'reference'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
     if (request.action === 'export' || request.action === 'verify') {
       if (!registry || (request.action === 'export' && !request.asset)) { throw new UsbError(invalid) }

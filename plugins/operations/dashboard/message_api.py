@@ -1,12 +1,12 @@
 """Shared account inbox, with operations scoped to the handling topic."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from .. import messages
+from .. import messages, shared_inbox
 from ..execution_pause import ExecutionPaused
 from ..message_actions import change
 from ..store import Store
-from .request_errors import checked_resource
+from .request_errors import checked, checked_resource
 
 router = APIRouter(prefix="/messages")
 
@@ -14,6 +14,22 @@ router = APIRouter(prefix="/messages")
 @router.get("")
 def listing(source: str = "", state: str = "", before: str = "0", platform: str = "", page: int | None = None):
     return checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform, page=page))
+
+
+def _owner(request):
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请明确指定接收手机线索的业务和主题")
+    return Store()
+
+
+@router.get("/phone-observations")
+def phone_observations(request: Request, before: int = 0):
+    return checked(lambda: shared_inbox.listing(_owner(request), before))
+
+
+@router.post("/phone-observations")
+def register_phone_observation(request: Request, body: dict):
+    return checked(lambda: shared_inbox.handle(_owner(request), body))
 
 
 @router.get("/{identity:path}")

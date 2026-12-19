@@ -47,7 +47,7 @@ export interface PhoneLessonState {
   queries?: string[]
 }
 
-export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume' | 'lesson'
+export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume' | 'lesson' | 'reference'
 
 export interface UsbRequest {
   action: UsbAction
@@ -62,6 +62,7 @@ export interface UsbRequest {
 }
 
 export type UsbReply =
+  | { kind: 'reference'; message: string }
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'missing' | 'cancelled'; location: string }
   | { kind: 'devices'; devices: UsbChoice[] }

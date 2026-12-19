@@ -5,6 +5,7 @@ import { type BrowserWindow, dialog } from 'electron'
 
 import type { LessonReview } from './android-lesson'
 import { lab } from './android-lesson-adb'
+import type { ReferenceReview } from './android-reference'
 import { UsbError } from './android-usb-types'
 
 const labels = { status: '查看教学进度', bind: '关联当前应用', sample: '采集第二次示范',
@@ -63,15 +64,40 @@ export async function confirmLesson(win: BrowserWindow, profile: string, review:
 
   if (!review.pin) { return true }
 
+  return verifyApk(win, '营运教学场', app?.digest, signal)
+}
+
+async function verifyApk(win: BrowserWindow, name: string, digest: string | undefined, signal: AbortSignal) {
   const selected = await dialog.showOpenDialog(win, {
-    title: '选择本次自行构建的营运教学场 APK', properties: ['openFile'], filters: [{ name: '教学 APK', extensions: ['apk'] }]
+    title: '选择本次自行构建的' + name + ' APK', properties: ['openFile'], filters: [{ name: name + ' APK', extensions: ['apk'] }]
   })
 
   if (selected.canceled || !selected.filePaths[0] || signal.aborted) { return false }
 
-  if (!app || !await matchesApk(selected.filePaths[0], app.digest)) {
-    throw new UsbError('本地教学 APK 与手机基础安装包不一致，已停止教学。')
+  if (!digest || !await matchesApk(selected.filePaths[0], digest)) {
+    throw new UsbError('本地 APK 与手机基础安装包不一致，已停止操作。')
   }
 
   return !signal.aborted
+}
+
+export async function confirmReference(win: BrowserWindow, profile: string, review: ReferenceReview, signal: AbortSignal) {
+  const saving = Boolean(review.post)
+
+  const response = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '小红书公开评论',
+    message: saving ? '将这条线索登记到电脑？' : '读取手机上主动展示的收件线索？',
+    detail: [
+      review.phone + ' · 配置 ' + profile, '收件账号 ' + review.principal,
+      ...(saving ? ['笔记编号 ' + review.post, '评论编号 ' + (review.comment || '未提供，需人工核对'),
+        '编号将保存在本地业务库。手机提供的线索不会触发回复或代替网页原通知。']
+        : ['仅读取「营运收件」中本次展示的编号，不读取通知栏、正文或私信。']),
+      ...(review.pin ? ['请在下一步选择可信的本地「营运收件」APK，以核对安装包。'] : [])
+    ].join('\n'),
+    buttons: ['取消', saving ? '登记线索' : '读取一次'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  if (response.response !== 1 || signal.aborted) { return false }
+
+  return !review.pin || verifyApk(win, '营运收件', review.digest, signal)
 }

@@ -2,13 +2,14 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { ThreadNote } from './thread-note'
 import { ActionManager } from './management'
-import { MessageBatchActions, type BatchOperation } from './message-batch-actions'
-import { MessageReview, reviewStates, type FlowState, type Proposal } from './message-review'
+import { type BatchOperation, MessageBatchActions } from './message-batch-actions'
+import { type FlowState, MessageReview, type Proposal, reviewStates } from './message-review'
+import { type Observation, ObservationList, PhoneObservations } from './phone-observations'
 import { PlatformAppIcon } from './platform-app-icon'
 import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
 import { SourcePagination } from './source-pagination'
+import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
 
 const states: Record<string, string> = {
@@ -25,6 +26,7 @@ const states: Record<string, string> = {
   archived: '历史记录（只读）',
   transferred: '本主题已转交'
 }
+
 const statusTabs = [['', '全部'], ...Object.entries(reviewStates).map(([key, label]) => ['flow_' + key, label])]
 const sources: Record<string, string> = { reply: '评论和 @', reaction: '赞和收藏', follow: '新增关注' }
 
@@ -44,7 +46,8 @@ function receiveError(reason: unknown) {
 }
 
 function ReceiveHint({ selected, syncing }: { selected: Platform[]; syncing: boolean }) {
-  if (syncing || !selected.includes('weibo')) return null
+  if (syncing || !selected.includes('weibo')) {return null}
+
   return <p className="text-xs text-muted-foreground">
     微博仅接收通知。首次接收前，请到「运营平台」登录当前业务的微博账号。
   </p>
@@ -56,11 +59,12 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
   disabled: boolean
   select: (value: string) => void
 }) {
-  if (platform === 'weibo') return null
+  if (platform === 'weibo') {return null}
+
   return <nav aria-label="消息状态" className="flex flex-wrap gap-2">
     {statusTabs.map(([value, label]) => (
-      <Button key={value} aria-pressed={state === value} disabled={disabled} size="sm"
-        variant={state === value ? 'secondary' : 'ghost'} onClick={() => select(value)}>
+      <Button aria-pressed={state === value} disabled={disabled} key={value} onClick={() => select(value)}
+        size="sm" variant={state === value ? 'secondary' : 'ghost'}>
         {label}
       </Button>
     ))}
@@ -68,6 +72,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
 }
 
 interface Message {
+  observations?: Observation[]
   can_retry?: boolean
   flow_state?: FlowState | null
   proposal?: Proposal
@@ -103,9 +108,11 @@ interface Page {
 export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [params, setParams] = useSearchParams()
   const platform = params.get('platform') || ''
+
   const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
     state = platform === 'weibo' ? '' : statusFilter(params.get('state')),
     selected = params.get('record') || ''
+
   const pageNumber = params.get('page') || '1'
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
@@ -115,22 +122,29 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const { selected: pullPlatforms, toggle: togglePlatform, saving, error: saveError, localOnly } = usePullPlatforms(ctx)
   const [notice, setNotice] = useState('')
   const refresh = () => setRevision(n => n + 1)
+
   const receive = async () => {
     setSyncing(true)
     setNotice('')
+
     try {
       const results: string[] = []
+
       for (const id of pullPlatforms) {
         if (id === 'weibo') { setNotice([...results, '正在读取内嵌微博页的通知…'].join('；')) }
+
         try {
           const counts = await ctx.rest<Record<string, number | string>>('/messages/sync-notifications', {
             method: 'POST', body: { platform: id }, timeoutMs: 420000
           })
+
           results.push(platforms[id] + ' · ' + Object.entries(sources).filter(([key])=>counts[key]!==undefined).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
-          if (counts.warning) results.push(String(counts.warning))
+
+          if (counts.warning) {results.push(String(counts.warning))}
         } catch (reason) {
           results.push(platforms[id] + '接收失败 · ' + receiveError(reason))
         }
+
         setNotice(results.join('；'))
       }
     } finally {
@@ -138,29 +152,37 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       refresh()
     }
   }
+
   const navigate = (key: string, value: string) =>
     setParams(previous => {
       const next = new URLSearchParams(previous)
-      if (key !== 'record') next.delete('record')
-      if (key === 'platform' && value === 'weibo') next.delete('state')
+
+      if (key !== 'record') {next.delete('record')}
+
+      if (key === 'platform' && value === 'weibo') {next.delete('state')}
       next.delete('before')
-      if (key !== 'record' && key !== 'page') next.delete('page')
-      if (value) next.set(key, value)
-      else next.delete(key)
+
+      if (key !== 'record' && key !== 'page') {next.delete('page')}
+
+      if (value) {next.set(key, value)}
+      else {next.delete(key)}
+
       return next
     }, { preventScrollReset: key === 'record' })
+
   useEffect(() => { setPage(undefined) }, [ctx, platform, source, state, pageNumber])
   useEffect(() => {
     let live = true
     setError('')
     void ctx.rest<Page>('/messages?' + new URLSearchParams({ platform, source, state, page: pageNumber })).then(
       value => {
-        if (live) setPage(value)
+        if (live) {setPage(value)}
       },
       e => {
-        if (live) setError(String(e))
+        if (live) {setError(String(e))}
       }
     )
+
     return () => {
       live = false
     }
@@ -168,10 +190,12 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
 
   const waiting = page?.items.some(row => ['review_queued', 'review_verify'].includes(row.state))
   useEffect(() => {
-    if (!waiting) return
+    if (!waiting) {return}
+
     const timer = window.setInterval(() => {
-      if (!document.hidden) setRevision(n => n + 1)
+      if (!document.hidden) {setRevision(n => n + 1)}
     }, 5000)
+
     return () => window.clearInterval(timer)
   }, [waiting])
 
@@ -182,14 +206,14 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
         <h2 className="mr-auto font-semibold">消息处理 {page && `（${page.total}）`}</h2>
         <label>
           平台{' '}
-          <select disabled={!!batch} value={platform} onChange={e => navigate('platform', e.target.value)}>
+          <select disabled={!!batch} onChange={e => navigate('platform', e.target.value)} value={platform}>
             <option value="">全部</option>
             {platformIds.map(id => <option key={id} value={id}>{platforms[id]}</option>)}
           </select>
         </label>
         <label>
           来源{' '}
-          <select disabled={!!batch} value={source} onChange={e => navigate('source', e.target.value)}>
+          <select disabled={!!batch} onChange={e => navigate('source', e.target.value)} value={source}>
             <option value="">全部</option>
             {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
@@ -198,12 +222,12 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           <Button className="rounded-r-none" disabled={!!batch || saving || syncing || !pullPlatforms.length} onClick={() => void receive()} size="sm">{syncing ? '正在接收…' : '接收平台通知'}</Button>
           <details className="relative">
             <Button asChild className="rounded-l-none" size="icon-xs">
-              <summary aria-label="选择拉取平台" title="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden">
+              <summary aria-label="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden" title="选择拉取平台">
                 <span aria-hidden="true" className="h-2 w-3 bg-white [clip-path:polygon(0_0,100%_0,50%_100%)]" />
               </summary>
             </Button>
-            <fieldset aria-label="拉取平台" disabled={syncing} className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow">
-              {platformIds.map(id => <label key={id} className="flex items-center gap-2">
+            <fieldset aria-label="拉取平台" className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow" disabled={syncing}>
+              {platformIds.map(id => <label className="flex items-center gap-2" key={id}>
                 <input checked={pullPlatforms.includes(id)} onChange={event => togglePlatform(id, event.currentTarget.checked)} type="checkbox" />
                 {platforms[id]}
               </label>)}
@@ -213,9 +237,11 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
         {platform !== 'weibo' && <MessageBatchActions
           busy={batch}
           complete={(operation, count) => {
-            if (operation === 'generate' && count > 0) navigate('state', 'flow_review')
-            if (operation === 'approve' && count > 0) navigate('state', 'flow_execute')
-            if (operation === 'execute' && count > 0) navigate('state', 'flow_executing')
+            if (operation === 'generate' && count > 0) {navigate('state', 'flow_review')}
+
+            if (operation === 'approve' && count > 0) {navigate('state', 'flow_execute')}
+
+            if (operation === 'execute' && count > 0) {navigate('state', 'flow_executing')}
             refresh()
           }}
           ctx={ctx}
@@ -227,6 +253,8 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           state={state}
         />}
       </header>
+      <PhoneObservations ctx={ctx} openMessage={id => navigate('record', id)} platform={platform}
+        refresh={refresh} revision={revision} source={source} />
       {saving && <p className="text-xs text-muted-foreground" role="status">正在保存接收平台…</p>}
       {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
       {localOnly && <p className="text-xs text-muted-foreground">当前后端尚不支持保存接收平台。请更新并重启后端，再勾选需要接收的平台。</p>}
@@ -234,10 +262,10 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p role="status">正在读取消息…</p>}
-      {page && <MessageRows items={page.items} selected={selected} toggle={id => navigate('record', id)}
-        detail={selected ? <MessageDetail embedded={page.items.some(row => row.id === selected)} key={selected} ctx={ctx} id={selected} revision={revision} saved={refresh} /> : null} />}
-      {page && <SourcePagination label="互动消息分页" key={page.page} page={page.page} totalPages={page.total_pages}
-        onPageChange={value => navigate('page', String(value))} />}
+      {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} revision={revision} saved={refresh} /> : null} items={page.items} selected={selected}
+        toggle={id => navigate('record', id)} />}
+      {page && <SourcePagination key={page.page} label="互动消息分页" onPageChange={value => navigate('page', String(value))} page={page.page}
+        totalPages={page.total_pages} />}
     </section>
   )
 }
@@ -254,10 +282,10 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
     {selected && !items.some(row => row.id === selected) && detail}
     {items.length === 0 && <p>当前没有符合条件的消息。</p>}
     {items.map(row => (
-      <div key={row.id} className="rounded border">
+      <div className="rounded border" key={row.id}>
         <button
-          className="block w-full rounded p-3 text-left"
           aria-expanded={selected === row.id}
+          className="block w-full rounded p-3 text-left"
           onClick={() => toggle(selected === row.id ? '' : row.id)}
         >
           <span className="inline-flex items-center gap-1.5 align-middle text-sm font-medium">
@@ -276,33 +304,41 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
 }
 
 function statusFilter(value: string | null) {
-  if (!value) return ''
-  if (Object.keys(reviewStates).some(key => value === 'flow_' + key)) return value
+  if (!value) {return ''}
+
+  if (Object.keys(reviewStates).some(key => value === 'flow_' + key)) {return value}
+
   const previous: Record<string, FlowState> = {
     attention: 'generate', auto: 'generate', manual: 'generate', working: 'generate', sending: 'verify',
     verify: 'verify', followed: 'done', replied: 'done', handled: 'done', ignored: 'done'
   }
+
   return previous[value] ? 'flow_' + previous[value] : ''
 }
 
 function messageStatus(row: Message) {
-  if (row.platform === 'weibo') return '仅接收'
-  if (row.kind === 'reaction') return ''
+  if (row.platform === 'weibo') {return '仅接收'}
+
+  if (row.kind === 'reaction') {return ''}
+
   return row.flow_state ? reviewStates[row.flow_state] : states[row.state]
 }
 
 function statusPrefix(row: Message) {
   const label = messageStatus(row)
+
   return label ? label + ' · ' : ''
 }
 
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
-  if (!row.flow_state || !['reply','follow'].includes(row.kind)) return null
+  if (!row.flow_state || !['reply','follow'].includes(row.kind)) {return null}
   const working = row.state === 'working'
+
   const takeover = !row.read_only && row.kind === 'reply' &&
     ['manual','auto','review_generate','review_pending','review_approved','working','needs_answer','follow_up'].includes(row.state)
+
   return <>
-    {!working && <MessageReview canRetry={row.can_retry} busy={busy} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
+    {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
     {takeover && <Button disabled={busy} onClick={()=>void change(working ? 'handle' : 'take')} variant="outline">
       {working ? '办结跟进' : '人工接手对话'}</Button>}
   </>
@@ -339,34 +375,38 @@ function MessageDetail({
   revision: number
   saved: () => void
 }) {
-  const [row, setRow] = useState<Message>()
+  const [record, setRecord] = useState<{ row: Message; ctx: PluginContext; id: string }>()
+  const row = record?.ctx === ctx && record.id === id ? record.row : undefined
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const active = useRef(false)
+  const pending = useRef<AbortController | null>(null)
   useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
+    setBusy(false)
+
+    return () => pending.current?.abort()
+  }, [ctx, id])
   useEffect(() => {
-    let live = true
+    const controller = new AbortController()
+    const { signal } = controller
     setError('')
     void ctx.rest<Message>('/messages/' + encodeURIComponent(id)).then(
       r => {
-        if (live) setRow(r)
+        if (!signal.aborted) {setRecord({ row: r, ctx, id })}
       },
       e => {
-        if (live) setError(String(e))
+        if (!signal.aborted) {setError(String(e))}
       }
     )
-    return () => {
-      live = false
-    }
+
+    return () => controller.abort()
   }, [ctx, id, revision])
+
   const change = async (operation: string, reply?:string) => {
-    if (!row || busy) return
+    if (!row || busy) {return}
+    const request = new AbortController()
+    pending.current = request
     setBusy(true)
+
     try {
       await ctx.rest('/messages/' + encodeURIComponent(row.id), {
         method: 'POST',
@@ -374,25 +414,28 @@ function MessageDetail({
         ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
         body: { operation, revision: row.revision, reply }
       })
-      if (active.current) saved()
+
+      if (!request.signal.aborted) {saved()}
     } catch (e) {
-      if (active.current) setError(String(e))
+      if (!request.signal.aborted) {setError(String(e))}
     } finally {
-      if (active.current) setBusy(false)
+      if (!request.signal.aborted) {setBusy(false)}
     }
   }
+
   return (
     <article aria-label="消息详情" className={embedded ? 'space-y-2 px-3 pb-3' : 'space-y-2 rounded border p-3'}>
       {!row && !error && <p role="status">正在读取详情…</p>}
       {error && <p role="alert">{error}</p>}
       {row && (
         <>
-          <MessageHeader row={row} embedded={embedded}/>
-          {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote key={row.account+row.id} ctx={ctx} id={row.id}/>}
+          <MessageHeader embedded={embedded} row={row}/>
+          <ObservationList items={row.observations} />
+          {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
           {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
           {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
-            <AnswerField key={row.id+row.revision} row={row} busy={busy} change={change}/>}
-          <ReviewPanel row={row} busy={busy} change={change} />
+            <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
+          <ReviewPanel busy={busy} change={change} row={row} />
           <FollowerFacts row={row} />
           {row.reason && row.kind !== 'reaction' && <p>处理原因 · {row.reason}</p>}
           {row.reply && (
@@ -400,7 +443,7 @@ function MessageDetail({
               {row.state === 'replied' ? '已回复' : '拟回复'} · {row.reply}
             </p>
           )}
-          <MessageReceipt ctx={ctx} row={row} saved={saved} onError={setError} />
+          <MessageReceipt ctx={ctx} onError={setError} row={row} saved={saved} />
           {!!row.history?.length && (
             <details>
               <summary>处理记录</summary>
@@ -435,20 +478,22 @@ interface ReceiptProps {
 }
 
 function MessageReceipt({ ctx, row, saved, onError }: ReceiptProps) {
-  if (row.read_only || !row.action_id) return null
+  if (row.read_only || !row.action_id) {return null}
+
   return <>
     <details>
       <summary>平台回执</summary>
       <pre className="whitespace-pre-wrap">{JSON.stringify(row.receipt, null, 2)}</pre>
     </details>
     {row.state === 'verify' && row.action && (
-      <ActionManager ctx={ctx} rows={[row.action]} refresh={async () => saved()} onError={onError} />
+      <ActionManager ctx={ctx} onError={onError} refresh={async () => saved()} rows={[row.action]} />
     )}
   </>
 }
 
 function FollowerFacts({ row }: { row: Message }) {
-  if (row.kind !== 'follow' || (row.platform && row.platform !== 'xiaohongshu')) return null
+  if (row.kind !== 'follow' || (row.platform && row.platform !== 'xiaohongshu')) {return null}
+
   return <div className="text-sm">
     <p>平台用户 {row.target || '未知'}</p>
     <p>{row.state === 'followed' || row.already_following ? '已回关' : row.follows_me ? '对方已关注本账号' : '旧记录缺少关系证据'}</p>
@@ -459,12 +504,13 @@ function FollowerFacts({ row }: { row: Message }) {
 
 function AnswerField({row,busy,change}:{row:Message;busy:boolean;change:(action:string,text?:string)=>Promise<void>}) {
   const [text,setText]=useState(row.state==='review_pending'? row.proposal?.reply || '':'')
+
   return <section className="space-y-2">
     {row.proposal?.question && <p className="font-medium">{row.proposal.question}</p>}
-    {row.proposal?.follow_up && <p>待跟进　{row.proposal.follow_up}</p>}
-    <textarea aria-label="补充已核实的答复" value={text} disabled={busy} placeholder="填写已核实的回复，保存后仍需审核"
-      maxLength={500} className="w-full rounded border bg-transparent p-2" onChange={e=>setText(e.target.value)}/>
-    <Button variant="outline" disabled={busy || !text.trim()} onClick={()=>void change('answer',text)}>保存待审答复</Button>
-    {row.state==='follow_up' && <Button disabled={busy} variant="ghost" onClick={()=>void change('handle')}>已跟进，办结</Button>}
+    {row.proposal?.follow_up && <p>待跟进 · {row.proposal.follow_up}</p>}
+    <textarea aria-label="补充已核实的答复" className="w-full rounded border bg-transparent p-2" disabled={busy} maxLength={500}
+      onChange={e=>setText(e.target.value)} placeholder="填写已核实的回复，保存后仍需审核" value={text}/>
+    <Button disabled={busy || !text.trim()} onClick={()=>void change('answer',text)} variant="outline">保存待审答复</Button>
+    {row.state==='follow_up' && <Button disabled={busy} onClick={()=>void change('handle')} variant="ghost">已跟进，办结</Button>}
   </section>
 }
