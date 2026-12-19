@@ -61,12 +61,14 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 | 命令 | 构建环境和产物 |
 | --- | --- |
-| `bash release.sh macos` | Apple Silicon 原生终端生成 arm64 DMG 与 ZIP。 |
+| `bash release.sh macos` | Apple Silicon 原生终端生成 arm64 轻量版 DMG 与 ZIP。 |
 | `bash release.sh windows` | 在 Windows x64 用 Git Bash、Python 3.11+ x64 和 Inno Setup 6.3+ 生成轻量版 Compact-Setup.exe 与 MSIX。另见 [Windows 开发与测试包](windows-development.md)。 |
 | `bash release.sh windows --full` | 生成包含可选工具和离线依赖缓存的 Windows 完整版。 |
 | `bash release.sh all` 或 `bash release.sh` | 通过 GitHub Actions 构建两个平台，等待完成并下载产物。使用 `bash release.sh all --full` 可为 Windows 选择完整版。 |
 
 本地构建输出到 `apps/desktop/release/`。本机与指定平台不匹配时也会使用 Actions，产物下载到 `apps/desktop/release/actions/<运行编号>/`。首次使用 Actions 时，先将工作流合入默认分支，推送待打包的提交，并用有 Actions 写权限的账号执行 `gh auth login`。
+
+Mac 公开预览版由 `release.sh macos` 调用 `scripts/build-bundle.sh --variant bundled --compact`。它保留本地后台、运营所需依赖和内嵌网页，不附带离线重建缓存。单独的 `light` 变体只连接远端后台。签名发行、商店和更新渠道构建不使用 `--compact`。
 
 ### 创建安装包草稿与更新下载入口
 
@@ -99,7 +101,7 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 #### 单独发布未公证的 Mac 预览版
 
-仅在维护者确认可以公开未公证包时，推送形如 `mac-preview-v0.1.0` 的新标签。**推送该标签会直接公开发行**，与上方手动运行的草稿流程相互独立。这个标签必须指向默认分支当前提交，版本须与该提交一致。工作流只构建 Apple Silicon 版，检查磁盘映像和应用信息文件后，使用[未公证说明](mac-preview.md)发布 GitHub 预览版，不设为最新版。请勿把令牌、用户资料或开发环境文件放进构建输入。
+仅在维护者确认可以公开未公证包时，推送形如 `mac-preview-v0.1.0` 的新标签。**推送该标签会直接公开发行**，与上方手动运行的草稿流程相互独立。这个标签必须指向默认分支当前提交，版本须与该提交一致。工作流只构建 Apple Silicon 轻量版，检查磁盘映像、应用签名和隔离配置下的后台启动后，使用[未公证说明](mac-preview.md)发布 GitHub 预览版，不设为最新版。请勿把令牌、用户资料或开发环境文件放进构建输入。
 
 构建失败且需要新提交时，保留原标签，改用带重试序号的标签（如 `mac-preview-v0.1.0-r2`）。公开后用实际发布标签运行 `python3 -m scripts.releases.desktop_downloads readme mac-preview-v0.1.0-r2` 生成带有未公证提示的固定链接。此模式不包含 Windows，不能用于正式版本。
 
@@ -111,7 +113,7 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 共享会话存储集中在 [`state/`](../state/)：`store.py` 提供 `SessionDB`，其余模块负责消息、检索、用量、数据库迁移和恢复。Agent、Gateway 和管理命令共同使用这一层，测试位于 `tests/state/`。用户的 `state.db` 路径和内容不受源码目录调整影响；根目录 `hermes_state.py` 仅保留旧升级器需要的 `SessionDB` 兼容入口。
 
-发给没有开发环境的用户，请选择 **`bundled` 完整包**：它同时包含 Electron 界面、Python 后台、锁定的依赖及托管工具，用户安装后不必再执行 `npm run dev`。模型服务仍需用户自行配置或登录。发行包不包含源码专属的“任务调试”页面，普通用户通过内容审核和排期操作。
+发给没有开发环境的用户，请选择带本地后台的 **`bundled` 包**：它同时包含 Electron 界面、Python 后台、锁定的依赖及托管工具，用户安装后不必再执行 `npm run dev`。模型服务仍需用户自行配置或登录。发行包不包含源码专属的“任务调试”页面，普通用户通过内容审核和排期操作。
 
 **本机一键入口**
 

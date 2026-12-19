@@ -90,6 +90,9 @@ jobs:
           hdiutil verify ./*-mac-arm64.dmg
           plutil -lint mac-arm64/*.app/Contents/Info.plist
           codesign --verify --deep --strict mac-arm64/*.app
+      - name: 验证轻量包不依赖开发环境即可启动本地后台
+        if: runner.os == 'macOS'
+        run: python scripts/bundles/mac_compact_smoke.py apps/desktop/release/mac-arm64/*.app
       - name: 保存安装包
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -165,5 +168,5 @@ jobs:
           test "${GITHUB_REF_NAME%%-r*}" = "mac-preview-$RELEASE_TAG"
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/upload/"* \
             --verify-tag --prerelease --latest=false \
-            --title "营运智能体 $RELEASE_TAG · Mac 预览版（未公证）" \
+            --title "营运智能体 $RELEASE_TAG · Mac 轻量预览版（未公证）" \
             --notes-file docs/mac-preview.md

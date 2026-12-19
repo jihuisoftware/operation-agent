@@ -98,7 +98,8 @@ def render_downloads(release: dict, tag: str | None) -> str:
     edition = "预览版 " + tag if tag and release["prerelease"] else tag or "最新正式版"
     warning = ""
     if tag and tag.startswith(PREVIEW_PREFIX):
-        edition = f"{tag.removeprefix(PREVIEW_PREFIX)} · Mac 预览版"
+        size = next(asset["size"] for asset in release["assets"] if asset["name"] == MAC)
+        edition = f"{tag.removeprefix(PREVIEW_PREFIX)} · Mac 轻量预览版 · {size / 1_000_000:,.0f} MB"
         warning = "<br>未公证，可能被 macOS 拦截 · Windows 验证中"
     buttons, links = [], []
     for platform, title, asset in (
