@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS search_lesson_versions(
     snapshot TEXT NOT NULL, PRIMARY KEY(topic,account,site,version),
     FOREIGN KEY(topic,account,site) REFERENCES search_lessons(topic,account,site) ON DELETE CASCADE);
 """
-REASONS = ("layout", "target", "ambiguous")
+REASONS = ("layout", "target", "ambiguous", "method")
 
 
 def validate_entry(entry):
@@ -36,7 +36,7 @@ def public(lesson):
     if not rule:
         return {"passes": 0, "rule": None}
     view = {"rule": validate_rule(rule), "version": lesson.get("version", 1), "passes": lesson["passes"]}
-    for name in ("verified_at", "restored_from", "blocked"):
+    for name in ("verified_at", "restored_from", "blocked", "paused"):
         if name in lesson:
             view[name] = lesson[name]
     return view
@@ -103,11 +103,11 @@ def revise(db, key, body, lesson):
         lesson["restored_from"] = body["version"]
 
 
-def catalog_item(site, data, topic, lease):
+def catalog_item(site, data, topic, lease, revision):
     lesson = json.loads(data)
     view = public(lesson)
     rule = view.pop("rule")
     if not rule:
         return None
     template = {"schema": 1, "intent": "content.search", "surface": "web", "rule": rule}
-    return {"site": site, "template": template, **view, **quality.project(lesson, topic=topic, lease=lease)}
+    return {"site": site, "revision": revision, "template": template, **view, **quality.project(lesson, topic=topic, lease=lease)}

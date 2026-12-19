@@ -403,6 +403,43 @@ it('loads the saved site icon by origin, reuses it after a remount and falls bac
   expect(restored.querySelector('.codicon-globe')).toBeTruthy()
 })
 
+it('pauses and resumes one catalog version without requesting a new search or losing its verification', async () => {
+  const site = 'manual-a'
+  const page = { id: site, name: '书库', url: 'https://public.example/' }
+  $workspaces.set({ [ownerKey(initial)]: {
+    selected: { business_id: 'b', topic_id: 't' },
+    catalog: {
+      current_business_id: 'b', run_epoch: 8,
+      businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
+      accounts: [{ id: 'a', identity: '', conflict: '', held: 0, manual_platforms: [page] }],
+      topics: [{ id: 't', business_id: 'b', name: '图书', archived: 0 }]
+    }
+  } })
+  const item = { site, version: 2, revision: 7, passes: 2, template: { rule: { path: '/search', parameter: 'q', layout: 'list' } } }
+  const changes: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path !== '/workspaces/search-lessons?business_id=b&topic_id=t') { return { platforms: [], slots: [], limit: 0 } }
+
+    if (!options?.body) { return { epoch: 8, items: [item] } }
+    changes.push(options.body)
+
+    return { ...item, revision: 7 + changes.length, paused: options.body.action === 'pause' }
+  })
+
+  const { container } = render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(screen.getByRole('button', { name: '搜索技能' }))
+  fireEvent.click(await screen.findByText('停用此技能'))
+  await screen.findByText(/已停用 · 保留步骤和验证记录/)
+  fireEvent.click(await screen.findByText('恢复此技能'))
+  await screen.findByText('已验证 · 仅单次使用')
+  expect(changes).toEqual([
+    { action: 'pause', epoch: 8, version: 2, revision: 7, site, account: 'a' },
+    { action: 'resume', epoch: 8, version: 2, revision: 8, site, account: 'a' }
+  ])
+  expect(container.querySelector('webview')).toBeNull()
+})
+
 it('lists only learned shortcuts in the selected topic and never opens a guest to view a template', async () => {
   const write = vi.fn(async (_text: string) => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from '@playwright/test'
+import { lessonService } from './search-service.mjs'
 
 const bundle = await build({
   stdin: {
@@ -28,6 +29,7 @@ function html(fixture, keyword) {
 }
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
+let service
 try {
   for (const fixture of fixtures) {
     const page = await browser.newPage({ serviceWorkers: 'block' })
@@ -44,8 +46,13 @@ try {
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(active, url.searchParams.get(parameter)) })
     })
     await page.goto(origin)
-    const guest = { getURL: () => page.url(), executeJavaScript: code => page.evaluate(code), loadURL: url => page.goto(url) }
+    let reads = 0
+    const guest = Object.assign(new EventTarget(), {
+      getURL: () => page.url(), executeJavaScript: code => { reads++; return page.evaluate(code) }, loadURL: url => page.goto(url)
+    })
+    page.on('framenavigated', () => guest.dispatchEvent(new Event('did-start-navigation')))
     const session = { guest, origin, site: origin, assertCurrent: () => assert.equal(page.isClosed(), false) }
+    service = await lessonService(reader, session)
     const entry = { path, parameter }
     const choices = [entry]
     if (layout === 'list') {
@@ -57,11 +64,11 @@ try {
     const scan = await reader.discoverEntries(session)
     assert.deepEqual(scan.entries, choices)
     await page.evaluate(() => { document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden">') })
-    await assert.rejects(reader.probeEntry(session, scan, entry, '示范'))
+    await assert.rejects(service.probe(scan, entry, '示范'), layout === 'article' ? /未找到可确认的公开搜索入口/ : /入口已变化/)
     assert.deepEqual(requests, ['/'])
     await page.evaluate(() => { document.querySelector('input[type="hidden"]').remove() })
     const confirmed = await reader.discoverEntries(session)
-    const proposed = await reader.probeEntry(session, confirmed, entry, '示范')
+    const proposed = await service.probe(confirmed, entry, '示范')
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
     await page.goto(origin)
     await page.getByRole('searchbox').fill('示范')
@@ -69,23 +76,41 @@ try {
     const { rule, count } = await reader.demonstrateSearch(session)
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
+    await service.save(rule)
     for (const [word, ids] of [['手冲', ['post_coffee']], ['清茶', ['post_tea']], ['没有', []]]) {
-      const result = await reader.replaySearch(session, rule, word)
+      const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
     }
+    for (const phase of ['navigate', 'observe']) {
+      const before = { reads, requests: requests.length }
+      await assert.rejects(service.search(rule, '手冲', phase), /已停用/)
+      assert.equal(reads - before.reads, 1, 'only the initial page safety check may run')
+      assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
+      console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
+    }
     active = { ...fixture, layout: layout === 'article' ? 'list' : 'article' }
-    await assert.rejects(reader.replaySearch(session, rule, '手冲'), { reason: 'layout' })
+    await assert.rejects(service.search(rule, '手冲'), { reason: 'layout' })
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })
+    await service.replace(replacement.rule)
     for (const [word, ids] of [['清茶', ['post_tea']], ['手冲', ['post_coffee']]]) {
-      assert.deepEqual((await reader.replaySearch(session, replacement.rule, word)).ids, ids)
+      assert.deepEqual((await service.search(replacement.rule, word)).ids, ids)
     }
     await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input type="password">') })
-    await assert.rejects(reader.replaySearch(session, rule, '手冲'), /敏感操作/)
-    assert.deepEqual(requests, ['/', path, '/', ...Array(7).fill(path)])
-    console.log(layout, 'discovery, changed form, one probe, demonstration, two replays, empty, drift, correction, two new replays and sensitive page passed')
+    await assert.rejects(service.search(replacement.rule, '手冲'), /敏感操作/)
+    await page.evaluate(() => {
+      document.querySelector('input[type="password"]').remove()
+      document.querySelector('form').setAttribute('method', 'post')
+    })
+    await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
+    await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
+    assert.deepEqual(requests, ['/', path, '/', ...Array(8).fill(path)])
+    await service.close()
+    service = undefined
+    console.log(layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')
     await page.close()
   }
 } finally {
   await browser.close()
+  if (service) await service.close()
 }

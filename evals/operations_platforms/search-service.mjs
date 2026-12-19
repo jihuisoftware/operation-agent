@@ -1,0 +1,105 @@
+/** A private, temporary profile. Only the lesson API and the read-only worker are available. */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+
+const fixture = [
+  'import json, sys',
+  'from fastapi import FastAPI, Depends',
+  'from starlette.testclient import TestClient',
+  'from plugins.operations.dashboard import workspace_api',
+  'from plugins.operations.workspaces import Workspaces',
+  'from plugins.operations.workspace_broker import poll',
+  'from plugins.operations.manual_platforms import change',
+  'app=FastAPI()',
+  'app.include_router(workspace_api.router, dependencies=[Depends(workspace_api.scope_dependency)])',
+  'directory=Workspaces()',
+  's=directory.store().scope',
+  'params=dict(business_id=s["business_id"], topic_id=s["id"])',
+  'page=change(directory,dict(action="add_platform", business_id=s["business_id"],account_id=s["account"],name="演示站",url=sys.argv[1]+"/"))["manual_platforms"][0]',
+  'binding=dict(site=page["id"],account=s["account"],epoch=s["run_epoch"])',
+  'with TestClient(app) as client:',
+  '    for line in sys.stdin:',
+  '        data=json.loads(line)',
+  '        action=data["action"]',
+  '        if action in ("status","begin","probe"):',
+  '            poll(directory,s["account"],"desktop",True,read_protocol=2)',
+  '        if action in ("pause","resume"):',
+  '            response=client.post("/workspaces/search-lessons",params=params,json={**binding,**data})',
+  '        else:',
+  '            response=client.post("/workspaces/search-lesson",params=params,json={**binding,"worker":"desktop",**data})',
+  '        print(json.dumps([response.status_code,response.json()]))',
+  'with directory.connection() as db:',
+  '    assert not db.execute("SELECT 1 FROM account_leases").fetchone()'
+].join('\n')
+
+export async function lessonService(reader, page) {
+  const home = await mkdtemp(path.join(tmpdir(), 'ops-lessons-'))
+  const child = spawn(process.env.HERMES_PYTHON || process.env.__HERMES_TEST_PYTHON || 'python3',
+    ['-u', '-c', fixture, page.origin], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
+      env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
+      stdio: ['pipe', 'pipe', 'inherit'], timeout: 90000 })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const exited = new Promise(resolve => child.once('close', resolve))
+  let revision = 0
+  let sessionKey
+  async function api(action, fields = {}) {
+    const binding = ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
+    child.stdin.write(JSON.stringify({ action, ...(action === 'status' ? {} : { revision }), ...binding, ...fields }) + '\n')
+    const response = await lines.next()
+    assert.ok(!response.done, 'Lesson API stopped')
+    const [code, result] = JSON.parse(response.value)
+    if (code !== 200) throw new Error(result.detail)
+    if (result.origin) assert.equal(result.origin, page.origin)
+    if (result.session) sessionKey = result.session
+    revision = result.revision
+    return result
+  }
+  async function attempt(keyword, entry, task, interrupt) {
+    const state = await api('status')
+    const input = entry ? { entry } : { mode: state.passes === 2 ? 'search' : 'trial' }
+    const permit = await api(entry ? 'probe' : 'begin', { ...input, keyword, guard_version: 1 })
+    const token = { attempt: permit.attempt }
+    const session = reader.authorizedPage(page, permit, async (action, fields) => {
+      if (fields.phase === interrupt) {
+        const paused = await api('pause', { version: state.version })
+        assert.equal(paused.paused, true)
+        assert.equal(paused.quality.search.running, 0)
+        assert.equal(paused.passes, 2)
+      }
+      return api(action, fields)
+    })
+    try {
+      const result = await task(session)
+      await api(entry ? 'suggest' : 'finish', { ...token, ...(entry ? result : { ids: result.ids }) })
+      return result
+    } catch (error) {
+      if (interrupt) {
+        assert.equal((await api('status')).paused, true)
+        const resumed = await api('resume', { version: state.version })
+        assert.equal(resumed.passes, 2)
+      } else if (error instanceof reader.SearchDrift) {
+        await api('drift', { ...token, reason: error.reason })
+      } else {
+        await api('cancel', { ...token, reason: 'blocked' })
+      }
+      throw error
+    }
+  }
+  return {
+    save: rule => api('save', { rule }),
+    replace: rule => api('replace', { rule }),
+    probe: (scan, entry, word) => attempt(word, entry, host => reader.probeEntry(host, scan, entry, word)),
+    search: (rule, word, stop) => attempt(word, null, host => reader.replaySearch(host, rule, word), stop),
+    async close() {
+      child.stdin.end()
+      const status = await exited
+      await rm(home, { recursive: true, force: true })
+      assert.equal(status, 0)
+    }
+  }
+}

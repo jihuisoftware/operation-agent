@@ -966,13 +966,14 @@ it('teaches only the selected topic, validates twice and revokes without closing
     const action = String(body.action)
     actions.push(action)
 
-    if (action === 'status' || action === 'disable') { return { origin, rule: null, passes: 0, revision: 0 } }
+    if (action === 'status' || action === 'disable') { return { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) } }
 
     if (action === 'save') { expect(body.rule).toEqual(rule) }
 
     if (action === 'finish' && passes < 2) { passes++ }
 
-    return { origin, rule, passes, revision: passes + 1, attempt: 'attempt' }
+    return { origin, rule, passes, revision: passes + 1, attempt: 'attempt', guard_version: 1, session: 'a'.repeat(64),
+      phase: body.phase, expires: Date.now() / 1000 + 5 }
   })
 
   render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
@@ -1011,7 +1012,7 @@ it('teaches only the selected topic, validates twice and revokes without closing
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
-  expect(actions).toEqual(['status', 'status', 'save', 'begin', 'finish', 'begin', 'finish', 'begin', 'finish', 'disable'])
+  expect(actions).toEqual(['status', 'status', 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
 })
@@ -1027,9 +1028,9 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   }
 
   const rule = { path: '/search', parameter: 'q', layout: 'article' }
-  const first = { origin, rule, passes: 2, version: 1, revision: 3 }
+  const first = { origin, rule, passes: 2, version: 1, revision: 3, session: 'a'.repeat(64) }
   const suspended = { ...first, blocked: 'layout', revision: 4 }
-  const second = { origin, rule: { ...rule, layout: 'list' }, passes: 0, version: 2, revision: 5 }
+  const second = { origin, rule: { ...rule, layout: 'list' }, passes: 0, version: 2, revision: 5, session: 'a'.repeat(64) }
   let current = first
   const events: Record<string, unknown>[] = []
 
@@ -1041,7 +1042,9 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
     events.push(body)
 
     switch (body.action) {
-      case 'begin': return { ...current, attempt: 'own-lease' }
+      case 'begin': return { ...current, attempt: 'own-lease', guard_version: 1 }
+
+      case 'gate': return { ...current, attempt: 'own-lease', phase: body.phase, expires: Date.now() / 1000 + 5 }
 
       case 'drift': current = suspended;
 
@@ -1107,7 +1110,7 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
 
   const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
   const rule = { ...entries[1], layout: 'article' }
-  const empty = { origin, rule: null, passes: 0, revision: 0 }
+  const empty = { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) }
   let permit!: () => void
   const actions: Record<string, unknown>[] = []
 
@@ -1122,7 +1125,9 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
       case 'probe':
         await new Promise<void>(resolve => { permit = resolve })
 
-        return { ...empty, entry: entries[1], attempt: 'discovery' }
+        return { ...empty, entry: entries[1], attempt: 'discovery', guard_version: 1 }
+
+      case 'gate': return { ...empty, attempt: 'discovery', phase: body.phase, expires: Date.now() / 1000 + 5 }
 
       case 'suggest': return { ...empty, suggestion: { rule, count: 1 } }
 
@@ -1201,7 +1206,8 @@ it.each(['failed', 'paused', 'blocked', 'unknown'])('records a %s search stop wi
 
     if (action === 'finish') { throw new Error('回执超时') }
 
-    return { rule, origin: 'https://books.example', revision: 7, passes: 2, track_stop: true, attempt: 'one' }
+    return { rule, origin: 'https://books.example', revision: 7, passes: 2, track_stop: true, attempt: 'one',
+      guard_version: 1, session: 'a'.repeat(64), phase: options.body.phase, expires: Date.now() / 1000 + 5 }
   })
 
   const { container } = render(<div />)

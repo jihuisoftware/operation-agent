@@ -18,7 +18,24 @@ export interface LessonPage {
   signal?: AbortSignal
 }
 
+export type SearchPhase = 'navigate' | 'observe'
+export interface AuthorizedPage extends LessonPage {
+  authorize: (phase: SearchPhase) => Promise<void>
+}
+
+export interface SearchPermit {
+  revision: number
+  session?: string
+  attempt?: string
+  guard_version?: number
+  phase?: SearchPhase
+  expires?: number
+  paused?: boolean
+  blocked?: keyof typeof driftLabels
+}
+
 export const driftLabels = {
+  method: '原搜索入口已改为提交表单',
   layout: '结果布局变化',
   ambiguous: '无法确认唯一的结果列表',
   target: '网址或关键词与规则不符'
@@ -37,6 +54,27 @@ export class SearchInterrupted extends Error {
 }
 
 class UnexpectedPage extends SearchInterrupted {}
+
+export function authorizedPage(reader: LessonPage, permit: SearchPermit,
+  api: (action: 'gate', fields: Record<string, unknown>) => Promise<SearchPermit>): AuthorizedPage {
+  const { attempt, revision, session } = permit
+
+  if (permit.guard_version !== 1 || !attempt || !session || !/^[a-f0-9]{64}$/.test(session)) {
+    throw new SearchInterrupted('请更新运营后端再开始搜索')
+  }
+
+  return { ...reader, authorize: async phase => {
+    const started = performance.now()
+    const result = await api('gate', { revision, attempt, phase })
+    reader.assertCurrent()
+
+    if (result.attempt !== attempt || result.phase !== phase || result.revision !== revision || result.session !== session ||
+      result.paused || result.blocked || typeof result.expires !== 'number' || !Number.isFinite(result.expires) ||
+      result.expires * 1000 <= Date.now() || performance.now() - started >= 5000) {
+      throw new SearchInterrupted('本次许可已失效，请重新确认搜索')
+    }
+  } }
+}
 
 export const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
@@ -84,14 +122,48 @@ function visibleLink(link: Element, origin: string) {
   return match[1] + '_' + match[2]
 }
 
-export function publicContext(expectedOrigin: string, path: string) {
-  return location.origin === expectedOrigin && location.pathname === path && !location.hash && !document.querySelector(
-    'iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),input[type="password"],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i],[data-captcha],form[method="post" i]'
+export function publicContext(expectedOrigin: string, path: string, checkForms = true) {
+  return location.origin === expectedOrigin && location.pathname === path && !location.hash &&
+    (!checkForms || !document.querySelector('form[method="post" i],[formmethod="post" i]')) && !document.querySelector(
+    'iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),input[type="password"],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i],[data-captcha]'
   )
 }
 
-function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink, allowed: typeof publicContext) {
-  if (!allowed(expectedOrigin, path)) { return null }
+function formRisk(expectedOrigin: string, path: string, route: string) {
+  // Only inspect method and destination metadata. Never click a control or read field values.
+  if (route) {
+    const actions = [route, expectedOrigin + route]
+
+    const forms = document.querySelectorAll('form')
+
+    if (forms.length > 8) { return 'blocked' }
+
+    for (const form of forms) {
+      const target = form.getAttribute('action') ?? path
+      const post = form.matches('[method="post" i]')
+
+      if (post && actions.includes(target)) { return 'method' }
+
+      const overrides = form.querySelectorAll('[formaction],[formmethod]')
+
+      if (overrides.length > 8) { return 'blocked' }
+
+      for (const button of overrides) {
+        if ((post || button.matches('[formmethod="post" i]')) &&
+          actions.includes(button.getAttribute('formaction') ?? target)) { return 'method' }
+      }
+    }
+  }
+
+  return document.querySelector('form[method="post" i],[formmethod="post" i]') ? 'blocked' : 'safe'
+}
+
+function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
+  allowed: typeof publicContext, route: string, classify: typeof formRisk) {
+  if (!allowed(expectedOrigin, path, false)) { return null }
+  const risk = classify(expectedOrigin, path, route)
+
+  if (risk !== 'safe') { return risk === 'method' ? { unsafe: true } : null }
 
   const roots = document.querySelectorAll('main,[role="main"]')
 
@@ -122,16 +194,21 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   return ids.size ? { layout: articles.length ? 'article' : 'list', ids: [...ids] } : { ambiguous: true }
 }
 
-async function observe(page: LessonPage, inspect: boolean) {
+async function observe(page: LessonPage, inspect: boolean, route = '') {
   const url = locationOf(page, !inspect)
 
-  const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${JSON.stringify(page.origin)},${JSON.stringify(url.pathname)},${inspect},${visibleLink.toString()},${publicContext.toString()})`).catch(() => {
+  const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
+    publicContext.toString(), JSON.stringify(route), formRisk.toString()]
+
+  const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
   })
 
   if (!result || locationOf(page, !inspect).href !== url.href) {
     throw new SearchInterrupted('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
   }
+
+  if (result.unsafe) { throw new SearchDrift('method') }
 
   if (result.ambiguous) { throw new SearchDrift('ambiguous') }
 
@@ -160,11 +237,13 @@ export async function demonstrateSearch(page: LessonPage) {
 
 async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string) {
   try {
-    const { url, result } = await observe(page, true)
+    const url = locationOf(page)
 
     if (url.pathname !== rule.path || url.searchParams.get(rule.parameter) !== keyword) {
       throw new SearchDrift('target')
     }
+
+    const { result } = await observe(page, true, rule.path)
 
     if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
 
@@ -175,13 +254,36 @@ async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string)
   }
 }
 
-export async function navigateSearch(page: LessonPage, entry: SearchEntry, keyword: string) {
+async function checkPhase(page: AuthorizedPage, phase: SearchPhase) {
+  page.assertCurrent()
+  const url = page.guest.getURL()
+  let changed = false
+
+  const invalidate = () => { changed = true }
+  const events = ['did-start-navigation', 'did-navigate-in-page']
+
+  for (const event of events) { page.guest.addEventListener(event, invalidate) }
+
+  try {
+    await page.authorize(phase)
+    page.assertCurrent()
+
+    if (changed || page.guest.getURL() !== url || page.guest.isLoadingMainFrame?.()) {
+      throw new SearchInterrupted('核对期间网页已变化，请重新确认')
+    }
+  } finally {
+    for (const event of events) { page.guest.removeEventListener(event, invalidate) }
+  }
+}
+
+export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, keyword: string) {
   if (!paths.includes(entry.path) || !parameters.includes(entry.parameter) || !validKeyword(keyword)) {
     throw new Error('搜索路径或关键词无效')
   }
 
   const target = new URL(entry.path, page.origin)
   target.searchParams.set(entry.parameter, keyword.trim())
+  await checkPhase(page, 'navigate')
   page.assertCurrent()
   const stop = () => page.guest.stop?.()
   page.signal?.addEventListener('abort', stop, { once: true })
@@ -191,9 +293,11 @@ export async function navigateSearch(page: LessonPage, entry: SearchEntry, keywo
   } finally {
     page.signal?.removeEventListener('abort', stop)
   }
+
+  await checkPhase(page, 'observe')
 }
 
-export async function replaySearch(page: LessonPage, rule: SearchRule, word: string) {
+export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word: string) {
   validateRule(rule)
 
   if (!validKeyword(word)) { throw new Error('请使用不超过 40 字的普通中英文关键词') }
@@ -202,7 +306,7 @@ export async function replaySearch(page: LessonPage, rule: SearchRule, word: str
     platform: page.site,
     assertCurrent: page.assertCurrent,
     search: async ({ keyword }) => {
-      const { result: before } = await observe(page, false)
+      const { result: before } = await observe(page, false, rule.path)
 
       if (before.safe !== true) { throw new SearchInterrupted('页面状态不明，已停止') }
       await navigateSearch(page, rule, keyword)

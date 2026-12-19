@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, SearchDiscoveryPanel } from './search-discovery-panel'
-import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, SearchInterrupted, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -23,18 +23,15 @@ interface Session extends LessonProps {
   topic: string
 }
 
-interface Lesson {
+interface Lesson extends SearchPermit {
   rule: SearchRule | null
   origin: string
   passes: number
-  revision: number
-  attempt?: string
   track_stop?: boolean
   entry?: SearchEntry
   suggestion?: Awaited<ReturnType<typeof demonstrateSearch>>
   version?: number
   restored_from?: number
-  blocked?: keyof typeof driftLabels
   history?: SavedVersion[]
 }
 
@@ -55,7 +52,7 @@ export function SearchLesson(props: LessonProps) {
   if (!scope || !topic || epoch === undefined || state.catalog?.current_business_id !== scope.business_id ||
     !props.page.url.startsWith('https://')) { return null }
 
-  return <Panel {...props} epoch={epoch} key={JSON.stringify([scope.business_id, scope.topic_id, epoch, props.worker])}
+  return <Panel {...props} epoch={epoch} key={JSON.stringify([props.owner, scope, epoch, props.worker, props.page.id, props.page.url])}
     scope={scope} topic={topic.name} />
 }
 
@@ -69,6 +66,8 @@ function stop(work: Work | null, reason: 'paused' | 'unknown' = 'unknown') {
 function lessonLabel(lesson: Lesson) {
   if (!lesson.rule) { return '搜索示范' }
   const version = `版本 ${lesson.version ?? 1}`
+
+  if (lesson.paused) { return version + ' · 已停用' }
 
   if (lesson.blocked) { return version }
 
@@ -112,12 +111,19 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }, [cancelActive, pause])
 
   const api = async (action: string, fields: Record<string, unknown> = {}) => {
+    const confirmation = ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
+
+    if (confirmation && !lesson?.session) { throw new Error('请更新运营后端并重新打开学习搜索') }
+
     const result = await ctx.rest<Lesson>(scopePath('/workspaces/search-lesson', scope), {
       owner, method: 'POST', timeoutMs: 5000,
-      body: { action, site: page.id, worker, epoch, account: owner.account_id, ...fields }
+      body: { action, site: page.id, worker, epoch, account: owner.account_id, ...fields,
+        ...(confirmation ? { session: lesson?.session } : {}) }
     })
 
     if (result.origin !== origin) { throw new Error('平台地址已变化，请重新打开') }
+
+    if (confirmation && result.session !== lesson?.session) { throw new Error('学习窗口已切换，请重新打开学习搜索') }
 
     if (result.rule) { validateRule(result.rule) }
 
@@ -140,7 +146,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
       if (active.current !== work || work.controller.signal.aborted || !guest.isConnected || document.hidden ||
         ownerKey(host.state.requestOwner.get()) !== key || host.state.gateway.get() !== 'open' ||
-        state?.selected?.topic_id !== scope.topic_id || state.catalog?.run_epoch !== epoch ||
+        state?.selected?.topic_id !== scope.topic_id || state.selected.business_id !== scope.business_id ||
+        state.catalog?.current_business_id !== scope.business_id || state.catalog.run_epoch !== epoch ||
         !state.catalog.accounts.some(a => a.id === owner.account_id && a.manual_platforms?.some(p => p.id === page.id && p.url === page.url))) {
         throw new Error('页面或主题已切换，本次学习已停止')
       }
@@ -179,7 +186,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
       const result = await api(action, data)
       reader.assertCurrent()
-      setLesson(result)
+      setLesson(action === 'disable' ? undefined : result)
       setSample(undefined)
       setWord('')
 
@@ -191,7 +198,9 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     const latest = await api('status')
     reader.assertCurrent()
 
-    if (latest.revision !== lesson?.revision) { throw new Error('规则已变化，请重新打开学习搜索') }
+    if (latest.revision !== lesson?.revision || latest.session !== lesson?.session) {
+      throw new Error('规则或学习窗口已变化，请重新打开学习搜索')
+    }
   }
 
   const scan: DiscoveryProps['scan'] = ready => {
@@ -215,7 +224,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     if (!lesson || lesson.rule) { return }
     const { revision } = lesson
     void task(async (reader, work) => {
-      const permit = await api('probe', { revision, entry, keyword })
+      const permit = await api('probe', { revision, entry, keyword, guard_version: 1 })
       const attempt = permit.attempt
 
       if (!attempt) { throw new Error('未取得本次探索许可') }
@@ -228,7 +237,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
           throw new Error('搜索入口已变化，请重新查找')
         }
 
-        const result = await probeEntry(reader, found, entry, keyword, checkHome)
+        const result = await probeEntry(authorizedPage(reader, permit, api), found, entry, keyword, checkHome)
         reader.assertCurrent()
         const reply = await api('suggest', { revision, attempt, ...result })
         work.cancel = undefined
@@ -260,7 +269,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     const { revision, passes, rule: saved } = lesson
     const mode = passes === 2 ? 'search' : 'trial'
     void task(async (reader, work) => {
-      const permit = await api('begin', { revision, mode, keyword: word.trim() })
+      const permit = await api('begin', { revision, mode, keyword: word.trim(), guard_version: 1 })
       const attempt = permit.attempt
 
       if (!attempt || !permit.rule) { throw new Error('未取得本次搜索许可') }
@@ -273,7 +282,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         if (permit.revision !== revision || permit.rule.path !== saved.path || permit.rule.parameter !== saved.parameter ||
           permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
 
-        const observation = await replaySearch(reader, saved, word).catch(async error => {
+        const observation = await replaySearch(authorizedPage(reader, permit, api), saved, word).catch(async error => {
           if (!work.controller.signal.aborted && error instanceof SearchInterrupted) { work.reason = error.reason }
 
           if (!(error instanceof SearchDrift)) { throw error }
@@ -307,13 +316,14 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         <strong>{lessonLabel(lesson)} · {topic}</strong>
         <span className="break-all">{origin}</span>
         <Button onClick={() => pause('paused')} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
-        {(lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
+        {!lesson.paused && (lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
         {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
       </div>
-      <LessonSteps busy={busy} change={change} demonstrate={demonstrate} discard={() => setSample(undefined)}
+      {lesson.paused ? <p role="status">搜索技能已停用。手动浏览仍可用。可在「运营平台 → 搜索技能」恢复。</p> :
+        <LessonSteps busy={busy} change={change} demonstrate={demonstrate} discard={() => setSample(undefined)}
         discovery={{ busy, guest, origin, scan, probe }}
-        lesson={lesson} sample={sample} />
-      {lesson.rule && !sample && !lesson.blocked && <>
+        lesson={lesson} sample={sample} />}
+      {lesson.rule && !sample && !lesson.blocked && !lesson.paused && <>
         <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
         <div className="flex flex-wrap items-center gap-2">
           <Input aria-label="搜索关键词" disabled={busy} maxLength={40} onChange={e => setWord(e.target.value)}

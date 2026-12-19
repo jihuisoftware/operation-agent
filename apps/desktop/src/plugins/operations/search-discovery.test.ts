@@ -19,9 +19,9 @@ function fixture(markup: string) {
     document.body.innerHTML = '<main><article><a href="/post/a">private</a></article></main>'
   })
 
-  const guest = { executeJavaScript, getURL: () => location.href, loadURL } as unknown as Guest
+  const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, loadURL }) as unknown as Guest
 
-  return { guest, origin, site: 'manual-book', assertCurrent: vi.fn(), loadURL, executeJavaScript }
+  return { guest, origin, site: 'manual-book', assertCurrent: vi.fn(), authorize: vi.fn(async () => {}), loadURL, executeJavaScript }
 }
 
 afterEach(() => {

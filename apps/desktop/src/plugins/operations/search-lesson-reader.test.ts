@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { demonstrateSearch, replaySearch } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, replaySearch } from './search-lesson-reader'
 import type { Guest } from './types'
 
 afterEach(() => {
@@ -31,9 +31,10 @@ function fixture(site = sites[0]) {
   open(site.origin + site.path + '?' + site.parameter + '=示范')
   const executeJavaScript = vi.fn(async (script: string) => (0, eval)(script))
   const loadURL = vi.fn(async (url: string) => { open(url) })
-  const guest = { executeJavaScript, getURL: () => location.href, loadURL } as unknown as Guest
+  const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, loadURL }) as unknown as Guest
 
-  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), loadURL, executeJavaScript, open }
+  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), authorize: vi.fn(async (_phase: 'navigate' | 'observe') => {}),
+    loadURL, executeJavaScript, open }
 }
 
 it.each(sites)('learns $origin from a manual result page and replays two terms and an explicit empty result', async site => {
@@ -85,6 +86,65 @@ it('stops on a redirect, changed query, drifted layout or revoked window', async
   expect(page.loadURL).toHaveBeenCalledTimes(3)
 })
 
+it.each(['navigate', 'observe'])('stops at the revoked %s phase without collecting a result', async denied => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.executeJavaScript.mockClear()
+  page.authorize.mockImplementation(async phase => {
+    if (phase === denied) { throw new Error('技能已停用') }
+  })
+  await expect(replaySearch(page, rule, '茶')).rejects.toThrow('技能已停用')
+  expect(page.loadURL).toHaveBeenCalledTimes(denied === 'navigate' ? 0 : 1)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { revision: 2 }, { attempt: 'other' }, { session: 'b'.repeat(64) },
+  { phase: 'observe' as const }, { paused: true }, { expires: 0 }
+])('rejects an expired or mismatched browser check %o without navigating', async changed => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const permit = { attempt: 'original', revision: 1, session: 'a'.repeat(64), guard_version: 1 }
+  const api = vi.fn(async () => ({ ...permit, phase: 'navigate' as const, expires: Date.now() / 1000 + 5, ...changed }))
+  await expect(replaySearch(authorizedPage(page, permit, api), rule, '茶')).rejects.toThrow(/许可已失效/)
+  expect(api).toHaveBeenCalledExactlyOnceWith('gate', { attempt: 'original', revision: 1, phase: 'navigate' })
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+it('does not execute an older one-shot permission without phase checks', () => {
+  const page = fixture()
+  expect(() => authorizedPage(page, { attempt: 'legacy', revision: 1 }, vi.fn())).toThrow(/更新/)
+  expect(page.executeJavaScript).not.toHaveBeenCalled()
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+it.each(['navigate', 'observe'])('rejects a same-address reload during the %s check', async stale => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.executeJavaScript.mockClear()
+  page.authorize.mockImplementation(async phase => {
+    if (phase === stale) { page.guest.dispatchEvent(new Event('did-start-navigation')) }
+  })
+  await expect(replaySearch(page, rule, '茶')).rejects.toThrow(/网页已变化/)
+  expect(page.loadURL).toHaveBeenCalledTimes(stale === 'navigate' ? 0 : 1)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  '<form action="/search" method="POST"><input name="q"></form>',
+  '<form action="/search"><button formmethod="post">搜索</button></form>',
+  '<form action="/home"><button formaction="/search" formmethod="POST">搜索</button></form>'
+])('freezes an entry that now submits instead of searching: %s', async markup => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  document.body.insertAdjacentHTML('beforeend', markup)
+  const submit = vi.fn()
+  document.querySelector('form')!.addEventListener('submit', submit)
+  await expect(replaySearch(page, rule, '茶')).rejects.toMatchObject({ reason: 'method' })
+  expect(page.loadURL).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('cancels a pending load and never samples a late result after pause', async () => {
   const page = fixture()
   const { rule } = await demonstrateSearch(page)
@@ -100,6 +160,16 @@ it('cancels a pending load and never samples a late result after pause', async (
   await expect(pending).rejects.toThrow()
   expect(page.guest.stop).toHaveBeenCalledOnce()
   expect(page.executeJavaScript).toHaveBeenCalledTimes(2)
+})
+
+it('stops on a login challenge without inspecting the form or classifying it as permanent drift', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  document.body.insertAdjacentHTML('beforeend', '<form action="/search" method="post"><input type="password"></form>')
+  const read = vi.spyOn(document.querySelector('form')!, 'getAttribute')
+  await expect(replaySearch(page, rule, '茶')).rejects.toMatchObject({ reason: 'blocked' })
+  expect(read).not.toHaveBeenCalled()
+  expect(page.loadURL).not.toHaveBeenCalled()
 })
 
 it.each(['target', 'layout', 'ambiguous'])('classifies %s drift after loading without returning page details', async reason => {

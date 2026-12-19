@@ -105,12 +105,15 @@ def save_pull_platforms(body: dict):
 
 @router.put('/workspaces/selection')
 def selection(body: dict):
+    from ..search_lesson_access import deselect
     directory = Workspaces()
     try:
         scope = directory.resolve(body['business_id'], body['topic_id'])
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(404, str(exc)) from exc
     with directory.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        deselect(db, scope["id"])
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('selection',?)", (json.dumps({'business_id': scope['business_id'], 'topic_id': scope['id']}),))
     return {'ok': True}
 
@@ -282,3 +285,14 @@ def search_lessons(request: Request):
     if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
         raise HTTPException(400, "请先选择搜索技能所属的业务和主题")
     return checked(lambda: lessons(Store()))
+
+
+@router.post('/workspaces/search-lessons')
+def search_lesson_access(request: Request, body: dict):
+    from ..search_lesson_access import change
+    from ..store import Store
+    from .request_errors import checked
+
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请先选择搜索技能所属的业务和主题")
+    return checked(lambda: change(Store(), body))

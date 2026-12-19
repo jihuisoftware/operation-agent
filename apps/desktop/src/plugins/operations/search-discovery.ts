@@ -1,5 +1,5 @@
 import {
-  demonstrateSearch, type LessonPage, locationOf, navigateSearch, parameters, paths,
+  type AuthorizedPage, demonstrateSearch, type LessonPage, locationOf, navigateSearch, parameters, paths,
   publicContext, type SearchEntry, validKeyword
 } from './search-lesson-reader'
 
@@ -109,7 +109,7 @@ export async function discoverEntries(page: LessonPage): Promise<SearchScan> {
   return { home, entries: validated(value) }
 }
 
-export async function probeEntry(page: LessonPage, scan: SearchScan, chosen: SearchEntry, word: string, checkHome?: () => void) {
+export async function probeEntry(page: AuthorizedPage, scan: SearchScan, chosen: SearchEntry, word: string, checkHome?: () => void) {
   if (!validKeyword(word) || !scan.entries.some(entry => sameEntry(entry, chosen))) {
     throw new Error('请先选择已识别的搜索入口并输入公开关键词')
   }

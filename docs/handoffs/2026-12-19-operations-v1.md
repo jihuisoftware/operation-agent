@@ -235,3 +235,11 @@
 - [业务与主题](../../apps/desktop/src/plugins/operations/transfer-checks.tsx)按配置、业务和轮次查询及人工记录原结果。二次确认只更新待核对记录。已提交继续拦截，确认未提交只释放对应限制，其他目标独立执行。旧包缺少稳定目标或未保存通知步骤，不能完整重建历史。可识别的旧未决项需先核对再恢复业务。删除或归档不能绕过未决检查。结果随下次备份一起保留。
 - [回退演练](../../evals/operations_platforms/portable-rollback.py)使用临时数据库、当前测试环境和 Git 中 `1992246c0c` 的原运营插件。主题首次落盘后强退，目录未出现半成品。重试导入两个暂停主题和一条待核对记录。旧版可打开普通目录，拒绝新清单及受保护目录。新版重新打开后记录仍在，完整性检查通过。普通异常回滚清理本次仍指向暂存文件的硬链接。强退可能留下未引用的文件。仅实际导入迁移动作的配置目录升级至版本 2。回退使用迁移前保留的独立配置，切勿依旧版提示清空数据，详见[迁移指南](../operations-business-transfer.md)。
 - `scripts/run_tests.sh tests/plugins/test_operations*.py` 144 文件 1,138 项通过，含[19 项迁移测试](../../tests/plugins/test_operations_portable_effects.py)。Vitest 108 文件 927 项、桌面 typecheck、改动文件 ESLint、12 项 `scripts/check --base 1e8002a4c5` 和空白检查通过。Node 22.23.2 独立 Darwin arm64 桌面构建 sourceHash 为 `ba746f471daf9b2e94c7a65e9e2f4f9cf98207d7d7fa68394c9fef88c960c79c`，outputHash 为 `cebb9f0f16802259f04a533f03567e5dd1ec9c87e254fca1534c6b4f980ced11`。未操作真实账号，未推送发布。T15 已覆盖插件级中断与回退，跨电脑、完整安装包、真实硬件断电和长期验收待做。下一批继续 T08、T12、T20 的技能撤销和会话切换。
+
+## 第二十四批 · 网页搜索技能停用、会话隔离和风险变化（12 月 20 日）
+
+- 起点 `5256d1467a`，工作树干净。增加跨主题切走再切回的回归时，原版把旧试跑算作成功。现在选择主题时在同一事务内结束其他主题的搜索尝试、释放匹配的租约，旧面板确认不能在重连、其他窗口、别的配置或重新添加网站后继续使用。没有修改核心工具、模型上下文或提示缓存。
+- [技能目录](../../apps/desktop/src/plugins/operations/search-lesson-versions.tsx)支持保留规则、历史和验证进度的停用与恢复。恢复本身不会导航。探索、试跑及单次搜索使用[分阶段许可](../../plugins/operations/search_lesson_access.py)，在发送查询前和读取结果前各自核对一次，短期许可不可重领。旧版面板须更新，手动浏览可继续。网页加载期间停用不会撤回已发送的请求，已经发出的许可到本地实际操作之间仍有短暂时间窗口。
+- [隔离浏览器演练](../../evals/operations_platforms/README.md)用 Node 22.23.2、压缩后的实际桌面读取器、临时 Profile、真实 FastAPI 路由和无头 Chrome。两个本地拦截站点均通过。发送前停用为 0 次搜索请求和 0 次结果读取，发送后停用为 1 次请求和 0 次结果读取。文章卡片和列表互换布局都需重新验证。搜索入口改成 POST 会冻结，直接恢复无效。登录挑战和验证码仅阻断当次检查，不读取表单内容。无真实站点、平台账号或模型调用。
+- `scripts/run_tests.sh tests/plugins/test_operations*.py` 144 文件 1,151 项通过，其中网页技能 25 项。Vitest 108 文件 943 项、桌面 typecheck、修改模块 ESLint、12 项 `scripts/check --base 5256d1467a` 和空白检查通过。独立 Darwin arm64 桌面构建 sourceHash 为 `feb16dd5fe088872e198c35bc66580f73ace2ef9d902fedf0b0a4816ba82f986`，outputHash 为 `ef9db5767e14c6bfbcd5b94d0ba9c1e5333cdb07450191eb19db61ce0fdbb3bc`，仍有 advancedChunks 弃用提示。
+- 回退前停止探索、试跑和单次搜索，等原租约结束并备份。旧版不理解逐步许可，不能用于新一轮搜索。停用和冻结的规则都移出原可执行字段，升级后重新核对当前账号、主题和版本。T08、T12、T20 这里只覆盖受限的网页公开搜索。仍需真实站点、设备撤权、多机、打包版 Electron、长期运行及发行验收。下一批优先复核 T14 费用预留与进程中断后的恢复，再推进 T17 调度公平性。

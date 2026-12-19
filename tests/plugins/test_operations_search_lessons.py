@@ -26,11 +26,21 @@ def lesson(tmp_path, monkeypatch):
         assert client.post(base + "/worker/poll", json=poll).json()["read_endpoint"]["ready"]
         context = {"site": page["id"], "worker": poll["worker"], "epoch": catalog["run_epoch"], "account": account}
 
-        def call(action, *, code=200, params=None, **kwargs):
+        def call(action, *, code=200, params=None, advance=True, **kwargs):
+            if action in ("begin", "probe", "save", "replace", "restore") and "session" not in kwargs:
+                current = client.post(base + "/search-lesson", params=scope if params is None else params,
+                                      json={**context, "action": "status"})
+                kwargs["session"] = current.json().get("session", "")
+            if action in ("begin", "probe"):
+                kwargs.setdefault("guard_version", 1)
             reply = client.post(base + "/search-lesson", params=scope if params is None else params,
                                 json={**context, "action": action, **kwargs})
             assert reply.status_code == code, reply.text
-            return reply.json()
+            result = reply.json()
+            if code == 200 and advance and action in ("begin", "probe"):
+                for phase in ("navigate", "observe"):
+                    call("gate", params=params, phase=phase, revision=kwargs["revision"], attempt=result["attempt"])
+            return result
 
         yield call, Workspaces(), context, client, base, scope
 
@@ -40,7 +50,9 @@ RULE = {"path": "/search", "parameter": "q", "layout": "article"}
 
 def test_user_demonstration_needs_two_independent_trials_before_one_off_search(lesson):
     call, directory, _, _, _, _ = lesson
-    assert call("status") == {"origin": "https://public.example.org", "revision": 0, "rule": None, "passes": 0}
+    status = call("status")
+    assert len(status.pop("session")) == 64
+    assert status == {"origin": "https://public.example.org", "revision": 0, "rule": None, "passes": 0}
     saved = call("save", revision=0, rule=RULE)
     assert saved["rule"] == RULE and saved["revision"] == 1
     call("begin", revision=1, mode="search", keyword="手冲", code=400)
@@ -69,7 +81,7 @@ def test_user_demonstration_needs_two_independent_trials_before_one_off_search(l
     disabled = call("disable", revision=3)
     assert disabled["rule"] is None and disabled["passes"] == 0
     call("begin", revision=3, mode="search", keyword="手冲", code=400)
-    assert disabled == call("status")
+    assert {**disabled, "session": saved["session"]} == call("status")
 
 
 def test_rule_cannot_encode_writes_or_escape_the_selected_site(lesson):
@@ -136,6 +148,47 @@ def test_reconnect_cannot_verify_old_attempt_or_release_newer_lease(lesson):
     assert call("finish", revision=1, attempt=current, ids=["item_1"])["passes"] == 1
 
 
+def test_returning_to_the_previous_topic_does_not_reactivate_an_interrupted_trial(lesson):
+    call, directory, _, client, base, scope = lesson
+    other = directory.create("第二主题", business=scope["business_id"])
+    call("save", revision=0, rule=RULE)
+    token = call("begin", revision=1, keyword="手冲", mode="trial")["attempt"]
+    for selected in (other, scope):
+        assert client.put(base + "/selection", json=selected).status_code == 200
+    call("finish", revision=1, attempt=token, ids=["item_1"], code=400)
+    assert call("status")["passes"] == 0
+    assert _quality(lesson)["trial"]["unknown"] == 1
+    next_attempt = call("begin", revision=1, keyword="手冲", mode="trial")
+    assert next_attempt["attempt"] != token
+
+
+@pytest.mark.parametrize("change", ["other-window", "away-and-back", "reconnected"])
+def test_confirmation_from_an_old_panel_cannot_start_a_fresh_attempt(lesson, change):
+    call, directory, context, client, base, scope = lesson
+    saved = call("save", revision=0, rule=RULE)
+    key = saved["session"]
+    worker = context["worker"]
+    if change == "away-and-back":
+        other = directory.create("另一主题", business=scope["business_id"])
+        for selected in (other, scope):
+            client.put(base + "/selection", json=selected).raise_for_status()
+    else:
+        if change == "other-window":
+            worker = "another"
+        else:
+            with directory.connection() as db:
+                db.execute("UPDATE read_endpoints SET seen=0")
+        client.post(base + "/worker/poll", json={"worker": worker, "account_id": context["account"],
+                                                 "read_protocol": 2, "busy": True}).raise_for_status()
+    for action, fields in (("begin", {"mode": "trial", "keyword": "公开测试"}), ("replace", {"rule": RULE})):
+        call(action, revision=1, session=key, worker=worker, code=400, **fields)
+    latest = call("status", worker=worker)
+    assert latest["session"] != key
+    new = call("begin", worker=worker, session=latest["session"], advance=False,
+               revision=1, mode="trial", keyword="公开测试")
+    call("cancel", worker=worker, revision=1, attempt=new["attempt"])
+
+
 def _verify(call, rule):
     for term, ids in (("花茶", ["tea_123"]), ("手冲", ["coffee_456"])):
         revision = rule["revision"]
@@ -200,7 +253,8 @@ def test_catalog_is_scoped_and_templates_omit_identity_and_validation_evidence(l
     item, = catalog(scope)
     assert item["site"] == context["site"] and item["passes"] == 2
     assert item["template"] == {"schema": 1, "intent": "content.search", "surface": "web", "rule": RULE}
-    assert set(item) == {"site", "passes", "version", "verified_at", "template", "quality"}
+    assert set(item) == {"site", "passes", "version", "verified_at", "template", "quality", "revision"}
+    assert item["revision"] == saved["revision"]
     call("replace", revision=saved["revision"], rule={**RULE, "path": "/find"})
     other = directory.create("同账号另一个主题", business=scope["business_id"])
     assert client.put(base + "/selection", json=other).status_code == 200
@@ -306,6 +360,148 @@ def _quality(lesson):
     assert reply.status_code == 200, reply.text
     item, = reply.json()["items"]
     return item.get("quality", {})
+
+
+def access(lesson, action, revision, *, code=200, **overrides):
+    _, _, context, client, base, scope = lesson
+    request = {key: context[key] for key in ("account", "epoch", "site")}
+    request.update(action=action, revision=revision, version=1)
+    result = client.post(base + "/search-lessons", params=scope, json={**request, **overrides})
+    assert result.status_code == code, result.text
+    return result.json()
+
+
+@pytest.mark.parametrize("phase", ["navigate", "observe"])
+def test_catalog_pause_revokes_the_live_phase_without_losing_prior_validation(lesson, phase):
+    call, directory, _, client, base, scope = lesson
+    verified = _verify(call, call("save", revision=0, rule=RULE))
+    revision = verified["revision"]
+    old = call("begin", revision=revision, mode="search", keyword="红茶", advance=False)
+    attempt = old["attempt"]
+    if phase == "observe":
+        call("gate", phase="navigate", revision=revision, attempt=attempt)
+    for wrong in ({"epoch": 0}, {"account": "other"}, {"version": False}, {"version": 7}, {"worker": "other"}):
+        access(lesson, "pause", revision, code=400, **wrong)
+    stopped = access(lesson, "pause", revision)
+    assert stopped["paused"] and stopped["passes"] == 2
+    assert stopped["quality"]["search"]["paused"] == 1
+    assert stopped["quality"]["search"]["running"] == 0
+    with directory.connection() as db:
+        assert not db.execute("SELECT 1 FROM account_leases").fetchone()
+    assert client.get(base + "/search-lessons", params=scope).json()["items"] == [stopped]
+    call("gate", phase=phase, revision=revision, attempt=attempt, code=400)
+    call("finish", revision=revision, attempt=attempt, ids=["old"], code=400)
+    call("begin", revision=stopped["revision"], mode="search", keyword="绿茶", code=400)
+    call("replace", revision=stopped["revision"], rule=RULE, code=400)
+    access(lesson, "resume", revision, code=400)
+    restored = access(lesson, "resume", stopped["revision"])
+    assert not restored.get("paused") and restored["passes"] == 2 and restored["version"] == 1
+    assert restored["quality"] == stopped["quality"]
+    call("gate", phase=phase, revision=restored["revision"], attempt=attempt, code=400)
+    fresh = call("begin", revision=restored["revision"], mode="search", keyword="绿茶")
+    call("cancel", revision=revision, attempt=attempt, code=400)
+    call("finish", revision=restored["revision"], attempt=fresh["attempt"], ids=["new"])
+    assert _quality(lesson)["search"]["success"] == 1
+
+
+@pytest.mark.parametrize("probe", [False, True])
+def test_phase_order_is_single_use_and_required_before_reading(lesson, probe):
+    import time
+
+    call, _, context, client, base, scope = lesson
+    if not probe:
+        call("save", revision=0, rule=RULE)
+    revision = 0 if probe else 1
+    action = "probe" if probe else "begin"
+    args = {"entry": {"path": "/search", "parameter": "q"}} if probe else {"mode": "trial"}
+    args.update(revision=revision, keyword="茶")
+    assert client.post(base + "/search-lesson", params=scope, json={**context, **args, "action": action}).status_code == 400
+    call(action, guard_version=True, code=400, **args)
+    begin = call(action, advance=False, **args)
+    assert begin["guard_version"] == 1
+    fields = dict(revision=revision, attempt=begin["attempt"])
+    final = "suggest" if probe else "finish"
+    result = dict(rule=RULE, count=1) if probe else dict(ids=["post_1"])
+    call(final, **fields, **result, code=400)
+    call("gate", **fields, phase="observe", code=400)
+    for phase in ("navigate", "observe"):
+        call("gate", **fields, phase=phase, worker="wrong", code=400)
+        call("gate", **fields, phase=phase, command="submit", code=400)
+        accepted = call("gate", **fields, phase=phase)
+        assert accepted["phase"] == phase and accepted["attempt"] == fields["attempt"]
+        assert time.time() < accepted["expires"] <= time.time() + 5
+        call("gate", **fields, phase=phase, code=400)
+        if phase == "navigate":
+            call(final, **fields, **result, code=400)
+    call(final, **fields, **result)
+    call("gate", **fields, phase="observe", code=400)
+
+
+def test_reconnected_worker_must_not_continue_an_old_permit(lesson):
+    call, directory, context, client, base, _ = lesson
+    call("save", revision=0, rule=RULE)
+    attempt = call("begin", revision=1, mode="trial", keyword="红茶", advance=False)["attempt"]
+    call("gate", revision=1, attempt=attempt, phase="navigate")
+    with directory.connection() as db:
+        db.execute("UPDATE read_endpoints SET seen=0")
+    poll = {"worker": context["worker"], "account_id": context["account"], "read_protocol": 2, "busy": True}
+    assert client.post(base + "/worker/poll", json=poll).json()["read_endpoint"]["generation"] > 1
+    call("gate", revision=1, attempt=attempt, phase="observe", code=400)
+    call("cancel", revision=1, attempt=attempt, reason="paused")
+    assert _quality(lesson)["trial"]["unknown"] == 1
+
+
+@pytest.mark.parametrize("reason", ["layout", "method"])
+def test_manual_resume_does_not_clear_rule_drift_or_upgrade_permissions(lesson, reason):
+    call = lesson[0]
+    call("save", revision=0, rule=RULE)
+    attempt = call("begin", revision=1, mode="trial", keyword="红茶")["attempt"]
+    stopped = call("drift", revision=1, attempt=attempt, reason=reason)
+    access(lesson, "resume", stopped["revision"], code=400)
+    access(lesson, "pause", stopped["revision"], code=400)
+    assert call("status")["blocked"] == reason
+
+
+def test_identical_account_name_and_worker_in_another_profile_do_not_import_a_confirmation(lesson, tmp_path):
+    from plugins.operations import manual_platforms, search_lessons, workspace_broker
+    from plugins.operations.workspaces import Workspaces
+
+    call, _, context, _, _, _ = lesson
+    original = _verify(call, call("save", revision=0, rule=RULE))
+    other = Workspaces(tmp_path / "separate")
+    store = other.store()
+    account = store.scope["account"]
+    page, = manual_platforms.change(other, dict(action="add_platform", name="新站", url=original["origin"] + "/",
+                                                account_id=account, business_id=store.scope["business_id"]))["manual_platforms"]
+    workspace_broker.poll(other, account, context["worker"], True, read_protocol=2)
+    request = dict(site=page["id"], worker=context["worker"], epoch=store.scope["run_epoch"], account=account)
+    empty = search_lessons.request(store, dict(**request, action="status"))
+    assert not empty["rule"] and empty["session"] != original["session"]
+    with pytest.raises(ValueError, match="学习窗口"):
+        search_lessons.request(store, dict(**request, action="save", session=original["session"], revision=0, rule=RULE))
+    own = search_lessons.request(store, dict(**request, action="save", session=empty["session"], revision=0, rule=RULE))
+    assert own["passes"] == 0
+    assert not search_lessons.request(store, dict(**request, action="history"))["history"]
+    assert call("status")["passes"] == 2
+
+
+def test_revoked_lease_and_removed_website_reject_both_gate_and_cancellation(lesson):
+    call, directory, context, client, base, scope = lesson
+    saved = call("save", revision=0, rule=RULE)
+    active = call("begin", revision=1, mode="trial", keyword="红茶", advance=False)
+    old = dict(attempt=active["attempt"], revision=1)
+    call("gate", phase="navigate", **old)
+    client.post(base, params=scope, json={"action": "remove_platform", "id": context["site"],
+                                         "account_id": context["account"], "business_id": scope["business_id"]}).raise_for_status()
+    call("gate", phase="observe", code=400, **old)
+    call("cancel", code=400, **old)
+    with directory.connection() as db:
+        assert not db.execute("SELECT 1 FROM account_leases").fetchone()
+    page, = client.post(base, params=scope, json={"action": "add_platform", "name": "新站", "url": saved["origin"],
+                                                 "account_id": context["account"], "business_id": scope["business_id"]}).json()["manual_platforms"]
+    assert page["id"] != context["site"]
+    call("save", site=page["id"], session=saved["session"], rule=RULE, revision=0, code=400)
+    assert call("status", site=page["id"])["rule"] is None
 
 
 def test_quality_separates_trial_search_and_unconfirmed_work_without_replaying(lesson):

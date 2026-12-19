@@ -6,6 +6,7 @@ import time
 import uuid
 
 from . import search_lesson_quality as quality
+from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
 from .manual_platforms import learning_origin, selected_topic
@@ -26,9 +27,10 @@ CREATE TRIGGER IF NOT EXISTS lesson_remove AFTER DELETE ON search_lessons BEGIN
 """ + versions.SCHEMA
 _FIELDS = {
     "status": set(), "save": {"revision", "rule"}, "disable": {"revision"},
-    "begin": {"revision", "mode", "keyword"}, "finish": {"revision", "attempt", "ids"},
+    "begin": {"revision", "mode", "keyword", "guard_version"}, "finish": {"revision", "attempt", "ids"},
+    "gate": {"revision", "attempt", "phase"},
     "cancel": {"revision", "attempt"}, "drift": {"revision", "attempt", "reason"},
-    "probe": {"revision", "entry", "keyword"}, "suggest": {"revision", "attempt", "rule", "count"},
+    "probe": {"revision", "entry", "keyword", "guard_version"}, "suggest": {"revision", "attempt", "rule", "count"},
     "history": set(), "replace": {"revision", "rule"}, "restore": {"revision", "version"},
 }
 _CONTEXT = {"action", "site", "account", "worker", "epoch"}
@@ -70,6 +72,8 @@ def _input(body, lesson):
 
 
 def _begin(store, db, body, lesson, window):
+    if type(body.get("guard_version")) is not int or body["guard_version"] != 1:
+        raise ValueError("请更新桌面端后再使用单次搜索许可")
     binding = _input(body, lesson)
     attempt = "lesson-" + uuid.uuid4().hex
     command = {"id": attempt, "kind": "search_lesson", "expires": time.time() + 30}
@@ -82,8 +86,8 @@ def _begin(store, db, body, lesson, window):
     # A successful claim proves the preceding lease is no longer live.
     quality.complete(lesson, "unknown")
     lesson.pop("rejected_cleanup", None)
-    lesson["pending"] = {"id": attempt, "window": window, **binding}
-    return {"attempt": attempt, **(binding if "entry" in binding else {"track_stop": True})}
+    lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "next": "navigate", **binding}
+    return {"attempt": attempt, "guard_version": 1, **(binding if "entry" in binding else {"track_stop": True})}
 
 
 def _cleanup_key(lesson, body):
@@ -126,6 +130,8 @@ def _outcome(body, lesson, pending):
     if body["action"] == "drift":
         versions.suspend(lesson, body["reason"])
         return "failed"
+    if pending.get("next") != "finish":
+        raise ValueError(access.STALE)
     if body["action"] == "suggest":
         _check_suggestion(body, pending["entry"])
         return "success"
@@ -185,6 +191,10 @@ def _change(store, db, body, lesson, window, key):
 def _action(body):
     action = body.get("action")
     extra = set()
+    if isinstance(action, str) and action in access.INTERACTIVE:
+        if "session" not in body:
+            raise ValueError("请更新桌面端并重新打开学习搜索")
+        extra.add("session")
     if action == "cancel" and "reason" in body:
         if body["reason"] not in quality.STOP_REASONS:
             raise ValueError("未知的中断原因")
@@ -206,7 +216,9 @@ def request(store, body):
         row = db.execute("SELECT revision,data FROM directory.search_lessons WHERE topic=? AND account=? AND site=?",
                          key).fetchone()
         revision, lesson = (row[0], json.loads(row[1])) if row else (0, {"passes": 0})
-        response = {"origin": origin}
+        if lesson.get("paused") and action not in ("status", "history", "disable"):
+            raise ValueError(access.PAUSED)
+        response = {"origin": origin, **access.session(store, db, body, window, lesson)}
         if action == "history":
             response["history"] = versions.history(db, key)
         elif action != "status":
@@ -214,6 +226,8 @@ def request(store, body):
                 raise ValueError("搜索规则已变化，请重新打开学习搜索")
             if action in ("begin", "probe"):
                 response.update(_begin(store, db, body, lesson, window))
+            elif action == "gate":
+                response.update(access.gate(store, db, body, lesson, window))
             else:
                 changed, rejected = _change(store, db, body, lesson, window, key)
                 revision += int(changed)
@@ -238,6 +252,7 @@ def catalog(store):
             raise ValueError("请切换到正在运行的业务与当前主题")
         account = store.scope["account"]
         lease = quality.live_lease(store, db)
-        rows = db.execute("""SELECT site,data FROM directory.search_lessons
+        rows = db.execute("""SELECT site,data,revision FROM directory.search_lessons
             WHERE topic=? AND account=? ORDER BY site""", (store.scope["id"], account))
-        return {"items": [item for row in rows if (item := versions.catalog_item(*row, store.scope["id"], lease))]}
+        return {"epoch": store.scope["run_epoch"], "items": [item for row in rows if (
+            item := versions.catalog_item(row["site"], row["data"], store.scope["id"], lease, row["revision"]))]}
