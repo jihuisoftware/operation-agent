@@ -92,6 +92,27 @@ export function registrySshPoolScopeByConnectionId(
 
 export class WindowConnectionRouteRegistry {
   private readonly routes = new Map<number, WindowConnectionRoute>()
+  private readonly owners = new Set<number>()
+
+  record(sender: { id: number; once: (event: 'destroyed', listener: () => void) => unknown },
+    value: unknown, clear: (id: number) => void) {
+    const id = sender.id
+    const previous = this.get(id)
+    const next = this.set(id, value)
+
+    if (previous?.connectionId !== next?.connectionId || previous?.profile !== next?.profile ||
+      previous?.registryScoped !== next?.registryScoped) {
+      clear(id)
+    }
+
+    if (this.owners.has(id)) { return }
+    this.owners.add(id)
+    sender.once('destroyed', () => {
+      this.delete(id)
+      this.owners.delete(id)
+      clear(id)
+    })
+  }
 
   set(webContentsId: number, value: unknown): WindowConnectionRoute | null {
     const route = normalizeWindowConnectionRoute(value)

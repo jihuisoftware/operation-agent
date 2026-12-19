@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 
+import type { AndroidUsbApi } from './android-usb-types'
 import type { DesktopProfileRoute } from './desktop-profile'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
 import { customWindowControlsEnabled } from './window-controls'
@@ -628,6 +629,9 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     record: data => ipcRenderer.invoke('hermes:login-diagnostics:record', data),
     export: ids => ipcRenderer.invoke('hermes:login-diagnostics:export', ids)
   },
+  androidUsb: {
+    invoke: request => ipcRenderer.invoke('hermes:android-usb', request)
+  } satisfies AndroidUsbApi,
   browserPower: {
     state: owner => ipcRenderer.invoke('hermes:browser-power:state', owner),
     begin: (entry, epoch) => ipcRenderer.invoke('hermes:browser-power:begin', entry, epoch),

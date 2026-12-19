@@ -1,6 +1,7 @@
 import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 
 import { AccountCalendar } from './account-calendar'
+import { AndroidUsb } from './android-usb'
 import { AddPlatform, ManualPlatforms } from './manual-platform-controls'
 import { weiboOrigin } from './manual-platforms'
 import { PlatformLoginsPanel } from './platform-logins'
@@ -24,6 +25,12 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
           <h1 className="text-xl font-semibold">运营平台</h1>
           {platformOwner && (
             <div className="flex flex-wrap gap-2">
+              {owner.connectionId === 'local' && owner.profile && window.hermesDesktop?.androidUsb &&
+                state?.catalog?.current_business_id === business && (
+                  <AndroidUsb api={window.hermesDesktop.androidUsb}
+                    key={JSON.stringify([platformOwner, state?.selected?.topic_id, state?.catalog?.run_epoch])}
+                    profile={owner.profile} />
+                )}
               {state?.selected && topic && pages.length > 0 && state.catalog?.current_business_id === business &&
                 <SearchCatalog ctx={ctx} key={JSON.stringify([platformOwner, topic.id, state.catalog?.run_epoch, pages.map(p => p.id)])}
                   owner={platformOwner} pages={pages} scope={state.selected} topic={topic.name} />}

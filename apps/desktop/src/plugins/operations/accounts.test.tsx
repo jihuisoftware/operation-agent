@@ -10,7 +10,7 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const sdk = await importOriginal<Record<string, unknown>>()
   const { atom } = await import('nanostores')
 
-  return { ...sdk, host: { state: { requestOwner: atom({ connectionId: 'local', profile: 'one' }) } } }
+  return { ...sdk, host: { state: { requestOwner: atom({ connectionId: 'local', profile: 'one' }), gateway: atom('open') } } }
 })
 
 const owner = host.state.requestOwner as WritableAtom<{ connectionId: string; profile: string }>
@@ -28,6 +28,7 @@ function setup(url = 'https://example.org/blog') {
     [ownerKey(initial)]: {
       selected: { business_id: 'b', topic_id: 't' },
       catalog: {
+        current_business_id: 'b',
         businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
         accounts: [{ id: 'a', identity: '', conflict: '', held: 0 }],
         topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }]
@@ -185,4 +186,67 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   expect(JSON.parse(write.mock.calls[0][0])).toEqual(template)
   expect(container.querySelector('webview')).toBeNull()
+})
+
+it('does not inspect Android before the user asks and removes the preview and lease on a profile change', async () => {
+  const phone = { name: 'USB 1 · Android', ticket: 'choice', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') {
+      return { kind: 'devices', devices: [{ ...phone, state: 'device' }, { name: 'USB 2', ticket: 'other', state: 'unauthorized' }] }
+    }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'frame') {
+      return { kind: 'frame', phone, packageName: 'org.example.demo', image: 'data:image/png;base64,AA==' }
+    }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  const rest = setup()
+  fireEvent.click(await screen.findByRole('button', { name: '连接手机' }))
+  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '检查 USB 设备' }))
+  expect(await screen.findByText(/请在手机上允许 USB 调试/)).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: '只读连接' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '只读连接' }))
+  await screen.findByText(/已只读连接/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'open', ticket: 'choice', profile: 'one', connectionId: 'local' })
+  expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '查看一帧画面' }))
+  await screen.findByRole('img', { name: '手机当前画面' })
+  expect(JSON.stringify(rest.mock.calls)).not.toMatch(/org.example.demo|data:image|choice/)
+  act(() => owner.set({ connectionId: 'remote', profile: 'one' }))
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'close', ticket: 'choice', profile: 'one', connectionId: 'local' })
+  expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '连接手机' })).toBeNull()
+})
+
+it('disconnects immediately and drops a late phone frame', async () => {
+  const phone = { name: 'USB 1', ticket: 'choice', apiLevel: 35 }
+  let deliver!: (value: unknown) => void
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'frame') { return new Promise(resolve => { deliver = resolve }) }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup()
+  fireEvent.click(await screen.findByRole('button', { name: '连接手机' }))
+  fireEvent.click(screen.getByRole('button', { name: '检查 USB 设备' }))
+  fireEvent.click(await screen.findByRole('button', { name: '只读连接' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看一帧画面' }))
+  fireEvent.click(screen.getByRole('button', { name: '断开手机' }))
+  await act(async () => deliver({ kind: 'frame', phone, packageName: 'org.example.demo', image: 'data:image/png;base64,AA==' }))
+  expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
+  expect(screen.getByRole('button', { name: '检查 USB 设备' })).toBeTruthy()
 })

@@ -11,3 +11,20 @@ node evals/operations_platforms/search.mjs
 先在单入口和双入口首页上查找表单，核对候选只包含路径和参数名。选择后在页面中加入隐藏字段，确认助手在访问结果页之前停止。恢复原表单后，重新选择入口并允许一次搜索。脚本核对推导出的步骤与结果数量，再回到首页用真实表单搜索，比较两条路径的结果。分别验证文章卡片和列表，检查两个关键词、明确空结果、隐藏链接过滤、密码框出现后不再导航。两站分别在流程中途由卡片切换为列表、由列表切换为卡片。旧版应报告布局变化，重新识别后需用两个关键词验证新规则。每个站点只允许十次文档请求。失败时按断言退出。
 
 此脚本覆盖网页读取与导航。桌面面板和主题切换由 `worker.test.tsx` 覆盖，后端在临时 Profile 上由 `tests/plugins/test_operations_search_lessons.py` 验证。三组测试不代表打包版 Electron 的完整联调或真实站点兼容性。
+
+## Android USB 的两段离线验证
+
+在已安装工作区依赖的机器上，从仓库根目录使用 Node 22 执行。第一条使用本机 Android SDK 的 ADB 客户端。第二条会打开独立的 Electron 窗口。两者均无需启动 Gateway、连接手机或登录平台。
+
+```sh
+node evals/operations_platforms/android-usb.mjs
+node evals/operations_platforms/android-ipc.mjs
+```
+
+若 ADB 不在 PATH 中，给第一条命令追加本机可信的 `platform-tools/adb` 绝对路径。
+
+- [客户端验证](android-usb.mjs)启动仅监听 127.0.0.1 临时端口的合成 ADB 服务。实际 SDK 客户端执行设备命令时强制指向这个端口。测试检查枚举、选中传输、系统版本、画面确认、单帧返回、断线和过期请求，拒绝未知操作。正常的 5037 端口不会用作目标。
+- [窗口验证](android-ipc.mjs)打包实际 preload 与主进程 USB 接口，使用临时 Electron 数据目录、沙箱渲染器和上下文隔离。测试构建在编译时替换设备适配器，并模拟系统确认回复。校验当前配置、非法方法、两次确认、单帧结果、断开、远程连接拒绝。
+- 两段测试使用合成手机数据。没有实测系统授权弹窗、厂商锁屏差异、驱动、真实截图、物理拔插或两台电脑。桌面侧可用 `vitest run electron/android-usb-session.test.ts electron/android-usb.test.ts electron/window-connection-route.test.ts src/plugins/operations/accounts.test.tsx` 覆盖并发与状态转换。
+
+接口参考 [ADB 命令与 libusb 的差异](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md)、[Android 的单帧读取](https://developer.android.com/tools/adb#screencap)、[系统状态诊断](https://developer.android.com/tools/dumpsys)及 [Electron 的 IPC 发件窗口校验](https://www.electronjs.org/docs/latest/tutorial/security#17-validate-the-sender-of-all-ipc-messages)。系统状态文本依赖 Android 版本和厂商实现，遇到无法识别的输出应停止。锁屏与前台字段分别参考 [KeyguardServiceDelegate](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/policy/keyguard/KeyguardServiceDelegate.java) 和 [DisplayContent](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/wm/DisplayContent.java)。

@@ -108,3 +108,14 @@
 - 初次 13 项后端行为测试和 2 项桌面测试未通过，后续复现了撤销后仍收到过期待审提醒。新增[18 个后端用例](../../tests/plugins/test_operations_plan_undo.py)，包括领取并发、错误账号、重复请求、轮次变化、模拟模型返回与私有 HTTP 操作。回退应用代码前请保存业务备份并停止调度。旧版不理解撤销事件，仍可能按被撤销的旧优先级排序，不能在有这类待办时直接切回旧调度器。
 - 下一批按 0.6 启动本机 Android USB 只读原型，再处理显式 Wi-Fi 配对。先核对[设备边界](../architecture/03-learning.md)与 Electron 主进程、preload、桌面声明的接线。禁止自动扫描网络或向模型暴露通用命令通道。没有真机时用受控终端覆盖连接、断线、撤销和作用域，同时将真实设备验收单列。历史阶段的安装包降级、连续运行和实际经营效果仍未验收。
 - 验证通过。后端 `scripts/run_tests.sh tests/plugins/test_operations*.py` 137 文件 1,029 项，桌面 `vitest run --maxWorkers=4 src/plugins/operations` 88 文件 589 项。桌面 typecheck、修改模块 ESLint、`scripts/check --base 311590dafb` 12 项及 `git diff --check` 均通过。使用临时业务库、私有 HTTP 和桌面组件，未操作真实账号或调用付费模型。
+
+## 第十一批 · Android USB 临时只读连接与单帧预览
+
+2026-12-19，基准 `615e124a98`，开始时工作树干净。在 Mac arm64 上完成 [0.6 设备宿主](../architecture/03-learning.md)的 USB 工程原型。入口为「运营平台 → 连接手机」，见[使用说明](../user-guide.md#通过-usb-查看-android-手机开发版)。公开版本不变。
+
+- 复用已安装的 Android SDK Platform-Tools。主进程[设备适配器](../../apps/desktop/electron/android-usb-adb.ts)按固定参数调用本地 ADB，不接受网页、模型或渲染器提供的命令、程序路径、序列号或文件名。只列出有线设备。libusb 无 USB 标记时须能由 ADB 唯一选中。应用不扫描局域网，不带入整个 Android SDK。首次用户检查可能启动系统 ADB 服务，该服务自己的配对和授权由用户管理。
+- [主进程](../../apps/desktop/electron/android-usb.ts)核对实际本地连接、当前窗口路由、配置名、主框架、可信桌面页面和窗口焦点。设备选择与查看一帧分别经过系统确认。[会话](../../apps/desktop/electron/android-usb-session.ts)在内存中持有随机票据和独占连接，手机变更、窗口销毁、路由切换、电脑锁定或睡眠后需重连。将原有窗口路由清理迁入[窗口路由表](../../apps/desktop/electron/window-connection-route.ts)，保留原预览转发的清理行为。
+- [手机面板](../../apps/desktop/src/plugins/operations/android-usb.tsx)仅在用户打开后按需发起操作。连接后每 5 秒检查一次，主进程的闲置连接 30 秒失效。单帧读取在确认前后与截取后核验前台窗口、应用、锁定和唤醒状态，限制 PNG 大小和尺寸，拒绝歧义，原始缓冲区用完清零。画面显示最多 15 秒，收起面板即结束会话。单帧是整屏，需用户预先隐藏通知与敏感资料，无法防止截取瞬间的所有系统浮层。没有手机编辑、发布、点击或模型读屏能力。
+- [复现方法](../../evals/operations_platforms/README.md)包括真实 ADB 1.0.41（Platform-Tools 37.0.0）连接仅回环地址的合成设备服务，以及隔离 Electron 使用实际 preload、主进程 IPC 和模拟设备与确认回复。前者实测参数引号差异并复测通过。另复现 5 项锁定标记、输入受限、屏保及多屏误判后修正。最终 `vitest` 覆盖运营区、Android、窗口路由、连接注册、Profile、远程路由与 preload，97 文件 768 项通过。桌面 typecheck、USB 和相关路由及账号模块 ESLint、`scripts/check --base 615e124a98` 12 项及 `git diff --check` 均通过。未改后端，未启动真实 Gateway 或连接真实手机。
+- Node 22.23.2 使用工作区已有 native-deps、本地 Git 安装戳和 `scripts/build/desktop.mjs` 在独立临时目录编译完整 Darwin arm64 桌面产物，未覆盖现有安装。构建时为本批提交前的工作树，`hermes-build.json` 记录 sourceHash `53677f4055e2a76efca49946f52dc5bcadc5496e824b684fc465c0d6e507c8ba`，outputHash `bd962be54f50662d05249b05f59076d5f6d6ac2830f91b12faa4e5cb60fe67b9`。Vite 提示既有 advancedChunks 选项弃用。此验证不包含 DMG 制作、安装或公证。
+- 回退前断开手机并退出桌面应用，再一起回退主进程、preload 和界面。无持久化配对表。系统级调试授权需在手机上另行撤销。下一批按显式配对、稳定设备身份、Profile 独占和撤销代次推进本地 Wi-Fi，不能凭 IP 或设备型号合并，也不要在无用户操作时自动尝试连接。真机授权/断线、厂商系统状态差异、Windows 驱动、凭据存储、跨进程持久设备归属、主应用完整联调、移动端教学和长稳均待验。

@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
+import { dropUsbSession, installAndroidUsb, rememberUsbDial } from './android-usb'
 import { browserPowerWorking, installBrowserPower, sendPowerResume } from './browser-power'
 import { installLoginDiagnostics } from './login-diagnostics'
 import type { GatewayEndpoint } from './local-gateway'
@@ -14093,6 +14094,7 @@ async function connectDesktopProfileRoute(route: DesktopProfileRoute, sender?: E
     route.connectionId ? ensureRegistryBackend(route.connectionId, route.profile) : ensureBackend(route.profile)
   )
 
+  rememberUsbDial(sender, route.profile, connection.mode)
   // Every republish carries LIVE window state (#102451): the backend pool entry
   // (and the getWindowState() snapshot startHermes baked into it) outlives
   // reloads, reconnects and sleep/wake, so a reply built only from the cached
@@ -14133,29 +14135,12 @@ ipcMain.handle('hermes:connection:for', async (event, payload) => {
 })
 
 const windowConnectionRoutes = new WindowConnectionRouteRegistry()
-const windowConnectionRouteOwners = new Set<number>()
 
 function recordWindowConnectionRoute(sender: Electron.WebContents, route: unknown) {
-  const id = sender.id
-  const previous = windowConnectionRoutes.get(id)
-  const next = windowConnectionRoutes.set(id, route)
-
-  if (
-    previous?.connectionId !== next?.connectionId ||
-    previous?.profile !== next?.profile ||
-    previous?.registryScoped !== next?.registryScoped
-  ) {
+  windowConnectionRoutes.record(sender, route, id => {
+    dropUsbSession(id)
     void resetPreviewReach(id)
-  }
-
-  if (!windowConnectionRouteOwners.has(id)) {
-    windowConnectionRouteOwners.add(id)
-    sender.once('destroyed', () => {
-      windowConnectionRoutes.delete(id)
-      windowConnectionRouteOwners.delete(id)
-      void resetPreviewReach(id)
-    })
-  }
+  })
 }
 
 ipcMain.on('hermes:connection:active-route', (event, route) => recordWindowConnectionRoute(event.sender, route))
@@ -17842,9 +17827,15 @@ app.whenReady().then(() => {
   // it without the renderer visiting Settings. A failed registration is logged
   // here and surfaced in Settings via the IPC state (never silent).
   applyQuickEntrySettings(readQuickEntrySettings())
-  installCommandScreenshot({ rendererUrl: DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString() })
+  const rendererUrl = DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString()
+  installCommandScreenshot({ rendererUrl })
+  installAndroidUsb({
+    rendererUrl,
+    chatWindow: win => win === mainWindow || instanceWindows.has(win),
+    route: id => windowConnectionRoutes.get(id)
+  })
   installHudModifierTap({
-    rendererUrl: DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString(),
+    rendererUrl,
     summon: () => {
       if (!isQuittingForHandoff && !backendShutdown.hasStarted()) {
         openHudWindow(null, null)

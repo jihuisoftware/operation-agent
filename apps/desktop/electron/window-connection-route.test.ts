@@ -203,3 +203,19 @@ test('falls back to the canonical profile when the applied window had no route t
     registryScoped: false
   })
 })
+
+test('drops window-owned services once on a route change and on destruction', () => {
+  const routes = new WindowConnectionRouteRegistry()
+  const cleared: number[] = []
+  const listeners: (() => void)[] = []
+  const sender = { id: 42, once: (_event: 'destroyed', listener: () => void) => listeners.push(listener) }
+  const record = (profile: string) => routes.record(sender, { connectionId: 'local', profile }, id => cleared.push(id))
+  record('shop')
+  record('shop')
+  record('other')
+  assert.deepEqual(cleared, [42, 42])
+  assert.equal(listeners.length, 1)
+  listeners[0]()
+  assert.equal(routes.get(42), null)
+  assert.deepEqual(cleared, [42, 42, 42])
+})

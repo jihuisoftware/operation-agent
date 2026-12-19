@@ -2,6 +2,7 @@ import type { GatewayWsUrlResult } from '@hermes/shared'
 import type { HermesSkin } from '@hermes/shared/skin'
 import type { TranslucencyState } from '@hermes/shared/translucency'
 
+import type { AndroidUsbApi } from '../electron/android-usb-types'
 import type { BrowserPowerApi } from '../electron/browser-power-types'
 import type { LoginDiagnosticApi } from '../electron/login-diagnostic-data'
 import type { ChallengeOutcome } from '../electron/challenge-window'
@@ -634,6 +635,7 @@ declare global {
       // reload. Wipe session lists (skeletons) and re-dial.
       onConnectionApplied?: (callback: () => void) => () => void
       loginDiagnostics?: LoginDiagnosticApi
+      androidUsb?: AndroidUsbApi
       browserPower?: BrowserPowerApi
       onPowerResume?: (callback: () => void) => () => void
       getOnBattery?: () => Promise<boolean>
