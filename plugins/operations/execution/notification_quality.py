@@ -1,0 +1,144 @@
+"""Read approval-level notification steps from the owning topic without issuing commands."""
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import groupby
+import json
+
+from ..interaction.authorization import route
+from ..message_review import SOURCES
+from ..message_storage import owner, table
+
+FIELDS = ("requested", "attempts", "checks", "claimed", "confirmed", "verified_by_check",
+          "queued", "executing", "pending", "absent", "blocked", "cancelled")
+REQUESTS = {"execution_requested", "retry_requested", "verify_requested"}
+
+
+def _commands(store, db, day):
+    namespace = "directory" if store.workspace else "main"
+    if not db.execute(f"SELECT 1 FROM {namespace}.sqlite_master WHERE name='inbound_messages'").fetchone():
+        return ()
+    # Only load topics' own approved notifications with a write on the chosen
+    # day, plus unresolved notifications from any earlier day. Include all
+    # attempts for these messages so later read-only checks can close old work.
+    return db.execute(f"""
+        SELECT c.id, c.state, c.worker IS NOT NULL AS claimed, m.id AS message,
+          m.kind, m.history, m.status, json_extract(c.payload,'$.verify_only') AS checking,
+          json_extract(c.payload,'$.proposal.actions') AS steps,
+          json_extract(c.payload,'$.day') AS day, json_extract(c.result,'$.submitted') AS submitted,
+          CASE WHEN json_type(c.result,'$.not_applied')='array'
+               THEN json_extract(c.result,'$.not_applied') END AS not_applied
+        FROM commands c JOIN {table(store)} m ON m.id=json_extract(c.payload,'$.message_id')
+        WHERE c.kind='message_review' AND m.topic=? AND m.action_id=''
+          AND m.kind IN (SELECT value FROM json_each(?))
+          AND (m.status IN ('review_verify','review_queued') OR m.id IN (
+            SELECT json_extract(payload,'$.message_id') FROM commands
+            WHERE kind='message_review' AND json_extract(payload,'$.day')=?))
+        ORDER BY m.id,c.rowid""", (owner(store), json.dumps(SOURCES), day))
+
+
+@dataclass
+class Step:
+    state: str = "queued"
+    attempts: int = 0
+    checks: int = 0
+    claimed: bool = False
+    verified_by_check: bool = False
+    since: str = ""
+
+    def apply(self, name, command, receipt):
+        if self.state == "confirmed":
+            return
+        if command["checking"]:
+            self.checks += 1
+            if not receipt:
+                return
+        else:
+            self.attempts += 1
+            self.claimed |= bool(command["claimed"])
+            self.since = ""
+        if receipt and receipt.get("evidence", {}).get(name):
+            self.state = "confirmed"
+            self.verified_by_check = bool(command["checking"])
+        elif receipt and receipt.get("retry_available") and name in json.loads(command["not_applied"] or "[]"):
+            self.state = "absent"
+        elif not command["checking"] and command["submitted"] == 0:
+            self.state = "blocked"
+        elif command["state"] in ("queued", "running", "cancelled"):
+            self.state = "executing" if command["state"] == "running" else command["state"]
+        else:
+            self.state = "pending"
+            self.since = self.since or (receipt or {}).get("at", "")
+
+
+def _approvals(commands, history):
+    approved = False
+    requests = []
+    receipts = {}
+    for event in history:
+        kind = event.get("event")
+        if kind == "approved":
+            approved = True
+            if requests:
+                yield requests, receipts
+            requests, receipts = [], {}
+        elif approved and kind in REQUESTS and event.get("command") in commands:
+            requests.append(commands[event["command"]])
+        elif kind == "checked":
+            receipts[event.get("command")] = event
+    if requests:
+        yield requests, receipts
+
+
+def _steps(requests, receipts):
+    steps = {}
+    for command in requests:
+        for name in json.loads(command["steps"] or "[]"):
+            if name not in ("like", "reply", "follow") or (command["checking"] and name not in steps):
+                continue
+            steps.setdefault(name, Step()).apply(name, command, receipts.get(command["id"]))
+    return steps
+
+
+def _observe(group, step):
+    group["requested"] += 1
+    group[step.state] += 1
+    group["attempts"] += step.attempts
+    group["checks"] += step.checks
+    group["claimed"] += int(step.claimed)
+    group["verified_by_check"] += int(step.verified_by_check)
+    group["confirmed_claimed"] += int(step.claimed and step.state == "confirmed")
+
+
+def _pending(summary, step, message, now):
+    summary["total"] += 1
+    try:
+        delay = (now - datetime.fromisoformat(step.since)).total_seconds()
+    except (ValueError, TypeError):
+        delay = -1
+    if delay < 0:
+        summary["untimed"] += 1
+    elif summary["oldest"] is None or delay > summary["oldest"]["seconds"]:
+        summary["oldest"] = {"id": message, "seconds": delay}
+
+
+def report(store, db, day, now):
+    groups = {}
+    pending = {"total": 0, "oldest": None, "untimed": 0}
+    for message, rows in groupby(_commands(store, db, day), key=lambda r: r["message"]):
+        commands = {row["id"]: row for row in rows}
+        item = next(iter(commands.values()))
+        platform, _ = route(item["kind"])
+        approvals = list(_approvals(commands, json.loads(item["history"])))
+        for index, (requests, receipts) in enumerate(approvals):
+            for name, step in _steps(requests, receipts).items():
+                if requests[0]["day"] == day:
+                    _observe(groups.setdefault((platform, name), Counter()), step)
+                if (index == len(approvals) - 1 and step.state == "pending"
+                        and item["status"] in ("review_verify", "review_queued")):
+                    _pending(pending, step, message, now)
+    return {"pending": pending, "groups": [
+        {"platform": platform, "step": name, **{field: counts[field] for field in FIELDS},
+         "success_ratio": counts["confirmed_claimed"] / counts["claimed"] if counts["claimed"] else None}
+        for (platform, name), counts in sorted(groups.items())
+    ]}

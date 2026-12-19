@@ -149,6 +149,7 @@ def _summary(key, counts, delays):
 
 def report(store, day=""):
     from ..attention import SOURCES
+    from . import notification_quality
 
     if day and date.fromisoformat(day).isoformat() != day:
         raise ValueError("请选择有效的运营日期")
@@ -160,11 +161,12 @@ def report(store, day=""):
         now = datetime.now(UTC)
         day = day or local_day(policy, now)
         pending = _pending(db, now, predicate)
+        notifications = notification_quality.report(store, db, day, now)
         for row in _rows(db, day, predicate):
             platform = row["platform"] if row["platform"] in PLATFORMS else "other"
             counts, delays = groups.setdefault((platform, row["kind"]), (Counter(), []))
             _observe(counts, delays, row)
     scope = store.scope or {}
-    return {"day": day, "as_of": now.isoformat(), "pending": pending,
+    return {"day": day, "as_of": now.isoformat(), "pending": pending, "notifications": notifications,
             "business_id": scope.get("business_id"), "topic_id": scope.get("id"),
             "groups": [_summary(key, *groups[key]) for key in sorted(groups)]}

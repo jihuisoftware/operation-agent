@@ -8,6 +8,39 @@ import { scopedContext } from './workspace-state'
 
 afterEach(cleanup)
 
+it('separates notification steps from publications and opens the original message for review', async () => {
+  const { host } = await import('@hermes/plugin-sdk')
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const rest = vi.fn(async (path: string) => path.startsWith('/execution-quality') ? {
+    ...scope, day: '2026-12-20', as_of: '2026-12-20T04:00:00Z', groups: [],
+    pending: { total: 0, untimed: 0, oldest: null },
+    notifications: {
+      pending: { total: 1, untimed: 0, oldest: { id: 'm/a', seconds: 180 } },
+      groups: [{
+        platform: 'zhihu', step: 'like', requested: 2, claimed: 2, attempts: 3, checks: 1, pending: 1,
+        success_ratio: .5, confirmed: 1, verified_by_check: 1, absent: 0, blocked: 0, queued: 0, executing: 0, cancelled: 0
+      }]
+    }
+  } : { runs: [] })
+
+  const ctx = scopedContext({ rest } as unknown as PluginContext, { connectionId: 'local', profile: 'work' }, scope)
+
+  try {
+    render(<MemoryRouter><RecentRunsPage ctx={ctx} /></MemoryRouter>)
+    fireEvent.click(screen.getByText('动作结果与核对时延'))
+    fireEvent.click(await screen.findByText('知乎 · 点赞'))
+    expect(screen.getByText(/2 项批准动作，发起执行 3 次，只读核对 1 次/)).toBeTruthy()
+    expect(screen.getByText(/其中核对后确认 1 项/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '核对原通知' }))
+    expect(navigate).toHaveBeenCalledWith('/interactions?tab=messages&record=m%2Fa&business_id=b&topic_id=t')
+    expect(rest.mock.calls.every(([path]) => path.startsWith('/execution-quality') || path.startsWith('/library/'))).toBe(true)
+  } finally {
+    navigate.mockRestore()
+  }
+})
+
 it('loads quality on demand and opens the oldest unresolved action in its own topic', async () => {
   const { host } = await import('@hermes/plugin-sdk')
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})

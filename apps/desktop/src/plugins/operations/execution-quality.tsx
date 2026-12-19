@@ -32,11 +32,36 @@ interface Group {
   first_check_median_seconds: number | null
 }
 
+interface NotificationStep {
+  platform: string
+  step: string
+  requested: number
+  claimed: number
+  attempts: number
+  checks: number
+  pending: number
+  confirmed: number
+  verified_by_check: number
+  queued: number
+  executing: number
+  blocked: number
+  cancelled: number
+  absent: number
+  success_ratio: number | null
+}
+
+interface Pending {
+  total: number
+  untimed: number
+  oldest: { id: string; seconds: number } | null
+}
+
 interface Report extends OperationScope {
   day: string
   as_of: string
-  pending: { total: number; untimed: number; oldest: { id: string; seconds: number } | null }
+  pending: Pending
   groups: Group[]
+  notifications?: { pending: Pending; groups: NotificationStep[] }
 }
 
 export interface Timing {
@@ -49,7 +74,7 @@ const platforms: Record<string, string> = {
 }
 
 const actions: Record<string, string> = {
-  publish: '图文发布', reply: '评论回复', comment: '主动评论', follow: '回关', dm: '私信'
+  publish: '图文发布', reply: '评论回复', comment: '主动评论', follow: '回关', dm: '私信', like: '点赞'
 }
 
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
@@ -105,6 +130,44 @@ function Counts({ row }: { row: Group }) {
   )
 }
 
+function NotificationCounts({ report }: { report: Report }) {
+  const data = report.notifications
+
+  if (!data) {return null}
+
+  const { total, untimed, oldest } = data.pending
+
+  return (
+    <section aria-label="通知审批动作" className="space-y-2 border-t pt-3">
+      <h3 className="font-medium">通知审批动作 · 全部日期待核对 {total} 项</h3>
+      {untimed > 0 && <p>{untimed} 项缺少起始时间</p>}
+      {oldest && (
+        <p>
+          最长已等待 {duration(oldest.seconds)}
+          <Button onClick={() => host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(oldest.id), report))} size="sm" variant="link">
+            核对原通知
+          </Button>
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        按批准后首次发起执行的日期分组。同一通知的点赞、回复或回关分别统计。重新执行或只读核对不会增加批准动作数。
+      </p>
+      {!data.groups.length && <p>该日没有发起执行的通知审批动作。</p>}
+      {data.groups.map(row => (
+        <details className="space-y-1" key={row.platform + ':' + row.step}>
+          <summary className="cursor-pointer">
+            <span>{platforms[row.platform] || '其他平台'} · {actions[row.step]}</span>
+            <span className="ml-2">已确认 {row.confirmed} 项 · 待核对 {row.pending} 项</span>
+          </summary>
+          <p>{row.requested} 项批准动作，发起执行 {row.attempts} 次，只读核对 {row.checks} 次</p>
+          <p>已领取 {row.claimed} 项 · 确认率 {row.success_ratio === null ? '暂无样本' : percent.format(row.success_ratio)} · 其中核对后确认 {row.verified_by_check} 项</p>
+          <p>排队 {row.queued} · 执行中 {row.executing} · 受阻 {row.blocked} · 取消 {row.cancelled} · 已核实未生效 {row.absent}</p>
+        </details>
+      ))}
+    </section>
+  )
+}
+
 function Results({ report }: { report: Report }) {
   const { total, untimed, oldest } = report.pending
 
@@ -140,8 +203,9 @@ function Results({ report }: { report: Report }) {
         </div>
       ) : <p>该日暂无已登记的动作。</p>}
       <p className="text-xs text-muted-foreground">
-        按动作登记日期统计当前结果。一次动作多次尝试只计一条。确认率只计算执行器已领取的动作。首次核对从进入待核对开始，到首次领取核对任务或人工确认结束。通知单独审批的命令与未入队计划不在统计内。
+        按动作登记日期统计当前结果。一次动作多次尝试只计一条。确认率只计算执行器已领取的动作。首次核对从进入待核对开始，到首次领取核对任务或人工确认结束。上表不含单独审批的通知和未入队计划。
       </p>
+      <NotificationCounts report={report} />
     </>
   )
 }
