@@ -13,8 +13,9 @@ import { createExecutionClock } from './execution-clock'
 import { recordWorkerCommand } from './login-diagnostics'
 import { $loginNavigation, $loginNavigationOwner, sameLoginOwner } from './login-state'
 import { ManualPlatformPage, PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
+import { currentRead } from './read-session'
 import { $showOperationsBrowser, beginBrowserActivity } from './state'
-import type { Api, BrowserCommand, Guest } from './types'
+import type { Api, BrowserCommand, Guest, ReadEndpoint } from './types'
 import { useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
 import { usePlatformLogin } from './use-platform-login'
@@ -141,20 +142,27 @@ function Worker({
     const power = createBrowserPower({ ...scope, account_id: scope.account_id || 'local' }, powerApi, execution, setStatus, replace)
     powerControl.current = power
 
+    let readEndpoint: ReadEndpoint | undefined
+
     const executeClaim = async (command: BrowserCommand & { scope?: OperationScope; topic_name?: string }) => {
       setTaskLabel(command.topic_name || '')
 
       const commandApi: Api = (path, body, method) => {
         const selected = command.scope || (scope.business_id && scope.topic_id ? { business_id: scope.business_id, topic_id: scope.topic_id } : null)
 
-        return ctx.rest(selected ? scopePath(path, selected) : path, { owner: scope, method: method || (body ? 'POST' : 'GET'), body,
-          timeoutMs: workerRequestTimeout(path) })
+        const receipt = path === '/worker/ack' && command.read_attempt
+          ? { ...(body as object), read_attempt: command.read_attempt }
+          : body
+
+        return ctx.rest(selected ? scopePath(path, selected) : path, { owner: scope, method: method || (body ? 'POST' : 'GET'),
+          body: receipt, timeoutMs: workerRequestTimeout(path) })
       }
 
       const platform = notificationPage(command)
       let target: Guest
 
       try {
+        if (!currentRead(command, readEndpoint)) { throw new Error('读取任务与当前连接不匹配，已停止执行') }
         target = platform ? await forNotifications(platform) : guest
 
         if (!ownsRoute()) { return }
@@ -180,6 +188,7 @@ function Worker({
 
       // Poll also heartbeats during a command; the server serializes the account across windows.
       const result = await api<{
+        read_endpoint?: ReadEndpoint
         heartbeat_topics?: string[]
         command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
         takeover?: WebControlState
@@ -189,7 +198,7 @@ function Worker({
         latest_report?: ReportNotice
         publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
       }>('/worker/poll', {
-        worker, operator_notices: true, notice_ack: acknowledged,
+        worker, read_protocol: 2, operator_notices: true, notice_ack: acknowledged,
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
@@ -197,6 +206,13 @@ function Worker({
 
       if (!ownsRoute()) { return }
       power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
+
+      readEndpoint = result.read_endpoint
+      const active = execution.current.context
+
+      if (active?.command.read_attempt && !currentRead(active.command, readEndpoint)) {
+        active.abort('读取终端已断开或被接管', 'READ_SESSION_ENDED')
+      }
 
       acknowledged = []
 

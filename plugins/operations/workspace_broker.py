@@ -4,8 +4,11 @@ import json
 from .worker_heartbeat import heartbeat
 
 
-def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False):
+def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False, read_protocol=None):
     from . import kanban_receipts
+    if read_protocol is not None and (type(read_protocol) is not int or read_protocol != 2):
+        raise ValueError("不支持的只读终端协议")
+    endpoint = None
     catalog = directory.catalog()
     businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account and b['id'] == catalog['current_business_id']}
     topics = [t for t in catalog['topics'] if t['business_id'] in businesses and not t['archived']]
@@ -20,6 +23,10 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         from .business_run import current
         if current(directory,db) != (catalog['current_business_id'],catalog['run_epoch']):
             topics = []
+        if read_protocol and topics:
+            from .execution.endpoints import register
+            endpoint = register(db, account, worker, catalog["current_business_id"], catalog["run_epoch"],
+                                ready=not (wake_only or control["held"]))
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
     if topics:
@@ -51,12 +58,12 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         kanban_receipts.sync(store, changed)
         if command or (directory.blocked(store.scope) and not wake_only):
             continue
-        claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only)
+        claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only, read_endpoint=endpoint)
         if claimed:
             command = {**claimed, 'scope': scope, 'topic_name': label}
     from .execution_pause import dispatch_block
     execution_block = dispatch_block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
-    return {'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
+    return {**({"read_endpoint": endpoint} if endpoint else {}), 'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
 
 

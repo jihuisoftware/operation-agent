@@ -67,7 +67,7 @@ def _admit(store, db, row, payload, intent, version, cfg):
     return admit(store, db, row)
 
 
-def claim(store, worker, busy, *, takeover, wake_only):
+def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
     from ..browser_timing import EXECUTION_SECONDS
     from ..business_run import active
     from ..execution_pause import dispatch_block
@@ -83,6 +83,9 @@ def claim(store, worker, busy, *, takeover, wake_only):
             return None
         heartbeat(store, db, worker, takeover)
         store._expire(db)
+        if store.workspace:
+            from .endpoints import retire_disconnected
+            retire_disconnected(store, db)
         if busy or block_reason(db, login_check=True):
             return None
         if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
@@ -115,4 +118,10 @@ def claim(store, worker, busy, *, takeover, wake_only):
         if row["kind"] == "verify":
             from ..review_queue import mark_running
             mark_running(db, row)
-        return {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
+        command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
+        if intent.name == "content.collect":
+            from .endpoints import issue
+            attempt = issue(store, db, worker, row["id"], read_endpoint)
+            if attempt:
+                command["read_attempt"] = attempt
+        return command

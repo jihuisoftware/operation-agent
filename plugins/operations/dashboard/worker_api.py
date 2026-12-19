@@ -43,7 +43,7 @@ def notification_items(body: dict):
 
 @router.post("/worker/ack")
 def ack(body: dict):
-    checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"]))
+    checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"], read_attempt=body.get("read_attempt")))
     return {"ok": True}
 
 

@@ -1,6 +1,8 @@
 """A recovering window can report login state without admitting scheduled work."""
 import time
 
+HEARTBEAT_SECONDS = 15
+
 
 def heartbeat(db, worker, wake_only):
     now = time.time()
@@ -13,7 +15,7 @@ def heartbeat(db, worker, wake_only):
 
 
 def connected(db, worker=None):
-    cutoff = time.time() - 15
+    cutoff = time.time() - HEARTBEAT_SECONDS
     query = "SELECT 1 FROM (SELECT id,seen FROM workers UNION ALL SELECT id,seen FROM wake_workers) WHERE seen>?"
     if worker is not None:
         return db.execute(query + " AND id=?", (cutoff, worker)).fetchone() is not None

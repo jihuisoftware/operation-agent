@@ -183,7 +183,7 @@ it('keeps the hidden guest mounted and heartbeats without claiming another task 
   expect(rest).toHaveBeenCalledWith(
     '/workspaces/worker/poll',
     expect.objectContaining({
-      body: { worker: 'worker', busy: true, takeover: false, account_id: 'account', operator_notices: true, notice_ack: [] },
+      body: { worker: 'worker', read_protocol: 2, busy: true, takeover: false, account_id: 'account', operator_notices: true, notice_ack: [] },
       owner: workerOwner
     })
   )
@@ -888,4 +888,54 @@ it('correlates a background claim with its guest after the active connection cha
     command_id: command.id, worker_hash: old.worker_hash, partition: old.partition, account_hash: current.account_hash
   }))
   expect(JSON.stringify(rows)).not.toMatch(/private-profile|private-user|account_id/)
+})
+
+it.each(['current', 'wrong', 'lost'])('fences a %s read attempt and returns its proof to the owning topic', async session => {
+  vi.useFakeTimers()
+  const read_attempt = { id: 'attempt', endpoint_id: 'endpoint', generation: 7 }
+
+  const command = { id: 'read', kind: 'account', intent: 'content.collect', read_attempt,
+    scope: { business_id: 'b', topic_id: 'selected' }, expires: Date.now() / 1000 + 60,
+    payload: { readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '咖啡' } }
+
+  const result = { ready: true, account_id: 'me', urls: [] }
+  let finish!: (value: typeof result) => void
+  vi.mocked(executeBrowser).mockImplementation(() => session === 'lost'
+    ? new Promise<typeof result>(resolve => { finish = resolve })
+    : Promise.resolve(result))
+  let active = false
+  let delivered = false
+
+  const rest = vi.fn(async (path: string, options?: { body?: { read_protocol?: number; busy?: boolean } }) => {
+    if (path === '/workspaces') { return catalog }
+
+    if (path !== '/workspaces/worker/poll') { return { ok: true } }
+    const changed = session === 'wrong' || (delivered && session === 'lost')
+    const info = { read_endpoint: { id: 'endpoint', generation: changed ? 8 : 7, ready: true } }
+
+    if (active && !delivered && !options?.body?.busy && options?.body?.read_protocol === 2) {
+      delivered = true
+
+      return { ...info, command }
+    }
+
+    return { ...info, command: null }
+  })
+
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  const guest = await mountedGuest(container, 'webview')
+  Object.assign(guest, { getURL: () => 'https://www.xiaohongshu.com/explore' })
+  active = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(4200) })
+  expect(executeBrowser).toHaveBeenCalledTimes(session === 'wrong' ? 0 : 1)
+
+  if (session === 'lost') {
+    await act(async () => { finish(result) })
+    expect(rest.mock.calls.filter(([path]) => path.startsWith('/worker/ack'))).toHaveLength(1)
+  }
+
+  const failure = { submitted: false, ...(session === 'lost' ? { error_code: 'READ_SESSION_ENDED' } : {}) }
+  expect(rest).toHaveBeenCalledWith('/worker/ack?business_id=b&topic_id=selected', expect.objectContaining({
+    body: expect.objectContaining({ id: 'read', read_attempt, result: session === 'current' ? result : expect.objectContaining(failure) })
+  }))
 })

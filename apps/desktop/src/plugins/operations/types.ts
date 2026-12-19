@@ -72,7 +72,20 @@ export interface OperationsState {
   block: RecordRow[]
 }
 
+export interface ReadEndpoint {
+  id: string
+  generation: number
+  ready: boolean
+}
+
+export interface ReadAttempt {
+  id: string
+  endpoint_id: string
+  generation: number
+}
+
 export interface BrowserCommand {
+  read_attempt?: ReadAttempt
   id: string
   intent?: string
   kind: 'account' | 'inbox' | 'publish' | 'interact' | 'verify' | 'message_review'

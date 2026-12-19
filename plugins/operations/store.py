@@ -10,6 +10,7 @@ import uuid
 from plugins.plugin_storage import plugin_db
 from .collection_failures import INDEXES as COLLECTION_FAILURE_INDEXES
 from .operator_plan_schema import SCHEMA as OPERATOR_SCHEMA
+from .execution.endpoints import TOPIC_SCHEMA as READ_SCHEMA
 from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
 
@@ -53,7 +54,7 @@ CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands B
  INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS
+""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA
 
 
 def encoded(value):
@@ -437,9 +438,9 @@ class Store:
                        (identity, action_id, kind, encoded(payload), time.time() + 120))
         return identity
 
-    def claim(self, worker, busy=False, *, takeover=None, wake_only=False):
+    def claim(self, worker, busy=False, *, takeover=None, wake_only=False, read_endpoint=None):
         from .execution.claim import claim
-        return claim(self, worker, busy, takeover=takeover, wake_only=wake_only)
+        return claim(self, worker, busy, takeover=takeover, wake_only=wake_only, read_endpoint=read_endpoint)
 
     def _expire(self, db):
         if not db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') AND expires<? LIMIT 1", (time.time(),)).fetchone():
@@ -460,12 +461,14 @@ class Store:
         from .workspace_execution import sync_actions
         sync_actions(self, db)
 
-    def acknowledge(self, identity, worker, result):
+    def acknowledge(self, identity, worker, result, *, read_attempt=None, interruption=False):
         from .publication_status import normalize
         result = normalize(result)
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             self._expire(db)
+            from .execution.endpoints import check_receipt
+            check_receipt(self, db, identity, worker, read_attempt, result, interruption=interruption)
             row = db.execute("SELECT * FROM commands WHERE id=? AND worker=? AND state='running'", (identity, worker)).fetchone()
             if not row:
                 from .late_receipts import recover
@@ -533,6 +536,10 @@ class Store:
         with self.connection() as db:
             self._expire(db)
             row = db.execute("SELECT * FROM commands WHERE id=?", (identity,)).fetchone()
+            if self.workspace and row["state"] == "running" and row["kind"] == "account":
+                from .execution.endpoints import retire_disconnected
+                if retire_disconnected(self, db, identity):
+                    row = db.execute("SELECT * FROM commands WHERE id=?", (identity,)).fetchone()
             return {**dict(row), "result": json.loads(row["result"])}
 
     def snapshot(self):

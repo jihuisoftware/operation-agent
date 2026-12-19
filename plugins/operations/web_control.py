@@ -32,6 +32,8 @@ def account_takeover(db, account, worker, active, prefix='directory.'):
         raise ValueError('另一执行窗口正在人工接管，请在该窗口结束接管')
     db.execute(f'UPDATE {prefix}accounts SET held=? WHERE id=?', (int(active), account))
     if active:
+        from .execution.endpoints import suspend
+        suspend(db, account, prefix)
         db.execute(f'INSERT OR REPLACE INTO {prefix}account_holds VALUES (?,?,?)', (account, worker, time.time()))
     else:
         db.execute(f'DELETE FROM {prefix}account_holds WHERE account_id=?', (account,))

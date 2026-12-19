@@ -8,6 +8,9 @@ from .store import encoded
 
 def _settled(store, db, row):
     from .execution_pause import account_key, identity, load
+    if row["state"] == "interrupted" and db.execute(
+            "SELECT 1 FROM read_attempts WHERE command_id=?", (row["id"],)).fetchone():
+        return True
     pause = load(store, identity(store, json.loads(row['payload'])), db)
     if pause and pause['state'] not in {'paused', 'running'}:
         return True
@@ -37,16 +40,19 @@ def accept(store, body):
     uncertain = result['dispatch_state'] == 'submission_started'
     result = {**result, 'state': 'unknown' if uncertain else 'blocked', 'submitted': uncertain}
     with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute('SELECT * FROM commands WHERE id=? AND worker=?', (identity, worker)).fetchone()
         if not row:
             raise ValueError('中断记录不属于此执行器')
+        from .execution.endpoints import prepare_interruption
+        retired = prepare_interruption(store, db, identity, result)
         record = {'command_id': identity, 'worker': worker, 'result': result, 'at': now_iso()}
         db.execute("INSERT OR IGNORE INTO objects VALUES (?, 'power_interruption', ?, ?)",
                    ('power-interruption:' + identity + ':' + epoch, encoded(record), record['at']))
-        final = _settled(store, db, row)
+        final = retired or _settled(store, db, row)
     if not final:
         try:
-            store.acknowledge(identity, worker, result)
+            store.acknowledge(identity, worker, result, interruption=True)
         except ValueError:
             with store.connection() as db:
                 current = db.execute('SELECT * FROM commands WHERE id=?', (identity,)).fetchone()
