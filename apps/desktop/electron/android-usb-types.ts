@@ -46,6 +46,13 @@ export interface PhoneLesson {
   revision: number
 }
 
+export interface PhoneRecovery {
+  site: string
+  kind: 'card' | 'trial'
+  card: 'q0' | 'q1' | 'q2'
+  login: 'alpha' | 'beta'
+}
+
 export interface PhoneLessonState {
   board?: {
     card: 'q0' | 'q1' | 'q2'
@@ -64,7 +71,7 @@ export interface PhoneLessonState {
 }
 
 export type CopyAction = 'export' | 'copies' | 'recheckCopy'
-export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'reference'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference'
 
 export interface UsbRequest {
   action: UsbAction
@@ -74,11 +81,13 @@ export interface UsbRequest {
   asset?: PhoneAsset
   scope?: PhoneScope
   lesson?: PhoneLesson
+  sites?: string[]
   address?: string
   code?: string
 }
 
 export type UsbReply =
+  | { kind: 'recoveries'; pending: PhoneRecovery[] }
   | { kind: 'reference'; message: string }
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'copies'; copies: PhoneCopyView[] }

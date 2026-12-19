@@ -98,7 +98,44 @@ def _next(body, lesson):
     raise ValueError("需要第三组素材或原试跑回执，不能重复执行")
 
 
-def _validate(store, db, body):
+def _check_scope(store, db, body):
+    scope = store.scope
+    if (type(body.get("epoch")) is not int or body["epoch"] != scope["run_epoch"]
+            or body.get("account") != scope["account"] or not active(store, db) or not selected_topic(store, db)):
+        raise ValueError("业务、主题或账号已变化，请重新选择")
+
+
+def _recoveries(store, db, body):
+    """Only project pending items for matching per-site aliases. Never return a replay token."""
+    devices = body.get("devices")
+    if (set(body) != {"action", "account", "epoch", "devices"} or not isinstance(devices, dict)
+            or len(devices) > 128 or any(not _matches("manual-[a-f0-9]{32}", site)
+                                       or not _matches(_DIGEST, device) for site, device in devices.items())):
+        raise ValueError("请选择原手机和已添加的平台")
+    rows = db.execute("""
+        SELECT l.site,l.data
+        FROM json_each(?) AS device
+        JOIN directory.phone_lessons l ON l.topic=? AND l.account=?
+          AND l.site=device.key AND l.device=device.value
+        LEFT JOIN directory.lesson_board b ON b.topic=l.topic AND b.account=l.account
+          AND b.site=l.site AND b.device=l.device AND b.login=json_extract(l.data,'$.login')
+          AND b.card=json_extract(l.data,'$.test') AND b.surface='phone' AND b.saved IS NULL
+        WHERE json_extract(l.data,'$.stage')='pending'
+           OR (json_extract(l.data,'$.stage')='verified' AND b.attempt IS NOT NULL
+               AND json_extract(l.data,'$.app.version')='2' AND json_extract(l.data,'$.mode') IN ('title','summary'))
+        ORDER BY l.site""", (json.dumps(devices), store.scope["id"], body["account"]))
+    pending = []
+    for row in rows:
+        lesson = json.loads(row["data"])
+        if lesson["app"]["package"] != LAB:
+            continue
+        learning_origin(db, row["site"], body["account"])
+        stage = "trial" if lesson["stage"] == "pending" else "card"
+        pending.append({"site": row["site"], "kind": stage, "card": lesson["test"], "login": lesson["login"]})
+    return {"pending": pending}
+
+
+def _validate(db, body):
     action = body.get("action")
     if not isinstance(action, str) or action not in _FIELDS:
         raise ValueError("未知教学操作")
@@ -108,17 +145,16 @@ def _validate(store, db, body):
     if (set(body) != fields or not _matches(_DIGEST, body.get("device"))
             or not _matches("manual-[a-f0-9]{32}", body.get("site"))):
         raise ValueError("只接受已选手机和平台的教学字段")
-    scope = store.scope
-    if (type(body["epoch"]) is not int or body["epoch"] != scope["run_epoch"]
-            or body["account"] != scope["account"] or not active(store, db) or not selected_topic(store, db)):
-        raise ValueError("业务、主题或账号已变化，请重新选择")
     return learning_origin(db, body["site"], body["account"])
 
 
 def handle(store, body):
     with store.connection() as db:
-        db.execute("BEGIN" if body.get("action") == "status" else "BEGIN IMMEDIATE")
-        origin = _validate(store, db, body)
+        db.execute("BEGIN" if body.get("action") in ("status", "recoveries") else "BEGIN IMMEDIATE")
+        _check_scope(store, db, body)
+        if body.get("action") == "recoveries":
+            return _recoveries(store, db, body)
+        origin = _validate(db, body)
         blocked = bool(block_reason(db))
         if blocked and body["action"] not in ("status", "discard"):
             raise ValueError("账号正在接管或需要处理冲突")

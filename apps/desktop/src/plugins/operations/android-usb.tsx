@@ -10,8 +10,9 @@ type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUs
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
 type Asset = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['asset']>
 type ControlScope = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['scope']>
-type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson }
+type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson; sites?: string[] }
 type UsbReply = Awaited<ReturnType<AndroidUsbApi['invoke']>>
+type Recoveries = Extract<UsbReply, { kind: 'recoveries' }>['pending']
 type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
 type UsbPhone = Extract<UsbReply, { kind: 'connected' }>['phone']
 
@@ -56,6 +57,7 @@ export function AndroidUsb(props: Props) {
 
 function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
   const [lesson, setLesson] = useState<LessonResult>()
+  const [pending, setPending] = useState<Recoveries>()
   const [history, setHistory] = useState<CopyHistory>()
   const [wifi, setWifi] = useState(false)
   const [message, setMessage] = useState('')
@@ -83,6 +85,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
     setSnapshot(undefined)
     setPhone(undefined)
     setLesson(undefined)
+    setPending(undefined)
     setHistory(undefined)
     setDevices(undefined)
     setBusy(undefined)
@@ -128,7 +131,14 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
 
       case 'lesson':
         setLesson(result)
+        setPending(undefined)
         setMessage(result.message)
+
+        break
+
+      case 'recoveries':
+        setLesson(undefined)
+        setPending(result.pending)
 
         break
 
@@ -259,7 +269,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
         <Button onClick={disconnect} size="sm" variant="outline">断开手机</Button>
       </div>
       <PhoneActions account={account} busy={busy} ctx={ctx} epoch={epoch} history={history} lesson={lesson} pages={pages}
-        perform={perform} phone={phone} preview={!!snapshot} scope={scope} />
+        pending={pending} perform={perform} phone={phone} preview={!!snapshot} scope={scope} />
     </>}
     {snapshot && <div className="space-y-1">
       <p className="break-all text-xs text-muted-foreground">{snapshot.packageName} · 静态画面</p>
@@ -276,10 +286,11 @@ interface ActionProps extends Omit<Props, 'api' | 'profile'> {
   phone: UsbPhone
   preview: boolean
   lesson?: LessonResult
-  perform: (action: UsbAction, ticket?: string, fields?: { asset: Asset } | { scope: ControlScope; lesson?: Lesson }) => Promise<void>
+  pending?: Recoveries
+  perform: (action: UsbAction, ticket?: string, fields?: PhoneFields) => Promise<void>
 }
 
-function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, perform, phone, preview, scope }: ActionProps) {
+function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pending, perform, phone, preview, scope }: ActionProps) {
   const owner = scope && epoch !== undefined && phone.apiLevel >= 30 && !preview && !phone.pending
     ? { business: scope.business_id, topic: scope.topic_id, account, epoch } : undefined
 
@@ -303,7 +314,8 @@ function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, perfo
           {busy === 'reference' ? '正在核对收件线索…' : '读取本条线索'}
         </Button>
       </details>
-      <AndroidLesson busy={!!busy} pages={pages} result={lesson}
+      <AndroidLesson busy={!!busy} findPending={sites => void perform('recoveries', phone.ticket, { scope: owner, sites })}
+        pages={pages} pending={pending} result={lesson}
         send={input => void perform('lesson', phone.ticket, { scope: owner, lesson: input })} />
     </>}
   </>

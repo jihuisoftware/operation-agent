@@ -191,6 +191,13 @@ export function androidBindings(file: () => string) {
 
       remember({ ...row, checked: Date.now(), status, channel })
     },
+    lessonAliases(profile: string, serial: string, sites: string[]) {
+      const key = read().lessons?.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
+
+      if (!this.owned(profile, serial) || manual(serial)) { throw new UsbError('当前手机无法查询教学记录。') }
+
+      return key ? Object.fromEntries(sites.map(site => [site, digest(key.id, site)])) : {}
+    },
     deviceAlias(profile: string, serial: string, site: string) {
       const rows = read().lessons ?? []
       let key = rows.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))

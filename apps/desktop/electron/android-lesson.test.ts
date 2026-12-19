@@ -134,7 +134,11 @@ function fixture() {
     if (opened.kind !== 'connected') { throw new Error('not connected') }
     const phone: UsbPhone = opened.phone
 
-    return async (operation: PhoneLesson['operation']) => {
+    return async (operation: PhoneLesson['operation'] | 'recoveries') => {
+      if (operation === 'recoveries') {
+        return manager.invoke(caller, usbRequest({ ...base, action: operation, ticket, scope, sites: [site] })!)
+      }
+
       const request = usbRequest({ ...base, action: 'lesson', ticket: phone.ticket, scope,
         lesson: { operation, site, revision: state.revision } })
 
@@ -144,6 +148,35 @@ function fixture() {
 
   return { registry, state, nonce, run, connect, dispatch, confirmLesson }
 }
+
+it('matches existing site aliases after reconnect without reading app data or returning tokens', async () => {
+  const { run, connect, dispatch, confirmLesson } = fixture()
+  await (await connect())('status')
+  const alias = dispatch.mock.calls[0][0].body?.device
+  expect(alias).toMatch(/^[a-f0-9]{64}$/)
+  dispatch.mockClear()
+  const row = { site, kind: 'trial', login: 'alpha', card: 'q2' }
+  dispatch.mockResolvedValueOnce({ pending: [{ ...row, device: alias, permit: 'private', nonce: 'secret' }] })
+  const invoke = await connect()
+  expect(await invoke('recoveries')).toEqual({ kind: 'recoveries', pending: [row] })
+  expect(dispatch.mock.calls[0][0].body).toEqual({
+    action: 'recoveries', devices: { [site]: alias }, account: scope.account, epoch: scope.epoch
+  })
+  expect(run.mock.calls.every(([args]) => !args.includes('content'))).toBe(true)
+  expect(confirmLesson).not.toHaveBeenCalled()
+  dispatch.mockResolvedValueOnce({ pending: [{ ...row, site: 'manual-' + 'a'.repeat(32) }] })
+  expect(await invoke('recoveries')).toMatchObject({ kind: 'error' })
+})
+
+it('rejects device identifiers and unbounded recovery requests from the renderer', () => {
+  const input = { profile: 'shop', connectionId: 'local', ticket: randomUUID(), action: 'recoveries', scope, sites: [site] }
+  expect(usbRequest(input)).toEqual(input)
+
+  for (const extra of [{ device: 'demo' }, { devices: {} }, { sites: [] }, { sites: ['https://example.org'] },
+    { sites: [site, site] }, { sites: Array(4097).fill(site) }, { scope: { ...scope, epoch: 0 } }]) {
+    expect(usbRequest({ ...input, ...extra })).toBeNull()
+  }
+})
 
 it('permits no commands, samples, file paths, lesson identities or account observations from the renderer', () => {
   const lesson = { operation: 'begin', site, revision: 2 }

@@ -34,8 +34,10 @@ def lesson(tmp_path, monkeypatch):
                            url="https://coast.example.org/home?untrusted=secret")).json()["manual_platforms"][0]
 
         def call(action, code=200, **data):
-            reply = client.post(base + "/phone-lesson", params=scope,
-                                json={**context, "site": page["id"], "action": action, **data})
+            fields = {**context, "site": page["id"], "action": action}
+            if action == "recoveries":
+                fields["devices"] = {fields.pop("site"): fields.pop("device")}
+            reply = client.post(base + "/phone-lesson", params=scope, json={**fields, **data})
             if code is None:
                 return reply.status_code, reply.json()
             assert reply.status_code == code, reply.text
@@ -84,6 +86,9 @@ def test_board_lost_reply_reconciles_only_with_original_device_and_grant(lesson)
                      {"app": APP}, {"revision": 3}, {"epoch": -1}, {"sample": sample(2, phase="ready", account="beta")}):
         call("boardPhone", 400, **{**params, **mismatch})
     claim = call("boardPhone", **params)
+    recovery = call("recoveries")["pending"]
+    assert len(recovery) == 1 and recovery[0] == dict(site=recovery[0]["site"], kind="card", card="q2", login="alpha")
+    assert call("recoveries", devices={recovery[0]["site"]: other["device"]})["pending"] == []
     guard = {**params, "sample": {**params["sample"], "claim": claim["claim"]}}
     pending = call("boardGuard", **guard)
     call("boardGuard", 400, **guard)
@@ -96,9 +101,53 @@ def test_board_lost_reply_reconciles_only_with_original_device_and_grant(lesson)
     call("boardReceipt", 400, **{**args, "device": other["device"]})
     for _ in range(2):
         assert call("boardReceipt", **args)["board"]["state"] == "saved"
+    assert call("recoveries")["pending"] == []
     call("discard", revision=4)
     call("boardWeb", 400, **other)
     assert call("status", device=other["device"])["board"]["state"] == "saved"
+
+
+def test_reconnected_phone_can_find_only_its_own_unfinished_trials(lesson):
+    call, remove = lesson
+    assert call("recoveries") == {"pending": []}
+    call("bind", revision=0, app=APP, sample=sample())
+    call("sample", revision=1, app=APP, sample=sample(1))
+    assert call("recoveries") == {"pending": []}
+    trial = sample(2, phase="armed")
+    call("begin", revision=2, app=APP, sample=trial)
+    pending = call("recoveries")["pending"]
+    site = pending[0]["site"]
+    assert pending == [dict(site=site, card="q2", login="alpha", kind="trial")]
+    assert call("recoveries", devices={site: "b" * 64}) == {"pending": []}
+    assert call("recoveries", devices={}) == {"pending": []}
+    for change in ({"epoch": False}, {"account": "other"}, {"devices": {site: "serial"}}, {"devices": []},
+                   {"devices": {"other": DEVICE}}, {"permit": "x"}):
+        call("recoveries", 400, **change)
+    assert call("status")["revision"] == 3
+    assert remove().status_code == 200
+    assert call("recoveries") == {"pending": []}
+
+
+def test_recoveries_match_each_site_with_its_own_device_alias(lesson):
+    from plugins.operations.manual_platforms import change
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    directory = Workspaces()
+    scope = directory.store().scope
+    pages = change(directory, dict(action="add_platform", business_id=scope["business_id"], account_id=scope["account"],
+                                   name="第二个教学网站", url="https://garden.example.org/"))["manual_platforms"]
+    first, second = [page["id"] for page in pages]
+    aliases = {first: DEVICE, second: "b" * 64}
+    for site, device in aliases.items():
+        args = dict(site=site, device=device, app=APP)
+        call("bind", revision=0, sample=sample(), **args)
+        call("sample", revision=1, sample=sample(1), **args)
+        call("begin", revision=2, sample=sample(2, phase="armed"), **args)
+    assert {item["site"] for item in call("recoveries", devices=aliases)["pending"]} == set(aliases)
+    assert not call("recoveries", devices={first: aliases[second], second: aliases[first]})["pending"]
+    call("discard", revision=3)
+    assert [item["site"] for item in call("recoveries", devices=aliases)["pending"]] == [second]
 
 
 def test_web_board_card_is_atomic_and_independent_of_other_login(lesson):

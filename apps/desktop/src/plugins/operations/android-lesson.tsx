@@ -9,6 +9,8 @@ export type LessonResult = Extract<Awaited<ReturnType<Api['invoke']>>, { kind: '
 
 interface Props {
   pages: ManualPlatform[]
+  pending?: Extract<Awaited<ReturnType<Api['invoke']>>, { kind: 'recoveries' }>['pending']
+  findPending: (sites: string[]) => void
   result?: LessonResult
   busy: boolean
   send: (lesson: Lesson) => void
@@ -43,7 +45,7 @@ function LessonBoard({ board, busy, send }: {
   </section>
 }
 
-export function AndroidLesson({ pages, result, busy, send }: Props) {
+export function AndroidLesson({ pages, result, busy, send, pending, findPending }: Props) {
   const [site, setSite] = useState('')
   const available = pages.filter(page => page.url.startsWith('https://'))
   const state = result?.site === site ? result.state : undefined
@@ -58,6 +60,20 @@ export function AndroidLesson({ pages, result, busy, send }: Props) {
     <summary className="cursor-pointer font-medium">关联应用与示范学习</summary>
     {!available.length ? <p>请先在运营平台添加使用 HTTPS 的网站。</p> : <>
       <p>普通应用仅登记安装信息，手机账号待核验。示范和试跑仅限离线「营运教学场」。不会录屏、发送给模型或授权发布。</p>
+      <Button disabled={busy} onClick={() => findPending(available.map(page => page.id))} size="sm" variant="outline">
+        查找这台手机待核对的回执
+      </Button>
+      {pending && <div aria-label="本主题待核对回执" className="space-y-1">
+        <p role="status">{pending.length ? '选择一条查看进度。核对前不会读取教学场内容或重复执行。' : '此手机在当前主题没有待核对的教学回执。'}</p>
+        {pending.map(row => <div key={row.site}>
+          <Button disabled={busy} onClick={() => {
+            setSite(row.site)
+            send({ site: row.site, operation: 'status', revision: 0 })
+          }} size="sm" variant="link">
+            {available.find(page => page.id === row.site)?.name} · 演示账号{row.login === 'alpha' ? '甲' : '乙'} · {topics[Number(row.card[1])]} · {row.kind === 'card' ? '存卡' : '试跑'}
+          </Button>
+        </div>)}
+      </div>}
       <select aria-label="手机应用对应的网站" className="w-full rounded border bg-background p-2" disabled={busy}
         onChange={event => setSite(event.target.value)} value={site}>
         <option value="">选择已添加的网站</option>

@@ -105,6 +105,41 @@ it('binds a lesson to the selected site and offers only verification after a mis
   })
 })
 
+it('finds a pending phone receipt and opens the matching site without repeating the action', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'recoveries') {
+      return { kind: 'recoveries', pending: [{ site: 'manual-1', kind: 'card', card: 'q2', login: 'beta' }] }
+    }
+
+    if (action === 'lesson') {
+      return { kind: 'lesson', site: 'manual-1', message: '', state: { stage: 'verified', mode: 'title', revision: 4,
+        board: { state: 'pending', surface: 'phone', owner: true, card: 'q2' }, origin: 'https://example.org' } }
+    }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup('https://example.org', true)
+
+  for (const label of ['连接手机', '检查 USB 设备', '只读连接', '关联应用与示范学习', '查找这台手机待核对的回执']) {
+    fireEvent.click(await screen.findByText(label))
+  }
+
+  fireEvent.click(await screen.findByText(/示范站 · 演示账号乙 · 书店 · 存卡/))
+  await screen.findByText('仅核对存卡回执')
+  expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({
+    action: 'lesson', lesson: { site: 'manual-1', operation: 'status', revision: 0 }
+  }))
+  expect(screen.queryByText('存到手机练习板')).toBeNull()
+})
+
 it('offers a separate offline choice and limits lost phone saves to reconciliation', async () => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
 

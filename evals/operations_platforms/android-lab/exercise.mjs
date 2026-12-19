@@ -90,6 +90,10 @@ try {
     assert.doesNotMatch(JSON.stringify(result), /"permit"|"nonce"|"digest"|"attempt_id"|"claim"/)
     return result.state.board
   }
+  const pending = async kind => {
+    const result = await invoke('recoveries', { ticket, scope, sites: [site] })
+    assert.deepEqual(result.pending, kind ? [{ site, kind, card: 'q2', login: 'alpha' }] : [])
+  }
   await lesson('status', 0, 'none')
   await tap('山野', '搜索', ...plan.fill, '向电脑展示这次示范')
   await lesson('bind', 0, 'one')
@@ -98,6 +102,7 @@ try {
   await tap('书店', plan.allow)
   if (mode === 'summary') {
     await lesson('begin', 2, 'pending')
+    await pending('trial')
     await lesson('finish', 3, 'verified')
   } else {
     await lesson('begin', 2, 'verified')
@@ -126,6 +131,7 @@ try {
         assert.match(await controls(), /手机已存 1 张/)
         ticket = (await invoke('list')).devices[0].ticket
         assert.equal((await invoke('open', { ticket })).kind, 'connected')
+        await pending('card')
         assert.equal((await lesson('status', 4, 'verified')).state, 'pending')
         await tap('书店', '允许存卡一次或展示原回执')
         assert.equal((await lesson('boardReceipt', 4, 'verified')).state, 'saved')
@@ -133,6 +139,7 @@ try {
         assert.equal(claimed.state, 'saved')
       }
       assert.equal((await lesson('status', 4, 'verified')).state, 'saved')
+      await pending()
       assert.equal(trialCount(), board === 'web' ? 1 : 2)
       assert.equal(permits, board === 'web' ? 0 : 1)
       assert.match(await controls(), board === 'web' ? /手机已存 0 张/ : /手机已存 1 张/)

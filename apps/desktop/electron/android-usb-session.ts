@@ -4,6 +4,7 @@ import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
 import { assetInput, copyHistory, type ExportReview, locationOf, transferAsset } from './android-export'
 import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
+import { recoveries, recoverySites } from './android-lesson-recovery'
 import { phoneReference, type ReferenceReview } from './android-reference'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type CopyAction, type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
@@ -68,6 +69,13 @@ function startsSession(request: UsbRequest) {
 
 function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
   profile: string, connectionId: 'local'): UsbRequest | null {
+  if (action === 'recoveries' && size === 6) {
+    const scope = controlScope(body.scope)
+    const sites = recoverySites(body.sites)
+
+    return scope && sites && { action, profile, connectionId, ticket, scope, sites }
+  }
+
   if (action === 'lesson' && size === 6) {
     const scope = controlScope(body.scope)
     const lesson = lessonInput(body.lesson)
@@ -325,6 +333,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (request.action === 'reference') { return phoneReference(ctx) }
 
+    if (request.action === 'recoveries' && request.sites) { return recoveries(ctx, request.sites) }
+
     if (!request.lesson) { throw new UsbError(invalid) }
 
     return phoneLesson({ ...ctx, lesson: request.lesson })
@@ -354,7 +364,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return manual(caller, request, session, signal)
     }
 
-    if (['lesson', 'reference'].includes(request.action)) { return appAction(caller, request, session, signal) }
+    if (['lesson', 'recoveries', 'reference'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
     if (request.action === 'verify' || copyAction(request.action)) {
       if (!registry || (request.action !== 'verify' && !request.asset)) { throw new UsbError(invalid) }
