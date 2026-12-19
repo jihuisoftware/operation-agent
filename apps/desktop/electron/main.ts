@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
-import { dropUsbSession, installAndroidUsb, rememberUsbDial } from './android-usb'
+import { dropUsbSession, installAndroidUsb, rememberUsbDial, retireAndroidProfile } from './android-usb'
 import { browserPowerWorking, installBrowserPower, sendPowerResume } from './browser-power'
 import { installLoginDiagnostics } from './login-diagnostics'
 import type { GatewayEndpoint } from './local-gateway'
@@ -8751,11 +8751,11 @@ async function saveRegistryConnection(input: any = {}) {
 // preference file, but only the explicit action changes the default route.
 const desktopProfilePreferences = createDesktopProfilePreferences(DESKTOP_PROFILE_CONFIG_PATH, {
   validateRoute: validateDesktopProfileRoute,
+  onLocalProfileRetired: retireAndroidProfile,
   onDefaultChanged: route => {
     for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.webContents.isDestroyed()) {
-        win.webContents.send('hermes:profile:default:changed', route)
-      }
+      if (win.webContents.isDestroyed()) { continue }
+      win.webContents.send('hermes:profile:default:changed', route)
     }
   }
 })

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
-import { usbAdb, UsbError, type UsbTransport } from './android-usb-adb'
-import type { UsbChoice, UsbPhone, UsbReply, UsbRequest } from './android-usb-types'
+import type { AndroidBindings, PhoneBinding } from './android-bindings'
+import { usbAdb, type UsbTransport } from './android-usb-adb'
+import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
 interface Selection {
-  device: UsbTransport
+  device?: UsbTransport
+  binding?: PhoneBinding
+  hardware: string
   choice: UsbChoice
 }
 
@@ -15,16 +18,29 @@ interface Session {
   selected?: Selection
   phone?: UsbPhone
   pending?: AbortController
+  operationTicket?: string
+  notify?: (ticket: string) => void
 }
 
 export interface UsbCaller {
   id: number
   current: () => boolean
+  notify?: (ticket: string) => void
+  authorize?: (action: 'pair' | 'forget', label: string, signal: AbortSignal) => Promise<boolean>
   confirm: (name: string, signal: AbortSignal, packageName?: string) => Promise<boolean>
 }
 
-const invalid = '手机连接已失效，请重新检查 USB。'
+const invalid = '手机连接已失效，请重新选择设备。'
 const denied = '仅当前本地桌面窗口可操作手机。'
+
+function pairingInput(body: Record<string, unknown>) {
+  const { address, code } = body
+
+  if (Object.keys(body).length !== 6 || typeof address !== 'string' || address.length > 21 ||
+    typeof code !== 'string' || !/^\d{6}$/.test(code)) { return null }
+
+  return { address, code }
+}
 
 export function usbRequest(value: unknown): UsbRequest | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) { return null }
@@ -33,30 +49,49 @@ export function usbRequest(value: unknown): UsbRequest | null {
 
   if (connectionId !== 'local' || typeof profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(profile)) { return null }
 
-  if (action === 'list' && Object.keys(body).length === 3) { return { action, profile, connectionId } }
+  const size = Object.keys(body).length
 
-  if (action !== 'open' && action !== 'check' && action !== 'frame' && action !== 'close') { return null }
+  if ((action === 'list' || action === 'wifi') && size === 3) { return { action, profile, connectionId } }
 
-  if (Object.keys(body).length !== 4 || typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(ticket)) { return null }
+  if (typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(ticket)) { return null }
+
+  if (action === 'pair') {
+    const input = pairingInput(body)
+
+    return input && { action, profile, connectionId, ticket, ...input }
+  }
+
+  if (size !== 4 || (action !== 'open' && action !== 'check' && action !== 'frame' && action !== 'close' && action !== 'forget')) { return null }
 
   return { action, profile, connectionId, ticket }
 }
 
-export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
+export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, registry?: AndroidBindings) {
   const sessions = new Map<number, Session>()
   const recent = new Map<number, number[]>()
 
-  function revoke(id: number) {
+  function revoke(id: number, notify = false) {
     const prior = sessions.get(id)
     sessions.delete(id)
     prior?.pending?.abort()
+    const ticket = prior?.selected?.choice.ticket
+
+    if (notify && ticket) { prior?.notify?.(ticket) }
+  }
+
+  function retire(profile: string) {
+    for (const [id, session] of sessions) {
+      if (session.profile === profile) { revoke(id, true) }
+    }
+
+    registry?.retire(profile)
   }
 
   function expire() {
     const time = now()
 
     for (const [id, session] of sessions) {
-      if (time >= session.expires) { revoke(id) }
+      if (time >= session.expires) { revoke(id, true) }
     }
 
     for (const [id, calls] of recent) {
@@ -64,15 +99,17 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     }
   }
 
-  function busy(serial: string, id: number) {
+  function busy(hardware: string, id: number) {
     for (const [other, session] of sessions) {
-      if (other !== id && session.selected?.device.serial === serial) { return true }
+      if (other !== id && session.selected?.hardware === hardware) { return true }
     }
 
     return false
   }
 
   function check(caller: UsbCaller, session: Session) {
+    if (session.selected?.binding && !registry?.current(session.selected.binding)) { throw new UsbError(invalid) }
+
     if (sessions.get(caller.id) !== session || now() >= session.expires || !caller.current()) {
       throw new UsbError(invalid)
     }
@@ -82,7 +119,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     const devices = await adb.devices(signal)
     check(caller, session)
     session.choices = devices.slice(0, 16).map((device, index) => {
-      const occupied = busy(device.serial, caller.id)
+      const hardware = registry?.hardware(device.serial) ?? device.serial
+      const occupied = busy(hardware, caller.id) || registry?.owned(session.profile, device.serial) === false
 
       const choice: UsbChoice = {
         ticket: randomUUID(),
@@ -90,8 +128,57 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
         state: occupied ? 'occupied' : device.state
       }
 
-      return { device, choice }
+      return { device, choice, hardware }
     })
+
+    return { kind: 'devices', devices: session.choices.map(item => item.choice) }
+  }
+
+  function invalidate(hardware: string, except: number) {
+    for (const [id, session] of sessions) {
+      if (id !== except && (session.selected?.hardware === hardware || session.choices.some(item => item.hardware === hardware))) {
+        revoke(id, true)
+      }
+    }
+  }
+
+  async function wireless(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
+    if (!registry || !caller.authorize) { throw new UsbError('此版本不支持无线配对。') }
+    const { profile } = session
+
+    if (request.action === 'pair') {
+      adb.wifi.checkAddress(request.address!)
+      const revision = registry.revision()
+
+      if (!await caller.authorize('pair', request.address!, signal)) { return { kind: 'closed' } }
+      check(caller, session)
+      const paired = await adb.wifi.pair(request.address!, request.code!, signal)
+      check(caller, session)
+
+      if (busy(registry.hardware(paired.serial), caller.id)) {
+        throw new UsbError('该手机正在使用，请先核对手机的系统配对记录。')
+      }
+
+      const bound = registry.bind(profile, paired.serial, paired.guid, revision)
+      invalidate(bound.hardware, caller.id)
+    }
+
+    if (request.action === 'forget') {
+      const choice = session.choices.find(row => row.choice.ticket === request.ticket)
+
+      if (!choice?.binding || !registry.current(choice.binding)) { throw new UsbError(invalid) }
+
+      if (!await caller.authorize('forget', choice.choice.name, signal)) { return { kind: 'closed' } }
+      check(caller, session)
+      registry.remove(profile, choice.binding)
+      invalidate(choice.hardware, caller.id)
+    }
+
+    session.choices = registry.list(profile).map(binding => ({
+      binding, hardware: binding.hardware,
+      choice: { ticket: randomUUID(), name: 'Wi-Fi 手机 · ' + binding.id.slice(0, 8), wireless: true,
+        state: busy(binding.hardware, caller.id) ? 'occupied' : 'device' }
+    }))
 
     return { kind: 'devices', devices: session.choices.map(item => item.choice) }
   }
@@ -99,11 +186,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
   async function connect(caller: UsbCaller, session: Session, ticket: string, signal: AbortSignal): Promise<UsbReply> {
     const selected = session.choices.find(row => row.choice.ticket === ticket)
 
-    if (!selected || selected.choice.state !== 'device' || busy(selected.device.serial, caller.id)) {
-      throw new UsbError('所选 USB 设备不可用，请刷新。')
+    if (!selected || selected.choice.state !== 'device' || busy(selected.hardware, caller.id) ||
+      (selected.binding && !registry?.current(selected.binding)) ||
+      (selected.device && registry?.owned(session.profile, selected.device.serial) === false)) {
+      throw new UsbError('所选设备不可用，请刷新。')
     }
 
     // Reserve before awaiting the native prompt so simultaneous windows cannot both claim.
+    session.notify = caller.notify
     session.selected = selected
     session.choices = []
 
@@ -114,6 +204,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     }
 
     check(caller, session)
+    const binding = selected.binding
+
+    if (binding && registry) {
+      selected.device = await adb.wifi.resolve((serial, guid) => registry.matches(binding, serial, guid), signal)
+      check(caller, session)
+    }
+
+    if (!selected.device) { throw new UsbError(invalid) }
     const apiLevel = await adb.inspect(selected.device, signal)
     check(caller, session)
     session.phone = { name: selected.choice.name, ticket, apiLevel }
@@ -124,10 +222,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
   async function perform(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
     if (request.action === 'list') { return list(caller, session, signal) }
 
+    if (request.action === 'wifi' || request.action === 'pair' || request.action === 'forget') {
+      return wireless(caller, request, session, signal)
+    }
+
     if (request.action === 'open') { return connect(caller, session, request.ticket!, signal) }
     const { phone, selected } = session
 
-    if (!phone || !selected || phone.ticket !== request.ticket) { throw new UsbError(invalid) }
+    if (!phone || !selected?.device || phone.ticket !== request.ticket) { throw new UsbError(invalid) }
 
     if (request.action === 'check') {
       await adb.validate(selected.device, signal)
@@ -157,7 +259,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     const old = sessions.get(caller.id)
 
     if (request.action === 'close') {
-      if (old?.profile === request.profile && old.selected?.choice.ticket === request.ticket) { revoke(caller.id) }
+      if (old?.profile === request.profile && (old.selected?.choice.ticket === request.ticket || old.operationTicket === request.ticket)) { revoke(caller.id) }
 
       return { kind: 'closed' }
     }
@@ -171,13 +273,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     if (calls.length >= 10) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
     recent.set(caller.id, [...calls, now()])
 
-    const session: Session | undefined = request.action === 'list'
+    const session: Session | undefined = ['list', 'wifi', 'pair'].includes(request.action)
       ? { profile: request.profile, expires: now() + 60000, choices: [] }
       : old
 
     if (!session || session.profile !== request.profile) { return { kind: 'error', message: invalid } }
     const pending = new AbortController()
     session.pending = pending
+    session.operationTicket = request.ticket
     sessions.set(caller.id, session)
 
     const timer = setTimeout(() => {
@@ -198,8 +301,9 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now) {
     } finally {
       clearTimeout(timer)
       session.pending = undefined
+      session.operationTicket = undefined
     }
   }
 
-  return { invoke, revoke, expire, reset: () => { for (const id of sessions.keys()) { revoke(id) } } }
+  return { invoke, revoke, retire, expire, reset: () => { for (const id of sessions.keys()) { revoke(id, true) } } }
 }

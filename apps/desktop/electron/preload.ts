@@ -630,7 +630,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     export: ids => ipcRenderer.invoke('hermes:login-diagnostics:export', ids)
   },
   androidUsb: {
-    invoke: request => ipcRenderer.invoke('hermes:android-usb', request)
+    invoke: request => ipcRenderer.invoke('hermes:android-usb', request),
+    onRevoked: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, ticket: string) => callback(ticket)
+      ipcRenderer.on('hermes:android-usb:revoked', listener)
+
+      return () => ipcRenderer.removeListener('hermes:android-usb:revoked', listener)
+    }
   } satisfies AndroidUsbApi,
   browserPower: {
     state: owner => ipcRenderer.invoke('hermes:browser-power:state', owner),

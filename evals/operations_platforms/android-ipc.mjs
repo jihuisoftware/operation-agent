@@ -1,6 +1,7 @@
 /** Launch an isolated Electron shell with the production preload and IPC handler.
  * Only the device adapter and native prompt responses are simulated. */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -25,6 +26,14 @@ try {
         export class UsbError extends Error {}
         export const usbAdb = () => ({
           devices: async () => [{ model: 'Test', serial: 'PRIVATE', state: 'device', transport: '7', port: 'usb' }],
+          wifi: {
+            checkAddress: () => {},
+            pair: async () => ({ serial: 'PRIVATE', guid: 'adb-PRIVATE-TnSdi9' }),
+            resolve: async matches => {
+              if (!matches('PRIVATE', 'adb-PRIVATE-TnSdi9')) throw new Error('identity')
+              return { serial: 'PRIVATE', wifi: 'fixture', transport: '8' }
+            }
+          },
           inspect: async () => 35,
           validate: async () => {},
           preview: async (_device, _signal, confirm) => await confirm('org.example.demo')
@@ -38,6 +47,7 @@ try {
     import { pathToFileURL } from 'node:url'
     import path from 'node:path'
     import { installAndroidUsb, rememberUsbDial } from './android-usb'
+    app.setPath('userData', __dirname)
     for (const key of ['translucency:support', 'hud:windowing', 'feature-flags', 'skin:local']) {
       ipcMain.on('hermes:' + key, event => { event.returnValue = {} })
     }
@@ -82,9 +92,23 @@ try {
   assert.deepEqual(await desktop.evaluate(() => globalThis.prompts), ['连接 Android 手机', '查看手机画面'])
   assert.equal((await call('close', { ticket })).kind, 'closed')
   assert.equal((await call('frame', { ticket })).kind, 'error')
+  const registered = await call('pair', { ticket: randomUUID(), address: '192.168.42.11:35211', code: '012345' })
+  assert.equal(registered.kind, 'devices')
+  assert.doesNotMatch(JSON.stringify(registered), /PRIVATE|012345|192\.168/)
+  const wifi = registered.devices[0].ticket
+  assert.equal((await call('open', { ticket: wifi })).phone.apiLevel, 35)
+  await page.evaluate(() => {
+    window.hermesDesktop.androidUsb.onRevoked(ticket => { globalThis.revoked = ticket })
+  })
+  await desktop.evaluate(({ powerMonitor }) => { powerMonitor.emit('lock-screen') })
+  await page.waitForFunction(ticket => globalThis.revoked === ticket, wifi, { timeout: 3000 })
+  assert.equal((await call('frame', { ticket: wifi })).kind, 'error')
+  const known = await call('wifi')
+  assert.deepEqual((await call('forget', { ticket: known.devices[0].ticket })).devices, [])
+  assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)), ['无线调试配对', '连接 Android 手机', '解除手机绑定'])
   await desktop.evaluate(() => globalThis.dial('remote'))
   assert.equal((await call('list')).kind, 'error')
-  console.log('Electron USB: sandboxed preload, owner checks, two confirmations, preview, disconnect and remote denial passed')
+  console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, lock notification, unbind and remote denial passed')
 } finally {
   if (desktop) await desktop.close()
   await rm(temp, { recursive: true, force: true })

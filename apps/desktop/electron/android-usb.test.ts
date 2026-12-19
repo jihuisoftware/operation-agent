@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { once: mocks.once },
+  app: { once: mocks.once, getPath: () => 'android-synthetic-empty-data' },
   BrowserWindow: { fromWebContents: mocks.fromWebContents },
   dialog: { showMessageBox: mocks.confirm },
   ipcMain: { handle: mocks.handle },
@@ -23,14 +23,14 @@ vi.mock('./android-usb-adb', async importOriginal => ({
   usbAdb: () => ({ devices: mocks.devices, inspect: async () => 35, validate: async () => {} })
 }))
 
-import { dropUsbSession, installAndroidUsb, rememberUsbDial } from './android-usb'
+import { dropUsbSession, installAndroidUsb, rememberUsbDial, retireAndroidProfile } from './android-usb'
 
 it('binds IPC to the actual local dial, trusted main frame and live window route', async () => {
   const win = { isDestroyed: () => false, isVisible: () => true, isFocused: () => true }
   mocks.fromWebContents.mockReturnValue(win)
   const url = 'file:///app/renderer/index.html'
   const frame = { url }
-  const sender = Object.assign(new EventEmitter(), { id: 9, isDestroyed: () => false, getType: () => 'window', mainFrame: frame })
+  const sender = Object.assign(new EventEmitter(), { id: 9, send: vi.fn(), isDestroyed: () => false, getType: () => 'window', mainFrame: frame })
   const event = { senderFrame: frame, sender }
   const body = { action: 'list', connectionId: 'local', profile: 'shop' }
   const route = { connectionId: 'local', profile: 'shop', registryScoped: true }
@@ -68,7 +68,11 @@ it('binds IPC to the actual local dial, trusted main frame and live window route
     expect((await handler(event, first)).kind).toBe('error')
     const next = await connect()
     mocks.monitor.mock.calls.find(([key]) => key === 'lock-screen')![1]()
+    expect(sender.send).toHaveBeenCalledWith('hermes:android-usb:revoked', next.ticket)
     expect((await handler(event, next)).kind).toBe('error')
+    retireAndroidProfile('shop')
+    expect((await handler(event, body)).kind).toBe('error')
+    dial('local')
     const last = await connect()
     sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
     expect((await handler(event, last)).kind).toBe('error')

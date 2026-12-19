@@ -3,7 +3,12 @@ import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+import { UsbError } from './android-usb-types'
+import { type LocalNetwork, wifiAdb } from './android-wifi'
+
 export interface UsbTransport {
+  wifi?: string
+  endpoint?: string
   serial: string
   transport: string
   port: string
@@ -11,9 +16,7 @@ export interface UsbTransport {
   state: 'device' | 'offline' | 'unauthorized'
 }
 
-export class UsbError extends Error {}
-
-type Run = (args: string[], signal: AbortSignal, maxBytes: number) => Promise<Buffer>
+export type Run = (args: string[], signal: AbortSignal, maxBytes: number, secret?: Buffer) => Promise<Buffer>
 
 async function executable() {
   const home = homedir()
@@ -34,7 +37,7 @@ async function executable() {
   throw new UsbError('找不到本机 Android SDK 的平台工具，请安装 Platform-Tools 并重新打开应用。')
 }
 
-const runAdb: Run = async (args, signal, maxBytes) => {
+const runAdb: Run = async (args, signal, maxBytes, secret) => {
   const file = await executable()
   const env: NodeJS.ProcessEnv = { ADB_MDNS_AUTO_CONNECT: '0' }
 
@@ -43,11 +46,16 @@ const runAdb: Run = async (args, signal, maxBytes) => {
   }
 
   return new Promise<Buffer>((resolve, reject) => {
-    execFile(file, args, { encoding: 'buffer', windowsHide: true, env, signal, timeout: 6000, maxBuffer: maxBytes },
+    const child = execFile(file, args, { encoding: 'buffer', windowsHide: true, env, signal, timeout: 6000, maxBuffer: maxBytes },
       (error, stdout) => {
         if (error) { reject(new UsbError('无法读取本机 USB 设备，请核对调试授权和数据线后重试。')) }
         else { resolve(stdout) }
       })
+
+    if (secret) {
+      child.stdin?.on('error', () => reject(new UsbError('配对码未能送达本机 ADB。')))
+      child.stdin?.end(secret)
+    }
   })
 }
 
@@ -116,7 +124,9 @@ function validateFrame(data: Buffer) {
   }
 }
 
-export function usbAdb(run: Run = runAdb) {
+export function usbAdb(run: Run = runAdb, networks?: () => LocalNetwork[]) {
+  const wifi = wifiAdb(run, networks)
+
   async function text(args: string[], signal: AbortSignal, max = 128 * 1024) {
     signal.throwIfAborted()
     const bytes = await run(args, signal, max)
@@ -142,6 +152,8 @@ export function usbAdb(run: Run = runAdb) {
   }
 
   async function validate(device: UsbTransport, signal: AbortSignal) {
+    if (device.wifi) { return wifi.validate(device, signal) }
+
     if (!(await devices(signal)).some(item => sameTransport(device, item))) {
       throw new UsbError('手机已断开、重新连接或授权失效，请重新选择。')
     }
@@ -161,12 +173,24 @@ export function usbAdb(run: Run = runAdb) {
   return {
     devices,
     validate,
+    wifi,
     async inspect(device: UsbTransport, signal: AbortSignal) {
       await validate(device, signal)
+
+      if (!device.wifi) {
+        const serial = await text(['-t', device.transport, 'exec-out', 'getprop', 'ro.serialno'], signal, 256)
+
+        if (serial !== device.serial || /^(?:unknown|null|0+)$/i.test(serial)) {
+          throw new UsbError('USB 设备标识与手机不一致，请核对数据线和授权。')
+        }
+      }
+
       const level = await text(['-t', device.transport, 'exec-out', 'getprop', 'ro.build.version.sdk'], signal, 128)
 
       if (!/^[1-9]\d{0,2}$/.test(level)) { throw new UsbError('无法确认 Android 系统版本。') }
       await validate(device, signal)
+
+      if (device.wifi && Number(level) < 30) { throw new UsbError('无线调试要求 Android 11 或更高版本。') }
 
       return Number(level)
     },

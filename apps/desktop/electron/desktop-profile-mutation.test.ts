@@ -19,6 +19,28 @@ const sources = [
 ]
 
 for (const method of ['PATCH', 'DELETE']) {
+  test(`${method} retires an inactive local identity only after a successful change`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-profile-retire-'))
+    const retired: string[] = []
+
+    const preferences = createDesktopProfilePreferences(path.join(root, 'active.json'), {
+      onLocalProfileRetired: name => retired.push(name)
+    })
+
+    const request = { method, path: '/api/profiles/work', body: { new_name: 'renamed' } }
+
+    try {
+      preferences.afterProfileRequest('remote', request, { ok: true }, 'remote')
+      preferences.afterProfileRequest('local', request, { ok: false }, 'local')
+      preferences.afterProfileRequest('local', request, { error: 'denied' }, 'local')
+      assert.deepEqual(retired, [])
+      preferences.afterProfileRequest('local', request, { ok: true }, 'local')
+      assert.deepEqual(retired, ['work'])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test.each(sources)(`${method} on $label preserves startup ownership across restart`, source => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-profile-owner-'))
     const target = path.join(root, 'active-profile.json')

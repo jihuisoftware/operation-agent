@@ -250,3 +250,39 @@ it('disconnects immediately and drops a late phone frame', async () => {
   expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
   expect(screen.getByRole('button', { name: '检查 USB 设备' })).toBeTruthy()
 })
+
+it('only pairs after explicit submit, immediately clears the code and never forwards it to the gateway', async () => {
+  let reply!: (result: unknown) => void
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'pair') { return new Promise(resolve => { reply = resolve }) }
+
+    return { kind: 'devices', devices: [] }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  const rest = setup()
+  fireEvent.click(await screen.findByRole('button', { name: '连接手机' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Wi-Fi' }))
+  expect(invoke).not.toHaveBeenCalled()
+  const address = screen.getByLabelText('配对地址和端口') as HTMLInputElement
+  const code = screen.getByLabelText('六位配对码') as HTMLInputElement
+  expect(code.type).toBe('password')
+  fireEvent.change(address, { target: { value: '192.168.1.18:31001' } })
+  fireEvent.change(code, { target: { value: '001234' } })
+  fireEvent.click(screen.getByRole('button', { name: '配对新手机' }))
+  expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'pair', connectionId: 'local', profile: 'one', address: '192.168.1.18:31001', code: '001234'
+  }))
+  expect(code.value).toBe('')
+  expect(address.value).toBe('')
+  await act(async () => reply({ kind: 'devices', devices: [
+    { name: 'Wi-Fi 手机 · 1234abcd', ticket: 'wireless', state: 'device', wireless: true }
+  ] }))
+  expect(screen.getByText(/配对成功/)).toBeTruthy()
+  expect(invoke).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: '解除绑定' }))
+  await screen.findByText(/已解除应用内绑定/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'forget', connectionId: 'local', profile: 'one', ticket: 'wireless' })
+  expect(JSON.stringify(rest.mock.calls)).not.toMatch(/001234|192\.168|wireless/)
+})

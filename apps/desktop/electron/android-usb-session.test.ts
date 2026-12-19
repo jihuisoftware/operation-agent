@@ -22,6 +22,8 @@ function fixture() {
 
       case '-d get-serialno': return Buffer.from(state.serial)
 
+      case '-t 7 exec-out getprop ro.serialno': return Buffer.from(state.serial)
+
       case '-t 7 exec-out getprop ro.build.version.sdk': return Buffer.from('35\n')
 
       case '-t 7 exec-out dumpsys power': return Buffer.from(state.power)
