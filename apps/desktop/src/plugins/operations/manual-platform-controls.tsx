@@ -50,6 +50,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
     if (busy || !canSave || !url) {
       return
     }
+
     setBusy(true)
 
     try {
@@ -73,7 +74,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>添加平台</DialogTitle>
-          <DialogDescription>添加后可在运营画面中手动浏览和登录。</DialogDescription>
+          <DialogDescription>添加后可在运营画面中手动浏览和登录。HTTPS 网站还可以尝试「学习搜索」。</DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
@@ -169,7 +170,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
         <div className="flex flex-wrap items-center gap-2 py-1" key={page.id}>
           <PlatformAppIcon platform={page.id} url={page.url} />
           <span className="break-all font-medium">{page.name}</span>
-          <Badge variant="muted">仅手动操作</Badge>
+          <Badge variant="muted">{page.url.startsWith('https://') ? '可示范搜索' : '仅手动操作'}</Badge>
           <Button
             aria-label={page.name + '打开／登录'}
             disabled={Boolean(navigating)}
@@ -188,7 +189,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
       {removing && (
         <ConfirmDialog
           confirmLabel="移除"
-          description="将从运营平台和运营画面中移除入口，并关闭此页签。"
+          description="将关闭此页签，移除平台入口，并删除该账号下所有主题为此网站保存的搜索规则。"
           dismissOnConfirm
           onClose={() => setRemoving(undefined)}
           onConfirm={() => changePlatform(ctx, owner, { action: 'remove_platform', id: removing.id })}

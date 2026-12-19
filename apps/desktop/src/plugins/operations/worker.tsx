@@ -356,7 +356,7 @@ function Worker({
         <div className="min-h-0 flex-1" ref={container} />
       </PlatformPageFrame>
       {pages.manualPages.filter(page => pages.opened.includes(page.id)).map(page => (
-        <ManualPlatformPage key={page.id} owner={scope} page={page} visible={visible && pages.active === page.id} />
+        <ManualPlatformPage ctx={ctx} key={page.id} owner={scope} page={page} visible={visible && pages.active === page.id} worker={worker} />
       ))}
       {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
         api={loginApi}

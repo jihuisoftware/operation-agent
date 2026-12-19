@@ -1,0 +1,238 @@
+import { Button, host, Input, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import type { LoginOwner } from './login-state'
+import { demonstrateSearch, type LessonPage, replaySearch, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import type { Guest } from './types'
+import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
+
+interface LessonProps {
+  ctx: PluginContext
+  owner: LoginOwner
+  worker: string
+  page: ManualPlatform
+  guest: Guest
+}
+
+interface Session extends LessonProps {
+  scope: OperationScope
+  epoch: number
+  topic: string
+}
+
+interface Lesson {
+  rule: SearchRule | null
+  origin: string
+  passes: number
+  revision: number
+  attempt?: string
+}
+
+interface Work {
+  controller: AbortController
+  cancel?: () => void
+}
+
+export function SearchLesson(props: LessonProps) {
+  const state = useValue($workspaces)[ownerKey(props.owner)]
+  const scope = state?.selected
+  const topic = state?.catalog?.topics.find(t => t.id === scope?.topic_id && t.business_id === scope.business_id && !t.archived)
+  const epoch = state?.catalog?.run_epoch
+
+  if (!scope || !topic || epoch === undefined || state.catalog?.current_business_id !== scope.business_id ||
+    !props.page.url.startsWith('https://')) { return null }
+
+  return <Panel {...props} epoch={epoch} key={JSON.stringify([scope.business_id, scope.topic_id, epoch, props.worker])}
+    scope={scope} topic={topic.name} />
+}
+
+function stop(work: Work | null) {
+  work?.controller.abort()
+  work?.cancel?.()
+}
+
+function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
+  const [lesson, setLesson] = useState<Lesson>()
+  const [sample, setSample] = useState<Awaited<ReturnType<typeof demonstrateSearch>>>()
+  const [word, setWord] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const active = useRef<Work | null>(null)
+  const origin = new URL(page.url).origin
+  const rule = lesson?.rule || sample?.rule
+
+  const cancelActive = useCallback(() => {
+    const work = active.current
+    active.current = null
+    stop(work)
+  }, [])
+
+  const pause = useCallback(() => {
+    cancelActive()
+    setBusy(false)
+    setLesson(undefined)
+    setSample(undefined)
+    setWord('')
+    setError('')
+    setMessage('')
+  }, [cancelActive])
+
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) { pause() } }
+    document.addEventListener('visibilitychange', hidden)
+
+    return () => {
+      document.removeEventListener('visibilitychange', hidden)
+      cancelActive()
+    }
+  }, [cancelActive, pause])
+
+  const api = async (action: string, fields: Record<string, unknown> = {}) => {
+    const result = await ctx.rest<Lesson>(scopePath('/workspaces/search-lesson', scope), {
+      owner, method: 'POST', timeoutMs: 5000,
+      body: { action, site: page.id, worker, epoch, account: owner.account_id, ...fields }
+    })
+
+    if (result.origin !== origin) { throw new Error('平台地址已变化，请重新打开') }
+
+    if (result.rule) { validateRule(result.rule) }
+
+    return result
+  }
+
+  async function task(action: (reader: LessonPage, work: Work) => Promise<void>) {
+    if (active.current) { return }
+    const work: Work = { controller: new AbortController() }
+    active.current = work
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    const assertCurrent = () => {
+      const key = ownerKey(owner)
+      const state = $workspaces.get()[key]
+
+      if (active.current !== work || work.controller.signal.aborted || !guest.isConnected || document.hidden ||
+        ownerKey(host.state.requestOwner.get()) !== key || host.state.gateway.get() !== 'open' ||
+        state?.selected?.topic_id !== scope.topic_id || state.catalog?.run_epoch !== epoch ||
+        !state.catalog.accounts.some(a => a.id === owner.account_id && a.manual_platforms?.some(p => p.id === page.id && p.url === page.url))) {
+        throw new Error('页面或主题已切换，本次学习已停止')
+      }
+    }
+
+    const deadline = setTimeout(() => {
+      if (active.current !== work) { return }
+      stop(work)
+      active.current = null
+      setBusy(false)
+      setError('页面等待超时，已停止。请核对当前网页后再试。')
+    }, 20000)
+
+    try {
+      assertCurrent()
+      await action({ origin, site: page.id, guest, assertCurrent, signal: work.controller.signal }, work)
+    } catch (reason) {
+      if (active.current === work) { setError(reason instanceof Error ? reason.message : '学习失败，请检查页面后重试') }
+    } finally {
+      clearTimeout(deadline)
+
+      if (active.current === work) {
+        active.current = null
+        setBusy(false)
+      }
+    }
+  }
+
+  function change(action: 'status' | 'save' | 'disable') {
+    void task(async reader => {
+      const data = action === 'status' ? {} : { revision: lesson!.revision, ...(action === 'save' ? { rule: sample!.rule } : {}) }
+      const result = await api(action, data)
+      reader.assertCurrent()
+      setLesson(result)
+      setSample(undefined)
+      setWord('')
+
+      if (action === 'disable') { setMessage('规则已删除，可以继续手动浏览。') }
+    })
+  }
+
+  function demonstrate() {
+    void task(async reader => {
+      const latest = await api('status')
+      reader.assertCurrent()
+
+      if (latest.revision !== lesson?.revision) { throw new Error('规则已变化，请重新打开学习搜索') }
+      const result = await demonstrateSearch(reader)
+      reader.assertCurrent()
+      setSample(result)
+    })
+  }
+
+  function run() {
+    if (!lesson?.rule || !validKeyword(word)) { return }
+    const { revision, passes, rule: saved } = lesson
+    const mode = passes === 2 ? 'search' : 'trial'
+    void task(async (reader, work) => {
+      const permit = await api('begin', { revision, mode, keyword: word.trim() })
+      const attempt = permit.attempt
+
+      if (!attempt || !permit.rule) { throw new Error('未取得本次搜索许可') }
+
+      work.cancel = () => {
+        work.cancel = undefined
+        void api('cancel', { revision, attempt }).catch(() => { /* bounded lease expires independently */ })
+      }
+
+      try {
+        reader.assertCurrent()
+
+        if (permit.revision !== revision || permit.rule.path !== saved.path || permit.rule.parameter !== saved.parameter ||
+          permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
+
+        const observation = await replaySearch(reader, saved, word)
+        reader.assertCurrent()
+        const result = await api('finish', { revision, attempt, ids: observation.ids })
+        work.cancel = undefined
+        reader.assertCurrent()
+        setLesson(result)
+        setWord('')
+        setMessage(`已核对 ${observation.ids.length} 条结果。${result.passes === 1 ? '请更换关键词再试一次。' : ''}`)
+      } finally {
+        work.cancel?.()
+      }
+    })
+  }
+
+  return <div className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto px-3 py-2 text-xs">
+    {!lesson && <Button disabled={busy} onClick={() => change('status')} size="sm" variant="outline">学习搜索</Button>}
+    {lesson && <>
+      <div className="flex flex-wrap items-center gap-2">
+        <strong>{lesson.passes === 2 ? '搜索已验证' : lesson.rule ? `试跑已通过 ${lesson.passes}/2 次` : '搜索示范'} · {topic}</strong>
+        <span className="break-all">{origin}</span>
+        <Button onClick={pause} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
+        {lesson.rule && <Button disabled={busy} onClick={() => change('disable')} size="sm" variant="ghost">停用并删除规则</Button>}
+      </div>
+      {!rule && <>
+        <p>请在下方网站手动搜索一个公开词语，再点识别。仅此时检查网址结构与公开结果链接。不会读取输入框、保存示范词或调用模型。</p>
+        <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
+      </>}
+      {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{rule.layout === 'article' ? '文章卡片' : '列表'}中的公开链接，最多 5 条。</p>}
+      {sample && <>
+        <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
+        <Button disabled={busy} onClick={() => change('save')} size="sm">确认步骤</Button>
+      </>}
+      {lesson.rule && <>
+        <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input aria-label="搜索关键词" disabled={busy} maxLength={40} onChange={e => setWord(e.target.value)}
+            placeholder={lesson.passes === 1 ? '换一个公开关键词' : '输入公开关键词'} value={word} />
+          <Button disabled={busy || !validKeyword(word)} onClick={run} size="sm">{lesson.passes === 2 ? '仅搜索一次' : '允许本次试跑'}</Button>
+        </div>
+      </>}
+    </>}
+    {busy && <p role="status">正在核对，请保持此页面打开…</p>}
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}

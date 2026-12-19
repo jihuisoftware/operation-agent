@@ -939,3 +939,77 @@ it.each(['current', 'wrong', 'lost'])('fences a %s read attempt and returns its 
     body: expect.objectContaining({ id: 'read', read_attempt, result: session === 'current' ? result : expect.objectContaining(failure) })
   }))
 })
+
+it('teaches only the selected topic, validates twice and revokes without closing the manual page', async () => {
+  const page = { id: 'manual-library', name: '公开书库', url: 'https://books.example/' }
+  const selected = { business_id: 'b', topic_id: 'topic2' }
+
+  const state = {
+    ...catalog, current_business_id: 'b', run_epoch: 8, selection: selected,
+    topics: [...catalog.topics, { id: 'topic2', name: '图书', business_id: 'b', archived: 0 }],
+    accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }]
+  }
+
+  const origin = 'https://books.example'
+  const rule = { path: '/find', parameter: 'q', layout: 'list' }
+  let passes = 0
+  const actions: string[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path === '/workspaces') { return state }
+
+    if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
+    expect(path).toBe('/workspaces/search-lesson?business_id=b&topic_id=topic2')
+    const body = options!.body!
+    expect(body).toMatchObject({ epoch: 8, account: 'account', site: page.id })
+    const action = String(body.action)
+    actions.push(action)
+
+    if (action === 'status' || action === 'disable') { return { origin, rule: null, passes: 0, revision: 0 } }
+
+    if (action === 'save') { expect(body.rule).toEqual(rule) }
+
+    if (action === 'finish' && passes < 2) { passes++ }
+
+    return { origin, rule, passes, revision: passes + 1, attempt: 'attempt' }
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await waitFor(() => expect(Object.values($workspaces.get())[0]?.selected).toEqual(selected))
+  act(() => { $loginRequest.set({ owner: workerOwner, platform: page.id, url: page.url, openOnly: true, id: 'books' }) })
+  const frame = await screen.findByRole('region', { name: '公开书库页面' })
+  await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
+  const guest = frame.querySelector('webview') as Guest
+  let url = origin + '/find?q=demo'
+  guest.getURL = () => url
+  const observation = () => ({ layout: 'list', ids: ['post_' + passes] })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(observation())
+
+  for (let trial = 0; trial < 3; trial++) {
+    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({ safe: true }).mockImplementationOnce(async () => observation())
+  }
+
+  guest.loadURL = vi.fn(async next => { url = next })
+  fireEvent(guest, new Event('dom-ready'))
+  const panel = within(frame)
+  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  const inspect = await panel.findByRole('button', { name: '识别当前结果页' })
+  expect(guest.executeJavaScript).not.toHaveBeenCalled()
+  fireEvent.click(inspect)
+  fireEvent.click(await panel.findByRole('button', { name: '确认步骤' }))
+  expect(guest.loadURL).not.toHaveBeenCalled()
+
+  for (const [index, word] of ['coffee', 'tea', 'milk'].entries()) {
+    const input = await panel.findByLabelText('搜索关键词')
+    fireEvent.change(input, { target: { value: word } })
+    fireEvent.click(panel.getByRole('button', { name: index < 2 ? '允许本次试跑' : '仅搜索一次' }))
+    await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(origin + '/find?q=' + word))
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe(''))
+  }
+
+  fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
+  await panel.findByText(/规则已删除/)
+  expect(actions).toEqual(['status', 'status', 'save', 'begin', 'finish', 'begin', 'finish', 'begin', 'finish', 'disable'])
+  expect(guest.isConnected).toBe(true)
+  expect(executeBrowser).not.toHaveBeenCalled()
+})

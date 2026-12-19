@@ -197,3 +197,12 @@ def _check_content(payload, result):
           or not isinstance(result.get("text"), str) or not result["text"].strip()
           or not isinstance(result.get("title", ""), str) or note_link(result.get("url"))[0] != note_link(payload["url"])[0]):
         raise ValueError("回执与请求笔记不匹配")
+
+
+def current_window(store, db, worker):
+    """Bind a foreground lesson to an already negotiated account window."""
+    row = db.execute("SELECT id,generation FROM directory.read_endpoints WHERE account=? AND worker=?",
+                     (store.scope["account"], worker)).fetchone()
+    if not row or not _current(store, db, worker, row["id"], row["generation"]):
+        raise ValueError("请等待运营窗口连接并结束人工接管后再试")
+    return dict(row)

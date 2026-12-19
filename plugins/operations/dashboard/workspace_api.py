@@ -226,3 +226,14 @@ def revalidate_account(body: dict):
         return revalidate(Workspaces(), body)
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post('/workspaces/search-lesson')
+def search_lesson(request: Request, body: dict):
+    from ..search_lessons import request as handle
+    from ..store import Store
+    from .request_errors import checked
+
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请先选择搜索示范所属的业务和主题")
+    return checked(lambda: handle(Store(), body))

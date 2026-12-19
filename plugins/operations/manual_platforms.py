@@ -49,7 +49,10 @@ def change(directory, body):
         if body["action"] == "add_platform":
             items.append(_page(body, items))
         else:
-            items = [item for item in items if item["id"] != body.get("id")]
+            if not isinstance(body.get("id"), str):
+                raise ValueError("请选择要移除的平台")
+            items = [item for item in items if item["id"] != body["id"]]
+            db.execute("DELETE FROM search_lessons WHERE account=? AND site=?", (account, body.get("id")))
         db.execute("INSERT OR REPLACE INTO preferences VALUES (?,?)",
                    ("manual-platforms:" + account, json.dumps(items, ensure_ascii=False)))
     return {"manual_platforms": items}

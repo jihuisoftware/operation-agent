@@ -1,4 +1,4 @@
-import { Button, useValue } from '@hermes/plugin-sdk'
+import { Button, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { browserDockStyle } from './browser-dock'
@@ -7,6 +7,7 @@ import { loginPlatform } from './login-page'
 import { $loginNavigation, $loginRequest, type LoginOwner, type LoginRequest } from './login-state'
 import { platformAddress, weiboOrigin } from './manual-platforms'
 import { PlatformAppIcon } from './platform-app-icon'
+import { SearchLesson } from './search-lesson'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
 import { requestLoginCheck, useLoginObservation } from './use-login-observation'
@@ -125,13 +126,22 @@ export function PlatformPageTabs({ owner, active, opened, select, manualPages }:
   </nav>
 }
 
-export function ManualPlatformPage({ owner, page, visible }: { owner: LoginOwner; page: ManualPlatform; visible: boolean }) {
+interface ManualPageProps {
+  owner: LoginOwner
+  page: ManualPlatform
+  visible: boolean
+  ctx: PluginContext
+  worker: string
+}
+
+export function ManualPlatformPage({ owner, page, visible, ctx, worker }: ManualPageProps) {
   const container = useRef<HTMLDivElement>(null)
-  const { loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, new URL(page.url).origin)
+  const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, new URL(page.url).origin)
 
   return <PlatformPageFrame name={page.name} visible={visible}>
     <BrowserToolbar back={back} error={error} hide={() => $showOperationsBrowser.set(false)}
-      loading={loading} reopen={reopen} status={page.name + ' · 仅手动操作'} />
+      loading={loading} reopen={reopen} status={page.name + ' · 手动浏览'} />
+    {visible && <SearchLesson ctx={ctx} guest={guest} owner={owner} page={page} worker={worker} />}
     <div className="min-h-0 flex-1" ref={container} />
   </PlatformPageFrame>
 }

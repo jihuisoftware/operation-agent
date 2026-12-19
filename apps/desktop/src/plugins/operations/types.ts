@@ -100,6 +100,7 @@ export interface Guest extends HTMLElement {
   loadURL: (url: string) => Promise<void>
   canGoBack: () => boolean
   goBack: () => void
+  stop?: () => void
   isLoadingMainFrame?: () => boolean
   getURL: () => string
 }

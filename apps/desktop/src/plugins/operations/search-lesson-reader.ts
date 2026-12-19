@@ -1,0 +1,165 @@
+import { runReadSearch } from './read-search'
+import type { Guest } from './types'
+
+export interface SearchRule {
+  path: string
+  parameter: string
+  layout: 'article' | 'list'
+}
+
+export interface LessonPage {
+  guest: Guest
+  origin: string
+  site: string
+  assertCurrent: () => void
+  signal?: AbortSignal
+}
+
+const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
+const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
+
+export function validKeyword(value: string) {
+  return /^[a-zA-Z0-9一-鿿 ]{1,40}$/.test(value.trim())
+}
+
+export function validateRule(rule: SearchRule) {
+  if (!rule || !paths.includes(rule.path) || !parameters.includes(rule.parameter) ||
+    !['article', 'list'].includes(rule.layout) || Object.keys(rule).length !== 3) {
+    throw new Error('搜索规则无效，请停用后重新示范')
+  }
+}
+
+function locationOf(page: LessonPage, home = false) {
+  page.assertCurrent()
+  const url = new URL(page.guest.getURL())
+
+  if (url.protocol !== 'https:' || url.origin !== page.origin || url.username || url.password || url.hash) {
+    throw new Error('页面已离开授权站点或含有敏感参数，请返回原平台')
+  }
+
+  if (home && ['/', '/home'].includes(url.pathname) && !url.search) { return url }
+  const entries = [...url.searchParams]
+
+  if (!paths.includes(url.pathname) || entries.length !== 1 || !parameters.includes(entries[0][0]) || !validKeyword(entries[0][1])) {
+    throw new Error('请在平台内搜索普通词语，结果页需使用单个公开搜索参数')
+  }
+
+  return url
+}
+
+// Executed only after an explicit foreground request. Never return text, form
+// values, query strings or page-selected scripts to the renderer.
+function visibleLink(link: Element, origin: string) {
+  if (link.closest('[hidden],[aria-hidden="true"],[inert]') || !link.getClientRects().length ||
+    getComputedStyle(link).visibility !== 'visible') { return }
+
+  const target = new URL(link.getAttribute('href')!, location.href)
+  const match = target.pathname.match(/^\/(article|post|item|note|story|docs|p)\/([a-zA-Z0-9_-]{1,80})\/?$/)
+
+  if (target.origin !== origin || target.search || target.hash || target.username || target.password || !match) { return }
+
+  return match[1] + '_' + match[2]
+}
+
+function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink) {
+  if (location.origin !== expectedOrigin || location.pathname !== path || location.hash || document.querySelector(
+    'iframe,dialog[open],[role="dialog"],[contenteditable="true"],input[type="password"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"],[data-captcha],form[method="post" i]'
+  )) { return null }
+
+  const roots = document.querySelectorAll('main,[role="main"]')
+
+  if (roots.length > 1) { return null }
+
+  if (!inspect) { return { safe: true } }
+
+  if (!roots.length) { return null }
+  const root = roots[0]
+  const articles = root.querySelectorAll('article a[href]')
+  const items = root.querySelectorAll('li a[href],[role="listitem"] a[href]')
+  const empty = Boolean(root.querySelector('[role="status"][data-search-empty]'))
+
+  if ((articles.length && items.length) || (empty && (articles.length || items.length))) { return null }
+
+  if (empty) { return { layout: 'empty', ids: [] } }
+  const links = articles.length ? articles : items
+  const ids = new Set<string>()
+
+  for (const link of Array.from(links).slice(0, 50)) {
+    const identifier = publicLink(link, expectedOrigin)
+
+    if (identifier) { ids.add(identifier) }
+
+    if (ids.size === 5) { break }
+  }
+
+  return ids.size ? { layout: articles.length ? 'article' : 'list', ids: [...ids] } : null
+}
+
+async function observe(page: LessonPage, inspect: boolean) {
+  const url = locationOf(page, !inspect)
+
+  const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${JSON.stringify(page.origin)},${JSON.stringify(url.pathname)},${inspect},${visibleLink.toString()})`).catch(() => {
+    throw new Error('当前页面无法读取，请返回公开搜索页再试')
+  })
+
+  if (!result || locationOf(page, !inspect).href !== url.href) {
+    throw new Error('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
+  }
+
+  return { url, result }
+}
+
+function resultIds(result: unknown) {
+  const sample = result as { layout?: unknown; ids?: unknown }
+
+  if (!Array.isArray(sample.ids) || sample.ids.length > 5 ||
+    sample.ids.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) ||
+    (sample.layout === 'empty') !== (sample.ids.length === 0)) { throw new Error('搜索结果格式异常') }
+
+  return sample.ids as string[]
+}
+
+export async function demonstrateSearch(page: LessonPage) {
+  const { url, result } = await observe(page, true)
+  const rule: SearchRule = { path: url.pathname, parameter: [...url.searchParams.keys()][0], layout: result.layout }
+  validateRule(rule)
+
+  return { rule, count: resultIds(result).length }
+}
+
+export async function replaySearch(page: LessonPage, rule: SearchRule, word: string) {
+  validateRule(rule)
+
+  if (!validKeyword(word)) { throw new Error('请使用不超过 40 字的普通中英文关键词') }
+
+  return runReadSearch({ keyword: word, limit: 5 }, {
+    platform: page.site,
+    assertCurrent: page.assertCurrent,
+    search: async ({ keyword }) => {
+      const { result: before } = await observe(page, false)
+
+      if (before.safe !== true) { throw new Error('页面状态不明，已停止') }
+      const target = new URL(rule.path, page.origin)
+      target.searchParams.set(rule.parameter, keyword)
+      page.assertCurrent()
+
+      const stop = () => page.guest.stop?.()
+      page.signal?.addEventListener('abort', stop, { once: true })
+
+      try { await page.guest.loadURL(target.href) } catch {
+        throw new Error('搜索页未能打开，请检查连接和平台地址')
+      } finally {
+        page.signal?.removeEventListener('abort', stop)
+      }
+
+      const { url, result } = await observe(page, true)
+
+      if (url.pathname !== rule.path || url.searchParams.get(rule.parameter) !== keyword ||
+        (result.layout !== rule.layout && result.layout !== 'empty')) {
+        throw new Error('结果页与已确认的步骤不符，请核对后重新示范')
+      }
+
+      return resultIds(result)
+    }
+  })
+}
