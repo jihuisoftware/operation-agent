@@ -243,3 +243,12 @@
 - [隔离浏览器演练](../../evals/operations_platforms/README.md)用 Node 22.23.2、压缩后的实际桌面读取器、临时 Profile、真实 FastAPI 路由和无头 Chrome。两个本地拦截站点均通过。发送前停用为 0 次搜索请求和 0 次结果读取，发送后停用为 1 次请求和 0 次结果读取。文章卡片和列表互换布局都需重新验证。搜索入口改成 POST 会冻结，直接恢复无效。登录挑战和验证码仅阻断当次检查，不读取表单内容。无真实站点、平台账号或模型调用。
 - `scripts/run_tests.sh tests/plugins/test_operations*.py` 144 文件 1,151 项通过，其中网页技能 25 项。Vitest 108 文件 943 项、桌面 typecheck、修改模块 ESLint、12 项 `scripts/check --base 5256d1467a` 和空白检查通过。独立 Darwin arm64 桌面构建 sourceHash 为 `feb16dd5fe088872e198c35bc66580f73ace2ef9d902fedf0b0a4816ba82f986`，outputHash 为 `ef9db5767e14c6bfbcd5b94d0ba9c1e5333cdb07450191eb19db61ce0fdbb3bc`，仍有 advancedChunks 弃用提示。
 - 回退前停止探索、试跑和单次搜索，等原租约结束并备份。旧版不理解逐步许可，不能用于新一轮搜索。停用和冻结的规则都移出原可执行字段，升级后重新核对当前账号、主题和版本。T08、T12、T20 这里只覆盖受限的网页公开搜索。仍需真实站点、设备撤权、多机、打包版 Electron、长期运行及发行验收。下一批优先复核 T14 费用预留与进程中断后的恢复，再推进 T17 调度公平性。
+
+## 第二十五批 · 模型费用回执和进程中断恢复（12 月 20 日）
+
+- 起点 `e5d2d358eb`，工作树干净。T14 在原版复现 4 个失败用例，包括空回执覆盖已确认的 45 Token、另一任务或主题串用同一预留、稿件费用漏掉失败调用中的已知部分。保留既有按实测 Token 决定是否启动下一阶段的策略，修正文档里旧版遇到未知用量一律阻断的描述。
+- [结算](../../plugins/operations/model_budget_receipts.py)使用原预留、配置空间、主题与任务边界，按尝试合计，用完整证据改善待核对记录，重复结算不叠加且不抹掉已确认值。分币种记录服务商返回的有效金额，多次尝试只有末次价格时标记费用不完整。[恢复](../../plugins/operations/model_budget_recovery.py)检查进程身份和六分钟期限。超时仍存活时只结算已知部分，保留调用次数。无时间戳的旧在途预留从首次检查起观察一个窗口，旧任务归属无法核实时不猜分摊。新记录不持久化运行时回执路径，迟到回调使用建立 Store 时的配置路径。
+- [预算核对面板](../../apps/desktop/src/plugins/operations/token-usage/budget-receipts.tsx)按原主题和日期展示已知、未确认、等待和费用不完整的记录。[私有接口](../../plugins/operations/model_budget_review.py)只能核对本机证据。不能手工覆写用量、改计费日或重发模型请求。已归档主题只读。旧版没有金额关联的记录和缺少币种的费用仍待核对。
+- [独立进程演练](../../evals/operations_platforms/budget-recovery.py)真实强退 3 个隔离工作进程，重启后为 3 次调用、25 个已知 Token 和 2 次待核对。再模拟存活进程超时，补入 17 个 Token 并重投 3 次，最终为 4 次调用、42 个已知 Token、2 次待核对和 1 笔模拟金额。没有真实服务商请求或付费。超时用注入时间验证。
+- 初轮建表拼接错误已修复。最终 `scripts/run_tests.sh tests/plugins/test_operations*.py` 145 文件 1,165 项通过，含 [14 项回执测试](../../tests/plugins/test_operations_budget_receipts.py)。Vitest 109 文件 946 项、桌面 typecheck、修改模块 ESLint、12 项 `scripts/check --base e5d2d358eb` 与空白检查通过。Node 22.23.2 独立 Darwin arm64 桌面构建 sourceHash 为 `cfb5f2e321a6d824984789c285b7f412d9770f700437ee59d35e0df3bc170a0f`，outputHash 为 `6fd0e098fdb400a2454078d44fbc977a963f7ecdd1074fdb10d3b615219db6c5`，仍有 advancedChunks 弃用提示。
+- 回退前暂停新调用，核对在途回执，保留主题、目录与原配置的用量库。旧版不识别新增核对信息，可能用旧逻辑覆盖回执，不能依赖旧版继续结算在途任务。服务商真实账单、长期运行和跨电脑仍待验收。下一批推进 T17 多终端八主题调度公平性和空闲轮询成本。

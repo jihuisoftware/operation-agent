@@ -12,6 +12,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 
 [临时业务库](search-service.mjs)使用实际的 FastAPI 私有路由和执行窗口登记。脚本在导航许可之前停用技能，应有零次新增网页请求。在读取许可之前停用，应有一次新增请求。两种情况下都不得提取结果，恢复后只能手动发起新任务。面板、重新选择和旧窗口失效另由 `worker.test.tsx` 与 `tests/plugins/test_operations_search_lessons.py` 验证。上述测试不代表打包版 Electron 的完整联调或真实站点兼容性。
 
+## 模型预留和中断恢复
+
+在仓库根目录用项目测试环境运行。脚本只使用临时配置和本地构造的用量凭据，不请求模型服务。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_budget_receipts.py tests/plugins/test_operations_recovery_gaps.py
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/budget-recovery.py
+```
+
+前三个进程分别在预留后、两次提供方尝试均已记录后、第二次尝试仍在运行时强制退出。重启后应有 3 次预留、25 个已知 Token 和 2 条用量待核对记录。第四个任务模拟跨过核对时限，补入 17 个 Token，再重投三次。重开后应保持 4 次预留、42 个已知 Token、2 条用量待核对和一笔模拟金额。超时通过注入核对时间验证，未实际等待六分钟。
+
 ## 业务备份中断与旧版读取
 
 从仓库根目录，使用项目测试环境执行以下命令。需要本地 Git 历史包含 v0.3.0 的提交 `1992246c0c`，不会切换工作树、下载依赖或连接真实平台。

@@ -151,6 +151,7 @@ def generate(store, body):
         + prompt.strip()
     )
     context = run_context(store, key + ":" + request)
+    result = None
     try:
         attach(store, key, context, 0)
         result = visual_usage.call(
@@ -160,7 +161,7 @@ def generate(store, body):
             lambda: visual_provider.generate(instruction, aspect_ratio="square"),
         )
     finally:
-        settle(store, key, None, context, 0)
+        settle(store, key, result, context, 0)
     raw = visual_provider.image_bytes(result)
     with store.connection() as db:
         current = require_current(store.workspace, db, business)

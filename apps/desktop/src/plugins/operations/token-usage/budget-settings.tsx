@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { type ModelBudget, ModelBudgetFields } from '../model-budget-fields'
 import { $workspaces, loadWorkspaces, ownerKey, scopePath } from '../workspace-state'
 
+import { BudgetReceipts } from './budget-receipts'
+
 interface Snapshot {
   version: number
   config: ModelBudget
@@ -79,9 +81,9 @@ export function BudgetEditor({ ctx, path, shared, readOnly, revision = 0, onSave
 
   return <section aria-label={name} className="space-y-2">
     {current && <fieldset disabled={readOnly || busy}>
-      <ModelBudgetFields shared={shared} onChange={tokens => {
+      <ModelBudgetFields onChange={tokens => {
         setDraft({ version: current.version, config: { tokens } }); setNotice('')
-      }} value={current.config.tokens} />
+      }} shared={shared} value={current.config.tokens} />
     </fieldset>}
     {saved?.usage && <p className="text-xs text-muted-foreground">{saved.day}：正常调用 {saved.usage.calls} 次，已统计用量 {saved.usage.tokens.toLocaleString()} Token；{saved.usage.pending} 次尚未返回，{saved.usage.unknown} 次用量未确认。</p>}
     {!current && !error && <p role="status">正在读取{name}…</p>}
@@ -118,6 +120,8 @@ function BudgetScopes({ ctx, owner }: { ctx: PluginContext; owner: CronBlueprint
     <h3 className="col-span-full font-medium">{business.name} / {topic.name}{archived && '（已归档，只读）'}</h3>
     <BudgetEditor ctx={ctx} key={topicPath} onSaved={() => setRevision(n => n + 1)} path={topicPath} readOnly={archived} />
     <BudgetEditor ctx={ctx} key={sharedPath} path={sharedPath} readOnly={archived && !writable} revision={revision} shared />
+    <BudgetReceipts ctx={ctx} key={JSON.stringify([topicPath, archived])}
+      onChange={() => setRevision(n => n + 1)} readOnly={archived} scope={selected} />
   </div>
 }
 

@@ -7,6 +7,21 @@ from ..store import Store
 router = APIRouter()
 
 
+@router.get('/model-budget/receipts')
+def budget_receipts(business_id: str = Query(min_length=1), topic_id: str = Query(min_length=1),
+                    day: str | None = None, page: int = 0):
+    from ..model_budget_review import report
+    from .request_errors import checked
+    return checked(lambda: report(Store(), day, page))
+
+
+@router.post('/model-budget/receipts')
+def reconcile_receipt(body: dict, business_id: str = Query(min_length=1), topic_id: str = Query(min_length=1)):
+    from ..model_budget_review import recheck
+    from .request_errors import checked
+    return checked(lambda: recheck(Store(), body))
+
+
 @router.get('/model-budget')
 def read_budget():
     return read(Store())

@@ -2,8 +2,8 @@
 
 from collections import defaultdict
 import json
-import math
 from .model_budget_ledger import known_tokens, prefix, topic_id
+from .model_budget_receipts import price
 
 
 def summary(store, identity):
@@ -40,33 +40,31 @@ def summary(store, identity):
                     else item.get("lane", "text"),
                 }
         ledger = db.execute(
-            f"""SELECT id,tokens FROM {prefix(store)}model_budget_usage WHERE topic_id=? AND state='confirmed'
-            AND id IN (SELECT value FROM json_each(?))""",
+            f"""SELECT u.id,u.tokens,u.state,c.amount,c.currency,c.attempts
+            FROM {prefix(store)}model_budget_usage u LEFT JOIN {prefix(store)}model_budget_checks c ON c.id=u.id
+            WHERE u.topic_id=? AND u.id IN (SELECT value FROM json_each(?))""",
             (topic_id(store), json.dumps(list(calls))),
         )
-        paid = dict(ledger)
+        paid = {row["id"]: row for row in ledger}
     totals = defaultdict(float)
     groups = {}
     for key, call in calls.items():
-        value = paid.get(key, known_tokens(call.get("tokens")))
+        receipt = paid.get(key)
+        value = receipt["tokens"] if receipt else known_tokens(call.get("tokens"))
         line = groups.setdefault(
             call["lane"], dict(calls=0, tokens=0, unknown=0, missing_price=0)
         )
         line["calls"] += 1
-        if value is None:
+        if value is None or (receipt and receipt["state"] != "confirmed"):
             line["unknown"] += 1
-        else:
-            line["tokens"] += value
-        price = call.get("cost")
-        currency = call.get("currency")
-        if (
-            isinstance(currency, str)
-            and currency
-            and type(price) in (float, int)
-            and math.isfinite(price)
-            and price >= 0
-        ):
-            totals[currency] += price
+        line["tokens"] += value or 0
+        amount, currency = price(call)
+        if receipt and receipt["amount"] is not None:
+            amount, currency = receipt["amount"], receipt["currency"]
+        if amount is not None:
+            totals[currency] += amount
+            if receipt and (receipt["attempts"] or 0) > 1:
+                line["missing_price"] += 1
         else:
             line["missing_price"] += 1
     return dict(groups=groups, totals=dict(totals))

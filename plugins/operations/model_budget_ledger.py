@@ -40,12 +40,17 @@ def known_tokens(usage):
 
 
 def initialize(store):
+    from hermes_constants import get_hermes_home
+    # A late callback may run under another active Profile. Pin this Store's ledger now.
+    if store.usage_db_path is None:
+        store.usage_db_path = get_hermes_home() / "state.db"
     name = prefix(store)
     with store.connection() as db:
         from .storage_schema import ready
         from .model_budget_recovery import OWNER_SCHEMA
+        from .model_budget_receipts import SCHEMA as RECEIPT_SCHEMA
         from .model_auth import SCHEMA as AUTH_SCHEMA
-        schema = (SCHEMA + OWNER_SCHEMA + AUTH_SCHEMA).format(prefix=name)
+        schema = (SCHEMA + OWNER_SCHEMA + RECEIPT_SCHEMA + AUTH_SCHEMA).format(prefix=name)
         if not ready(db, schema, 'directory' if store.workspace else 'main'):
             db.executescript(schema)
         imported = {row[0] for row in db.execute(f'SELECT topic_id FROM {name}model_budget_imports')}
@@ -159,19 +164,25 @@ def marker(context):
 
 
 def settle(store, identity, response, context, after, *, auth_refused=False):
-    rows = []
-    if context:
-        from agent.token_ledger import connection
-        with connection(context['path']) as db:
-            rows = db.execute('SELECT state,total_tokens,error_type FROM token_usage_calls WHERE task_id=? AND rowid>?', (context['task_id'], after)).fetchall()
-    if rows:
-        confirmed = all((row['state'] == 'confirmed' and row['total_tokens'] is not None)
-                        or (auth_refused and row['state'] == 'failed' and row['error_type'] == 'AuthenticationError')
-                        for row in rows)
-        tokens = sum(row['total_tokens'] or 0 for row in rows)
-    else:
-        tokens = known_tokens(getattr(response, 'usage', None))
-        confirmed = tokens is not None or auth_refused
+    from .model_budget_receipts import MISMATCH, Receipt, apply, binding, price, read_runtime
+    name = prefix(store)
+    current = binding(store, context)
     with store.connection() as db:
-        db.execute(f'UPDATE {prefix(store)}model_budget_usage SET state=?,tokens=? WHERE id=?',
-                   ('confirmed' if confirmed else 'unknown', tokens or 0, identity))
+        row = db.execute(f"""SELECT o.context,o.after_row FROM {name}model_budget_owners o
+                            JOIN {name}model_budget_usage u ON u.id=o.id
+                            WHERE o.id=? AND u.topic_id=?""", (identity, topic_id(store))).fetchone()
+    if not row or row["after_row"] != after or binding(store, json.loads(row["context"] or "null")) != current:
+        raise ValueError(MISMATCH)
+    receipt = read_runtime(store, current, after, auth_refused=auth_refused)
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+    if hasattr(usage, "model_dump"):
+        usage = usage.model_dump()
+    if not receipt.attempts:
+        tokens = known_tokens(usage)
+        receipt = Receipt(tokens or 0, tokens is not None or auth_refused)
+    if receipt.complete:
+        reason = "refused" if auth_refused else "confirmed"
+    else:
+        reason = "partial" if receipt.attempts > 1 else "missing"
+    cost = price(response) if isinstance(response, dict) and "cost" in response else price(usage)
+    apply(store, identity, topic_id(store), receipt, reason, cost=cost)
