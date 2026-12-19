@@ -7,6 +7,7 @@ import uuid
 
 from . import article_sources, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
+from .policy import now_iso
 from .session_authority import revision
 from .web_control import block_reason
 from .workspace_execution import claim_account, release_account
@@ -42,7 +43,7 @@ def bind_search(store, db, lesson):
 
 def remember(store, db, lesson, pending, ids):
     if ids and pending.get("scope") == _scope(store, db, pending["session"]):
-        lesson["recent"] = {"scope": pending["scope"], "expires": time.time() + 300,
+        lesson["recent"] = {"scope": pending["scope"], "expires": time.time() + 300, "observed": now_iso(),
                             "token": _hash(lesson, pending["id"]), "items": [_hash(lesson, key) for key in ids]}
 
 
@@ -124,6 +125,7 @@ def _finish(store, db, lesson, body, window, recent):
         if not isinstance(body["digest"], str) or not re.fullmatch("[a-f0-9]{64}", body["digest"]):
             raise ValueError("正文预览摘要无效")
         decision["digest"] = body["digest"]
+        decision["observed"] = now_iso()
     recent["decision"] = decision
     return {"preview" if mode == "read" else "candidate": token}, False
 
@@ -138,7 +140,7 @@ def _replace(lesson, rule, examples):
     lesson["article"] = current
 
 
-def _confirm(store, db, lesson, body, origin, recent):
+def _confirm(store, db, lesson, body, origin, recent, window):
     route, item = _target(lesson, recent, body["path"])
     save = body["action"] == "article_save"
     token = body["preview" if save else "candidate"]
@@ -148,9 +150,17 @@ def _confirm(store, db, lesson, body, origin, recent):
             or _hash(lesson, token) != decision["token"]):
         raise ValueError(STALE)
     if save:
+        from .execution.observations import Observation, attach
+
         if decision["digest"] != article_sources.fingerprint(body):
             raise ValueError("预览内容变化，请重新读取")
-        identity = article_sources.save(store, db, origin + body["path"], body, lesson["article"]["version"])
+        url = origin + body["path"]
+        identity = article_sources.save(store, db, url, body, lesson["article"]["version"])
+        # Only confirmed previews contribute evidence. The scoped session also
+        # binds the originating search to this same endpoint generation.
+        attach(db, identity, url,
+               Observation("search-" + recent["token"], window["id"], "search", (url,), recent["observed"]),
+               Observation("read-" + decision["token"], window["id"], "read", (url,), decision["observed"]))
         return {"source_id": identity}, False
     if decision["layout"] != body["layout"]:
         raise ValueError(STALE)
@@ -187,11 +197,11 @@ def handle(store, db, lesson, body, window, session, origin):
         _manage(store, db, lesson, body)
         return {}, True
     recent = lesson.get("recent")
-    if (not recent or recent["expires"] <= time.time() or not isinstance(body["search"], str)
+    if (not recent or not recent.get("observed") or recent["expires"] <= time.time() or not isinstance(body["search"], str)
             or recent["token"] != _hash(lesson, body["search"]) or _scope(store, db, session) != recent["scope"]):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
     if action == "article_finish":
         return _finish(store, db, lesson, body, window, recent)
-    return _confirm(store, db, lesson, body, origin, recent)
+    return _confirm(store, db, lesson, body, origin, recent, window)

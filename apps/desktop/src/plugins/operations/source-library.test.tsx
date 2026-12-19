@@ -155,6 +155,19 @@ it('folds the source gallery to two rows as its width changes', async () => {
   }
 })
 
+it('labels a confirmed manual article without displaying the lesson, ticket or account', async () => {
+  const rest = vi.fn(async () => ({
+    title: '手冲指南', url: 'https://public.example/post/coffee', text: '温杯',
+    origins: [{ type: 'manual_article', version: 2, query: 'private-word', ticket: 'private-token' }],
+    web_observations: { windows: 1, searches: 1, reads: 1, recent: [] }
+  }))
+
+  render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="source" onClose={vi.fn()} />)
+  await screen.findByText('手动确认的公开正文 · 规则版本 2')
+  expect(screen.getByText('1 个网页窗口 · 搜索发现 1 次 · 读取正文 1 次')).toBeTruthy()
+  expect(screen.queryByText(/private-/)).toBeNull()
+})
+
 it('distinguishes a listing sighting from a saved body across two windows', async () => {
   const rest = vi.fn(async () => ({
     title: '手冲记录', url: 'https://www.xiaohongshu.com/explore/' + 'a'.repeat(24),

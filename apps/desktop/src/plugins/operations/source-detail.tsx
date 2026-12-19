@@ -16,7 +16,7 @@ export interface Source {
   cleanup_reason?:string
   day?:string
   document_language?: string
-  origins?: { type: string; query?: string; language?: string; feed?: string; keyword?: string; seen?: string }[]
+  origins?: { type: string; version?: number; query?: string; language?: string; feed?: string; keyword?: string; seen?: string }[]
   id: string
   title: string
   url: string
@@ -60,6 +60,9 @@ function describeOrigin(origin: NonNullable<Source['origins']>[number]) {
 
       break
 
+    case 'manual_article':
+      return Number.isSafeInteger(origin.version) ? `手动确认的公开正文 · 规则版本 ${origin.version}` : '手动确认的公开正文'
+
     case 'configured':
       label = '指定网址'
 
@@ -82,7 +85,7 @@ function WebHistory({ history }: { history: WebObservations }) {
   return (
     <details className="text-xs text-muted-foreground">
       <summary className="cursor-pointer focus-visible:outline-auto">{counts.filter(Boolean).join(' · ')}</summary>
-      <p className="mt-2">窗口按首次发现这篇笔记的顺序编号。搜索发现仅表示看到了笔记卡片。</p>
+      <p className="mt-2">窗口按首次记录这条资料的顺序编号。搜索发现仅表示结果页列出了这条资料。</p>
       <ol aria-label="最近采集记录" className="mt-1 space-y-1">
         {history.recent.map((entry, index) => (
           <li key={index}>
