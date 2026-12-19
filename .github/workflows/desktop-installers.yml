@@ -1,6 +1,8 @@
 name: 构建桌面安装包
 
 on:
+  push:
+    tags: ['mac-preview-v*']
   workflow_dispatch:
     inputs:
       platform:
@@ -12,6 +14,10 @@ on:
         description: 构建 Windows 完整版
         type: boolean
         default: false
+      draft:
+        description: 将本次测试包和校验文件上传到预览版草稿（仅默认分支，需人工验收后发布）
+        type: boolean
+        default: false
       commit:
         description: 要打包的完整提交 SHA（留空使用所选分支）
         type: string
@@ -21,13 +27,20 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2022"]' || inputs.platform == 'macos' && '["macos-15"]' || '["windows-2022","macos-15"]') }}
+        runner: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2022"]' || (github.event_name == 'push' || inputs.platform == 'macos') && '["macos-15"]' || '["windows-2022","macos-15"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
+      - name: 检查草稿来源
+        if: inputs.draft && (github.ref != format('refs/heads/{0}', github.event.repository.default_branch) || inputs.commit != '')
+        run: |
+          echo "::error::创建草稿请从默认分支运行并留空 commit"
+          exit 1
+        shell: bash
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
@@ -35,6 +48,17 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
+      - name: 核对公开预览版的标签和默认分支
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEFAULT_BRANCH" --jq .sha)
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          test "$GITHUB_SHA" = "$head_sha"
+          test "$GITHUB_REF_NAME" = "mac-preview-v$version"
       - name: 构建并检查安装包
         shell: bash
         env:
@@ -57,6 +81,13 @@ jobs:
           for pattern in "${formats[@]}"; do
             compgen -G "$pattern" >/dev/null || { echo "缺少产物 $pattern" >&2; exit 1; }
           done
+      - name: 验证公开预览版磁盘映像
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          cd apps/desktop/release
+          hdiutil verify ./*-mac-arm64.dmg
+          plutil -lint mac-arm64/*.app/Contents/Info.plist
       - name: 保存安装包
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -68,3 +99,69 @@ jobs:
             apps/desktop/release/*.zip
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    needs: build
+    if: github.event_name == 'push' || (inputs.draft && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.commit == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: write
+    concurrency: desktop-preview-draft
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: 仅下载本次构建的安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform || 'macos' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" != windows ]]; then
+            gh run download "$GITHUB_RUN_ID" -n desktop-macOS-ARM64 -D "$RUNNER_TEMP/builds/mac"
+          fi
+          if [[ "$PLATFORM" != macos ]]; then
+            gh run download "$GITHUB_RUN_ID" -n desktop-Windows-X64 -D "$RUNNER_TEMP/builds/win"
+          fi
+      - name: 筛选安装包并生成 SHA-256
+        env:
+          PLATFORM: ${{ inputs.platform || 'macos' }}
+          FULL_WINDOWS: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+          args=(--platform "$PLATFORM")
+          if [[ "$FULL_WINDOWS" == true ]]; then args+=(--full); fi
+          tag=$(python -m scripts.releases.desktop_downloads stage "$RUNNER_TEMP/builds" "$RUNNER_TEMP/upload" "${args[@]}")
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+      - name: 创建预览版草稿，不发布
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+          if jq -e --arg ref "refs/tags/$RELEASE_TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            echo "::error::标签已存在，请核对版本，工作流不会替换已有标签"
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/upload/"* \
+            --draft --prerelease --target "$GITHUB_SHA" \
+            --title "营运智能体 $RELEASE_TAG 预览版" \
+            --notes "待验收的测试包（提交 ${GITHUB_SHA}）。公开前请核验签名、公证、安装与升级，替换测试包后重新生成 SHA256SUMS.txt，并补充发行说明。"
+
+      - name: 发布经维护者打标签确认的未公证 Mac 预览版
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "mac-preview-$RELEASE_TAG"
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/upload/"* \
+            --verify-tag --prerelease --latest=false \
+            --title "营运智能体 $RELEASE_TAG · Mac 预览版（未公证）" \
+            --notes-file docs/mac-preview.md

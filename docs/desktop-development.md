@@ -68,11 +68,46 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 本地构建输出到 `apps/desktop/release/`。本机与指定平台不匹配时也会使用 Actions，产物下载到 `apps/desktop/release/actions/<运行编号>/`。首次使用 Actions 时，先将工作流合入默认分支，推送待打包的提交，并用有 Actions 写权限的账号执行 `gh auth login`。
 
+### 创建安装包草稿与更新下载入口
+
+[桌面工作流](../.github/workflows/desktop-installers.yml)默认仅保存构建产物。勾选 `draft` 才会把本次构建的 DMG、Windows 安装向导和校验文件上传到 GitHub Releases 草稿。ZIP 和 MSIX 仍可在 Actions 中获取。此流程不修改自动更新渠道。
+
+1. 确定尚未使用的版本号，例如 `0.1.0`。核对 `pyproject.toml` 的 `project.version`，修改后用 `hermes pm lock` 同步 `uv.lock`，一并提交到默认分支。草稿使用该次提交和对应的 `v0.1.0` 标签名。已存在的远端标签不会被改写。
+2. 在 [Actions → 构建桌面安装包](https://github.com/jihuisoftware/operation-agent/actions/workflows/desktop-installers.yml) 选择默认分支，留空 `commit`，选择 `macos`、`windows` 或 `all`，勾选 `draft`。首次仅准备 Mac 时选 `macos`。Windows 默认轻量版，勾选 `full` 改用完整版。也可用已登录的 GitHub CLI 执行以下命令。
+
+   ```bash
+   gh workflow run desktop-installers.yml --ref operation -f platform=macos -f draft=true
+   ```
+
+3. 到 [Releases](https://github.com/jihuisoftware/operation-agent/releases) 核对草稿中的提交、附件和清单。自动构建的是**未完成发行签名的测试包**。在同一提交完成下方的 Mac 签名与公证或 [Windows 验收](windows-development.md#尚未完成的发布门槛)，核对实际安装、首次启动与升级。Mac 本机签名构建需要先创建指向该提交的同名本地标签。不要直接将测试包当作正式包发布。
+4. 用下面的命令重新整理验收后的附件。输入目录只放本次选定的原始文件，输出目录须为新目录。支持 Python 3.11+。示例为 Mac 单平台，双平台改为 `--platform all`，Windows 完整版另加 `--full`。
+
+   ```bash
+   python3 -m scripts.releases.desktop_downloads stage apps/desktop/release apps/desktop/release/public-0.1.0 --platform macos
+   ```
+
+5. 在草稿中移除测试附件，上传新目录内的全部文件，含配套的 `SHA256SUMS.txt`。每个文件必须小于 2 GiB。确认目标提交、系统要求、签名状态和已知问题后，人工发布。保留预览标记直到正式验收。若工作流上传中断，先检查现有草稿，避免重复创建。
+6. **发布后**在仓库根目录同步首页。命令会匿名读取公开附件，核对 GitHub 记录的文件摘要和清单摘要，失败时保留原 README。检查差异后按项目流程提交 README。
+
+   ```bash
+   # 预览版或指定版本，链接固定到该标签
+   python3 -m scripts.releases.desktop_downloads readme v0.1.0
+   git diff -- README.md
+   ```
+
+正式版可省略标签，运行 `python3 -m scripts.releases.desktop_downloads readme` 使用 [GitHub 最新版直链](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。后续最新版需保持同名附件和相同的平台覆盖范围。若不同平台分批发布，使用指定标签并在更换版本时同步首页。首次公开前，首页的平台图标只链接到源码运行指南。
+
+#### 单独发布未公证的 Mac 预览版
+
+仅在维护者确认可以公开未公证包时，推送形如 `mac-preview-v0.1.0` 的新标签。**推送该标签会直接公开发行**，与上方手动运行的草稿流程相互独立。这个标签必须指向默认分支当前提交，版本须与该提交一致。工作流只构建 Apple Silicon 版，检查磁盘映像和应用信息文件后，使用[未公证说明](mac-preview.md)发布 GitHub 预览版，不设为最新版。请勿把令牌、用户资料或开发环境文件放进构建输入。
+
+公开后用 `python3 -m scripts.releases.desktop_downloads readme mac-preview-v0.1.0` 生成带有未公证提示的固定链接。此模式不包含 Windows，不能用于正式版本。
+
 ### 打包并分发 macOS 应用
 
 本仓库不再构建或发布 Hermes Docker 镜像及沙箱镜像。Docker 终端后端仍可使用已有镜像；桌面打包和更新无需 Docker Hub 凭证。
 
-本项目仅提供 macOS 桌面应用。终端聊天前端 `ui-tui`、`hermes --tui` / `--cli` 和“在终端中打开会话”已移除；完整包只装入桌面界面及共享后台。共享后端已统一到 `gateway/`：`rpc/` 处理辅助请求，`transport/` 负责通信，`contracts/` 定义协议，`runtime/` 提供共享运行环境；管理命令和非交互批处理保留。
+当前以 macOS 桌面应用为主，Windows x64 正在验证。终端聊天前端 `ui-tui`、`hermes --tui` / `--cli` 和“在终端中打开会话”已移除；完整包只装入桌面界面及共享后台。共享后端已统一到 `gateway/`：`rpc/` 处理辅助请求，`transport/` 负责通信，`contracts/` 定义协议，`runtime/` 提供共享运行环境；管理命令和非交互批处理保留。
 
 共享会话存储集中在 [`state/`](../state/)：`store.py` 提供 `SessionDB`，其余模块负责消息、检索、用量、数据库迁移和恢复。Agent、Gateway 和管理命令共同使用这一层，测试位于 `tests/state/`。用户的 `state.db` 路径和内容不受源码目录调整影响；根目录 `hermes_state.py` 仅保留旧升级器需要的 `SessionDB` 兼容入口。
 

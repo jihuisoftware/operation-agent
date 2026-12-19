@@ -8,12 +8,47 @@
 </h1>
 
 <p align="center">
-  <a href="#核心功能">功能</a> · <a href="#第一次使用">快速开始</a> · <a href="docs/user-guide.md">使用指南</a> · <a href="#源码运行">源码</a>
+  <a href="#下载与试用">下载</a> · <a href="#核心功能">功能</a> · <a href="#支持的平台">平台</a> · <a href="#第一次使用">试写</a> · <a href="docs/user-guide.md">指南</a>
 </p>
 
 <p align="center">
   <img src="docs/assets/readme/operations-hero.svg" width="100%" alt="你定主题和目标，AI 按计划自动运营">
 </p>
+
+**营运智能体**是为店主、创作者和小团队打造的开源 AI 运营桌面应用。告诉助手你在做什么、想吸引谁，它会制定每日计划，选题、写稿、配图，并根据运营数据调整下一步工作。你可以只试写一篇，也可以授权助手按计划发布和互动。
+
+<a id="下载与试用"></a>
+
+<!-- desktop-downloads:start -->
+<p align="center"><strong>开发预览中 · 暂无公开安装包</strong><br>目前可从源码运行，点击下方平台查看步骤。</p>
+
+<p align="center">
+  <a href="docs/desktop-development.md#本地开发"><img src="docs/assets/readme/download-macos.svg" width="280" alt="macOS 源码运行指南"></a>
+  <a href="docs/windows-development.md#开发运行"><img src="docs/assets/readme/download-windows.svg" width="280" alt="Windows 源码运行指南"></a>
+</p>
+
+<p align="center">Windows 验证中 · <a href="https://github.com/jihuisoftware/operation-agent/releases">查看发行记录</a></p>
+<!-- desktop-downloads:end -->
+
+**安装后先试写**　连接文字模型 → 输入主题和读者 → 打开第一篇草稿。无需登录小红书，试写不会发布。模型服务可能收费。[安装说明](docs/desktop-install.md) · [试写示例](#第一次使用) · [源码运行](#源码运行)
+
+<a id="它能帮你做什么"></a>
+<a id="日常使用"></a>
+<a id="运营总览"></a>
+
+<details>
+<summary>查看运营总览截图</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/operations-overview-dark.png">
+    <img src="docs/assets/readme/operations-overview.png" width="90%" alt="运营总览中的今日安排、执行进度与待处理事项">
+  </picture>
+</p>
+
+</details>
+
+## 核心功能
 
 <p align="center">
   <a href="#制定计划"><img src="docs/assets/readme/nav-plan.svg" width="23%" alt="制定计划"></a>
@@ -21,16 +56,6 @@
   <a href="#互动复盘"><img src="docs/assets/readme/nav-comment.svg" width="23%" alt="自动评论"></a>
   <a href="#数据分析"><img src="docs/assets/readme/nav-analysis.svg" width="23%" alt="数据分析"></a>
 </p>
-
-**营运智能体**是面向店主、创作者和小团队的开源桌面应用。你定主题、目标和权限，AI 助手按计划选题、写图文、发帖、参与评论，再把结果整理成日报。
-
-<p align="center"><sub>macOS 预览版 · Windows 验证中 · 简体中文</sub></p>
-
-<a id="它能帮你做什么"></a>
-<a id="日常使用"></a>
-<a id="运营总览"></a>
-
-## 核心功能
 
 <a id="制定计划"></a>
 
@@ -131,9 +156,22 @@
 
 [数据分析与行业分析](docs/operations-reference.md#数据分析与行业分析) · [查看日报与复盘](docs/user-guide.md#看懂执行结果)
 
-### 🌐 随心添加运营平台
+## 支持的平台
 
-除了默认的小红书、知乎、微博、B 站、微信公众号后台和抖音，你还可以把常用的网站加到「运营平台」，在同一个窗口切换浏览。
+| 平台 | 研究与拟稿 | 互动与收件 | 发布 |
+| --- | --- | --- | --- |
+| 小红书 | 支持 | 接收通知、回复、授权后主动评论，私信逐条确认 | 图文审核通过后按账号排期 |
+| 知乎 | 支持 | 接收通知、回复 | 手动 |
+| 微博 | — | 手动接收通知 | 手动 |
+| B 站、微信公众号后台、抖音 | 支持 | 手动 | 手动 |
+| 自定义网站 | — | 手动浏览 | 手动 |
+
+在「运营平台」查看账号状态与已接入的操作。数据分析可使用已采集的资料和你导入的业务表格。[查看各平台收件与授权说明](docs/user-guide.md#处理评论私信和关注通知)
+
+<details>
+<summary>如何添加其他网站？</summary>
+
+可以把常用的网站加到「运营平台」，在同一个窗口切换浏览。
 
 **第一步**　打开「运营平台」，点击右上角红框中的「＋ 添加平台」。
 
@@ -147,14 +185,15 @@
   <a href="docs/assets/readme/add-platform-dialog.png"><img src="docs/assets/readme/add-platform-dialog.png" width="55%" alt="添加平台弹窗，输入平台名称或网址后点击确认添加"></a>
 </p>
 
-自定义平台目前支持在「运营画面」中手动登录和浏览。各平台支持的自动操作可在平台列表中查看。
+自定义平台目前支持在「运营画面」中手动登录和浏览。
 
-<a id="下载与试用"></a>
+</details>
+
 <a id="第一次使用"></a>
 
 ## 快速开始
 
-当前为开发预览版。已有 Mac 测试包可以直接试写，也可以从源码运行。公开安装包以发行页为准。[GitHub Releases](https://github.com/jihuisoftware/operation-agent/releases) · [源码运行](#源码运行)
+[获取桌面应用](#下载与试用) → 连接 AI → 试写并检查草稿 → 设置每日计划与授权 → 查看运营日报。界面使用简体中文。
 
 ### 先试写一篇，无需登录小红书
 
@@ -189,7 +228,7 @@
 
 **想知道任务为什么停了，去哪里看？**　在「运营总览」打开「待处理事项」。如果任务失败，在「任务与执行记录」展开具体步骤，查看错误和截图。看到「结果待核对」时，先查原记录，避免重复发稿或回复。
 
-**定时发布时能合上电脑吗？**　请保持电脑唤醒、应用和后台运行、平台账号在线。经营研读因睡眠中断后，可以在当天运营时段内按条件补跑。这个恢复机制只处理研读和计划调整。[查看恢复条件](docs/user-guide.md#今日计划与运营经验)
+**定时发布时能合上电脑吗？**　请保持电脑唤醒、应用和后台运行、平台账号在线。经营研读可在当天运营时段内按条件补跑。已审核、已排期的小红书图文因睡眠或网页超时暂停后，确认未提交且符合恢复条件时可自动继续一次。结果不明时只核对原记录，请勿重复发布。[查看恢复条件](docs/user-guide.md#常见问题)
 
 **每天会花多少钱？**　在「设置 → 用量与费用 → 预算设置」限制每日 AI 用量。Token 是模型计算文字用量的单位，用量上限不能保证固定费用。写稿、搜索和生图按所选服务计费。生成杂志组图还需配置生图和视觉分析模型。
 

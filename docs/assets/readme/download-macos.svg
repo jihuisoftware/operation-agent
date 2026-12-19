@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="82" viewBox="0 0 340 82" role="img" aria-labelledby="title">
+  <title id="title">macOS 13 及以上 · Apple Silicon</title>
+  <defs>
+    <linearGradient id="sea" x2="1" y2="1"><stop stop-color="#102b49"/><stop offset="1" stop-color="#116566"/></linearGradient>
+  </defs>
+  <rect width="340" height="82" rx="16" fill="url(#sea)"/>
+  <path fill="none" stroke="#8ae5d0" stroke-width="3" stroke-linejoin="round" d="M32 52V27q0-4 4-4h39q4 0 4 4v25M25 52h61l-4 6H29Z"/>
+  <path fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M48 33v2m15-2v2m-13 6q6 5 11 0"/>
+  <g font-family="-apple-system,Segoe UI,Arial,sans-serif">
+    <text x="105" y="38" font-size="26" font-weight="700" fill="#fff">macOS</text>
+    <text x="105" y="61" font-size="16" fill="#cefff5">Apple Silicon · macOS 13+</text>
+  </g>
+  <path d="m303 26 6 6-6 6" stroke="#99f3df" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

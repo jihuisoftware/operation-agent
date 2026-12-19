@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="82" viewBox="0 0 340 82" role="img" aria-labelledby="title">
+  <title id="title">Windows x64</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#102b49"/><stop offset="1" stop-color="#1855af"/></linearGradient>
+  </defs>
+  <rect width="340" height="82" rx="16" fill="url(#sky)"/>
+  <path fill="#a4d9ff" d="M35 20h19v19H35Zm23 0h19v19H58ZM35 43h19v19H35Z"/>
+  <path fill="#fff" d="M58 43h19v19H58Z"/>
+  <g font-family="-apple-system,Segoe UI,Arial,sans-serif">
+    <text x="105" y="38" font-size="26" font-weight="700" fill="#fff">Windows</text>
+    <text x="105" y="61" font-size="16" fill="#d5ecff">x64 · 64-bit</text>
+  </g>
+  <path d="m303 26 6 6-6 6" stroke="#a4d9ff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
