@@ -20,14 +20,16 @@
 <a id="下载与试用"></a>
 
 <!-- desktop-downloads:start -->
-<p align="center"><strong>下载营运智能体 · v0.1.1 · Mac 轻量预览版 · 472 MB</strong><br>未公证，可能被 macOS 拦截 · Windows 验证中</p>
+<p align="center"><strong>下载营运智能体 · v0.3.0 · Mac 轻量预览版 · 471 MB</strong><br>未公证，可能被 macOS 拦截 · Windows 验证中</p>
 
 <p align="center">
-  <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.1/Operations-Agent-macOS-arm64.dmg"><img src="docs/assets/readme/download-macos.svg" width="280" alt="下载 macOS · DMG"></a>
+  <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/Operations-Agent-macOS-arm64.dmg"><img src="docs/assets/readme/download-macos.svg" width="280" alt="下载 macOS · DMG"></a>
 </p>
 
-<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.1/Operations-Agent-macOS-arm64.dmg">macOS · DMG</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.1.1/SHA256SUMS.txt">SHA-256 校验</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases">全部版本</a></p>
+<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/Operations-Agent-macOS-arm64.dmg">macOS · DMG</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/SHA256SUMS.txt">SHA-256 校验</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases">全部版本</a></p>
 <!-- desktop-downloads:end -->
+
+**从 0.1.1 升级**　请先[备份业务并退出旧版](docs/desktop-install.md#从旧版升级)，再安装「营运智能体」。旧版不会自动获取本次更新。0.3.0 起可在「设置 → 关于与更新」检查新版、下载并校验安装包。
 
 **安装后先试写**　连接文字模型 → 输入主题和读者 → 打开第一篇草稿。无需登录小红书，试写不会发布。模型服务可能收费。[安装说明](docs/desktop-install.md) · [试写示例](#第一次使用) · [源码运行](#源码运行)
 
@@ -197,7 +199,7 @@
 ### 先试写一篇，无需登录小红书
 
 1. **连接 AI。** 在「设置 → AI 服务」选择文字模型，按提示登录或填写服务密钥。[查看配置说明](docs/user-guide.md#1-连接一个-ai-模型)
-2. **写下要求。** 在欢迎页点「先试写一篇」，或打开「工作计划 → 调整每日安排」。在内容方向里填入你自己的主题，也可以套用这句话。
+2. **写下要求。** 在欢迎页点「先试写一篇」，填写主题和读者。已有运营计划时也可以进入「工作计划 → 调整每日安排」。例如，你可以这样写。
 
    > 给【目标读者】写一篇关于【主题】的图文，帮他们解决【具体问题】。用一个真实例子讲清楚做法，把还需要我确认的事实单独列出来。
 
@@ -237,6 +239,8 @@
 <a id="社区与支持"></a>
 
 ## 一起改进营运智能体
+
+遇到问题时，可在「设置 → 关于与更新 → 反馈问题或建议」选择环节、填写描述并复制，再到 GitHub 提交。不会自动上传日志或账号信息。
 
 **你最想把哪件日常工作交给助手，哪一步一定要自己把关？** 欢迎在 [Issues](https://github.com/jihuisoftware/operation-agent/issues) 说说你的场景。分享前请隐去账号和顾客信息。
 
