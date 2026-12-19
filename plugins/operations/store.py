@@ -13,6 +13,7 @@ from .operator_plan_schema import SCHEMA as OPERATOR_SCHEMA
 from .execution.endpoints import TOPIC_SCHEMA as READ_SCHEMA
 from .execution.writes import TOPIC_SCHEMA as WRITE_SCHEMA
 from .execution.observations import SCHEMA as OBSERVATION_SCHEMA
+from .execution.quality import SCHEMA as QUALITY_SCHEMA
 from .worker_rotation import TOPIC_SCHEMA as POLL_SCHEMA
 from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
@@ -57,7 +58,7 @@ CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands B
  INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA
+""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA + QUALITY_SCHEMA
 
 
 def encoded(value):

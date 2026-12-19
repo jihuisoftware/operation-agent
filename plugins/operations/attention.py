@@ -51,7 +51,9 @@ def listing(store, kind, before=0, day='', record=''):
                           'AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 26', (*params, before, before)).fetchall()
         items = [dict(row) for row in rows[:25]]
         if kind == 'unverified':
+            from .execution.quality import annotate
             attach_origins(store, db, items)
+            annotate(db, items)
 
     return {'items': items, 'total': total, 'day': day, 'next': items[-1]['cursor'] if len(rows) > 25 else None}
 

@@ -20,6 +20,12 @@ def read_overview():
     return overview(Store())
 
 
+@router.get("/execution-quality")
+def execution_quality(day: str = ""):
+    from ..execution.quality import report
+    return checked(lambda: report(Store(), day))
+
+
 @router.get('/organized-sources')
 def organized_sources(q: str = '', category: str = '', cursor: int = 0):
     from plugins.operations.organization_catalog import catalog

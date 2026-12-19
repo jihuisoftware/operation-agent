@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { stageLabels } from './blueprint-types'
+import { type Timing, WaitTime } from './execution-quality'
 import { ActionManager } from './management'
 import type { RecordRow } from './types'
 
@@ -16,6 +17,7 @@ export function AttentionPage({ ctx, kind }: { ctx: PluginContext; kind: Attenti
   const day = kind === 'failed_today' ? params.get('day') || '' : ''
 
   const record = kind === 'unverified' ? params.get('record') || '' : ''
+
   return <Items ctx={ctx} day={day} key={kind + day + record} kind={kind} record={record} />
 }
 
@@ -57,12 +59,13 @@ function Items({ ctx, kind, day, record }: { ctx: PluginContext; kind: Attention
       return <article className="space-y-2 rounded border p-3" key={row.id}>
         <p>{labels[String(row.kind)] || String(row.kind)} · {String(row.target_name || row.id)} · {row.state === 'submitted' ? '已提交' : '结果未知'}</p>
         <p className="text-sm">{row.submitted_at ? '提交步骤完成' : '动作创建'} · {formatTimestamp(String(row.submitted_at || row.created))}</p>
+        <WaitTime timing={row.timing as Timing | null | undefined} />
         {Boolean(row.evidence) && <p className="text-sm">{String(row.evidence)}</p>}
         <Button aria-expanded={expanded === row.id} onClick={() => setExpanded(expanded === row.id ? '' : row.id)} variant="outline">查看回执与核对</Button>
-        {Boolean(row.origin) && <Button variant="link" onClick={() => {
+        {Boolean(row.origin) && <Button onClick={() => {
           const params = new URLSearchParams(row.origin as Record<string,string>)
           host.navigate((params.get('tab') === 'published' ? '/content?' : '/interactions?') + params)
-        }}>查看原记录</Button>}
+        }} variant="link">查看原记录</Button>}
         {!row.origin && <pre className="whitespace-pre-wrap text-xs">{String(row.result || '暂无回执')}</pre>}
         {expanded === row.id && <ActionManager ctx={ctx} onError={setError} refresh={refresh} rows={[row]} />}
       </article>

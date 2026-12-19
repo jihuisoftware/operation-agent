@@ -19,13 +19,18 @@ it('pins failed history to the overview day and shows the full reason', async ()
 it('opens the scoped origin without changing the action or sending a request', async () => {
   const {host} = await import('@hermes/plugin-sdk')
   const navigate = vi.spyOn(host,'navigate').mockImplementation(() => {})
+
   const rest = vi.fn(async () => ({total:1,next:null,items:[{
     id:'f-action',kind:'follow',created:'2026-11-26T08:00:00Z',state:'unknown',target_name:'粉丝',
+    timing: { seconds: 420, first_check_seconds: null },
     evidence:'平台未返回确认',origin:{tab:'messages',source:'follow',record:'msg',business_id:'b',topic_id:'t'}
   }]}))
+
   try {
     render(<MemoryRouter initialEntries={['/cron?tab=history&historyView=operations.unverified']}>
       <AttentionPage ctx={{rest} as unknown as PluginContext} kind="unverified"/></MemoryRouter>)
+    await screen.findByText(/已等待 7 分钟/)
+    expect(screen.getByText(/尚无首次核对时间/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button',{name:'查看原记录'}))
     expect(navigate).toHaveBeenCalledWith('/interactions?tab=messages&source=follow&record=msg&business_id=b&topic_id=t')
     expect(rest.mock.calls).toHaveLength(1)

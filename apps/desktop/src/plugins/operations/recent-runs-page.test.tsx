@@ -8,6 +8,45 @@ import { scopedContext } from './workspace-state'
 
 afterEach(cleanup)
 
+it('loads quality on demand and opens the oldest unresolved action in its own topic', async () => {
+  const { host } = await import('@hermes/plugin-sdk')
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const scope = { business_id: 'b', topic_id: 't' }
+  const owner = { connectionId: 'local', profile: 'work' }
+
+  const group = {
+    kind: 'publish', platform: 'xiaohongshu', total: 3, confirmed: 1, claimed: 2, confirmed_claimed: 1,
+    unresolved: 1, submitted: 1, unknown: 0, success_ratio: 0.5, unresolved_ratio: 1 / 3,
+    checks: 1, first_check_median_seconds: 90, queued: 0, executing: 0, cancelled: 1, blocked: 0, failed: 0,
+    takeover: 0, not_found: 0, content_pending: 0, manual: 0, page: 0, late: 1, direct: 0
+  }
+
+  const rest = vi.fn(async (path: string) => path.startsWith('/execution-quality') ? {
+    ...scope, day: '2026-12-20', as_of: '2026-12-20T02:00:00Z', groups: [group],
+    pending: { total: 2, untimed: 1, oldest: { id: 'a&x', seconds: 7200 } }
+  } : { runs: [] })
+
+  const ctx = scopedContext({ rest } as unknown as PluginContext, owner, scope)
+
+  try {
+    render(<MemoryRouter><RecentRunsPage ctx={ctx} /></MemoryRouter>)
+    const summary = screen.getByText('动作结果与核对时延')
+    expect(rest.mock.calls.every(([path]) => path.startsWith('/library/'))).toBe(true)
+    fireEvent.click(summary)
+    await screen.findByText('小红书 · 图文发布')
+    expect(screen.getByText('1 / 2（50%）')).toBeTruthy()
+    expect(screen.getByText('1 / 3（33.3%）')).toBeTruthy()
+    expect(screen.getByText(/迟到回执 1/)).toBeTruthy()
+    expect(screen.getByText(/1 条缺少起始时间/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看等待最久的记录' }))
+    expect(navigate).toHaveBeenCalledWith('/cron?tab=history&historyView=operations.unverified&record=a%26x&business_id=b&topic_id=t')
+    fireEvent.change(screen.getByLabelText('动作日期'), { target: { value: '2026-12-19' } })
+    expect(rest).toHaveBeenLastCalledWith('/execution-quality?day=2026-12-19&business_id=b&topic_id=t', { owner })
+  } finally {
+    navigate.mockRestore()
+  }
+})
+
 it('opens a saved failure, then browses the current topic’s latest and older executions', async () => {
   const failure = { id: 'run:1', stage: 'research', state: 'failed', started: '2026-12-06T12:00:00Z', detail: '采集失败：database is locked' }
   const older = { ...failure, id: 'older', state: 'completed', started: '2026-12-05T10:00:00Z', detail: '已保存两条来源' }

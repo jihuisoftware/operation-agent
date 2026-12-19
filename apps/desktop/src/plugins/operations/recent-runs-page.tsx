@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useSearchParams } from 'react-router'
 
+import { ExecutionQuality } from './execution-quality'
 import { LibraryPage } from './library-page'
 import { Empty } from './overview-ui'
 import { RunRecord } from './run-record'
@@ -17,6 +18,7 @@ export function RecentRunsPage({ ctx }: { ctx: PluginContext }) {
 
   return (
     <section aria-label="最近执行">
+      <ExecutionQuality ctx={ctx} />
       {record && <Button className="ml-4 mt-2" onClick={showAll} size="sm" variant="link">查看全部执行记录</Button>}
       <LibraryPage ctx={ctx} key={record} record={record} section="history">
         {({ runs }) => runs?.length ? runs.map(run => (
