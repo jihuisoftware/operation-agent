@@ -36,6 +36,12 @@
 - [两种页面布局的 Chrome 演练](../../evals/operations_platforms/article.mjs)逐站验证搜索、一次结构示范、两篇独立试跑、第四篇预览与确认入库。正文检查自身没有新增站点请求。敏感内容未返回预览，版式变化冻结正文。
 - [窗口测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)验证演示和试跑不取正文，切页、敏感表单和取消会中断。[后端测试](../../tests/plugins/test_operations_article_lessons.py)验证来源归属、确认后入库、摘要不匹配、规则撤销、额度和版本回退。当前只处理选定路径及纯文字文章，真实站点与更多敏感场景待验。
 
+## 手机网址与网页来源的协同验收
+
+第 2 版「营运收件」在 Android 11 AOSP ATD arm64 专用模拟器上与 Chrome、实际桌面设备会话及隔离私有路由完成[双向顺序联测](../../evals/operations_platforms/android-lab/article.mjs)。同一分享事件重复接收只保留一条，同一网址只关联本机明确确认过的资料。手机先分享时，未入库前保持等待。网址带查询参数时不能共享。演练使用合成 USB 枚举、人工确认和站点，APK 摘要、前台窗口、系统分享、内容提供程序及 SQLite 记录均实际核对。评论线索的两种顺序和弱匹配回归也通过。完整运营及验收 157 文件 1,276 项，桌面相关 110 文件 978 项。
+
+已验证的只是公开网址关联，不能推断手机看到的正文版本、第三方应用登录身份或真实提交结果。多部实体手机、不同厂商系统、USB 与无线网络切换及真实平台仍待验。下方 `66642a3264` 安装包不包含这次新增的文章入口。
+
 ## 本机打包与升级
 
 在独立的 Apple Silicon 工作副本中执行 `bash scripts/build-bundle.sh --variant bundled --compact`。测试应用的包标识为 `com.jihuisoftware.operations.preview`，版本号沿用 0.3.0。下表只对应本次本地构建。文件名附加提交号以区别于公开下载，未上传任何产物。

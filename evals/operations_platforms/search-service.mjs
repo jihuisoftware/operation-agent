@@ -30,6 +30,18 @@ const fixture = [
   'with TestClient(app) as client:',
   '    for line in sys.stdin:',
   '        data=json.loads(line)',
+  '        if "handshake" in data:',
+  '            print(json.dumps([200,dict(scope=dict(business=s["business_id"],topic=s["id"],account=s["account"],epoch=s["run_epoch"]), site=page["id"])]))',
+  '            continue',
+  '        if "phone" in data:',
+  '            result=client.post("/workspaces/phone-articles",params=params,json=data["phone"])',
+  '            print(json.dumps([result.status_code,result.json()]))',
+  '            continue',
+  '        if "linked" in data:',
+  '            from plugins.operations.source_library import detail',
+  '            info=detail(store,data["linked"])',
+  '            print(json.dumps([200,info.get("phone_links")]))',
+  '            continue',
   '        action=data["action"]',
   '        if action != "article_save":',
   '            assert "title" not in data and "text" not in data',
@@ -59,13 +71,17 @@ export async function lessonService(reader, page) {
   let revision = 0
   let sessionKey
   let recent
-  async function api(action, fields = {}) {
-    const binding = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
-    child.stdin.write(JSON.stringify({ action, ...(action === 'status' ? {} : { revision }), ...binding, ...fields }) + '\n')
+  async function send(data) {
+    child.stdin.write(JSON.stringify(data) + '\n')
     const response = await lines.next()
     assert.ok(!response.done, 'Lesson API stopped')
     const [code, result] = JSON.parse(response.value)
     if (code !== 200) throw new Error(result.detail)
+    return result
+  }
+  async function api(action, fields = {}) {
+    const binding = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
+    const result = await send({ action, ...(action === 'status' ? {} : { revision }), ...binding, ...fields })
     if (result.origin) assert.equal(result.origin, page.origin)
     if (result.session) sessionKey = result.session
     revision = result.revision
@@ -104,6 +120,7 @@ export async function lessonService(reader, page) {
     }
   }
   return {
+    send,
     api,
     results: () => recent,
     save: rule => api('save', { rule }),

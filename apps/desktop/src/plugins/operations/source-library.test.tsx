@@ -7,6 +7,30 @@ import { SourceLibrary } from './source-library'
 
 afterEach(cleanup)
 
+it('shows mobile references separately and withdraws only the confirmed record', async () => {
+  const rest = vi.fn(async (path: string, options?: { body?: { action: string } }) => {
+    if (path === '/workspaces/phone-articles') {
+      if (options?.body?.action === 'withdraw') { return {state: 'withdrawn'} }
+
+      return { items: [{id: 'pending', name: '书库', state: 'waiting', received: '2026-12-19T01:00:00Z'}] }
+    }
+
+    return { items: [], topic: '咖啡', total: 0, selected_count: 0, page: 1, total_pages: 1,
+      phone_articles: { account: 'a', epoch: 4, count: 1 } }
+  })
+
+  render(<SourceLibrary ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByText('手机文章线索 · 1 条'))
+  await screen.findByText(/等待从网页确认保存原文/)
+  expect(screen.queryByText('查看匹配资料')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name: '撤回线索'}))
+  expect(rest.mock.calls.some(([, options]) => options?.body?.action === 'withdraw')).toBe(false)
+  fireEvent.click(await screen.findByRole('button', {name: '确认撤回'}))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/workspaces/phone-articles', {
+    method: 'POST', body: { action: 'withdraw', id: 'pending', account: 'a', epoch: 4 }
+  }))
+})
+
 it('shows recorded source metadata without placeholders or stray separators', async () => {
   const rest = vi.fn(async () => ({
     title: '来源详情', text: '正文片段', url: 'https://example.org/a',
@@ -158,12 +182,14 @@ it('folds the source gallery to two rows as its width changes', async () => {
 it('labels a confirmed manual article without displaying the lesson, ticket or account', async () => {
   const rest = vi.fn(async () => ({
     title: '手冲指南', url: 'https://public.example/post/coffee', text: '温杯',
+    phone_links: { devices: 1, shares: 2, latest: '2026-12-19T02:00:00Z' },
     origins: [{ type: 'manual_article', version: 2, query: 'private-word', ticket: 'private-token' }],
     web_observations: { windows: 1, searches: 1, reads: 1, recent: [] }
   }))
 
   render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="source" onClose={vi.fn()} />)
   await screen.findByText('手动确认的公开正文 · 规则版本 2')
+  expect(screen.getByText(/手机分享同一网址 2 次 · 1 个设备标识/)).toBeTruthy()
   expect(screen.getByText('1 个网页窗口 · 搜索发现 1 次 · 读取正文 1 次')).toBeTruthy()
   expect(screen.queryByText(/private-/)).toBeNull()
 })

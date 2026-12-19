@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto'
+
+import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { UsbError, type UsbReply } from './android-usb-types'
+
+export interface ArticleReview {
+  phone: string
+  origin: string
+  topic: string
+  digest: string
+  pin: boolean
+  saving: boolean
+}
+
+interface Binding {
+  origin: string
+  topic: string
+  route: string
+  binding: string
+}
+
+const results = {
+  linked: '已在资料库关联同一网址的公开文章。未核对手机上的正文。',
+  waiting: '已保留手机网址摘要。请在 24 小时内从同一网站确认保存对应文章。',
+  withdrawn: '该线索已撤回，不再登记。'
+}
+
+const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
+const unavailable = '请先选中当前主题并验证网站的搜索与正文规则，确认资料采集已开启。'
+
+function valid(value: Binding | null): value is Binding {
+  return Boolean(value && typeof value.topic === 'string' && value.topic.length <= 160 &&
+    !/[\r\n]/.test(value.topic) && /^https:\/\/[a-z0-9.-]+$/.test(value.origin) &&
+    /^(article|post|item|note|story|docs|p)$/.test(value.route) && /^[0-9a-f]{64}$/.test(value.binding))
+}
+
+export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<UsbReply> {
+  const { caller, device, signal, scope, profile, adb, phone } = ctx
+  const { dispatch, confirmArticle } = caller
+
+  if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
+  const initial = await foreground(ctx)
+
+  if (initial.app.package !== 'org.operations.inbox' || initial.app.version !== '2') {
+    throw new UsbError('请把单个公开文章网址分享给第 2 版「营运收件」，并保持该应用在前台。')
+  }
+
+  const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
+  const path = '/api/plugins/operations/workspaces/phone-articles?' + query
+  const base = { account: scope.account, epoch: scope.epoch, site }
+
+  const post = async (body: { action: string } & Record<string, unknown>) => {
+    ctx.check()
+    const result = await dispatch({ path, method: 'POST', profile, body, timeoutMs: 5000 }, 'local')
+    ctx.check()
+
+    return result
+  }
+
+  const binding = await post({ ...base, action: 'prepare' }).catch(() => null) as Binding | null
+
+  if (!valid(binding)) {throw new UsbError(unavailable)}
+
+  const review = { phone: phone.name, origin: binding.origin, topic: binding.topic, digest: initial.app.digest,
+    pin: ctx.trust.digest !== initial.app.digest, saving: false }
+
+  if (!await confirmArticle(review, signal)) {return cancelled}
+  await ensure(ctx, initial)
+  ctx.trust.digest = initial.app.digest
+  const first = await adb.lessons.article(device, signal)
+  await ensure(ctx, initial)
+
+  if (first.route !== binding.route || first.origin !== createHash('sha256').update(binding.origin).digest('hex')) {
+    throw new UsbError('手机分享的网站或路径类型与所选正文规则不一致。')
+  }
+
+  if (!await confirmArticle({ ...review, pin: false, saving: true }, signal)) {return cancelled}
+  await ensure(ctx, initial)
+  const again = await adb.lessons.article(device, signal)
+  await ensure(ctx, initial)
+
+  if (again.event !== first.event || again.origin !== first.origin || again.address !== first.address || again.route !== first.route) {
+    throw new UsbError('手机共享已变化，请重新确认。')
+  }
+
+  const alias = ctx.registry.deviceAlias(profile, device.serial, 'article:' + site)
+
+  const result = await post({ ...base, ...first, action: 'receive', binding: binding.binding, device: alias })
+    .catch(() => null) as { state: keyof typeof results } | null
+
+  if (!result || !Object.hasOwn(results, result.state)) {
+    throw new UsbError('无法确认是否已登记，请先在来源素材库核对手机文章线索。')
+  }
+
+  return { kind: 'reference', message: results[result.state] }
+}

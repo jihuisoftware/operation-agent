@@ -50,10 +50,12 @@ def reuse(store, identity, body):
 
 
 def catalog(store, query="", cursor=0, *, page=None):
+    from .phone_articles import catalog as phone_catalog
     version, policy = store.policy()
     selected = pins(store, policy["topic"])
     with store.connection() as db:
         db.execute("BEGIN")
+        articles = phone_catalog(store, db)
         condition = "kind='source' AND (?='' OR instr(lower(data),lower(?))>0)"
         total = db.execute("SELECT count(*) FROM objects WHERE " + condition, (query, query)).fetchone()[0]
         total_pages = max(1, (total + 23) // 24)
@@ -76,13 +78,14 @@ def catalog(store, query="", cursor=0, *, page=None):
         item = json.loads(row["data"])
         items.append({**{k: item.get(k) for k in ("title", "url", "summary", "author", "published_at", "collected_at", "day", "state", "error", "scope_topic")},
                       "id": row["id"],"cleanup_reason": "" if row['id'] in selected or row['id'] in cited else cleanup_reason(item,today), "excerpt": item.get("text", "")[:500], "images": item.get("images", []), "selected": row["id"] in selected})
-    return {"blocked":blocked,"version": version, "topic": policy["topic"], "total": total, "selected_count": len(selected),
+    return {**articles, "blocked":blocked,"version": version, "topic": policy["topic"], "total": total, "selected_count": len(selected),
             "page": page, "total_pages": total_pages,
             "latest_collection": json.loads(latest[0]) if latest else None, "items": items, "next_cursor": rows[23]["rowid"] if len(rows) > 24 else None}
 
 
 def detail(store, identity):
     from .execution.observations import summary
+    from .phone_articles import summary as phone_summary
 
     with store.connection() as db:
         db.execute("BEGIN")
@@ -94,7 +97,11 @@ def detail(store, identity):
             "WHERE kind='content' AND EXISTS (SELECT 1 FROM json_each(objects.data,'$.source_ids') WHERE value=?) "
             "ORDER BY created DESC LIMIT 30", (identity,))]
         history = summary(db, identity)
+        phone = phone_summary(store, db, identity)
     source = json.loads(row[0])
+    source.pop("phone_links", None)
+    if phone:
+        source["phone_links"] = phone
     source.pop("web_observations", None)
     if history:
         source["web_observations"] = history

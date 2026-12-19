@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises'
 
 import { type BrowserWindow, dialog } from 'electron'
 
+import type { ArticleReview } from './android-article'
 import type { LessonReview } from './android-lesson'
 import { lab } from './android-lesson-adb'
 import type { ReferenceReview } from './android-reference'
@@ -86,6 +87,25 @@ async function verifyApk(win: BrowserWindow, name: string, digest: string | unde
   }
 
   return !signal.aborted
+}
+
+export async function confirmArticle(win: BrowserWindow, profile: string, review: ArticleReview, signal: AbortSignal) {
+  const result = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '手机公开文章',
+    message: review.saving ? '将这条手机线索关联到当前主题？' : '核对手机主动分享的公开文章？',
+    detail: [
+      review.phone + ' · 配置 ' + profile + ' · ' + review.topic,
+      review.origin,
+      review.saving ? '请在手机确认网址。电脑只保存摘要，优先关联已保存的同址资料。未匹配时可在 24 小时内关联后续确认入库的原文。不会打开链接或代你发布。'
+        : '只向「营运收件」读取本条网址摘要、路径类型和本次编号，不读取文章正文。',
+      ...(review.pin ? ['请在下一步选择可信的本地「营运收件」APK，以核对安装包。'] : [])
+    ].join('\n'),
+    buttons: ['取消', review.saving ? '确认登记' : '核对一次'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  if (result.response !== 1 || signal.aborted) {return false}
+
+  return !review.pin || verifyApk(win, '营运收件', review.digest, signal)
 }
 
 export async function confirmReference(win: BrowserWindow, profile: string, review: ReferenceReview, signal: AbortSignal) {

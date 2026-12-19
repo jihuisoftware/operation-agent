@@ -1,6 +1,6 @@
 # 营运收件 · Android 开发版
 
-这是可选的本地分享入口。配对、接管和预览可以独立使用。收件应用仅接收用户选中的一条小红书公开笔记线索，不后台监听系统通知，不读剪贴板，不请求网络权限。它没有登录平台、审核或发送回复的能力。
+这是可选的本地分享入口。第 2 版可接收用户选中的小红书公开评论线索或一条公开文章地址。它不后台监听系统通知，不读剪贴板，不请求网络权限，不能登录平台、审核或发送回复。旧版收件应用的评论接口仍可用。
 
 ## 构建与操作
 
@@ -16,6 +16,12 @@ bash scripts/build/android-test-apk.sh share
 
 「允许电脑读取本条线索」会冻结本次输入，最多开放 90 秒。已经获得系统调试权限的电脑可在此时读取这条记录。失焦、进入后台、超时或手动清空会停止共享。桌面在正式登记前核验已确认的应用、前台窗口、同一个分享事件、当前运营范围及网页登录观察。账号 ID 来自人工输入，不能证明手机上的第三方应用实际登录身份。参见[使用说明](../../docs/user-guide.md#接收手机公开评论线索开发版)。
 
+## 分享公开文章
+
+把单条 HTTPS 网址通过系统分享给「营运收件」，在手机上核对后点「允许电脑核对公开文章」。仅接受小写 ASCII 域名、默认端口和单段作品编号的公开详情路径，不能带账号、参数、片段或其他文字。可识别的前缀为 `article`、`post`、`item`、`note`、`story`、`docs` 和 `p`。
+
+电脑在单独的文章接口接收两个 SHA-256 摘要、路径类型与随机事件编号。评论接口不能读取这些字段。摘要可用于比对已知网址，仍应按敏感数据管理。应用不读取该网址指向的内容。桌面端另有应用核验和登记确认，详见[操作指南](../../docs/user-guide.md#从手机分享公开文章开发版)。
+
 ## 离线联测
 
 复用[教学场的专用模拟器配置](../../evals/operations_platforms/android-lab/README.md#专用模拟器验收)。在单独的临时环境中准备 Android 11 AOSP ATD 和指定 ADB 端口，确认模拟器名称 `OPLessonATD`、序列号 `emulator-5676`、启动完成及项目测试环境的 `HERMES_PYTHON`。将 `APK` 指向本次的 `share.apk`。从仓库根目录使用 Node 22。
@@ -23,10 +29,13 @@ bash scripts/build/android-test-apk.sh share
 ```sh
 adb -P 17431 -s emulator-5676 install -t "$APK"
 node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
+node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
 adb -P 17431 -s emulator-5676 emu kill
 adb -P 17431 kill-server
 ```
 
-脚本核对 APK 摘要和目标模拟器，再向应用发送合成分享，填写虚构账号。手机先到与网页先到各生成一条消息、两个来源，缺评论编号的线索不入自动处理队列。测试使用真实 Android Activity、内容提供程序、桌面手机会话、私有 HTTP 接口和隔离业务库。模拟 USB 枚举、确认弹窗、网页登录观察、方案生成、人工审批和网页内容。实际运行收件解析、审批与提交许可逻辑，并只在 JSDOM 合成页面验证每条消息一次回复和结果回读。不会连接真实平台。
+两项脚本都核对 APK 摘要和目标模拟器，使用真实 Android Activity、内容提供程序、桌面手机会话、私有 HTTP 接口和隔离业务库。USB 枚举和确认弹窗为测试输入。不会连接真实平台。
+
+评论演练在合成网页验证相反到达顺序，缺评论编号的第三条只进入人工列表。每条完整消息在 JSDOM 页面仅产生一次已批准的回复。文章演练还需要本机的 Chrome，会依次验证手机先分享和网页先保存。重复接收、带查询参数的地址和未允许读取的页面均不能增加记录。
 
 系统接口依据 Android 的[接收用户分享内容](https://developer.android.com/develop/ui/compose/sharing/receive)和[内容提供程序权限](https://developer.android.com/guide/topics/providers/content-provider-creating)说明实现。分享入口与教学场使用不同的应用包和内容提供程序，教学场不能作为真实线索来源。

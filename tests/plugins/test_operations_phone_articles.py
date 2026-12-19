@@ -1,0 +1,137 @@
+"""Opt-in correlation of public addresses. A phone share cannot supply prose or authorize a fetch."""
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+import pytest
+
+from plugins.operations import search_lesson_access, source_library
+from plugins.operations.recycle import change
+from tests.plugins import test_operations_article_lessons as articles
+from tests.plugins.test_operations_article_observations import save
+from tests.plugins.test_operations_recycle_materials import remove
+
+lesson = articles.lesson
+ORIGIN = "https://public.example.org"
+
+
+def digest(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def api(lesson, action="list", code=200, **values):
+    _, _, context, client, base, scope = lesson
+    body = {"action": action, "account": context["account"], "epoch": context["epoch"], **values}
+    if action in ("prepare", "receive"):
+        body.setdefault("site", context["site"])
+    response = client.post(base + "/phone-articles", params=scope, json=body)
+    assert response.status_code == code, response.text
+    return response.json()
+
+
+def record(lesson, **values):
+    grant = api(lesson, "prepare")
+    assert grant["origin"] == ORIGIN and grant["route"] == "post"
+    return {"binding": grant["binding"], "event": str(uuid4()), "device": "b" * 64,
+            "origin": digest(ORIGIN), "route": "post", "address": digest(ORIGIN + articles.PATH), **values}
+
+
+@pytest.mark.parametrize("phone_first", [False, True])
+def test_phone_and_web_share_one_public_address_in_either_order(lesson, phone_first):
+    call, store, link = articles.verified(lesson)
+    body = record(lesson)
+    if phone_first:
+        assert api(lesson, "receive", **body)["state"] == "waiting"
+        row, = api(lesson)["items"]
+        assert row["state"] == "waiting" and not row.get("source_id")
+        assert not store.objects("source")
+    key = save(call, link)
+    result = api(lesson, "receive", **body)
+    assert result == {"state": "linked"}
+    assert api(lesson, "receive", **body) == result
+    second = record(lesson, device="c" * 64)
+    assert api(lesson, "receive", **second) == result
+    for item in api(lesson)["items"]:
+        assert item["state"] == "linked" and item["source_id"] == key
+    details = source_library.detail(store, key)
+    assert details["phone_links"]["shares"] == details["phone_links"]["devices"] == 2
+    assert len(store.objects("source")) == 1
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands").fetchone()
+        assert not db.execute("SELECT 1 FROM actions").fetchone()
+        assert db.execute("SELECT count(*) FROM directory.charges WHERE kind='source'").fetchone()[0] == 1
+    for secret in (body["event"], body["address"], body["device"], second["device"], body["binding"]):
+        assert secret not in json.dumps([details, api(lesson)])
+    first = api(lesson)["items"][0]
+    assert api(lesson, "withdraw", id=first["id"])["state"] == "withdrawn"
+    assert source_library.detail(store, key)["phone_links"]["shares"] == 1
+    assert api(lesson, "receive", **second)["state"] == "withdrawn"
+
+
+def test_wrong_site_changed_rule_raw_fields_and_rebound_events_fail_closed(lesson):
+    call, store, _ = articles.verified(lesson)
+    body = record(lesson)
+    for extra in ({"origin": digest("https://other.example")}, {"route": "note"},
+                  {"url": ORIGIN + articles.PATH}, {"title": "正文"}, {"address": "bad"}, {"epoch": True}):
+        api(lesson, "receive", code=400, **{**body, **extra})
+    assert not api(lesson)["items"]
+    assert api(lesson, "receive", **body)["state"] == "waiting"
+    for extra in ({"device": "c" * 64}, {"address": "b" * 64}):
+        api(lesson, "receive", code=400, **{**body, **extra})
+    status = call("status")
+    binding = {k: lesson[2][k] for k in ("site", "account", "epoch")}
+    search_lesson_access.change(store, dict(**binding, version=1, revision=status["revision"], action="pause"))
+    api(lesson, "receive", code=400, **body)
+    search_lesson_access.change(store, dict(**binding, version=1, revision=status["revision"] + 1, action="resume"))
+    api(lesson, "receive", code=400, **body)
+    assert not store.objects("source")
+
+
+def test_stale_consent_cannot_link_a_future_source_or_leak_to_other_topic(lesson):
+    call, store, _ = articles.verified(lesson)
+    api(lesson, "receive", **record(lesson))
+    version, policy = store.policy()
+    store.configure({**policy, "paused": True}, version)
+    store.configure(policy, version + 1)
+    key = save(call, articles.search(call))
+    assert "phone_links" not in source_library.detail(store, key)
+    assert api(lesson)["items"][0]["state"] == "expired"
+    other = store.workspace.create("另一个主题", business=store.scope["business_id"])
+    _, _, context, client, base, scope = lesson
+    result = client.post(base + "/phone-articles", params={**scope, "topic_id": other["topic_id"]},
+                         json={"action": "list", "epoch": context["epoch"], "account": context["account"]})
+    assert result.status_code == 200 and result.json() == {"items": []}
+
+
+def test_recycled_article_hides_links_and_purge_withdraws_them(lesson):
+    call, store, link = articles.verified(lesson)
+    key = save(call, link)
+    body = record(lesson)
+    assert api(lesson, "receive", **body)["state"] == "linked"
+    recycled = remove(store, "source", [key])
+    row, = api(lesson)["items"]
+    assert row["state"] == "unavailable" and "source_id" not in row
+    change(store.workspace, {"action": "purge", "confirmed": True, "id": recycled})
+    assert not api(lesson)["items"]
+    assert api(lesson, "receive", **body)["state"] == "withdrawn"
+
+
+def test_only_a_scoped_confirmation_can_link_existing_text_even_if_a_source_claims_same_url(lesson):
+    call, store, link = articles.verified(lesson)
+    store.put("source", {"url": ORIGIN + articles.PATH, "visibility": "public", "title": "无关联记录",
+                         "origins": [{"type": "manual_article", "version": 1}], "text": "不能按标题猜测"}, "older")
+    assert api(lesson, "receive", **record(lesson))["state"] == "waiting"
+    assert "phone_links" not in source_library.detail(store, "older")
+    key = save(call, link)
+    assert source_library.detail(store, key)["phone_links"]["shares"] == 1
+    assert source_library.catalog(store)["phone_articles"]["count"] == 1
+    call("article_forget", session=link["session"], revision=link["revision"])
+    assert not api(lesson)["items"]
+    assert "phone_links" not in source_library.detail(store, key)
+    link = articles.search(call)
+    articles.teach(call, link)
+    for path in ("/post/book", "/post/tea"):
+        articles.inspect_page(call, link, path, "trial")
+    assert api(lesson, "receive", **record(lesson))["state"] == "waiting"
+    assert save(call, link) == key
+    assert api(lesson)["items"][0]["source_id"] == key

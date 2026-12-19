@@ -105,6 +105,35 @@ it('binds a lesson to the selected site and offers only verification after a mis
   })
 })
 
+it('asks the host to read an article only for a selected site without sending a URL from the renderer', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'article') { return { kind: 'reference', message: '已关联同址资料' } }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup('https://example.org', true)
+  fireEvent.click(await screen.findByText('连接手机'))
+  fireEvent.click(await screen.findByText('检查 USB 设备'))
+  fireEvent.click(await screen.findByText('只读连接'))
+  fireEvent.click(await screen.findByText('接收手机公开文章'))
+  const receive = screen.getByRole('button', { name: '核对手机文章' }) as HTMLButtonElement
+  expect(receive.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText(/正文所属网站/), { target: { value: 'manual-1' } })
+  expect(invoke.mock.calls.some(([request]) => request.action === 'article')).toBe(false)
+  fireEvent.click(receive)
+  await screen.findByText('已关联同址资料')
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'article', connectionId: 'local', profile: 'one',
+    site: 'manual-1', scope: { business: 'b', topic: 't', account: 'a', epoch: 7 }, ticket: 'current' })
+})
+
 it('finds a pending phone receipt and opens the matching site without repeating the action', async () => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
 

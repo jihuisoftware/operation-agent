@@ -79,7 +79,7 @@ export interface PhoneLessonState {
 }
 
 export type CopyAction = 'export' | 'copies' | 'recheckCopy'
-export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article'
 
 export interface UsbRequest {
   action: UsbAction
@@ -89,6 +89,7 @@ export interface UsbRequest {
   asset?: PhoneAsset
   scope?: PhoneScope
   lesson?: PhoneLesson
+  site?: string
   sites?: string[]
   address?: string
   code?: string

@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from '@playwright/test'
 import { lessonService } from './search-service.mjs'
+import { phoneArticle } from './android-lab/article.mjs'
+
+const [sdk, apk] = process.argv.slice(2)
 
 const bundle = await build({
   stdin: {
@@ -53,17 +56,40 @@ async function exercise(browser, layout) {
     const { rule } = await reader.demonstrateSearch(session)
     await service.save(rule)
     for (const keyword of ['abc', 'def', '选集']) await service.search(rule, keyword)
-    const recent = service.results()
+    let recent = service.results()
     const run = async mode => reader.inspectArticle(session, recent, mode, await api('status'), api)
     for (const id of ['demo', 'a', 'b', 'public']) {
+      if (sdk && id === 'public' && layout === 'article') {
+        await phoneArticle(sdk, apk, service, origin, true)
+        await service.search(rule, '选集')
+        recent = service.results()
+      }
       await page.getByRole('link', { name: id, exact: true }).click()
-      const before = requests.length
+      let before = requests.length
       if (id === 'public') {
         let sample = await run('read')
         assert.deepEqual(sample.preview.text, text)
         assert.equal(sample.preview.title, title)
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
+        if (sdk) {
+          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false)
+          const linked = await service.send({ linked: saved.source_id })
+          assert.equal(linked.shares, 1)
+          assert.equal(linked.devices, 1)
+          // There is no periodic renderer heartbeat in this fixture. A slow
+          // emulator can outlast the web session. Never reuse its old grant.
+          const active = await api('status')
+          if (active.session !== sample.result.session) {
+            await assert.rejects(run('read'), /重新搜索/)
+            assert.equal(requests.length, before)
+            await page.goBack()
+            await service.search(rule, '选集')
+            recent = service.results()
+            await page.getByRole('link', { name: id, exact: true }).click()
+            before = requests.length
+          }
+        }
         await page.evaluate(() => { document.querySelector('p').textContent = '这是演练页的登录验证码 012345，仅用于验证不回传敏感文本。' })
         await assert.rejects(run('read'), /敏感/)
         assert.equal(seen.at(-1), null)

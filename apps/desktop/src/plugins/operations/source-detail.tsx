@@ -12,6 +12,7 @@ interface WebObservations {
 }
 
 export interface Source {
+  phone_links?: { shares: number; devices: number; latest: string }
   web_observations?: WebObservations
   cleanup_reason?:string
   day?:string
@@ -188,6 +189,9 @@ export function SourceDetail({
             </div>
             <SourceMetadata source={source} />
             {source.web_observations && <WebHistory history={source.web_observations} />}
+            {source.phone_links && <p className="text-xs text-muted-foreground">
+              手机分享同一网址 {source.phone_links.shares} 次 · {source.phone_links.devices} 个设备标识 · 最近 {formatTimestamp(source.phone_links.latest)}。仅核对网址，手机正文未读取。
+            </p>}
             {source.truncated && (
               <p className="text-sm text-muted-foreground">
                 正文已截取，原提取结果约 {source.original_chars} 字符；分析仅依据当前保存的片段。

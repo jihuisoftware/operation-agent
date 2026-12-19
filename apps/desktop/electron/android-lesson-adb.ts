@@ -30,6 +30,15 @@ export function phoneLessonReader(run: Run) {
   }
 
   return {
+    async article(device: UsbTransport, signal: AbortSignal) {
+      const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/article'], 512)
+      const match = /^Row: 0 reference=a1\.([a-f0-9-]{36})\.([0-9a-f]{64})\.(article|post|item|note|story|docs|p)\.([0-9a-f]{64})$/.exec(value)
+
+      if (!match || !nonce.test(match[1])) {throw new UsbError('没有可用的文章线索。请在手机上允许核对，并保持营运收件在前台。')}
+      const [, event, origin, route, address] = match
+
+      return { event, origin, route, address }
+    },
     async reference(device: UsbTransport, signal: AbortSignal) {
       const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'], 512)
       const match = /^Row: 0 reference=v1\.([a-f0-9-]{36})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{0,80})$/.exec(value)

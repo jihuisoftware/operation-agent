@@ -1,14 +1,16 @@
 import { Badge, Button, Codicon, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { useMaterialRemoval, ExcludedSources } from './material-removal'
 import { CollectionSummary, type CollectionSummaryData } from './collection-summary'
+import { ExcludedSources, useMaterialRemoval } from './material-removal'
+import { type ArticleSummary, PhoneArticleLinks } from './phone-article-links'
 import { type Source, SourceDetail } from './source-detail'
 import { ReferencePreview } from './source-image-preview'
 import { SourcePagination } from './source-pagination'
 import { WorkspaceReferences } from './workspace-references'
 
 interface Catalog {
+  phone_articles?: ArticleSummary
   blocked?: string[]
   latest_collection?: CollectionSummaryData | null
   version: number
@@ -37,10 +39,12 @@ export function SourceLibrary({
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [selected, setSelected] = useState<string | null>(initialSelected)
+
   const reload = () => {
     setSelected(null)
     setRevision(n => n + 1)
   }
+
   const removal = useMaterialRemoval({
     ctx,
     kind: 'source',
@@ -48,6 +52,7 @@ export function SourceLibrary({
     refresh: reload,
     disabled: pending
   })
+
   useEffect(() => {
     let disposed = false
     let busy = false
@@ -114,6 +119,9 @@ export function SourceLibrary({
   return (
     <section aria-label="来源素材库" className="space-y-5">
       <WorkspaceReferences ctx={ctx} />
+      {data?.phone_articles && <PhoneArticleLinks ctx={ctx} info={data.phone_articles}
+        key={data.phone_articles.account + ':' + data.phone_articles.epoch}
+        refresh={reload} select={setSelected} />}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Codicon name="library" />

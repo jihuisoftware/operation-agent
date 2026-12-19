@@ -27,7 +27,7 @@ def _hash(lesson, value):
     return hashlib.sha256((lesson["salt"] + value).encode()).hexdigest()
 
 
-def _scope(store, db, session):
+def scope_stamp(store, db, session):
     business = store.scope["business_id"]
     account = store.scope["account"]
     version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
@@ -38,11 +38,11 @@ def _scope(store, db, session):
 def bind_search(store, db, lesson):
     pending = lesson["pending"]
     if pending.get("mode") == "search":
-        pending["scope"] = _scope(store, db, pending["session"])
+        pending["scope"] = scope_stamp(store, db, pending["session"])
 
 
 def remember(store, db, lesson, pending, ids):
-    if ids and pending.get("scope") == _scope(store, db, pending["session"]):
+    if ids and pending.get("scope") == scope_stamp(store, db, pending["session"]):
         lesson["recent"] = {"scope": pending["scope"], "expires": time.time() + 300, "observed": now_iso(),
                             "token": _hash(lesson, pending["id"]), "items": [_hash(lesson, key) for key in ids]}
 
@@ -151,11 +151,13 @@ def _confirm(store, db, lesson, body, origin, recent, window):
         raise ValueError(STALE)
     if save:
         from .execution.observations import Observation, attach
+        from .phone_articles import link
 
         if decision["digest"] != article_sources.fingerprint(body):
             raise ValueError("预览内容变化，请重新读取")
         url = origin + body["path"]
         identity = article_sources.save(store, db, url, body, lesson["article"]["version"])
+        link(store, db, body["site"], body["revision"], url, identity)
         # Only confirmed previews contribute evidence. The scoped session also
         # binds the originating search to this same endpoint generation.
         attach(db, identity, url,
@@ -198,7 +200,7 @@ def handle(store, db, lesson, body, window, session, origin):
         return {}, True
     recent = lesson.get("recent")
     if (not recent or not recent.get("observed") or recent["expires"] <= time.time() or not isinstance(body["search"], str)
-            or recent["token"] != _hash(lesson, body["search"]) or _scope(store, db, session) != recent["scope"]):
+            or recent["token"] != _hash(lesson, body["search"]) or scope_stamp(store, db, session) != recent["scope"]):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)

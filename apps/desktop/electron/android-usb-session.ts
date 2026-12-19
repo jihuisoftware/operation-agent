@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { type ArticleReview, phoneArticle } from './android-article'
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
 import { assetInput, copyHistory, type ExportReview, locationOf, transferAsset } from './android-export'
@@ -30,6 +31,7 @@ interface Session {
 }
 
 export interface UsbCaller {
+  confirmArticle?: (review: ArticleReview, signal: AbortSignal) => Promise<boolean>
   confirmReference?: (review: ReferenceReview, signal: AbortSignal) => Promise<boolean>
   confirmLesson?: (review: LessonReview, signal: AbortSignal) => Promise<boolean>
   dispatch?: DeviceDispatch
@@ -68,21 +70,34 @@ function startsSession(request: UsbRequest) {
   return ['list', 'wifi', 'pair'].includes(request.action) || libraryHistory(request)
 }
 
-function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
-  profile: string, connectionId: 'local'): UsbRequest | null {
-  if (action === 'recoveries' && size === 6) {
-    const scope = controlScope(body.scope)
+function scopedRequest(body: Record<string, unknown>, action: unknown, ticket: string, profile: string,
+  connectionId: 'local'): UsbRequest | null {
+  const scope = controlScope(body.scope)
+
+  if (!scope) {return null}
+
+  if (action === 'article' && typeof body.site === 'string' && /^manual-[a-f0-9]{32}$/.test(body.site)) {
+    return { action, profile, connectionId, ticket, scope, site: body.site }
+  }
+
+  if (action === 'recoveries') {
     const sites = recoverySites(body.sites)
 
-    return scope && sites && { action, profile, connectionId, ticket, scope, sites }
+    return sites && { action, profile, connectionId, ticket, scope, sites }
   }
 
-  if (action === 'lesson' && size === 6) {
-    const scope = controlScope(body.scope)
+  if (action === 'lesson') {
     const lesson = lessonInput(body.lesson)
 
-    return scope && lesson && { action, profile, connectionId, ticket, scope, lesson }
+    return lesson && { action, profile, connectionId, ticket, scope, lesson }
   }
+
+  return null
+}
+
+function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
+  profile: string, connectionId: 'local'): UsbRequest | null {
+  if (size === 6) {return scopedRequest(body, action, ticket, profile, connectionId)}
 
   if ((action === 'pause' || action === 'reference') && size === 5) {
     const scope = controlScope(body.scope)
@@ -342,6 +357,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (request.action === 'reference') { return phoneReference(ctx) }
 
+    if (request.action === 'article' && request.site) { return phoneArticle(ctx, request.site) }
+
     if (request.action === 'recoveries' && request.sites) { return recoveries(ctx, request.sites) }
 
     if (!request.lesson) { throw new UsbError(invalid) }
@@ -373,7 +390,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return manual(caller, request, session, signal)
     }
 
-    if (['lesson', 'recoveries', 'reference'].includes(request.action)) { return appAction(caller, request, session, signal) }
+    if (['lesson', 'recoveries', 'reference', 'article'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
     if (request.action === 'verify' || copyAction(request.action)) {
       if (!registry || (request.action !== 'verify' && !request.asset)) { throw new UsbError(invalid) }

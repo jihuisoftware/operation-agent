@@ -15,6 +15,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,10 +27,14 @@ import java.util.regex.Pattern;
 public final class ShareActivity extends Activity {
     private static final Pattern LINK = Pattern.compile(
         "(?:^|\\s)https://www\\.xiaohongshu\\.com/(?:explore|discovery/item)/([A-Za-z0-9_-]{1,80})(?=[?#\\s]|$)");
+    private static final Pattern ARTICLE = Pattern.compile(
+        "(https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})"
+        + "/(article|post|item|note|story|docs|p)/[A-Za-z0-9_-]{1,80}/?");
     static ShareActivity current;
     private LinearLayout form;
     private EditText account, post, comment;
-    private TextView status;
+    private TextView status, heading, help, privacy;
+    private String article;
     private Button share;
     private String record;
     private long deadline;
@@ -76,15 +84,16 @@ public final class ShareActivity extends Activity {
         scroll.addView(form);
         setContentView(scroll);
         label("营运收件", 26);
-        label("小红书 · 公开评论", 18);
-        label("请核对收件账号和笔记编号。没有评论编号时只登记人工线索。不要填写密码、验证码、私信或分享口令。", 15);
+        heading = label("", 18);
+        help = label("", 15);
+        help.setSaveEnabled(false);
         account = field("收件账号 ID");
         post = field("笔记编号");
         comment = field("评论编号（可选）");
         share = button("允许电脑读取本条线索", this::expose);
         button("停止并清空", this::clear);
         status = label("", 16);
-        label("仅在当前页面开放 90 秒。获调试授权的电脑可读取这三个编号。回到后台会停止共享，应用不会上传或回复。", 14);
+        privacy = label("", 14);
         receive(getIntent());
     }
 
@@ -99,6 +108,13 @@ public final class ShareActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(intent.getAction()) || !"text/plain".equals(intent.getType())) return;
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (text != null && text.length() <= 4096) {
+            String single = text.trim();
+            if (single.length() <= 400 && ARTICLE.matcher(single).matches()) {
+                article = single;
+                showMode();
+                status.setText("请核对网址，确认内容公开后再允许电脑读取。");
+                return;
+            }
             Matcher matches = LINK.matcher(text);
             if (matches.find()) {
                 String id = matches.group(1);
@@ -117,8 +133,40 @@ public final class ShareActivity extends Activity {
             && !getSystemService(KeyguardManager.class).isDeviceLocked();
     }
 
+    private void showMode() {
+        boolean linking = article != null;
+        heading.setText(linking ? "公开文章 · 核对网址" : "小红书 · 公开评论");
+        help.setText(linking ? article : "请核对收件账号和笔记编号。没有评论编号时只登记人工线索。不要填写密码、验证码、私信或分享口令。");
+        int visibility = linking ? View.GONE : View.VISIBLE;
+        account.setVisibility(visibility);
+        post.setVisibility(visibility);
+        comment.setVisibility(visibility);
+        share.setText(linking ? "允许电脑核对公开文章" : "允许电脑读取本条线索");
+        privacy.setText(linking
+            ? "已获调试授权的电脑可以在 90 秒内读取站点及网址摘要、路径类型和本次编号。不会打开链接或读取正文。"
+            : "仅在当前页面开放 90 秒。获调试授权的电脑可读取这三个编号。回到后台会停止共享，应用不会上传或回复。");
+    }
+
+    private static String digest(String value) {
+        try {
+            byte[] raw = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder text = new StringBuilder();
+            for (byte part : raw) text.append(String.format(Locale.ROOT, "%02x", part & 255));
+            return text.toString();
+        } catch (NoSuchAlgorithmException missing) {
+            throw new IllegalStateException(missing);
+        }
+    }
+
     private void expose() {
         if (!ready() || record != null) return;
+        if (article != null) {
+            Matcher match = ARTICLE.matcher(article);
+            if (!match.matches()) return;
+            display(String.join(".", "a1", UUID.randomUUID().toString(),
+                digest(match.group(1)), match.group(2), digest(article)));
+            return;
+        }
         String owner = account.getText().toString().trim();
         String note = post.getText().toString().trim();
         String reply = comment.getText().toString().trim();
@@ -127,7 +175,11 @@ public final class ShareActivity extends Activity {
             status.setText("请只填写编号，限 80 个英文字母、数字、下划线或短横线。");
             return;
         }
-        record = String.join(".", "v1", UUID.randomUUID().toString(), owner, note, reply);
+        display(String.join(".", "v1", UUID.randomUUID().toString(), owner, note, reply));
+    }
+
+    private void display(String value) {
+        record = value;
         deadline = SystemClock.elapsedRealtime() + 90000;
         editable(false);
         status.setText("正在展示本条线索，请到电脑的「连接手机」中接收。");
@@ -146,6 +198,8 @@ public final class ShareActivity extends Activity {
     private void clear() {
         status.removeCallbacks(expire);
         record = null;
+        article = null;
+        showMode();
         editable(true);
         account.setText("");
         post.setText("");
@@ -153,8 +207,9 @@ public final class ShareActivity extends Activity {
         status.setText("未共享");
     }
 
-    String snapshot() {
-        return ready() && record != null && SystemClock.elapsedRealtime() < deadline ? record : "closed";
+    String snapshot(boolean wantArticle) {
+        return ready() && record != null && wantArticle == (article != null)
+            && SystemClock.elapsedRealtime() < deadline ? record : "closed";
     }
 
     @Override protected void onResume() {

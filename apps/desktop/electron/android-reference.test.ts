@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -12,18 +12,22 @@ import { createUsbSession, type UsbCaller, usbRequest } from './android-usb-sess
 const scope = { business: 'a'.repeat(32), topic: 'b'.repeat(32), account: 'c'.repeat(32), epoch: 5 }
 const base = { profile: 'work', connectionId: 'local' as const }
 const dirs: string[] = []
+const site = 'manual-' + 'd'.repeat(32)
+const origin = 'https://books.example'
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }) }
 })
 
-async function fixture() {
+async function fixture(article = false) {
   const dir = mkdtempSync(path.join(tmpdir(), 'phone-reference-'))
   dirs.push(dir)
 
   const state = {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
-    event: randomUUID() as string, comment: 'original', active: true, queries: 0
+    event: randomUUID() as string, comment: 'original', active: true, queries: 0,
+    version: article ? '2' : '1', address: hash(origin + '/post/demo')
   }
 
   const file = '/data/app/~~abc==/org.operations.inbox-xyz==/base.apk'
@@ -46,9 +50,17 @@ async function fixture() {
       return Buffer.from('mCurrentFocus=Window{' + state.window + ' u0 ' + state.app + '/.Main}\nmFocusedApp=ActivityRecord{a u0 ' + state.app + '/.Main t1}')
     }
 
-    if (args[3] === 'pm') { return Buffer.from('package:' + file + '=' + state.app + ' versionCode:1  installer=null') }
+    if (args[3] === 'pm') { return Buffer.from('package:' + file + '=' + state.app + ' versionCode:' + state.version + '  installer=null') }
 
     if (args[3] === 'sha256sum') { return Buffer.from(state.digest + '  ' + file) }
+
+    if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/article') {
+      state.queries++
+      const result = Buffer.from('Row: 0 reference=a1.' + state.event + '.' + hash(origin) + '.post.' + state.address)
+      buffers.push(result)
+
+      return result
+    }
 
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/current') {
       state.queries++
@@ -62,6 +74,8 @@ async function fixture() {
   }
 
   const dispatch = vi.fn<NonNullable<UsbCaller['dispatch']>>(async request => {
+    if (article && request.body?.action === 'prepare') { return { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' } }
+
     if (request.body?.action === 'prepare') { return { principal: 'owner', version: 3 } }
 
     return { state: 'linked' }
@@ -69,7 +83,8 @@ async function fixture() {
 
   const confirmReference = vi.fn<NonNullable<UsbCaller['confirmReference']>>(async () => true)
   const manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => path.join(dir, 'phones.json')))
-  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference }
+  const confirmArticle = vi.fn(async () => true)
+  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle }
   const list = await manager.invoke(caller, { ...base, action: 'list' })
 
   if (list.kind !== 'devices') { throw new Error('no device') }
@@ -77,8 +92,51 @@ async function fixture() {
   await manager.invoke(caller, { ...base, action: 'open', ticket })
   const receive = () => manager.invoke(caller, { action: 'reference', ...base, ticket, scope })
 
-  return { state, receive, confirmReference, buffers, dispatch }
+  const share = () => manager.invoke(caller, { action: 'article', ...base, ticket, scope, site })
+
+  return { state, receive, share, confirmArticle, confirmReference, buffers, dispatch }
 }
+
+it('takes the article digest only from a verified provider, never from renderer input', async () => {
+  const request = { ...base, ticket: randomUUID(), action: 'article', scope, site }
+  expect(usbRequest(request)).toEqual(request)
+
+  for (const data of [{ address: 'c'.repeat(64) }, { event: randomUUID() }, { url: origin }, { site: 'unknown' }]) {
+    expect(usbRequest({ ...request, ...data })).toBeNull()
+  }
+
+  const { state, share, dispatch, confirmArticle, buffers } = await fixture(true)
+  const reply = await share()
+  expect(reply).toMatchObject({ kind: 'reference', message: expect.stringContaining('同一网址') })
+  expect(confirmArticle).toHaveBeenCalledTimes(2)
+  expect(state.queries).toBe(2)
+  expect(buffers.every(buf => buf.every(byte => !byte))).toBe(true)
+  expect(dispatch.mock.calls[1][0].body).toMatchObject({ action: 'receive', address: state.address, origin: hash(origin), site })
+
+  for (const secret of [state.address, state.serial, state.event, hash(origin)]) {
+    expect(JSON.stringify(reply)).not.toContain(secret)
+  }
+})
+
+it('rejects replacement of the phone article during desktop confirmation', async () => {
+  const { share, state, confirmArticle, dispatch } = await fixture(true)
+  confirmArticle.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+    state.address = hash(origin + '/post/other')
+
+    return true
+  })
+  expect((await share()).kind).toBe('error')
+  expect(dispatch).toHaveBeenCalledOnce()
+})
+
+it('requires the second app version for articles and still accepts comment handoff from it', async () => {
+  const old = await fixture()
+  expect((await old.share()).kind).toBe('error')
+  expect(old.state.queries).toBe(0)
+  const compatible = await fixture()
+  compatible.state.version = '2'
+  expect((await compatible.receive()).kind).toBe('reference')
+})
 
 it('does not accept identifiers, endpoints or reference text over the USB renderer bridge', () => {
   const request = { ...base, ticket: randomUUID(), action: 'reference', scope }

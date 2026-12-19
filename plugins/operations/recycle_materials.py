@@ -352,6 +352,11 @@ def finish_object(db, key, kind, restore):
     else:
         db.execute("DELETE FROM child.objects" + condition, (key,))
         db.execute("DELETE FROM child.collection_urls WHERE source_id=?", (key,))
+        from .phone_articles import ERASE
+        db.execute("UPDATE phone_article_refs" + ERASE +
+                   "WHERE topic=(SELECT topic_id FROM child.ownership) AND source_id=?", (key,))
+        db.execute("DELETE FROM approved_web_articles WHERE topic=(SELECT topic_id FROM child.ownership) AND source_id=?",
+                   (key,))
         db.execute(
             "DELETE FROM child.collection_fingerprints WHERE source_id=?", (key,)
         )

@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AndroidAsset, type CopyHistory } from './android-asset'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
 import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
+import { ArticlePicker } from './phone-article-links'
 import type { ManualPlatform, OperationScope } from './workspace-state'
 
 type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
 type Asset = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['asset']>
 type ControlScope = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['scope']>
-type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson; sites?: string[] }
+type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson; sites?: string[]; site?: string }
 type UsbReply = Awaited<ReturnType<AndroidUsbApi['invoke']>>
 type Recoveries = Extract<UsbReply, { kind: 'recoveries' }>['pending']
 type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
@@ -306,6 +307,7 @@ function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pendi
     {busy === 'recheckCopy' && <p role="status">正在检查原副本，不会发送图片…</p>}
     {busy === 'lesson' && <p role="status">正在核对应用和教学进度…</p>}
     {owner && <>
+      <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机评论线索</summary>
         <p>在手机上把小红书公开笔记长链接分享给「营运收件」，核对收件账号、笔记及评论编号，点「允许电脑读取本条线索」。首次使用需选择本地收件 APK 核验。</p>

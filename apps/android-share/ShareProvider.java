@@ -16,11 +16,12 @@ public final class ShareProvider extends ContentProvider {
 
     @Override public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
         if (Binder.getCallingUid() != 2000) throw new SecurityException();
-        if (!"content://org.operations.inbox.reference/current".equals(uri.toString()) ||
+        boolean article = "content://org.operations.inbox.reference/article".equals(uri.toString());
+        if ((!article && !"content://org.operations.inbox.reference/current".equals(uri.toString())) ||
             columns != null || selection != null || args != null || order != null) throw new IllegalArgumentException();
         FutureTask<String> task = new FutureTask<>(() -> {
             ShareActivity activity = ShareActivity.current;
-            return activity == null ? "closed" : activity.snapshot();
+            return activity == null ? "closed" : activity.snapshot(article);
         });
         new Handler(Looper.getMainLooper()).post(task);
         MatrixCursor result = new MatrixCursor(new String[]{"reference"});
