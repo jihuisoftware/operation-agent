@@ -9,6 +9,7 @@ export interface UsbChoice {
 }
 
 export interface UsbPhone {
+  label?: string
   control?: 'held' | 'waiting' | 'unconfirmed' | 'occupied'
   pending?: string
   ticket: string
@@ -21,6 +22,14 @@ export interface PhoneAsset {
   topic: string
   digest: string
   covers: boolean
+}
+
+export interface PhoneCopyView {
+  label: string
+  current: boolean
+  channel: 'usb' | 'wifi'
+  checked: number
+  status: 'saved' | 'missing' | 'pending' | 'changed'
 }
 
 export interface PhoneScope {
@@ -54,7 +63,8 @@ export interface PhoneLessonState {
   queries?: string[]
 }
 
-export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume' | 'lesson' | 'reference'
+export type CopyAction = 'export' | 'copies' | 'recheckCopy'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'reference'
 
 export interface UsbRequest {
   action: UsbAction
@@ -71,7 +81,8 @@ export interface UsbRequest {
 export type UsbReply =
   | { kind: 'reference'; message: string }
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
-  | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'missing' | 'cancelled'; location: string }
+  | { kind: 'copies'; copies: PhoneCopyView[] }
+  | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'reused' | 'missing' | 'changed' | 'cancelled'; location: string }
   | { kind: 'devices'; devices: UsbChoice[] }
   | { kind: 'connected'; phone: UsbPhone }
   | { kind: 'frame'; phone: UsbPhone; image: string; packageName: string }

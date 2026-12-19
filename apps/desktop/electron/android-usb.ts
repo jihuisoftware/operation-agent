@@ -131,15 +131,16 @@ async function authorize(win: BrowserWindow, profile: string, action: 'pair' | '
 
 async function confirmExport(win: BrowserWindow, profile: string, info: ExportReview, signal: AbortSignal) {
   const response = await dialog.showMessageBox(win, {
-    signal, type: 'question', title: '导出一张原图', message: '仅本次允许将原图保存到手机？',
+    signal, type: 'question', title: '核对手机原图', message: info.existing ? '检查手机上的原副本？' : '仅本次允许将原图保存到手机？',
     detail: [
       `${info.phone} · 当前配置 ${profile}`,
       info.workspace,
-      `${info.name} · ${info.size} 字节 · SHA-256 ${info.digest.slice(0, 12)}`,
+      `${info.name} · ${info.size ? info.size + ' 字节 · ' : ''}SHA-256 ${info.digest.slice(0, 12)}`,
       info.location,
-      '原图可能含拍摄位置等信息。手机上的其他应用可能读到副本，断开或撤销授权后仍会保留。不会发布或发送给他人。'
+      info.existing ? '这台手机已有保存记录。仅核对原路径和图片摘要，不会再次发送、覆盖或删除。' :
+        '原图可能含拍摄位置等信息。手机上的其他应用可能读到副本，断开或撤销授权后仍会保留。不会发布或发送给他人。'
     ].join('\n'),
-    buttons: ['取消', '保存到手机'], defaultId: 0, cancelId: 0, noLink: true
+    buttons: ['取消', info.existing ? '仅核对副本' : '保存到手机'], defaultId: 0, cancelId: 0, noLink: true
   })
 
   return response.response === 1

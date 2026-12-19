@@ -4,6 +4,7 @@ import type { WritableAtom } from 'nanostores'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountsPage } from './accounts'
+import { Assets } from './workbench-widgets'
 import { $workspaces, ownerKey } from './workspace-state'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => {
@@ -226,6 +227,65 @@ it('sends only a scoped image reference after selection and reserves recovery fo
   await screen.findByText(/已核对原图/)
   expect(invoke).toHaveBeenLastCalledWith({ action: 'verify', profile: 'one', connectionId: 'local', ticket: 'current' })
   expect(invoke.mock.calls.filter(([value]) => value.action === 'export')).toHaveLength(1)
+})
+
+it('shows cross-device history for one selected image and reuses a verified copy', async () => {
+  const phone = { ticket: 'current', name: 'USB 1', label: '1abc2345', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'copies') {
+      return { kind: 'copies', copies: [
+        { current: true, label: phone.label, channel: 'wifi', status: 'saved', checked: Date.now() },
+        { current: false, label: '2abc3456', channel: 'usb', status: 'pending', checked: Date.now() }
+      ] }
+    }
+
+    if (action === 'recheckCopy') { return { kind: 'transfer', status: 'reused', phone, location: 'Download/Operations-test/image.png' } }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup()
+
+  for (const label of ['连接手机', '检查 USB 设备', '只读连接', '从素材库导出图片']) {
+    fireEvent.click(await screen.findByText(label))
+  }
+
+  fireEvent.change(await screen.findByLabelText('选择已授权图片'), { target: { value: 'a'.repeat(64) } })
+  fireEvent.click(await screen.findByText('查看各手机记录'))
+  await screen.findByText(/当前手机 1abc2345 · Wi-Fi · 上次核对一致/)
+  await screen.findByText(/手机 2abc3456 · USB · 待原手机核对/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'copies', ticket: 'current', profile: 'one', connectionId: 'local',
+    asset: { business: 'b', topic: 't', digest: 'a'.repeat(64), covers: false } })
+  expect(screen.queryByText('核对并导出原图')).toBeNull()
+  fireEvent.click(screen.getByText('仅核对原副本'))
+  await screen.findByText(/原副本核对一致，未再次传输/)
+  expect(screen.queryByLabelText('各手机传输记录')).toBeNull()
+})
+
+it('shows library receipts on demand without opening a phone and removes them when leaving the local profile', async () => {
+  const invoke = vi.fn(async () => ({ kind: 'copies',
+    copies: [{ current: false, label: '1abc2345', channel: 'usb', status: 'changed', checked: Date.now() }] }))
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  const rest = setup()
+  const digest = 'a'.repeat(64)
+  const row = { name: '海边.png', authorized: true, business_id: 'b', topic_id: 't', id: digest, sha256: digest }
+  render(<Assets content={[]} ctx={{ rest } as unknown as PluginContext} onError={vi.fn()} refresh={vi.fn()} rows={[row]} />)
+  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByRole('button', { name: '查看手机记录 · 海边.png' }))
+  await screen.findByText(/手机 1abc2345 · USB · 原副本内容不符/)
+  expect(invoke).toHaveBeenCalledOnce()
+  expect(invoke).toHaveBeenCalledWith({ action: 'copies', profile: 'one', connectionId: 'local',
+    asset: { business: 'b', topic: 't', digest, covers: false } })
+  act(() => owner.set({ connectionId: 'remote', profile: 'one' }))
+  await waitFor(() => expect(screen.queryByText(/手机 1abc2345/)).toBeNull())
+  expect(screen.queryByText('手机记录')).toBeNull()
 })
 
 it('accepts a supplied address for an unknown name and keeps the form open when saving fails', async () => {

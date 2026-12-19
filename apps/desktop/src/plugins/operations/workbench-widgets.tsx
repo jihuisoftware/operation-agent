@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 
+import { AssetPhoneHistory } from './android-copy-history'
 import { AssetImage } from './asset-image'
 import { DeleteIcon } from './delete-icon'
 import { LoginDiagnosticExport } from './login-diagnostic-export'
@@ -216,6 +217,8 @@ export function Assets({
               <p className="truncate text-xs" title={String(row.name)}>
                 {String(row.name)}
               </p>
+              {!removal.selecting && row.authorized === true && row.id === row.sha256 &&
+                <AssetPhoneHistory covers={coversOnly} row={row} />}
             </div>
           ))}
       </div>

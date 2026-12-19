@@ -8,6 +8,16 @@ import { promisify } from 'node:util'
 import { build } from 'esbuild'
 
 const run = promisify(execFile)
+export async function desktopBridge() {
+  const root = fileURLToPath(new URL('../../../', import.meta.url))
+  const bundle = await build({
+    stdin: { contents: "export * from './android-bindings'; export * from './android-usb-adb'; export * from './android-usb-session'",
+      resolveDir: path.join(root, 'apps/desktop/electron') },
+    bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
+  })
+  return import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+}
+
 export async function emulator(sdk, localApk, active, temp, loseReceipt = false) {
   assert.ok(['org.operations.lessonlab', 'org.operations.inbox'].includes(active))
   let trials = 0
@@ -22,14 +32,7 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false)
   const apk = (await adb('exec-out', 'pm', 'path', active)).match(/^package:(\/data\/app\/[\w~=./-]+\/base\.apk)$/)
   assert.ok(apk)
   assert.equal((await adb('exec-out', 'sha256sum', apk[1])).split(/\s+/)[0], sha)
-  const root = fileURLToPath(new URL('../../../', import.meta.url))
-  const bundle = await build({
-    stdin: { contents: "export * from './android-bindings'; export * from './android-usb-adb'; export * from './android-usb-session'",
-      resolveDir: path.join(root, 'apps/desktop/electron') },
-    bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
-  })
-  const { createUsbSession, usbAdb, androidBindings, usbRequest } = await import(
-    'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+  const { createUsbSession, usbAdb, androidBindings, usbRequest } = await desktopBridge()
   const clicks = new Map()
   const focus = async () => {
     const info = await adb('exec-out', 'dumpsys', 'window', 'displays')

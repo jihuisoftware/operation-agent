@@ -24,8 +24,11 @@ function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'phone-export-'))
   dirs.push(dir)
   const file = path.join(dir, 'bindings.json')
-  const state = { row: { ...row }, png, locked: false, serial: 'phone01', result: digest, fail: false, writes: 0 }
-  const approve = vi.fn(async () => true)
+
+  const state = { row: { ...row }, png, locked: false, serial: 'phone01', result: digest, fail: false, writes: 0, probes: 0,
+    hold: undefined as Promise<void> | undefined }
+
+  const approve = vi.fn(async (_info: { existing: boolean; location: string }) => true)
 
   const catalog = { current_business_id: asset.business, run_epoch: 1,
     businesses: [{ id: asset.business, paused: 0, archived: 0, name: '业务' }],
@@ -52,7 +55,7 @@ function fixture() {
   const run: Run = async (args, _signal, _max, input) => {
     const cmd = args.join(' ')
 
-    if (cmd === 'devices -l') { return Buffer.from('phone01 device usb:2 transport_id:4') }
+    if (cmd === 'devices -l') { return Buffer.from(state.serial + ' device usb:2 transport_id:4') }
 
     if (cmd === '-t 4 exec-out getprop ro.serialno') { return Buffer.from(state.serial) }
 
@@ -75,24 +78,31 @@ function fixture() {
       sent = input
       state.writes++
 
+      if (state.hold) { await state.hold }
+
       if (state.fail) { throw new Error('lost acknowledgement') }
 
       return Buffer.from('saved')
     }
 
-    if (cmd.startsWith('-t 4 exec-out sh -c ') && !input) { return Buffer.from(state.result) }
+    if (cmd.startsWith('-t 4 exec-out sh -c ') && !input) {
+      state.probes++
+
+      return Buffer.from(state.result)
+    }
+
     throw new Error('unexpected command')
   }
 
-  async function connect(profile = 'shop') {
-    const manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => file))
-    const caller = { id: 1, current: () => true, confirm: async () => true, confirmExport: approve, dispatch: load }
+  async function connect(profile = 'shop', manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => file)), wifi = false) {
+    const caller = { id: wifi ? 2 : 1, current: () => true, authorize: async () => true,
+      confirm: async () => true, confirmExport: approve, dispatch: load }
 
     const invoke = (action: UsbRequest['action'], ticket?: string) => manager.invoke(caller, {
-      action, ticket, connectionId: 'local', profile, ...(action === 'export' ? { asset } : {})
+      action, ticket, connectionId: 'local', profile, ...(['export', 'copies', 'recheckCopy'].includes(action) ? { asset } : {})
     })
 
-    const list = await invoke('list')
+    const list = await invoke(wifi ? 'wifi' : 'list')
 
     if (list.kind !== 'devices') { throw new Error('no phone') }
     const ticket = list.devices[0].ticket
@@ -100,11 +110,51 @@ function fixture() {
 
     if (opened.kind !== 'connected') { throw new Error('not connected') }
 
-    return { phone: opened.phone, send: () => invoke('export', ticket), verify: () => invoke('verify', ticket), stop: () => invoke('close', ticket) }
+    return { phone: opened.phone, send: () => invoke('export', ticket), verify: () => invoke('verify', ticket),
+      history: () => invoke('copies', ticket), check: () => invoke('recheckCopy', ticket), stop: () => invoke('close', ticket) }
   }
 
-  return { state, file, approve, connect, load, catalog, sent: () => sent }
+  return { state, file, approve, connect, load, catalog, run, sent: () => sent }
 }
+
+it('ignores a late USB response after the same phone reconciles over Wi-Fi in another window', async () => {
+  const { state, file, connect, run } = fixture()
+  const registry = androidBindings(() => file)
+  const guid = 'adb-phone01-ABC123'
+  registry.bind('shop', state.serial, guid, registry.revision())
+  let unplugged = false
+
+  const wire: Run = async (args, signal, limit, bytes) => {
+    if (!unplugged) { return run(args, signal, limit, bytes) }
+
+    if (args.join(' ') === 'devices -l') { return Buffer.from(guid + '._adb-tls-connect._tcp device transport_id:9') }
+
+    if (args.join(' ') === 'mdns services') { return Buffer.from(guid + ' _adb-tls-connect._tcp 192.168.42.11:39111') }
+    expect(args.slice(0, 2)).toEqual(['-t', '9'])
+
+    return run(['-t', '4', ...args.slice(2)], signal, limit, bytes)
+  }
+
+  const manager = createUsbSession(usbAdb(wire, () => [{ address: '192.168.42.9', netmask: '255.255.255.0' }]), Date.now, registry)
+  const cable = await connect('shop', manager)
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const delayed = cable.send()
+  await vi.waitFor(() => expect(state.writes).toBe(1))
+  await cable.stop()
+  unplugged = true
+  const wifi = await connect('shop', manager, true)
+  expect(wifi.phone.label).toBe(cable.phone.label)
+  expect(wifi.phone.pending).toBeTruthy()
+  expect(await wifi.verify()).toMatchObject({ status: 'saved' })
+  const before = await wifi.history()
+  expect(before).toMatchObject({ copies: [{ current: true, channel: 'wifi', status: 'saved' }] })
+  release()
+  expect(await delayed).toMatchObject({ kind: 'error' })
+  expect(await wifi.history()).toEqual(before)
+  expect(await wifi.check()).toMatchObject({ status: 'reused' })
+  expect(state.writes).toBe(1)
+})
 
 it('accepts only a scoped digest and rejects caller supplied files, bytes and commands', () => {
   const request = { action: 'export', profile: 'shop', connectionId: 'local', ticket: randomUUID(), asset }
@@ -116,6 +166,117 @@ it('accepts only a scoped digest and rejects caller supplied files, bytes and co
 
   expect(usbRequest({ ...request, command: 'x' })).toBeNull()
   expect(usbRequest({ ...request, action: 'verify' })).toBeNull()
+  expect(usbRequest({ ...request, action: 'copies', serial: 'phone02' })).toBeNull()
+  expect(usbRequest({ ...request, action: 'copies', asset: { ...asset, path: 'Download' } })).toBeNull()
+})
+
+it('lists one result per phone for the selected profile without reading either device or image bytes', async () => {
+  const { state, connect, load, file } = fixture()
+  const a = await connect()
+  expect(await a.send()).toMatchObject({ status: 'saved' })
+  await a.stop()
+  state.serial = 'phone02'
+  const b = await connect()
+  expect(b.phone.label).not.toBe(a.phone.label)
+  load.mockClear()
+  const history = await b.history()
+  expect(history).toMatchObject({ kind: 'copies', copies: [{ label: a.phone.label, current: false, status: 'saved' }] })
+  expect(state.probes).toBe(1)
+  expect(load.mock.calls.some(([request]) => request.path.includes('/assets/'))).toBe(false)
+  expect(JSON.stringify(history)).not.toMatch(/phone01|Download|digest|hardware/)
+  expect(await b.send()).toMatchObject({ status: 'saved' })
+  expect(await b.history()).toMatchObject({ copies: [{ label: b.phone.label, current: true }, { label: a.phone.label, current: false }] })
+  expect(state.writes).toBe(2)
+  await b.stop()
+  expect(await (await connect('another')).history()).toEqual({ kind: 'copies', copies: [] })
+  const registry = androidBindings(() => file)
+  expect(registry.history('shop', state.serial, { ...asset, topic: 'c'.repeat(32) })).toEqual([])
+  registry.retire('shop', 'renamed')
+  expect(await (await connect()).history()).toEqual({ kind: 'copies', copies: [] })
+})
+
+it('rechecks a previous path and requires a new confirmation after a missing directory', async () => {
+  const { state, connect, approve } = fixture()
+  const a = await connect()
+  await a.send()
+  const original = approve.mock.calls[0][0].location
+  await a.stop()
+  const b = await connect()
+  expect(await b.send()).toMatchObject({ status: 'reused', location: original })
+  expect(approve.mock.calls[1][0]).toMatchObject({ existing: true, location: original })
+  expect(state.writes).toBe(1)
+  state.result = 'missing'
+  expect(await b.send()).toMatchObject({ status: 'missing', location: original })
+  expect(await b.history()).toMatchObject({ copies: [{ current: true, status: 'missing' }] })
+  expect(state.writes).toBe(1)
+  approve.mockResolvedValueOnce(false)
+  expect(await b.send()).toMatchObject({ status: 'cancelled' })
+  expect(state.writes).toBe(1)
+  state.result = digest
+  expect(await b.send()).toMatchObject({ status: 'saved' })
+  expect(approve.mock.calls.at(-1)?.[0].existing).toBe(false)
+  expect(approve.mock.calls.at(-1)?.[0].location).not.toBe(original)
+  expect(state.writes).toBe(2)
+})
+
+it('does not overwrite a modified copy or expose its history after revocation', async () => {
+  const { state, connect, load } = fixture()
+  const first = await connect()
+  await first.send()
+  load.mockClear()
+  state.result = 'd'.repeat(64)
+  expect(await first.send()).toMatchObject({ status: 'changed' })
+  expect(await first.history()).toMatchObject({ copies: [{ status: 'changed' }] })
+  expect(await (await connect()).check()).toMatchObject({ status: 'changed' })
+  expect(load.mock.calls.some(([request]) => request.path.includes('/assets/'))).toBe(false)
+  state.row.authorized = false
+  expect((await (await connect()).history()).kind).toBe('error')
+  expect(state.writes).toBe(1)
+})
+
+it('never promotes a stale verification request into a write or opens an export dialog', async () => {
+  const { state, connect, approve } = fixture()
+  expect(await (await connect()).check()).toMatchObject({ kind: 'error', message: expect.stringContaining('未发送') })
+  expect(approve).not.toHaveBeenCalled()
+  expect(state.writes).toBe(0)
+})
+
+it('shows authorized library history without a connection ticket or device interaction', async () => {
+  const { connect, load, file } = fixture()
+  const original = await connect()
+  await original.send()
+  await original.stop()
+  const run = vi.fn<Run>()
+  const manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => file))
+  const caller = { id: 4, current: () => true, confirm: vi.fn(), dispatch: load }
+  const fields = { connectionId: 'local', profile: 'shop', action: 'copies', asset }
+  const input = usbRequest(fields)
+  expect(input).toEqual(fields)
+  expect(await manager.invoke(caller, input!)).toMatchObject({ kind: 'copies',
+    copies: [{ current: false, label: original.phone.label, status: 'saved' }] })
+  expect(usbRequest({ ...fields, connectionId: 'remote' })).toBeNull()
+  expect(usbRequest({ ...fields, action: 'export' })).toBeNull()
+  expect(usbRequest({ ...fields, action: 'recheckCopy' })).toBeNull()
+  expect(caller.confirm).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('a pending result on one phone does not become a saved result on another', async () => {
+  const { state, connect } = fixture()
+  const a = await connect()
+  state.fail = true
+  await a.send()
+  state.serial = 'phone02'
+  state.fail = false
+  const b = await connect()
+  expect(b.phone.pending).toBeUndefined()
+  expect(await b.history()).toMatchObject({ copies: [{ label: a.phone.label, current: false, status: 'pending' }] })
+  await b.send()
+  state.serial = 'phone01'
+  const original = await connect()
+  await original.verify()
+  expect(await original.history()).toMatchObject({ copies: [{ status: 'saved', current: true }, { status: 'saved', current: false }] })
+  expect(state.writes).toBe(2)
 })
 
 it('pins local asset reads to the connection and profile and checks the final copy', async () => {

@@ -16,17 +16,40 @@ interface Page {
   next?: string | null
 }
 
+type Api = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
+export type CopyHistory = { digest: string } & Extract<Awaited<ReturnType<Api['invoke']>>, { kind: 'copies' }>
+
 interface Props {
   ctx: PluginContext
   busy: boolean
-  send: (digest: string, covers: boolean) => void
+  history?: CopyHistory
+  send: (action: 'copies' | 'export' | 'recheckCopy', digest: string, covers: boolean) => void
 }
 
-export function AndroidAsset({ ctx, busy, send }: Props) {
+const evidence = { saved: '上次核对一致', pending: '待原手机核对', missing: '上次未找到目录', changed: '原副本内容不符' }
+const timestamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+export function CopyList({ copies }: CopyHistory) {
+  if (!copies.length) { return <p role="status">没有这张图的近期传输记录。</p> }
+
+  return <div className="space-y-1">
+    <p>仅显示本机近期记录。手机上的文件可能已移动或删除。</p>
+    <ul aria-label="各手机传输记录" className="space-y-1">
+      {copies.map(row => <li key={row.label}>
+        {row.current ? '当前手机' : '手机'} {row.label} · {row.channel === 'wifi' ? 'Wi-Fi' : 'USB'} · {evidence[row.status]}
+        <span className="ml-2 text-muted-foreground">{timestamp.format(row.checked)}</span>
+      </li>)}
+    </ul>
+  </div>
+}
+
+export function AndroidAsset({ ctx, busy, send, history }: Props) {
   const [query, setQuery] = useState<{ covers: boolean; before?: string }>()
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState(false)
   const [selected, setSelected] = useState<ImageRow>()
+  const record = selected && history?.digest === selected.id ? history : undefined
+  const prior = record?.copies.some(row => row.current && (row.status === 'saved' || row.status === 'changed'))
 
   useEffect(() => {
     if (!query) { return }
@@ -77,8 +100,15 @@ export function AndroidAsset({ ctx, busy, send }: Props) {
     {page?.next && <Button disabled={busy} onClick={() => load(query.covers, page.next!)} size="sm" variant="ghost">下一页</Button>}
     {selected && <>
       <AssetImage alt="待导出的图片" className="mx-auto max-h-[18vh] max-w-full object-contain" ctx={ctx} eager id={selected.id} thumbnail />
-      <p>将原图保存到手机的下载目录。其他应用可能读取图片和拍摄信息。断开后仍保留，需在手机上手动删除。</p>
-      <Button disabled={busy} onClick={() => send(selected.id, query.covers)} size="sm">核对并导出原图</Button>
+      {record && <CopyList {...record} />}
+      <p>{prior ? '仅检查原副本的路径和图片摘要，不重复传图。' :
+        '原图保存到下载目录，其他应用可能读取图片和拍摄信息。已有记录时只核对原副本。'}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => send('copies', selected.id, query.covers)} size="sm" variant="outline">查看各手机记录</Button>
+        <Button disabled={busy} onClick={() => send(prior ? 'recheckCopy' : 'export', selected.id, query.covers)} size="sm">
+          {prior ? '仅核对原副本' : '核对并导出原图'}
+        </Button>
+      </div>
     </>}
   </div>
 }

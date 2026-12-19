@@ -41,6 +41,7 @@ adb -P 17431 -s emulator-5676 shell getprop sys.boot_completed
 
 ```sh
 adb -P 17431 -s emulator-5676 install -t "$APK"
+node evals/operations_platforms/android-lab/transfer.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
 for mode in search title summary; do
   node evals/operations_platforms/android-lab/exercise.mjs \
     "$ANDROID_HOME/platform-tools/adb" "$APK" "$mode" || break
@@ -64,3 +65,9 @@ adb -P 17431 kill-server
 - `title web` 在本地网页练习板存一张，手机保存调用数为零。
 - `title before` 让手机先领取，验证网页无法再领取。在取得许可后、向手机发出调用之前断线。手机保存调用数为零，结果保持待核对。
 - `summary phone` 在手机存卡后丢弃响应，关闭桌面连接并重启教学场。重新连接并展示回执后状态应为已存，手机保存调用数和手机卡片数都为一。上述脚本不操作真实网站或平台账号。
+
+## 素材传输与换线
+
+在仓库根目录使用测试环境的 Python 和 Node 22。没有模拟器时，执行 `node evals/operations_platforms/android-lab/transfer.mjs`，文件写入本机临时目录。上方带参数的命令仅在专用模拟器使用，将同一张测试图片写入其下载目录，随测试镜像一起清理。两种模式都通过隔离业务库和实际素材路由读取已授权原图，使用主进程的设备识别、传输和回执逻辑。
+
+脚本丢弃写入成功响应，重新打开本机登记文件，把同一序列号从模拟 USB 映射到模拟 Wi-Fi，要求看到原任务。核对上次传输和再次选图共检查两次文件，写入总数必须为一。撤销素材后禁止再次读取副本或写入。设备枚举、局域网发现、用户确认和断线由脚本模拟，不会建立真实网络配对。

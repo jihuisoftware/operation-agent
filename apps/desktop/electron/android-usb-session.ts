@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto'
 
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
-import { assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
+import { assetInput, copyHistory, type ExportReview, locationOf, transferAsset } from './android-export'
 import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
 import { phoneReference, type ReferenceReview } from './android-reference'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
-import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
+import { type CopyAction, type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
 interface Selection {
   device?: UsbTransport
@@ -54,6 +54,18 @@ function pairingInput(body: Record<string, unknown>) {
 
 const ticketActions = ['open', 'check', 'frame', 'close', 'forget', 'verify', 'resume'] as const
 
+function copyAction(action: unknown): action is CopyAction {
+  return action === 'export' || action === 'copies' || action === 'recheckCopy'
+}
+
+function libraryHistory(request: UsbRequest) {
+  return request.action === 'copies' && request.ticket === undefined
+}
+
+function startsSession(request: UsbRequest) {
+  return ['list', 'wifi', 'pair'].includes(request.action) || libraryHistory(request)
+}
+
 function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
   profile: string, connectionId: 'local'): UsbRequest | null {
   if (action === 'lesson' && size === 6) {
@@ -69,7 +81,7 @@ function ticketRequest(body: Record<string, unknown>, action: unknown, size: num
     return scope && { action, profile, connectionId, ticket, scope }
   }
 
-  if (action === 'export' && size === 5) {
+  if (copyAction(action) && size === 5) {
     const asset = assetInput(body.asset)
 
     return asset && { action, profile, connectionId, ticket, asset }
@@ -92,6 +104,12 @@ export function usbRequest(value: unknown): UsbRequest | null {
   const size = Object.keys(body).length
 
   if ((action === 'list' || action === 'wifi') && size === 3) { return { action, profile, connectionId } }
+
+  if (action === 'copies' && size === 4 && !('ticket' in body)) {
+    const asset = assetInput(body.asset)
+
+    return asset && { action, profile, connectionId, asset }
+  }
 
   if (typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(ticket)) { return null }
 
@@ -258,6 +276,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     if (pending) { session.phone.pending = locationOf(pending) }
 
     if (registry) {
+      session.phone.label = registry.label(session.profile, selected.device.serial)
       await refreshControl({ phone: session.phone, profile: session.profile, registry, adb, caller,
         device: selected.device, signal, check: () => check(caller, session) })
     }
@@ -311,6 +330,12 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return phoneLesson({ ...ctx, lesson: request.lesson })
   }
 
+  function localHistory(caller: UsbCaller, request: UsbRequest, session: Session) {
+    if (!request.asset || !registry) { throw new UsbError(invalid) }
+
+    return copyHistory({ registry, profile: session.profile, dispatch: caller.dispatch, check: () => check(caller, session) }, request.asset)
+  }
+
   async function perform(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
     if (request.action === 'list') { return list(caller, session, signal) }
 
@@ -319,6 +344,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     }
 
     if (request.action === 'open') { return connect(caller, session, request.ticket!, signal) }
+
+    if (libraryHistory(request)) { return localHistory(caller, request, session) }
     const { phone, selected } = session
 
     if (!phone || !selected?.device || phone.ticket !== request.ticket) { throw new UsbError(invalid) }
@@ -329,19 +356,26 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (['lesson', 'reference'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
-    if (request.action === 'export' || request.action === 'verify') {
-      if (!registry || (request.action === 'export' && !request.asset)) { throw new UsbError(invalid) }
+    if (request.action === 'verify' || copyAction(request.action)) {
+      if (!registry || (request.action !== 'verify' && !request.asset)) { throw new UsbError(invalid) }
 
       return transferAsset({
         phone, adb, device: selected.device, registry, profile: session.profile, signal,
         dispatch: caller.dispatch, confirmExport: caller.confirmExport, check: () => check(caller, session)
-      }, request.asset)
+      }, request.action, request.asset)
     }
 
-    if (request.action === 'check') {
-      await adb.validate(selected.device, signal)
+    return observePhone(caller, session, signal, phone, selected.device, request.action)
+  }
+
+  async function observePhone(caller: UsbCaller, session: Session, signal: AbortSignal, phone: UsbPhone,
+    device: UsbTransport, action: UsbRequest['action']): Promise<UsbReply> {
+    if (action === 'check') {
+      await adb.validate(device, signal)
     } else {
-      const frame = await adb.preview(selected.device, signal, async app => {
+      if (action !== 'frame') { throw new UsbError(invalid) }
+
+      const frame = await adb.preview(device, signal, async app => {
         check(caller, session)
         const approved = await caller.confirm(phone.name, signal, app)
         check(caller, session)
@@ -392,7 +426,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     if (!interrupted && calls.length >= 10) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
     recent.set(caller.id, [...calls, now()])
 
-    const session: Session | undefined = ['list', 'wifi', 'pair'].includes(request.action)
+    const session: Session | undefined = startsSession(request)
       ? { profile: request.profile, expires: now() + 60000, choices: [] }
       : old
 
