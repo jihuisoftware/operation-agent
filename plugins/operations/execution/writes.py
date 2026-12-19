@@ -81,21 +81,33 @@ def issue(store, db, worker, command, endpoint):
         if negotiated:
             raise ValueError("未确认平台实际账号，不能分配写入任务")
         return
-    # The directory transaction already checked availability. A fresh fence also survives reconnects.
-    fence = db.execute("""INSERT OR REPLACE INTO directory.principal_leases
-                        (platform,principal,account,topic,worker,command_id,expires) VALUES (?,?,?,?,?,?,?)""",
-                       (platform, principal, store.scope["account"], store.scope["id"], worker,
-                        command["id"], command["expires"])).lastrowid
+    fence = reserve(store, db, worker, command, platform, principal)
     if not negotiated:
         return
     window = current_window(store, db, worker)
     if window["id"] != endpoint["id"] or window["generation"] != endpoint["generation"]:
         raise ValueError(STALE)
+    command["write_attempt"] = create_attempt(store, db, command, platform, principal, window, fence)
+
+
+def reserve(store, db, worker, command, platform, principal):
+    db.execute("DELETE FROM directory.principal_leases WHERE platform=? AND principal=? AND expires<=?",
+               (platform, principal, time.time()))
+    lease = db.execute("""INSERT OR IGNORE INTO directory.principal_leases
+                       (platform,principal,account,topic,worker,command_id,expires) VALUES (?,?,?,?,?,?,?)""",
+                       (platform, principal, store.scope["account"], store.scope["id"], worker,
+                        command["id"], command["expires"]))
+    if not lease.rowcount:
+        raise ValueError("该平台实际账号由其他终端占用，等待原任务结束")
+    return lease.lastrowid
+
+
+def create_attempt(store, db, command, platform, principal, window, fence):
     attempt = {"id": uuid.uuid4().hex, "endpoint_id": window["id"], "generation": window["generation"], "fence": fence}
     db.execute("INSERT INTO write_attempts VALUES (?,?,?,?,?,?,?,?,?)",
                (command["id"], attempt["id"], window["id"], window["generation"], fence,
                 store.scope["run_epoch"], store.scope["account"], platform, principal))
-    command["write_attempt"] = attempt
+    return attempt
 
 
 def _matches(attempt, supplied):
@@ -103,7 +115,7 @@ def _matches(attempt, supplied):
             and type(supplied.get("fence")) is int and supplied == _proof(attempt))
 
 
-def _current(store, db, worker, attempt):
+def require_current(store, db, worker, attempt):
     from .endpoints import owns_attempt
     if attempt["epoch"] != store.scope["run_epoch"] or not owns_attempt(store, db, attempt, worker):
         raise ValueError(STALE)
@@ -183,10 +195,14 @@ def consume(store, db, command, worker, intent, payload, supplied, step):
             or attempt["principal"] != payload.get("account_id")):
         raise ValueError(STALE)
     operation = _operation(command, payload, intent, step)
-    _current(store, db, worker, attempt)
+    require_current(store, db, worker, attempt)
     _admission(store, db, command, payload)
+    return grant(db, attempt, operation, command["expires"])
+
+
+def grant(db, attempt, operation, deadline):
     now = time.time()
-    expires = min(now + min(10, HEARTBEAT_SECONDS), command["expires"])
+    expires = min(now + min(10, HEARTBEAT_SECONDS), deadline)
     if expires <= now:
         raise ValueError(STALE)
     permit = uuid.uuid4().hex
@@ -235,11 +251,15 @@ def guarded_result(db, command, worker, supplied, result, interruption):
         result = _publication(result)
     if armed and result.get("state") in ("cancelled", "blocked", "failed", "unknown"):
         result = {**result, "state": "unknown", "submitted": True, "dispatch_state": "submission_started"}
-    from ..review_queue import fingerprint
-    if not db.execute("INSERT OR IGNORE INTO write_receipts VALUES (?,?,?,?)",
-                      (attempt["id"], fingerprint(result), result.get("state", "unknown"), time.time())).rowcount:
+    if not record_receipt(db, attempt["id"], result):
         return None
     return result
+
+
+def record_receipt(db, attempt, result):
+    from ..review_queue import fingerprint
+    return db.execute("INSERT OR IGNORE INTO write_receipts VALUES (?,?,?,?)",
+                      (attempt, fingerprint(result), result.get("state", "unknown"), time.time())).rowcount
 
 
 def history(db, action_id):

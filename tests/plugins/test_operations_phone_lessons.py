@@ -1,5 +1,6 @@
 """Scoped Android demonstration, bounded trial, and read-only recovery via private HTTP."""
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from starlette.testclient import TestClient
@@ -35,6 +36,8 @@ def lesson(tmp_path, monkeypatch):
         def call(action, code=200, **data):
             reply = client.post(base + "/phone-lesson", params=scope,
                                 json={**context, "site": page["id"], "action": action, **data})
+            if code is None:
+                return reply.status_code, reply.json()
             assert reply.status_code == code, reply.text
             return reply.json()
 
@@ -42,6 +45,119 @@ def lesson(tmp_path, monkeypatch):
             return client.post(base, params=scope, json=dict(action="remove_platform", **platform, id=page["id"]))
 
         yield call, remove
+
+
+def _practice(call, device=DEVICE, card=2, login="alpha"):
+    app = {**APP, "version": "2"}
+    args = dict(app=app, device=device)
+    a, b = sorted({0, 1, 2} - {card})
+    call("bind", revision=0, sample=sample(a, account=login), **args)
+    call("sample", revision=1, sample=sample(b, account=login), **args)
+    trial = sample(card, phase="armed", account=login)
+    call("begin", revision=2, sample=trial, **args)
+    verified = call("finish", revision=3, sample=sample(card, phase="receipt", nonce=trial["nonce"], account=login), **args)
+    assert verified["permission"] == "none"
+    return dict(**args, revision=4, sample=sample(card, phase="ready", account=login))
+
+
+def test_board_one_local_delivery_three_contenders(lesson):
+    call, _ = lesson
+    requests = [_practice(call, char * 64) for char in "abc"]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(call, surface, None, **params)
+                   for surface, params in zip(("boardWeb", "boardPhone", "boardPhone"), requests)]
+        results = [job.result() for job in futures]
+    assert sorted(code for code, _ in results) == [200, 400, 400]
+    winner = next(data for code, data in results if code == 200)
+    assert winner["board"]["state"] == ("pending" if "claim" in winner else "saved")
+    for params in requests:
+        state = call("status", device=params["device"])
+        assert state["board"]["surface"] == winner["board"]["surface"] and "permit" not in state and "claim" not in state
+        call("boardPhone", 400, **params)
+
+
+def test_board_lost_reply_reconciles_only_with_original_device_and_grant(lesson):
+    call, _ = lesson
+    params = _practice(call)
+    other = _practice(call, "b" * 64)
+    for mismatch in ({"sample": sample(1, phase="ready")}, {"sample": sample(2, phase="receipt")},
+                     {"app": APP}, {"revision": 3}, {"epoch": -1}, {"sample": sample(2, phase="ready", account="beta")}):
+        call("boardPhone", 400, **{**params, **mismatch})
+    claim = call("boardPhone", **params)
+    guard = {**params, "sample": {**params["sample"], "claim": claim["claim"]}}
+    pending = call("boardGuard", **guard)
+    call("boardGuard", 400, **guard)
+    assert pending["board"]["state"] == "pending" and pending["permit"]["operation"] == "lesson_card"
+    call("boardWeb", 400, **other)
+    receipt = {**params["sample"], "phase": "saved", "permit": pending["permit"]["id"]}
+    args = {**params, "sample": receipt}
+    for change in ({"permit": "f" * 32}, {"nonce": str(uuid.uuid4())}):
+        call("boardReceipt", 400, **{**args, "sample": {**receipt, **change}})
+    call("boardReceipt", 400, **{**args, "device": other["device"]})
+    for _ in range(2):
+        assert call("boardReceipt", **args)["board"]["state"] == "saved"
+    call("discard", revision=4)
+    call("boardWeb", 400, **other)
+    assert call("status", device=other["device"])["board"]["state"] == "saved"
+
+
+def test_web_board_card_is_atomic_and_independent_of_other_login(lesson):
+    call, _ = lesson
+    params = _practice(call)
+    saved = call("boardWeb", **params)
+    assert saved["board"]["surface"] == "web" and "permit" not in saved
+    call("boardPhone", 400, **params)
+    beta = _practice(call, "d" * 64, login="beta")
+    assert call("boardWeb", **beta)["board"]["state"] == "saved"
+
+
+def test_phone_takeover_between_board_claim_and_guard_stops_delivery(lesson):
+    from plugins.operations.phone_control import control
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    params = _practice(call)
+    claim = call("boardPhone", **params)
+    directory = Workspaces()
+    scope = directory.store().scope
+    body = dict(action="pause", id=str(uuid.uuid4()), business=scope["business_id"],
+                topic=scope["id"], account=scope["account"], epoch=scope["run_epoch"])
+    assert control(directory, body)["state"] == "waiting"
+    call("boardGuard", 400, **{**params, "sample": {**params["sample"], "claim": claim["claim"]}})
+    with directory.store().connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 0
+
+
+def test_late_board_receipt_cannot_release_a_newer_fence(lesson):
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    first = _practice(call)
+    second = _practice(call, "b" * 64, card=1)
+
+    def grant(params):
+        claim = call("boardPhone", **params)
+        body = {**params, "sample": {**params["sample"], "claim": claim["claim"]}}
+        return call("boardGuard", **body)["permit"]
+
+    old = grant(first)
+    store = Workspaces().store()
+    with store.connection() as db:
+        db.execute("UPDATE directory.principal_leases SET expires=0")
+        db.execute("UPDATE directory.account_leases SET expires=0")
+        db.execute("UPDATE operator.submissions SET expires=0")
+        db.execute("UPDATE write_permits SET expires=0")
+    new = grant(second)
+    assert new["fence"] > old["fence"]
+    receipt = {**first, "sample": {**first["sample"], "phase": "saved", "permit": old["id"]}}
+    for _ in range(2):
+        call("boardReceipt", **receipt)
+    with store.connection() as db:
+        assert db.execute("SELECT fence FROM directory.principal_leases").fetchone()[0] == new["fence"]
+        assert db.execute("SELECT count(*) FROM directory.account_leases").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM write_receipts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='lesson_card'").fetchone()[0] == 0
+    assert call("status", device="b" * 64)["board"]["state"] == "pending"
 
 
 @pytest.mark.parametrize("mode", ["search", "title", "summary"])

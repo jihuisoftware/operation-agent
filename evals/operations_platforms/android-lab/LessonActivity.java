@@ -71,7 +71,10 @@ public final class LessonActivity extends Activity {
         row(new String[]{"只搜索", "搜索并填标题", "搜索并填摘要"},
             () -> arm("search"), () -> arm("title"), () -> arm("summary"));
         status = label(16);
-        label(14).setText("仅离线样例，无网络或提交入口。展示和试跑限 90 秒，切到后台会清空。电脑只读取本次样例编号、操作结果与演示账号。");
+        label(17).setText("4   可选 · 离线练习板");
+        row(new String[]{"允许存卡一次或展示原回执"},
+            () -> lesson.prepare(getPreferences(MODE_PRIVATE), SystemClock.elapsedRealtime()));
+        label(14).setText("只处理内置样例，不联网。先填草稿再允许存卡，90 秒后或失焦时关闭共享。每个演示账号每组素材只能存一次，回执保存在本机，选回原素材可再展示。");
         refresh();
     }
 
@@ -91,7 +94,8 @@ public final class LessonActivity extends Activity {
 
     void refresh() {
         int index = lesson.choice;
-        header.setText("演示账号" + (lesson.account.equals("alpha") ? "甲" : "乙") + "   ·   " + Lesson.TOPICS[index]);
+        header.setText("演示账号" + (lesson.account.equals("alpha") ? "甲" : "乙") + "   ·   " + Lesson.TOPICS[index]
+            + "   ·   手机已存 " + getPreferences(MODE_PRIVATE).getAll().size() + " 张");
         sample.setText((lesson.result.equals("none") ? "尚未搜索" : "搜索结果   " + Lesson.TITLES[index] + "  /  " + Lesson.SUMMARIES[index])
             + "\n本地草稿   " + (lesson.text().isEmpty() ? "空" : lesson.text()));
         status.removeCallbacks(expire);
@@ -99,6 +103,8 @@ public final class LessonActivity extends Activity {
             case "sample": status.setText("正在展示示范，请在电脑上采样"); break;
             case "armed": status.setText("等待电脑试跑一次"); break;
             case "receipt": status.setText("试跑完成，已停在本地，请在电脑核对"); break;
+            case "ready": status.setText("允许电脑将当前练习卡保存一次"); break;
+            case "saved": status.setText("已存入手机练习板，正在展示原回执"); break;
             default: status.setText("未共享 · 请选择素材并搜索"); return;
         }
         status.postDelayed(expire, 90100);

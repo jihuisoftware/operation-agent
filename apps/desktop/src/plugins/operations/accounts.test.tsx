@@ -104,6 +104,43 @@ it('binds a lesson to the selected site and offers only verification after a mis
   })
 })
 
+it('offers a separate offline choice and limits lost phone saves to reconciliation', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action, lesson }: { action: string; lesson?: { operation: string } }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action !== 'lesson') { return { kind: 'closed' } }
+    const state = lesson?.operation === 'boardPhone' ? 'pending' : lesson?.operation === 'boardReceipt' ? 'saved' : 'ready'
+
+    return { kind: 'lesson', site: 'manual-1', message: '', state: {
+      stage: 'verified', revision: 4, mode: 'title', queries: ['q0', 'q1'], origin: 'https://example.org',
+      board: { state, card: 'q2', owner: true, surface: 'phone' }
+    } }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup('https://example.org', true)
+
+  for (const label of ['连接手机', '检查 USB 设备', '只读连接', '关联应用与示范学习']) {
+    fireEvent.click(await screen.findByText(label))
+  }
+
+  fireEvent.change(screen.getByLabelText('手机应用对应的网站'), { target: { value: 'manual-1' } })
+  fireEvent.click(screen.getByText('查看关联记录'))
+  await screen.findByText('存到网页练习板')
+  fireEvent.click(screen.getByText('存到手机练习板'))
+  const reconcile = await screen.findByText('仅核对存卡回执')
+  expect(screen.queryByText('存到网页练习板')).toBeNull()
+  expect(screen.queryByText('存到手机练习板')).toBeNull()
+  fireEvent.click(reconcile)
+  await screen.findByText(/已存到手机练习板/)
+  expect(invoke.mock.calls.filter(([req]) => req.lesson).map(([req]) => req.lesson?.operation))
+    .toEqual(['status', 'boardPhone', 'boardReceipt'])
+})
+
 it('pauses while a preview is pending, hides late pixels and requires fresh connection after release', async () => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
   let finish!: () => void

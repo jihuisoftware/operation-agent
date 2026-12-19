@@ -197,3 +197,11 @@
 - 修正初始测试配置后复现 9 项跨槽位失败，随后覆盖旧库升级、旧客户端身份复核、额度降为零、过期保存、回退再升级和重新绑定。已有业务切换、手机接管、审核消息及人工私信测试的合成成功路径补充明确账号与登录观察。最终 `scripts/run_tests.sh tests/plugins/test_operations*.py` 142 文件 1,101 项通过，其中[新增 22 项行为测试](../../tests/plugins/test_operations_principal_ledger.py)。Vitest 107 文件 906 项通过，覆盖运营区、Android、路由、配置、preload 和电源日志。桌面 typecheck、修改模块 ESLint、12 项 `scripts/check --base 0ef4939fd8`、空白检查和 [T01/T02 断线联测](../../evals/operations_platforms/write-attempts.mjs)通过。未操作真实账号。
 - 使用 Node 22.23.2 和工作区现有 native-deps 在独立临时目录构建 Darwin arm64 桌面，sourceHash 为 `4d390376ea9a9b34ac217edd79f6f84796c3d89664bb42ac40735b6947628ab2`，outputHash 为 `c7db5f8bb36715aac43494edc598dd70838805dbd6cd56a9bd1c382abb543fcc`。Vite 仍有 advancedChunks 弃用提示。未生成正式安装包或发布。
 - 回退前停止调度，核对在途和未知结果，备份主题库与目录库。旧版会忽略新防重键、实际账号排期和用量，不能在旧版继续跨槽位执行。再次升级须检查历史来源和排期。下一批优先把受控移动终端接入同一写入许可和回执协议，验证双端竞争、设备换线、旧回执与故障恢复，禁止对真实账号发帖。真实多机多账号、跨午夜长任务、旧库缺失来源、不同 Profile 和正式升级恢复仍待单独验收。
+
+## 第十九批 · 网页和 Android 共用离线练习板许可（12 月 20 日）
+
+- 起点 `cabc7b2e13`，工作树干净。[受控练习板](../../plugins/operations/execution/lesson_board.py)从已验证的第三组标题或摘要练习开始，要求独立手机授权和主进程确认。只读搜索、旧版 APK 和第三方 App 均不能存卡。网页端在目录库保存本地卡片，手机端在教学应用持久化固定卡片回执。两端复用账号租约、实际账号互斥、终端代次、写入尝试、一次许可和回执去重。练习不生成运营命令、不占真实额度。存卡键是当前配置内的演示账号和素材，删除示范不会重置。无法确认结果时只核对。
+- [模拟器验收步骤](../../evals/operations_platforms/android-lab/README.md)使用临时 Android 11 AOSP ATD arm64、私有 ADB 端口和临时数据库。教学场 APK 版本号 2，测试签名校验通过，SHA-256 为 `f522826d5550ba44cfc7e1b2c0f0d29f4762eecd36ac1897917c5730be41fb34`。搜索、填标题、填摘要通过。网页练习板存卡时手机写入调用 0 次。手机领取后网页请求被拒。许可后调用前断线为 1 许可、0 存卡、待核对。手机存卡后丢弃返回值，关闭连接、重启教学场、重连并展示旧回执，最终 1 许可、1 次保存调用、1 张卡。真实 Android 窗口、应用、ADB 和主进程执行，USB 枚举、用户确认和丢包由脚本模拟。测试设备和独立服务已关闭。
+- `scripts/run_tests.sh tests/plugins/test_operations*.py` 142 文件 1,106 项通过。包含三端并发、接管、迟到回执不能释放新租约、不同演示账号和旧版限制。[网页断线验收](../../evals/operations_platforms/write-attempts.mjs)通过。Vitest 107 文件 911 项、桌面 typecheck 和改动文件 ESLint 通过。Node 22.23.2 独立 Darwin arm64 桌面构建 sourceHash 为 `bd2329617926eda4eb28a80a2c3004ab6fd339e2201b1a99014ca0389e5e9879`，outputHash 为 `b334506139516052dbc83c3d3eb3088ad5a2c7d2af604fea9a2ba6af1d426fff`。仍有 advancedChunks 弃用提示。
+- 首次代码健康检查指出主进程练习函数复杂度为 25。模拟器验收后将领取结果校验提取为独立函数，复跑桌面检查、测试和构建。
+- 回退前停止领取和调度，保留原手机应用、关联和回执，核对未决任务。备份目录、主题及运行状态库。旧桌面忽略新增练习表，不要在旧版重做练习。重装不同测试密钥的 APK 会失去旧应用回执。后续重点是换线时的同设备身份和跨端历史核对。T01–T03 仅覆盖受控场景，尚缺真实 USB 与 Wi-Fi 切换、双实体手机、真实原生确认窗口、允许的第三方平台、Windows、168 小时连续运行及发行验收。本批未接触真实账号或推送发布。

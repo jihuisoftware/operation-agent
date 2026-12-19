@@ -19,6 +19,29 @@ const labels = { none: '尚未关联', linked: '仅关联应用', one: '已收�
 
 const modes = { search: '搜索', title: '搜索并把标题填入草稿', summary: '搜索并把摘要填入草稿' }
 const topics = ['山野', '海岸', '书店']
+const cards = { q0: '山野漫步 · 沿小径寻找春色', q1: '海岸观潮 · 从栈桥眺望浪花', q2: '书店一日 · 在窗边读一本书' }
+
+function LessonBoard({ board, busy, send }: {
+  board: NonNullable<LessonResult['state']['board']>
+  busy: boolean
+  send: (operation: Lesson['operation']) => void
+}) {
+  return <section aria-label="离线练习板" className="space-y-2 border-t pt-2">
+    <p className="font-medium">离线练习板 · {cards[board.card]}</p>
+    {board.state === 'ready' && <>
+      <p>在教学场保留试跑草稿，点「允许存卡一次或展示原回执」，再选保存位置。每个演示账号每组素材限存一次。只存本地，不向网站发布。</p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => send('boardWeb')} size="sm" variant="outline">存到网页练习板</Button>
+        <Button disabled={busy} onClick={() => send('boardPhone')} size="sm" variant="outline">存到手机练习板</Button>
+      </div>
+    </>}
+    {board.state === 'pending' && (board.owner ? <>
+      <p>结果待核对。在原手机选择同一素材，点「允许存卡一次或展示原回执」。没有回执时请人工核对，不会重发。</p>
+      <Button disabled={busy} onClick={() => send('boardReceipt')} size="sm">仅核对存卡回执</Button>
+    </> : <p>其他终端已领取，由原手机核对结果。</p>)}
+    {board.state === 'saved' && <p role="status">已存到{board.surface === 'web' ? '网页' : '手机'}练习板，无需再存。</p>}
+  </section>
+}
 
 export function AndroidLesson({ pages, result, busy, send }: Props) {
   const [site, setSite] = useState('')
@@ -63,6 +86,7 @@ export function AndroidLesson({ pages, result, busy, send }: Props) {
         <p>请保留手机上的结果。只检查原回执，不会再次执行。若回执已消失，请先人工核对。</p>
         <Button disabled={busy} onClick={() => request('finish')} size="sm">仅核对试跑结果</Button>
       </>}
+      {state.stage === 'verified' && state.board && <LessonBoard board={state.board} busy={busy} send={request} />}
       {state.stage !== 'none' && state.stage !== 'pending' &&
         <Button disabled={busy} onClick={() => request('recheck')} size="sm" variant="outline">复核应用身份</Button>}
       {state.stage !== 'none' && <Button disabled={busy} onClick={() => request('discard')} size="sm" variant="ghost">移除关联和示范</Button>}

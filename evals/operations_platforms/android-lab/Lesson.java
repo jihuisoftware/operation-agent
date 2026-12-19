@@ -1,8 +1,9 @@
 package org.operations.lessonlab;
 
+import android.content.SharedPreferences;
 import java.util.UUID;
 
-/** No persistence, network, free-form strings, submit action or account credentials. */
+/** Only an explicit offline board save persists a bounded receipt. */
 final class Lesson {
     static final String[] TOPICS = {"山野", "海岸", "书店"};
     static final String[] TITLES = {"山野漫步", "海岸观潮", "书店一日"};
@@ -16,11 +17,13 @@ final class Lesson {
     String nonce = "none";
     private long deadline;
     private String allowed = "";
+    private String permit = "";
 
     void reset() {
         phase = "idle";
         result = draft = nonce = "none";
         allowed = "";
+        permit = "";
         deadline = 0;
     }
 
@@ -64,7 +67,34 @@ final class Lesson {
 
     String snapshot(long now) {
         if (now >= deadline || phase.equals("idle")) return "closed";
-        return String.join(".", "v1", account, phase, "q" + choice, result, draft, nonce);
+        String sample = String.join(".", "v1", account, phase, "q" + choice, result, draft, nonce);
+        return phase.equals("saved") ? sample + "." + permit : sample;
+    }
+
+    void prepare(SharedPreferences board, long now) {
+        String saved = board.getString(account + choice, null);
+        if (saved != null) {
+            String[] receipt = saved.split("[.]");
+            search();
+            fill(receipt[0].equals("summary" + choice));
+            expose("saved", now);
+            nonce = receipt[1];
+            permit = receipt[2];
+        } else if (!draft.equals("none") && (phase.equals("receipt") || phase.equals("idle"))) {
+            expose("ready", now);
+        }
+    }
+
+    boolean save(SharedPreferences board, String arg, long now) {
+        String key = account + choice;
+        if (!phase.equals("ready") || now >= deadline || board.contains(key)
+                || !arg.startsWith(nonce + ".") || !arg.substring(37).matches("[a-f0-9]{32}")) return false;
+        if (!board.edit().putString(key, draft + "." + arg).commit()) {
+            reset();
+            return false;
+        }
+        prepare(board, now);
+        return true;
     }
 
     boolean run(String arg, long now) {

@@ -150,9 +150,41 @@ it('permits no commands, samples, file paths, lesson identities or account obser
   const input = { profile: 'shop', connectionId: 'local', ticket: randomUUID(), action: 'lesson', scope, lesson }
   expect(usbRequest(input)).toEqual(input)
 
-  for (const extra of [{ sample: {} }, { apk: '/tmp' }, { revision: -1 }, { account: 'alpha' }, { operation: 'send' }, { site: 'other' }]) {
+  for (const extra of [{ sample: {} }, { apk: '/tmp' }, { revision: -1 }, { account: 'alpha' }, { operation: 'send' },
+    { operation: 'boardGuard' }, { operation: 'boardPhone', permit: 'x' }, { site: 'other' }]) {
     expect(usbRequest({ ...input, lesson: { ...lesson, ...extra } })).toBeNull()
   }
+})
+
+it.each(['mismatch', 'expired', 'cancel', 'takeover'])('keeps the board closed on %s before a device write', async fault => {
+  const { state, connect, confirmLesson, dispatch } = fixture()
+  state.version = '2'
+  state.stage = 'verified'
+  state.phase = 'ready'
+  const claim = 'c'.repeat(32)
+
+  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+    app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
+
+  if (fault === 'cancel') { confirmLesson.mockResolvedValue(false) }
+  dispatch.mockImplementation(async ({ body }) => {
+    if (body?.action === 'status') { return { ...initial, board: { state: 'ready', card: 'q2' } } }
+    const board = { state: 'pending', surface: 'phone', owner: true, card: 'q2' }
+
+    if (body?.action === 'boardPhone') { return { ...initial, board, claim } }
+    expect(body?.action).toBe('boardGuard')
+
+    if (fault === 'takeover') { throw new Error('suspended') }
+
+    return { ...initial, board, permit: { operation: 'lesson_card', id: 'a'.repeat(32),
+      attempt_id: fault === 'mismatch' ? 'b'.repeat(32) : claim, expires: Date.now() / 1000 + (fault === 'expired' ? -1 : 5) } }
+  })
+  const invoke = await connect()
+  const result = await invoke('boardPhone')
+  expect(result).toMatchObject({ kind: 'lesson', state: { board: { state: fault === 'cancel' ? 'ready' : 'pending' } } })
+  expect(dispatch).toHaveBeenCalledTimes(fault === 'cancel' ? 1 : 3)
+  expect(JSON.stringify(result)).not.toContain(claim)
+  expect(state.calls).toBe(0)
 })
 
 it.each(['cancel', 'digest', 'package', 'version', 'installer', 'account', 'window', 'focus'])('fences a trial after %s', async change => {

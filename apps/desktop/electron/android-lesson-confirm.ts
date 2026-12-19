@@ -9,6 +9,7 @@ import type { ReferenceReview } from './android-reference'
 import { UsbError } from './android-usb-types'
 
 const labels = { status: '查看教学进度', bind: '关联当前应用', sample: '采集第二次示范',
+  boardPhone: '存入手机练习板', boardWeb: '存入网页练习板', boardReceipt: '核对手机存卡回执',
   begin: '试跑一次', finish: '仅核对回执', discard: '移除关联和示范' }
 
 const modes = { search: '只搜索', title: '搜索并填入标题', summary: '搜索并填入摘要' }
@@ -31,6 +32,12 @@ async function matchesApk(file: string, digest: string) {
 }
 
 function purpose(review: LessonReview) {
+  if (review.operation === 'boardReceipt') { return '仅读取手机已保存的练习卡回执，不会再次存卡。' }
+
+  if (review.card) {
+    return review.card + '\n仅限本地教学场，离线保存一次。网页和手机共用一次机会，不访问或发布到对应网站。'
+  }
+
   if (review.operation === 'recheck') { return '只核对前台应用的基础安装包、版本和来源，不读取应用内容。' }
 
   if (review.operation === 'discard') { return '仅移除当前手机、平台和主题下的记录。未核对的试跑将无法再核对。' }

@@ -33,10 +33,17 @@ export interface PhoneScope {
 export interface PhoneLesson {
   site: string
   operation: 'status' | 'bind' | 'sample' | 'begin' | 'finish' | 'discard' | 'recheck'
+    | 'boardPhone' | 'boardWeb' | 'boardReceipt'
   revision: number
 }
 
 export interface PhoneLessonState {
+  board?: {
+    card: 'q0' | 'q1' | 'q2'
+    state: 'ready' | 'pending' | 'saved'
+    surface?: 'web' | 'phone'
+    owner?: boolean
+  }
   stage: 'none' | 'linked' | 'one' | 'candidate' | 'pending' | 'verified' | 'drift'
   revision: number
   origin: string

@@ -45,10 +45,22 @@ for mode in search title summary; do
   node evals/operations_platforms/android-lab/exercise.mjs \
     "$ANDROID_HOME/platform-tools/adb" "$APK" "$mode" || break
 done
+# 以下三轮顺序执行，需从尚未存过卡的测试 APK 开始。每轮使用独立的桌面测试目录。
+node evals/operations_platforms/android-lab/exercise.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" title web
+node evals/operations_platforms/android-lab/exercise.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" title before
+node evals/operations_platforms/android-lab/exercise.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" summary phone
 adb -P 17431 -s emulator-5676 emu kill
 adb -P 17431 kill-server
 ```
 
 - [验收脚本](exercise.mjs)用 Android 原生控件模拟用户示范「山野」「海岸」，要求两次结果能归纳出同一操作。用未参与示范的「书店」试跑。搜索结果应为「书店一日」。三轮草稿分别为空、书店一日、在窗边读一本书。摘要场景故意丢弃调用返回值，必须经 `pending → finish → verified`，调用次数仍为 1。
 - 桌面生产代码不列出模拟器。验收脚本模拟 USB 枚举和确认回复，将传输路由到指定模拟器，实际运行主进程会话、ADB 读取、安装包与前台识别、教学场应用、私有路由和隔离工作区数据库。使用 FastAPI TestClient，不启动 Gateway。它没有验证物理连接、实际 Mac 确认弹窗、桌面窗口焦点或第三方 App 兼容性。
-- [教学接口](LessonProvider.java)只对 Android shell 提供固定投影和一次性试跑，校验调用方及前台状态。试跑的操作名和一次性编号受限。产品代码不使用测试脚本里的控件树转储或点击坐标。参考 Android 的 [ContentProvider 权限说明](https://developer.android.com/guide/topics/providers/content-provider-creating)、[包清单输出](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)、[content 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)和[模拟器命令行参数](https://developer.android.com/studio/run/emulator-commandline)。
+- [教学接口](LessonProvider.java)只对 Android shell 提供固定投影、一次性试跑和经确认的本地练习卡保存，校验调用方及前台状态。试跑的操作名和一次性编号受限。产品代码不使用测试脚本里的控件树转储或点击坐标。参考 Android 的 [ContentProvider 权限说明](https://developer.android.com/guide/topics/providers/content-provider-creating)、[包清单输出](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)、[content 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)和[模拟器命令行参数](https://developer.android.com/studio/run/emulator-commandline)。
+
+## 练习板回执
+
+版本号 2 只在用户另行点击「允许存卡一次或展示原回执」后开放当前卡片。手机只保存演示账号和素材对应的填稿方式、随机编号与回执编号。每个账号每组素材限一次，最多六条。切出应用不会删除已存回执。重新选择原账号和素材即可再次展示。请在电脑核对完毕后再卸载教学场，卸载后手机回执无法恢复。
+
+- `title web` 在本地网页练习板存一张，手机保存调用数为零。
+- `title before` 让手机先领取，验证网页无法再领取。在取得许可后、向手机发出调用之前断线。手机保存调用数为零，结果保持待核对。
+- `summary phone` 在手机存卡后丢弃响应，关闭桌面连接并重启教学场。重新连接并展示回执后状态应为已存，手机保存调用数和手机卡片数都为一。上述脚本不操作真实网站或平台账号。

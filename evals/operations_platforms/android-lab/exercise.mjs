@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { emulator } from './emulator.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const [sdk, localApk, mode = 'title'] = process.argv.slice(2)
+const [sdk, localApk, mode = 'title', board] = process.argv.slice(2)
+if (board) assert.ok(['phone', 'web', 'before'].includes(board) && mode !== 'search')
 const plan = {
   title: { fill: ['填标题'], allow: '搜索并填标题', expected: '书店一日' },
   summary: { fill: ['填摘要'], allow: '搜索并填摘要', expected: '在窗边读一本书' },
@@ -45,6 +46,7 @@ const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]()
 const receive = async () => JSON.parse((await lines.next()).value)
 try {
   const { scope, site } = await receive()
+  let permits = 0
   const caller = {
     id: 42, current: () => true, confirm: async () => true,
     confirmLesson: async review => review.app.digest === sha && review.origin === 'https://lesson.example.org',
@@ -54,6 +56,18 @@ try {
       python.stdin.write(JSON.stringify(req) + '\n')
       const [status, data] = await receive()
       assert.equal(status, 200, JSON.stringify(data))
+      if (req.body.action === 'boardGuard') {
+        assert.equal(data.permit.attempt_id, req.body.sample.claim)
+        permits++
+        if (board === 'before') throw new Error('Injected disconnect before the Android call')
+      }
+      if (req.body.action === 'boardPhone') {
+        // Another local board client acts on its stale preview after the phone claim, before the device write.
+        python.stdin.write(JSON.stringify({ ...req, body: { ...req.body, action: 'boardWeb' } }) + '\n')
+        const [conflict, reason] = await receive()
+        assert.equal(conflict, 400)
+        assert.match(reason.detail, /已领取/)
+      }
       return data
     }
   }
@@ -67,12 +81,14 @@ try {
   await adb('shell', 'wm', 'density', '160')
   await adb('shell', 'am', 'start', '-W', '-S', '-n', active + '/.LessonActivity')
   await controls()
-  const ticket = (await invoke('list')).devices[0].ticket
+  let ticket = (await invoke('list')).devices[0].ticket
   assert.equal((await invoke('open', { ticket })).kind, 'connected')
   const lesson = async (operation, revision, stage) => {
     const result = await invoke('lesson', { ticket, scope, lesson: { site, revision, operation } })
     assert.equal(result.state?.stage, stage, JSON.stringify(result))
     console.log(operation, stage, result.state.mode || '')
+    assert.doesNotMatch(JSON.stringify(result), /"permit"|"nonce"|"digest"|"attempt_id"|"claim"/)
+    return result.state.board
   }
   await lesson('status', 0, 'none')
   await tap('山野', '搜索', ...plan.fill, '向电脑展示这次示范')
@@ -90,6 +106,39 @@ try {
   const visible = await controls()
   assert.match(visible, /搜索结果\s+书店一日/)
   assert.match(visible, new RegExp('本地草稿\\s+' + plan.expected))
+  if (board) {
+    await tap('允许存卡一次或展示原回执')
+    const claimed = await lesson(board === 'web' ? 'boardWeb' : 'boardPhone', 4, 'verified')
+    assert.equal(claimed.surface, board === 'web' ? 'web' : 'phone')
+    if (board === 'before') {
+      assert.equal(claimed.state, 'pending')
+      assert.equal((await lesson('status', 4, 'verified')).state, 'pending')
+      assert.equal(permits, 1)
+      assert.equal(trialCount(), 1)
+      assert.match(await controls(), /手机已存 0 张/)
+      console.log('After grant, before Android: 1 permit, 0 saves, pending only')
+    } else {
+      if (board === 'phone' && mode === 'summary') {
+        assert.equal(claimed.state, 'pending')
+        assert.match(await controls(), /已存入手机练习板/)
+        assert.equal((await invoke('close', { ticket })).kind, 'closed')
+        await adb('shell', 'am', 'start', '-W', '-S', '-n', active + '/.LessonActivity')
+        assert.match(await controls(), /手机已存 1 张/)
+        ticket = (await invoke('list')).devices[0].ticket
+        assert.equal((await invoke('open', { ticket })).kind, 'connected')
+        assert.equal((await lesson('status', 4, 'verified')).state, 'pending')
+        await tap('书店', '允许存卡一次或展示原回执')
+        assert.equal((await lesson('boardReceipt', 4, 'verified')).state, 'saved')
+      } else {
+        assert.equal(claimed.state, 'saved')
+      }
+      assert.equal((await lesson('status', 4, 'verified')).state, 'saved')
+      assert.equal(trialCount(), board === 'web' ? 1 : 2)
+      assert.equal(permits, board === 'web' ? 0 : 1)
+      assert.match(await controls(), board === 'web' ? /手机已存 0 张/ : /手机已存 1 张/)
+      console.log('One offline card saved on', board, 'with', trialCount() - 1, 'Android save calls')
+    }
+  }
   assert.equal((await invoke('close', { ticket })).kind, 'closed')
   console.log('Offline Android exercise passed with one trial and no publish action:', mode)
 } finally {

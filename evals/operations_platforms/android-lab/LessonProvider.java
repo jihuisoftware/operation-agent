@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 public final class LessonProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
-    private String access(String trial) {
+    private String access(String method, String trial) {
         // Android shell only. The manifest permission also excludes ordinary applications.
         if (Binder.getCallingUid() != 2000) throw new SecurityException();
         long expires = SystemClock.elapsedRealtime() + 1500;
@@ -24,7 +24,11 @@ public final class LessonProvider extends ContentProvider {
             LessonActivity activity = LessonActivity.current;
             if (activity == null || !activity.ready() || SystemClock.elapsedRealtime() >= expires) return "closed";
             if (trial != null) {
-                if (!activity.lesson.run(trial, SystemClock.elapsedRealtime())) return "closed";
+                long now = SystemClock.elapsedRealtime();
+                boolean ok = "saveCard".equals(method)
+                    ? activity.lesson.save(activity.getPreferences(android.content.Context.MODE_PRIVATE), trial, now)
+                    : activity.lesson.run(trial, now);
+                if (!ok) return "closed";
                 activity.refresh();
             }
             return activity.lesson.snapshot(SystemClock.elapsedRealtime());
@@ -41,14 +45,15 @@ public final class LessonProvider extends ContentProvider {
     @Override public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
         if (!"/lesson".equals(uri.getPath()) || selection != null || args != null || order != null) throw new IllegalArgumentException();
         MatrixCursor rows = new MatrixCursor(new String[]{"lesson"});
-        rows.addRow(new String[]{access(null)});
+        rows.addRow(new String[]{access(null, null)});
         return rows;
     }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {
-        if (!"rehearse".equals(method) || arg == null || arg.length() > 50) throw new IllegalArgumentException();
+        if (arg == null || !("rehearse".equals(method) && arg.length() <= 50
+                || "saveCard".equals(method) && arg.length() == 69)) throw new IllegalArgumentException();
         Bundle result = new Bundle();
-        result.putBoolean("received", !"closed".equals(access(arg)));
+        result.putBoolean("received", !"closed".equals(access(method, arg)));
         return result;
     }
 

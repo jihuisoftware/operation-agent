@@ -59,13 +59,17 @@ export function phoneLessonReader(run: Run) {
     },
     async observe(device: UsbTransport, signal: AbortSignal) {
       const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', uri])
-      const match = /^Row: 0 lesson=v1\.(alpha|beta)\.(sample|armed|receipt)\.(q[012])\.(none|item[012])\.(none|(?:title|summary)[012])\.([a-f0-9-]{36})$/.exec(value)
+      const match = /^Row: 0 lesson=v1\.(alpha|beta)\.(sample|armed|receipt|ready|saved)\.(q[012])\.(none|item[012])\.(none|(?:title|summary)[012])\.([a-f0-9-]{36})(?:\.([a-f0-9]{32}))?$/.exec(value)
 
-      if (!match || !nonce.test(match[6])) { throw new UsbError(sampleError) }
+      if (!match || !nonce.test(match[6]) || (match[2] === 'saved') !== Boolean(match[7])) { throw new UsbError(sampleError) }
 
       const [, account, phase, query, result, draft, id] = match
 
-      return { account, phase, query, result, draft, nonce: id }
+      return { account, phase, query, result, draft, nonce: id, ...(match[7] ? { permit: match[7] } : {}) }
+    },
+    async saveCard(device: UsbTransport, signal: AbortSignal, id: string, permit: string) {
+      if (!nonce.test(id) || !/^[a-f0-9]{32}$/.test(permit)) { throw new UsbError(sampleError) }
+      await text(device, signal, ['content', 'call', '--user', '0', '--uri', uri, '--method', 'saveCard', '--arg', id + '.' + permit])
     },
     async rehearse(device: UsbTransport, signal: AbortSignal, id: string, mode: TrialMode) {
       if (!nonce.test(id) || !['search', 'title', 'summary'].includes(mode)) { throw new UsbError(sampleError) }

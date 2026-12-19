@@ -12,10 +12,13 @@ export interface LessonReview {
   origin: string
   app?: PhoneApp
   mode?: PhoneLessonState['mode']
+  card?: string
   pin: boolean
 }
 
 interface State extends PhoneLessonState {
+  claim?: string
+  permit?: { id: string; attempt_id: string; operation: string; expires: number }
   app?: PhoneApp
   permission: 'none'
   blocked: boolean
@@ -23,7 +26,8 @@ interface State extends PhoneLessonState {
 
 const unsupported = '教学记录或运营范围已变化，请刷新并核对当前平台。'
 const uncertain = '试跑结果待核对。请保留手机上的结果，仅核对原回执，切勿重复试跑。'
-const operations = new Set(['status', 'bind', 'sample', 'begin', 'finish', 'discard', 'recheck'])
+const cards = { q0: '山野漫步 · 沿小径寻找春色', q1: '海岸观潮 · 从栈桥眺望浪花', q2: '书店一日 · 在窗边读一本书' }
+const operations = new Set(['status', 'bind', 'sample', 'begin', 'finish', 'discard', 'recheck', 'boardWeb', 'boardPhone', 'boardReceipt'])
 
 export function lessonInput(value: unknown): PhoneLesson | null {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) { return null }
@@ -41,7 +45,7 @@ function service(ctx: Context) {
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
   const path = '/api/plugins/operations/workspaces/phone-lesson?' + query
 
-  return async (action: PhoneLesson['operation'], revision?: number, app?: PhoneApp, sample?: object) => {
+  return async (action: PhoneLesson['operation'] | 'boardGuard', revision?: number, app?: PhoneApp, sample?: object) => {
     ctx.check()
 
     if (!caller.dispatch) { throw new UsbError(unsupported) }
@@ -65,10 +69,16 @@ function service(ctx: Context) {
 function reply(site: string, state: State, message = ''): UsbReply {
   const { stage, revision, origin, app, login, mode, queries } = state
 
-  return { kind: 'lesson', site, message, state: { stage, revision, origin, login, mode, queries, packageName: app?.package, version: app?.version } }
+  return { kind: 'lesson', site, message, state: { stage, revision, origin, login, mode, queries, board: state.board, packageName: app?.package, version: app?.version } }
 }
 
-function allowed(operation: PhoneLesson['operation'], stage: State['stage']) {
+function allowed(operation: PhoneLesson['operation'], { stage, board }: State) {
+  if (stage === 'verified' && board && cards[board.card]) {
+    if (operation === 'boardPhone' || operation === 'boardWeb') { return board.state === 'ready' }
+
+    if (operation === 'boardReceipt') { return board.state === 'pending' && board.owner && board.surface === 'phone' }
+  }
+
   return operation === 'bind' && stage === 'none' || operation === 'sample' && stage === 'one' ||
     operation === 'begin' && stage === 'candidate' || operation === 'finish' && stage === 'pending' ||
     (operation === 'discard' || operation === 'recheck') && stage !== 'none'
@@ -82,13 +92,17 @@ async function reviewLesson(ctx: Context, request: ReturnType<typeof service>, s
 
   if (state.blocked && operation !== 'discard') { throw new UsbError('账号正在接管或等待核对，已停止教学。') }
 
-  if (!allowed(operation, state.stage) || state.revision !== revision || !caller.confirmLesson) { throw new UsbError(unsupported) }
+  if (!allowed(operation, state) || state.revision !== revision || !caller.confirmLesson) { throw new UsbError(unsupported) }
   const initial = operation === 'discard' ? null : await foreground(ctx)
   const app = initial?.app
 
   if (app && operation !== 'bind' && !same(app, state.app)) { throw new UsbError(changed) }
   const pin = app?.package === lab && ctx.trust.digest !== app.digest
-  const confirmed = await caller.confirmLesson({ operation, origin: state.origin, phone: phone.name, app, pin, mode: state.mode }, signal)
+
+  const card = operation.startsWith('board') && state.board
+    ? '演示账号' + (state.login === 'alpha' ? '甲' : '乙') + ' · ' + cards[state.board.card] : undefined
+
+  const confirmed = await caller.confirmLesson({ operation, origin: state.origin, phone: phone.name, app, pin, mode: state.mode, card }, signal)
   ctx.check()
 
   if (!confirmed) { return reply(site, state, '本次操作已取消。') }
@@ -125,9 +139,64 @@ async function applyReviewed(ctx: Context, request: ReturnType<typeof service>,
 
   if (state.login && sample.account !== state.login) { throw new UsbError('演示账号已切换，请回到原账号。') }
 
+  if (operation.startsWith('board')) { return practice(ctx, request, initial, state, sample) }
+
   if (operation !== 'begin') { return reply(site, await request(operation, revision, app, sample)) }
 
   return rehearseOnce(ctx, request, initial, state, sample)
+}
+
+type Sample = Awaited<ReturnType<Context['adb']['lessons']['observe']>>
+
+function phoneClaim(result: State, sample: Sample, revision: number) {
+  if (!result.claim || !/^[a-f0-9]{32}$/.test(result.claim) || result.board?.state !== 'pending' || !result.board.owner ||
+    result.board.surface !== 'phone' || result.board.card !== sample.query || result.blocked || result.revision !== revision) {
+    throw new UsbError(unsupported)
+  }
+
+  return result.claim
+}
+
+async function practice(ctx: Context, request: ReturnType<typeof service>, initial: Awaited<ReturnType<typeof foreground>>,
+  state: State, sample: Sample): Promise<UsbReply> {
+  const { adb, device, signal, lesson: { site, operation, revision } } = ctx
+  const { app } = initial
+
+  if (app.version !== '2' || sample.query !== state.board?.card ||
+    sample.phase !== (operation === 'boardReceipt' ? 'saved' : 'ready') || sample.draft !== state.mode + sample.query[1]) {
+    throw new UsbError('请在教学场核对原素材和填稿方式，再允许存卡或展示原回执。')
+  }
+
+  const started = performance.now()
+  const result = await request(operation, revision, app, sample)
+
+  if (operation !== 'boardPhone') { return reply(site, result) }
+
+  try {
+    await ensure(ctx, initial)
+
+    const claim = phoneClaim(result, sample, revision)
+    const { permit } = await request('boardGuard', revision, app, { ...sample, claim })
+
+    if (!permit || permit.attempt_id !== claim || permit.operation !== 'lesson_card' ||
+      !Number.isFinite(permit.expires) || permit.expires * 1000 <= Date.now() || performance.now() - started >= 10000) {
+      throw new UsbError(unsupported)
+    }
+
+    ctx.check()
+    await adb.lessons.saveCard(device, signal, sample.nonce, permit.id)
+    await ensure(ctx, initial)
+    const receipt = await adb.lessons.observe(device, signal)
+    await ensure(ctx, initial)
+
+    if (receipt.phase !== 'saved' || receipt.nonce !== sample.nonce || receipt.permit !== permit.id) { throw new UsbError(unsupported) }
+
+    return reply(site, await request('boardReceipt', revision, app, receipt))
+  } catch {
+    ctx.check()
+
+    return reply(site, result, '存卡结果待核对。请展示原回执，切勿再次保存。')
+  }
 }
 
 async function rehearseOnce(ctx: Context, request: ReturnType<typeof service>, initial: Awaited<ReturnType<typeof foreground>>,
