@@ -73,6 +73,7 @@ export interface OperationsState {
 }
 
 export interface ReadEndpoint {
+  write_protocol?: number
   id: string
   generation: number
   ready: boolean
@@ -84,7 +85,12 @@ export interface ReadAttempt {
   generation: number
 }
 
+export interface WriteAttempt extends ReadAttempt {
+  fence: number
+}
+
 export interface BrowserCommand {
+  write_attempt?: WriteAttempt
   read_attempt?: ReadAttempt
   id: string
   intent?: string

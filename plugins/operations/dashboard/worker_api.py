@@ -43,7 +43,8 @@ def notification_items(body: dict):
 
 @router.post("/worker/ack")
 def ack(body: dict):
-    checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"], read_attempt=body.get("read_attempt")))
+    checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"],
+                                        read_attempt=body.get("read_attempt"), write_attempt=body.get("write_attempt")))
     return {"ok": True}
 
 
@@ -87,5 +88,6 @@ def submit_permit(body: dict):
     store = Store()
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        checked(lambda: permit_submit(store, db, body['id'], body['worker'], body['epoch']))
-    return {'ok': True}
+        permit = checked(lambda: permit_submit(store, db, body['id'], body['worker'], body['epoch'],
+                                               write_attempt=body.get("write_attempt")))
+    return {'ok': True, **({"permit": permit} if permit else {})}

@@ -66,6 +66,7 @@ def publication_conclusion(state, result):
 
 
 def detail(store, identity):
+    from .execution.writes import history as write_history
     from .publication_snapshot import read
     from .review_recovery import reconcile
     with store.connection() as db:
@@ -75,6 +76,7 @@ def detail(store, identity):
             raise ValueError('动作不存在')
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
+        attempts = write_history(db, identity)
         from .publication_attempts import retryable
         can_retry = row['kind'] == 'publish' and row['state'] != 'confirmed_not_published' and retryable(db, dict(row), operator=True)
     explanation = issue(dict(row))
@@ -96,4 +98,5 @@ def detail(store, identity):
                                'help': reason or '执行器未领取本次任务，未进行平台提交。'}
             elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
-    return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking, 'snapshot': read(store, identity), 'manual_history': history}
+    return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking,
+            'write_attempts': attempts, 'snapshot': read(store, identity), 'manual_history': history}

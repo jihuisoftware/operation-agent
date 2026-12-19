@@ -25,6 +25,7 @@ import { WorkerBoundary } from './worker-boundary'
 import { AccountViewHeader } from './workspace-browser-header'
 import { recordAction } from './workspace-notices'
 import { $workspaceBrowser, $workspaces, loadWorkspaces, type OperationScope, ownerKey, scopePath } from './workspace-state'
+import { currentWrite, withAttempt } from './write-session'
 
 interface WorkerOwner extends ReturnType<typeof host.state.requestOwner.get> {
   account_id?: string
@@ -150,9 +151,7 @@ function Worker({
       const commandApi: Api = (path, body, method) => {
         const selected = command.scope || (scope.business_id && scope.topic_id ? { business_id: scope.business_id, topic_id: scope.topic_id } : null)
 
-        const receipt = path === '/worker/ack' && command.read_attempt
-          ? { ...(body as object), read_attempt: command.read_attempt }
-          : body
+        const receipt = withAttempt(command, path, body)
 
         return ctx.rest(selected ? scopePath(path, selected) : path, { owner: scope, method: method || (body ? 'POST' : 'GET'),
           body: receipt, timeoutMs: workerRequestTimeout(path) })
@@ -163,6 +162,8 @@ function Worker({
 
       try {
         if (!currentRead(command, readEndpoint)) { throw new Error('读取任务与当前连接不匹配，已停止执行') }
+
+        if (!currentWrite(command, readEndpoint)) { throw new Error('写入任务与当前连接不匹配，已停止执行') }
         target = platform ? await forNotifications(platform) : guest
 
         if (!ownsRoute()) { return }
@@ -189,6 +190,7 @@ function Worker({
       // Poll also heartbeats during a command; the server serializes the account across windows.
       const result = await api<{
         read_endpoint?: ReadEndpoint
+        write_block?: string
         heartbeat_topics?: string[]
         command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
         takeover?: WebControlState
@@ -198,7 +200,7 @@ function Worker({
         latest_report?: ReportNotice
         publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
       }>('/worker/poll', {
-        worker, read_protocol: 2, operator_notices: true, notice_ack: acknowledged,
+        worker, read_protocol: 2, write_protocol: 1, operator_notices: true, notice_ack: acknowledged,
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
@@ -212,6 +214,10 @@ function Worker({
 
       if (active?.command.read_attempt && !currentRead(active.command, readEndpoint)) {
         active.abort('读取终端已断开或被接管', 'READ_SESSION_ENDED')
+      }
+
+      if (active?.command.write_attempt && !currentWrite(active.command, readEndpoint)) {
+        active.abort('写入终端已断开或被接管，请核对原动作', 'CONTROL_PAUSED')
       }
 
       acknowledged = []
@@ -232,7 +238,11 @@ function Worker({
       reconcile(result.takeover, observedControl)
       execution.current.context?.block(result.execution_block)
       execution.current.context?.cancel(result.cancel_commands)
-      setStatus(previous => previous === '等待连接' ? '执行窗口已连接，等待任务' : previous)
+
+      if (!active && !result.takeover?.held) {
+        setStatus(previous => result.write_block || (previous === '等待连接' || previous.includes('由其他终端占用')
+          ? '执行窗口已连接，等待任务' : previous))
+      }
 
       return result
     }

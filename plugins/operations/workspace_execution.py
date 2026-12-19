@@ -92,6 +92,8 @@ def claim_account(store, db, command, worker):
 
 def release_account(store, db, command, worker):
     if store.workspace:
+        db.execute("DELETE FROM directory.principal_leases WHERE topic=? AND command_id=? AND worker=?",
+                   (store.scope["id"], command, worker))
         db.execute('DELETE FROM directory.account_leases WHERE topic_id=? AND command_id=? AND worker=?', (store.scope['id'], command, worker))
 
 

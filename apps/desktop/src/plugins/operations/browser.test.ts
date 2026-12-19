@@ -70,6 +70,32 @@ it('refuses commands from an older policy without navigating', async () => {
   expect(guest.loadURL).not.toHaveBeenCalled()
 })
 
+it.each(['allowed', 'lost', 'mismatched'])('uses the negotiated grant in the real publication path: %s', async outcome => {
+  vi.useFakeTimers()
+  const { guest, api } = fixture()
+  const attempt = { id: 'a'.repeat(32), endpoint_id: 'b'.repeat(32), generation: 3, fence: 12 }
+
+  const current = { ...command, intent: 'publish.post', expires: Date.now() / 1000 + 300, write_attempt: attempt,
+    payload: { ...command.payload, run_epoch: 5 } }
+
+  const grant = vi.fn(async (body: unknown) => {
+    expect(body).toEqual({ id: 'job', epoch: 5, worker: 'web', write_attempt: attempt })
+
+    if (outcome === 'lost') { throw new Error('missing response') }
+
+    return { ok: true, permit: { id: 'd'.repeat(32), attempt_id: attempt.id, operation: 'publish.post',
+      fence: outcome === 'allowed' ? 12 : 11, expires: Date.now() / 1000 + 5 } }
+  })
+
+  const send = ((path: string, body: unknown) => path === '/worker/submit-permit' ? grant(body) : api(path, body)) as Api
+  const pending = executeBrowser(current, guest, send, undefined, undefined, 'web')
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject({ state: 'unknown', submitted: true })
+  expect(grant).toHaveBeenCalledOnce()
+  const requests = vi.mocked(guest.executeJavaScript).mock.calls.map(([code]) => requestFromScript(code))
+  expect(requests.filter(request => request.operation === 'commit-post')).toHaveLength(outcome === 'allowed' ? 1 : 0)
+})
+
 it('records uncertainty after submission and never retries the publishing click', async () => {
   vi.useFakeTimers()
   const { guest, api } = fixture()

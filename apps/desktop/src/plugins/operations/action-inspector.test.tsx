@@ -22,6 +22,22 @@ const detail = {
   manual_history: [{ id: 'human', actor: '本机操作员', at: '2026-11-01T10:00:00Z', state: 'published', evidence: '人工核对证据', previous_result: { url: 'https://example.org/note' } }]
 }
 
+it('shows the grant separately from uncertain and late receipts with no resubmit on unknown', async () => {
+  const rest = vi.fn(async () => ({ ...detail, state: 'unknown', can_retry: false, write_attempts: [{
+    generation: 2, fence: 7, permits: [{ operation: 'publish.post', consumed: 100 }],
+    receipts: [{ outcome: 'unknown', received: 105 }, { outcome: 'submitted', received: 120 }]
+  }] }))
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'original', kind: 'publish', state: 'unknown', result: '{}' }} />)
+  fireEvent.click(await screen.findByText(/提交许可与回执/))
+  expect(screen.getByText(/执行序号 7/)).toBeTruthy()
+  expect(screen.getByText(/已发放一次性许可/)).toBeTruthy()
+  expect(screen.getByText(/结果未知 ·/)).toBeTruthy()
+  expect(screen.getByText(/已提交，待平台核对/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '重新发布' })).toBeNull()
+})
+
 it('previews the frozen manuscript lazily and only requests read-only verification', async () => {
   let queued = false
 

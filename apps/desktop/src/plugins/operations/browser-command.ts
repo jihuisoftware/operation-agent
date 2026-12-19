@@ -65,6 +65,8 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
     entry = await power?.begin(command, guest, worker)
     context.assert()
 
+    if (command.write_attempt && !entry) { throw new Error('写入任务需要本机提交记录，已停止执行') }
+
     context.beforeSubmission = async () => {
       if (!intent.maySubmit) { throw new Error('只读任务禁止提交') }
 

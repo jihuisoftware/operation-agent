@@ -4,10 +4,18 @@ import json
 from .worker_heartbeat import heartbeat
 
 
-def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False, read_protocol=None):
-    from . import kanban_receipts
-    if read_protocol is not None and (type(read_protocol) is not int or read_protocol != 2):
+def _protocols(read, write):
+    if read is not None and (type(read) is not int or read != 2):
         raise ValueError("不支持的只读终端协议")
+    if write is not None and (type(write) is not int or write != 1 or read != 2):
+        raise ValueError("不支持的写入终端协议")
+
+
+def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
+         read_protocol=None, write_protocol=None):
+    from . import kanban_receipts
+    from .execution import writes
+    _protocols(read_protocol, write_protocol)
     endpoint = None
     catalog = directory.catalog()
     businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account and b['id'] == catalog['current_business_id']}
@@ -27,6 +35,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             from .execution.endpoints import register
             endpoint = register(db, account, worker, catalog["current_business_id"], catalog["run_epoch"],
                                 ready=not (wake_only or control["held"]))
+            endpoint = writes.negotiate(db, endpoint, write_protocol)
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
     if topics:
@@ -63,7 +72,9 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             command = {**claimed, 'scope': scope, 'topic_name': label}
     from .execution_pause import dispatch_block
     execution_block = dispatch_block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
-    return {**({"read_endpoint": endpoint} if endpoint else {}), 'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
+    return {**({"read_endpoint": endpoint} if endpoint else {}),
+            **({"write_block": writes.busy_reason(directory, account, worker)} if write_protocol else {}),
+            'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
 
 

@@ -84,7 +84,7 @@ def _matches(attempt, supplied):
             and supplied == {k: attempt[k] for k in ("id", "endpoint_id", "generation")})
 
 
-def _owns(store, db, attempt, worker):
+def owns_attempt(store, db, attempt, worker):
     if not _current(store, db, worker, attempt["endpoint_id"], attempt["generation"]):
         return False
     return db.execute(
@@ -98,7 +98,7 @@ def _problem(store, db, attempt):
     from ..business_run import active
     from .xhs_read import validate_binding
 
-    if not active(store, db) or not _owns(store, db, attempt, attempt["worker"]):
+    if not active(store, db) or not owns_attempt(store, db, attempt, attempt["worker"]):
         return "READ_SESSION_ENDED", "只读终端已断开或被接管，请重新发起读取"
     current = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     try:

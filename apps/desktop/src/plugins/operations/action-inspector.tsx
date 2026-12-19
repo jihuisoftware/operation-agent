@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import type { RecordRow } from './types'
+import { WriteHistory, type WriteHistoryItem } from './write-history'
 
 interface ImageComparison {
   asset_id: string
@@ -36,6 +37,7 @@ interface FinalSnapshot {
   sources: { id: string; title?: string; url?: string }[]
 }
 interface Detail {
+  write_attempts?: WriteHistoryItem[]
   state?: string
   can_retry?: boolean
   issue: { kind: string; title: string; help: string }
@@ -156,6 +158,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
+      <WriteHistory items={detail.write_attempts} />
       <div className="flex flex-wrap gap-2">
         {!publicationQueueLabel && canRequestCheck(row) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}
         {!listOwnsRetry && canRepublish(row, detail) && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}

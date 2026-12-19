@@ -56,6 +56,40 @@ def test_phone_control_returns_a_stale_unstarted_review_to_the_operator(tmp_path
     assert messages.detail(store, ident)["state"] == "review_approved"
 
 
+def test_each_approved_step_gets_one_non_interchangeable_write_grant(tmp_path, monkeypatch):
+    from plugins.operations import login_status, workspace_broker
+    from plugins.operations.business_run import permit_submit
+    from plugins.operations.workspaces import Workspaces
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    directory = Workspaces()
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like", "reply"], store=directory.store())
+    store.claim("desktop", busy=True)
+    login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", account_id="me", worker="desktop"))
+    for op in ("generate", "approve", "execute"):
+        decide(store, ident, op)
+    response = workspace_broker.poll(directory, store.scope["account"], "desktop", False,
+                                     read_protocol=2, write_protocol=1)
+    command = response["command"]
+    attempt = command["write_attempt"]
+
+    def consume(step):
+        return message_review.check_execution(store, command["id"], "desktop", submitting=True,
+                                              step=step, write_attempt=attempt)["permit"]
+
+    with store.connection() as db, pytest.raises(ValueError):
+        permit_submit(store, db, command["id"], "desktop", store.scope["run_epoch"], write_attempt=attempt)
+    for step in (None, "follow", "publish.post"):
+        with pytest.raises(ValueError):
+            consume(step)
+    first = consume("like")
+    with pytest.raises(ValueError):
+        consume("like")
+    second = consume("reply")
+    assert first["id"] != second["id"]
+    assert second["fence"] == first["fence"] == attempt["fence"]
+
+
 @pytest.mark.parametrize(
     "kind,actions",
     [

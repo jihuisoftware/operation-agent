@@ -5,7 +5,10 @@ import json
 def recover(db, identity, worker, result):
     if result.get('state') not in {'submitted', 'published'}:
         return None
-    row = db.execute("SELECT * FROM commands WHERE id=? AND worker=? AND kind='publish' AND state='unknown'", (identity, worker)).fetchone()
+    row = db.execute("""SELECT * FROM commands WHERE id=? AND worker=? AND kind='publish'
+                     AND (state='unknown' OR (state='done' AND json_extract(result,'$.state')='unknown'
+                     AND EXISTS(SELECT 1 FROM write_attempts a JOIN write_permits p ON p.attempt=a.id
+                                WHERE a.command_id=commands.id)))""", (identity, worker)).fetchone()
     if not row or not row['action_id']:
         return None
     action = db.execute("SELECT * FROM actions WHERE id=? AND state='unknown'", (row['action_id'],)).fetchone()
@@ -14,6 +17,13 @@ def recover(db, identity, worker, result):
         return None
     if not result.get('publication'):
         result['state'] = 'submitted'
+    if result["state"] == "published" and result.get("evidence"):
+        from .review_queue import load, save
+        tracking = load(db, row["action_id"])
+        if tracking:
+            db.execute("UPDATE commands SET state='cancelled' WHERE id=? AND kind='verify' AND state='queued'",
+                       (tracking.get("command_id"),))
+            save(db, row["action_id"], {**tracking, "state": "done", "next_check_at": None, "command_id": None})
     result['late_receipt'] = True
     return row
 

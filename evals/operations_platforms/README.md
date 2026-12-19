@@ -12,6 +12,24 @@ node evals/operations_platforms/search.mjs
 
 此脚本覆盖网页读取与导航。桌面面板和主题切换由 `worker.test.tsx` 覆盖，后端在临时 Profile 上由 `tests/plugins/test_operations_search_lessons.py` 验证。三组测试不代表打包版 Electron 的完整联调或真实站点兼容性。
 
+## 写入领取与断线验证
+
+在项目测试环境中设置 `HERMES_PYTHON` 指向测试解释器，用 Node 22 从仓库根目录执行。无需账号、网络、手机或运行中的 Gateway。
+
+```sh
+node evals/operations_platforms/write-attempts.mjs
+scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_message_review.py
+```
+
+[联测脚本](write-attempts.mjs)在临时工作区创建已审批的测试稿。两个模拟客户端并发调用实际账号轮询，服务端只交付一个写入尝试，另一个客户端能看到占用原因。运行生产版桌面许可校验、主进程持久日志和发布页面脚本。记录 JSDOM 合成发布控件接收的事件数量，不访问外部平台。
+
+| 故障注入 | 实际接收事件 | 核对期望 |
+|---|---|---|
+| 服务端登记许可后丢失响应 | 0 | 保持未知，重放请求不能取得第二次许可 |
+| 合成控件收到发布事件后丢失响应 | 1 | 先未知，再接受原动作的迟到证据，不再点击 |
+
+每轮核对一次领取、一次许可、一次额度记录、原日志重开后未完成状态，以及重复回执不改变结论。该验证使用两个相同协议的模拟窗口，未验证真实 Android 执行、外部平台投递或跨电脑并发。
+
 ## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 
 手机应用关联与示范的验收使用独立的 [Android 教学场和专用模拟器](android-lab/README.md)。下列合成设备测试可以单独执行。

@@ -115,4 +115,5 @@ def cleanup_evidence(body: dict | None = None):
 @router.post('/worker/message-review-check')
 def message_review_check(body: dict):
     from ..message_review import check_execution
-    return checked(lambda: check_execution(Store(), body['command_id'], body['worker'], body.get('submitting') is True))
+    return checked(lambda: check_execution(Store(), body['command_id'], body['worker'], body.get('submitting') is True,
+                                           write_attempt=body.get("write_attempt"), step=body.get("step")))

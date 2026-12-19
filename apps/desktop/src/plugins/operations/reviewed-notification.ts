@@ -7,6 +7,7 @@ import { waitForNotifications } from './notification-page'
 import { readNotificationRow } from './notification-row'
 import { type ReviewAction, reviewedRow, type ReviewPhase, type ReviewTarget } from './reviewed-notification-page'
 import type { Api, BrowserCommand, Guest } from './types'
+import { consumeWrite } from './write-session'
 import { zhihuAccount, zhihuSources, zhihuTab } from './zhihu-notifications'
 
 function reviewTarget(payload: BrowserCommand['payload'], source: ReviewTarget['source']): ReviewTarget {
@@ -116,8 +117,9 @@ export async function executeReviewed(
 
       if (!(await step(action, 'observe'))) {
         if (action === 'reply') {await step(action, 'prepare')}
-        await check(true)
+        await check(!command.write_attempt)
         await execution.submission()
+        await consumeWrite(execution, api, worker, action)
         const acknowledged = await step(action, 'commit')
 
         if (acknowledged) {

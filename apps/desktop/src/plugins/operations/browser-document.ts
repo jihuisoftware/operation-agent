@@ -21,7 +21,7 @@ export async function waitForDocument(guest: Guest, execution: BrowserExecution,
 }
 
 export async function pageScript<T>(guest: Guest, execution: BrowserExecution, script: () => Promise<T>, label: string,
-  sleep?: (ms: number) => Promise<unknown>, beforeSubmit?: () => Promise<void>) {
+  sleep?: (ms: number) => Promise<unknown>, beforeSubmit?: () => Promise<void>, consume?: () => Promise<void>) {
   do {
     await waitForDocument(guest, execution, sleep)
 
@@ -40,7 +40,19 @@ export async function pageScript<T>(guest: Guest, execution: BrowserExecution, s
   return execution.wait(async () => {
     execution.assert()
 
-    if (beforeSubmit) { await execution.submission() }
+    if (beforeSubmit) {
+      if (execution.command.write_attempt && !consume) {
+        throw new BrowserExecutionError('写入任务缺少提交许可检查', 'CONTROL_PAUSED')
+      }
+
+      await execution.submission()
+      await consume?.()
+      execution.assert()
+
+      if (guest.isLoadingMainFrame?.() || new URL(guest.getURL()).href !== url.href) {
+        throw new BrowserExecutionError('取得许可时网页已变化，请先核对结果', 'SUBMISSION_UNCONFIRMED')
+      }
+    }
 
     return script()
   }, SCRIPT_MS, true, label)

@@ -317,13 +317,13 @@ def stop_receipt(directory):
     return {"name": stopped["name"], "epoch": stopped["epoch"], **counts}
 
 
-def permit_submit(store, db, command_id, worker, epoch):
+def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, step=None):
     if not store.workspace:
         return
-    if not active(store, db) or epoch != owner_epoch(store):
+    if type(epoch) is not int or not active(store, db) or epoch != owner_epoch(store):
         raise ValueError("业务轮次已结束")
     command = db.execute(
-        "SELECT expires,payload,kind FROM commands WHERE id=? AND worker=? AND state='running' "
+        "SELECT * FROM commands WHERE id=? AND worker=? AND state='running' "
         "AND kind IN ('publish','interact','message_review') AND expires>? AND json_extract(payload,'$.run_epoch')=?",
         (command_id, worker, time.time(), epoch),
     ).fetchone()
@@ -347,7 +347,10 @@ def permit_submit(store, db, command_id, worker, epoch):
         verify_submission(store, db, payload, actual, command_id)
     if actual and actual != payload.get("account_id"):
         raise ValueError("平台账号已更换，原操作需要重新确认")
+    from .execution.writes import consume
+    permit = consume(store, db, command, worker, intent, payload, write_attempt, step)
     db.execute(
         "INSERT OR REPLACE INTO operator.submissions VALUES (?,?,?)",
-        (command_id, epoch, command[0]),
+        (command_id, epoch, command["expires"]),
     )
+    return permit

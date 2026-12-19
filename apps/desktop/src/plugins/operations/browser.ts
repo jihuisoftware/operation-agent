@@ -19,6 +19,7 @@ import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 import { visualPublishAction } from './visual-publish-page'
+import { consumeWrite } from './write-session'
 import { receiveXhs } from './xhs-notifications'
 
 const HOME = 'https://www.xiaohongshu.com'
@@ -59,6 +60,7 @@ export async function executeBrowser(
 
 function policyForCommand(command: BrowserCommand) {
   const {retry_action_id, readonly_inventory} = command.payload
+
   return command.kind === 'account' && retry_action_id && !readonly_inventory ? '/policy?login_check=true' : '/policy'
 }
 
@@ -112,11 +114,13 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     }
 
     execution.login.begin(operation)
+
     const identity = await confirmLogin(
       () => pageScript(guest, execution, () => evaluateGuest(guest, `(${inspectLoginPage.toString()})(${JSON.stringify('xiaohongshu')}, true)`), '网页脚本：登录识别', sleep),
       () => guest.getURL(), execution, operation === 'account' || operation === 'collection', sleep,
       operation === 'account' ? async () => {
         await check()
+
         if (guest.getURL() === `${HOME}/explore` && !guest.isLoadingMainFrame?.()) {
           await navigateGuest(guest, `${HOME}/explore`, sleep, execution, true)
         }
@@ -135,6 +139,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       if (identity.state !== 'logged_in' || !data.account_id || identity.account_id !== data.account_id) {
         throw new BrowserExecutionError('未确认当前页面的采集账号，请检查内嵌窗口', 'BROWSER_UNAVAILABLE')
       }
+
       return pageScript(guest, execution, () => evaluateGuest(guest,
         `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`), '读取小红书笔记资料', sleep)
     }
@@ -155,19 +160,12 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (data.kind === 'follow') { data = { ...data, follow_terms: initial.policy.follow_terms } }
     const commit = ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation)
-    const permit = async () => {
-      await check()
-      if (payload.run_epoch !== undefined) {
-        await api('/worker/submit-permit', { id: command.id, worker, epoch: payload.run_epoch })
-        execution.assert()
-      }
-    }
     const visual = operation.startsWith('visual-') ? ', (' + visualPublishAction.toString() + ')' : ''
 
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
       `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
-    ), `网页脚本：${operation}`, sleep, commit ? permit : undefined)
+    ), `网页脚本：${operation}`, sleep, commit ? check : undefined, () => consumeWrite(execution, api, worker))
   }
 
   const navigate = async (url: string, reload = false) => {
@@ -253,25 +251,30 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (payload.notification_sources && (command.kind === 'inbox' ||
       (command.kind === 'account' && payload.readonly_inventory === 'notifications'))) {
       if (!worker) { throw new Error('收件任务缺少执行窗口') }
+
       const result = await trace.step('inventory', () => receiveXhs(payload.notification_sources, {
         commandId: command.id, worker, account: identity.account_id, api, execution, sleep,
         open: reload => navigate(locations.reply, reload),
         check: async () => { await page('notification-check') },
         run: script => pageScript(guest, execution, () => evaluateGuest(guest, script), '读取通知页签', sleep)
       }))
+
       return { ...identity, ...result }
     }
 
     if (command.kind === 'account') {
       if (!payload.readonly_inventory) { return identity }
+
       if (payload.readonly_inventory === 'xiaohongshu_collection') {
         return await readCollection(payload, initial.policy.modules.research, navigate, page, execution, sleep)
       }
+
       if (payload.readonly_inventory === 'notifications') {
         return await trace.step('inventory', async () => ({
           ...identity, ...await readNotifications(payload.notification_source, identity.account_id, guest, execution, navigate, locations.reply, sleep)
         }))
       }
+
       if (payload.readonly_inventory !== 'comment') { throw new Error('未知的只读网页检查类型') }
 
       return trace.step('inventory', async () => {
@@ -288,8 +291,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       if (payload.kind === 'dm') {
         await openInteraction(payload, { navigate, page, ready, clickLabel, locations })
         await ready('interaction')
+
         return page('verify-direct-reply')
       }
+
       if (payload.kind === 'publish') {
         return await resolvePublication(
           publication,
@@ -318,6 +323,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         await openInventory(payload, { navigate, page, ready, clickLabel, locations })
 
         const inventory = await page('inventory')
+
         return payload.kind === 'dm' ? {...inventory, account_id:identity.account_id} : inventory
       })
     }
@@ -350,11 +356,14 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (prepared.already_following === true) {
       return { state: 'confirmed', evidence: '已在目标用户处确认关注关系', url: guest.getURL() }
     }
+
     payload.before_count = prepared.before_count
+
     if (payload.kind === 'comment') {
       payload.comment_baseline = prepared.comment_baseline
       await ready('comment-submit')
     }
+
     await trace.step('submit_interaction', async () => {
       await check()
 
@@ -381,6 +390,7 @@ function failureReceipt(execution: BrowserExecution, error: unknown, receipt: Re
     return {state:'failed', submitted:false, dispatch_state:'not_started', error_code:'UPLOAD_NOT_READY',
       error:error.message, baseline}
   }
+
   const result = execution.failure(error)
 
   if (result.submitted && receipt.state && receipt.state !== 'unknown') { result.state = 'submitted' }
@@ -395,6 +405,7 @@ function accountMismatch(kind: BrowserCommand['kind'], actual: string, expected?
 async function readNotifications(source: string, account: string, guest: Guest, execution: BrowserExecution,
   navigate: (url: string) => Promise<void>, url: string, sleep?: (ms: number) => Promise<unknown>) {
   await navigate(url)
+
   const items = await waitForNotifications(source, script =>
     pageScript(guest, execution, () => evaluateGuest(guest, script), '读取通知页签', sleep), execution, sleep)
 

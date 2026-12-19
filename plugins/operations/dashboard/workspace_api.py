@@ -190,7 +190,8 @@ def poll_account(body: dict):
         intent = validate_intent(body.get('takeover'))
         return poll(directory, account, worker, body.get('busy') is True, takeover=intent,
                     wake_only=body.get('wake_only') is True, notify=body.get('operator_notices') is True,
-                    notice_ack=body.get('notice_ack'), read_protocol=body.get('read_protocol'))
+                    notice_ack=body.get('notice_ack'), read_protocol=body.get('read_protocol'),
+                    write_protocol=body.get('write_protocol'))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

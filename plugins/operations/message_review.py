@@ -451,7 +451,7 @@ def generate_visible(store, account, kind, visible):
     return []
 
 
-def check_execution(store, command_id, worker, submitting=False):
+def check_execution(store, command_id, worker, submitting=False, *, write_attempt=None, step=None):
     from .assistant_settings import compatible
     """Recheck ownership, approval and plan revision immediately before each platform operation."""
     from .workspace_execution import check_running
@@ -494,12 +494,14 @@ def check_execution(store, command_id, worker, submitting=False):
             or policy["paused"]
         ):
             raise messages.Conflict("计划已暂停或版本已变化")
+        permit = None
         if submitting and store.workspace:
             from .business_run import permit_submit
-            permit_submit(store, db, command_id, worker, store.scope['run_epoch'])
+            permit = permit_submit(store, db, command_id, worker, store.scope['run_epoch'],
+                                   write_attempt=write_attempt, step=step)
         if submitting and payload["verify_only"]:
             raise messages.Conflict("核验任务只能读取平台结果")
-    return {"ok": True}
+    return {"ok": True, **({"permit": permit} if permit else {})}
 
 
 def prepare_notifications(store, policy, day, version, *, sources=None, draft_only=False):

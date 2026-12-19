@@ -64,13 +64,28 @@ export async function publishPost(command: BrowserCommand, method: Policy['publi
         throw error
       }
 
-      const result = await page('commit-post', {...content, report_upload_pending:true})
+      // Only the non-clicking validation may repeat under the single-consumption protocol.
+      const result = await commitReady()
 
       if (result.state !== 'upload_pending' || result.submitted !== false) {return result}
       await (sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))))(500)
     }
 
     throw new UploadNotReadyError('图片仍在处理，本次未点击发布')
+  }
+
+  async function commitReady() {
+    const data = { ...content, report_upload_pending: true }
+
+    if (!command.write_attempt) { return page('commit-post', data) }
+    const check = await page('validate-post', data)
+
+    if (check.state === 'upload_pending' && check.submitted === false) { return check }
+    const result = await page('commit-post', data)
+
+    if (result.state === 'upload_pending') { throw new Error('领取许可后图片状态变化，请核对原动作') }
+
+    return result
   }
 
   if (method === 'computer_use') {

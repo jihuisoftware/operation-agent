@@ -3,6 +3,7 @@ import json
 import time
 
 from .intents import intent_of
+from . import writes
 
 
 def _next(db, *, login_only, only_read, probe_only):
@@ -74,6 +75,17 @@ def _admit(store, db, row, payload, intent, version, cfg):
     return admit(store, db, row)
 
 
+def _attach_attempt(store, db, worker, command, intent, endpoint):
+    if intent.may_submit and store.workspace:
+        writes.issue(store, db, worker, command, endpoint)
+    elif intent.name == "content.collect":
+        from .endpoints import issue
+        attempt = issue(store, db, worker, command["id"], endpoint)
+        if attempt:
+            command["read_attempt"] = attempt
+    return command
+
+
 def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
     from ..browser_timing import EXECUTION_SECONDS
     from ..business_run import active
@@ -111,6 +123,8 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
             return None
         if not _admit(store, db, row, payload, intent, policy["version"], cfg):
             return None
+        if not writes.available(store, db, worker, read_endpoint, intent, payload):
+            return None
 
         expires = time.time() + (180 if payload.get("wake_probe") else EXECUTION_SECONDS)
         if not claim_account(store, db, {**dict(row), "expires": expires}, worker):
@@ -126,9 +140,4 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
             from ..review_queue import mark_running
             mark_running(db, row)
         command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
-        if intent.name == "content.collect":
-            from .endpoints import issue
-            attempt = issue(store, db, worker, row["id"], read_endpoint)
-            if attempt:
-                command["read_attempt"] = attempt
-        return command
+        return _attach_attempt(store, db, worker, command, intent, read_endpoint)
