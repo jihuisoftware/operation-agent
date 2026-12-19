@@ -5,16 +5,23 @@ import logging
 import sqlite3
 
 from .publication_attempts import guard, rows
+from .execution import principals
 
 
 def history(store, db, action):
     if not store.workspace:
         return []
     account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
-    scopes = db.execute("SELECT c.topic_id,t.business_id,t.file,min(c.action_id) AS action_id FROM directory.account_claims c "
-        "JOIN directory.topics t ON t.id=c.topic_id WHERE c.account_id=? AND c.kind='publish' AND c.topic_id!=? "
-        "AND (c.target=? OR CASE WHEN json_valid(c.target) THEN json_extract(c.target,'$[0]') END=?) "
-        'GROUP BY c.topic_id,t.business_id,t.file', (account, store.scope['id'], action['target'], action['target'])).fetchall()
+    scopes = db.execute("""WITH matching(topic_id,action_id) AS (
+        SELECT topic_id,action_id FROM directory.account_claims WHERE account_id=? AND kind='publish'
+        AND (target=? OR CASE WHEN json_valid(target) THEN json_extract(target,'$[0]') END=?)
+        UNION ALL
+        SELECT topic,record FROM directory.principal_targets
+        WHERE platform=? AND principal=? AND operation=? AND target_hash=?)
+        SELECT m.topic_id,t.business_id,t.file,min(m.action_id) AS action_id FROM matching m
+        JOIN directory.topics t ON t.id=m.topic_id WHERE m.topic_id!=?
+        GROUP BY m.topic_id,t.business_id,t.file""",
+        (account, action['target'], action['target'], *principals.key(action, "publish"), store.scope['id'])).fetchall()
     previous = []
     from .action_admission import ActionDeferred
     for scope in scopes:
@@ -41,7 +48,7 @@ def charge_key(store, db, action, identity, account, day, previous):
     from .workspace_execution import budget_day
     limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
     shared_day = budget_day(store, day, limits)
-    used = db.execute("SELECT coalesce(sum(amount),0) FROM directory.charges WHERE day=? AND kind='publish' AND account_id=?", (shared_day, account)).fetchone()[0]
+    used = principals.used(db, account, "xiaohongshu", action["account_id"], "publish", shared_day)
     default = store.scope['id'] + ':' + identity
     from .account_calendar import action_limit
     if not 0 < used <= action_limit(store, db, 'publish', limits):
@@ -50,7 +57,7 @@ def charge_key(store, db, action, identity, account, day, previous):
     for row in candidates:
         data = json.loads(row['data'])
         key = data.get('publication_charge_id') or row['topic_id'] + ':' + row['id']
-        if db.execute("SELECT 1 FROM directory.charges WHERE id=? AND day=? AND kind='publish' AND account_id=?", (key, shared_day, account)).fetchone():
+        if principals.original_charge(db, key, shared_day, account, action["account_id"]):
             return key
     return default
 
@@ -65,6 +72,6 @@ def reserve(store, db, action, identity, day, account):
     target = encoded([action['target'], identity])
     db.execute("INSERT OR IGNORE INTO directory.account_claims VALUES (?,'publish',?,?,?)", (account, action['target'], store.scope['id'], identity))
     db.execute("INSERT OR IGNORE INTO directory.account_claims VALUES (?,'publish',?,?,?)", (account, target, store.scope['id'], identity))
-    charge(store, db, day, 'publish', identity=key, account=account)
+    charge(store, db, day, 'publish', identity=key, account=account, payload=action, record_id=identity)
     db.execute("INSERT OR IGNORE INTO directory.account_actions VALUES (?,?,?,'publish','queued')", (account, store.scope['id'], identity))
     return True

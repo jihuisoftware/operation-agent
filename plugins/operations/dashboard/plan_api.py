@@ -10,14 +10,15 @@ router = APIRouter()
 
 @router.get('/account/publication-calendar')
 def account_calendar():
-    from ..account_calendar import account_key, settings, queue
+    from ..account_calendar import account_key, settings, queue, usage_snapshot
     store = Store()
     _, policy = store.policy()
     with store.connection() as db:
         import json
+        db.execute("BEGIN")
         shared = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])['publish'] if store.workspace else None
         calendar = settings(store, db, policy)
-        return {**calendar, 'account': account_key(store,db), 'queue':queue(store,db),
+        return {**calendar, **usage_snapshot(store, db, policy), 'account': account_key(store,db), 'queue':queue(store,db),
                 'shared_limit': calendar['limit'] if calendar['revision'] else shared}
 
 

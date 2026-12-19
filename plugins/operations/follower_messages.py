@@ -57,10 +57,9 @@ def eligibility(store, db, row, policy):
         limits = json.loads(
             db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0]
         )
-        used = db.execute(
-            "SELECT coalesce(sum(amount),0) FROM directory.charges WHERE account_id=? AND kind='follow' AND day=?",
-            (row["slot"], budget_day(store, local_day(policy), limits)),
-        ).fetchone()[0]
+        from .execution.principals import used as shared_used
+        used = shared_used(db, row["slot"], "xiaohongshu", row["account"], "follow",
+                           budget_day(store, local_day(policy), limits))
         if used >= limits["follow"]:
             return terms, "账号当日共享回关额度已用完"
     return terms, ""

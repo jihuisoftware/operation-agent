@@ -11,6 +11,10 @@ interface QueuedDraft {
 }
 interface Calendar {
   account: string
+  binding?: string
+  budget_day?: string
+  shared_principal?: boolean
+  used?: number
   mode?: 'fixed' | 'delay'
   timezone: string
   slots: string[]
@@ -34,6 +38,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const selectClass = 'h-10 w-full rounded border bg-background px-3'
+
   const showDelay = (minutes: number) => {
     if (minutes % 1440 === 0) {
       setDelayUnit('day')
@@ -46,6 +51,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
       setDelayValue(minutes)
     }
   }
+
   useEffect(() => {
     let current = true
     setCalendar(null)
@@ -63,21 +69,27 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
           setNotice(String(error))
         }
       })
+
     return () => {
       current = false
     }
   }, [ctx])
+
   async function save() {
     if (!calendar) {
       return
     }
+
     setPending(true)
+
     try {
       const minutes = Math.round(delayValue * { minute: 1, hour: 60, day: 1440 }[delayUnit])
+
       const next = await ctx.rest<Calendar>(path, {
         method: 'PUT',
         body: {
           account: calendar.account,
+          ...(calendar.binding ? { binding: calendar.binding } : {}),
           revision: calendar.revision,
           mode: 'delay',
           timezone: calendar.timezone,
@@ -86,6 +98,7 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
           delay_minutes: minutes
         }
       })
+
       setCalendar({ ...next, queue: calendar.queue })
       showDelay(delayMinutes(next))
       setNotice('账号发布排期已保存')
@@ -95,11 +108,17 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
       setPending(false)
     }
   }
+
   return (
     <section className="mb-6 space-y-4">
       <div className="space-y-1">
         <h2 className="font-semibold">账号发布排期</h2>
         <p className="text-xs text-muted-foreground">设置审核通过后的默认发布时间，同一账号下的主题共享此排期。</p>
+        {calendar?.budget_day && <p className="text-xs text-muted-foreground">
+          {calendar.budget_day} 已占用 {calendar.used} 个发布名额。{calendar.shared_principal
+            ? '同一小红书账号在不同窗口和业务中共享排期与上限。'
+            : '尚未确认实际账号，仅显示当前账号位置的设置与用量。'}
+        </p>}
       </div>
       {calendar && (
         <fieldset className="space-y-4" disabled={pending}>
@@ -179,10 +198,12 @@ export function AccountCalendar({ ctx }: { ctx: PluginContext }) {
           <Button
             onClick={() => {
               const params = new URLSearchParams({ tab: 'pending', record: draft.content_id })
+
               if (draft.business_id && draft.topic_id) {
                 params.set('business_id', draft.business_id)
                 params.set('topic_id', draft.topic_id)
               }
+
               host.navigate('/content?' + params)
             }}
             variant="link"

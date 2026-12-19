@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
+from .execution import principals
+
 
 def check_running(store, *, web=False, db=None):
     if not store.workspace:
@@ -30,21 +32,26 @@ def budget_day(store, day, limits):
     at = getattr(store, 'execution_now', None) or datetime.combine(date.fromisoformat(day), datetime.now(timezone).time(), timezone)
     return at.astimezone(ZoneInfo(limits.get('_timezone', 'Asia/Shanghai'))).date().isoformat()
 
-def charge(store, db, day, kind, *, identity=None, account=''):
+def charge(store, db, day, kind, *, identity=None, account='', payload=None, record_id=None):
     if not store.workspace:
         return
     check_running(store)
     limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
     day = budget_day(store, day, limits)
     identity = identity or uuid.uuid4().hex
-    if db.execute('SELECT 1 FROM directory.charges WHERE id=?', (identity,)).fetchone():
-        return
-    if kind != 'model':
-        used = db.execute('SELECT COALESCE(sum(amount),0) FROM directory.charges WHERE day=? AND kind=? AND account_id=?', (day, kind, account)).fetchone()[0]
+    if account:
+        principals.check(db, account, payload)
+    charged = db.execute('SELECT 1 FROM directory.charges WHERE id=?', (identity,)).fetchone()
+    if not charged and kind != 'model':
+        used = principals.used(db, account, (payload or {}).get("platform", "xiaohongshu"),
+                               (payload or {}).get("account_id"), kind, day)
         from .account_calendar import action_limit
         if used >= action_limit(store, db, kind, limits):
             raise ValueError('达到账号共享额度' if account else '达到 Profile 每日总额度')
-    db.execute('INSERT INTO directory.charges VALUES (?,?,?,?,?,?)', (identity, day, kind, 1, store.scope['id'], account))
+    if not charged:
+        db.execute('INSERT INTO directory.charges VALUES (?,?,?,?,?,?)', (identity, day, kind, 1, store.scope['id'], account))
+    if account:
+        principals.record(db, account, store.scope["id"], payload, identity, record_id or identity)
 
 
 def reserve_action(store, db, action, identity, day):
@@ -52,7 +59,10 @@ def reserve_action(store, db, action, identity, day):
         return True
     sync_actions(store, db)
     check_running(store, web=True, db=db)
-    account = store.workspace.resolve(store.scope['business_id'], store.scope['id'])['account']
+    from .web_control import scope_account
+    account = scope_account(store, db)
+    if account != store.scope["account"]:
+        raise ValueError("业务关联账号已变化，请刷新后再预留动作")
     registered = db.execute('SELECT identity FROM directory.accounts WHERE id=?', (account,)).fetchone()[0]
     if registered and registered != action['account_id']:
         raise ValueError('实际登录账号与业务关联账号不匹配')
@@ -67,7 +77,8 @@ def reserve_action(store, db, action, identity, day):
         return False
     shared_pending(db, account, action, store.scope, identity)
     db.execute("INSERT INTO directory.account_claims VALUES (?,?,?,?,?) ON CONFLICT(account_id,kind,target) DO UPDATE SET action_id=excluded.action_id WHERE action_id='' AND topic_id=excluded.topic_id", (account, action['kind'], action['target'], store.scope['id'], identity))
-    charge(store, db, day, action['kind'], identity=store.scope['id'] + ':' + identity, account=account)
+    charge(store, db, day, action['kind'], identity=store.scope['id'] + ':' + identity, account=account,
+           payload=action, record_id=identity)
     db.execute("INSERT OR IGNORE INTO directory.account_actions VALUES (?,?,?,?,'queued')", (account, store.scope['id'], identity, action['kind']))
     return True
 

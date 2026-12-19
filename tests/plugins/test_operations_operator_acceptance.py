@@ -71,6 +71,8 @@ def test_notification_scope_can_be_revoked_after_approval(shop):
 
 
 def test_private_receipt_is_read_only_and_human_decision_is_final(shop):
+    from plugins.operations.workspace_execution import observe_account
+    observe_account(shop, dict(worker="sim", platform="xiaohongshu", state="logged_in", account_id="me"))
     day = local_day(shop.policy()[1])
     item = {
         "id": "m1",

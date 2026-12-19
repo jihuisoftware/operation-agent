@@ -19,6 +19,7 @@ it('shows independent manuscript repairs in the daily execution history', async 
     ...daily,
     runs: [{ stage: 'content_repair', slot: 'repair:article', state: 'needs_attention', detail: '封面仍需核对' }]
   }))
+
   render(<TodayTasks ctx={{ rest } as unknown as PluginContext} />)
   fireEvent.click(await screen.findByText('今日用量与最近执行结果'))
   expect(screen.getByText(/稿件审核修复/).textContent).toContain('封面仍需核对')
@@ -92,6 +93,20 @@ it('shows the saved account delay in its matching unit', async () => {
   expect(screen.getByLabelText('延迟单位')).toHaveProperty('value', 'hour')
 })
 
+it('displays the shared budget day and sends the observed account binding back on save', async () => {
+  const current = { account: 'slot', revision: 4, mode: 'delay', delay_minutes: 5, limit: 3, timezone: 'Asia/Shanghai',
+    slots: [], binding: 'publish-principal:test', shared_principal: true, used: 2, budget_day: '2026-12-19' }
+
+  const rest = vi.fn(async (_path: string, _options?: unknown) => current)
+  render(<AccountCalendar ctx={{ rest } as unknown as PluginContext} />)
+  await screen.findByText(/2026-12-19 已占用 2 个发布名额/)
+  expect(screen.getByText(/同一小红书账号/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '保存账号排期' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/account/publication-calendar', {
+    method: 'PUT', body: expect.objectContaining({ account: 'slot', binding: current.binding, revision: 4 })
+  }))
+})
+
 it('offers only delay scheduling and replaces a legacy fixed calendar on save', async () => {
   const calendar = { account: 'a', revision: 3, mode: 'fixed', delay_minutes: 60, limit: 2, timezone: 'Asia/Shanghai', slots: ['10:00'] }
   const rest = vi.fn(async (_path: string, _options?: unknown) => calendar)
@@ -139,8 +154,10 @@ it('opens one counted manuscript directly and keeps a missing historical manuscr
 
 it('submits only the identified upstream failure for a targeted retry', async () => {
   const action = { kind: 'retry_organize', stage:'organize', failed_id:'failed-run', day:daily.day, detail:'选题等待资料整理' }
+
   const rest = vi.fn(async (path: string) => path === '/plan/control' ? {detail:'已安排重试'} :
     {...daily, guidance:{status:action.detail, actions:[action]}})
+
   render(<TodayTasks ctx={{ rest } as unknown as PluginContext} />)
   fireEvent.click(await screen.findByRole('button', {name:'重试资料整理'}))
   await screen.findByText('已安排重试')

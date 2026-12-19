@@ -241,7 +241,7 @@ def command_for(store, db, row, proposal, verify):
         ).fetchone()[0]
         if used >= policy["limits"][kind]:
             raise ValueError("达到主题每日互动额度")
-        charge(store, db, day, kind, identity=command, account=row["slot"])
+        charge(store, db, day, kind, identity=command, account=row["slot"], payload=payload)
         payload["day"] = day
     from .phone_control import stamp
     db.execute(

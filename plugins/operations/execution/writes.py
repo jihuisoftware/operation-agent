@@ -112,11 +112,6 @@ def _current(store, db, worker, attempt):
                       (attempt["fence"], store.scope["id"], worker, attempt["account"], attempt["command_id"],
                        attempt["platform"], attempt["principal"], time.time())).fetchone():
         raise ValueError(STALE)
-    current = db.execute("""SELECT record FROM directory.account_logins
-                          WHERE account_id=? AND platform=?""", (attempt["account"], attempt["platform"])).fetchone()
-    login = json.loads(current[0]) if current else {}
-    if login.get("state") != "logged_in" or login.get("account_id") != attempt["principal"]:
-        raise ValueError("提交前未确认实际登录账号，请重新检查登录")
 
 
 def _check_assets(store, db, payload):
@@ -184,7 +179,8 @@ def consume(store, db, command, worker, intent, payload, supplied, step):
         if supplied is not None:
             raise ValueError(STALE)
         return None
-    if not _matches(attempt, supplied):
+    if (not _matches(attempt, supplied) or attempt["platform"] != payload.get("platform", "xiaohongshu")
+            or attempt["principal"] != payload.get("account_id")):
         raise ValueError(STALE)
     operation = _operation(command, payload, intent, step)
     _current(store, db, worker, attempt)

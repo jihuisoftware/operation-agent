@@ -33,9 +33,11 @@ def test_profiles_wait_for_old_submission_before_new_business_can_work(
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     primary = Workspaces()
     source = primary.store()
+    from plugins.operations.workspace_execution import observe_account
+    observe_account(source, dict(worker="worker", platform="xiaohongshu", state="logged_in", account_id="me"))
     with source.connection() as db:
         db.execute(
-            "INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?),'running','worker',?,'{}')",
+            "INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?,'account_id','me'),'running','worker',?,'{}')",
             (source.scope["run_epoch"], time.time() + 60),
         )
         permit_submit(source, db, "sent", "worker", source.scope["run_epoch"])

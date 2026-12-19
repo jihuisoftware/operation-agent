@@ -232,9 +232,11 @@ def test_explicit_verify_checks_account_after_a_previous_browser_block(tmp_path,
     from fastapi.testclient import TestClient
     from plugins.operations import execution_pause, workflow
     from plugins.operations.dashboard.message_api import router
+    from plugins.operations.workspace_execution import observe_account
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=Store())
+    observe_account(store, dict(worker="worker", platform="xiaohongshu", state="logged_in", account_id="me"))
     decide(store, ident, "generate")
     decide(store, ident, "approve")
     decide(store, ident, "execute")

@@ -8,6 +8,7 @@ import sqlite3
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .daily_tasks import valid_clock
+from .execution import principals
 from .store import encoded
 
 DEFAULT_DELAY_MINUTES = 5
@@ -39,7 +40,15 @@ def account_key(store, db):
 
 
 def saved_calendar(store, db):
-    key = "publish-calendar:" + account_key(store, db)
+    account = account_key(store, db)
+    key = "publish-calendar:" + account
+    if store.workspace:
+        principal = principals.publication_owner(db, account)
+        if principal:
+            bound = db.execute("SELECT data FROM directory.preferences WHERE id=?",
+                               (principals.calendar_key(principal),)).fetchone()
+            if bound:
+                return normalized_calendar(json.loads(bound[0]))
     row = db.execute(
         "SELECT data FROM directory.preferences WHERE id=?"
         if store.workspace
@@ -49,6 +58,22 @@ def saved_calendar(store, db):
     if not row:
         return None
     return normalized_calendar(json.loads(row[0]))
+
+
+def usage_snapshot(store, db, policy):
+    """Use the same day boundary and reservation counts as actual admission."""
+    if not store.workspace:
+        return {}
+    from .policy import local_day
+    from .workspace_execution import budget_day
+
+    slot = account_key(store, db)
+    principal = principals.publication_owner(db, slot)
+    limits = json.loads(db.execute("SELECT data FROM directory.preferences WHERE id='limits'").fetchone()[0])
+    day = budget_day(store, local_day(policy), limits)
+    return {"binding": principals.calendar_key(principal) if principal else "publish-calendar:" + slot,
+            "shared_principal": bool(principal), "budget_day": day,
+            "used": principals.used(db, slot, "xiaohongshu", principal, "publish", day)}
 
 
 def normalized_calendar(value):
@@ -123,7 +148,11 @@ def configure(store, body):
             "delay_minutes": delay_minutes,
             "limit": limit,
         }
-        args = ("publish-calendar:" + account, encoded(value))
+        snapshot = usage_snapshot(store, db, policy)
+        key = snapshot.get("binding", "publish-calendar:" + account)
+        if body.get("binding", key) != key:
+            raise ValueError("登录账号已变化，请刷新后重新设置")
+        args = (key, encoded(value))
         if store.workspace:
             db.execute("INSERT OR REPLACE INTO directory.preferences(id,data) VALUES (?,?)", args)
         else:
@@ -132,7 +161,7 @@ def configure(store, body):
             db.execute(
                 "INSERT OR REPLACE INTO objects VALUES (?, 'account_calendar', ?, ?)", (*args, now_iso())
             )
-    return {**value, "account": account}
+    return {**value, "account": account, **snapshot}
 
 
 def entries(db):
@@ -287,10 +316,8 @@ def allocation(store, db, policy, now, release, *, requested=None, preview_at=No
         shared_limit = shared["publish"] if selected_limit is None else selected_limit
         shared_zone = ZoneInfo(shared.get("_timezone", policy["timezone"]))
         shared_days = Counter(s.astimezone(shared_zone).date() for s in stamps(own + others_list))
-        for charged_day, count in db.execute(
-            "SELECT day,sum(amount) FROM directory.charges WHERE kind='publish' AND account_id=? GROUP BY day",
-            (account,),
-        ):
+        principal = release.get("account_id") or principals.publication_owner(db, account)
+        for charged_day, count in principals.usage(db, account, "xiaohongshu", principal, "publish").items():
             shared_days[datetime.fromisoformat(charged_day).date()] += count
     from .automatic_schedule import topic_capacity
 

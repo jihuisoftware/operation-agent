@@ -18,6 +18,7 @@ from .learning.index import SCHEMA as SEARCH_SCHEMA
 from .login_history import SCHEMA as LOGIN_HISTORY
 from .execution.endpoints import DIRECTORY_SCHEMA
 from .execution.writes import DIRECTORY_SCHEMA as WRITE_SCHEMA
+from .execution.principals import SCHEMA as PRINCIPAL_SCHEMA
 from .phone_control import SCHEMA as PHONE_SCHEMA
 from .phone_lessons import SCHEMA as PHONE_LESSON_SCHEMA
 from .shared_inbox import SCHEMA as INBOX_SCHEMA
@@ -50,7 +51,7 @@ CREATE TABLE IF NOT EXISTS account_holds(account_id TEXT PRIMARY KEY,worker TEXT
 CREATE TABLE IF NOT EXISTS requests(id TEXT NOT NULL,topic_id TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',PRIMARY KEY(topic_id,id));
 CREATE TABLE IF NOT EXISTS scheduled_queue(topic_id TEXT NOT NULL,stage TEXT NOT NULL,due TEXT NOT NULL,PRIMARY KEY(topic_id,stage));
 CREATE TABLE IF NOT EXISTS resources(business_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(business_id,kind,id));
-""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA + LOGIN_HISTORY + DIRECTORY_SCHEMA + LESSON_SCHEMA + PHONE_SCHEMA + PHONE_LESSON_SCHEMA + INBOX_SCHEMA + WRITE_SCHEMA
+""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA + LOGIN_HISTORY + DIRECTORY_SCHEMA + LESSON_SCHEMA + PHONE_SCHEMA + PHONE_LESSON_SCHEMA + INBOX_SCHEMA + WRITE_SCHEMA + PRINCIPAL_SCHEMA
 
 
 class Workspaces:
@@ -67,13 +68,16 @@ class Workspaces:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone() and db.execute('PRAGMA user_version').fetchone()[0] != 1:
                 raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
             from .storage_schema import ready, upgrade_business_files
-            if not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone():
+            upgrade = not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone()
+            if upgrade:
                 # Publish the schema, version and initial account together. A concurrent
                 # opener must never see a new topics table as an unversioned legacy DB.
                 db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
                 db.execute('PRAGMA user_version=1')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)
+            from .execution.principal_history import restore
+            restore(self, db, upgrade=upgrade)
             if not db.execute("SELECT 1 FROM preferences WHERE id='assistant_cutoff'").fetchone():
                 from .policy import now_iso
                 db.execute("INSERT OR IGNORE INTO preferences VALUES ('assistant_cutoff',?)", (json.dumps(now_iso()),))

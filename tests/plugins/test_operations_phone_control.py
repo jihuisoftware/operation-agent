@@ -63,14 +63,16 @@ def test_http_ownership_survives_restart_web_task_and_stale_release(owner):
 
 def test_drains_claim_and_existing_submit_before_release(owner):
     from plugins.operations.phone_control import control
+    from plugins.operations.workspace_execution import observe_account
 
     directory, store = owner
+    observe_account(store, dict(worker="viewer", platform="xiaohongshu", state="logged_in", account_id="me"))
     body = request(store)
     expires = time.time() + 90
     with store.connection() as db:
         db.execute("INSERT INTO directory.account_leases VALUES (?,?,?,?,?)",
                    (body["account"], store.scope["id"], "viewer", "sent", expires))
-        db.execute("INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?),'running','viewer',?,'{}')",
+        db.execute("INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?,'account_id','me'),'running','viewer',?,'{}')",
                    (body["epoch"], expires))
         permit_submit(store, db, "sent", "viewer", body["epoch"])
     assert control(directory, body)["state"] == "waiting"
