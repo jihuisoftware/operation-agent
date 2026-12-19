@@ -3,10 +3,14 @@ from datetime import datetime
 import json
 import time
 
+from . import phone_control
+
 HOLD_TTL = 15
 
 
 def account_state(db, account, prefix='directory.', *, cleanup=True):
+    if phone_control.held(db, account, prefix):
+        return {'held': True, 'worker': None, 'phone': True, 'conflict': ''}
     cutoff = time.time() - HOLD_TTL
     if cleanup:
         db.execute(f'DELETE FROM {prefix}account_holds WHERE account_id=? AND seen<=?', (account, cutoff))
@@ -18,16 +22,24 @@ def account_state(db, account, prefix='directory.', *, cleanup=True):
     return {'held': bool(row['held'] and row['worker']), 'worker': row['worker'], 'conflict': row['conflict']}
 
 
+def _view(state, worker):
+    if state.get('phone'):
+        return {'held': True, 'owned': False, 'phone': True}
+    return {'held': state['held'], 'owned': state['held'] and state['worker'] == worker}
+
+
 def account_heartbeat(db, account, worker, takeover=None, prefix='directory.'):
     if takeover is not False:
         db.execute(f'UPDATE {prefix}account_holds SET seen=? WHERE account_id=? AND worker=? AND seen>?',
                    (time.time(), account, worker, time.time() - HOLD_TTL))
     state = account_state(db, account, prefix)
-    return {'held': state['held'], 'owned': state['held'] and state['worker'] == worker}
+    return _view(state, worker)
 
 
 def account_takeover(db, account, worker, active, prefix='directory.'):
     state = account_state(db, account, prefix)
+    if state.get('phone'):
+        raise ValueError(phone_control.BLOCKED)
     if state['held'] and state['worker'] != worker:
         raise ValueError('另一执行窗口正在人工接管，请在该窗口结束接管')
     db.execute(f'UPDATE {prefix}accounts SET held=? WHERE id=?', (int(active), account))
@@ -73,7 +85,7 @@ def heartbeat(store, db, worker, takeover=None):
 def state(store, db, worker):
     if store.workspace:
         current = account_state(db, scope_account(store, db))
-        return {'held': current['held'], 'owned': current['held'] and current['worker'] == worker}
+        return _view(current, worker)
     holds = legacy_holds(db)
     return {'held': bool(holds), 'owned': any(data['worker'] == worker for _, data in holds)}
 
@@ -81,6 +93,8 @@ def state(store, db, worker):
 def reason_for_account(db, account, prefix='directory.', *, include_hold=True, login_check=False):
     # A caller holding a read snapshot cannot upgrade to a writer during a concurrent heartbeat.
     current = account_state(db, account, prefix, cleanup=not db.in_transaction)
+    if current.get('phone'):
+        return phone_control.BLOCKED
     if current['conflict'] and not login_check:
         return '账号与已有账号重复，请先处理账号关联'
     return '网页正在人工接管，自动网页操作已暂停' if include_hold and current['held'] else ''
@@ -114,6 +128,8 @@ def release_for_task(store, db=None, *, login_check=False):
     if store.workspace:
         account = scope_account(store, db)
         control = account_state(db, account)
+        if control.get('phone'):
+            return
         if control['conflict'] and not login_check:
             return
         if control['held']:

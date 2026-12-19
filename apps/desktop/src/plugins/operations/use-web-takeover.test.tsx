@@ -6,6 +6,23 @@ import { useWebTakeover } from './use-web-takeover'
 
 afterEach(cleanup)
 
+it('stops an active web command on a phone hold without granting manual web access', () => {
+  const guest = { style: { pointerEvents: 'none' } } as unknown as Guest
+  const onStatus = vi.fn()
+  const api = vi.fn() as unknown as Api
+  const abort = vi.fn()
+  const execution = { current: { pending: null, context: { abort } } } as unknown as Parameters<typeof useWebTakeover>[0]['execution']
+  const { result } = renderHook(() => useWebTakeover({ api, guest, worker: 'web', execution, onStatus }))
+  act(() => result.current.reconcile({ held: true, owned: false, phone: true }, 0))
+  expect(abort).toHaveBeenCalledWith(expect.stringContaining('手机'), 'CONTROL_PAUSED')
+  expect(result.current.manual.current).toBe(false)
+  expect(guest.style.pointerEvents).toBe('none')
+  expect(onStatus).toHaveBeenLastCalledWith(expect.stringContaining('连接原手机'))
+  act(() => result.current.reconcile({ held: false, owned: false }, 0))
+  expect(onStatus).toHaveBeenLastCalledWith(expect.stringContaining('接管已结束'))
+  expect(api).not.toHaveBeenCalled()
+})
+
 function setup(api: Api, pending: Promise<unknown> | null = null) {
   const guest = { style: { pointerEvents: 'none' } } as unknown as Guest
   const status = vi.fn()

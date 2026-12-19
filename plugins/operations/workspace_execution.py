@@ -118,6 +118,9 @@ def link_account(directory, business, account, *, expected=None):
         old = db.execute('SELECT account FROM businesses WHERE id=?', (business,)).fetchone()
         if expected is not None and (not old or old[0] != expected):
             raise ValueError('业务关联账号已变化，请重新确认')
+        from .phone_control import held
+        if old and (held(db, old[0], '') or held(db, account, '')):
+            raise ValueError('手机正在人工接管，请先结束接管再关联账号')
         if old and db.execute('SELECT 1 FROM account_leases WHERE account_id=? AND expires>?', (old[0], time.time())).fetchone():
             raise ValueError('当前网页仍在执行任务，请完成后再关联账号')
         if not db.execute('UPDATE businesses SET account=? WHERE id=?', (account, business)).rowcount:

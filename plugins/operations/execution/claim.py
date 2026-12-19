@@ -36,6 +36,7 @@ def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发
 
 
 def _admit(store, db, row, payload, intent, version, cfg):
+    from ..phone_control import CHANGED, stale
     from ..assistant_settings import compatible
     from ..batch_cancellation import cancel_commands, payload_cancelled
     from ..debug_authorization import may_dispatch
@@ -46,6 +47,12 @@ def _admit(store, db, row, payload, intent, version, cfg):
         return False
     if payload_cancelled(db, row):
         cancel_commands(db, payload["manual_run_id"])
+        return False
+    if intent.may_submit and stale(store, db, payload):
+        _refuse(store, db, row, error=CHANGED, code="PHONE_TAKEOVER")
+        if row["kind"] == "message_review":
+            from ..message_review import accept_receipt
+            accept_receipt(store, db, row, {"state": "blocked", "submitted": False, "error": CHANGED})
         return False
     if intent.name == "content.collect":
         from .xhs_read import validate_binding

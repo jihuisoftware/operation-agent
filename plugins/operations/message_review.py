@@ -243,9 +243,10 @@ def command_for(store, db, row, proposal, verify):
             raise ValueError("达到主题每日互动额度")
         charge(store, db, day, kind, identity=command, account=row["slot"])
         payload["day"] = day
+    from .phone_control import stamp
     db.execute(
         "INSERT INTO commands VALUES (?,NULL,'message_review',?,'queued',NULL,?,'{}')",
-        (command, encoded(payload), time.time() + 120),
+        (command, encoded(stamp(store, db, payload)), time.time() + 120),
     )
     return command
 

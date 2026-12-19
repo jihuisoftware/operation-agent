@@ -17,16 +17,20 @@ export interface PhoneCopy {
   suffix: string
 }
 
-interface Pending extends PhoneCopy {
+interface Control {
+  id: string
   owner: string
   hardware: string
 }
+
+interface Pending extends PhoneCopy, Control {}
 
 interface Directory {
   salt: string
   revision: string
   devices: PhoneBinding[]
   pending?: Pending[]
+  controls?: Control[]
 }
 
 function digest(salt: string, key: string) {
@@ -44,6 +48,11 @@ function valid(row: PhoneBinding) {
 function validPending(row: Pending) {
   return typeof row.id === 'string' && token.test(row.id) && typeof row.digest === 'string' && hash.test(row.digest) &&
     ['png', 'jpg', 'jpeg', 'webp'].includes(row.suffix) && hash.test(row.owner) && hash.test(row.hardware)
+}
+
+function validControls(rows: Control[]) {
+  return Array.isArray(rows) && rows.every(row => typeof row.id === 'string' && token.test(row.id) &&
+    hash.test(row.hardware) && hash.test(row.owner)) && new Set(rows.map(row => row.hardware)).size === rows.length
 }
 
 /** Single Electron host. No plaintext platform IDs, IP addresses or pairing secrets on disk. */
@@ -68,6 +77,7 @@ export function androidBindings(file: () => string) {
       const parsed: Directory = JSON.parse(readFileSync(path, 'utf8'))
 
       if (!token.test(parsed.salt) || !token.test(parsed.revision) || !Array.isArray(parsed.devices) ||
+        (parsed.controls !== undefined && !validControls(parsed.controls)) ||
         !parsed.devices.every(valid) || (parsed.pending !== undefined &&
           (!Array.isArray(parsed.pending) || !parsed.pending.every(validPending)))) { throw new Error() }
 
@@ -79,8 +89,8 @@ export function androidBindings(file: () => string) {
     }
   }
 
-  function save(devices: PhoneBinding[], pending = read().pending) {
-    const next = { ...read(), devices, pending, revision: randomUUID() }
+  function save(devices: PhoneBinding[], pending = read().pending, controls = read().controls) {
+    const next = { ...read(), devices, pending, controls, revision: randomUUID() }
     const path = file()
     const temp = path + '.' + next.revision + '.tmp'
 
@@ -98,11 +108,30 @@ export function androidBindings(file: () => string) {
   const owner = (profile: string) => digest(read().salt, 'profile:' + profile)
   const wireless = (guid: string) => digest(read().salt, 'guid:' + guid)
   const find = (serial: string) => read().devices.find(row => row.hardware === hardware(serial))
+  const manual = (serial: string) => read().controls?.find(row => row.hardware === hardware(serial))
 
   const pendingCopy = (profile: string, serial: string) =>
     read().pending?.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
 
   return {
+    controlId(profile: string, serial: string) {
+      const row = manual(serial)
+
+      if (row && row.owner !== owner(profile)) { throw new UsbError('设备不可用。') }
+
+      return row?.id
+    },
+    pause(profile: string, serial: string) {
+      if (!this.owned(profile, serial) || manual(serial)) { throw new UsbError('手机正在人工接管。') }
+      const entry = { id: randomUUID(), owner: owner(profile), hardware: hardware(serial) }
+      save(read().devices, read().pending, [...(read().controls ?? []), entry])
+
+      return entry.id
+    },
+    resume(profile: string, serial: string, id: string) {
+      if (this.controlId(profile, serial) !== id) { throw new UsbError('接管状态已变化，请重新连接。') }
+      save(read().devices, read().pending, read().controls?.filter(row => row.id !== id))
+    },
     pendingCopy,
     beginCopy(profile: string, serial: string, copy: PhoneCopy) {
       const entry = { ...copy, owner: owner(profile), hardware: hardware(serial) }
@@ -119,15 +148,20 @@ export function androidBindings(file: () => string) {
       if (entry?.id !== copy.id) { throw new UsbError('传输登记已变化，请重新连接。') }
       save(read().devices, read().pending?.filter(item => item !== entry))
     },
-    retire(profile: string) {
-      const { devices, pending = [] } = read()
+    retire(profile: string, renamed?: string | null) {
+      const { devices, pending = [], controls = [] } = read()
       const retained = devices.filter(row => row.owner !== owner(profile))
       const receipts = pending.filter(row => row.owner !== owner(profile))
+      const held = controls.filter(row => row.owner === owner(profile))
 
-      if (retained.length === devices.length && receipts.length === pending.length) { return false }
+      if (retained.length === devices.length && receipts.length === pending.length && !held.length) { return false }
 
       try {
-        save(retained, receipts)
+        // Only the safety interlock follows a rename. Device authorizations never do.
+        const rest = controls.filter(row => row.owner !== owner(profile))
+
+        if (renamed) { rest.push(...held.map(row => ({ ...row, owner: owner(renamed) }))) }
+        save(retained, receipts, rest)
 
         return receipts.length !== pending.length
       } catch (error) {
@@ -139,8 +173,9 @@ export function androidBindings(file: () => string) {
     list: (profile: string) => read().devices.filter(row => row.owner === owner(profile)),
     owned: (profile: string, serial: string) => {
       const record = find(serial)
+      const hold = manual(serial)
 
-      return !record || record.owner === owner(profile)
+      return (!record || record.owner === owner(profile)) && (!hold || hold.owner === owner(profile))
     },
     matches: (row: PhoneBinding, serial: string, guid: string) =>
       row.hardware === hardware(serial) && row.wireless === wireless(guid),
@@ -148,7 +183,7 @@ export function androidBindings(file: () => string) {
     bind(profile: string, serial: string, guid: string, revision: string) {
       const prior = find(serial)
 
-      if (revision !== read().revision || (prior && prior.owner !== owner(profile))) {
+      if (revision !== read().revision || !this.owned(profile, serial)) {
         throw new UsbError('设备不可用或登记已变化，请核对手机上的配对记录。')
       }
 

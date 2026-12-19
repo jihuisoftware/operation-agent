@@ -26,7 +26,16 @@ assert.ok(version, 'ADB version unavailable')
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const digest = createHash('sha256').update(Buffer.from(image, 'base64')).digest('hex')
 const asset = { business: '1'.repeat(32), topic: '2'.repeat(32), digest, covers: false }
-const dispatch = async ({ path }) => {
+const scope = { business: asset.business, topic: asset.topic, account: '3'.repeat(32), epoch: 1 }
+let hold
+const dispatch = async ({ path, method, body }) => {
+  if (path === '/api/plugins/operations/workspaces/phone-control') {
+    assert.equal(method, 'POST')
+    if (body.action === 'pause') hold = body.id
+    assert.equal(body.id, hold)
+    if (body.action === 'release') hold = null
+    return { state: hold ? 'held' : 'released' }
+  }
   if (path === '/api/plugins/operations/workspaces') return {
     current_business_id: asset.business, run_epoch: 1,
     businesses: [{ id: asset.business, name: '业务', paused: 0, archived: 0 }],
@@ -145,9 +154,10 @@ try {
   }
   const devices = androidBindings(() => path.join(temp, 'devices.json'))
   const session = createUsbSession(usbAdb(run, () => [{ address: '192.168.42.9', netmask: '255.255.255.0' }]), Date.now, devices)
-  const caller = { id: 3, current: () => true, confirm: async () => true, authorize: async () => true, dispatch, confirmExport: async () => true }
+  const caller = { id: 3, current: () => true, confirm: async () => true, authorize: async () => true, dispatch,
+    confirmExport: async () => true, confirmResume: async (_name, app) => app === 'org.example.demo' }
   const invoke = (action, ticket) => session.invoke(caller, { action, ticket, connectionId: 'local', profile: 'fixture',
-    ...(action === 'pair' ? { address, code } : {}), ...(action === 'export' ? { asset } : {}) })
+    ...(action === 'pair' ? { address, code } : {}), ...(action === 'export' ? { asset } : {}), ...(action === 'pause' ? { scope } : {}) })
   const inventory = await invoke('list')
   assert.deepEqual(unexpected, [])
   assert.equal(inventory.kind, 'devices', JSON.stringify(inventory))
@@ -183,7 +193,16 @@ try {
   assert.equal(writes, 1)
   assert.equal(received.toString('base64'), image)
   console.log('Image export: binary stdin, one write and independent digest readback passed')
+  assert.equal((await invoke('pause', saved)).phone.control, 'held')
   assert.equal((await invoke('close', saved)).kind, 'closed')
+  caller.id = 5
+  connected = true
+  const cable = (await invoke('list')).devices[0].ticket
+  assert.equal((await invoke('open', cable)).phone.control, 'held')
+  assert.equal((await invoke('resume', cable)).kind, 'closed')
+  assert.equal(hold, null)
+  assert.equal((await invoke('frame', cable)).kind, 'error')
+  console.log('Manual control: wireless pause, USB reconnect, revalidation and ticket retirement passed')
   const bound = await invoke('wifi')
   assert.deepEqual((await invoke('forget', bound.devices[0].ticket)).devices, [])
   assert.equal(captures, 2)

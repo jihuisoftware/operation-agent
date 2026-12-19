@@ -71,7 +71,15 @@ try {
       const route = { profile: 'demo', connectionId: 'local', registryScoped: true }
       globalThis.writes = 0
       const dispatch = async (request, connection) => {
-        if (connection !== 'local' || request.profile !== 'demo' || request.method !== 'GET') throw new Error('scope')
+        if (connection !== 'local' || request.profile !== 'demo') throw new Error('scope')
+        if (request.path === '/api/plugins/operations/workspaces/phone-control' && request.method === 'POST') {
+          const { action, id } = request.body
+          if (action === 'pause') globalThis.hold = id
+          if (!id || id !== globalThis.hold) throw new Error('control')
+          if (action === 'release') globalThis.hold = null
+          return { state: globalThis.hold ? 'held' : 'released' }
+        }
+        if (request.method !== 'GET') throw new Error('method')
         if (request.path === '/api/plugins/operations/workspaces') return {
           current_business_id: '${asset.business}', run_epoch: 1,
           businesses: [{ id: '${asset.business}', name: '业务', paused: 0, archived: 0 }],
@@ -144,15 +152,27 @@ try {
   const transfer = await call('export', { ticket: wifi, asset })
   assert.equal(transfer.status, 'saved', JSON.stringify(transfer))
   assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
+  const scope = { business: asset.business, topic: asset.topic, account: '3'.repeat(32), epoch: 1 }
+  const paused = await call('pause', { ticket: wifi, scope })
+  assert.equal(paused.phone.control, 'held')
+  assert.ok(!JSON.stringify(paused).includes(await desktop.evaluate(() => globalThis.hold)))
   await page.evaluate(() => {
     window.hermesDesktop.androidUsb.onRevoked(ticket => { globalThis.revoked = ticket })
   })
   await desktop.evaluate(({ powerMonitor }) => { powerMonitor.emit('lock-screen') })
   await page.waitForFunction(ticket => globalThis.revoked === ticket, wifi, { timeout: 3000 })
   assert.equal((await call('frame', { ticket: wifi })).kind, 'error')
+  // Give the same window a fresh rate-limit interval for the explicit revalidation.
+  await new Promise(resolve => setTimeout(resolve, 10100))
+  const cable = (await call('list')).devices[0].ticket
+  assert.equal((await call('open', { ticket: cable })).phone.control, 'held')
+  assert.equal((await call('resume', { ticket: cable })).kind, 'closed')
+  assert.equal(await desktop.evaluate(() => globalThis.hold), null)
+  assert.equal((await call('frame', { ticket: cable })).kind, 'error')
   const known = await call('wifi')
   assert.deepEqual((await call('forget', { ticket: known.devices[0].ticket })).devices, [])
-  assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)), ['无线调试配对', '连接 Android 手机', '导出一张原图', '解除手机绑定'])
+  assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)),
+    ['无线调试配对', '连接 Android 手机', '导出一张原图', '连接 Android 手机', '结束手机接管', '解除手机绑定'])
   await desktop.evaluate(() => globalThis.dial('remote'))
   assert.equal((await call('list')).kind, 'error')
   console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, scoped image export, lock notification, unbind and remote denial passed')

@@ -37,6 +37,25 @@ def decide(store, ident, op):
     return message_review.decide(store, ident, {"operation": op, "revision": revision})
 
 
+def test_phone_control_returns_a_stale_unstarted_review_to_the_operator(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from plugins.operations.phone_control import control
+    from plugins.operations.workspaces import Workspaces
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    directory = Workspaces()
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like"], store=directory.store())
+    for op in ("generate", "approve", "execute"):
+        decide(store, ident, op)
+    scope = store.scope
+    token = str(uuid4())
+    control(directory, dict(action="pause", id=token, business=scope["business_id"], topic=scope["id"],
+                            account=scope["account"], epoch=scope["run_epoch"]))
+    control(directory, {"action": "release", "id": token})
+    assert store.claim("viewer") is None
+    assert messages.detail(store, ident)["state"] == "review_approved"
+
+
 @pytest.mark.parametrize(
     "kind,actions",
     [

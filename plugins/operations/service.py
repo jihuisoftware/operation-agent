@@ -112,7 +112,8 @@ def _queue_retry(store, identity, expected, *, checked_probe=None):
             store.write_event(db, 'unlocated_publication_retried', {'action_id': identity, 'receipt': json.loads(row['result'])})
             db.execute("UPDATE commands SET state='cancelled' WHERE kind='verify' AND state='queued' AND json_extract(payload,'$.verification_action_id')=?", (identity,))
             save(db, identity, {**load(db, identity), 'command_id': None, 'state': 'done', 'next_check_at': None})
-        payload = {**action, "policy_version": cfg["version"]}
+        from .phone_control import stamp
+        payload = stamp(store, db, {**action, "policy_version": cfg["version"]})
         db.execute("UPDATE actions SET state='queued',version=?,day=? WHERE id=?", (cfg["version"], day, identity))
         command = uuid.uuid4().hex
         kind = "publish" if row["kind"] == "publish" else "interact"

@@ -29,7 +29,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
     if not business and not topic and path.endswith((
         '/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile',
         '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces',
-        '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary',
+        '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/phone-control',
         '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/workspaces/worker/revalidate',
     )):
         return None
@@ -166,6 +166,13 @@ def trash_action(body:dict, request:Request):
 def summary():
     from ..topic_summary import summary as workspace_summary
     return workspace_summary(Workspaces())
+
+
+@router.post('/workspaces/phone-control')
+def phone_control(body: dict):
+    from ..phone_control import control
+    from .request_errors import checked
+    return checked(lambda: control(Workspaces(), body))
 
 
 @router.post('/workspaces/worker/poll')

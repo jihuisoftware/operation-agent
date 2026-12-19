@@ -8,11 +8,14 @@ import type { OperationScope } from './workspace-state'
 type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
 type Asset = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['asset']>
+type ControlScope = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['scope']>
 type UsbReply = Awaited<ReturnType<AndroidUsbApi['invoke']>>
 type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
 type UsbPhone = Extract<UsbReply, { kind: 'connected' }>['phone']
 
 interface Props {
+  account: string
+  epoch?: number
   ctx: PluginContext
   scope?: OperationScope
   api: AndroidUsbApi
@@ -20,6 +23,13 @@ interface Props {
 }
 
 const states = { device: '可连接', unauthorized: '请在手机上允许 USB 调试', offline: '设备离线', occupied: '其他窗口正在使用' }
+
+const controls = {
+  held: '已接管。当前手机停止采样和传图，同账号的自动操作已暂停。请直接在手机上操作。',
+  waiting: '已暂停新任务，正在等待原操作结束。请先核对已提交的内容，避免重复操作。',
+  occupied: '手机已停止采样。账号由其他窗口或设备接管，请先核对原接管状态。',
+  unconfirmed: '手机已停止采样，但账号暂停状态尚未确认。请先检查网页任务，暂勿重复操作。'
+}
 
 export function AndroidUsb(props: Props) {
   const [open, setOpen] = useState(false)
@@ -32,7 +42,7 @@ export function AndroidUsb(props: Props) {
     <Dialog onOpenChange={setOpen} open={open}>
       {open && <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Android · 预览与图片导出</DialogTitle>
+          <DialogTitle>Android · 预览、接管与图片导出</DialogTitle>
           <DialogDescription>仅连接你授权的手机。退出此面板会结束本次连接，不会撤销手机对这台电脑的系统调试授权。</DialogDescription>
         </DialogHeader>
         <UsbPanel {...props} />
@@ -41,7 +51,7 @@ export function AndroidUsb(props: Props) {
   </>
 }
 
-function UsbPanel({ api, profile, ctx, scope }: Props) {
+function UsbPanel({ api, profile, ctx, scope, account, epoch }: Props) {
   const [wifi, setWifi] = useState(false)
   const [message, setMessage] = useState('')
   const [devices, setDevices] = useState<UsbChoice[]>()
@@ -97,8 +107,8 @@ function UsbPanel({ api, profile, ctx, scope }: Props) {
     setError('连接已过期或授权已撤销，请重新选择手机。')
   }), [api, disconnect])
 
-  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields | { asset: Asset }) => {
-    if (current.current.operation) { return }
+  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields | { asset: Asset } | { scope: ControlScope }) => {
+    if (current.current.operation && action !== 'pause') { return }
     const operation = Symbol()
     current.current = { ticket, operation }
     setBusy(action)
@@ -154,6 +164,8 @@ function UsbPanel({ api, profile, ctx, scope }: Props) {
         case 'closed':
           disconnect()
 
+          if (action === 'resume') { setMessage('已结束本次手机接管并断开。请在运营平台重新检查登录账号，再安排发布或互动。') }
+
           break
       }
     } catch {
@@ -191,13 +203,29 @@ function UsbPanel({ api, profile, ctx, scope }: Props) {
       setWifi(wireless)
     }} wifi={wifi} />}
     {message && <p className="break-all" role="status">{message}</p>}
-    {phone && <>
+    {phone?.control && <>
+      <p role="status">{phone.name} · {controls[phone.control]}</p>
+      <p>断开后仍保留接管。结束前请先核对人工操作结果，解锁手机并回到普通应用。验证时不截屏。</p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={!!busy || phone.control === 'waiting'} onClick={() => void perform('resume', phone.ticket)} size="sm">
+          {busy === 'resume' ? '正在核验手机…' : '核验并结束接管'}
+        </Button>
+        <Button onClick={() => {
+          disconnect()
+          setMessage('已断开手机，未解除接管。请使用同一配置重新连接原手机后核验。')
+        }} size="sm" variant="outline">断开手机</Button>
+      </div>
+    </>}
+    {phone && !phone.control && <>
       <p role="status">{phone.name} · Android API {phone.apiLevel} · 已只读连接</p>
       <p>请先在手机上打开要查看的普通应用并隐藏敏感信息。每次确认只读取一帧，画面在本机显示最多 15 秒，不发送给模型。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={Boolean(busy)} onClick={() => void perform('frame', phone.ticket)} size="sm">
           {busy === 'frame' ? '正在核对前台应用…' : '查看一帧画面'}
         </Button>
+        {scope && epoch !== undefined && <Button disabled={busy === 'pause'} onClick={() => void perform('pause', phone.ticket, {
+          scope: { business: scope.business_id, topic: scope.topic_id, account, epoch }
+        })} size="sm" variant="secondary">{busy === 'pause' ? '正在停止操作…' : '接管手机并暂停账号'}</Button>}
         <Button onClick={disconnect} size="sm" variant="outline">断开手机</Button>
       </div>
       {phone.pending ? <div className="space-y-1">

@@ -89,7 +89,7 @@ export function createDesktopProfilePreferences(
   configPath: string,
   options: {
     onDefaultChanged?: (route: DesktopProfileRoute | null) => void
-    onLocalProfileRetired?: (name: string) => void
+    onLocalProfileRetired?: (name: string, renamed: string | null) => void
     validateRoute?: (route: DesktopProfileRoute) => void
   } = {}
 ) {
@@ -157,7 +157,7 @@ export function createDesktopProfilePreferences(
 
   function profileChanged(connectionId: null | string, oldName: string, newName: null | string, backendMode: string) {
     if (backendMode === 'local') {
-      if (oldName !== newName) { options.onLocalProfileRetired?.(oldName) }
+      if (oldName !== newName) { options.onLocalProfileRetired?.(oldName, newName) }
 
       if (readActive() === oldName) { remember(newName || 'default') }
     }

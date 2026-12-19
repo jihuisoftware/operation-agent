@@ -334,6 +334,8 @@ def permit_submit(store, db, command_id, worker, epoch):
 
     from .execution.intents import intent_of
     payload = json.loads(command["payload"])
+    from . import phone_control
+    phone_control.check_permission(store, db, payload)
     intent = intent_of(command["kind"], payload)
     if intent is None or not intent.may_submit:
         raise ValueError("只读或无法识别的任务不能申请提交许可")

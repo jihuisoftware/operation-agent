@@ -386,8 +386,10 @@ class Store:
                 if dm_request is not None and not reserved:
                     raise messages.Conflict("私信状态已变化，请刷新")
                 kind = "publish" if action["kind"] == "publish" else "interact"
+                from .phone_control import stamp
+                payload = stamp(self, db, {**action, "policy_version": version})
                 db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",
-                           (uuid.uuid4().hex, identity, kind, encoded({**action, "policy_version": version}), time.time() + 120))
+                           (uuid.uuid4().hex, identity, kind, encoded(payload), time.time() + 120))
             return identity if changed else None
 
     def blocked(self, kind, version):

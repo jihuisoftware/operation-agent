@@ -3,7 +3,8 @@ import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerMonitor, type WebContents } from 'electron'
 
 import { androidBindings } from './android-bindings'
-import type { AssetDispatch, ExportReview } from './android-export'
+import type { DeviceDispatch } from './android-control'
+import type { ExportReview } from './android-export'
 import { createUsbSession, usbRequest } from './android-usb-session'
 import type { UsbReply, UsbRequest } from './android-usb-types'
 import type { WindowConnectionRoute } from './window-connection-route'
@@ -15,7 +16,7 @@ const localIdentities = new Map<string, symbol>()
 const watched = new WeakSet<WebContents>()
 
 interface UsbHost {
-  dispatch?: AssetDispatch
+  dispatch?: DeviceDispatch
   rendererUrl: string
   chatWindow: (win: BrowserWindow) => boolean
   route: (id: number) => WindowConnectionRoute | null
@@ -38,9 +39,9 @@ export function rememberUsbDial(sender: WebContents | undefined, profile: string
   confirmedLocal.set(sender, identity)
 }
 
-export function retireAndroidProfile(profile: string) {
+export function retireAndroidProfile(profile: string, renamed?: string | null) {
   try {
-    if (sessions.retire(profile)) {
+    if (sessions.retire(profile, renamed)) {
       dialog.showErrorBox('手机传输尚未核对', '配置已变更。请在原手机的下载目录中手动核对 Operations 文件夹，已导出的图片会保留。')
     }
   } catch {
@@ -143,6 +144,19 @@ async function confirmExport(win: BrowserWindow, profile: string, info: ExportRe
   return response.response === 1
 }
 
+async function confirmResume(win: BrowserWindow, profile: string, name: string, packageName: string, signal: AbortSignal) {
+  const response = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '结束手机接管', message: '已核对手机、账号及人工操作结果？',
+    detail: [
+      `${name} · 当前配置 ${profile} · 前台应用 ${packageName}`,
+      '请先退出登录、付款和验证码页面，确认人工操作结果。结束接管后，原账号可继续后续排期。不会重放旧写入。手机将断开，需要时请重新连接。'
+    ].join('\n'),
+    buttons: ['取消', '结束接管并断开'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  return response.response === 1
+}
+
 export function installAndroidUsb(host: UsbHost) {
   const expected = new URL(host.rendererUrl)
   const expiry = setInterval(sessions.expire, 5000)
@@ -166,6 +180,7 @@ export function installAndroidUsb(host: UsbHost) {
     return sessions.invoke({
       id: event.sender.id, current,
       dispatch: host.dispatch,
+      confirmResume: (name, packageName, signal) => confirmResume(win, request.profile, name, packageName, signal),
       confirmExport: (info, signal) => confirmExport(win, request.profile, info, signal),
       notify: ticket => {
         if (trusted(host, event, request, expected) === win) { event.sender.send('hermes:android-usb:revoked', ticket) }

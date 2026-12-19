@@ -9,6 +9,7 @@ export interface UsbChoice {
 }
 
 export interface UsbPhone {
+  control?: 'held' | 'waiting' | 'unconfirmed' | 'occupied'
   pending?: string
   ticket: string
   name: string
@@ -22,7 +23,14 @@ export interface PhoneAsset {
   covers: boolean
 }
 
-export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify'
+export interface PhoneScope {
+  business: string
+  topic: string
+  account: string
+  epoch: number
+}
+
+export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify' | 'pause' | 'resume'
 
 export interface UsbRequest {
   action: UsbAction
@@ -30,6 +38,7 @@ export interface UsbRequest {
   connectionId: 'local'
   ticket?: string
   asset?: PhoneAsset
+  scope?: PhoneScope
   address?: string
   code?: string
 }

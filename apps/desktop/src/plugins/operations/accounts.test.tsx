@@ -29,6 +29,7 @@ function setup(url = 'https://example.org/blog') {
       selected: { business_id: 'b', topic_id: 't' },
       catalog: {
         current_business_id: 'b',
+        run_epoch: 7,
         businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
         accounts: [{ id: 'a', identity: '', conflict: '', held: 0 }],
         topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }]
@@ -60,6 +61,45 @@ function setup(url = 'https://example.org/blog') {
 
   return rest
 }
+
+it('pauses while a preview is pending, hides late pixels and requires fresh connection after release', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+  let finish!: () => void
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'frame') {
+      await new Promise<void>(resolve => { finish = resolve })
+
+      return { kind: 'frame', phone, image: 'data:image/png;base64,AA==', packageName: 'org.demo' }
+    }
+
+    if (action === 'pause' || action === 'check') { return { kind: 'connected', phone: { ...phone, control: 'held' } } }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup()
+  fireEvent.click(await screen.findByText('连接手机'))
+  fireEvent.click(await screen.findByText('检查 USB 设备'))
+  fireEvent.click(await screen.findByText('只读连接'))
+  fireEvent.click(await screen.findByText('查看一帧画面'))
+  fireEvent.click(await screen.findByText('接管手机并暂停账号'))
+  await screen.findByText(/已接管。当前手机/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'pause', connectionId: 'local', profile: 'one', ticket: 'current',
+    scope: { business: 'b', topic: 't', account: 'a', epoch: 7 } })
+  await act(async () => { finish() })
+  expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
+  expect(screen.queryByText('从素材库导出图片')).toBeNull()
+  expect(screen.queryByText('查看一帧画面')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '核验并结束接管' }))
+  await screen.findByText(/已结束本次手机接管/)
+  expect(screen.getByText('检查 USB 设备')).toBeTruthy()
+})
 
 it('sends only a scoped image reference after selection and reserves recovery for verification', async () => {
   const phone = { ticket: 'current', name: 'USB 1', apiLevel: 35 }

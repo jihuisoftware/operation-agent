@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
-import { type AssetDispatch, assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
+import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
+import { assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
@@ -24,7 +25,8 @@ interface Session {
 }
 
 export interface UsbCaller {
-  dispatch?: AssetDispatch
+  dispatch?: DeviceDispatch
+  confirmResume?: (name: string, packageName: string, signal: AbortSignal) => Promise<boolean>
   confirmExport?: (info: ExportReview, signal: AbortSignal) => Promise<boolean>
   id: number
   current: () => boolean
@@ -45,7 +47,28 @@ function pairingInput(body: Record<string, unknown>) {
   return { address, code }
 }
 
-const ticketActions = ['open', 'check', 'frame', 'close', 'forget', 'verify'] as const
+const ticketActions = ['open', 'check', 'frame', 'close', 'forget', 'verify', 'resume'] as const
+
+function ticketRequest(body: Record<string, unknown>, action: unknown, size: number, ticket: string,
+  profile: string, connectionId: 'local'): UsbRequest | null {
+  if (action === 'pause' && size === 5) {
+    const scope = controlScope(body.scope)
+
+    return scope && { action, profile, connectionId, ticket, scope }
+  }
+
+  if (action === 'export' && size === 5) {
+    const asset = assetInput(body.asset)
+
+    return asset && { action, profile, connectionId, ticket, asset }
+  }
+
+  const supported = ticketActions.find(key => key === action)
+
+  if (size !== 4 || !supported) { return null }
+
+  return { action: supported, profile, connectionId, ticket }
+}
 
 export function usbRequest(value: unknown): UsbRequest | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) { return null }
@@ -66,17 +89,7 @@ export function usbRequest(value: unknown): UsbRequest | null {
     return input && { action, profile, connectionId, ticket, ...input }
   }
 
-  if (action === 'export' && size === 5) {
-    const asset = assetInput(body.asset)
-
-    return asset && { action, profile, connectionId, ticket, asset }
-  }
-
-  const supported = ticketActions.find(key => key === action)
-
-  if (size !== 4 || !supported) { return null }
-
-  return { action: supported, profile, connectionId, ticket }
+  return ticketRequest(body, action, size, ticket, profile, connectionId)
 }
 
 export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, registry?: AndroidBindings) {
@@ -92,12 +105,12 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     if (notify && ticket) { prior?.notify?.(ticket) }
   }
 
-  function retire(profile: string) {
+  function retire(profile: string, renamed?: string | null) {
     for (const [id, session] of sessions) {
       if (session.profile === profile) { revoke(id, true) }
     }
 
-    return registry?.retire(profile)
+    return registry?.retire(profile, renamed)
   }
 
   function expire() {
@@ -232,7 +245,37 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (pending) { session.phone.pending = locationOf(pending) }
 
+    if (registry) {
+      await refreshControl({ phone: session.phone, profile: session.profile, registry, adb, caller,
+        device: selected.device, signal, check: () => check(caller, session) })
+    }
+
     return { kind: 'connected', phone: session.phone }
+  }
+
+  async function manual(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
+    const device = session.selected?.device
+    const phone = session.phone
+
+    if (!registry || !phone || !device) { throw new UsbError(invalid) }
+    const ctx = { phone, device, registry, profile: session.profile, adb, caller, signal, check: () => check(caller, session) }
+
+    if (request.action === 'pause' && request.scope && !phone.control) { return pausePhone(ctx, request.scope) }
+
+    if (request.action === 'resume' && phone.control) {
+      const result = await resumePhone(ctx)
+
+      if (result.kind === 'closed' && sessions.get(caller.id) === session) { revoke(caller.id) }
+
+      return result
+    }
+
+    if (request.action !== 'check') { throw new UsbError('手机正在人工接管，请先结束接管。') }
+    await adb.validate(device, signal)
+    ctx.check()
+    await refreshControl(ctx)
+
+    return { kind: 'connected', phone }
   }
 
   async function perform(caller: UsbCaller, request: UsbRequest, session: Session, signal: AbortSignal): Promise<UsbReply> {
@@ -246,6 +289,10 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     const { phone, selected } = session
 
     if (!phone || !selected?.device || phone.ticket !== request.ticket) { throw new UsbError(invalid) }
+
+    if (phone.control || request.action === 'pause' || request.action === 'resume') {
+      return manual(caller, request, session, signal)
+    }
 
     if (request.action === 'export' || request.action === 'verify') {
       if (!registry || (request.action === 'export' && !request.asset)) { throw new UsbError(invalid) }
@@ -277,10 +324,22 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { kind: 'connected', phone }
   }
 
+  function interrupt(caller: UsbCaller, request: UsbRequest, old?: Session) {
+    if (request.action !== 'pause' || !old?.phone || old.phone.control || old.phone.ticket !== request.ticket ||
+      old.profile !== request.profile || !request.scope) { return false }
+
+    // Replace the session before awaiting anything. A late result or timer can only retire its own session.
+    old.pending?.abort()
+    sessions.set(caller.id, { ...old, phone: { ...old.phone }, pending: undefined, expires: now() + 30000 })
+
+    return true
+  }
+
   async function invoke(caller: UsbCaller, request: UsbRequest): Promise<UsbReply> {
     expire()
 
     if (!caller.current()) { return { kind: 'error', message: denied } }
+    const interrupted = interrupt(caller, request, sessions.get(caller.id))
     const old = sessions.get(caller.id)
 
     if (request.action === 'close') {
@@ -295,7 +354,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     const calls = (recent.get(caller.id) ?? []).filter(time => time > now() - 10000)
 
-    if (calls.length >= 10) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
+    if (!interrupted && calls.length >= 10) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
     recent.set(caller.id, [...calls, now()])
 
     const session: Session | undefined = ['list', 'wifi', 'pair'].includes(request.action)

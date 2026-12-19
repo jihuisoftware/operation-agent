@@ -12,7 +12,7 @@ node evals/operations_platforms/search.mjs
 
 此脚本覆盖网页读取与导航。桌面面板和主题切换由 `worker.test.tsx` 覆盖，后端在临时 Profile 上由 `tests/plugins/test_operations_search_lessons.py` 验证。三组测试不代表打包版 Electron 的完整联调或真实站点兼容性。
 
-## Android USB、Wi-Fi 和原图导出的离线验证
+## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 
 在已安装工作区依赖的机器上，从仓库根目录使用 Node 22 执行。第一条使用本机 Android SDK 的 ADB 客户端。第二条会打开独立的 Electron 窗口。第三条需本机有 `/bin/sh`、`sha256sum` 和支持 `-n` 的 `mv`。均无需启动 Gateway、连接手机或登录平台。
 
@@ -26,6 +26,7 @@ node evals/operations_platforms/android-files.mjs
 
 - [客户端验证](android-usb.mjs)启动仅监听 127.0.0.1 临时端口的合成 ADB 服务。实际 SDK 客户端执行设备命令时强制指向这个端口。测试检查枚举、选中传输、系统版本、画面确认、单帧返回、断线和过期请求，拒绝未知操作。正常的 5037 端口不会用作目标。无线部分使用合成网卡和固定示例地址，只向同一回环服务发送请求，验证配对码经标准输入传递、配对回复、无线调试服务名选择、硬件标识、一次预览与解绑。测试不会向示例局域网地址发出配对请求。
 - 客户端验证还在回环服务中接收 ADB shell v2 原始输入包，逐字节比对合成图片，并按收到的字节计算回读摘要。回环服务不执行收到的命令。
+- 接管验证从无线连接开始，在 USB 重连后检查暂停仍有效，结束接管时核验前台应用，旧票据不能再次查看画面。窗口验证会插入锁屏事件，等待同一窗口的限流周期结束后重新连接。两段都使用合成的账号接管回复。独立运行 `scripts/run_tests.sh tests/plugins/test_operations_phone_control.py tests/plugins/test_operations_message_review.py` 验证实际私有后端、并发互斥、晚到请求、旧写入拦截和登录复核。设备侧单测见 `electron/android-control.test.ts`。
 - [窗口验证](android-ipc.mjs)打包实际 preload 与主进程手机接口，使用临时 Electron 数据目录、沙箱渲染器和上下文隔离。测试替换设备适配器，模拟私有素材接口和系统确认回复。校验当前配置、非法方法、确认流程、单帧结果、原图导出、断开、远程连接拒绝，以及无线配对、锁屏撤销通知和解绑。默认要求真实系统焦点。无活动桌面焦点时可显式追加 `--simulate-focus` 覆盖失焦拒绝和模拟前台两条路径，单独记录该结果。
 - [文件验证](android-files.mjs)把生成的命令限定到本机临时目录，用本地 POSIX shell 执行，检查二进制写入、摘要、同名目录冲突、文件被改动和残片清理。未验证 Android 系统工具的兼容性。
 - 上述测试使用合成手机数据。没有实测系统授权弹窗、厂商锁屏差异、驱动、真实截图、物理拔插或两台电脑。桌面侧可用 `vitest run electron/android-export.test.ts electron/android-wifi.test.ts electron/android-usb-session.test.ts electron/android-usb.test.ts electron/window-connection-route.test.ts src/plugins/operations/accounts.test.tsx` 覆盖并发与状态转换。用 `scripts/run_tests.sh tests/plugins/test_operations_workspace_http.py` 验证私有图片接口的作用域、原图和撤回行为。
