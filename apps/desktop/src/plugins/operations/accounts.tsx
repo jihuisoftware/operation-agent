@@ -4,6 +4,7 @@ import { AccountCalendar } from './account-calendar'
 import { AddPlatform, ManualPlatforms } from './manual-platform-controls'
 import { weiboOrigin } from './manual-platforms'
 import { PlatformLoginsPanel } from './platform-logins'
+import { SearchCatalog } from './search-lesson-versions'
 import { $workspaces, ownerKey } from './workspace-state'
 
 export function AccountsPage({ ctx }: { ctx: PluginContext }) {
@@ -13,6 +14,7 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const loginOwner = { ...owner, account_id: account }
   const business = state?.selected?.business_id
   const pages = (state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
+  const topic = state?.catalog?.topics.find(item => item.id === state.selected?.topic_id && !item.archived)
   const platformOwner = account && business ? { ...owner, account_id: account, business_id: business } : null
 
   return (
@@ -21,7 +23,12 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-xl font-semibold">运营平台</h1>
           {platformOwner && (
-            <AddPlatform ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={pages} />
+            <div className="flex flex-wrap gap-2">
+              {state?.selected && topic && pages.length > 0 && state.catalog?.current_business_id === business &&
+                <SearchCatalog ctx={ctx} key={JSON.stringify([platformOwner, topic.id, state.catalog?.run_epoch, pages.map(p => p.id)])}
+                  owner={platformOwner} pages={pages} scope={state.selected} topic={topic.name} />}
+              <AddPlatform ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={pages} />
+            </div>
           )}
         </div>
         <p className="text-muted-foreground">登录后核对账号和支持的操作。完成验证后点击「结束接管」。</p>

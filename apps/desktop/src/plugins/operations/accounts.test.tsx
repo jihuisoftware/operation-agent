@@ -131,3 +131,49 @@ it('loads the saved site icon by origin, reuses it after a remount and falls bac
   expect(restored.querySelector('img')).toBeNull()
   expect(restored.querySelector('.codicon-globe')).toBeTruthy()
 })
+
+it('lists only learned shortcuts in the selected topic and never opens a guest to view a template', async () => {
+  const write = vi.fn(async (_text: string) => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
+  const key = ownerKey(initial)
+  const page = { id: 'manual-a', name: '书库', url: 'https://public.example/' }
+  $workspaces.set({
+    [key]: {
+      selected: { business_id: 'b', topic_id: 't' },
+      catalog: {
+        current_business_id: 'b', run_epoch: 8,
+        businesses: [{ id: 'b', name: '业务', category: '', account: 'a', archived: 0, paused: 0 }],
+        accounts: [{ id: 'a', identity: '', conflict: '', held: 0, manual_platforms: [page] }],
+        topics: [{ id: 't', business_id: 'b', name: '图书', archived: 0 }]
+      }
+    }
+  })
+
+  const template = { schema: 1, intent: 'content.search', surface: 'web',
+    rule: { path: '/search', parameter: 'q', layout: 'article' } }
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces/search-lessons?business_id=b&topic_id=t') {
+      return { items: [
+        { site: page.id, version: 2, passes: 2, blocked: 'layout', template: { ...template, origin: page.url, keyword: 'private', permit: 'never-export' } },
+        { site: 'removed', version: 3, passes: 2, template }
+      ] }
+    }
+
+    if (path.endsWith('publication-calendar')) {
+      return { slots: ['10:00'], timezone: 'Asia/Shanghai', limit: 1, revision: 0 }
+    }
+
+    return { worker_online: true, platforms: [] }
+  })
+
+  const { container } = render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(screen.getByRole('button', { name: '搜索技能' }))
+  expect(await screen.findByText('书库 · 版本 2')).toBeTruthy()
+  expect(screen.getByText('已暂停 · 结果布局变化')).toBeTruthy()
+  expect(screen.queryByText(/版本 3/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '复制搜索模板' }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  expect(JSON.parse(write.mock.calls[0][0])).toEqual(template)
+  expect(container.querySelector('webview')).toBeNull()
+})

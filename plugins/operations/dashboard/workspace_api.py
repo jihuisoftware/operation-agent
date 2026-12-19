@@ -237,3 +237,14 @@ def search_lesson(request: Request, body: dict):
     if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
         raise HTTPException(400, "请先选择搜索示范所属的业务和主题")
     return checked(lambda: handle(Store(), body))
+
+
+@router.get('/workspaces/search-lessons')
+def search_lessons(request: Request):
+    from ..search_lessons import catalog as lessons
+    from ..store import Store
+    from .request_errors import checked
+
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请先选择搜索技能所属的业务和主题")
+    return checked(lambda: lessons(Store()))

@@ -134,3 +134,108 @@ def test_reconnect_cannot_verify_old_attempt_or_release_newer_lease(lesson):
     call("finish", revision=1, attempt=token, ids=["item_2"], code=400)
     call("cancel", revision=1, attempt=token, code=400)
     assert call("finish", revision=1, attempt=current, ids=["item_1"])["passes"] == 1
+
+
+def _verify(call, rule):
+    for term, ids in (("花茶", ["tea_123"]), ("手冲", ["coffee_456"])):
+        revision = rule["revision"]
+        attempt = call("begin", revision=revision, mode="trial", keyword=term)["attempt"]
+        rule = call("finish", revision=revision, attempt=attempt, ids=ids)
+    return rule
+
+
+def test_drift_suspends_across_reopen_and_restores_only_as_unverified_steps(lesson):
+    call, directory, _, _, _, _ = lesson
+    verified = _verify(call, call("save", revision=0, rule=RULE))
+    current = verified["revision"]
+    token = call("begin", revision=current, mode="search", keyword="红茶")["attempt"]
+    call("drift", revision=current, attempt=token, reason="url?token=unknown", code=400)
+    call("drift", revision=current, attempt=token, worker="foreign", reason="layout", code=400)
+    call("replace", revision=current, rule={**RULE, "layout": "list"}, code=400)
+    blocked = call("drift", revision=current, attempt=token, reason="layout")
+    assert blocked == call("status")
+    assert blocked["blocked"] == "layout" and blocked["version"] == 1
+    with directory.connection() as db:
+        assert not db.execute("SELECT * FROM account_leases").fetchall()
+    for mode in ("trial", "search"):
+        call("begin", revision=blocked["revision"], mode=mode, keyword="红茶", code=400)
+    call("finish", revision=current, attempt=token, ids=["late"], code=400)
+    changed = {**RULE, "layout": "list", "parameter": "kw"}
+    revised = call("replace", revision=blocked["revision"], rule=changed)
+    assert revised["version"] == 2 and revised["passes"] == 0 and not revised.get("blocked")
+    call("replace", revision=blocked["revision"], rule=changed, code=400)
+    history = call("history")["history"]
+    assert history[0]["rule"] == RULE and history[0]["verified_at"] and history[0]["blocked"] == "layout"
+    assert set(history[0]) == {"version", "rule", "verified_at", "passes", "blocked"}
+    current = revised["revision"]
+    for version in (True, 0, 2, 3):
+        call("restore", revision=current, version=version, code=400)
+    call("restore", revision=current, version=1, rule=changed, code=400)
+    restored = call("restore", revision=current, version=1)
+    assert restored["version"] == 3 and restored["restored_from"] == 1
+    assert restored["rule"] == RULE and restored["passes"] == 0 and not restored.get("blocked")
+    call("restore", revision=restored["revision"], version=2, code=400)
+    call("begin", revision=restored["revision"], mode="search", keyword="红茶", code=400)
+    ready = _verify(call, restored)
+    assert ready["passes"] == 2 and ready["version"] == 3
+    token = call("begin", revision=ready["revision"], mode="search", keyword="红茶")["attempt"]
+    call("drift", revision=ready["revision"], attempt="wrong", reason="layout", code=400)
+    call("finish", revision=ready["revision"], attempt=token, ids=["ok"])
+    call("disable", revision=ready["revision"])
+    assert call("history")["history"] == []
+    assert call("status")["rule"] is None
+
+
+def test_catalog_is_scoped_and_templates_omit_identity_and_validation_evidence(lesson):
+    call, directory, context, client, base, scope = lesson
+    path = base + "/search-lessons"
+
+    def catalog(params):
+        reply = client.get(path, params=params)
+        assert reply.status_code == 200, reply.text
+        return reply.json()["items"]
+
+    assert not catalog(scope)
+    saved = _verify(call, call("save", revision=0, rule=RULE))
+    item, = catalog(scope)
+    assert item["site"] == context["site"] and item["passes"] == 2
+    assert item["template"] == {"schema": 1, "intent": "content.search", "surface": "web", "rule": RULE}
+    assert set(item) == {"site", "passes", "version", "verified_at", "template"}
+    call("replace", revision=saved["revision"], rule={**RULE, "path": "/find"})
+    other = directory.create("同账号另一个主题", business=scope["business_id"])
+    assert client.put(base + "/selection", json=other).status_code == 200
+    assert not catalog(other)
+    assert client.get(path, params=scope).status_code == 400
+    assert not call("history", params=other)["history"]
+    call("restore", version=1, revision=0, params=other, code=400)
+    assert client.put(base + "/selection", json=scope).status_code == 200
+    assert client.post(base, params=scope, json={"action": "remove_platform", "id": context["site"],
+                       "account_id": context["account"], "business_id": scope["business_id"]}).status_code == 200
+    assert not catalog(scope)
+    with directory.connection() as db:
+        assert not db.execute("SELECT * FROM search_lesson_versions").fetchall()
+
+
+def test_legacy_verified_lesson_is_archived_without_private_state_or_invented_dates(lesson):
+    import json
+
+    call, directory, context, _, _, scope = lesson
+    legacy = {"rule": RULE, "passes": 2, "salt": "private-session-salt"}
+    with directory.connection() as db:
+        db.execute("DROP TABLE search_lesson_versions")
+        db.execute("INSERT INTO search_lessons VALUES (?,?,?,?,?)",
+                   (scope["topic_id"], context["account"], context["site"], 11, json.dumps(legacy)))
+    status = call("status")
+    assert status["version"] == 1 and status["revision"] == 11 and "verified_at" not in status
+    candidate = call("replace", revision=11, rule={**RULE, "path": "/find"})
+    assert candidate["passes"] == 0 and candidate["version"] == 2
+    prior, = call("history")["history"]
+    assert prior == {"rule": RULE, "passes": 2, "version": 1}
+    attempt = call("begin", revision=12, mode="trial", keyword="茶")["attempt"]
+    call("restore", revision=12, version=1, code=400)
+    call("cancel", revision=12, attempt=attempt)
+    rollback = call("restore", revision=12, version=1)
+    assert rollback["passes"] == 0 and rollback["restored_from"] == 1
+    with directory.connection() as db:
+        for row in db.execute("SELECT snapshot FROM search_lesson_versions"):
+            assert "salt" not in row[0] and "pending" not in row[0]

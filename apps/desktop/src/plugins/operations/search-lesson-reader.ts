@@ -15,6 +15,20 @@ export interface LessonPage {
   signal?: AbortSignal
 }
 
+export const driftLabels = {
+  layout: '结果布局变化',
+  ambiguous: '无法确认唯一的结果列表',
+  target: '网址或关键词与规则不符'
+}
+
+export class SearchDrift extends Error {
+  constructor(readonly reason: keyof typeof driftLabels) {
+    super(driftLabels[reason])
+  }
+}
+
+class UnexpectedPage extends Error {}
+
 const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
 const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
@@ -34,14 +48,14 @@ function locationOf(page: LessonPage, home = false) {
   const url = new URL(page.guest.getURL())
 
   if (url.protocol !== 'https:' || url.origin !== page.origin || url.username || url.password || url.hash) {
-    throw new Error('页面已离开授权站点或含有敏感参数，请返回原平台')
+    throw new UnexpectedPage('页面已离开授权站点或含有敏感参数，请返回原平台')
   }
 
   if (home && ['/', '/home'].includes(url.pathname) && !url.search) { return url }
   const entries = [...url.searchParams]
 
   if (!paths.includes(url.pathname) || entries.length !== 1 || !parameters.includes(entries[0][0]) || !validKeyword(entries[0][1])) {
-    throw new Error('请在平台内搜索普通词语，结果页需使用单个公开搜索参数')
+    throw new UnexpectedPage('请在平台内搜索普通词语，结果页需使用单个公开搜索参数')
   }
 
   return url
@@ -68,17 +82,17 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
 
   const roots = document.querySelectorAll('main,[role="main"]')
 
-  if (roots.length > 1) { return null }
+  if (roots.length > 1) { return { ambiguous: true } }
 
   if (!inspect) { return { safe: true } }
 
-  if (!roots.length) { return null }
+  if (!roots.length) { return { ambiguous: true } }
   const root = roots[0]
   const articles = root.querySelectorAll('article a[href]')
   const items = root.querySelectorAll('li a[href],[role="listitem"] a[href]')
   const empty = Boolean(root.querySelector('[role="status"][data-search-empty]'))
 
-  if ((articles.length && items.length) || (empty && (articles.length || items.length))) { return null }
+  if ((articles.length && items.length) || (empty && (articles.length || items.length))) { return { ambiguous: true } }
 
   if (empty) { return { layout: 'empty', ids: [] } }
   const links = articles.length ? articles : items
@@ -92,7 +106,7 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
     if (ids.size === 5) { break }
   }
 
-  return ids.size ? { layout: articles.length ? 'article' : 'list', ids: [...ids] } : null
+  return ids.size ? { layout: articles.length ? 'article' : 'list', ids: [...ids] } : { ambiguous: true }
 }
 
 async function observe(page: LessonPage, inspect: boolean) {
@@ -105,6 +119,8 @@ async function observe(page: LessonPage, inspect: boolean) {
   if (!result || locationOf(page, !inspect).href !== url.href) {
     throw new Error('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
   }
+
+  if (result.ambiguous) { throw new SearchDrift('ambiguous') }
 
   return { url, result }
 }
@@ -125,6 +141,23 @@ export async function demonstrateSearch(page: LessonPage) {
   validateRule(rule)
 
   return { rule, count: resultIds(result).length }
+}
+
+async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string) {
+  try {
+    const { url, result } = await observe(page, true)
+
+    if (url.pathname !== rule.path || url.searchParams.get(rule.parameter) !== keyword) {
+      throw new SearchDrift('target')
+    }
+
+    if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
+
+    return resultIds(result)
+  } catch (error) {
+    if (error instanceof UnexpectedPage) { throw new SearchDrift('target') }
+    throw error
+  }
 }
 
 export async function replaySearch(page: LessonPage, rule: SearchRule, word: string) {
@@ -152,14 +185,7 @@ export async function replaySearch(page: LessonPage, rule: SearchRule, word: str
         page.signal?.removeEventListener('abort', stop)
       }
 
-      const { url, result } = await observe(page, true)
-
-      if (url.pathname !== rule.path || url.searchParams.get(rule.parameter) !== keyword ||
-        (result.layout !== rule.layout && result.layout !== 'empty')) {
-        throw new Error('结果页与已确认的步骤不符，请核对后重新示范')
-      }
-
-      return resultIds(result)
+      return verifyResult(page, rule, keyword)
     }
   })
 }

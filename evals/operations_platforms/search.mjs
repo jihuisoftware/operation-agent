@@ -29,6 +29,7 @@ try {
     const page = await browser.newPage({ serviceWorkers: 'block' })
     const { origin, path, layout, parameter } = fixture
     const requests = []
+    let active = fixture
     await page.route('**/*', route => {
       const request = route.request()
       const url = new URL(request.url())
@@ -36,7 +37,7 @@ try {
         return route.abort()
       }
       requests.push(url.pathname)
-      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(fixture, url.searchParams.get(parameter)) })
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(active, url.searchParams.get(parameter)) })
     })
     await page.goto(origin)
     await page.getByRole('searchbox').fill('示范')
@@ -50,10 +51,17 @@ try {
       const result = await reader.replaySearch(session, rule, word)
       assert.deepEqual(result.ids, ids)
     }
+    active = { ...fixture, layout: layout === 'article' ? 'list' : 'article' }
+    await assert.rejects(reader.replaySearch(session, rule, '手冲'), { reason: 'layout' })
+    const replacement = await reader.demonstrateSearch(session)
+    assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })
+    for (const [word, ids] of [['清茶', ['post_tea']], ['手冲', ['post_coffee']]]) {
+      assert.deepEqual((await reader.replaySearch(session, replacement.rule, word)).ids, ids)
+    }
     await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input type="password">') })
     await assert.rejects(reader.replaySearch(session, rule, '手冲'), /敏感操作/)
-    assert.deepEqual(requests, ['/', path, path, path, path])
-    console.log(layout, 'demonstration, two replays, empty and sensitive page passed')
+    assert.deepEqual(requests, ['/', ...Array(7).fill(path)])
+    console.log(layout, 'demonstration, two replays, empty, drift, correction, two new replays and sensitive page passed')
     await page.close()
   }
 } finally {

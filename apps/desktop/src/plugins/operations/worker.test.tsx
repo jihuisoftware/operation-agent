@@ -1008,8 +1008,86 @@ it('teaches only the selected topic, validates twice and revokes without closing
   }
 
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
+  fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
   expect(actions).toEqual(['status', 'status', 'save', 'begin', 'finish', 'begin', 'finish', 'begin', 'finish', 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
+})
+
+it('freezes a changed layout, confirms a new demonstration and stages a rollback without navigating', async () => {
+  const origin = 'https://community.example'
+  const page = { id: 'manual-new', name: '新社区', url: origin + '/' }
+  const selected = { business_id: 'b', topic_id: 't' }
+
+  const state = {
+    ...catalog, current_business_id: 'b', run_epoch: 8, selection: selected,
+    accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }]
+  }
+
+  const rule = { path: '/search', parameter: 'q', layout: 'article' }
+  const first = { origin, rule, passes: 2, version: 1, revision: 3 }
+  const suspended = { ...first, blocked: 'layout', revision: 4 }
+  const second = { origin, rule: { ...rule, layout: 'list' }, passes: 0, version: 2, revision: 5 }
+  let current = first
+  const events: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path === '/workspaces') { return state }
+
+    if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
+    const body = options!.body!
+    events.push(body)
+
+    switch (body.action) {
+      case 'begin': return { ...current, attempt: 'own-lease' }
+
+      case 'drift': current = suspended;
+
+ break
+
+      case 'replace': current = second;
+
+ break
+
+      case 'history': return { ...current, history: [suspended] }
+
+      case 'restore': return { ...first, version: 3, revision: 6, passes: 0, restored_from: 1 }
+    }
+
+    return current
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await waitFor(() => expect(Object.values($workspaces.get())[0]?.selected).toEqual(selected))
+  act(() => { $loginRequest.set({ owner: workerOwner, platform: page.id, url: page.url, openOnly: true, id: 'community' }) })
+  const frame = await screen.findByRole('region', { name: '新社区页面' })
+  await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
+  const guest = frame.querySelector('webview') as Guest
+  const panel = within(frame)
+  let url = page.url
+  guest.getURL = () => url
+  guest.loadURL = vi.fn(async next => { url = next })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValue({ layout: 'list', ids: ['post_5'] })
+  fireEvent(guest, new Event('dom-ready'))
+  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: 'coffee' } })
+  fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
+  await panel.findByText(/已暂停 · 结果布局变化/)
+  expect(events.find(e => e.action === 'drift')).toMatchObject({ reason: 'layout', attempt: 'own-lease', revision: 3 })
+  expect(events.some(e => ['finish', 'cancel'].includes(String(e.action)))).toBe(false)
+  expect(panel.queryByLabelText('搜索关键词')).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: '重新识别当前页' }))
+  const confirm = await panel.findByRole('button', { name: '保存为新版本并重新验证' })
+  expect(panel.getByText(/原步骤.*文章卡片/)).toBeTruthy()
+  expect(panel.getByText(/核对列表中的公开链接/)).toBeTruthy()
+  expect(events.some(e => e.action === 'replace')).toBe(false)
+  fireEvent.click(confirm)
+  fireEvent.click(await panel.findByRole('button', { name: '历史版本' }))
+  expect(events.find(e => e.action === 'replace')).toMatchObject({ rule: second.rule, revision: 4 })
+  fireEvent.click(await panel.findByRole('button', { name: '回退到版本 1 并重新验证' }))
+  await panel.findByText(/版本 3 · 试跑已通过 0\/2 次/)
+  expect(events.find(e => e.action === 'restore')).toMatchObject({ version: 1, revision: 5 })
+  expect(panel.queryByRole('button', { name: '仅搜索一次' })).toBeNull()
+  expect(guest.loadURL).toHaveBeenCalledTimes(1)
 })

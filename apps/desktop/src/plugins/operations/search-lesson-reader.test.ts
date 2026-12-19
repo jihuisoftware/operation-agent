@@ -101,3 +101,23 @@ it('cancels a pending load and never samples a late result after pause', async (
   expect(page.guest.stop).toHaveBeenCalledOnce()
   expect(page.executeJavaScript).toHaveBeenCalledTimes(2)
 })
+
+it.each(['target', 'layout', 'ambiguous'])('classifies %s drift after loading without returning page details', async reason => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(reason === 'target' ? 'https://elsewhere.example/search?q=private' : url)
+
+    if (reason === 'layout') { document.body.innerHTML = '<main><li><a href="/post/secret">私有</a></li></main>' }
+
+    if (reason === 'ambiguous') { document.body.insertAdjacentHTML('beforeend', '<main></main>') }
+  })
+  await expect(replaySearch(page, rule, '搜索')).rejects.toMatchObject({ reason })
+})
+
+it('does not flag a transport failure as a new site layout', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockRejectedValueOnce(new Error('offline'))
+  await expect(replaySearch(page, rule, '搜索')).rejects.toThrow('未能打开')
+})

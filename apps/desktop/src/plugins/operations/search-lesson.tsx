@@ -1,8 +1,9 @@
-import { Button, host, Input, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, ConfirmDialog, host, Input, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { LoginOwner } from './login-state'
-import { demonstrateSearch, type LessonPage, replaySearch, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
 
@@ -26,7 +27,13 @@ interface Lesson {
   passes: number
   revision: number
   attempt?: string
+  version?: number
+  restored_from?: number
+  blocked?: keyof typeof driftLabels
+  history?: SavedVersion[]
 }
+
+type Change = 'status' | 'history' | 'save' | 'replace' | 'restore' | 'disable'
 
 interface Work {
   controller: AbortController
@@ -51,6 +58,15 @@ function stop(work: Work | null) {
   work?.cancel?.()
 }
 
+function lessonLabel(lesson: Lesson) {
+  if (!lesson.rule) { return '搜索示范' }
+  const version = `版本 ${lesson.version ?? 1}`
+
+  if (lesson.blocked) { return version }
+
+  return version + (lesson.passes === 2 ? ' · 搜索已验证' : ` · 试跑已通过 ${lesson.passes}/2 次`)
+}
+
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
   const [sample, setSample] = useState<Awaited<ReturnType<typeof demonstrateSearch>>>()
@@ -60,7 +76,6 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   const [error, setError] = useState('')
   const active = useRef<Work | null>(null)
   const origin = new URL(page.url).origin
-  const rule = lesson?.rule || sample?.rule
 
   const cancelActive = useCallback(() => {
     const work = active.current
@@ -97,6 +112,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     if (result.origin !== origin) { throw new Error('平台地址已变化，请重新打开') }
 
     if (result.rule) { validateRule(result.rule) }
+
+    for (const prior of result.history ?? []) { validateRule(prior.rule) }
 
     return result
   }
@@ -144,9 +161,14 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     }
   }
 
-  function change(action: 'status' | 'save' | 'disable') {
+  function change(action: Change, version?: number) {
     void task(async reader => {
-      const data = action === 'status' ? {} : { revision: lesson!.revision, ...(action === 'save' ? { rule: sample!.rule } : {}) }
+      const data = action === 'status' || action === 'history' ? {} : {
+        revision: lesson!.revision,
+        ...(action === 'save' || action === 'replace' ? { rule: sample!.rule } : {}),
+        ...(action === 'restore' ? { version } : {})
+      }
+
       const result = await api(action, data)
       reader.assertCurrent()
       setLesson(result)
@@ -170,7 +192,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }
 
   function run() {
-    if (!lesson?.rule || !validKeyword(word)) { return }
+    if (!lesson?.rule || lesson.blocked || !validKeyword(word)) { return }
     const { revision, passes, rule: saved } = lesson
     const mode = passes === 2 ? 'search' : 'trial'
     void task(async (reader, work) => {
@@ -190,7 +212,18 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         if (permit.revision !== revision || permit.rule.path !== saved.path || permit.rule.parameter !== saved.parameter ||
           permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
 
-        const observation = await replaySearch(reader, saved, word)
+        const observation = await replaySearch(reader, saved, word).catch(async error => {
+          if (!(error instanceof SearchDrift)) { throw error }
+          reader.assertCurrent()
+          setLesson({ ...lesson, blocked: error.reason })
+          setWord('')
+          const stopped = await api('drift', { revision, attempt, reason: error.reason })
+          work.cancel = undefined
+          reader.assertCurrent()
+          setLesson(stopped)
+        })
+
+        if (!observation) { return }
         reader.assertCurrent()
         const result = await api('finish', { revision, attempt, ids: observation.ids })
         work.cancel = undefined
@@ -208,21 +241,15 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     {!lesson && <Button disabled={busy} onClick={() => change('status')} size="sm" variant="outline">学习搜索</Button>}
     {lesson && <>
       <div className="flex flex-wrap items-center gap-2">
-        <strong>{lesson.passes === 2 ? '搜索已验证' : lesson.rule ? `试跑已通过 ${lesson.passes}/2 次` : '搜索示范'} · {topic}</strong>
+        <strong>{lessonLabel(lesson)} · {topic}</strong>
         <span className="break-all">{origin}</span>
         <Button onClick={pause} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
-        {lesson.rule && <Button disabled={busy} onClick={() => change('disable')} size="sm" variant="ghost">停用并删除规则</Button>}
+        {(lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
+        {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
       </div>
-      {!rule && <>
-        <p>请在下方网站手动搜索一个公开词语，再点识别。仅此时检查网址结构与公开结果链接。不会读取输入框、保存示范词或调用模型。</p>
-        <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
-      </>}
-      {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{rule.layout === 'article' ? '文章卡片' : '列表'}中的公开链接，最多 5 条。</p>}
-      {sample && <>
-        <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
-        <Button disabled={busy} onClick={() => change('save')} size="sm">确认步骤</Button>
-      </>}
-      {lesson.rule && <>
+      <LessonSteps busy={busy} change={change} demonstrate={demonstrate} discard={() => setSample(undefined)}
+        lesson={lesson} sample={sample} />
+      {lesson.rule && !sample && !lesson.blocked && <>
         <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
         <div className="flex flex-wrap items-center gap-2">
           <Input aria-label="搜索关键词" disabled={busy} maxLength={40} onChange={e => setWord(e.target.value)}
@@ -235,4 +262,58 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
   </div>
+}
+
+interface StepsProps {
+  busy: boolean
+  lesson: Lesson
+  sample?: Awaited<ReturnType<typeof demonstrateSearch>>
+  change: (action: Change, version?: number) => void
+  discard: () => void
+  demonstrate: () => void
+}
+
+function LessonSteps({ busy, lesson, sample, change, discard, demonstrate }: StepsProps) {
+  const rule = sample?.rule || lesson.rule
+
+  return <>
+    {lesson.blocked && <p role="alert">已暂停 · {driftLabels[lesson.blocked]}。请手动搜索后重新识别，或检查历史版本。</p>}
+    {lesson.restored_from && <p>步骤来自版本 {lesson.restored_from}，验证记录与原版本分开。</p>}
+    {!rule && <>
+      <p>请在下方网站手动搜索一个公开词语，再点识别。仅此时检查网址结构与公开结果链接。不会读取输入框、保存示范词或调用模型。</p>
+      <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
+    </>}
+    {sample && lesson.rule && <p>原步骤 · {describeRule(lesson.rule)}</p>}
+    {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{rule.layout === 'article' ? '文章卡片' : '列表'}中的公开链接，最多 5 条。</p>}
+    {sample && <>
+      <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
+      {lesson.rule
+        ? <>
+          <Button disabled={busy} onClick={() => change('replace')} size="sm">保存为新版本并重新验证</Button>
+          <Button disabled={busy} onClick={() => discard()} size="sm" variant="ghost">放弃修改</Button>
+        </>
+        : <Button disabled={busy} onClick={() => change('save')} size="sm">确认步骤</Button>}
+    </>}
+    {lesson.rule && !sample && <>
+      <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">重新识别当前页</Button>
+      {lesson.history && <PreviousVersions busy={busy} history={lesson.history} restore={version => change('restore', version)} />}
+    </>}
+  </>
+}
+
+interface DeleteProps {
+  busy: boolean
+  onDelete: () => void
+  topic: string
+}
+
+function DeleteLesson({ busy, onDelete, topic }: DeleteProps) {
+  const [open, setOpen] = useState(false)
+
+  return <>
+    <Button disabled={busy} onClick={() => setOpen(true)} size="sm" variant="ghost">停用并删除规则</Button>
+    {open && <ConfirmDialog confirmLabel="删除全部版本"
+      description={`将删除「${topic}」为此网站保存的所有搜索版本，无法恢复。手动平台入口与其他主题不受影响。`}
+      dismissOnConfirm onClose={() => setOpen(false)} onConfirm={onDelete} open title="删除搜索规则？" />}
+  </>
 }

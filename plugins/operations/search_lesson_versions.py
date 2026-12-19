@@ -1,0 +1,94 @@
+"""Immutable, topic-local web search steps. Restoring steps never restores a grant."""
+import json
+import time
+import uuid
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS search_lesson_versions(
+    topic TEXT NOT NULL, account TEXT NOT NULL, site TEXT NOT NULL, version INTEGER NOT NULL,
+    snapshot TEXT NOT NULL, PRIMARY KEY(topic,account,site,version),
+    FOREIGN KEY(topic,account,site) REFERENCES search_lessons(topic,account,site) ON DELETE CASCADE);
+"""
+REASONS = ("layout", "target", "ambiguous")
+
+
+def validate_rule(rule):
+    if (not isinstance(rule, dict) or rule.keys() != {"path", "parameter", "layout"}
+            or rule["path"] not in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
+            or rule["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")
+            or rule["layout"] not in ("article", "list")):
+        raise ValueError("仅支持已示范的单参数公开搜索页和明确的结果列表")
+    return rule
+
+
+def public(lesson):
+    """Project explicitly so trial digests, leases and prior inputs stay private."""
+    rule = lesson.get("suspended") or lesson.get("rule")
+    if not rule:
+        return {"passes": 0, "rule": None}
+    view = {"rule": validate_rule(rule), "version": lesson.get("version", 1), "passes": lesson["passes"]}
+    for name in ("verified_at", "restored_from", "blocked"):
+        if name in lesson:
+            view[name] = lesson[name]
+    return view
+
+
+def history(db, key):
+    return [public(json.loads(row[0])) for row in db.execute(
+        """SELECT snapshot FROM directory.search_lesson_versions
+           WHERE topic=? AND account=? AND site=? ORDER BY version DESC""", key)]
+
+
+def forget(db, key):
+    db.execute("DELETE FROM directory.search_lesson_versions WHERE topic=? AND account=? AND site=?", key)
+
+
+def suspend(lesson, reason):
+    if reason not in REASONS:
+        raise ValueError("无法确认页面变化类型")
+    # Older backends also require 'rule' to begin a search. Leave it absent
+    # while quarantined, even if this was a previously verified version.
+    lesson["suspended"] = lesson.pop("rule")
+    lesson["blocked"] = reason
+    for field in ("word", "results", "salt"):
+        lesson.pop(field, None)
+
+
+def _prior(db, key, version):
+    if type(version) is not int or not 0 < version < 2**63:
+        raise ValueError("请选择可回退的版本")
+    row = db.execute("""SELECT snapshot FROM directory.search_lesson_versions
+                        WHERE topic=? AND account=? AND site=? AND version=?""", (*key, version)).fetchone()
+    if not row or (prior := public(json.loads(row[0])))["passes"] != 2:
+        raise ValueError("仅可选择本主题与网站已验证过的历史版本")
+    return prior["rule"]
+
+
+def revise(db, key, body, lesson):
+    previous = public(lesson)
+    if not previous["rule"]:
+        raise ValueError("请先示范搜索")
+    pending = lesson.get("pending")
+    if pending and db.execute("""SELECT 1 FROM directory.account_leases
+            WHERE topic_id=? AND account_id=? AND command_id=? AND expires>?""",
+                              (key[0], key[1], pending["id"], time.time())).fetchone():
+        raise ValueError("请等待当前搜索结束或暂停后再修改规则")
+    if body["action"] == "restore":
+        candidate = _prior(db, key, body["version"])
+    else:
+        candidate = validate_rule(body["rule"])
+    db.execute("INSERT INTO directory.search_lesson_versions VALUES (?,?,?,?,?)",
+               (*key, previous["version"], json.dumps(previous)))
+    lesson.clear()
+    lesson.update(version=previous["version"] + 1, rule=candidate, passes=0, salt=uuid.uuid4().hex)
+    if body["action"] == "restore":
+        lesson["restored_from"] = body["version"]
+
+
+def catalog_item(site, data):
+    view = public(json.loads(data))
+    rule = view.pop("rule")
+    if not rule:
+        return None
+    template = {"schema": 1, "intent": "content.search", "surface": "web", "rule": rule}
+    return {"site": site, "template": template, **view}
