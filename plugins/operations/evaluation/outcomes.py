@@ -16,7 +16,8 @@ def evaluate(store, db, day):
             ORDER BY rowid DESC""",
         (first, day),
     ).fetchall()
-    corrections = feedback["edit"] + feedback["take"] + feedback["skip"]
+    actions = ("edit", "take", "skip", "undo")
+    corrections = sum(feedback[k] for k in actions)
     decisions_count = feedback["approve"] + corrections
     repeated = corrections >= 3 and corrections * 2 >= decisions_count
     failures = len(runs) >= 3 and all(r[0] == "failed" for r in runs[:3])
@@ -32,7 +33,7 @@ def evaluate(store, db, day):
     return {
         **feedback,
         "corrections": corrections,
-        "previous_corrections": sum(previous[k] for k in ("edit", "take", "skip")),
+        "previous_corrections": sum(previous[k] for k in actions),
         "completed": sum(r[0] == "completed" for r in runs),
         "failed": sum(r[0] == "failed" for r in runs),
         "tokens": usage[0],

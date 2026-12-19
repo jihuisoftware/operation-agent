@@ -74,3 +74,53 @@ it('defaults feedback to this topic and never grants a reply permission from a p
     })
   }))
 })
+
+const adjusted = {
+  ...card.tasks[0],
+  label: '选题', can_undo: true, decision_revision: 3, instruction: '写冲泡教程', basis: ['顾客提问'],
+  changes: [{
+    actor: 'agent', at: '2026-12-19T09:00:00Z', revision: 3, state: 'review',
+    goal: '提高复访', previous_reason: '今日选题', previous_instruction: '介绍豆种', instruction: '写冲泡教程',
+    counter_basis: ['上一篇教程收藏偏低'], review_on: '2026-12-26', reconsider_if: '复访下降',
+    alternatives: [{ instruction: '写冲泡教程', reason: '顾客咨询', score: 3, factors: [4, 3, 2, 3, 80] }]
+  }]
+}
+
+it('shows the basis and counterevidence and confirms only the displayed revision of an undo', async () => {
+  const rest = vi.fn().mockResolvedValue({ ...card, tasks: [adjusted] })
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  await screen.findByText(/提高复访/)
+  expect(screen.getByText(/上一篇教程收藏偏低/)).toBeTruthy()
+  expect(screen.getByText(/2026-12-26/)).toBeTruthy()
+  expect(screen.getByText(/复访下降/)).toBeTruthy()
+  expect(screen.getByText(/相对估计.*成本 2.*风险 3/)).toBeTruthy()
+  const undo = screen.getByRole('button', { name: '撤销本次调整' })
+  fireEvent.change(screen.getByLabelText('本次任务要求'), { target: { value: '先保留草稿' } })
+  expect(undo.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+  fireEvent.click(undo)
+  const confirm = await screen.findByRole('button', { name: '恢复原计划' })
+  expect(screen.getByRole('dialog').textContent).toContain('介绍豆种')
+  expect(rest.mock.calls.some(([path]) => path.startsWith('/operator/tasks/'))).toBe(false)
+  fireEvent.click(confirm)
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/operator/tasks/r', {
+    method: 'POST', body: { action: 'undo', epoch: 7, target_topic: 't', revision: 3 }
+  }))
+})
+
+it('allows reversing an automatic skip but not a historical or already confirmed task', async () => {
+  const rest = vi.fn().mockResolvedValue({
+    ...card,
+    tasks: [
+      { ...adjusted, status: 'skipped', label: '随便逛逛' },
+      { ...adjusted, status: 'ready', id: 'confirmed', can_undo: false },
+      { ...adjusted, status: 'completed', id: 'done', can_undo: false }
+    ]
+  })
+
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByText('其他执行记录 · 2'))
+  const buttons = screen.getAllByRole('button', { name: '撤销本次调整' })
+  expect(buttons).toHaveLength(1)
+  expect(buttons[0].closest('article')?.textContent).toContain('随便逛逛')
+})

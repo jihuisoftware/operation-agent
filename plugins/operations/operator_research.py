@@ -42,6 +42,7 @@ def decision_pass(store, policy, day, *, initial):
     from .operating_goals import context as objectives
     data = {
         "objectives":objectives(store,day),
+        "operating_day": day,
         "business_plan": brief.business(context(store, day), store.scope["id"]),
         "prior_trials": lessons(store, day),
         "goal": policy["goal"],
@@ -131,7 +132,9 @@ def decision_pass(store, policy, day, *, initial):
     )
     labels.update(
         {
-            r["id"]: f"{r['day'] or ''} · {r['name']} {r['value']}{r['unit'] or ''}"
+            r["id"]: (f"{r['day']} · {r['platform']} {r['account_id']} · {r['name']} "
+                      f"{r['value'] if r['value'] is not None else '缺失'}{r['unit'] or ''} · "
+                      f"{r['definition']} · 观察 {r['window_hours']} 小时")
             for r in data["metrics"]
         }
     )

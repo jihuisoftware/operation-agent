@@ -216,7 +216,7 @@ def inputs(store, day):
 
 def apply(store, day, decisions, tasks, evidence, *, signals=None):
     """Only the exact pending revision shown to the planner may be adjusted."""
-    requested = {t["id"]: t for t in tasks}
+    shown = {t["id"]: t["revision"] for t in tasks}
     changed_count = 0
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -224,10 +224,15 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None):
             return 0
         from .evaluation.outcomes import evaluate
 
+        # The prompt may be stale. Capture undo data only from rows still eligible
+        # under the same write lock that guards task claims and human decisions.
+        requested = {task["id"]: task for task in eligible_tasks(store, db, day)
+                     if shown.get(task["id"]) == task["revision"]}
         quality = evaluate(store, db, day)
         winners, declined = select(
-            decisions, requested, evidence, quality, signals or {}
+            decisions, requested, evidence, quality, signals or {}, day
         )
+        policy_goal = db.execute("SELECT json_extract(data,'$.goal') FROM settings WHERE id=1").fetchone()[0]
         for proposal, state, alternatives in winners:
             task = requested[proposal.id]
             changed = db.execute(
@@ -268,6 +273,8 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None):
                     [store.scope["id"], day, getattr(store, "daily_slot", None)],
                     f"{store.scope['name']} · 已根据新证据调整计划，查看变动与原因",
                 )
+            objectives = task["target"].get("objectives", {})
+            goal = objectives.get("week") or objectives.get("month") or objectives.get("quarter")
             store.write_event(
                 db,
                 "operator_plan_change",
@@ -279,6 +286,11 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None):
                     "instruction": proposal.instruction,
                     "previous_instruction": task["instruction"],
                     "previous_reason": task["reason"],
+                    "goal": goal or policy_goal,
+                    "review_on": alternatives[0]["review_on"],
+                    "reconsider_if": proposal.reconsider_if or objectives.get("stop", ""),
+                    "counter_evidence": proposal.counter_evidence_ids,
+                    "counter_basis": [evidence[k] for k in proposal.counter_evidence_ids],
                     "reason": proposal.reason,
                     "priority": proposal.priority,
                     "question": proposal.question,

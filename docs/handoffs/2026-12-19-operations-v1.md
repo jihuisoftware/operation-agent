@@ -97,3 +97,14 @@
 - 在基准复现了时长混排、同一外部作品自我对照、字段缺失和滚动观察期重叠等 9 个失败用例。随后验证链接变体、模型输入、历史结论和试运营引用的 4 个问题。另有两项桌面用例在加字段前失败。通过临时 Profile 的 HTTP 导入、真实试运营账本与复盘、日报快照、桌面登记及经营重点组件验证。未连接真实账号、付费模型或设备。
 - 回退时退出执行端并保留业务数据备份。新增字段保存在现有记录内，未改表结构。旧代码不识别观察时长，会混合不同周期，回退后不应直接按旧版跨期结论改排。下一批沿[改排决策](../../plugins/operations/operator_planning.py)、[计划状态](../../plugins/operations/operator_plan.py)和[任务卡片](../../apps/desktop/src/plugins/operations/operator-tasks.tsx)继续推进，优先让用户核对依据、反例、成本和复查日期，可撤销仍未执行的调整，不触碰已审核发布和已人工确认的任务。
 - 验证通过。后端 `scripts/run_tests.sh tests/plugins/test_operations*.py` 136 文件 1,011 项，桌面 `vitest run --maxWorkers=4 src/plugins/operations` 88 文件 587 项。桌面 typecheck、修改模块 ESLint、`scripts/check --base 1e11fbb34c` 12 项和 `git diff --check` 均通过。
+
+## 第十批 · 可核对和撤销的日内改排
+
+2026-12-19，基准 `311590dafb`，开始时工作树干净。接续[经营反馈](../architecture/03-learning.md)与[0.5 交付计划](../architecture/04-delivery.md)，使用步骤见[今日计划与运营经验](../user-guide.md#今日计划与运营经验)。
+
+- [建议校验](../../plugins/operations/strategy/choices.py)接受本轮资料、公开提问、指标和已验证试验的支持与相反依据。两组不能重叠，越界引用、非法复查日拒绝。引用反例时进入人工确认。记录调整目标、候选相对评分、改排理由、复查条件和建议日期。无明确日期时标注默认一周后，缺少评分时标明部分使用默认值。日期仅供复查参考，不新增定时任务、额度或发布权。
+- [计划写入](../../plugins/operations/operator_planning.py)在持锁事务中重读任务资格和调整前的实际快照，防止用人工修改后的最新版本号覆盖人工决定。原有私有任务接口增加 undo，用户确认时只发任务、主题、业务轮次和版本。[撤销事务](../../plugins/operations/plan_undo.py)核对当日、截止时刻、授权账号、策略、任务版本、最近智能体调整和运行记录。只有尚未开始且无人处理的可调整任务能恢复为待执行。排期、发布、评论、已接手和已批准的任务不在可撤销范围。
+- [有效版本](../../plugins/operations/operator_decisions.py)用于实际派发和[桌面任务卡](../../apps/desktop/src/plugins/operations/operator-tasks.tsx)显示。恢复上一步要求、理由、优先级和证据，保留完整历史。一次撤销会成为该任务的人工决定，后续助手不能再改排这项任务。若有两次自动调整，只恢复到第一次。撤销按任务计入近七天纠正统计。撤回匹配的未确认送达的待审提醒，已在桌面显示的通知不能收回。
+- 初次 13 项后端行为测试和 2 项桌面测试未通过，后续复现了撤销后仍收到过期待审提醒。新增[18 个后端用例](../../tests/plugins/test_operations_plan_undo.py)，包括领取并发、错误账号、重复请求、轮次变化、模拟模型返回与私有 HTTP 操作。回退应用代码前请保存业务备份并停止调度。旧版不理解撤销事件，仍可能按被撤销的旧优先级排序，不能在有这类待办时直接切回旧调度器。
+- 下一批按 0.6 启动本机 Android USB 只读原型，再处理显式 Wi-Fi 配对。先核对[设备边界](../architecture/03-learning.md)与 Electron 主进程、preload、桌面声明的接线。禁止自动扫描网络或向模型暴露通用命令通道。没有真机时用受控终端覆盖连接、断线、撤销和作用域，同时将真实设备验收单列。历史阶段的安装包降级、连续运行和实际经营效果仍未验收。
+- 验证通过。后端 `scripts/run_tests.sh tests/plugins/test_operations*.py` 137 文件 1,029 项，桌面 `vitest run --maxWorkers=4 src/plugins/operations` 88 文件 589 项。桌面 typecheck、修改模块 ESLint、`scripts/check --base 311590dafb` 12 项及 `git diff --check` 均通过。使用临时业务库、私有 HTTP 和桌面组件，未操作真实账号或调用付费模型。

@@ -25,13 +25,14 @@ def decisions(db, day):
         elif (
             task in suggestions
             and actor == "operator"
-            and action in ("approve", "edit", "skip", "take")
+            and action in ("approve", "edit", "skip", "take", "undo")
         ):
             # Approving the corrected version does not erase the preceding correction.
             if action != "approve" or suggestions[task][0] not in (
                 "edit",
                 "skip",
                 "take",
+                "undo",
             ):
                 suggestions[task][0] = action
     counts = Counter(status for status, _ in suggestions.values())
@@ -42,7 +43,7 @@ def decisions(db, day):
         "with_evidence": sum(attached for _, attached in suggestions.values()),
         **{
             state: counts[state]
-            for state in ("automatic", "pending", "approve", "edit", "skip", "take")
+            for state in ("automatic", "pending", "approve", "edit", "skip", "take", "undo")
         },
     }
 
@@ -51,5 +52,5 @@ def summary(values):
     return (
         f"近七天改排 {values['total']} 项，有依据 {values['with_evidence']} 项，"
         f"自动安排 {values['automatic']} 项，提请确认后未记录决定 {values['pending']} 项，"
-        f"人工批准 {values['approve']} 项、修改 {values['edit']} 项、跳过 {values['skip']} 项、接手 {values['take']} 项"
+        f"人工批准 {values['approve']} 项、修改 {values['edit']} 项、跳过 {values['skip']} 项、接手 {values['take']} 项、撤销调整 {values['undo']} 项"
     )

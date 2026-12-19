@@ -34,6 +34,18 @@ def enqueue(store, db, kind, record, message, *, report_id=None):
     )
 
 
+def withdraw_review(store, db, task_id, revision):
+    """Do not redeliver a superseded review or erase previously acknowledged history."""
+    from .operator_memory import identity
+
+    scope = store.scope
+    key = identity(scope["business_id"], scope["run_epoch"], "review", [task_id, revision])
+    db.execute(
+        "DELETE FROM directory.operator_notices WHERE id=? AND business=? AND epoch=? AND topic=? AND delivered IS NULL",
+        (key, scope["business_id"], scope["run_epoch"], scope["id"]),
+    )
+
+
 def claim(directory, db, account, worker, acknowledged):
     business, epoch = current(directory, db)
     if (

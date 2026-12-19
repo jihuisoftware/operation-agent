@@ -30,10 +30,17 @@ def history(db, day):
     return changes
 
 
+def effective_change(changes):
+    reverted = {item["reverted_revision"] for item in changes if item.get("action") == "undo"}
+    return next((item for item in changes
+                 if item["actor"] == "agent" and item.get("revision") not in reverted), {})
+
+
 def details(changes):
-    automatic = next((item for item in changes if item["actor"] == "agent"), {})
+    automatic = effective_change(changes)
     return {
         "priority": automatic.get("priority", "normal"),
+        "decision_revision": automatic.get("revision"),
         "proposed_skip": bool(changes and changes[0].get("mode") == "skip"),
         "question": automatic.get("question", ""),
         "basis": automatic.get("basis", []),

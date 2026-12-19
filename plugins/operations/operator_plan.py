@@ -13,6 +13,7 @@ from .operator_decisions import (
 )
 from .operator_memory import records
 from .policy import local_day, now_iso
+from . import plan_undo
 from .operator_targets import register, presentation
 from .operator_digest import share, plan_snapshot, pending_messages
 
@@ -137,6 +138,8 @@ def revise(store, key, body, *, now=None):
             (row["day"], row["stage"], row["slot"]),
         ).fetchone():
             raise ValueError("任务已开始")
+        if body.get("action") == "undo":
+            return plan_undo.restore(store, db, row, body, policy, instant)
         state = {
             "approve": "ready",
             "hold": "review",
@@ -159,16 +162,7 @@ def revise(store, key, body, *, now=None):
                 and details(history(db, row["day"])[key])["proposed_skip"]
             ):
                 state = "skipped"
-            from .operator_targets import target
-
-            fresh = target(store, db, row["stage"], row["slot"], policy, row["day"])
-            existing = db.execute(
-                "SELECT data FROM operator_targets WHERE task_id=?", (key,)
-            ).fetchone()
-            if existing and json.loads(existing[0])["accounts"] != fresh["accounts"]:
-                raise ValueError("登录账号已经变化，请刷新后核对新账号")
-            if instant >= datetime.fromisoformat(fresh["deadline"]):
-                raise ValueError("审批时段已结束，旧任务不能再启动")
+            plan_undo.check_activation(store, db, row, policy, instant)
         instruction = row["instruction"]
         if body.get("action") == "edit":
             state = row["state"]
@@ -231,10 +225,12 @@ def display_order(task):
 
 
 def snapshot(directory, business, day=None, *, card_only=False):
+    from datetime import UTC, datetime
     from .manual import LABELS
     from .operator_results import activity, artifacts, briefing
 
     catalog = directory.catalog()
+    instant = datetime.now(UTC)
     operating_days = []
     first_topic = None
     followups = []
@@ -243,8 +239,8 @@ def snapshot(directory, business, day=None, *, card_only=False):
         if topic["business_id"] != business:
             continue
         store = directory.store(business, topic["id"])
-        policy = store.policy()[1]
-        date = day or local_day(policy)
+        version, policy = store.policy()
+        date = day or local_day(policy, instant)
         operating_days.append(date)
         if not topic["archived"] and first_topic is None:
             first_topic = topic["id"]
@@ -281,6 +277,10 @@ def snapshot(directory, business, day=None, *, card_only=False):
                     "date": date,
                     "label": LABELS.get(r["stage"], r["stage"]),
                 }
+                task["can_undo"] = bool(
+                    not day and not store.scope["paused"] and not topic["archived"]
+                    and plan_undo.available(task, epoch=catalog["run_epoch"], version=version, now=instant)
+                )
                 task.pop("target", None)
                 artifacts(db, task, *results)
                 tasks.append(task)

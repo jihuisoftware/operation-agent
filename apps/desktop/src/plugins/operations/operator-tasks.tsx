@@ -1,11 +1,30 @@
-import { Badge, Button, formatTimestamp, host } from '@hermes/plugin-sdk'
+import { Badge, Button, ConfirmDialog, formatTimestamp, host } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { recentRunsLink } from './workspace-navigation'
 import { scopePath } from './workspace-state'
 
+interface Alternative {
+  score: number
+  instruction: string
+  reason: string
+  factors: number[]
+  basis?: string[]
+  default_estimates?: boolean
+  default_review?: boolean
+  counter_basis?: string[]
+  review_on?: string
+  reconsider_if?: string
+}
+
 interface PlanChange {
-  alternatives?: { score: number; instruction: string; reason: string; factors: number[] }[]
+  alternatives?: Alternative[]
+  revision?: number
+  reverted_revision?: number
+  goal?: string
+  counter_basis?: string[]
+  review_on?: string
+  reconsider_if?: string
   at: string
   actor: 'operator' | 'agent'
   action?: string
@@ -24,6 +43,8 @@ export interface PlanTask {
   label: string
   status: string
   revision: number
+  can_undo?: boolean
+  decision_revision?: number
   objectives?: { revision: number; week?: string; month?: string; quarter?: string }
   expected_output: string
   window: string[]
@@ -87,6 +108,7 @@ const states: Record<string, string> = {
 }
 
 const decisions: Record<string, string> = {
+  undo: '撤销调整，恢复原计划',
   take: '人工接手',
   finish: '办结',
   edit: '修改要求',
@@ -96,57 +118,109 @@ const decisions: Record<string, string> = {
   trial: '今天试一次'
 }
 
-function TaskHistory({ changes }: { changes: PlanChange[] }) {
+function DecisionContext({ entry }: { entry: PlanChange }) {
+  if (!entry.review_on) { return null }
+
+  return <div className="space-y-1 text-sm">
+    {entry.goal && <p>调整目标 · {entry.goal}</p>}
+    {entry.counter_basis?.length
+      ? entry.counter_basis.map((item, index) => <p key={index}>相反依据 · {item}</p>)
+      : <p className="text-muted-foreground">本次建议未引用相反依据</p>}
+    <p>建议复查日 · {entry.review_on}{entry.alternatives?.[0]?.default_review && '（默认一周后）'}</p>
+    {entry.reconsider_if && <p>重新考虑的条件 · {entry.reconsider_if}</p>}
+    {entry.alternatives?.[0] && <p className="text-muted-foreground">
+      相对估计（1–5 分） · 成本 {entry.alternatives[0].factors[2]} · 风险 {entry.alternatives[0].factors[3]}
+      {entry.alternatives[0].default_estimates && ' · 部分评分使用默认值'}
+    </p>}
+  </div>
+}
+
+function AlternativeBasis({ option }: { option: Alternative }) {
+  return <>
+    <p>{option.reason}</p>
+    {option.basis?.map((label, i) => <p key={i}>备选依据 · {label}</p>)}
+    {option.counter_basis?.map((label, i) => <p key={i}>备选相反依据 · {label}</p>)}
+    {option.review_on && <p>建议复查日 · {option.review_on}</p>}
+    {option.reconsider_if && <p>重新考虑的条件 · {option.reconsider_if}</p>}
+  </>
+}
+
+function TaskHistory({ changes, current }: { changes: PlanChange[]; current?: number }) {
   if (!changes.length) {return null}
+  const decision = current && changes.find(entry => entry.actor === 'agent' && entry.revision === current)
 
   return (
-    <details className="text-sm">
-      <summary className="cursor-pointer text-muted-foreground">调整记录（{changes.length}）</summary>
-      <ol className="space-y-2 py-1">
-        {changes.map(entry => (
-          <li key={entry.at}>
-            <p>
-              {formatTimestamp(entry.at)} ·{' '}
-              {entry.actor === 'agent'
-                ? 'Agent 调整'
-                : entry.action === 'approve' && entry.state === 'skipped'
-                  ? '批准跳过'
-                  : decisions[entry.action || ''] || '人工调整'}{' '}
-              · {states[entry.state] || entry.state}
-            </p>
-            {!entry.previous_instruction && entry.previous_reason && <p>原计划&emsp;{entry.previous_reason}</p>}
-            {entry.previous_instruction && entry.previous_instruction !== entry.instruction && (
-              <p>原要求&emsp;{entry.previous_instruction}</p>
-            )}
-            {entry.instruction && <p>新要求&emsp;{entry.instruction}</p>}
-            {entry.reason && <p>{entry.reason}</p>}
-            {entry.alternatives?.map((option, index) => (
-              <div className="border-l pl-2" key={index}>
-                <p>
-                  {index === 0 ? '选中方案' : '备选方案'} · 综合分 {option.score} · {option.instruction}
-                </p>
-                <p>
-                  预计收益 {option.factors[0]} · 紧迫度 {option.factors[1]} · 成本 {option.factors[2]} · 风险{' '}
-                  {option.factors[3]} · 预计把握 {option.factors[4]}%
-                </p>
-                {index > 0 && <p>{option.reason}</p>}
-              </div>
-            ))}
-            {entry.basis?.map((item, index) => (
-              <p className="text-muted-foreground" key={index}>
-                {item}
+    <>
+      {decision && <DecisionContext entry={decision} />}
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">调整记录（{changes.length}）</summary>
+        <ol className="space-y-2 py-1">
+          {changes.map(entry => (
+            <li key={entry.at}>
+              <p>
+                {formatTimestamp(entry.at)} ·{' '}
+                {entry.actor === 'agent'
+                  ? 'Agent 调整'
+                  : entry.action === 'approve' && entry.state === 'skipped'
+                    ? '批准跳过'
+                    : decisions[entry.action || ''] || '人工调整'}{' '}
+                · {states[entry.state] || entry.state}
               </p>
-            ))}
-          </li>
-        ))}
-      </ol>
-    </details>
+              {entry !== decision && <DecisionContext entry={entry} />}
+              {entry.previous_reason && <p>原计划&emsp;{entry.previous_reason}</p>}
+              {entry.previous_instruction && entry.previous_instruction !== entry.instruction && (
+                <p>原要求&emsp;{entry.previous_instruction}</p>
+              )}
+              {entry.instruction && <p>新要求&emsp;{entry.instruction}</p>}
+              {entry.reason && <p>{entry.reason}</p>}
+              {entry.alternatives?.map((option, index) => (
+                <div className="border-l pl-2" key={index}>
+                  <p>
+                    {index === 0 ? '选中方案' : '备选方案'} · 综合分 {option.score} · {option.instruction}
+                  </p>
+                  <p>
+                    预计收益 {option.factors[0]} · 紧迫度 {option.factors[1]} · 成本 {option.factors[2]} · 风险{' '}
+                    {option.factors[3]} · 预计把握 {option.factors[4]}%
+                  </p>
+                  {index > 0 && <AlternativeBasis option={option} />}
+                </div>
+              ))}
+              {entry.basis?.map((item, index) => (
+                <p className="text-muted-foreground" key={index}>
+                  {item}
+                </p>
+              ))}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </>
   )
 }
 
 interface TaskProps {
   task: PlanTask
   onChange: (task: PlanTask, action: string, instruction?: string) => Promise<void>
+}
+
+function UndoAdjustment({ task, onChange, disabled }: TaskProps & { disabled?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const prior = task.changes?.[0]
+
+  if (!task.can_undo || prior?.actor !== 'agent' || prior.revision !== task.revision) { return null }
+
+  return <>
+    <Button disabled={disabled} onClick={() => setOpen(true)} variant="outline">撤销本次调整</Button>
+    {open && <ConfirmDialog
+      confirmLabel="恢复原计划"
+      description={`${task.topic} · ${task.label}\n恢复后 · ${prior.previous_instruction || prior.previous_reason || '沿用原计划'}\n任务将恢复为待执行。本轮不再自动调整这项任务。`}
+      dismissOnConfirm
+      onClose={() => setOpen(false)}
+      onConfirm={() => onChange(task, 'undo')}
+      open
+      title="撤销最近一次智能体调整？"
+    />}
+  </>
 }
 
 function TaskControls({ task, onChange }: TaskProps) {
@@ -197,6 +271,7 @@ function TaskControls({ task, onChange }: TaskProps) {
         <Button disabled={editing} onClick={() => void onChange(task, 'take')} variant="ghost">
           人工接手
         </Button>
+        <UndoAdjustment disabled={editing} key={task.revision} onChange={onChange} task={task} />
         {editing && (
           <Button onClick={() => setDraft(undefined)} variant="link">
             放弃修改
@@ -291,7 +366,7 @@ function TaskRow({ task, onChange }: TaskProps) {
             {item}
           </p>
         ))}
-        <TaskHistory changes={task.changes || []} />
+        <TaskHistory changes={task.changes || []} current={task.decision_revision} />
       </details>
       {waiting && <p className="font-medium">{task.question || '请确认是否按当前要求继续执行'}</p>}
       {task.detail && <p>{task.detail}</p>}
@@ -306,7 +381,10 @@ function TaskRow({ task, onChange }: TaskProps) {
       {task.status === 'ready' || waiting ? (
         <TaskControls onChange={onChange} task={task} />
       ) : (
-        task.instruction && <p>{task.instruction}</p>
+        <>
+          {task.instruction && <p>{task.instruction}</p>}
+          <UndoAdjustment key={task.revision} onChange={onChange} task={task} />
+        </>
       )}
     </article>
   )
