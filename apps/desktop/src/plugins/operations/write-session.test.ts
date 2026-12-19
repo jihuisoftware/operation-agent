@@ -7,6 +7,22 @@ import { consumeWrite, currentWrite, withAttempt } from './write-session'
 
 afterEach(() => vi.useRealTimers())
 
+it('binds the observed comment list to its single grant and rejects an older server that ignores it', async () => {
+  const { command, api, permit, consume, attempt } = setup()
+  const baseline = { target: 'note:one', ids: ['before'] }
+  Object.assign(command, { kind: 'interact', comment_protocol: 1, payload: { run_epoch: 8, kind: 'comment',
+    target: baseline.target, comment_baseline: baseline } })
+  permit.operation = 'comment.create'
+  await expect(consume()).rejects.toThrow(/许可/)
+  expect(api).toHaveBeenCalledWith('/worker/submit-permit', {
+    id: 'post', worker: 'web', epoch: 8, write_attempt: attempt, comment_baseline: baseline
+  })
+  expect(withAttempt(command, '/worker/steps', { name: 'verify_interaction', phase: 'started' })).toMatchObject({
+    write_attempt: attempt
+  })
+  expect(withAttempt(command, '/worker/steps', { name: 'account' })).not.toHaveProperty('write_attempt')
+})
+
 function setup() {
   const attempt = { id: 'a'.repeat(32), endpoint_id: 'b'.repeat(32), generation: 4, fence: 7 }
 

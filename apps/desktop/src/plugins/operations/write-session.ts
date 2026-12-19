@@ -6,6 +6,7 @@ const used = new WeakMap<BrowserExecution, Set<string>>()
 const stale = '写入许可未确认或已失效，已停止操作，请先核对原结果。'
 
 interface Grant {
+  comment_bound?: boolean
   id: string
   attempt_id: string
   operation: string
@@ -31,6 +32,11 @@ export function currentWrite(command: BrowserCommand, endpoint?: ReadEndpoint) {
 }
 
 export function withAttempt(command: BrowserCommand, path: string, body: unknown) {
+  if (path === '/worker/steps' && command.comment_protocol === 1 && command.write_attempt &&
+      (body as { name?: string })?.name === 'verify_interaction') {
+    return { ...(body as object), write_attempt: command.write_attempt }
+  }
+
   if (path !== '/worker/ack') { return body }
 
   if (command.write_attempt) { return { ...(body as object), write_attempt: command.write_attempt } }
@@ -81,13 +87,31 @@ export async function consumeWrite(execution: BrowserExecution, api: Api, worker
   used.set(execution, consumed)
   const started = performance.now()
 
+  const binding = commentBinding(command, operation)
+
   const request = step
     ? { path: '/worker/message-review-check', body: { command_id: command.id, worker, submitting: true, step, write_attempt: attempt } }
-    : { path: '/worker/submit-permit', body: { id: command.id, worker, epoch, write_attempt: attempt } }
+    : { path: '/worker/submit-permit', body: { id: command.id, worker, epoch, write_attempt: attempt, ...binding } }
 
   const response = await execution.wait(() => api<{ ok: boolean; permit?: Grant }>(request.path, request.body),
     10000, false, '确认一次性写入许可')
 
   execution.assert()
   requireGrant(response?.ok === true ? response.permit : undefined, attempt, operation, command, started)
+
+  if (binding && response.permit?.comment_bound !== true) {
+    throw new BrowserExecutionError(stale, 'SUBMISSION_UNCONFIRMED')
+  }
+}
+
+function commentBinding(command: BrowserCommand, operation: string) {
+  if (command.comment_protocol === undefined) {return}
+  const baseline = command.payload.comment_baseline
+
+  if (command.comment_protocol !== 1 || operation !== 'comment.create' || !baseline ||
+      baseline.target !== command.payload.target || !Array.isArray(baseline.ids)) {
+    throw new BrowserExecutionError(stale, 'SUBMISSION_UNCONFIRMED')
+  }
+
+  return { comment_baseline: { target: baseline.target, ids: baseline.ids } }
 }

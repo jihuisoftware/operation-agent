@@ -90,6 +90,7 @@ export interface WriteAttempt extends ReadAttempt {
 }
 
 export interface BrowserCommand {
+  comment_protocol?: 1
   write_attempt?: WriteAttempt
   read_attempt?: ReadAttempt
   id: string

@@ -89,5 +89,6 @@ def submit_permit(body: dict):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         permit = checked(lambda: permit_submit(store, db, body['id'], body['worker'], body['epoch'],
-                                               write_attempt=body.get("write_attempt")))
+                                               write_attempt=body.get("write_attempt"),
+                                               comment_baseline=body.get("comment_baseline")))
     return {'ok': True, **({"permit": permit} if permit else {})}

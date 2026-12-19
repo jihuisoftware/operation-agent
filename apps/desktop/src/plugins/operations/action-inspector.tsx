@@ -42,13 +42,15 @@ interface Detail {
   can_retry?: boolean
   issue: { kind: string; title: string; help: string }
   tracking: { state?: string; next_check_at?: string; attempts?: number; checked_at?: string }
-  snapshot: FinalSnapshot
+  snapshot: FinalSnapshot | null
   manual_history: { id: string; state: string; evidence: string; actor: string; at: string; previous_result: unknown }[]
 }
 interface Props { listOwnsRetry?: boolean; publicationQueueLabel?: string; ctx: PluginContext; row: RecordRow; refresh: () => Promise<unknown> }
 
 export function ActionInspector(props: Props) {
   const owner = useValue(host.state.requestOwner)
+
+  if (props.row.kind === 'dm') {return <p>请在私信页核对原会话。</p>}
 
   return <OwnedInspector {...props} key={`${owner.connectionId}:${owner.profile}:${props.row.id}`} owner={owner} />
 }
@@ -165,7 +167,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
         {detail.issue.kind === 'login' && <Button onClick={() => host.navigate('/accounts')}>处理登录</Button>}
         <Button disabled={busy} onClick={() => void diagnostic()}>导出诊断包</Button>
       </div>
-      {row.kind === 'publish' && <SnapshotView ctx={ctx} owner={owner} result={result} row={row} snapshot={detail.snapshot} />}
+      {row.kind === 'publish' && detail.snapshot && <SnapshotView ctx={ctx} owner={owner} result={result} row={row} snapshot={detail.snapshot} />}
       {detail.manual_history.length > 0 && <details><summary>人工核对历史（{detail.manual_history.length}）</summary>{detail.manual_history.map(item => <div className="space-y-2 py-2" key={item.id}><p>{item.actor} · {formatTimestamp(item.at)} · {item.state}</p><p>{item.evidence}</p><details><summary>核对前原始回执</summary><LogView>{JSON.stringify(item.previous_result, null, 2)}</LogView></details></div>)}</details>}
     </>}
   </div>

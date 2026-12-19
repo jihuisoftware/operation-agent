@@ -3,6 +3,9 @@ import json
 
 
 def recover(db, identity, worker, result):
+    if result.get("state") == "confirmed":
+        from .execution.comment_receipts import recover as comment
+        return comment(db, identity, worker, result)
     if result.get('state') not in {'submitted', 'published'}:
         return None
     row = db.execute("""SELECT * FROM commands WHERE id=? AND worker=? AND kind='publish'

@@ -52,6 +52,43 @@ it('rejects duplicate editors, changed text and a changed note without clicking'
   expect(clicked).not.toHaveBeenCalled()
 })
 
+it('returns one stable comment reference and removes navigation credentials from the proof', () => {
+  vi.stubGlobal('location', new URL('https://www.xiaohongshu.com/search_result/one?xsec_token=private'))
+  const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'] } }
+  const rows = document.querySelector('.comments-container')!
+  rows.insertAdjacentHTML('beforeend', comment('new'))
+  const result = xhsPage({ operation: 'interaction-result', payload: request })
+  expect(result).toMatchObject({ state: 'confirmed', comment_id: 'new', note_id: 'one', account_id: 'me',
+    url: 'https://www.xiaohongshu.com/explore/one' })
+  expect(JSON.stringify(result)).not.toContain('private')
+  rows.insertAdjacentHTML('beforeend', comment('another'))
+  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({state:'unknown'})
+})
+
+it('does not infer authorship from a second profile link or an unrelated page', () => {
+  const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'] } }
+  const rows = document.querySelector('.comments-container')!
+  rows.insertAdjacentHTML('beforeend', comment('new', 'someone'))
+  rows.lastElementChild!.insertAdjacentHTML('beforeend', '<a href="/user/profile/me">提及我</a>')
+  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({state:'unknown'})
+  rows.lastElementChild!.remove()
+  rows.insertAdjacentHTML('beforeend', comment('new'))
+  vi.stubGlobal('location', new URL('https://other.example/explore/one'))
+  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({state:'unknown'})
+})
+
+it('never clicks after the set of comments changes while awaiting the permit', () => {
+  document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer)
+  const request = { ...payload, ...(xhsPage({ operation: 'prepare-interaction', payload }) as Record<string, unknown>) }
+  const submit = document.querySelector('.submit')!
+  submit.removeAttribute('aria-disabled')
+  const clicked = vi.fn()
+  submit.addEventListener('click', clicked)
+  document.querySelector('.comments-container')!.insertAdjacentHTML('beforeend', comment('concurrent'))
+  expect(() => xhsPage({ operation: 'commit-interaction', payload: request })).toThrow('评论列表已变化')
+  expect(clicked).not.toHaveBeenCalled()
+})
+
 it('ignores reply and hidden editors, refuses ambiguous send controls and unavailable pages', () => {
   document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer + '<div hidden>' + composer + '</div><div class="comment-item"><textarea placeholder="评论"></textarea></div>')
   expect(xhsReady({ phase: 'interaction', payload }).ready).toBe(true)

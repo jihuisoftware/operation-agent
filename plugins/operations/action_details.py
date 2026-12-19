@@ -8,12 +8,16 @@ def issue(row):
     status = result.get('publication', {})
     error = str(result.get('error', ''))
     kind = row['kind'] if 'kind' in row.keys() else ('publish' if status else None)
+    if kind == "comment" and row["state"] == "confirmed" and result.get("comment_id") and result.get("note_id"):
+        title = "原评论已核对，迟到回执已归档" if result.get("late_receipt") else "原评论已核对"
+        return {"kind": "resolved", "title": title,
+                "help": f"原帖 {result['note_id']} · 评论 {result['comment_id']}。无需再次提交。"}
     if kind == 'publish':
         conclusion = publication_conclusion(row['state'], result)
         if conclusion:
             return conclusion
     if row['state'] in {'published', 'confirmed', 'cancelled', 'confirmed_not_published'}:
-        return {'kind': 'resolved', 'title': '处理完成', 'help': '可查看最终稿、原始回执与人工核对历史。'}
+        return {'kind': 'resolved', 'title': '处理完成', 'help': '可查看原始回执与人工核对历史。'}
     if result.get('error_code') == 'COMMAND_EXPIRED' and result.get('submitted') is False:
         # Nothing reached the platform: the receipt proves the desktop never started (or only
         # read), so this is not a pending verification and must not read as one.
@@ -74,6 +78,8 @@ def detail(store, identity):
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
         if not row:
             raise ValueError('动作不存在')
+        if row["kind"] == "dm":
+            raise ValueError("请在私信页核对原会话")
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
         attempts = write_history(db, identity)
@@ -99,4 +105,5 @@ def detail(store, identity):
             elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
     return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking,
-            'write_attempts': attempts, 'snapshot': read(store, identity), 'manual_history': history}
+            'write_attempts': attempts, 'snapshot': read(store, identity) if row["kind"] == "publish" else None,
+            'manual_history': history}

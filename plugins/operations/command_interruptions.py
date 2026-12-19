@@ -19,9 +19,12 @@ def dispatch_state(db, command):
 
 
 def expire(store, db):
+    from .execution.comment_receipts import settle
     from .workspace_execution import release_account
     rows = db.execute("SELECT * FROM commands WHERE kind!='verify' AND state IN ('queued','running') AND expires<?", (time.time(),)).fetchall()
     for command in rows:
+        if settle(store, db, command):
+            continue
         phase = dispatch_state(db, command)
         uncertain = phase == 'submission_started'
         result = {'state': 'unknown' if uncertain else 'blocked', 'error_code': 'COMMAND_EXPIRED',

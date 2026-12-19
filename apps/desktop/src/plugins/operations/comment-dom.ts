@@ -14,7 +14,8 @@ export function xhsCommentDom(payload: Record<string, any>) {
   const oneReason = (elements: Element[], label: string) => elements.length === 1 ? '' : elements.length === 0
     ? `${label}未出现，页面可能仍在加载` : `${label}匹配到多个（${elements.length}）元素，等待人工处理`
 
-  const matchesNote = () => typeof payload.target === 'string' && payload.target.startsWith('note:') &&
+  const matchesNote = () => location.origin === 'https://www.xiaohongshu.com' &&
+    typeof payload.target === 'string' && /^note:[A-Za-z0-9_-]{1,80}$/.test(payload.target) &&
     /^\/(explore|search_result)\/[^/]+\/?$/.test(location.pathname) && location.pathname.split('/').filter(Boolean).at(-1) === payload.target.slice(5)
 
   const unavailable = (element: HTMLElement) => element.matches(':disabled,[readonly],[aria-disabled="true"],[aria-readonly="true"],.disabled,.is-disabled') ||
@@ -75,7 +76,8 @@ export function xhsCommentDom(payload: Record<string, any>) {
   const comments = (root: HTMLElement) => {
     const rows = all('.comment-item,[data-comment-id]', root)
 
-    return rows.filter(row => !rows.some(other => other !== row && row.contains(other)))
+    return rows.filter(row => !rows.some(other => other !== row && row.contains(other)) &&
+      (rowId(row) || !row.querySelector('textarea,[contenteditable="true"]') || row.querySelector('.comment-content,.content')))
   }
 
   const rowId = (row: HTMLElement) => row.dataset.commentId || row.id
@@ -87,8 +89,18 @@ export function xhsCommentDom(payload: Record<string, any>) {
     const authors = all('a[href*="/user/profile/"]', row).filter(link => !link.closest('.content,.comment-content'))
       .map(link => new URL(link.getAttribute('href')!, location.href))
 
-    return contents.some(element => text(element) === payload.text) && authors.some(url =>
-      url.origin === location.origin && url.pathname === `/user/profile/${payload.account_id}`)
+    return contents.length === 1 && text(contents[0]) === payload.text && authors.length === 1 &&
+      authors[0].origin === location.origin && authors[0].pathname === `/user/profile/${payload.account_id}`
+  }
+
+  const identifiers = (rows: HTMLElement[]) => {
+    const ids = rows.map(rowId)
+
+    if (ids.length > 200 || new Set(ids).size !== ids.length || ids.some(id => !/^[A-Za-z0-9_-]{1,80}$/.test(id))) {
+      return null
+    }
+
+    return ids
   }
 
   const ready = (submit = false) => {
@@ -102,7 +114,9 @@ export function xhsCommentDom(payload: Record<string, any>) {
 
     if (found.reason) { throw new Error(found.reason) }
     // Snapshot before filling, so the draft can never count as a newly posted comment.
-    const before = comments(found.root!).map(rowId).filter(Boolean)
+    const before = identifiers(comments(found.root!))
+
+    if (!before) {throw new Error('无法确认已有评论编号，请人工核对')}
     setText(found.editor!, payload.text)
 
     return { ready: true, comment_baseline: { target: payload.target, ids: before } }
@@ -112,6 +126,14 @@ export function xhsCommentDom(payload: Record<string, any>) {
     const found = submission()
 
     if (found.reason) { throw new Error(found.reason) }
+    const current = identifiers(comments(found.root!))
+    const before = payload.comment_baseline
+
+    if (!current || before?.target !== payload.target || !Array.isArray(before.ids) ||
+      current.length !== before.ids.length || current.some(id => !before.ids.includes(id))) {
+      throw new Error('评论列表已变化，请人工核对')
+    }
+
     found.submit!.click()
 
     return { state: 'submitted' }
@@ -124,10 +146,19 @@ export function xhsCommentDom(payload: Record<string, any>) {
     const valid = matchesNote() && roots.length === 1 && baseline?.target === payload.target &&
       Array.isArray(baseline.ids) && typeof payload.account_id === 'string' && !!payload.account_id
 
-    const added = valid && comments(roots[0]).find(row => rowId(row) && !baseline.ids.includes(rowId(row)) && ownText(row))
+    const rows = valid ? comments(roots[0]) : []
+    const ids = identifiers(rows)
+    const added = rows.filter(row => !baseline.ids.includes(rowId(row)) && ownText(row))
 
-    return added ? { state: 'confirmed', evidence: `已核对目标笔记下当前账号的新评论：${rowId(added)}`, url: location.href }
-      : { state: 'unknown', evidence: '未核对到目标笔记下当前账号的新评论' }
+    if (!valid || !ids || added.length !== 1 || !baseline.ids.every((id: string) => ids.includes(id))) {
+      return { state: 'unknown', evidence: '未核对到目标笔记下当前账号的唯一新评论' }
+    }
+
+    const note = payload.target.slice(5)
+    const id = rowId(added[0])
+
+    return { state: 'confirmed', evidence: `已核对目标笔记下当前账号的新评论：${id}`, comment_id: id,
+      note_id: note, account_id: payload.account_id, url: location.origin + '/explore/' + note }
   }
 
   return { ready, prepare, commit, result }

@@ -1,0 +1,166 @@
+"""Negotiated public comments retain evidence across a missing final acknowledgement."""
+import base64
+import json
+import time
+from copy import deepcopy
+from io import BytesIO
+from zipfile import ZipFile
+
+import pytest
+
+from plugins.operations import action_details, browser_evidence, evidence_storage, service
+from plugins.operations.execution.quality import report
+from plugins.operations.workspaces import Workspaces
+from tests.plugins.test_operations import action
+from tests.plugins.test_operations_principal_ledger import setup
+from tests.plugins.test_operations_write_attempts import grant, poll
+
+NOTE = "a" * 24
+BASELINE = {"target": "note:" + NOTE, "ids": ["old"]}
+PROOF = {"state": "confirmed", "note_id": NOTE, "comment_id": "new-1", "account_id": "me",
+         "url": "https://www.xiaohongshu.com/search_result/" + NOTE + "?xsec_token=private",
+         "evidence": "new own comment"}
+
+
+@pytest.fixture
+def claimed(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = setup(Workspaces())
+    identity = store.reserve_action(action(target=BASELINE["target"]), 1)
+    command = poll(store)["command"]
+    assert command["intent"] == "comment.create"
+    return store, identity, command
+
+
+def ack(store, command, proof):
+    store.acknowledge(command["id"], "web", deepcopy(proof), write_attempt=command["write_attempt"])
+
+
+def record(store, command, phase, **fields):
+    return browser_evidence.record_step(store, command["id"], "web", {
+        "name": "verify_interaction", "sequence": 6, "phase": phase,
+        "write_attempt": command["write_attempt"], **fields,
+    })
+
+
+def test_unarmed_comment_cannot_report_confirmation(claimed):
+    store, _, command = claimed
+    with pytest.raises(ValueError, match="许可"):
+        ack(store, command, PROOF)
+    assert store.command(command["id"])["state"] == "running"
+
+
+@pytest.mark.parametrize("changes", [
+    {"target": "note:other"}, {"ids": ["old", "old"]}, {"ids": [""]}, {"ids": [True]},
+    {"ids": [str(i) for i in range(201)]}, {"text": "not an identifier"},
+])
+def test_baseline_must_be_bounded_and_belong_to_this_post(claimed, changes):
+    store, _, command = claimed
+    with pytest.raises(ValueError):
+        grant(store, command, comment_baseline={**BASELINE, **changes})
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM write_permits").fetchone()
+
+
+@pytest.mark.parametrize("changes", [
+    {"comment_id": "old"}, {"comment_id": "bad?token"}, {"comment_id": None}, {"note_id": "b" * 24},
+    {"account_id": "other"}, {"url": "https://example.org/explore/" + NOTE}, {"state": "published"},
+])
+def test_mismatched_or_preexisting_comment_is_not_a_receipt(claimed, changes):
+    store, _, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    with pytest.raises(ValueError):
+        ack(store, command, {**PROOF, **changes})
+    assert store.command(command["id"])["state"] == "running"
+
+
+@pytest.mark.parametrize("lost", ["unknown", "submitted", "expired"])
+def test_late_comment_is_attributed_without_releasing_new_owner_or_replaying_click(claimed, lost):
+    store, identity, command = claimed
+    permit = grant(store, command, comment_baseline=BASELINE)
+    assert permit["comment_bound"] is True
+    if lost == "expired":
+        with store.connection() as db:
+            db.execute("UPDATE commands SET expires=0 WHERE id=?", (command["id"],))
+        assert store.command(command["id"])["state"] == "unknown"
+    else:
+        ack(store, command, {"state": lost, "submitted": True})
+    with store.workspace.connection() as db:
+        db.execute("INSERT OR REPLACE INTO account_leases VALUES (?,?,?,?,?)",
+                   (store.scope["account"], store.scope["id"], "other", "newer", time.time() + 30))
+    fresh = Workspaces().store()
+    for _ in range(2):
+        ack(fresh, command, PROOF)
+    saved = fresh.command(command["id"])["result"]
+    assert saved["late_receipt"] and saved["state"] == "confirmed"
+    assert saved["comment_id"] == "new-1" and "private" not in json.dumps(saved)
+    with fresh.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM directory.charges WHERE kind='comment'").fetchone()[0] == 1
+        assert db.execute("SELECT command_id FROM directory.account_leases").fetchone()[0] == "newer"
+        assert not db.execute("SELECT 1 FROM commands WHERE kind='verify' AND state='queued'").fetchone()
+    detail = action_details.detail(fresh, identity)
+    assert detail["state"] == "confirmed" and detail["snapshot"] is None
+    assert "迟到" in detail["issue"]["title"] and "new-1" in detail["issue"]["help"]
+    assert report(fresh)["groups"][0]["late"] == 1
+
+
+@pytest.mark.parametrize("delivery", ["expire", "interruption", "late_step"])
+def test_completed_step_is_sufficient_when_the_final_ack_is_lost(claimed, delivery):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    record(store, command, "started")
+    if delivery == "late_step":
+        ack(store, command, {"state": "unknown"})
+    stored = record(store, command, "completed", result=PROOF)
+    assert "write_attempt" not in stored and "private" not in str(stored)
+    if delivery == "expire":
+        with store.connection() as db:
+            db.execute("UPDATE commands SET expires=0 WHERE id=?", (command["id"],))
+    if delivery == "interruption":
+        store.acknowledge(command["id"], "web", {"state": "unknown", "submitted": True,
+                          "dispatch_state": "submission_started", "error_code": "SYSTEM_SUSPENDED"}, interruption=True)
+    fresh = Workspaces().store()
+    assert fresh.command(command["id"])["result"]["comment_id"] == PROOF["comment_id"]
+    assert fresh.command(command["id"])["result"]["late_receipt"]
+    assert action_details.detail(fresh, identity)["state"] == "confirmed"
+    with ZipFile(BytesIO(base64.b64decode(evidence_storage.diagnostic(fresh, identity)["data"]))) as archive:
+        exported = archive.read("diagnostic.json")
+        assert json.loads(exported)["action"]["result"]["comment_id"] == "new-1"
+        assert b"private" not in exported and command["write_attempt"]["id"].encode() not in exported
+    ack(fresh, command, PROOF)
+    with fresh.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands WHERE state IN ('running','queued')").fetchone()
+        assert db.execute("SELECT count(*) FROM write_receipts WHERE outcome='confirmed'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("invalid", ["wrong type", {**PROOF, "url": "https://www.xiaohongshu.com:9000/explore/" + NOTE}])
+def test_step_checks_original_url_before_evidence_redaction(claimed, invalid):
+    store, _, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    record(store, command, "started")
+    with pytest.raises(ValueError):
+        record(store, command, "completed", result=invalid)
+    ack(store, command, {"state": "unknown"})
+    assert store.command(command["id"])["result"]["state"] == "unknown"
+
+
+def test_late_confirmation_does_not_overwrite_a_human_or_an_unrelated_attempt(claimed):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    ack(store, command, {"state": "unknown"})
+    service.resolve_action(store, identity, "failed", "operator decision")
+    with pytest.raises(ValueError):
+        ack(store, command, PROOF)
+    assert action_details.detail(store, identity)["state"] == "failed"
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM write_receipts WHERE outcome='confirmed'").fetchone()
+
+
+def test_legacy_unstructured_late_comment_cannot_resolve_an_unknown_result(claimed):
+    store, _, command = claimed
+    grant(store, command)
+    ack(store, command, {"state": "unknown"})
+    with pytest.raises(ValueError):
+        ack(store, command, {"state": "confirmed", "evidence": "unbound"})
+    assert store.command(command["id"])["result"]["state"] == "unknown"

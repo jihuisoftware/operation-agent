@@ -73,7 +73,7 @@ def record_step(store, command_id, worker, body):
     if len(encoded(body)) > 1_550_000:
         raise ValueError('步骤记录过大')
     shot = screenshot(body['screenshot']) if body.get('screenshot') else None
-    data = clean({k: v for k, v in body.items() if k != 'screenshot'})
+    data = clean({k: v for k, v in body.items() if k not in ('screenshot', 'write_attempt')})
     if store.scope:
         data.update(business_id=store.scope['business_id'], topic_id=store.scope['id'])
     if len(encoded(data)) > 32_000:
@@ -127,6 +127,9 @@ def record_step(store, command_id, worker, body):
         if name == 'account' and phase == 'completed' and not data.get('late_evidence'):
             from .login_history import account_step
             account_step(store, db, command, data.get('result'))
+        if 'write_attempt' in body:
+            from .execution.comment_receipts import observe
+            observe(store, db, command, data, body)
         db.execute("INSERT INTO objects VALUES (?, 'browser_step', ?, ?)", (key, encoded(data), now_iso()))
         db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'browser_step', ?)", (now_iso(), encoded(data)))
     return data

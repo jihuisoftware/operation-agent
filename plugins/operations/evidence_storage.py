@@ -83,9 +83,12 @@ def diagnostic(store, identity):
         if not row:
             raise ValueError('动作不存在')
         action = dict(row)
+        if action["kind"] == "dm":
+            raise ValueError("请在私信页核对原会话，不导出私信诊断包")
         action['data'], action['result'] = json.loads(action['data']), json.loads(action['result'])
         conclusions = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=?", (identity,))]
-    data = {'action': action, 'steps': steps(store, identity), 'snapshot': read(store, identity), 'manual_history': conclusions, 'exported_at': now_iso()}
+    snapshot = read(store, identity) if action["kind"] == "publish" else None
+    data = {'action': action, 'steps': steps(store, identity), 'snapshot': snapshot, 'manual_history': conclusions, 'exported_at': now_iso()}
     payload = encoded(redact(data)).encode()
     if len(payload) > 10 * 1024 * 1024:
         raise ValueError('诊断记录过大，请按步骤复制所需日志')

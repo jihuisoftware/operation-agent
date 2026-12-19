@@ -320,7 +320,7 @@ def stop_receipt(directory):
     return {"name": stopped["name"], "epoch": stopped["epoch"], **counts}
 
 
-def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, step=None):
+def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, step=None, comment_baseline=None):
     if not store.workspace:
         return
     if type(epoch) is not int or not active(store, db) or epoch != owner_epoch(store):
@@ -356,7 +356,7 @@ def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, s
     if actual and actual != payload.get("account_id"):
         raise ValueError("平台账号已更换，原操作需要重新确认")
     from .execution.writes import consume
-    permit = consume(store, db, command, worker, intent, payload, write_attempt, step)
+    permit = consume(store, db, command, worker, intent, payload, write_attempt, step, comment_baseline=comment_baseline)
     db.execute(
         "INSERT OR REPLACE INTO operator.submissions VALUES (?,?,?)",
         (command_id, epoch, command["expires"]),

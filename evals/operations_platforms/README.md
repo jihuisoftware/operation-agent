@@ -116,7 +116,7 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 
 ```sh
 node evals/operations_platforms/write-attempts.mjs
-scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_message_review.py
+scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
 [联测脚本](write-attempts.mjs)在临时工作区创建已审批的测试稿。两个模拟客户端并发调用实际账号轮询，服务端只交付一个写入尝试，另一个客户端能看到占用原因。运行生产版桌面许可校验、主进程持久日志和发布页面脚本。记录 JSDOM 合成发布控件接收的事件数量，不访问外部平台。
@@ -126,7 +126,9 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 | 服务端登记许可后丢失响应 | 0 | 保持未知，重放请求不能取得第二次许可 |
 | 合成控件收到发布事件后丢失响应 | 1 | 先未知，再接受原动作的迟到证据，不再点击 |
 
-每轮核对一次领取、一次许可、一次额度记录、原日志重开后未完成状态，以及重复回执不改变结论。该验证使用两个相同协议的模拟窗口，未验证真实 Android 执行、外部平台投递或跨电脑并发。
+发布演练还核对原日志重开后未完成状态。主动评论演练增加第三个并发客户端。许可请求绑定原帖和已有评论编号，页面加入一个当前账号的同文新评论后，分别让迟到回执到达、让网页核对完成但丢失最终回执。后一种情况强制到期，重新打开工作区，只用已保存的核对证据确认结果。许可响应丢失时页面收到零次评论，保持未知。
+
+每轮核对一次领取、一次许可、一次额度记录，以及重复回执不改变结论。客户端均使用桌面协议，未验证真实 Android 执行、外部平台投递或跨电脑并发。
 
 ## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 

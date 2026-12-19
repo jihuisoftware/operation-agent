@@ -3,6 +3,8 @@ import json
 import time
 import uuid
 
+from . import comment_receipts
+
 from ..worker_heartbeat import HEARTBEAT_SECONDS
 
 DIRECTORY_SCHEMA = """
@@ -14,7 +16,7 @@ CREATE INDEX IF NOT EXISTS principal_command ON principal_leases(topic,worker,co
 CREATE TABLE IF NOT EXISTS write_clients(endpoint TEXT PRIMARY KEY REFERENCES read_endpoints(id) ON DELETE CASCADE);
 """
 
-TOPIC_SCHEMA = """
+TOPIC_SCHEMA = comment_receipts.SCHEMA + """
 CREATE TABLE IF NOT EXISTS write_attempts(
  command_id TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, endpoint_id TEXT NOT NULL,
  generation INTEGER NOT NULL, fence INTEGER NOT NULL, epoch INTEGER NOT NULL,
@@ -87,6 +89,8 @@ def issue(store, db, worker, command, endpoint):
     if window["id"] != endpoint["id"] or window["generation"] != endpoint["generation"]:
         raise ValueError(STALE)
     command["write_attempt"] = create_attempt(store, db, command, platform, principal, window, fence)
+    if command["kind"] == "interact" and payload.get("kind") == "comment" and platform == "xiaohongshu":
+        command["comment_protocol"] = 1
 
 
 def reserve(store, db, worker, command, platform, principal):
@@ -161,10 +165,10 @@ def _operation(command, payload, intent, step):
     return step
 
 
-def consume(store, db, command, worker, intent, payload, supplied, step):
+def consume(store, db, command, worker, intent, payload, supplied, step, *, comment_baseline=None):
     attempt = db.execute("SELECT * FROM write_attempts WHERE command_id=?", (command["id"],)).fetchone()
     if not attempt:
-        if supplied is not None:
+        if supplied is not None or comment_baseline is not None:
             raise ValueError(STALE)
         if command["kind"] == "publish" and command["action_id"]:
             _admission(store, db, command, payload)
@@ -175,7 +179,12 @@ def consume(store, db, command, worker, intent, payload, supplied, step):
     operation = _operation(command, payload, intent, step)
     require_current(store, db, worker, attempt)
     _admission(store, db, command, payload)
-    return grant(db, attempt, operation, command["expires"])
+    if comment_baseline is not None:
+        comment_receipts.bind(db, command, attempt, comment_baseline)
+    permit = grant(db, attempt, operation, command["expires"])
+    if comment_baseline is not None:
+        permit["comment_bound"] = True
+    return permit
 
 
 def grant(db, attempt, operation, deadline):
@@ -210,7 +219,7 @@ def _publication(result):
 
 def guarded_result(db, command, worker, supplied, result, interruption):
     """Endpoint expiry denies new clicks, but must not discard original delivery evidence."""
-    attempt = db.execute("""SELECT a.*,c.worker,c.kind FROM write_attempts a
+    attempt = db.execute("""SELECT a.*,c.worker,c.kind,json_extract(c.payload,'$.kind') AS subject FROM write_attempts a
                           JOIN commands c ON c.id=a.command_id WHERE a.command_id=?""", (command,)).fetchone()
     if not attempt:
         if supplied is not None:
@@ -227,10 +236,15 @@ def guarded_result(db, command, worker, supplied, result, interruption):
         raise ValueError(STALE)
     if attempt["kind"] == "publish":
         result = _publication(result)
+    reported_state = result["state"]
+    if attempt["kind"] == "interact" and attempt["subject"] == "comment":
+        result = comment_receipts.guard(db, attempt, armed, result)
     if armed and result.get("state") in ("cancelled", "blocked", "failed", "unknown"):
         result = {**result, "state": "unknown", "submitted": True, "dispatch_state": "submission_started"}
     if not record_receipt(db, attempt["id"], result):
         return None
+    if reported_state != "confirmed" and result["state"] == "confirmed":
+        result["late_receipt"] = True
     return result
 
 

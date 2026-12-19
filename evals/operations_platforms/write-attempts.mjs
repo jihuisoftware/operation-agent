@@ -1,4 +1,4 @@
-/** Real private routes and journal. Two simulated clients race an offline publisher, not a real account. */
+/** Real private routes and journal, synthetic clients, offline DOM only. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -16,13 +16,14 @@ const bundle = await build({
     "export * from './src/plugins/operations/write-session'",
     "export * from './src/plugins/operations/browser-execution'",
     "export * from './src/plugins/operations/browser-document'",
+    "export * from './src/plugins/operations/browser-trace'",
     "export * from './src/plugins/operations/page'",
     "export * from './electron/browser-power-journal'"
   ].join('\n'), resolveDir: desktop },
   alias: { '@hermes/plugin-sdk': path.join(desktop, 'electron/login-diagnostic-data.ts') },
   bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
 })
-const { BrowserExecution, pageScript, createBrowserPowerJournal, currentWrite, consumeWrite, xhsPage, withAttempt } =
+const { BrowserExecution, pageScript, createBrowserPowerJournal, currentWrite, consumeWrite, xhsPage, withAttempt, createBrowserTrace } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 
 const setup = `
@@ -31,18 +32,18 @@ from threading import Barrier
 import json,sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
-from plugins.operations.dashboard import workspace_api, worker_api
+from plugins.operations.dashboard import workspace_api, worker_api, browser_api
 from plugins.operations.content_release import fingerprint
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import login_status
 app=FastAPI()
-for router in (workspace_api.router,worker_api.router):
+for router in (workspace_api.router,worker_api.router,browser_api.router):
     app.include_router(router,dependencies=[Depends(workspace_api.scope_dependency)])
 store=Workspaces().store()
 scope=store.scope
 version,policy=store.policy()
 policy.update(enabled=True,paused=False,topic='练习',goal='控制并发',account_id='fixture')
-policy['modules']['publish']=True
+policy['modules'].update(publish=True,comments=True)
 store.configure(policy,version)
 store.claim('web',busy=True)
 login_status.observe(store,dict(platform='xiaohongshu',state='logged_in',worker='web',account_id='fixture'))
@@ -51,27 +52,36 @@ store.put('content',content,'post')
 store.put('content_release',dict(content_id='post',content_revision=fingerprint(content),version=1,revision=1,
           state='scheduled',reviewer='human',account_id='fixture',account_scope=scope['account'],
           publish_at='2020-01-01T00:00:00Z'),'content-release:post')
-action=store.reserve_action(dict(kind='publish',account_id='fixture',target='post',content=content,release_revision=1),1)
+comment=sys.argv[1]=='comment'
+proposal=(dict(kind='comment',account_id='fixture',target='note:'+'a'*24,text='谢谢分享') if comment else
+          dict(kind='publish',account_id='fixture',target='post',content=content,release_revision=1))
+action=store.reserve_action(proposal,1)
 assert action
 with TestClient(app) as api:
-    gate=Barrier(2)
+    workers=['web','simulated-a','simulated-b'] if comment else ['web','simulated-terminal']
+    gate=Barrier(len(workers))
     def poll(worker):
         gate.wait(timeout=10)
         reply=api.post('/workspaces/worker/poll',json=dict(worker=worker,account_id=scope['account'],read_protocol=2,write_protocol=1))
         assert reply.status_code==200,reply.text
         return worker,reply.json()
-    with ThreadPoolExecutor(2) as pool:
-        results=list(pool.map(poll,['web','simulated-terminal']))
+    with ThreadPoolExecutor(len(workers)) as pool:
+        results=list(pool.map(poll,workers))
     print(json.dumps(dict(results=results,account=scope['account'])))
     for line in sys.stdin:
         request=json.loads(line)
         if 'inspect' in request:
+            if 'expire' in request:
+                with store.connection() as db:
+                    db.execute("UPDATE commands SET expires=0 WHERE id=?",(request['expire'],))
+                store=Workspaces().store()
+                store.command(request['expire'])
             with store.connection() as db:
                 state=db.execute('SELECT state FROM actions WHERE id=?',(action,)).fetchone()[0]
                 count=lambda table:db.execute('SELECT count(*) FROM '+table).fetchone()[0]
                 print(json.dumps(dict(state=state,permits=count('write_permits'),receipts=count('write_receipts'),
                       charges=count('directory.charges'),active=count('directory.principal_leases'),
-                      writes=db.execute("SELECT count(*) FROM commands WHERE kind='publish'").fetchone()[0])))
+                      writes=db.execute("SELECT count(*) FROM commands WHERE kind IN ('publish','interact')").fetchone()[0])))
         else:
             reply=api.post(request['path'],params=dict(business_id=scope['business_id'],topic_id=scope['id']),json=request['body'])
             print(json.dumps([reply.status_code,reply.json()]))
@@ -81,12 +91,8 @@ function platform(content) {
   const page = new JSDOM('<input placeholder="标题"><textarea placeholder="正文"></textarea>', {
     url: 'https://creator.xiaohongshu.com/publish/publish'
   })
+  expose(page.window)
   const { window } = page
-  for (const name of ['document', 'location', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle']) {
-    globalThis[name] = window[name]
-  }
-  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => 100 })
-  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { get() { return this.textContent } })
   xhsPage({ operation: 'fill-post', payload: content })
   const button = document.createElement('xhs-publish-btn')
   button.attachShadow({ mode: 'closed' }).innerHTML = '<button>发布</button>'
@@ -100,9 +106,32 @@ function platform(content) {
   return { events, close: () => window.close() }
 }
 
-async function race(loss) {
+function expose(window) {
+  for (const name of ['document', 'location', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle']) {
+    globalThis[name] = window[name]
+  }
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => 100 })
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { get() { return this.textContent } })
+}
+
+function comments() {
+  const row = id => `<div data-comment-id="${id}"><a href="/user/profile/fixture">作者</a><div class="content">谢谢分享</div></div>`
+  const { window } = new JSDOM(`<div class="note-detail"><div id="detail-desc">正文</div>
+    <div class="interaction-container"><div class="comments-container">${row('old')}</div>
+    <div class="undertake-comment"><textarea class="comment-input"></textarea><button>发送</button></div></div></div>`,
+  { url: 'https://www.xiaohongshu.com/explore/' + 'a'.repeat(24) + '?xsec_token=private' })
+  expose(window)
+  const events = []
+  document.querySelector('button').addEventListener('click', () => {
+    events.push(document.querySelector('textarea').value)
+    document.querySelector('.comments-container').insertAdjacentHTML('beforeend', row('received'))
+  })
+  return { events, close: () => window.close() }
+}
+
+async function race(loss, kind = 'publish') {
   const home = await mkdtemp(path.join(tmpdir(), 'operations-permit-'))
-  const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup], {
+  const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup, kind], {
     cwd: root, env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
     stdio: ['pipe', 'pipe', 'inherit']
   })
@@ -117,16 +146,21 @@ async function race(loss) {
     const { results, account } = await receive()
     assert.equal(results.filter(([, reply]) => reply.command).length, 1)
     const [worker, { command, read_endpoint }] = results.find(([, reply]) => reply.command)
-    assert.match(results.find(([, reply]) => !reply.command)[1].write_block, /占用/)
+    for (const [, reply] of results) if (!reply.command) assert.match(reply.write_block, /占用/)
     assert.ok(currentWrite(command, read_endpoint))
     const file = path.join(home, 'power.json')
     const journal = createBrowserPowerJournal(file, () => {}, () => {})
     const owner = { connectionId: 'local', profile: 'test', account_id: account, ...command.scope }
     const entry = journal.begin({ ...owner, command_id: command.id, worker, expires: command.expires, guest_id: 1 }, journal.state().epoch)
-    receiver = platform(command.payload.content)
+    receiver = kind === 'comment' ? comments() : platform(command.payload.content)
     const guest = { getURL: () => location.href, isLoadingMainFrame: () => false }
     const execution = new BrowserExecution(command, guest)
     execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
+    if (kind === 'comment') {
+      await commentRace({ command, execution, worker, guest, send, receiver, loss })
+      execution.finish()
+      return
+    }
     let request
     const api = async (path, body) => {
       request = { path, body }
@@ -176,4 +210,58 @@ async function race(loss) {
   }
 }
 
+async function commentRace({ command, execution, worker, guest, send, receiver, loss }) {
+  assert.equal(command.comment_protocol, 1)
+  let permit
+  const api = async (path, raw) => {
+    const request = { path, body: withAttempt(command, path, raw) }
+    const [status, reply] = await send(request)
+    assert.equal(status, 200, JSON.stringify(reply))
+    if (path === '/worker/submit-permit') {
+      permit = request
+      assert.equal(reply.permit.comment_bound, true)
+      if (loss === 'before-click') throw new Error('lost permit response')
+    }
+    assert.doesNotMatch(JSON.stringify(reply), /private/)
+    return reply
+  }
+  const trace = createBrowserTrace(command, guest, api, worker, execution)
+  const page = operation => xhsPage({ operation, payload: command.payload })
+  const prepared = await trace.step('prepare_interaction', async () => page('prepare-interaction'))
+  assert.deepEqual(prepared.comment_baseline.ids, ['old'])
+  command.payload.comment_baseline = prepared.comment_baseline
+  const commit = () => pageScript(guest, execution, async () => page('commit-interaction'), '离线评论',
+    undefined, async () => {}, () => consumeWrite(execution, api, worker))
+  if (loss === 'before-click') await assert.rejects(commit(), /lost/)
+  else await trace.step('submit_interaction', commit)
+  assert.equal((await send(permit))[0], 400)
+  await assert.rejects(commit(), /许可/)
+  assert.deepEqual(receiver.events, loss === 'before-click' ? [] : ['谢谢分享'])
+  const ack = result => api('/worker/ack', { id: command.id, worker, result })
+  const expected = { state: 'unknown', permits: 1, receipts: 1, charges: 1, active: 0, writes: 1 }
+  if (loss === 'final-ack') {
+    const proof = await trace.step('verify_interaction', async () => page('interaction-result'))
+    assert.equal(proof.comment_id, 'received')
+    expected.state = 'confirmed'
+    assert.deepEqual(await send({ inspect: true, expire: command.id }), expected)
+    await ack(proof)
+  } else {
+    const lost = execution.failure(new Error('结果未知'))
+    await ack(lost)
+    await ack(lost)
+    assert.deepEqual(await send({ inspect: true }), expected)
+    if (loss === 'after-click') {
+      const proof = page('interaction-result')
+      assert.equal(proof.comment_id, 'received')
+      await ack(proof)
+      await ack(proof)
+      expected.state = 'confirmed'
+      expected.receipts = 2
+    }
+  }
+  assert.deepEqual(await send({ inspect: true }), expected)
+  console.log(loss + ': 3 clients, 1 claim, 1 permit, 1 charge, ' + receiver.events.length + ' comment(s), ' + expected.state)
+}
+
 for (const loss of ['before-click', 'after-click']) await race(loss)
+for (const loss of ['before-click', 'after-click', 'final-ack']) await race(loss, 'comment')
