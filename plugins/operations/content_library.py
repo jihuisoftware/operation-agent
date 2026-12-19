@@ -65,6 +65,8 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
             result['content'] = summaries(page)
+            from .asset_consent import annotate as annotate_consent
+            annotate_consent(db, result["content"])
             from .recycle_materials import annotate_missing
             annotate_missing(db,page,result['content'])
             from .publication_waiting import annotate
@@ -147,6 +149,8 @@ def detail(store, identity, *, publication=False):
         content = {**content, 'id': identity, 'content_revision': fingerprint(content), 'policy_version': version,
                    'release': load(db, identity), 'publication_state': action['state'] if action else None,
                    'publication_action_id': action['id'] if action else None}
+        from .asset_consent import annotate as annotate_consent
+        annotate_consent(db, [content])
         decision = content.get('automatic_review') or {}
         if not publication and decision.get('content_revision') == content['content_revision']:
             from .visual_review import evidence

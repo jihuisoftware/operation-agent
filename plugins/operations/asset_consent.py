@@ -1,0 +1,108 @@
+"""Bind review and publication to the uninterrupted consent period of each image."""
+import json
+
+CHANGED = "配图授权已撤回或更新，请重新审核稿件"
+
+
+def revisions(db, content, store=None):
+    """An empty map is compatible with approvals issued before the first withdrawal."""
+    ids = set(content.get("asset_ids") or ())
+    if not ids:
+        return {}
+    params = (json.dumps(sorted(ids)),)
+    rows = db.execute("""SELECT id,data FROM objects WHERE kind='asset'
+                       AND id IN (SELECT value FROM json_each(?))""", params)
+    local = {row[0]: json.loads(row[1]) for row in rows}
+    if ids != local.keys() or any(not approved(row) for row in local.values()):
+        return None
+    result = {key: row["consent_revision"] for key, row in local.items() if row.get("consent_revision")}
+    if store and store.workspace:
+        shared = db.execute("""SELECT id,data FROM directory.resources WHERE kind='asset'
+                             AND business_id=? AND id IN (SELECT value FROM json_each(?))""",
+                            (store.scope["business_id"], *params))
+        images = {row[0]: json.loads(row[1]) for row in shared}
+        if ids != images.keys() or any(not approved(row) or row.get("consent_revision") != result.get(key)
+                                       for key, row in images.items()):
+            return None
+    return result
+
+
+def approved(row):
+    return row.get("authorized") is True and not row.get("revoked")
+
+
+def current(db, content, approval, store=None):
+    expected = approval.get("asset_consent", {})
+    return isinstance(expected, dict) and revisions(db, content, store) == expected
+
+
+def observe(store, content):
+    with store.connection() as db:
+        db.execute("BEGIN")
+        value = revisions(db, content, store)
+        if value is None:
+            raise ValueError(CHANGED)
+        return value
+
+
+def confirm(store, db, content, observed, request):
+    """Recheck both the displayed version and the read before validating image bytes."""
+    if request.get("confirmed_assets", observed) != observed or revisions(db, content, store) != observed:
+        raise ValueError(CHANGED)
+    return observed
+
+
+def annotate(db, rows):
+    """Expose the consent seen on the card. Never substitute a newer one at confirmation."""
+    ids = {key for row in rows for key in row.get("asset_ids") or ()}
+    if not ids:
+        return
+    renewed = dict(db.execute("""SELECT id,json_extract(data,'$.consent_revision') FROM objects
+                               WHERE kind='asset' AND id IN (SELECT value FROM json_each(?))
+                               AND json_extract(data,'$.consent_revision') IS NOT NULL""", (json.dumps(sorted(ids)),)))
+    for row in rows:
+        if row.get("publication_state"):
+            continue
+        current_versions = {key: renewed[key] for key in row.get("asset_ids") or () if key in renewed}
+        row["asset_consent"] = current_versions
+        decision = row.get("automatic_review") or {}
+        if decision.get("approved") and decision.get("asset_consent", {}) != current_versions:
+            row["automatic_review"] = {**decision, "approved": False, "reason": CHANGED}
+
+
+def withdraw_schedules(db, identities):
+    """Move only unexecuted schedules out of the calendar, preserving submitted evidence."""
+    if not identities:
+        return
+    db.execute("""UPDATE objects AS r SET data=json_set(r.data,'$.state','needs_attention','$.detail',?)
+               WHERE r.kind='content_release' AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot','paused')
+               AND EXISTS (SELECT 1 FROM objects c, json_each(c.data,'$.asset_ids') a
+                           WHERE c.kind='content' AND c.id=json_extract(r.data,'$.content_id')
+                           AND a.value IN (SELECT value FROM json_each(?)))
+               AND NOT EXISTS (SELECT 1 FROM actions WHERE kind='publish'
+                               AND json_extract(data,'$.content.id')=json_extract(r.data,'$.content_id'))""",
+               (CHANGED, json.dumps(identities)))
+
+
+def check_snapshot(store, db, payload):
+    """Keep retry and resume paths from replacing old consent by taking a fresh snapshot."""
+    snapshot = db.execute("SELECT data FROM objects WHERE id=? AND kind='publication_snapshot'",
+                          (payload.get("snapshot_id"),)).fetchone()
+    if not snapshot:
+        raise ValueError("未找到原审核快照，已停止发布")
+    frozen = json.loads(snapshot[0])
+    if frozen["account_id"] != payload["account_id"] or frozen["content"] != payload["content"]:
+        raise ValueError("账号或稿件与审核快照不一致")
+    if [a["id"] for a in frozen["assets"]] != frozen["content"].get("asset_ids", []):
+        raise ValueError(CHANGED)
+    for asset in frozen["assets"]:
+        row = db.execute("""SELECT o.data,r.data FROM objects o JOIN directory.resources r
+                          ON r.id=o.id AND r.kind=o.kind AND r.business_id=?
+                          WHERE o.id=? AND o.kind='asset'""", (store.scope["business_id"], asset["id"])).fetchone()
+        if not row or not all(matches(image, asset) for image in (asset, json.loads(row[0]), json.loads(row[1]))):
+            raise ValueError(CHANGED)
+
+
+def matches(image, asset):
+    return (approved(image) and image.get("sha256") == asset["id"]
+            and image.get("consent_revision") == asset.get("consent_revision"))

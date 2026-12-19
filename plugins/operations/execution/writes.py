@@ -126,28 +126,6 @@ def require_current(store, db, worker, attempt):
         raise ValueError(STALE)
 
 
-def _check_assets(store, db, payload):
-    """Check both consent ledgers in the permit transaction, including the mirror update gap."""
-    snapshot = db.execute("SELECT data FROM objects WHERE id=? AND kind='publication_snapshot'",
-                          (payload.get("snapshot_id"),)).fetchone()
-    if not snapshot:
-        raise ValueError("未找到原审核快照，已停止发布")
-    frozen = json.loads(snapshot[0])
-    if frozen["account_id"] != payload["account_id"] or frozen["content"] != payload["content"]:
-        raise ValueError("账号或稿件与审核快照不一致")
-    for asset in frozen["assets"]:
-        row = db.execute("""SELECT o.data,r.data FROM objects o JOIN directory.resources r
-                          ON r.id=o.id AND r.kind=o.kind AND r.business_id=?
-                          WHERE o.id=? AND o.kind='asset'""", (store.scope["business_id"], asset["id"])).fetchone()
-        if not row or not all(_approved_image(image, asset["id"]) for image in
-                              (asset, json.loads(row[0]), json.loads(row[1]))):
-            raise ValueError("图片已撤回、缺失或版本变化，请重新审核")
-
-
-def _approved_image(image, identity):
-    return image.get("authorized") is True and not image.get("revoked") and image.get("sha256") == identity
-
-
 def _admission(store, db, command, payload):
     from ..assistant_settings import compatible
     from ..batch_cancellation import payload_cancelled
@@ -171,7 +149,6 @@ def _admission(store, db, command, payload):
     if command["kind"] == "publish":
         check(store, db, command)
         check_publish_step(store, db, command, payload)
-        _check_assets(store, db, payload)
 
 
 def _operation(command, payload, intent, step):
@@ -190,6 +167,8 @@ def consume(store, db, command, worker, intent, payload, supplied, step):
     if not attempt:
         if supplied is not None:
             raise ValueError(STALE)
+        if command["kind"] == "publish" and command["action_id"]:
+            _admission(store, db, command, payload)
         return None
     if (not _matches(attempt, supplied) or attempt["platform"] != payload.get("platform", "xiaohongshu")
             or attempt["principal"] != payload.get("account_id")):

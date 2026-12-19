@@ -47,6 +47,9 @@ def screenshot(data):
 
 
 def check_publish_step(store, db, command, payload):
+    if store.workspace and command['action_id']:
+        from .asset_consent import check_snapshot
+        check_snapshot(store, db, payload)
     if payload.get('operator_republication'):
         from .operator_republication import command_problem
         problem = command_problem(db, command, payload, store.policy()[1])

@@ -7,13 +7,16 @@ from plugins.operations.store import Store
 
 
 def prepared(path):
+    import base64
     store = Store(path)
     policy = deepcopy(DEFAULT)
     policy.update(enabled=True, topic='测试', goal='验证', account_id='me')
     policy['modules']['publish'] = True
     store.configure(policy, 0)
     store.manual_run_id = 'debug:test'
-    action = {'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {'title': '测试', 'body': '正文', 'asset_ids': ['cover']}}
+    image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    cover = store.add_asset('cover.png', base64.b64decode(image), True)
+    action = {'kind': 'publish', 'account_id': 'me', 'target': 'draft', 'content': {'title': '测试', 'body': '正文', 'asset_ids': [cover]}}
     from plugins.operations.content_release import fingerprint
     action['content']['id'] = 'approved'
     store.put('content', action['content'], 'approved')

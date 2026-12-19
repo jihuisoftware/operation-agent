@@ -137,16 +137,9 @@ def cancel_action(store, identity):
 
 
 def revoke_asset(store, identity):
+    from .workspace_resources import withdraw_asset
     version, policy = store.policy()
-    with store.connection() as db:
-        row = db.execute("SELECT data FROM objects WHERE kind='asset' AND id=?", (identity,)).fetchone()
-        if not row:
-            raise ValueError("素材不存在")
-        data = json.loads(row[0])
-        data["revoked"] = True
-        db.execute("UPDATE objects SET data=? WHERE id=?", (encoded(data), identity))
-    from .workspace_resources import save_asset
-    save_asset(store, identity)
+    withdraw_asset(store, identity)
     # Revoke already queued snapshots as well; in-flight workers check version before each step.
     store.configure(policy, version)
     store.event("asset_revoked", {"id": identity})

@@ -1,5 +1,7 @@
 """Business-owned resources mirrored into topic ledgers for existing submit checks."""
 import json
+import uuid
+from .asset_consent import withdraw_schedules
 from .policy import now_iso
 
 
@@ -20,6 +22,7 @@ def synchronize(store):
             from .folder_files import image_record_key
             image_record_key(db, 'asset', row['id'], {})
             db.execute("INSERT INTO objects VALUES (?,'asset',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", (row['id'], row['data'], row['created']))
+        withdraw_schedules(db, [row['id'] for row in mirrors if row.get('withdrawn')])
         changed = policy != json.loads(current['data'])
         if changed:
             version = current['version'] + 1
@@ -41,7 +44,9 @@ def changes(db, scope):
     for identity, row in shared.items():
         target = {**json.loads(row['data']), 'business_id': business, 'topic_id': scope['id']}
         if identity not in local or json.loads(local[identity]['data']) != target:
-            mirrors.append({**row, 'data': json.dumps(target, ensure_ascii=False)})
+            previous = json.loads(local[identity]['data']) if identity in local else {}
+            withdrawn = target.get('revoked') or target.get('consent_revision') != previous.get('consent_revision')
+            mirrors.append({**row, 'data': json.dumps(target, ensure_ascii=False), 'withdrawn': withdrawn})
     current = db.execute('SELECT version,data FROM settings WHERE id=1').fetchone()
     policy = json.loads(current['data'])
     category = db.execute('SELECT category FROM directory.businesses WHERE id=?', (business,)).fetchone()[0]
@@ -61,12 +66,35 @@ def save_policy(store, db, policy):
             db.execute('INSERT OR REPLACE INTO directory.resources VALUES (?,?,?,?,?)', (store.scope['business_id'], key, key, json.dumps(policy[key], ensure_ascii=False), now_iso()))
 
 
-def save_asset(store, identity):
-    if not store.workspace:
-        return
+def withdraw_asset(store, identity):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        _save_asset_row(store, db, identity)
+        updated = db.execute("""UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.consent_revision',?)
+                              WHERE kind='asset' AND id=?""", (uuid.uuid4().hex, identity))
+        if not updated.rowcount:
+            raise ValueError("素材不存在")
+        withdraw_schedules(db, [identity])
+        if store.workspace:
+            _save_asset_row(store, db, identity)
+
+
+def _preserve_revision(store, db, identity, *, upload=False):
+    if store.workspace:
+        shared = db.execute("SELECT data FROM directory.resources WHERE business_id=? AND kind='asset' AND id=?",
+                            (store.scope["business_id"], identity)).fetchone()
+    else:
+        shared = None
+    local = db.execute("SELECT data FROM objects WHERE id=? AND kind='asset'", (identity,)).fetchone()
+    if not local:
+        return
+    data = json.loads((shared or local)[0])
+    revision = data.get("consent_revision")
+    if upload and data.get("revoked") and not revision:
+        revision = uuid.uuid4().hex
+    if revision and revision != json.loads(local[0]).get("consent_revision"):
+        withdraw_schedules(db, [identity])
+        db.execute("UPDATE objects SET data=json_set(data,'$.consent_revision',?) WHERE kind='asset' AND id=?",
+                   (revision, identity))
 
 
 def save_generated_cover(store, identity, metadata):
@@ -86,6 +114,7 @@ def save_generated_cover(store, identity, metadata):
         if not updated.rowcount:
             return False
         if store.workspace:
+            _preserve_revision(store, db, identity)
             _save_asset_row(store, db, identity)
         return True
 
@@ -93,8 +122,8 @@ def save_generated_cover(store, identity, metadata):
 def save_uploaded_asset(store, identity):
     # A validated upload carries fresh consent even when its content hash already exists.
     with store.connection() as db:
-        if store.workspace:
-            db.execute('BEGIN IMMEDIATE')
+        db.execute('BEGIN IMMEDIATE')
+        _preserve_revision(store, db, identity, upload=True)
         db.execute("UPDATE objects SET data=json_set(json_remove(data,'$.recycle_id'),'$.authorized',json('true'),'$.revoked',json('false')) WHERE id=? AND kind='asset'", (identity,))
         if store.workspace:
             _save_asset_row(store, db, identity)

@@ -182,6 +182,7 @@ def control(store, p, key, actor):
                     for k in ("version", "content_revision", "expected_revision")
                 },
                 "confirmed_sources": r["source_signatures"],
+                "confirmed_assets": r.get("asset_consent", {}),
                 "confirmed_target": {
                     "account_id": r["account"],
                     "account_scope": r["account_scope"],

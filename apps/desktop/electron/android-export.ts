@@ -100,7 +100,13 @@ async function metadata(ctx: LocalAssets, ref: PhoneAsset) {
     throw new UsbError(unavailable)
   }
 
-  return { name: row.name, params }
+  const consent = row.consent_revision
+
+  if (consent !== undefined && (typeof consent !== 'string' || !/^[a-f0-9]{32}$/.test(consent))) {
+    throw new UsbError(unavailable)
+  }
+
+  return { name: row.name, params, consent }
 }
 
 export async function copyHistory(ctx: LocalAssets, asset: PhoneAsset, serial?: string): Promise<UsbReply> {
@@ -127,7 +133,7 @@ async function readAsset(ctx: Transfer, ref: PhoneAsset) {
     throw new UsbError(unavailable)
   }
 
-  return { bytes, name: row.name, suffix }
+  return { bytes, name: row.name, suffix, consent: row.consent }
 }
 
 function matchesImage(bytes: Buffer, suffix: string) {
@@ -224,7 +230,7 @@ async function recheck(ctx: Transfer, asset: PhoneAsset, copy: PhoneCopy): Promi
 
   if (!confirmExport || phone.apiLevel < 30) { throw new UsbError(unavailable) }
   const scope = await workspace(ctx, asset)
-  const { name } = await metadata(ctx, asset)
+  const { name, consent } = await metadata(ctx, asset)
   const initial = await adb.screen(device, signal)
   const location = locationOf(copy)
   ctx.check()
@@ -234,9 +240,10 @@ async function recheck(ctx: Transfer, asset: PhoneAsset, copy: PhoneCopy): Promi
 
   const current = await workspace(ctx, asset)
   const live = await adb.screen(device, signal)
+  const latest = await metadata(ctx, asset)
 
   if (scope.epoch !== current.epoch || scope.label !== current.label || initial.windowId !== live.windowId ||
-    initial.packageName !== live.packageName || (await metadata(ctx, asset)).name !== name) { throw new UsbError(unavailable) }
+    initial.packageName !== live.packageName || latest.name !== name || latest.consent !== consent) { throw new UsbError(unavailable) }
 
   return verify(ctx, copy, true, asset)
 }
@@ -259,19 +266,22 @@ async function send(ctx: Transfer, asset: PhoneAsset): Promise<UsbReply> {
 
   if (!await confirmExport(info, signal)) { return { kind: 'transfer', phone, status: 'cancelled', location } }
   ctx.check()
-  const { bytes, name } = await readAsset(ctx, asset)
+  const { bytes, name, consent } = await readAsset(ctx, asset)
 
   try {
     const live = await adb.screen(device, signal)
 
-    if (live.packageName !== initial.packageName || live.windowId !== initial.windowId || name !== info.name) {
+    if (live.packageName !== initial.packageName || live.windowId !== initial.windowId || name !== info.name || consent !== preview.consent) {
       throw new UsbError('前台窗口或素材已变化，请重新核对。')
     }
 
     await adb.inspect(device, signal)
     const current = await workspace(ctx, asset)
 
-    if (scope.epoch !== current.epoch || scope.label !== current.label) { throw new UsbError(unavailable) }
+    if (scope.epoch !== current.epoch || scope.label !== current.label || (await metadata(ctx, asset)).consent !== consent) {
+      throw new UsbError(unavailable)
+    }
+
     ctx.check()
     registry.beginCopy(profile, device.serial, copy, asset, device.wifi ? 'wifi' : 'usb')
     phone.pending = location

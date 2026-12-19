@@ -5,6 +5,7 @@ import json
 
 from .store import encoded
 from .policy import now_iso
+from . import asset_consent
 
 
 def fingerprint(content):
@@ -62,6 +63,7 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
     version, policy = store.policy()
     if body.get('version') != version or body.get('content_revision') != fingerprint(content):
         raise ValueError('规则或稿件已变化，请刷新后重新审核')
+    consent = asset_consent.observe(store, content)
     source_signatures = validate(store, content)
     who, scope = account(store, policy)
     with store.connection() as db:
@@ -92,7 +94,8 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         now = getattr(store, 'execution_now', None) or datetime.now(UTC)
         value = {'content_id': identity, 'content_revision': fingerprint(content), 'revision': body['expected_revision'] + 1,
                  'version': version, 'account_id': who, 'account_scope': scope, 'state': 'scheduled',
-                 'publish_at': None, 'reviewed_at': now.isoformat(), 'reviewer': 'human'}
+                 'publish_at': None, 'reviewed_at': now.isoformat(), 'reviewer': 'human',
+                 'asset_consent': asset_consent.confirm(store, db, current, consent, body)}
         if automatic is not None:
             if current.get('require_operator_release'):
                 raise ValueError('该稿件等待用户确认发布')
@@ -174,7 +177,7 @@ def authorization(store, db, action, version, policy):
         from .automatic_review import decision_current
         if current.get('require_operator_release') or not decision_current(db, current, value.get('automatic_review') or {}):
             return False
-    if not sources_unchanged(db, value, policy):
+    if not asset_consent.current(db, current, value, store) or not sources_unchanged(db, value, policy):
         return False
     scope = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0] if store.workspace else ''
     return (value['content_revision'] == fingerprint(action['content']) and value['account_id'] == action['account_id']

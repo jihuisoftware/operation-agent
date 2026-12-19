@@ -6,6 +6,7 @@ from .account_calendar import allocation, account_key, human_approval_matches, s
 from .content_release import fingerprint, load, sources_unchanged
 from .policy import now_iso, stored_policy
 from .store import encoded
+from . import asset_consent
 
 
 def checked_release(store, identity, db):
@@ -26,6 +27,7 @@ def checked_release(store, identity, db):
     if (
         not post
         or fingerprint(json.loads(post[0])) != release["content_revision"]
+        or not asset_consent.current(db, json.loads(post[0]), release, store)
         or not sources_unchanged(db, release, policy)
     ):
         raise ValueError("稿件或依据已变化，请重新审核")

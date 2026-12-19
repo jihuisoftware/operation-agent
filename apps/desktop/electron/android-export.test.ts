@@ -293,7 +293,7 @@ it('pins local asset reads to the connection and profile and checks the final co
   for (const secret of ['phone01', row.name, png, 'shop', digest]) { expect(record).not.toContain(secret) }
 })
 
-it.each(['cancel', 'revoked', 'otherTopic', 'wrongBytes', 'locked', 'replaced', 'closed', 'epoch', 'archive', 'pause'])('prevents transfer on %s during native review', async reason => {
+it.each(['cancel', 'revoked', 'renewed', 'otherTopic', 'wrongBytes', 'locked', 'replaced', 'closed', 'epoch', 'archive', 'pause'])('prevents transfer on %s during native review', async reason => {
   const { state, connect, approve, catalog } = fixture()
   const session = await connect()
   approve.mockImplementationOnce(async () => {
@@ -304,6 +304,8 @@ it.each(['cancel', 'revoked', 'otherTopic', 'wrongBytes', 'locked', 'replaced', 
     if (reason === 'pause') { catalog.businesses[0].paused = 1 }
 
     if (reason === 'revoked') { state.row.authorized = false }
+
+    if (reason === 'renewed') { Object.assign(state.row, { consent_revision: 'd'.repeat(32) }) }
 
     if (reason === 'otherTopic') { state.row.topic_id = 'z'.repeat(32) }
 

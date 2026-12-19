@@ -339,6 +339,9 @@ def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, s
     intent = intent_of(command["kind"], payload)
     if intent is None or not intent.may_submit:
         raise ValueError("只读或无法识别的任务不能申请提交许可")
+    if command["kind"] == "message_review":
+        from .message_review import verify_command
+        verify_command(store, db, command_id, payload)
     from .execution.principals import check_submission
     check_submission(store, db, command, payload)
     platform = payload.get("platform", "xiaohongshu")

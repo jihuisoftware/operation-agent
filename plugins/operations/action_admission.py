@@ -42,6 +42,9 @@ def shared_pending(db, account, action, scope, identity):
 def check_replay(store, db, action, identity, *, operator=False):
     """Known-unsubmitted retries still respect another pending copy of the same post."""
     if action['kind'] == 'publish':
+        if store.workspace and action.get('snapshot_id'):
+            from .asset_consent import check_snapshot
+            check_snapshot(store, db, action)
         from .publication_attempts import guard, retryable
         from .publication_shared import history
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()

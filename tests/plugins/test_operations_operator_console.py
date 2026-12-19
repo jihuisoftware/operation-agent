@@ -235,6 +235,9 @@ def test_authorized_faq_can_be_revoked_before_submit_and_thread_can_be_taken_ove
     )
     cmd = store.claim("worker")
     assert cmd["payload"]["proposal"]["reply"] == "可以呀 坐露台就行"
+    from plugins.operations.business_run import permit_submit
+    from plugins.operations.workspace_execution import observe_account
+    observe_account(store, dict(worker="worker", platform="xiaohongshu", state="logged_in", account_id="me"))
     operator_memory.decide(
         store,
         "experience",
@@ -243,6 +246,9 @@ def test_authorized_faq_can_be_revoked_before_submit_and_thread_can_be_taken_ove
     )
     with pytest.raises(messages.Conflict, match="撤回"):
         message_review.check_execution(store, cmd["id"], "worker", submitting=True)
+    with store.connection() as db, pytest.raises(messages.Conflict, match="撤回"):
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(store, db, cmd["id"], "worker", store.scope["run_epoch"])
     messages.read_items(
         store,
         "reply",

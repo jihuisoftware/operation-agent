@@ -29,6 +29,8 @@ def content_data(db, rows):
         item['release'] = load(db, item['id'])
         item['content_revision'] = fingerprint(item)
         item['policy_version'] = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
+    from ..asset_consent import annotate as annotate_consent
+    annotate_consent(db, content)
     from plugins.operations.publication_waiting import annotate
     annotate(db, content)
     sources = {s['id']: s for s in objects(db, 'source')}

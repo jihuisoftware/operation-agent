@@ -451,11 +451,43 @@ def generate_visible(store, account, kind, visible):
     return []
 
 
-def check_execution(store, command_id, worker, submitting=False, *, write_attempt=None, step=None):
+def verify_command(store, db, command_id, payload):
+    """Use the caller's transaction for both the worker permit and the notification check."""
     from .assistant_settings import compatible
-    """Recheck ownership, approval and plan revision immediately before each platform operation."""
     from .workspace_execution import check_running
 
+    row = owned(store, db, payload["message_id"])
+    from .conversation_owner import require_agent
+    require_agent(store,db,row)
+    entry = json.loads(row["history"])[-1]
+    if (
+        row["status"] not in ("review_queued", "review_verify")
+        or entry.get("command") != command_id
+    ):
+        raise messages.Conflict("审核已过期或执行已结束")
+    check_running(store, web=True, db=db)
+    cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    policy = json.loads(cfg["data"])
+    authorization.live(db,row["kind"],writing=not payload["verify_only"],manual=True)
+    if not payload['verify_only']:
+        approval = next((entry for entry in reversed(json.loads(row['history'])) if entry.get('event')=='approved'), {})
+        if approval.get('faq_id'):
+            if policy.get('manual_confirmation'):
+                raise messages.Conflict('当前需要人工确认回复，请重新审核')
+            from .operator_memory import faq
+            approved = faq(store, db, json.loads(row['item']), policy, row)
+            if not approved or (approved['id'],approved['revision']) != (approval['faq_id'],approval['revision']):
+                raise messages.Conflict('自动回复依据已撤回或修订')
+    if (
+        not compatible(db,payload["policy_version"],cfg["version"])
+        or not policy["enabled"]
+        or policy["paused"]
+    ):
+        raise messages.Conflict("计划已暂停或版本已变化")
+
+
+def check_execution(store, command_id, worker, submitting=False, *, write_attempt=None, step=None):
+    """Recheck ownership, approval and plan revision immediately before each platform operation."""
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE" if submitting else "BEGIN")
         command = db.execute(
@@ -466,41 +498,15 @@ def check_execution(store, command_id, worker, submitting=False, *, write_attemp
         if not command:
             raise messages.Conflict("执行窗口或任务已变化")
         payload = json.loads(command["payload"])
-        row = owned(store, db, payload["message_id"])
-        from .conversation_owner import require_agent
-        require_agent(store,db,row)
-        entry = json.loads(row["history"])[-1]
-        if (
-            row["status"] not in ("review_queued", "review_verify")
-            or entry.get("command") != command_id
-        ):
-            raise messages.Conflict("审核已过期或执行已结束")
-        check_running(store, web=True, db=db)
-        cfg = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-        policy = json.loads(cfg["data"])
-        authorization.live(db,row["kind"],writing=not payload["verify_only"],manual=True)
-        if not payload['verify_only']:
-            approval = next((entry for entry in reversed(json.loads(row['history'])) if entry.get('event')=='approved'), {})
-            if approval.get('faq_id'):
-                if policy.get('manual_confirmation'):
-                    raise messages.Conflict('当前需要人工确认回复，请重新审核')
-                from .operator_memory import faq
-                approved = faq(store, db, json.loads(row['item']), policy, row)
-                if not approved or (approved['id'],approved['revision']) != (approval['faq_id'],approval['revision']):
-                    raise messages.Conflict('自动回复依据已撤回或修订')
-        if (
-            not compatible(db,payload["policy_version"],cfg["version"])
-            or not policy["enabled"]
-            or policy["paused"]
-        ):
-            raise messages.Conflict("计划已暂停或版本已变化")
+        if submitting and payload["verify_only"]:
+            raise messages.Conflict("核验任务只能读取平台结果")
         permit = None
         if submitting and store.workspace:
             from .business_run import permit_submit
             permit = permit_submit(store, db, command_id, worker, store.scope['run_epoch'],
                                    write_attempt=write_attempt, step=step)
-        if submitting and payload["verify_only"]:
-            raise messages.Conflict("核验任务只能读取平台结果")
+        else:
+            verify_command(store, db, command_id, payload)
     return {"ok": True, **({"permit": permit} if permit else {})}
 
 

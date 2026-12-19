@@ -110,6 +110,7 @@ def checked_args(tool, action, data):
 
 def reviewed(store, identity, boundary, action_requires_review, *, preview_at=None):
     from . import content_release as release
+    from . import asset_consent
     from .account_calendar import allocation
 
     writable_record(store, "objects", identity, boundary, "content")
@@ -137,6 +138,7 @@ def reviewed(store, identity, boundary, action_requires_review, *, preview_at=No
         "version": version,
         "expected_revision": previous.get("revision", 0),
         "content_revision": release.fingerprint(content),
+        "asset_consent": asset_consent.observe(store, content) if action_requires_review else {},
         "source_signatures": release.validate(store, content)
         if action_requires_review
         else {},

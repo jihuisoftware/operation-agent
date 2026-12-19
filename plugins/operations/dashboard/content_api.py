@@ -63,7 +63,7 @@ def approve(identity: str, body: dict):
         store = Store()
         from ..runtime import ensure_schedule
         ensure_schedule(store)
-        return content_release.review(store, identity, body)
+        return content_release.review(store, identity, {"confirmed_assets": {}, **body})
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 

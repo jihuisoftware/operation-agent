@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 import time
+import uuid
 
 from . import recycle_data
 from .collection_validation import canonical_url
@@ -281,15 +282,16 @@ def hide_source(db, key, info, receipt):
 
 
 def revoke(db, key, business, receipt):
+    revision = uuid.uuid4().hex
     db.execute(
-        """UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?)
+        """UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?)
                    WHERE kind='asset' AND id=?""",
-        (receipt, key),
+        (receipt, revision, key),
     )
     db.execute(
-        """UPDATE directory.resources SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?)
+        """UPDATE directory.resources SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?)
                    WHERE business_id=? AND kind='asset' AND id=?""",
-        (receipt, business, key),
+        (receipt, revision, business, key),
     )
     db.execute(
         "DELETE FROM directory.business_files WHERE business_id=? AND kind='asset' AND record=? AND state='pending'",

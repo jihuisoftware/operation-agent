@@ -38,6 +38,7 @@ it('shows only cited sources and keeps day-only evidence at its recorded precisi
     ? { compact: true, content: [content], actions: [], counts, has_active: false }
     : { content: {id: content.id, day:'2026-12-02', source_ids:['used']}, assets:[],
         sources:[{id:'used', title:'引用文章'},{id:'unused',title:'其他文章'}] })
+
   render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
   fireEvent.click(await screen.findByRole('button', {name:'展开全文和图片'}))
   fireEvent.click(await screen.findByText('引用来源'))
@@ -47,13 +48,15 @@ it('shows only cited sources and keeps day-only evidence at its recorded precisi
 })
 
 it('approves the version on the collapsed card without opening the article', async () => {
-  const row = {...content, asset_ids:['cover'], content_revision:'displayed', policy_version:4, release:{revision:2,state:'cancelled'}}
+  const row = {...content, asset_ids:['cover'], asset_consent: { cover: 'renewed' }, content_revision:'displayed', policy_version:4, release:{revision:2,state:'cancelled'}}
+
   const rest = vi.fn(async (path:string) => path.startsWith('/library/')
     ? {compact:true, content:[row], actions:[], counts, has_active:false} : {})
+
   render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
   fireEvent.click(await screen.findByRole('button', {name:'审核通过'}))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/approve', {
-    method:'POST', body:{expected_revision:2,version:4,content_revision:'displayed'}
+    method:'POST', body:{expected_revision:2,version:4,content_revision:'displayed',confirmed_assets:{cover:'renewed'}}
   }))
   expect(rest.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false)
 })
@@ -178,17 +181,23 @@ it('fills missing draft covers across pages from the refresh toolbar', async () 
 it('previews a replacement before applying it to the same scheduled manuscript', async () => {
   const row = { ...content, policy_version: 4, content_revision: 'original', release: {state: 'scheduled', revision: 3},
     asset_ids: ['old-cover', 'body-image'] }
+
   const rest = vi.fn(async (path: string) => {
-    if (path.startsWith('/library/')) return {compact:true, content:[row], actions:[], counts, has_active:false}
-    if (path.endsWith('/details')) return {content:row}
-    if (path === '/assets') return {id:'replacement'}
+    if (path.startsWith('/library/')) {return {compact:true, content:[row], actions:[], counts, has_active:false}}
+
+    if (path.endsWith('/details')) {return {content:row}}
+
+    if (path === '/assets') {return {id:'replacement'}}
+
     return {}
   })
+
   render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="pending" />)
   fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
   const file = new File(['image'], 'cover.png', {type:'image/png'})
   const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
   const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
   try {
     fireEvent.change(screen.getByLabelText('选择封面图片'), {target:{files:[file]}})
     await screen.findByAltText('新封面预览')
@@ -204,11 +213,13 @@ it('previews a replacement before applying it to the same scheduled manuscript',
 it('opens cover design in the editor with the originating list page and card', async () => {
   const rest = vi.fn(async (path: string) => path.startsWith('/library/')
     ? {compact:true, content:[content], actions:[], counts, has_active:false} : {content})
+
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   const previous = window.location.hash
+
   try {
     window.location.hash = '/content?tab=needs_work'
-    render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="needs_work" initialCursor="50" />)
+    render(<ContentLibrary ctx={{rest} as unknown as PluginContext} initialCursor="50" tab="needs_work" />)
     fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
     fireEvent.click(screen.getByRole('button', {name:'设计封面'}))
     const link = new URL(navigate.mock.calls[0][0], 'http://local')
@@ -225,17 +236,25 @@ it('previews distinct AI covers and applies only the chosen candidate', async ()
   const row = {...content, content_revision:'original', policy_version:2}
   const requests: string[] = []
   const applied: string[] = []
+
   const rest = vi.fn(async (path:string, options?: {body?: {request_id:string}}) => {
-    if (path.startsWith('/library/')) return {compact:true, content:[row], actions:[], counts, has_active:false}
-    if (path.endsWith('/details')) return {content:row}
+    if (path.startsWith('/library/')) {return {compact:true, content:[row], actions:[], counts, has_active:false}}
+
+    if (path.endsWith('/details')) {return {content:row}}
+
     if (path === '/cover-designer') {
       requests.push(options!.body!.request_id)
+
       return {id:'job-' + requests.length, state:'completed', asset_id:'image-' + requests.length}
     }
-    if (path.startsWith('/assets/')) return {name:path.split('?')[0], data:'AAAA', mime:'image/png'}
-    if (path.endsWith('/apply')) applied.push(path)
+
+    if (path.startsWith('/assets/')) {return {name:path.split('?')[0], data:'AAAA', mime:'image/png'}}
+
+    if (path.endsWith('/apply')) {applied.push(path)}
+
     return {}
   })
+
   render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
   fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
   fireEvent.click(await screen.findByRole('button', {name:'AI 生成封面'}))
@@ -268,7 +287,8 @@ it('retries a manually confirmed failure directly from its collapsed publication
   const rest = vi.fn(async (path: string) => path.startsWith('/library/')
     ? { compact: true, actions: [{ ...content, publication_state: 'confirmed_not_published', can_retry: true }], counts }
     : {})
-  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="failed" tab="published" />)
   fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', { method: 'POST', body: {}, timeoutMs: expect.any(Number) }))
   expect(rest.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false)
@@ -277,7 +297,8 @@ it('retries a manually confirmed failure directly from its collapsed publication
 it('offers direct retry for an unlocated post without a manual resolution request', async () => {
   const rest = vi.fn(async () => ({ compact: true, content: [], counts, actions: [{...content,
     publication_state: 'unknown', check_failed: true, can_retry: true }] }))
-  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="failed" tab="published" />)
   expect(await screen.findByText('未发布：未找到目标笔记')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name: '重新发布'}))
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/one/retry', expect.objectContaining({method: 'POST'})))
@@ -285,17 +306,22 @@ it('offers direct retry for an unlocated post without a manual resolution reques
 
 it('reloads publication records after a rejected retry and lets the operator try again', async () => {
   let attempts = 0
+
   const rest = vi.fn(async (path: string) => {
     if (path.endsWith('/retry')) {
       attempts++
-      if (attempts === 1) throw new Error('当前登录账号与稿件不一致')
+
+      if (attempts === 1) {throw new Error('当前登录账号与稿件不一致')}
+
       return {}
     }
+
     return { compact: true, counts, has_active: false, actions: attempts === 2 ? [] : [{
       ...content, publication_state: 'blocked', can_retry: true
     }] }
   })
-  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="failed" tab="published" />)
   fireEvent.click(await screen.findByRole('button', { name: '重新发布' }))
   await screen.findByText(/当前登录账号与稿件不一致/)
   await waitFor(() => expect(rest.mock.calls.filter(([path]) => path.startsWith('/library/'))).toHaveLength(2))
@@ -306,17 +332,22 @@ it('reloads publication records after a rejected retry and lets the operator try
 
 it('keeps one retry button on an expanded failed card even when the receipt needs manual confirmation', async () => {
   const action = { ...content, kind:'publish', publication_state:'cancelled', state:'cancelled', can_retry:false, result:{} }
+
   const rest = vi.fn(async (path: string) => {
-    if (path.startsWith('/library/')) return { compact: true, actions:[action], counts }
-    if (path.includes('/publications/')) return {content, action, sources:[], assets:[]}
+    if (path.startsWith('/library/')) {return { compact: true, actions:[action], counts }}
+
+    if (path.includes('/publications/')) {return {content, action, sources:[], assets:[]}}
+
     return { issue:{}, tracking:{}, manual_history:[], steps:[] }
   })
-  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" initialStatus="failed" />)
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="failed" tab="published" />)
   const retry = await screen.findByRole('button', {name:'重新发布'})
   fireEvent.click(screen.getByRole('button', {name:'查看发布结果'}))
   await screen.findByText('原始执行回执')
   expect(screen.getAllByRole('button', {name:'重新发布'})).toEqual([retry])
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+
   try {
     fireEvent.click(retry)
     expect(confirm).toHaveBeenCalledOnce()

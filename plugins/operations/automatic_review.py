@@ -1,5 +1,6 @@
 """Bounded review decisions for new AI manuscripts, with durable idempotent scheduling."""
 import json
+from . import asset_consent
 from .store import encoded
 from .policy import now_iso
 from .content_release import fingerprint, manuscript
@@ -15,6 +16,7 @@ def decision_current(db, content, decision):
             and decision.get('operating_version') == db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
             and settings['mode'] != 'manual' and decision.get('rubric') == VERSION
             and decision.get('content_revision') == fingerprint(content)
+            and asset_consent.current(db, content, decision)
             and decision.get('control_revision', 0) == content.get('review_control_revision', 0)
             and content.get('automatic_review') == decision and not content.get('manual'))
 
@@ -63,13 +65,17 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
         raise ValueError('半自动运营需要逐篇人工确认')
     if (failure is None and not (recheck or retry) and old.get('content_revision') == signature
             and old.get('policy_revision') == settings['revision']):
+        if old.get("approved") and old.get("asset_consent", {}) != asset_consent.observe(store, draft):
+            raise ValueError(asset_consent.CHANGED)
         return old
     text, visual = draft.get('quality') or {}, {}
     checked_text = False
     account_id, account_scope = '', ''
+    consent = {}
     try:
         if failure is not None:
             raise failure
+        consent = asset_consent.observe(store, draft)
         validate_draft(store, draft, version, recheck)
         if recheck or retry or draft.get('kanban_target'):
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
@@ -82,7 +88,7 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
             account_id, account_scope = account(store, policy)
     except (ValueError, ModelOutputError, ModelServiceUnavailable, TimeoutError, ConnectionError) as exc:
         approved, reason, scores = False, '检查不可用，等待人工审核：' + str(exc), {'text': None, 'visual': None}
-    value = {'approved': approved, 'reason': reason, 'scores': scores, 'mode': settings['mode'],
+    value = {'approved': approved, 'reason': reason, 'scores': scores, 'mode': settings['mode'], 'asset_consent': consent,
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
@@ -104,6 +110,8 @@ def save_decision(store, draft, value, text, checked_text):
                 or fingerprint(current) != value['content_revision'] or read(db)['revision'] != revision
                 or db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version):
             raise ValueError('检查期间稿件或规则变化，结果未应用')
+        if value['approved'] and not asset_consent.current(db, current, value, store):
+            raise ValueError(asset_consent.CHANGED)
         from .content_release import load
         release = load(db, draft['id'])
         if release and release['state'] != 'cancelled':

@@ -124,8 +124,8 @@ def test_unchanged_shared_asset_mirror_does_not_acquire_write_lock(tmp_path, mon
     directory = Workspaces()
     original = directory.store()
     original.put('asset', {'authorized': True, 'name': '已授权素材'}, 'asset')
-    from plugins.operations.workspace_resources import save_asset
-    save_asset(original, 'asset')
+    from plugins.operations.workspace_resources import save_uploaded_asset
+    save_uploaded_asset(original, 'asset')
     peer = directory.create('同业务主题', business=original.scope['business_id'])
     assert directory.store(peer['business_id'], peer['topic_id']).objects('asset')[0]['topic_id'] == peer['topic_id']
     with ThreadPoolExecutor(max_workers=1) as pool, original.connection() as db:

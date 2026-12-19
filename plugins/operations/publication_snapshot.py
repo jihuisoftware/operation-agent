@@ -16,7 +16,7 @@ def capture(db, action, version, policy):
         for identity in ids:
             row = db.execute('SELECT data FROM objects WHERE id=? AND kind=?', (identity, kind)).fetchone()
             data = json.loads(row[0]) if row else {'missing': True}
-            keys = ('name', 'file', 'sha256', 'authorized', 'revoked') if kind == 'asset' else ('title', 'url', 'author', 'published_at', 'collected_at')
+            keys = ('name', 'file', 'sha256', 'authorized', 'revoked', 'consent_revision') if kind == 'asset' else ('title', 'url', 'author', 'published_at', 'collected_at')
             target.append({'id': identity, **{k: data[k] for k in keys if k in data}, 'missing': not bool(row)})
     identity = 'publication-snapshot:' + uuid.uuid4().hex
     data = {'id': identity, 'created': now_iso(), 'account_id': action['account_id'], 'policy_version': version,
