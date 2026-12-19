@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the desktop bundle for the commit checked out here, on this machine.
 #
-#   scripts/build-bundle.sh [--variant bundled|light] [-- <electron-builder args>]
+#   scripts/build-bundle.sh [--variant bundled|light] [--compact] [-- <electron-builder args>]
 #
 # macOS gets a DMG and ZIP in apps/desktop/release/.
 # The commit does not need to be pushed. The build is not notarized, and the
@@ -13,8 +13,10 @@ set -euo pipefail
 [ "$(uname -s)" = Darwin ] || { echo "此项目仅支持 macOS。" >&2; exit 1; }
 
 variant=bundled
+compact=
 while [ $# -gt 0 ]; do
   case "$1" in
+    --compact) compact=--compact; shift ;;
     --variant) variant="${2:?--variant needs bundled or light}"; shift 2 ;;
     --) shift; break ;;
     -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -54,7 +56,7 @@ export CSC_IDENTITY_AUTO_DISCOVERY=false
 # second invocation cannot delete the files of a build that is still running.
 # .cache stays: it holds downloaded tools and is safe to reuse.
 echo "build-bundle: building $commit ($variant)"
-"$python" scripts/bundles/desktop.py --commit "$commit" --variant "$variant" --clean ${1+-- "$@"}
+"$python" scripts/bundles/desktop.py --commit "$commit" --variant "$variant" ${compact:+"$compact"} --clean ${1+-- "$@"}
 
 echo "build-bundle: done. Artifacts in $repo/apps/desktop/release:"
 ls -lh apps/desktop/release | sed 's/^/  /'

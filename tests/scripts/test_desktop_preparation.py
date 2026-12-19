@@ -10,8 +10,8 @@ import sys
 import pytest
 
 
-@pytest.mark.platforms("windows")
-def test_compact_windows_selects_only_runtime_tools_and_keeps_build_identity(tmp_path):
+@pytest.mark.platforms("macos", "windows")
+def test_compact_desktop_selects_only_runtime_tools_and_keeps_build_identity(tmp_path):
     from scripts.bundles.desktop_prepare import BuildRequest
     from scripts.bundles.native import _bundle_package_names, _compact_tool_names
 
@@ -19,15 +19,27 @@ def test_compact_windows_selects_only_runtime_tools_and_keeps_build_identity(tmp
     options = dict(tag=None, commit=commit, variant="bundled", work=tmp_path / "job",
                    cache=tmp_path / "cache", bundle_env={})
     full = BuildRequest.create(source, **options)
-    compact = BuildRequest.create(source, compact_windows=True, **options)
+    compact = BuildRequest.create(source, compact=True, **options)
     assert BuildRequest.from_data(compact.data()) == compact
     assert BuildRequest.from_data(full.data()) == full
     assert full.identity_digest() != compact.identity_digest()
     tools = set(_compact_tool_names())
     assert {"python", "uv", "node", "npm", "ffmpeg"} <= tools
-    optional = {"chromium", "git", "llamacpp-cpu", "llamacpp-cuda", "llamacpp-hip", "llamacpp-vulkan"}
+    optional = {"chromium", "cua-driver", "llamacpp-metal", "git", "llamacpp-cpu", "llamacpp-cuda", "llamacpp-hip", "llamacpp-vulkan"}
     assert optional.isdisjoint(tools)
     assert optional <= set(_bundle_package_names())
+
+
+@pytest.mark.platforms("macos")
+def test_compact_requires_a_local_backend_and_cannot_be_used_for_a_tag(tmp_path):
+    from scripts.bundles.desktop_prepare import BuildRequest
+
+    source, commit = _project(tmp_path)
+    compact = BuildRequest.create(source, compact=True, tag=None, commit=commit, variant="bundled",
+                                  work=tmp_path / "job", cache=tmp_path / "cache", bundle_env={})
+    for change in ({"variant": "light"}, {"tag": "v1.2.3"}, {"channel_request": {}}):
+        with pytest.raises(ValueError, match="compact"):
+            BuildRequest.from_data({**compact.data(), **change})
 
 
 def _project(tmp_path: Path) -> tuple[Path, str]:

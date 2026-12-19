@@ -26,7 +26,7 @@ try {
   }
   $arguments = @('scripts/bundles/desktop.py', '--commit', $commit, '--variant', 'bundled', '--clean')
   if ($PrepareOnly) { $arguments += '--prepare-only' }
-  if ($Compact) { $arguments += '--compact-windows' }
+  if ($Compact) { $arguments += '--compact' }
   if ($Signed) { $arguments += @('--', '-c.forceCodeSigning=true') }
   & $python @arguments
   if ($LASTEXITCODE -ne 0) { throw "Windows bundle failed: $LASTEXITCODE" }

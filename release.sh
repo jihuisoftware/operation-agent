@@ -6,8 +6,8 @@ usage() {
 用法：bash release.sh [all|windows|macos] [--full]
   all      在 GitHub Actions 构建 Windows x64 和 macOS arm64（默认）
   windows  默认生成 Windows x64 轻量版 Setup.exe 和 MSIX，其他系统使用 Actions
-  --full   为 windows 或 all 选择包含可选工具和离线依赖缓存的 Windows 完整版
-  macos    在 Apple Silicon 的原生终端构建 arm64 DMG 和 ZIP，其他环境使用 Actions
+  --full   构建含可选工具和离线依赖缓存的本机测试包，不用于公开预览
+  macos    在 Apple Silicon 的原生终端构建 arm64 轻量版 DMG 和 ZIP，其他环境使用 Actions
 
 本地构建需要干净的提交、Git、Python 3.11+ 和平台编译工具。Windows 使用 Git Bash 和 Inno Setup 6.3+。
 Actions 构建需要已登录的 gh、已推送的当前提交，以及默认分支上的 desktop-installers.yml。
@@ -99,7 +99,7 @@ build_on_actions() {
 
 target=${1-all}
 full=false
-if [[ $# == 2 && $2 == --full && ( $target == windows || $target == all ) ]]; then
+if [[ $# == 2 && $2 == --full ]]; then
   full=true
 elif [[ $# -gt 1 ]]; then
   usage >&2
@@ -117,6 +117,11 @@ changes=$(git status --porcelain --untracked-files=all)
 release_dir=apps/desktop/release
 case "$target:$(uname -s):$(uname -m)" in
   windows:MINGW*|windows:MSYS*|windows:CYGWIN*) build_windows ;;
-  macos:Darwin:arm64) bash scripts/build-bundle.sh --variant bundled ;;
+  macos:Darwin:arm64)
+    if [[ $full == true ]]; then
+      bash scripts/build-bundle.sh --variant bundled
+    else
+      bash scripts/build-bundle.sh --variant bundled --compact
+    fi ;;
   *) build_on_actions ;;
 esac

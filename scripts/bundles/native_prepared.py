@@ -77,7 +77,7 @@ def _check_links(path: Path, out: Path) -> None:
                 _owned(entry, out)
 
 
-def _input_paths(inputs: AgentInputs, out: Path) -> list[Path]:
+def _input_paths(inputs: AgentInputs, out: Path, *, compact: bool) -> list[Path]:
     expected = {"code": out / "hermes-agent", "project": out / "hermes-agent/pyproject.toml",
                 "tools": out / "tools", "environment": out / "venv", "pm_runtime": out / "pm-runtime",
                 "features": out / "enabled-features.json"}
@@ -89,21 +89,23 @@ def _input_paths(inputs: AgentInputs, out: Path) -> list[Path]:
         raise ValueError("native prepared input layout changed")
     paths = [inputs.code, inputs.tools, inputs.environment, inputs.pm_runtime,
              inputs.python, inputs.features]
-    # Compact Windows builds omit the offline seed. The digest inventory still
-    # rejects a cache that appears or disappears between preparation and assembly.
-    if inputs.target != "win32-x64" or (out / "uv-cache").exists():
-        paths.append(out / "uv-cache")
+    cache = out / "uv-cache"
+    if compact:
+        if cache.exists() or cache.is_symlink():
+            raise ValueError("unexpected offline cache in compact payload")
+    else:
+        paths.append(cache)
     for path in [inputs.project, inputs.site_packages, *inputs.resources.values(), *paths]:
         _owned(path, out)
     return paths
 
 
-def publish_prepared(out: Path, source: Path, revision: str, inputs: AgentInputs) -> Path:
+def publish_prepared(out: Path, source: Path, revision: str, inputs: AgentInputs, *, compact: bool = False) -> Path:
     from hermes_cli.runtime_state import _atomic_bytes
     from pm.paths import lockfile_path
 
     inputs.validate(out)
-    paths = _input_paths(inputs, out)
+    paths = _input_paths(inputs, out, compact=compact)
     digests = {}
     for path in paths:
         _owned(path, out)
@@ -111,6 +113,8 @@ def publish_prepared(out: Path, source: Path, revision: str, inputs: AgentInputs
         digests[path.relative_to(out).as_posix()] = _source_digest(path) if path == inputs.code else _digest(path)
     data = {"schema": 1, "out": str(out), "source": str(source), "revision": revision,
             "lock": _digest(lockfile_path()), "inputs": asdict(inputs), "digests": digests}
+    if compact:
+        data["compact"] = True
     prepared = prepared_path(out)
     _atomic_bytes(prepared, (json.dumps(data, default=str, indent=2) + "\n").encode())
     return prepared
@@ -130,7 +134,7 @@ def load_prepared(prepared: Path) -> AgentInputs:
         if inputs.target != current_target() or not inputs.ref:
             raise ValueError("native preparation target/ref changed")
         inputs.validate(out)
-        required = {path.relative_to(out).as_posix() for path in _input_paths(inputs, out)}
+        required = {path.relative_to(out).as_posix() for path in _input_paths(inputs, out, compact=data.get("compact", False))}
         if set(data["digests"]) != required:
             raise ValueError("native preparation inventory changed")
         for index, (name, digest) in enumerate(data["digests"].items(), start=1):

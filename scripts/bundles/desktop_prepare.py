@@ -104,13 +104,13 @@ class BuildRequest:
     bundle_env: dict[str, str | None]
     channel_request: dict | None = None
     release_epoch: int | None = None
-    compact_windows: bool = False
+    compact: bool = False
 
     @classmethod
     def create(cls, source: Path, *, tag: str | None, commit: str | None, variant: str,
                work: Path, cache: Path, bundle_env: dict[str, str | None],
                channel_request: dict | None = None, release_commit: str | None = None,
-               compact_windows: bool = False) -> BuildRequest:
+               compact: bool = False) -> BuildRequest:
         from pm.store import current_target
         from scripts.bundles.desktop import release_version
         from scripts.releases.bundle_env import validate
@@ -181,13 +181,13 @@ class BuildRequest:
                 raise ValueError("channel sourceVersion differs from checkout project version")
             version = channel_request["version"]
         return cls(source, work, cache, commit, tag, version, variant, current_target(), bundle_env,
-                   channel_request, release_epoch, compact_windows)
+                   channel_request, release_epoch, compact)
 
     def data(self) -> dict:
         data = {**asdict(self), "source": str(self.source), "work": str(self.work), "cache": str(self.cache)}
-        if not self.compact_windows:
+        if not self.compact:
             # Preserve the digest of previously prepared full bundles.
-            data.pop("compact_windows")
+            data.pop("compact")
         return data
 
     @classmethod
@@ -198,8 +198,8 @@ class BuildRequest:
 
     def validate_channel(self) -> None:
         require_desktop_target(self.target)
-        if self.compact_windows and (self.target != "win32-x64" or self.channel_request is not None or self.tag):
-            raise ValueError("compact Windows packaging requires a local Windows x64 commit build")
+        if self.compact and (self.variant != "bundled" or self.channel_request is not None or self.tag):
+            raise ValueError("compact packaging requires a bundled desktop commit build")
         if self.target.startswith("win32-") and self.variant != "bundled":
             raise ValueError("Windows recovery currently requires the bundled variant")
         if self.channel_request is None:
@@ -385,7 +385,7 @@ def prepare_in_worker(request: BuildRequest) -> Path:
     if request.variant != "light":
         payload = prepare_native(out=request.source / "apps/desktop/build/agent-payload", ref=request.commit,
                                  source=request.source, cache=Path(env["UV_CACHE_DIR"]),
-                                 tools=request.cache / "tools", env=env, compact_windows=request.compact_windows)
+                                 tools=request.cache / "tools", env=env, compact=request.compact)
     require_source(request.source, request.commit)
     prepared = PreparedDesktop.record(request, python=python, node=node, icon_python=icon_python,
                                       native=native, packager=packager / "prepared.json", payload=payload,

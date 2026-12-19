@@ -52,7 +52,8 @@ def test_native_worker_passes_shared_toolchain_to_native_owner(tmp_path, monkeyp
 
 
 @pytest.mark.platforms("posix")
-def test_native_cli_consumes_real_minimal_preparation_without_bootstrap(tmp_path):
+@pytest.mark.parametrize("compact", [False, True])
+def test_native_cli_consumes_real_minimal_preparation_without_bootstrap(tmp_path, compact):
     from scripts.build.inputs import AgentInputs, RESOURCE_ENV
     from scripts.bundles.native_prepared import publish_prepared
     from pm.store import current_target
@@ -72,13 +73,26 @@ def test_native_cli_consumes_real_minimal_preparation_without_bootstrap(tmp_path
     (runtime / "pm-runtime.json").write_text(json.dumps({"python": "../tools/python/bin/python3", "sitePackages": "lib/site-packages"}))
     features = out / "enabled-features.json"
     features.write_text('{"extras":[]}')
-    (out / "uv-cache").mkdir()
+    cache = out / "uv-cache"
+    if not compact:
+        cache.mkdir()
     prepared = publish_prepared(out, ROOT, "a" * 40, AgentInputs(
         project=code / "pyproject.toml", code=code, repo="hermes-agent", placement="contained",
         target=current_target(), python=python, site_packages=site, environment=out / "venv",
         tools=out / "tools", pm_runtime=runtime, features=features, ref="fixture",
         resources={name: code / name for name in RESOURCE_ENV},
-    ))
+    ), compact=compact)
+    from scripts.bundles.native_prepared import load_prepared
+    if compact:
+        cache.mkdir()
+    else:
+        cache.rmdir()
+    with pytest.raises(ValueError, match="invalid native preparation"):
+        load_prepared(prepared)
+    if compact:
+        cache.rmdir()
+    else:
+        cache.mkdir()
     env = {**os.environ, "UV_OFFLINE": "1", "HERMES_HOME": str(tmp_path / "private")}
     command = [sys.executable, "-S", "-B", str(SCRIPT), "--prepared", str(prepared)]
     result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30, check=False)

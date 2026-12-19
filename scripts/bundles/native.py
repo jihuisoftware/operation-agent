@@ -19,7 +19,7 @@ from pm.store import current_target
 
 # Keep the normal desktop extras and the operations providers. Additional
 # integrations can be provisioned through PM when selected.
-_WINDOWS_COMPACT_EXTRAS = ("all", "anthropic", "ddgs", "exa", "firecrawl", "fal", "edge-tts",
+_COMPACT_EXTRAS = ("all", "anthropic", "ddgs", "exa", "firecrawl", "fal", "edge-tts",
                            "doc-extract", "vision", "mistral", "vertex", "azure-identity", "bedrock")
 
 
@@ -159,7 +159,7 @@ def prune_staged_store(store_dir: Path, names: list[str]) -> None:
 
 
 def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
-                   tools: Path | None = None, env: dict | None = None, compact_windows: bool = False) -> Path:
+                   tools: Path | None = None, env: dict | None = None, compact: bool = False) -> Path:
     """Prepare final payload dependencies inside the caller's isolated PM process.
 
     The caller supplies its compiler environment; only the full standalone
@@ -167,8 +167,9 @@ def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     """
     from scripts.bundles.native_prepared import preparation_lock, prepared_path
 
-    if compact_windows and current_target() != "win32-x64":
-        raise ValueError("compact desktop payloads require Windows x64")
+    if compact:
+        from scripts.bundles.desktop_prepare import require_desktop_target
+        require_desktop_target(current_target())
     out = Path(out).absolute()
     if out != out.resolve():
         raise ValueError("symlinked native output")
@@ -177,11 +178,11 @@ def prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
         prepared_path(out).unlink(missing_ok=True)
         (out / "manifest.json").unlink(missing_ok=True)
         return _prepare_native(out=out, ref=ref, source=Path(source).resolve(),
-                               cache=Path(cache).absolute(), tools=tools, env=env, compact_windows=compact_windows)
+                               cache=Path(cache).absolute(), tools=tools, env=env, compact=compact)
 
 
 def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
-                    tools: Path | None, env: dict | None, compact_windows: bool) -> Path:
+                    tools: Path | None, env: dict | None, compact: bool) -> Path:
     from pm import paths
     from pm.package import InstallError
 
@@ -201,7 +202,7 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     build_env = os.environ if env is None else env
 
     names = [
-        n for n in (_compact_tool_names() if compact_windows else _bundle_package_names())
+        n for n in (_compact_tool_names() if compact else _bundle_package_names())
         if get_package(n).missing_reason(current_target()) is None
     ]
     from pm import prepare_tools, stage_tools
@@ -249,10 +250,10 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
 
     # Cold native wheels need a larger budget than interactive installs.
     build_environment(source=repo_dir, python=python_bin, out=venv_dir,
-                      env=env, cache=cache, extras=_WINDOWS_COMPACT_EXTRAS if compact_windows else (),
-                      all_extras=not compact_windows, sealed=True, explicit=True,
+                      env=env, cache=cache, extras=_COMPACT_EXTRAS if compact else (),
+                      all_extras=not compact, sealed=True, explicit=True,
                       timeout=2 * 60 * 60)
-    print("✓ venv (Windows compact)" if compact_windows else "✓ venv (all extras, on the staged interpreter)")
+    print("✓ venv (desktop compact)" if compact else "✓ venv (all extras, on the staged interpreter)")
 
     # Inventory the staged interpreter before publishing the bundle contract.
     from pm.features import installed_extras, write_features
@@ -268,15 +269,13 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
     facts.record_state("venv", Venv(repo_dir).expected_stamp(features, plugin_dirs=[]), features)
     print(f"✓ enabled-features.json ({len(features)} extras recorded)")
 
-    # Ship the full uv cache (build-only sdist sources and wheel ZIPs are
-    # already excluded by stage_uv_cache). Any per-install venv rebuild —
-    # plugin extras, feature changes — resolves entirely from the shipped
-    # wheels with zero network access, on every profile of this install.
+    # Full bundles can rebuild offline. Compact bundles reuse the installed
+    # environment and fetch optional dependencies only when requested.
     payload_cache = out / "uv-cache"
     if payload_cache.exists():
         shutil.rmtree(payload_cache, ignore_errors=True)
     src_cache = cache
-    if compact_windows:
+    if compact:
         print("  uv-cache: omitted; future environment rebuilds may need network access")
     elif src_cache.is_dir():
         print(f"  uv-cache: copying {src_cache} → payload...", flush=True)
@@ -313,7 +312,7 @@ def _prepare_native(*, out: Path, ref: str, source: Path, cache: Path,
         resources={name: repo_dir / name for name in RESOURCE_ENV},
         features=out / "enabled-features.json",
     )
-    return publish_prepared(out, source, revision, inputs)
+    return publish_prepared(out, source, revision, inputs, compact=compact)
 
 
 def finish_native(prepared: Path, frontends: dict[str, Path]) -> int:
