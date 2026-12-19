@@ -112,6 +112,9 @@ def check_revision(db, expected):
 
 def select(directory, db, business, expected=None):
     check_revision(db, expected)
+    if business:
+        from .portable_effects import require_identified
+        require_identified(db, business)
     row = db.execute("SELECT directory,business FROM operator.owner").fetchone()
     target = (str(directory.root), business) if business else ("", "")
     if tuple(row) == target:

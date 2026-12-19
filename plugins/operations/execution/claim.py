@@ -36,8 +36,27 @@ def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发
         sync_actions(store, db)
 
 
-def _admit(store, db, row, payload, intent, version, cfg):
+def _write_interlock(store, db, row, payload):
     from ..phone_control import CHANGED, stale
+    from ..portable_effects import check
+
+    try:
+        if store.workspace and payload.get("target"):
+            check(db, payload)
+    except ValueError as exc:
+        reason, code = str(exc), "TRANSFER_PENDING"
+    else:
+        if not stale(store, db, payload):
+            return True
+        reason, code = CHANGED, "PHONE_TAKEOVER"
+    _refuse(store, db, row, error=reason, code=code)
+    if row["kind"] == "message_review":
+        from ..message_review import accept_receipt
+        accept_receipt(store, db, row, {"state": "blocked", "submitted": False, "error": reason})
+    return False
+
+
+def _admit(store, db, row, payload, intent, version, cfg):
     from ..assistant_settings import compatible
     from ..batch_cancellation import cancel_commands, payload_cancelled
     from ..debug_authorization import may_dispatch
@@ -49,11 +68,7 @@ def _admit(store, db, row, payload, intent, version, cfg):
     if payload_cancelled(db, row):
         cancel_commands(db, payload["manual_run_id"])
         return False
-    if intent.may_submit and stale(store, db, payload):
-        _refuse(store, db, row, error=CHANGED, code="PHONE_TAKEOVER")
-        if row["kind"] == "message_review":
-            from ..message_review import accept_receipt
-            accept_receipt(store, db, row, {"state": "blocked", "submitted": False, "error": CHANGED})
+    if intent.may_submit and not _write_interlock(store, db, row, payload):
         return False
     if intent.name == "content.collect":
         from .xhs_read import validate_binding

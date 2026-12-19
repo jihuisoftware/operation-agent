@@ -1,0 +1,202 @@
+"""Portable duplicate protection. No cookies, commands, device IDs, message bodies or grants."""
+import hashlib
+import json
+import re
+import uuid
+
+from .execution import principals
+from .publication_attempts import SUCCEEDED, submission_evidence, unsubmitted, unsent_receipt
+from .policy import now_iso
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS transfer_effects(
+ business TEXT NOT NULL,topic TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,
+ effect TEXT NOT NULL,state TEXT NOT NULL,day TEXT NOT NULL,reference TEXT NOT NULL,
+ title TEXT NOT NULL,reviewed TEXT NOT NULL,PRIMARY KEY(business,id));
+CREATE INDEX IF NOT EXISTS transfer_effect_key ON transfer_effects(effect,state);
+CREATE INDEX IF NOT EXISTS transfer_effect_topic ON transfer_effects(business,topic,state);
+"""
+OPERATIONS = {"publish", "comment", "reply", "like", "follow", "dm"}
+FIELDS = ("id", "operation", "effect", "state", "day", "reference", "title", "reviewed")
+PENDING = "业务迁移前的同一动作尚未核对，请在「业务与主题」查看迁移记录"
+APPLIED = "业务迁移记录显示此账号已办理同一目标，不能重复提交"
+
+
+def fingerprint(payload, operation):
+    if not payload.get("account_id") or not payload.get("target"):
+        return ""
+    key = principals.key(payload, operation)
+    return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
+
+
+def check(db, payload):
+    for operation in principals.effects(payload):
+        effect = fingerprint(payload, operation)
+        if not effect:
+            continue
+        row = db.execute("""SELECT state FROM directory.transfer_effects
+                          WHERE effect=? AND state IN ('pending','applied') ORDER BY state LIMIT 1""",
+                         (effect,)).fetchone()
+        if row:
+            raise ValueError(APPLIED if row[0] == "applied" else PENDING)
+
+
+def _reference(source):
+    return source[:16] if re.fullmatch("[a-f0-9]{16,64}", source) else hashlib.sha256(source.encode()).hexdigest()[:16]
+
+
+def _record(source, payload, operation, state, day):
+    title = (payload.get("content") or {}).get("title") if operation == "publish" else ""
+    return dict(id=uuid.uuid4().hex, operation=operation, state=state, day=str(day or "")[:10],
+                effect=fingerprint(payload, operation), reference=_reference(source),
+                title=" ".join(str(title or "").split())[:120], reviewed="")
+
+
+def _action_state(db, row):
+    if row["state"] in SUCCEEDED:
+        return "applied"
+    if row["state"] == "queued" and not db.execute(
+            "SELECT 1 FROM commands WHERE action_id=? AND worker IS NOT NULL", (row["id"],)).fetchone():
+        return None
+    if row["kind"] == "publish":
+        return None if unsubmitted(db, row) else "pending"
+    result = json.loads(row["result"] or "{}")
+    if row["state"] in ("blocked", "failed", "cancelled") and unsent_receipt(result) and not submission_evidence(result):
+        return None
+    return "pending"
+
+
+def _notifications(db):
+    # A notification may have multiple independent submissions and no actions row.
+    confirmed = set()
+    for row in db.execute("""SELECT id,state,payload,result FROM commands
+                           WHERE kind='message_review' AND worker IS NOT NULL ORDER BY rowid DESC"""):
+        payload = json.loads(row["payload"])
+        result = json.loads(row["result"] or "{}")
+        evidence = result.get("verified") or {}
+        if isinstance(evidence, dict):
+            confirmed.update((payload.get("message_id"), fingerprint(payload, op)) for op, value in evidence.items()
+                             if op in OPERATIONS and isinstance(value, str) and value.strip())
+        if payload.get("verify_only") is not False:
+            continue
+        for operation in principals.effects(payload):
+            if (payload.get("message_id"), fingerprint(payload, operation)) in confirmed:
+                state = "applied"
+            elif row["state"] == "done" and unsent_receipt(result) and not submission_evidence(result):
+                continue
+            else:
+                state = "pending"
+            yield _record(row["id"], payload, operation, state, payload.get("day"))
+
+
+def capture(directory_db, db, scope):
+    rows = [dict(row) for row in directory_db.execute(
+        "SELECT " + ",".join(FIELDS) + " FROM transfer_effects WHERE business=? AND topic=?",
+        (scope["business_id"], scope["id"]))]
+    for row in db.execute("SELECT * FROM actions ORDER BY rowid"):
+        state = _action_state(db, dict(row))
+        if state:
+            rows.append(_record(row["id"], json.loads(row["data"]), row["kind"], state, row["day"]))
+    rows.extend(_notifications(db))
+    return rows
+
+
+def legacy(topic):
+    """v1 receipts have no matching target. Keep ambiguous actions visible before resuming."""
+    for row in topic["receipts"]:
+        if row["state"] in ("executing", "submitted", "unknown") or (
+                row["state"] not in SUCCEEDED and submission_evidence(row.get("result") or {})):
+            yield _record(row["id"], {}, row["kind"], "pending", row.get("day"))
+
+
+def validate(rows, seen):
+    if not isinstance(rows, list):
+        raise ValueError("迁移动作清单无效")
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != set(FIELDS)
+                or not all(isinstance(value, str) for value in row.values())
+                or row["operation"] not in OPERATIONS or row["state"] not in ("pending", "applied", "absent")
+                or not re.fullmatch("[a-f0-9]{32}", row["id"]) or row["id"] in seen
+                or not re.fullmatch("[a-f0-9]{16}", row["reference"])
+                or not re.fullmatch("(?:[a-f0-9]{64})?", row["effect"])
+                or len(row["day"]) > 10 or len(row["title"]) > 120 or len(row["reviewed"]) > 64
+                or (row["state"] == "absent" and not row["reviewed"])):
+            raise ValueError("迁移动作标识或状态无效")
+        seen.add(row["id"])
+
+
+def check_receipts(topic):
+    """A damaged export must not silently downgrade an open or completed write."""
+    protected = {(row["reference"], row["operation"]) for row in topic["effects"]
+                 if row["state"] in ("applied", "pending")}
+    for receipt in topic["receipts"]:
+        if receipt["state"] in SUCCEEDED | {"executing", "submitted", "unknown"}:
+            if (_reference(receipt["id"]), receipt["kind"]) not in protected:
+                raise ValueError("备份缺少必要的迁移动作记录")
+
+
+def install(db, business, topic):
+    if not topic["effects"]:
+        return
+    # Earlier clients accept only directory version 1 and do not know the new checks.
+    # The fence commits with the records, never on an empty or failed restore.
+    db.execute("PRAGMA main.user_version=2")
+    db.executemany("INSERT INTO transfer_effects VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   [(business, topic["id"], *(row[key] for key in FIELDS)) for row in topic["effects"]])
+
+
+def check_directory(db):
+    version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    if version == 2:
+        columns = {row[1] for row in db.execute("PRAGMA main.table_info(transfer_effects)")}
+        if not columns.issuperset({"business", "topic", *FIELDS}) or not db.execute(
+                "SELECT 1 FROM transfer_effects LIMIT 1").fetchone():
+            raise ValueError("迁移核对记录缺失，请保留数据并检查完整备份")
+    elif version != 1 and db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone():
+        raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
+
+
+def summary(db, business):
+    rows = db.execute("SELECT state,count(*) FROM transfer_effects WHERE business=? GROUP BY state", (business,))
+    return dict(rows)
+
+
+def require_identified(db, business):
+    if db.execute("""SELECT 1 FROM transfer_effects WHERE business=?
+                     AND effect='' AND state='pending' LIMIT 1""", (business,)).fetchone():
+        raise ValueError("旧备份缺少动作目标，请先在「业务与主题」核对迁移记录")
+
+
+def review(directory, body):
+    from .business_run import check_revision
+
+    action = body.get("action")
+    fields = {"action", "business", "epoch"}
+    if action == "resolve":
+        fields.update(("id", "outcome"))
+    if action == "list" and "page" in body:
+        fields.add("page")
+    page = body.get("page", 0)
+    if (action not in ("list", "resolve") or set(body) != fields or type(body["epoch"]) is not int
+            or type(page) is not int or not 0 <= page <= 1_000_000
+            or not isinstance(body["business"], str)):
+        raise ValueError("请重新选择要核对的业务")
+    business = body["business"]
+    with directory.connection() as db:
+        db.execute("BEGIN IMMEDIATE" if action == "resolve" else "BEGIN")
+        check_revision(db, body["epoch"])
+        if not db.execute("SELECT 1 FROM businesses WHERE id=? AND archived=0", (business,)).fetchone():
+            raise ValueError("请在原业务核对迁移记录")
+        if action == "resolve":
+            if body["outcome"] not in ("applied", "absent") or not isinstance(body["id"], str):
+                raise ValueError("请选择已核实的办理结果")
+            if not db.execute("""UPDATE transfer_effects SET state=?,reviewed=?
+                              WHERE business=? AND id=? AND state='pending'""",
+                              (body["outcome"], now_iso(), business, body["id"])).rowcount:
+                raise ValueError("原记录不存在或已核对，请刷新")
+        rows = db.execute("""SELECT e.id,e.operation,e.state,e.day,e.reference,e.title,e.reviewed,
+                           e.effect!='' AS identified,t.name AS topic
+                           FROM transfer_effects e LEFT JOIN topics t ON t.id=e.topic AND t.business_id=e.business
+                           WHERE e.business=? ORDER BY e.state='pending' DESC,e.day DESC,e.id LIMIT 20 OFFSET ?""",
+                          (business, page * 20))
+        return {"items": [dict(row) for row in rows], "counts": summary(db, business), "page": page}

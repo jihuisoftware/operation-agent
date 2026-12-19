@@ -19,6 +19,7 @@ interface Storage {
   reusable_bytes: number
   categories: { kind: string; count: number; bytes: number }[]
 }
+
 const labels: Record<string, string> = {
   content: '稿件',
   writing_draft: '写作草稿',
@@ -32,6 +33,7 @@ const labels: Record<string, string> = {
   publication_snapshot: '最终稿快照',
   manual_conclusion: '人工结论'
 }
+
 const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(2)} MB`
 
 export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?:boolean }) {
@@ -67,13 +69,17 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
   const backup = async () => {
     setBusy(true)
     setMessage('正在保存并校验备份…')
+
     try {
-      const result = await ctx.rest<{ location: string; topics: number; bytes: number }>('/evidence-storage/backup', {
+      const result = await ctx.rest<{ location: string; topics: number; bytes: number; pending?: number }>('/evidence-storage/backup', {
         method: 'POST',
         timeoutMs: 300000
       })
+
       setMessage(
-        '已校验 ' + result.topics + ' 个主题，' + size(result.bytes) + '。备份位于后台所在电脑 ' + result.location
+        '已校验 ' + result.topics + ' 个主题，' + size(result.bytes) + '。' +
+          (result.pending ? result.pending + ' 项外部动作待核对，请在迁移前确认原结果。' : '') +
+          '备份位于后台所在电脑 ' + result.location
       )
     } catch (e) {
       setMessage(String(e))
@@ -89,14 +95,18 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
       if (cleanup && !scan) {
         setScan(await ctx.rest<Inventory>('/evidence-storage/estimate'))
         setMessage('仅预览，确认后才会清理。')
+
         return
       }
+
       setScan(undefined)
+
       if (cleanup) {
         const result = await ctx.rest<Storage & { steps_deleted: number; screenshots_deleted: number }>(
           '/evidence-storage/cleanup',
           { method: 'POST', body: { token: scan?.token } }
         )
+
         setData(result)
         setMessage(
           `已清理 ${result.steps_deleted} 条过期步骤和 ${result.screenshots_deleted} 张截图；未解决异常证据继续保留。`
@@ -114,7 +124,7 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
   }
 
   return (
-    <details open={expanded} className="space-y-3">
+    <details className="space-y-3" open={expanded}>
       <summary className="cursor-pointer">日志与截图存储管理</summary>
       {data && (
         <>
@@ -152,11 +162,11 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
             500 条。
           </p>
           <Button
-            variant="link"
             onClick={() => {
               setScan(undefined)
               setMessage('')
             }}
+            variant="link"
           >
             取消清理
           </Button>
@@ -195,7 +205,7 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
         <p>
           把本业务各主题的设置、稿件、素材、经验和历史回执打包到后台所在电脑，不包含平台登录会话。请妥善保管，迁移前先停止任务。
         </p>
-        <Button variant="outline" disabled={busy} onClick={() => void backup()}>
+        <Button disabled={busy} onClick={() => void backup()} variant="outline">
           创建并校验本地备份
         </Button>
       </details>

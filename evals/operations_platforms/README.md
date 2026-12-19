@@ -12,6 +12,17 @@ node evals/operations_platforms/search.mjs
 
 此脚本覆盖网页读取与导航。桌面面板和主题切换由 `worker.test.tsx` 覆盖，后端在临时 Profile 上由 `tests/plugins/test_operations_search_lessons.py` 验证。三组测试不代表打包版 Electron 的完整联调或真实站点兼容性。
 
+## 业务备份中断与旧版读取
+
+从仓库根目录，使用项目测试环境执行以下命令。需要本地 Git 历史包含 v0.3.0 的提交 `1992246c0c`，不会切换工作树、下载依赖或连接真实平台。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/portable-rollback.py
+```
+
+第二条命令在临时目录生成两主题业务及一条已领取的测试评论。首次导入会在第一个主题文件落盘后强制终止子进程，要求原目录看不到半个业务。再次导入必须保留两个暂停主题和一条待核对记录。脚本从指定提交解出原版运营插件，在单独进程验证旧插件能打开普通目录，拒绝受保护目录和新版备份。新版重开后检查数据库完整性和队列。该演练不覆盖旧桌面安装包、真实硬件断电或外部平台结果。
+
 ## 写入领取与断线验证
 
 在项目测试环境中设置 `HERMES_PYTHON` 指向测试解释器，用 Node 22 从仓库根目录执行。无需账号、网络、手机或运行中的 Gateway。

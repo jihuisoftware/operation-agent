@@ -92,6 +92,8 @@ def key(payload, operation):
 
 def check(db, slot, payload):
     """A different slot cannot issue an unrelated retry of an already reserved effect."""
+    from ..portable_effects import check as check_transfer
+    check_transfer(db, payload)
     for operation in effects(payload):
         if operation == "publish":
             continue  # publication_shared applies the full prior-attempt and manual-clearance rules

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
+from . import portable_effects
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -63,7 +64,7 @@ def media_name(row):
     return FILES[row["kind"]] + "/" + name
 
 
-def snapshot_topic(store, db, archive, files):
+def snapshot_topic(store, db, archive, files, directory_db):
     version, policy = db.execute(
         "SELECT version,data FROM settings WHERE id=1"
     ).fetchone()
@@ -100,6 +101,7 @@ def snapshot_topic(store, db, archive, files):
         policy=inactive(json.loads(policy)),
         objects=rows,
         receipts=receipts,
+        effects=portable_effects.capture(directory_db, db, store.scope),
     )
 
 
@@ -160,12 +162,12 @@ def export_business(directory, business, path):
         files = {}
         with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
             topics = [
-                snapshot_topic(store, conn, archive, files)
+                snapshot_topic(store, conn, archive, files, db)
                 for store, conn in zip(stores, connections, strict=True)
             ]
             manifest = encoded(
                 dict(
-                    schema=1,
+                    schema=2,
                     business=business,
                     name=name,
                     category=category,
@@ -180,7 +182,11 @@ def export_business(directory, business, path):
         staged.chmod(0o600)
         verify(staged)
         publish_exclusive(staged, path)
-    return {"topics": len(ids), "files": len(files), "bytes": path.stat().st_size}
+    return {"topics": len(ids), "files": len(files), "bytes": path.stat().st_size, "pending": pending_count(topics)}
+
+
+def pending_count(topics):
+    return sum(row["state"] == "pending" for topic in topics for row in topic["effects"])
 
 
 def inspect(archive):
@@ -194,7 +200,7 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        data["schema"] != 1
+        type(data["schema"]) is not int or data["schema"] not in (1, 2)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -209,9 +215,15 @@ def inspect(archive):
     referenced = set()
     if len({t["id"] for t in data["topics"]}) != len(data["topics"]):
         raise ValueError("备份包含重复主题")
+    seen = set()
     for topic in data["topics"]:
         if not re.fullmatch("[a-f0-9]{32}", topic["id"]):
             raise ValueError("主题标识无效")
+        if data["schema"] == 1:
+            topic["effects"] = list(portable_effects.legacy(topic))
+        portable_effects.validate(topic.get("effects"), seen)
+        if data["schema"] == 2:
+            portable_effects.check_receipts(topic)
         for row in topic["objects"]:
             if row["kind"] not in OBJECTS:
                 raise ValueError("不支持的备份记录")
@@ -240,6 +252,8 @@ def verify(path):
             topics=len(data["topics"]),
             files=len(data["files"]),
             created=data["created"],
+            schema=data["schema"],
+            pending=pending_count(data["topics"]),
         )
 
 
@@ -255,16 +269,19 @@ def rebuild(topic, path):
         for row in topic["objects"]:
             value = row["data"]
             kind = row["kind"]
+            identity = row["id"]
             if kind == "content_release":
                 kind = "restored_receipt"
+                identity = "archive:" + identity
             if kind == "content":
+                value.pop("automatic_review", None)
                 value.update(ready=False, review_pending=True, state="needs_review")
             if kind in FILES:
                 value["authorized"] = False
             db.execute(
                 "INSERT INTO objects VALUES (?,?,?,?)",
                 (
-                    row["id"] if kind != "restored_receipt" else "archive:" + row["id"],
+                    identity,
                     kind,
                     encoded(value),
                     row["created"],
@@ -317,10 +334,24 @@ def restore(directory, path):
                 staged.write_bytes(archive.read(name))
                 publish_exclusive(staged, target)
         install(directory, data, staging)
-    return {"business": data["business"], "paused": True, "topics": len(data["topics"])}
+    return {"business": data["business"], "paused": True, "topics": len(data["topics"]),
+            "pending": pending_count(data["topics"])}
 
 
 def install(directory, data, staging):
+    # On failure remove only files still linked to this restore's private staging files.
+    # A process kill can leave an unreferenced file, never an active partial directory.
+    with ExitStack() as rollback:
+        _install(directory, data, staging, rollback)
+        rollback.pop_all()
+
+
+def _unlink_staged(source, target):
+    if target.exists() and not target.is_symlink() and target.samefile(source):
+        target.unlink()
+
+
+def _install(directory, data, staging, rollback):
     business = data["business"]
     with directory.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -353,7 +384,11 @@ def install(directory, data, staging):
                 "INSERT INTO topics VALUES (?,?,?,?,0)",
                 (topic["id"], business, topic["name"], filename),
             )
-            publish_exclusive(staging / topic["id"], directory.root / filename)
+            portable_effects.install(db, business, topic)
+            source = staging / topic["id"]
+            target = directory.root / filename
+            publish_exclusive(source, target)
+            rollback.callback(_unlink_staged, source, target)
 
 
 def local_copy(store):

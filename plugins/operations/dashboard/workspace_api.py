@@ -30,6 +30,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
         '/assistant/business-chat', '/assistant/business-history', '/assistant/business-profile',
         '/assistant/portrait', '/assistant/cards', '/assistant/prepare', '/workspaces',
         '/workspaces/trash', '/workspaces/folder-choice', '/workspaces/summary', '/workspaces/phone-control',
+        '/workspaces/transfer-checks',
         '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/workspaces/worker/revalidate',
     )):
         return None
@@ -80,7 +81,11 @@ def catalog():
         profiles={row[0]:json.loads(row[1]) for row in db.execute(
             "SELECT business_id,data FROM resources WHERE kind='operator_setting' AND id=?",(KEY,)
         )}
+        transfers = {r[0]: {"total": r[1], "pending": r[2]} for r in db.execute(
+            "SELECT business,count(*),sum(state='pending') FROM transfer_effects GROUP BY business")}
     for item in result['businesses']:
+        if item['id'] in transfers:
+            item['transfer_checks'] = transfers[item['id']]
         if item['id'] in profiles:
             item['assistant']=profiles[item['id']]
     return {**result, 'last_stop': stop_receipt(directory)}
@@ -138,6 +143,16 @@ def manage(body: dict):
         return directory.catalog()
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post('/workspaces/transfer-checks')
+def transfer_checks(body: dict):
+    from ..portable_effects import review
+    from .request_errors import checked
+    scope = ACTIVE_SCOPE.get()
+    if scope and scope[0] != body.get("business"):
+        raise HTTPException(400, "当前业务已变化，请重新选择")
+    return checked(lambda: review(Workspaces(), body))
 
 
 @router.get('/workspaces/trash')

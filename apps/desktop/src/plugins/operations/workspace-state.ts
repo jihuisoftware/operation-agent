@@ -5,7 +5,7 @@ import type { AssistantProfile } from './business-chat'
 import type { Policy } from './types'
 
 export interface OperationScope { business_id: string; topic_id: string }
-export interface WorkspaceBusiness { assistant?: AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string }
+export interface WorkspaceBusiness { assistant?: AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string; transfer_checks?: { pending: number; total: number } }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface ManualPlatform { id: string; name: string; url: string }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number; manual_platforms?: ManualPlatform[] }
@@ -31,6 +31,7 @@ export function scopeKey(owner: CronBlueprintOwner, scope: OperationScope) { ret
 export function updateTopicName(owner: CronBlueprintOwner, scope: OperationScope, name: string) {
   const key = ownerKey(owner)
   const state = $workspaces.get()[key]
+
   if (!state?.catalog) {return}
   const topics = state.catalog.topics.map(t => t.id === scope.topic_id && t.business_id === scope.business_id ? { ...t, name } : t)
   $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, topics } } })
@@ -90,10 +91,13 @@ export async function updateManualPlatforms(owner: CronBlueprintOwner, accountId
   // A directory refresh that started before the save may still hold the old list.
   await loading.get(key)
   const state = $workspaces.get()[key]
+
   if (!state?.catalog) {return}
+
   const accounts = state.catalog.accounts.map(account =>
     account.id === accountId ? { ...account, manual_platforms: pages } : account
   )
+
   $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, accounts } } })
 }
 

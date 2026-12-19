@@ -52,6 +52,9 @@ def summary(directory, topic, counts):
 
 
 def inspect(directory, db, kind, business, topic):
+    if db.execute("""SELECT 1 FROM transfer_effects WHERE business=? AND state='pending'
+                     AND (? IS NULL OR topic=?) LIMIT 1""", (business, topic, topic)).fetchone():
+        raise ValueError("存在未核对的迁移动作，请先在「业务与主题」核对原结果")
     parent = db.execute(
         "SELECT name,archived FROM businesses WHERE id=? AND archived<2", (business,)
     ).fetchone()

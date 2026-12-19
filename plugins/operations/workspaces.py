@@ -23,6 +23,7 @@ from .phone_control import SCHEMA as PHONE_SCHEMA
 from .phone_lessons import SCHEMA as PHONE_LESSON_SCHEMA
 from .shared_inbox import SCHEMA as INBOX_SCHEMA
 from .search_lessons import SCHEMA as LESSON_SCHEMA
+from .portable_effects import SCHEMA as TRANSFER_SCHEMA
 
 ACTIVE_SCOPE = ContextVar('operations_scope', default=None)
 
@@ -51,7 +52,7 @@ CREATE TABLE IF NOT EXISTS account_holds(account_id TEXT PRIMARY KEY,worker TEXT
 CREATE TABLE IF NOT EXISTS requests(id TEXT NOT NULL,topic_id TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',PRIMARY KEY(topic_id,id));
 CREATE TABLE IF NOT EXISTS scheduled_queue(topic_id TEXT NOT NULL,stage TEXT NOT NULL,due TEXT NOT NULL,PRIMARY KEY(topic_id,stage));
 CREATE TABLE IF NOT EXISTS resources(business_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(business_id,kind,id));
-""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA + LOGIN_HISTORY + DIRECTORY_SCHEMA + LESSON_SCHEMA + PHONE_SCHEMA + PHONE_LESSON_SCHEMA + INBOX_SCHEMA + WRITE_SCHEMA + PRINCIPAL_SCHEMA
+""" + CHAT_SCHEMA + NOTICE_SCHEMA + PLAN_REVISIONS + SEARCH_SCHEMA + REVIEW_SCHEMA + LOGIN_HISTORY + DIRECTORY_SCHEMA + LESSON_SCHEMA + PHONE_SCHEMA + PHONE_LESSON_SCHEMA + INBOX_SCHEMA + WRITE_SCHEMA + PRINCIPAL_SCHEMA + TRANSFER_SCHEMA
 
 
 class Workspaces:
@@ -65,15 +66,16 @@ class Workspaces:
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'workspaces.db'
         with self.connection() as db:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone() and db.execute('PRAGMA user_version').fetchone()[0] != 1:
-                raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
+            from .portable_effects import check_directory
+            check_directory(db)
             from .storage_schema import ready, upgrade_business_files
             upgrade = not ready(db, SCHEMA) or not db.execute('SELECT 1 FROM topics').fetchone()
             if upgrade:
                 # Publish the schema, version and initial account together. A concurrent
                 # opener must never see a new topics table as an unversioned legacy DB.
                 db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
-                db.execute('PRAGMA user_version=1')
+                if db.execute("PRAGMA main.user_version").fetchone()[0] != 2:
+                    db.execute('PRAGMA user_version=1')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)
             from .execution.principal_history import restore
@@ -227,6 +229,10 @@ class Workspaces:
             if not db.execute(f'SELECT 1 FROM {kind} WHERE id=? AND archived<2',(identity,)).fetchone():
                 raise ValueError('记录已移入回收站')
             if kind == 'businesses':
+                if action == 'archive' and db.execute(
+                        "SELECT 1 FROM transfer_effects WHERE business=? AND state='pending' LIMIT 1",
+                        (identity,)).fetchone():
+                    raise ValueError('存在未核对的迁移动作，请先核对原结果')
                 from .business_run import select, check_revision
                 check_revision(db, expected_epoch)
                 if action == 'resume':
