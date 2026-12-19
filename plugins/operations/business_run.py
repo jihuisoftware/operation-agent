@@ -323,7 +323,7 @@ def permit_submit(store, db, command_id, worker, epoch):
     if not active(store, db) or epoch != owner_epoch(store):
         raise ValueError("业务轮次已结束")
     command = db.execute(
-        "SELECT expires,payload FROM commands WHERE id=? AND worker=? AND state='running' "
+        "SELECT expires,payload,kind FROM commands WHERE id=? AND worker=? AND state='running' "
         "AND kind IN ('publish','interact','message_review') AND expires>? AND json_extract(payload,'$.run_epoch')=?",
         (command_id, worker, time.time(), epoch),
     ).fetchone()
@@ -332,7 +332,11 @@ def permit_submit(store, db, command_id, worker, epoch):
     import json
     from .operator_targets import account_identity
 
+    from .execution.intents import intent_of
     payload = json.loads(command["payload"])
+    intent = intent_of(command["kind"], payload)
+    if intent is None or not intent.may_submit:
+        raise ValueError("只读或无法识别的任务不能申请提交许可")
     platform = payload.get("platform", "xiaohongshu")
     actual = account_identity(db, store.scope["account"], platform)
     if payload.get("kind") == "dm":

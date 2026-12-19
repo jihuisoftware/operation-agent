@@ -2,6 +2,7 @@
 import json
 import time
 
+from .execution.intents import intent_of
 from .execution_pause import CODES, pause
 from .store import encoded
 
@@ -9,9 +10,8 @@ from .store import encoded
 def dispatch_state(db, command):
     if command['worker'] is None:
         return 'not_started'
-    if command['kind'] == 'message_review':
-        return 'read_only' if json.loads(command['payload']).get('verify_only') else 'submission_started'
-    if command['kind'] not in {'publish', 'interact'}:
+    intent = intent_of(command["kind"], json.loads(command["payload"]))
+    if intent is not None and not intent.may_submit:
         return 'read_only'
     # A claimed write without a terminal receipt is not proof of non-submission.
     # Older workers may have no trace; only an explicit fenced receipt can narrow it.

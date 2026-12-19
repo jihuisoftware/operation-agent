@@ -74,6 +74,7 @@ export interface OperationsState {
 
 export interface BrowserCommand {
   id: string
+  intent?: string
   kind: 'account' | 'inbox' | 'publish' | 'interact' | 'verify' | 'message_review'
   payload: Record<string, any>
   expires: number

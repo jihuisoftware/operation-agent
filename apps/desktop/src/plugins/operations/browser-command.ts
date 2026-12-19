@@ -5,6 +5,7 @@ import { BrowserExecution, evidenceDeadline } from './browser-execution'
 import { type BrowserPower, interruption } from './browser-power'
 import { BACKEND_MS } from './browser-timeouts'
 import { createBrowserTrace } from './browser-trace'
+import { resolveCommandIntent } from './command-intent'
 import { executeReviewed } from './reviewed-notification'
 import type { Api, BrowserCommand, Guest } from './types'
 import { receiveWeibo } from './weibo-notifications'
@@ -13,6 +14,8 @@ import { receiveZhihu } from './zhihu-notifications'
 export interface ActiveBrowserExecution { pending: Promise<unknown> | null; worker?: string; context?: BrowserExecution | null }
 
 export function notificationPage(command: BrowserCommand) {
+  if (!resolveCommandIntent(command)) { return }
+
   if (command.kind === 'message_review' && command.payload.platform === 'zhihu') { return 'zhihu' }
 
   if (command.kind !== 'account') { return }
@@ -25,17 +28,33 @@ export function notificationPage(command: BrowserCommand) {
 }
 
 export async function runBrowserCommand(command: BrowserCommand, guest: Guest, api: Api, worker: string,
-  active: RefObject<ActiveBrowserExecution>, sleep: (ms: number) => Promise<unknown>, replace: () => void, isActive: () => boolean, power?: BrowserPower) {
+  active: RefObject<ActiveBrowserExecution>, sleep: (ms: number) => Promise<unknown>, replace: () => void, isActive: () => boolean, power?: BrowserPower): Promise<Record<string, any>> {
+  const intent = resolveCommandIntent(command)
+
+  if (!intent) {
+    const result = { state: 'blocked', error_code: 'UNSUPPORTED_COMMAND', submitted: false,
+      dispatch_state: 'not_started', error: '任务类型与执行能力不匹配，未开始网页操作' }
+
+    await evidenceDeadline(() => api('/worker/ack', { id: command.id, worker, result }),
+      Date.now() / 1000 + BACKEND_MS / 1000, BACKEND_MS)
+
+    return result
+  }
+
   const context = new BrowserExecution(command, guest)
+
   context.logLoginCheck = async (stage, state, signal) => {
     context.assert()
+
     try {
       await evidenceDeadline(() => api('/worker/login-check', { id: command.id, worker, stage, state, signal }), command.expires)
     } catch {
       console.warn('本次任务的登录检查日志未确认写入')
     }
+
     context.assert()
   }
+
   active.current.context = context
   const trace = createBrowserTrace(command, guest, api, worker, context)
 
@@ -46,10 +65,13 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
     entry = await power?.begin(command, guest, worker)
     context.assert()
 
-    if (entry) {
-      context.beforeSubmission = () => power!.phase(entry!, 'submission_started')
-      await power!.phase(entry, 'read_only')
+    context.beforeSubmission = async () => {
+      if (!intent.maySubmit) { throw new Error('只读任务禁止提交') }
+
+      if (entry) { await power!.phase(entry, 'submission_started') }
     }
+
+    if (entry) { await power!.phase(entry, 'read_only') }
 
     context.assert()
 

@@ -402,6 +402,10 @@ class Store:
             if not row:
                 raise ValueError("动作缺少原子入队记录，请核对后重新发起")
             return row["id"]
+        from .execution.intents import intent_of
+        intent = intent_of(kind, payload)
+        if intent is None or intent.may_submit or kind == "message_review":
+            raise ValueError("不支持的读取任务；外部动作须通过专用审核与预留流程")
         identity = uuid.uuid4().hex
         version, _ = self.policy()
         if payload.get("intake_version",version)!=version:
@@ -430,65 +434,8 @@ class Store:
         return identity
 
     def claim(self, worker, busy=False, *, takeover=None, wake_only=False):
-        with self.connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            from .worker_heartbeat import heartbeat as record_heartbeat
-            record_heartbeat(db, worker, wake_only)
-            from .business_run import active
-            if not active(self, db):
-                return None
-            from .web_control import heartbeat
-            heartbeat(self, db, worker, takeover)
-            self._expire(db)
-            policy = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
-            cfg = json.loads(policy["data"])
-            from .web_control import block_reason, task_conflict
-            if busy or block_reason(db, login_check=True):
-                return None
-            if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
-                return None
-            from .execution_pause import dispatch_block
-            only_read = dispatch_block(self, db) is not None
-            probe_only = wake_only or cfg['paused'] or not cfg['enabled']
-            # A saved account conflict permits only a read of the current login, never platform writes.
-            login_only = bool(task_conflict(db))
-            row = db.execute("SELECT * FROM commands WHERE state='queued' AND (?=0 OR (kind='account' AND action_id IS NULL AND json_extract(payload,'$.retry_action_id') IS NOT NULL AND json_extract(payload,'$.readonly_inventory') IS NULL)) AND (?=0 OR kind IN ('account','verify')) AND (?=0 OR (kind='account' AND action_id IS NULL AND COALESCE(json_extract(payload,'$.wake_probe'),'') != '')) ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,rowid LIMIT 1", (int(login_only), int(only_read), int(probe_only))).fetchone()
-            if not row:
-                return None
-            from .batch_cancellation import payload_cancelled, cancel_commands
-            if payload_cancelled(db, row):
-                cancel_commands(db, json.loads(row['payload'])['manual_run_id'])
-                return None
-            if row["action_id"]:
-                action = db.execute("SELECT * FROM actions WHERE id=?", (row["action_id"],)).fetchone()
-                from .assistant_settings import compatible
-                if not compatible(db,action["version"],policy["version"]) or action["state"] != "queued":
-                    db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (row["id"],))
-                    return None
-                from .debug_authorization import may_dispatch
-                if not may_dispatch(self, db, row, action, policy['version'], cfg):
-                    return None
-            from .publication_dispatch import admit
-            if not admit(self, db, row):
-                return None
-            from .workspace_execution import claim_account
-            from .browser_timing import EXECUTION_SECONDS
-            claimed = {**dict(row), 'expires': time.time() + (180 if json.loads(row['payload']).get('wake_probe') else EXECUTION_SECONDS)}
-            if not claim_account(self, db, claimed, worker):
-                return None
-            if row["action_id"]:
-                db.execute("UPDATE actions SET state='executing' WHERE id=?", (row["action_id"],))
-                from .workspace_execution import sync_actions
-                sync_actions(self, db)
-            payload = json.loads(row['payload'])
-            if self.workspace:
-                payload['run_epoch'] = self.scope['run_epoch']
-            db.execute("UPDATE commands SET state='running',worker=?,expires=?,payload=? WHERE id=?",
-                       (worker, claimed['expires'], encoded(payload), row["id"]))
-            if row['kind'] == 'verify':
-                from .review_queue import mark_running
-                mark_running(db, row)
-            return {"id": row["id"], "kind": row["kind"], "payload": payload, "expires": claimed['expires']}
+        from .execution.claim import claim
+        return claim(self, worker, busy, takeover=takeover, wake_only=wake_only)
 
     def _expire(self, db):
         if not db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') AND expires<? LIMIT 1", (time.time(),)).fetchone():

@@ -1,0 +1,108 @@
+"""One transactional admission path for both topic and account workers."""
+import json
+import time
+
+from .intents import intent_of
+
+
+def _next(db, *, login_only, only_read, probe_only):
+    # An account conflict permits a retry login check, never an inventory read.
+    return db.execute(
+        """SELECT * FROM commands
+           WHERE state='queued'
+             AND (?=0 OR (kind='account' AND action_id IS NULL
+                         AND json_extract(payload,'$.retry_action_id') IS NOT NULL
+                         AND json_extract(payload,'$.readonly_inventory') IS NULL))
+             AND (?=0 OR kind IN ('account','verify'))
+             AND (?=0 OR (kind='account' AND action_id IS NULL
+                         AND COALESCE(json_extract(payload,'$.wake_probe'),'') != ''))
+           ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,
+                    rowid LIMIT 1""",
+        (int(login_only), int(only_read), int(probe_only)),
+    ).fetchone()
+
+
+def _refuse(store, db, row):
+    from ..store import encoded
+    from ..workspace_execution import sync_actions
+
+    result = encoded({"state": "blocked", "error_code": "UNSUPPORTED_COMMAND",
+                      "error": "无法确认任务操作类型，未派发，请核对任务与执行器版本",
+                      "submitted": False, "dispatch_state": "not_started"})
+    db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (result, row["id"]))
+    if row["action_id"]:
+        db.execute("UPDATE actions SET state='blocked',result=? WHERE id=? AND state='queued'",
+                   (result, row["action_id"]))
+        sync_actions(store, db)
+
+
+def _admit(store, db, row, payload, intent, version, cfg):
+    from ..assistant_settings import compatible
+    from ..batch_cancellation import cancel_commands, payload_cancelled
+    from ..debug_authorization import may_dispatch
+    from ..publication_dispatch import admit
+
+    if intent is None or bool(row["action_id"]) != (row["kind"] in ("publish", "interact")):
+        _refuse(store, db, row)
+        return False
+    if payload_cancelled(db, row):
+        cancel_commands(db, payload["manual_run_id"])
+        return False
+    if row["action_id"]:
+        action = db.execute("SELECT * FROM actions WHERE id=?", (row["action_id"],)).fetchone()
+        if not action or not compatible(db, action["version"], version) or action["state"] != "queued":
+            db.execute("UPDATE commands SET state='cancelled' WHERE id=?", (row["id"],))
+            return False
+        if action["kind"] != payload.get("kind"):
+            _refuse(store, db, row)
+            return False
+        if not may_dispatch(store, db, row, action, version, cfg):
+            return False
+    return admit(store, db, row)
+
+
+def claim(store, worker, busy, *, takeover, wake_only):
+    from ..browser_timing import EXECUTION_SECONDS
+    from ..business_run import active
+    from ..execution_pause import dispatch_block
+    from ..store import encoded
+    from ..web_control import block_reason, heartbeat, task_conflict
+    from ..worker_heartbeat import heartbeat as record_heartbeat
+    from ..workspace_execution import claim_account, sync_actions
+
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        record_heartbeat(db, worker, wake_only)
+        if not active(store, db):
+            return None
+        heartbeat(store, db, worker, takeover)
+        store._expire(db)
+        if busy or block_reason(db, login_check=True):
+            return None
+        if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
+            return None
+        policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+        cfg = json.loads(policy["data"])
+        row = _next(db, login_only=bool(task_conflict(db)), only_read=dispatch_block(store, db) is not None,
+                    probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
+        if not row:
+            return None
+        payload = json.loads(row["payload"])
+        intent = intent_of(row["kind"], payload)
+        if not _admit(store, db, row, payload, intent, policy["version"], cfg):
+            return None
+
+        expires = time.time() + (180 if payload.get("wake_probe") else EXECUTION_SECONDS)
+        if not claim_account(store, db, {**dict(row), "expires": expires}, worker):
+            return None
+        if row["action_id"]:
+            db.execute("UPDATE actions SET state='executing' WHERE id=?", (row["action_id"],))
+            sync_actions(store, db)
+        if store.workspace:
+            payload["run_epoch"] = store.scope["run_epoch"]
+        db.execute("UPDATE commands SET state='running',worker=?,expires=?,payload=? WHERE id=?",
+                   (worker, expires, encoded(payload), row["id"]))
+        if row["kind"] == "verify":
+            from ..review_queue import mark_running
+            mark_running(db, row)
+        return {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}

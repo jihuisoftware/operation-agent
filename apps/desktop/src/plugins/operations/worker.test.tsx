@@ -560,7 +560,7 @@ it('acknowledges a stable login interruption and ignores a late old execution re
       if (!delivered) {
         delivered = true
 
-        return { command: { id: 'login-task', kind: 'inbox', payload: { account_id: 'me' }, expires: Date.now() / 1000 + 120 } }
+        return { command: { id: 'login-task', kind: 'inbox', payload: { kind: 'reply', account_id: 'me' }, expires: Date.now() / 1000 + 120 } }
       }
 
       return { command: null }
