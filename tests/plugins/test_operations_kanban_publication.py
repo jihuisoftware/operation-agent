@@ -246,6 +246,8 @@ def test_embedded_collection_card(card, monkeypatch, action):
     saved = next(item for item in store.objects('source') if item['id'] == source['id'])
     assert saved['text'] == '测试笔记的正文' and saved['url'] == note and saved['title'] == '推荐'
     assert saved['origins'][0]['task_id'] == task and '已保存' in comments(task)[-1]
+    from plugins.operations import source_library
+    assert "web_observations" not in source_library.detail(store, source['id'])
     read = {**destination, 'action': 'read', 'url': note}
     repeated = json.loads(handle(read))
     assert repeated['sources'][0]['existing'] and operations == (['search', 'read'] if action == 'search' else ['read'])
@@ -362,3 +364,118 @@ def test_read_of_a_restricted_note_reports_300031_without_saving(card, monkeypat
     assert result['state'] == 'blocked' and '300031' in result['detail']
     assert not result['sources'] and not [item for item in store.objects('source') if 'abc123abc123abc123abc123' in str(item.get('url'))]
     assert '跳过：这篇小红书笔记平台侧不可访问（300031）' in comments(task)[-1]
+
+
+def test_two_web_windows_share_one_note_without_turning_searches_into_body_reads(card, monkeypatch):
+    from plugins.operations import collection_ledger, source_library
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.policy import local_day
+    from plugins.operations.recycle import change
+    from plugins.operations.store import Store
+    from tests.plugins.test_operations_recycle_materials import remove
+
+    task, directory, store = card
+    account = store.scope["account"]
+    workspace_broker.poll(directory, account, "desktop", True)
+    request = collection_card(store, task)
+    note_id = "a" * 24
+    canonical = "https://www.xiaohongshu.com/explore/" + note_id
+    signed = canonical.replace("/explore/", "/search_result/") + "?xsec_token=private"
+    original = Store.command
+    calls = []
+
+    def run(self, key):
+        worker = "window-A" if not calls else "window-B"
+        command = workspace_broker.poll(directory, account, worker, False, read_protocol=2)["command"]
+        assert command["id"] == key
+        calls.append(command["payload"]["operation"])
+        result = {"account_id": "owner", "ready": True}
+        if calls[-1] == "search":
+            result.update(urls=[signed, canonical], observation={
+                "platform": "xiaohongshu", "intent": "content.search", "ids": [note_id]})
+        else:
+            result.update(url=canonical, title="标题", text="只读正文")
+        for _ in range(2):
+            self.acknowledge(key, worker, result, read_attempt=command["read_attempt"])
+        return original(self, key)
+
+    monkeypatch.setattr(Store, "command", run)
+    first, second = [json.loads(handle(request)) for _ in range(2)]
+    assert first["state"] == second["state"] == "completed"
+    source, = first["sources"]
+    reused, = second["sources"]
+    assert reused["existing"] and source["id"] == reused["id"]
+    assert calls == ["search", "read", "search"]
+    assert len([s for s in store.objects("source") if s["url"] == canonical]) == 1
+    assert collection_ledger.budget(store, local_day(store.policy()[1])) == 1
+
+    saved = source_library.detail(Workspaces().store(), source["id"])
+    history = saved["web_observations"]
+    assert (history["windows"], history["searches"], history["reads"]) == (2, 2, 1)
+    assert [(e["operation"], e["window"]) for e in history["recent"]] == [
+        ("search", 2), ("read", 2), ("search", 1)]
+    assert all(datetime.fromisoformat(e["received_at"]).tzinfo for e in history["recent"])
+    for private in ("xsec_token", "window-A", "window-B", "endpoint_id", "account_id", "command_id", "_collection"):
+        assert private not in json.dumps([saved, first, second])
+    assert "web_observations" not in source_library.detail(store, "source")
+
+    recycled = remove(store, "source", [source["id"]])
+    with pytest.raises(ValueError):
+        source_library.detail(store, source["id"])
+    change(directory, {"action": "restore", "id": recycled})
+    assert source_library.detail(store, source["id"])["web_observations"] == history
+    recycled = remove(store, "source", [source["id"]])
+    change(directory, {"action": "purge", "confirmed": True, "id": recycled})
+    from plugins.operations.execution.observations import summary
+    with store.connection() as db:
+        assert summary(db, source["id"]) is None
+    again, = json.loads(handle(request))["sources"]
+    assert again["id"] != source["id"]
+    next_history = source_library.detail(store, again["id"])["web_observations"]
+    assert (next_history["windows"], next_history["searches"], next_history["reads"]) == (1, 1, 1)
+
+
+def test_same_body_different_native_ids_retain_independent_scoped_histories(card, monkeypatch):
+    from plugins.operations import source_library
+    from plugins.operations.kanban_collection import handle
+    from plugins.operations.store import Store
+
+    task, directory, store = card
+    account = store.scope["account"]
+    workspace_broker.poll(directory, account, "desktop", True)
+    request = collection_card(store, task)
+    original = Store.command
+    ids = ["a" * 24, "b" * 24]
+    root = "https://www.xiaohongshu.com/explore/"
+
+    def run(self, key):
+        command = workspace_broker.poll(directory, account, "desktop", False, read_protocol=2)["command"]
+        result = {"account_id": "owner", "ready": True}
+        if command["payload"]["operation"] == "search":
+            result.update(urls=[root + note for note in ids], observation={
+                "platform": "xiaohongshu", "intent": "content.search", "ids": list(ids)})
+        else:
+            result.update(url=command["payload"]["url"], title="标题相同", text="正文也相同")
+        self.acknowledge(key, "desktop", result, read_attempt=command["read_attempt"])
+        return original(self, key)
+
+    monkeypatch.setattr(Store, "command", run)
+    first, second = json.loads(handle(request))["sources"]
+    assert first["id"] != second["id"]
+    ids.pop()
+    for _ in range(5):
+        reused, = json.loads(handle(request))["sources"]
+        assert reused["id"] == first["id"] and reused["existing"]
+    detail = source_library.detail(store, first["id"])
+    history = detail["web_observations"]
+    assert history["searches"] == 6 and history["reads"] == 1
+    assert len(history["recent"]) == 5
+    assert all(entry["operation"] == "search" for entry in history["recent"])
+    assert second["url"] not in json.dumps(detail)
+    sibling = source_library.detail(store, second["id"])["web_observations"]
+    assert sibling["searches"] == sibling["reads"] == 1
+
+    other = directory.create("同业务新主题", business=store.scope["business_id"])
+    scoped = directory.store(other["business_id"], other["topic_id"])
+    scoped.put("source", {"url": first["url"], "text": "其他主题的资料", "web_observations": history}, first["id"])
+    assert "web_observations" not in source_library.detail(scoped, first["id"])

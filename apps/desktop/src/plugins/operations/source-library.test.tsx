@@ -2,8 +2,8 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { SourceLibrary } from './source-library'
 import { SourceDetail } from './source-detail'
+import { SourceLibrary } from './source-library'
 
 afterEach(cleanup)
 
@@ -14,6 +14,7 @@ it('shows recorded source metadata without placeholders or stray separators', as
     document_language: 'zh', origins: [{ type: 'search', query: '小户型收纳' }],
     truncated: true, original_chars: 5000, images: [{ state: 'link_only', url: 'https://example.org/image' }]
   }))
+
   render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="s1" onClose={vi.fn()} />)
   await screen.findByText('正文片段')
   expect(screen.getByText(/^采集时间：[^·]+$/)).toBeTruthy()
@@ -114,6 +115,7 @@ it('searches and pages through historical sources while showing retrieval failur
 
 it('folds the source gallery to two rows as its width changes', async () => {
   let resizeGallery: ((width: number) => void) | undefined
+
   class GalleryObserver {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -127,11 +129,14 @@ it('folds the source gallery to two rows as its width changes', async () => {
     unobserve() {}
   }
   vi.stubGlobal('ResizeObserver', GalleryObserver)
+
   try {
     const images = Array.from({ length: 8 }, (_, index) => ({ id: String(index), state: 'saved' }))
+
     const rest = vi.fn(async (path: string) => path.startsWith('/sources/images/')
       ? { mime: 'image/png', data: 'abc' }
       : { id: 's', title: '图片资料', url: 'https://example.org', text: '正文', images })
+
     render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="s" onClose={vi.fn()} />)
     const gallery = within(await screen.findByRole('list', { name: '资料图片' }))
     expect(resizeGallery).toBeDefined()
@@ -148,4 +153,47 @@ it('folds the source gallery to two rows as its width changes', async () => {
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('distinguishes a listing sighting from a saved body across two windows', async () => {
+  const rest = vi.fn(async () => ({
+    title: '手冲记录', url: 'https://www.xiaohongshu.com/explore/' + 'a'.repeat(24),
+    text: '第一杯', origins: [{ type: 'kanban', task_id: 'private-card' }],
+    web_observations: {
+      windows: 2, searches: 2, reads: 1,
+      recent: [
+        { operation: 'search', window: 2, received_at: '2026-12-19T09:30:00Z' },
+        { operation: 'read', window: 1, received_at: '2026-12-19T09:20:00Z' },
+        { operation: 'search', window: 1, received_at: '2026-12-19T09:10:00Z' }
+      ]
+    }
+  }))
+
+  render(<SourceDetail ctx={{ rest } as unknown as PluginContext} identity="note" onClose={vi.fn()} />)
+  const summary = await screen.findByText('2 个网页窗口 · 搜索发现 2 次 · 读取正文 1 次')
+  expect(screen.getByText('看板采集')).toBeTruthy()
+  fireEvent.click(summary)
+  const rows = within(screen.getByRole('list', { name: '最近采集记录' })).getAllByRole('listitem')
+  expect(rows.map(row => row.textContent?.split(' · ').slice(0, 2))).toEqual([
+    ['窗口 2', '搜索发现'], ['窗口 1', '读取正文'], ['窗口 1', '搜索发现']
+  ])
+  expect(screen.queryByText(/private-card/)).toBeNull()
+})
+
+it('hides the last topic’s observation history while loading the same note in another scope', async () => {
+  const origin = { rest: async () => ({
+    title: '主题甲', text: '甲的正文', url: 'https://example.org/note',
+    web_observations: { windows: 1, searches: 0, reads: 1, recent: [] }
+  }) } as unknown as PluginContext
+
+  const onClose = vi.fn()
+  const { rerender } = render(<SourceDetail ctx={origin} identity="note" onClose={onClose} />)
+  await screen.findByText('1 个网页窗口 · 读取正文 1 次')
+  let reject!: (error: Error) => void
+  const destination = { rest: () => new Promise((_, fail) => { reject = fail }) } as unknown as PluginContext
+  rerender(<SourceDetail ctx={destination} identity="note" onClose={onClose} />)
+  expect(screen.queryByText(/个网页窗口|甲的正文/)).toBeNull()
+  await act(async () => { reject(new Error('来源不存在')) })
+  expect(screen.getByRole('alert').textContent).toContain('来源不存在')
+  expect(screen.queryByText('甲的正文')).toBeNull()
 })

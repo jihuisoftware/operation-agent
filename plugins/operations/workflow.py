@@ -38,6 +38,8 @@ def browser(store, kind, payload, action_id=None):
                 raise ValueError(result["error"])
             if payload.get("readonly_inventory") == "xiaohongshu_collection":
                 # Keep signed navigation links and raw note text out of general task progress.
+                from .execution.observations import confirmed
+                result = {**result, "_collection": confirmed(store, command_id, result)}
                 receipt = {"operation": payload.get("operation")}
                 if isinstance(result.get("urls"), list):
                     receipt["count"] = len(result["urls"])

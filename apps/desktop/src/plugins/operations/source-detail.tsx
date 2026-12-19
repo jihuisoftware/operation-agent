@@ -4,7 +4,15 @@ import { useEffect, useState } from 'react'
 import { SourceImageGallery } from './source-image-gallery'
 import type { ReferenceImage } from './source-image-preview'
 
+interface WebObservations {
+  windows: number
+  searches: number
+  reads: number
+  recent: { operation: 'search' | 'read'; window: number; received_at: string }[]
+}
+
 export interface Source {
+  web_observations?: WebObservations
   cleanup_reason?:string
   day?:string
   document_language?: string
@@ -33,33 +41,71 @@ const languages: Record<string, string> = { en: '英文', zh: '中文' }
 
 function describeOrigin(origin: NonNullable<Source['origins']>[number]) {
   let label: string
+
   switch (origin.type) {
     case 'search': {
       const terms = [origin.keyword?.trim(), origin.query?.trim()].filter(Boolean).join(' → ')
       label = [`${languages[origin.language || ''] || ''}检索`, terms].filter(Boolean).join(' · ')
+
       break
     }
+
     case 'rss':
       label = ['订阅', origin.feed?.trim()].filter(Boolean).join('：')
+
       break
+
+    case 'kanban':
+      label = '看板采集'
+
+      break
+
     case 'configured':
       label = '指定网址'
+
       break
+
     default:
       return ''
   }
+
   return [label, origin.seen?.trim()].filter(Boolean).join(' · ')
+}
+
+function WebHistory({ history }: { history: WebObservations }) {
+  const counts = [
+    `${history.windows} 个网页窗口`,
+    history.searches ? `搜索发现 ${history.searches} 次` : '',
+    history.reads ? `读取正文 ${history.reads} 次` : ''
+  ]
+
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer focus-visible:outline-auto">{counts.filter(Boolean).join(' · ')}</summary>
+      <p className="mt-2">窗口按首次发现这篇笔记的顺序编号。搜索发现仅表示看到了笔记卡片。</p>
+      <ol aria-label="最近采集记录" className="mt-1 space-y-1">
+        {history.recent.map((entry, index) => (
+          <li key={index}>
+            窗口 {entry.window} · {entry.operation === 'search' ? '搜索发现' : '读取正文'} · {formatTimestamp(entry.received_at)}
+          </li>
+        ))}
+      </ol>
+      {history.searches + history.reads > history.recent.length && <p>仅列出最近 {history.recent.length} 条记录</p>}
+    </details>
+  )
 }
 
 function SourceMetadata({ source }: { source: Source }) {
   const author = source.author?.trim()
   const published = source.published_at?.trim()
   const collected = source.collected_at?.trim()
+
   const byline = [
     author && `作者：${author}`,
     published && `发布时间：${published}`,
     collected && `采集时间：${formatTimestamp(collected)}`
   ].filter(Boolean).join(' · ')
+
   const language = languages[source.document_language || '']
   const origins = source.origins?.map(describeOrigin).filter(Boolean) || []
 
@@ -72,6 +118,13 @@ function SourceMetadata({ source }: { source: Source }) {
   </>
 }
 
+interface SourceResponse {
+  ctx: PluginContext
+  identity: string
+  source?: Source
+  error?: string
+}
+
 export function SourceDetail({
   ctx,
   identity,
@@ -81,20 +134,22 @@ export function SourceDetail({
   identity: string
   onClose: () => void
 }) {
-  const [source, setSource] = useState<Source | null>(null)
-  const [error, setError] = useState('')
+  const [response, setResponse] = useState<SourceResponse | null>(null)
+  // The same note can have the same ID in two topics with different access.
+  const { source, error } = response?.ctx === ctx && response.identity === identity ? response : {}
+
   useEffect(() => {
     let disposed = false
     void ctx
       .rest<Source>(`/sources/${encodeURIComponent(identity)}`)
       .then(value => {
         if (!disposed) {
-          setSource(value)
+          setResponse({ ctx, identity, source: value })
         }
       })
       .catch(reason => {
         if (!disposed) {
-          setError(String(reason))
+          setResponse({ ctx, identity, error: String(reason) })
         }
       })
 
@@ -114,7 +169,7 @@ export function SourceDetail({
       }}
       open
     >
-      <DialogContent className="sm:max-w-4xl" bodyClassName="gap-4">
+      <DialogContent bodyClassName="gap-4" className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{source?.title || '读取图文详情'}</DialogTitle>
           <DialogDescription>原始来源、参考图片和内容引用记录</DialogDescription>
@@ -129,6 +184,7 @@ export function SourceDetail({
               </CopyButton>
             </div>
             <SourceMetadata source={source} />
+            {source.web_observations && <WebHistory history={source.web_observations} />}
             {source.truncated && (
               <p className="text-sm text-muted-foreground">
                 正文已截取，原提取结果约 {source.original_chars} 字符；分析仅依据当前保存的片段。

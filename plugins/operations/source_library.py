@@ -82,7 +82,10 @@ def catalog(store, query="", cursor=0, *, page=None):
 
 
 def detail(store, identity):
+    from .execution.observations import summary
+
     with store.connection() as db:
+        db.execute("BEGIN")
         row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
         if not row:
             raise ValueError("来源不存在")
@@ -90,7 +93,12 @@ def detail(store, identity):
             "SELECT id,json_extract(data,'$.title') AS title,json_extract(data,'$.day') AS day FROM objects "
             "WHERE kind='content' AND EXISTS (SELECT 1 FROM json_each(objects.data,'$.source_ids') WHERE value=?) "
             "ORDER BY created DESC LIMIT 30", (identity,))]
-    return {**json.loads(row[0]), "id": identity, "content_versions": usages}
+        history = summary(db, identity)
+    source = json.loads(row[0])
+    source.pop("web_observations", None)
+    if history:
+        source["web_observations"] = history
+    return {**source, "id": identity, "content_versions": usages}
 
 
 def cleanup_reason(item,today):
