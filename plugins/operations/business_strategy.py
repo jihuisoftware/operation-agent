@@ -8,6 +8,7 @@ import json
 from statistics import mean
 
 from .business_run import current
+from .metric_basis import Readings, basis
 from .operator_memory import identity, save
 from .planning import reviews
 from .policy import local_day, now_iso
@@ -34,79 +35,63 @@ FLEXIBLE = {
 
 
 def changes(db, day):
-    """One latest reading per manuscript per week, matched on definition, unit and platform."""
+    """Keep the latest weekly reading per comparable manuscript and external post."""
     start = date.fromisoformat(day)
     previous = (start - timedelta(days=13)).isoformat()
     boundary = (start - timedelta(days=6)).isoformat()
-    series = defaultdict(lambda: ({}, {}))
+    series = defaultdict(lambda: (Readings(), Readings()))
     for row in db.execute(
         """WITH readings AS (
-        SELECT id,data,row_number() OVER (
+        SELECT id,data,coalesce(julianday(json_extract(data,'$.observed_at')),julianday(created)) AS stamp,
+            rowid AS seq,row_number() OVER (
             PARTITION BY json_extract(data,'$.day')>=?,
             json_extract(data,'$.name'),json_extract(data,'$.definition'),
             coalesce(json_extract(data,'$.account_id'),''),
             json_extract(data,'$.platform'),coalesce(json_extract(data,'$.unit'),''),
-            json_extract(data,'$.content_id')
+            json_extract(data,'$.window_hours'),json_extract(data,'$.content_id')
             ORDER BY json_extract(data,'$.day') DESC, coalesce(julianday(json_extract(data,'$.observed_at')),julianday(created)) DESC,created DESC,rowid DESC
         ) AS n FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
-        AND json_type(data,'$.value') IN ('real','integer')
         AND coalesce(json_extract(data,'$.debug_id'),'') IN ('',0)
-        AND abs(json_extract(data,'$.value')*1.0) <= 1.7976931348623157e308
         AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public'))
-        SELECT id,data FROM readings WHERE n=1 ORDER BY json_extract(data,'$.day') DESC,id""",
+        SELECT id,data FROM readings WHERE n=1 ORDER BY json_extract(data,'$.day') DESC,stamp DESC,seq DESC""",
         (boundary, previous, day),
     ):
-        item = json.loads(row["data"])
-        name = item.get("name")
-        if (
-            not isinstance(name, str)
-            or not item.get("definition")
-            or not item.get("content_id")
-            or not item.get("platform")
-        ):
-            continue
-        if (
-            type(item.get("value")) not in (float, int)
-            or item.get("debug_id")
-            or item.get("visibility", "public") != "public"
-        ):
+        item = {**json.loads(row["data"]), "id": row["id"]}
+        key = basis(item)
+        if not key:
             continue
         dimension = next(
-            (k for k, terms in DIMENSIONS.items() if any(t in name for t in terms)),
+            (k for k, terms in DIMENSIONS.items() if any(t in key.name for t in terms)),
             None,
         )
-        if not dimension:
-            continue
-        key = (
-            dimension,
-            name,
-            str(item["definition"]),
-            str(item.get("unit") or ""),
-            str(item.get("platform") or ""),
-            str(item.get("account_id") or ""),
-        )
-        group = series[key][int(item["day"] >= boundary)]
-        group.setdefault(str(item["content_id"]), (item["value"], row["id"]))
+        if dimension:
+            series[(dimension, key)][int(item["day"] >= boundary)].add(item)
     result = []
-    for (dimension, name, definition, unit, platform, account), (old, new) in series.items():
-        if not new:
+    for (dimension, key), (prior, latest) in series.items():
+        old, new = prior.valid, latest.valid
+        if not new and not latest.missing:
             continue
         result.append(
             {
+                **key._asdict(),
                 "dimension": dimension,
-                "account_id":account,
-                "windows":[previous,boundary,day],
-                "name": name,
-                "definition": definition,
-                "unit": unit,
-                "platform": platform,
-                "previous": round(mean(v for v, _ in old.values()), 3) if old else None,
-                "value": round(mean(v for v, _ in new.values()), 3),
+                "windows": [previous, boundary, day],
+                "previous": round(mean(v["value"] for v in old.values()), 3) if old else None,
+                "value": round(mean(v["value"] for v in new.values()), 3) if new else None,
                 "samples": [len(old), len(new)],
-                "metric_ids": [key for _, key in (*old.values(), *new.values())][:12],
+                "missing": [prior.missing, latest.missing],
+                "metric_ids": [v["id"] for v in (*old.values(), *new.values())][:12],
             }
         )
     return result
+
+
+def _mixed_reach(signals):
+    def scope(signal):
+        return signal.get("platform"), signal.get("account_id"), signal.get("window_hours")
+
+    rising = {scope(s) for s in signals if s["dimension"] == "触达" and s["value"] > s["previous"]}
+    return any(s["dimension"] == "持续关注" and s["value"] < s["previous"] and scope(s) in rising for s in signals)
 
 
 def direction(signals):
@@ -114,7 +99,7 @@ def direction(signals):
         s for s in signals if s["previous"] is not None and min(s["samples"]) >= 2
     ]
     weak = {s["dimension"] for s in comparable if s["value"] < s["previous"]}
-    if "持续关注" in weak and any(s["dimension"]=="触达" and s["value"]>s["previous"] for s in comparable):
+    if _mixed_reach(comparable):
         return "触达上升但持续关注下降，尝试系列内容并观察回访"
     if "业务结果" in weak or "有效互动" in weak:
         return "优先解决反复出现的实际问题，跟踪有效讨论和咨询"

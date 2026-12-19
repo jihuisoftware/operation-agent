@@ -1,5 +1,6 @@
 """Trim decision context before calling the model. Keep the full ledgers for review."""
 
+from ..metric_basis import basis
 from ..model_inputs import pack
 
 
@@ -32,6 +33,8 @@ def business(plan, topic):
                         "definition",
                         "account_id",
                         "windows",
+                        "window_hours",
+                        "missing",
                         "name",
                         "previous",
                         "value",
@@ -57,10 +60,11 @@ def measures(metrics, due):
         for group in row.get("comparisons", []):
             required.update(group["observed"] + group["controls"])
     ranked = sorted(
-        metrics,
+        (m for m in metrics if basis(m)),
         key=lambda m: m["id"] not in required and str(m["content_id"]) not in required,
     )
-    return pack(ranked, 40, 11500)
+    # The local comparison ledger owns the external identity used for deduplication.
+    return pack([{k: v for k, v in row.items() if k != "publication_key"} for row in ranked], 40, 11500)
 
 
 def compact(data):

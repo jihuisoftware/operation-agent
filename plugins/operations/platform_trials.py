@@ -6,6 +6,7 @@ from math import isfinite
 from urllib.parse import urlsplit
 
 from .business_run import active
+from .metric_basis import duration, publication_key
 from .operator_memory import identity
 from .policy import now_iso, local_day, public_url
 from .store import encoded
@@ -30,6 +31,7 @@ def drafts(store, day=None):
             "topic_id": store.scope["id"],
             "revision": receipt.get("revision", 0),
             "publication_url": receipt.get("url", ""),
+            "publication_account": receipt.get("account_id", ""),
             "measurements": receipt.get("measurements", []),
         }
 
@@ -75,7 +77,23 @@ def measurement(body, day, receipt):
     value = float(body["value"])
     if not isfinite(value) or isinstance(body["value"], bool):
         raise ValueError("指标必须是有效数值")
-    return {**fields, "value": value, "day": observed}
+    return {**fields, "value": value, "day": observed, "window_hours": duration(body.get("window_hours"))}
+
+
+def _account(draft, receipt, body):
+    # “人工发布” indicates how a post was published, never which account did it.
+    bound = draft.get("account")
+    if bound == "人工发布":
+        bound = receipt.get("account_id")
+    supplied = body.get("account_id")
+    if supplied is None:
+        return bound or ""
+    if (not isinstance(supplied, str) or not 1 <= len(supplied.strip()) <= 128
+            or not supplied.isprintable() or supplied.strip() == "人工发布"):
+        raise ValueError("请填写实际发布账号的稳定标识")
+    if bound and supplied.strip() != bound:
+        raise ValueError("发布账号与原记录不一致")
+    return supplied.strip()
 
 
 def record(store, key, body):
@@ -90,6 +108,7 @@ def record(store, key, body):
         receipt = json.loads(old[0]) if old else {"revision": 0, "measurements": []}
         if receipt["revision"] != body.get("revision"):
             raise ValueError("登记记录已变化，请刷新")
+        receipt["account_id"] = _account(draft, receipt, body)
         if body.get("action") == "release" and not old:
             url = public_url(body["url"].strip())
             host = urlsplit(url).hostname
@@ -112,16 +131,18 @@ def record(store, key, body):
             )
         elif body.get("action") == "measure" and old:
             sample = measurement(body, day, receipt)
-            ident = "metric:" + identity(
-                key, sample["day"], sample["name"], sample["definition"], sample["unit"]
-            )
+            dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]
+            if sample["window_hours"] is not None:
+                dimensions.append(sample["window_hours"])
+            ident = "metric:" + identity(*dimensions)
             metric = {
                 **sample,
                 "source": receipt["url"],
+                "publication_key": publication_key(receipt["url"]),
                 "platform": draft["platform"],
                 "content_id": key,
                 "candidate_id": draft["candidate_id"],
-                "account_id":draft.get("account",""),
+                "account_id": receipt["account_id"],
                 "topic_id": store.scope["id"],
                 "origin": "operator",
             }
@@ -129,7 +150,7 @@ def record(store, key, body):
                 "INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
                 (ident, encoded(metric), now_iso()),
             ).rowcount:
-                raise ValueError("同一稿件当天已有该口径的记录")
+                raise ValueError("同一稿件当天已有该口径和时长的记录")
             receipt["measurements"].append({**sample, "id": ident})
         else:
             raise ValueError("请先登记人工发布，再记录观察指标")
@@ -141,16 +162,21 @@ def record(store, key, body):
     return receipt
 
 
-def subjects(store, candidate):
+def subject_accounts(store, candidate):
     with store.connection() as db:
-        return [
-            r[0]
+        return {
+            r[0]: r[1]
             for r in db.execute(
-                """SELECT coalesce(json_extract(d.data,'$.content_id'), d.id)
+                """SELECT coalesce(json_extract(d.data,'$.content_id'), d.id),
+                coalesce(json_extract(r.data,'$.account_id'),nullif(json_extract(d.data,'$.account'),'人工发布'))
             FROM objects d LEFT JOIN objects r ON r.id='receipt:'||d.id AND r.kind='platform_receipt'
             WHERE d.kind='platform_draft' AND json_extract(d.data,'$.candidate_id')=?
             AND json_extract(d.data,'$.trial_started')=?
             AND (r.id IS NOT NULL OR json_extract(d.data,'$.content_id') IS NOT NULL)""",
                 (candidate["id"], candidate.get("started")),
             )
-        ]
+        }
+
+
+def subjects(store, candidate):
+    return list(subject_accounts(store, candidate))

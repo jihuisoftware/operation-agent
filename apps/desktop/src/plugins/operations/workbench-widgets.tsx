@@ -1,10 +1,10 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 
+import { AssetImage } from './asset-image'
+import { DeleteIcon } from './delete-icon'
 import { LoginDiagnosticExport } from './login-diagnostic-export'
 import { useMaterialRemoval } from './material-removal'
-import { DeleteIcon } from './delete-icon'
-import { AssetImage } from './asset-image'
 import type { RecordRow } from './types'
 
 export function Records({ rows, runs = false }: { rows: RecordRow[]; runs?: boolean }) {
@@ -48,7 +48,7 @@ export function NewRecord({
         placeholder={
           kind === 'task'
             ? '补充当日任务、优先级或截止要求'
-            : '导入指标 JSON：包含 id、day、name、value、definition、source；效果复盘还需稿件 content_id，缺失值填 null'
+            : '导入指标 JSON 需包含 id、day、name、value、definition、source。复盘请补充 platform、account_id、content_id、window_hours 和单位 unit。作品编号用 publication_id，缺失值填 null。'
         }
         value={text}
       />
@@ -104,6 +104,7 @@ export function Assets({
       void refresh().catch(reason => onError(String(reason)))
     }
   })
+
   async function removeAsset(id: string) {
     setRemoved(current => [...current, id])
 
@@ -112,12 +113,15 @@ export function Assets({
         method: 'POST',
         body: { recycle: true }
       })
+
       if (result?.preview) {
         setRemoved(current => current.filter(value => value !== id))
         await removal.preview(id)
+
         return
       }
-      if (result?.id) removal.setUndo(result.id)
+
+      if (result?.id) {removal.setUndo(result.id)}
     } catch (error) {
       setRemoved(current => current.filter(value => value !== id))
       onError(String(error))
@@ -155,7 +159,6 @@ export function Assets({
             disabled={!authorized}
             hidden
             multiple
-            ref={fileInput}
             onChange={async e => {
               const input = e.currentTarget
               const files = Array.from(input.files || [])
@@ -187,6 +190,7 @@ export function Assets({
                 onError(String(error))
               }
             }}
+            ref={fileInput}
             type="file"
           />
         </>
@@ -204,8 +208,8 @@ export function Assets({
                 ) : (
                   <DeleteIcon
                     label={`删除图片：${String(row.name)}`}
-                    overlay
                     onClick={() => void removeAsset(row.id)}
+                    overlay
                   />
                 )}
               </div>

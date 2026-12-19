@@ -1,11 +1,13 @@
 interface Influence {
   account_id?: string
   windows?: string[]
+  window_hours?: number
+  missing?: number[]
   dimension: string
   name: string
   definition: string
   platform: string
-  value: number
+  value: number | null
   previous: number | null
   unit: string
   samples: number[]
@@ -32,8 +34,10 @@ export interface Strategy {
 
 export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
   const topics = strategy?.topics
-  if (!topics?.length) return null
+
+  if (!topics?.length) {return null}
   const focus = topics.find(topic => topic.topic_id === strategy?.focus) || topics[0]
+
   return (
     <section className="space-y-3 border-b pb-4">
       <h2 className="font-medium">当前重点 · {focus.topic}</h2>
@@ -54,7 +58,7 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <caption className="text-left text-muted-foreground">
-                    按稿件计算均值，每篇每期采用最后一次记录
+                    按同账号、同口径和同观察时长比较，每篇每期取最新记录。缺失读数不计入均值。
                   </caption>
                   <thead>
                     <tr>
@@ -69,19 +73,22 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
                     {topic.signals.map(signal => (
                       <tr
                         className="border-t"
-                        key={JSON.stringify([signal.platform, signal.account_id, signal.name, signal.definition, signal.unit])}
+                        key={JSON.stringify([signal.platform, signal.account_id, signal.name, signal.definition, signal.unit, signal.window_hours])}
                       >
                         <td className="p-2">{signal.dimension}</td>
                         <td className="p-2">
                           {signal.platform} {signal.account_id} {signal.name} · {signal.definition}
+                          <p className="text-xs">{signal.window_hours ? `观察 ${signal.window_hours} 小时` : '观察时长未记录'}</p>
                           {signal.windows && <p className="text-xs text-muted-foreground">{signal.windows[0]} 至 {signal.windows[2]}</p>}
                         </td>
                         <td className="p-2">{signal.previous === null ? '暂无数据' : signal.previous + signal.unit}</td>
                         <td className="p-2">
-                          {signal.value}
-                          {signal.unit}
+                          {signal.value === null ? '暂无数据' : signal.value + signal.unit}
                         </td>
-                        <td className="p-2">{signal.samples.join(' / ')}</td>
+                        <td className="p-2">
+                          <p>有效 {signal.samples.join(' / ')}</p>
+                          {signal.missing && <p>缺失 {signal.missing.join(' / ')}</p>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

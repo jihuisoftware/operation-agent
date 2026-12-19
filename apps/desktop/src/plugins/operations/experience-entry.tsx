@@ -30,7 +30,7 @@ export interface Experience {
   counterexample?: string
   suggested_experiment?: string
   guidance?: 'prefer' | 'avoid' | 'observe'
-  observations?: { day: string; value: number; baseline: number; unit: string; definition: string }[]
+  observations?: { day: string; value: number; baseline: number; unit: string; definition: string; window_hours?: number; samples?: number[]; missing?: number; account_id?: string; platform?: string }[]
   experiment?: { metric: string; variable: string; control: string; start: string }
   comparisons?: { definition: string; unit?: string; sample_size: number }[]
   history?: {
@@ -69,28 +69,29 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
   const [control, setControl] = useState('')
   const [direction, setDirection] = useState('higher')
   const [review, setReview] = useState('')
+
   return (
     <details>
       <summary className="cursor-pointer">今天试一次</summary>
       <div className="grid gap-2 py-2">
         <label>
-          本次只改变 <input value={variable} onChange={e => setVariable(e.target.value)} maxLength={800} />
+          本次只改变 <input maxLength={800} onChange={e => setVariable(e.target.value)} value={variable} />
         </label>
         <label>
-          比较指标 <input value={metric} onChange={e => setMetric(e.target.value)} maxLength={100} />
+          比较指标 <input maxLength={100} onChange={e => setMetric(e.target.value)} value={metric} />
         </label>
         <label>
           目标方向{' '}
-          <select value={direction} onChange={e => setDirection(e.target.value)}>
+          <select onChange={e => setDirection(e.target.value)} value={direction}>
             <option value="higher">越高越好</option>
             <option value="lower">越低越好</option>
           </select>
         </label>
         <label>
-          对照稿件 ID（可选） <input value={control} onChange={e => setControl(e.target.value)} />
+          对照稿件 ID（可选） <input onChange={e => setControl(e.target.value)} value={control} />
         </label>
         <label>
-          复盘日期（默认一周后） <input type="date" value={review} onChange={e => setReview(e.target.value)} />
+          复盘日期（默认一周后） <input onChange={e => setReview(e.target.value)} type="date" value={review} />
         </label>
         <Button
           disabled={!metric.trim() || !variable.trim()}
@@ -109,8 +110,8 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
       <h3 className="font-medium">
         {row.category} · {states[row.status] || row.status} {row.platform} · {formatTimestamp(row.created)}
       </h3>
-      {row.question && <p>授权问题　{row.question}</p>}
-      {row.question_origin && <p>研究问题　{row.question_origin}</p>}
+      {row.question && <p>授权问题 · {row.question}</p>}
+      {row.question_origin && <p>研究问题 · {row.question_origin}</p>}
       <p>{row.statement}</p>
       {row.source_type && (
         <p className="text-sm">
@@ -119,13 +120,13 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
         </p>
       )}
       {row.conflicts?.map(conflict => (
-        <p key={conflict.id} className="text-sm font-medium">
+        <p className="text-sm font-medium" key={conflict.id}>
           存在相反建议 · {conflict.statement}（{states[conflict.status]}）请核实适用条件，停用过期条目
         </p>
       ))}
-      {row.conditions && <p>适用条件　{row.conditions}</p>}
-      {row.counterexample && <p>不同观点　{row.counterexample}</p>}
-      {row.suggested_experiment && <p>建议验证　{row.suggested_experiment}</p>}
+      {row.conditions && <p>适用条件 · {row.conditions}</p>}
+      {row.counterexample && <p>不同观点 · {row.counterexample}</p>}
+      {row.suggested_experiment && <p>建议验证 · {row.suggested_experiment}</p>}
     </>
   )
 }
@@ -135,9 +136,11 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
     <>
       {row.observations?.map(sample => (
         <p key={sample.day}>
-          {sample.day} · {sample.definition} · 试验组 {sample.value}
+          {sample.day} · {sample.platform} {sample.account_id} · {sample.definition} · {sample.window_hours ? `观察 ${sample.window_hours} 小时` : '观察时长未记录'} · 试验组 {sample.value}
           {sample.unit}，对照组 {sample.baseline}
           {sample.unit}
+          {sample.samples && ` · 试验 / 对照 ${sample.samples.join(' / ')} 篇`}
+          {sample.missing !== undefined && ` · 缺失 ${sample.missing} 篇`}
         </p>
       ))}
       {row.outcome && <p>试验归类 · {row.outcome}</p>}
@@ -149,11 +152,11 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
       )}
       {!!row.evidence.length && (
         <p className="text-sm text-muted-foreground">
-          依据　{row.evidence.map(e => e.title || e.url || (e.name ? e.name + ' ' + e.value : e.id)).join('、')}
+          依据 · {row.evidence.map(e => e.title || e.url || (e.name ? e.name + ' ' + e.value : e.id)).join('、')}
         </p>
       )}
-      {row.assets.length > 0 && <VisualEvidence ctx={ctx} assets={row.assets} />}
-      {row.choice_reason && <p>选用理由　{row.choice_reason}</p>}
+      {row.assets.length > 0 && <VisualEvidence assets={row.assets} ctx={ctx} />}
+      {row.choice_reason && <p>选用理由 · {row.choice_reason}</p>}
       {row.valid_until && <p>有效至 {row.valid_until}</p>}
       {row.experiment && (
         <p>
@@ -176,9 +179,11 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
   const [versions, setVersions] = useState(row.history)
   const [loading, setLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+
   async function loadHistory() {
-    if (loading || versions) return
+    if (loading || versions) {return}
     setLoading(true)
+
     try {
       setVersions(
         await ctx.rest<NonNullable<Experience['history']>>(
@@ -192,17 +197,19 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
       setLoading(false)
     }
   }
+
   const [text, setText] = useState(row.statement)
   const [until, setUntil] = useState(row.valid_until || '')
   const [reason, setReason] = useState(row.choice_reason || '')
   const dirty = text !== row.statement || until !== (row.valid_until || '') || reason !== (row.choice_reason || '')
+
   return (
-    <article id={'experience-' + row.id} className="space-y-2 border-b py-3">
+    <article className="space-y-2 border-b py-3" id={'experience-' + row.id}>
       <ExperienceSummary row={row} />
-      <ExperienceResults row={row} ctx={ctx} />
+      <ExperienceResults ctx={ctx} row={row} />
       <details
         onToggle={event => {
-          if (event.currentTarget.open) void loadHistory()
+          if (event.currentTarget.open) {void loadHistory()}
         }}
       >
         <summary className="cursor-pointer">修订与历史版本</summary>
@@ -210,16 +217,16 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
           <textarea
             aria-label="修订经验"
             className="rounded border bg-transparent p-2"
-            value={text}
             maxLength={row.question ? 500 : 800}
             onChange={e => setText(e.target.value)}
+            value={text}
           />
           <label>
-            有效至 <input type="date" value={until} onChange={e => setUntil(e.target.value)} />
+            有效至 <input onChange={e => setUntil(e.target.value)} type="date" value={until} />
           </label>
           {row.assets.length > 0 && (
             <label>
-              选用理由 <input value={reason} maxLength={400} onChange={e => setReason(e.target.value)} />
+              选用理由 <input maxLength={400} onChange={e => setReason(e.target.value)} value={reason} />
             </label>
           )}
           <Button
@@ -232,7 +239,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
           {historyError && (
             <p role="alert">
               {historyError}
-              <Button variant="link" onClick={() => void loadHistory()}>
+              <Button onClick={() => void loadHistory()} variant="link">
                 重试
               </Button>
             </p>
@@ -245,14 +252,14 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
         </div>
       </details>
       <fieldset className="flex flex-wrap items-center gap-2" disabled={dirty}>
-        <TrialForm row={row} change={change} />
-        <Button variant="outline" onClick={() => void change('adopt')}>
+        <TrialForm change={change} row={row} />
+        <Button onClick={() => void change('adopt')} variant="outline">
           {row.question ? '授权自动答复' : '以后都这样'}
         </Button>
-        <Button variant="outline" onClick={() => void change('observe')}>
+        <Button onClick={() => void change('observe')} variant="outline">
           继续观察
         </Button>
-        <Button variant="ghost" onClick={() => void change('expire')}>
+        <Button onClick={() => void change('expire')} variant="ghost">
           标为失效
         </Button>
         <DeleteIcon label="删除经验" onClick={() => void change('remove')}/>

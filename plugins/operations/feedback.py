@@ -3,44 +3,30 @@
 from collections import defaultdict
 import json
 
+from .metric_basis import Readings, basis
+
 
 def review(store, day, *, scope=None):
     from .learning.observations import backfill, FIELDS
 
     backfill(store)
-    groups = defaultdict(dict)
+    groups = defaultdict(Readings)
     for metric in scope.objects("metric") if scope else store.objects("metric", day):
-        if metric.get("debug_id") or metric.get("visibility", "public") != "public":
-            continue
-        if type(metric.get("value")) not in {int, float}:
-            continue
-        if not all(
-            isinstance(metric.get(k), str) and metric[k].strip()
-            for k in ("name", "definition", "content_id")
-        ):
-            continue
-        # Objects arrive newest first. Compare the latest observation of each manuscript.
-        key = (
-            metric["name"],
-            metric["definition"],
-            str(metric.get("unit") or ""),
-            str(metric.get("platform") or ""),
-            str(metric.get("account_id") or ""),
-        )
-        groups[key].setdefault(metric["content_id"], metric)
+        key = basis(metric)
+        if key and metric.get("day") == day:
+            groups[key].add(metric)
     suggestions = []
-    for (name, definition, unit, platform, account), metrics in groups.items():
+    for key, readings in groups.items():
+        metrics = readings.valid
         if len(metrics) < 2:
             continue
         ranked = sorted(metrics.values(), key=lambda m: m["value"], reverse=True)
         evidence = [{k: row.get(k) for k in FIELDS} for row in ranked]
         suggestions.append(
             {
-                "account_id": account,
-                "name": name,
-                "definition": definition,
-                "unit": unit,
-                "platform": platform,
+                **key._asdict(),
+                "sample_size": len(metrics),
+                "missing": readings.missing,
                 "evidence": evidence,
                 "metric_ids": [m["id"] for m in ranked],
                 "content_id": ranked[0]["content_id"],
@@ -76,7 +62,7 @@ def review(store, day, *, scope=None):
         "suggestions": suggestions,
         "reason": "同口径有数值的内容指标排序"
         if suggestions
-        else "需要至少两篇不同稿件的同口径数值指标",
+        else "需至少两篇不同作品的有效读数，请核对平台、账号、指标口径、单位和观察时长",
     }
     store.put(
         "review",

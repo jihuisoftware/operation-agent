@@ -82,7 +82,10 @@ def decision_pass(store, policy, day, *, initial):
     data["opportunities"] = opportunities(
         messages, data["metrics"], data["prior_trials"]
     )
-    instruction = PLAN_INSTRUCTION + INSTRUCTION
+    instruction = PLAN_INSTRUCTION + INSTRUCTION + (
+        "仅比较平台、账号、指标口径、单位和 window_hours 观察时长都相同的不同作品。"
+        "缺少字段或读数时只建议补证。小样本仅供提出假设，互动不能替代成交。"
+    )
     if initial:
         instruction += (
             "gaps 数组写出当前缺少的知识，每项含 category（专业知识、受众需求、视觉风格、平台特点）、question、source_id。只使用公开资料或公开提问的 id，不得带入个人信息。"

@@ -184,6 +184,8 @@ def inputs(store, day):
                 "id",
                 "content_id",
                 "account_id",
+                "publication_key",
+                "window_hours",
                 "name",
                 "definition",
                 "unit",
@@ -203,9 +205,10 @@ def inputs(store, day):
 
     for item in due:
         if "trial_task" in item:
-            from .platform_trials import subjects
+            from .platform_trials import subject_accounts
 
-            item["trial_subjects"] = subjects(store, item)
+            item["trial_accounts"] = subject_accounts(store, item)
+            item["trial_subjects"] = list(item["trial_accounts"])
         if item.get("experiment"):
             item["comparisons"] = evidence_for_review(store, item, metrics)
     return tasks, messages, metrics, due
@@ -342,7 +345,7 @@ def retrospective(store, day, due, metrics, result):
                         "avoid": "避免重复",
                     }[row["guidance"]]
                     item = {
-                        "conclusion": f"{sample['definition']} · 试验组 {sample['value']}{sample['unit']}，对照组 {sample['baseline']}{sample['unit']}。{recommendation}"
+                        "conclusion": f"{sample['definition']} · 观察 {sample['window_hours']} 小时，试验组 {sample['samples'][0]} 篇均值 {sample['value']}{sample['unit']}，对照组 {sample['samples'][1]} 篇均值 {sample['baseline']}{sample['unit']}。{recommendation}"
                     }
             if kind == "candidate":
                 row["awaiting_renewal"] = True

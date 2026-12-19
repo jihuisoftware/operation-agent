@@ -1,4 +1,4 @@
-import { Button } from '@hermes/plugin-sdk'
+import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 export interface TrialDraft {
@@ -12,9 +12,11 @@ export interface TrialDraft {
   review_on?: string
   content_id?: string
   trial_started?: string
+  account?: string
+  publication_account?: string
   publication_url?: string
   revision: number
-  measurements?: { day: string; id: string; name: string; value: number; unit: string; definition: string }[]
+  measurements?: { day: string; id: string; name: string; value: number; unit: string; definition: string; window_hours?: number | null }[]
 }
 interface Props {
   row: TrialDraft
@@ -23,7 +25,19 @@ interface Props {
 
 export function TrialRecord({ row, change }: Props) {
   const [url, setUrl] = useState('')
-  const [sample, setSample] = useState({ name: '', definition: '', unit: '', day: '', value: '' })
+  const [sample, setSample] = useState({ name: '', definition: '', unit: '', day: '', value: '', window_hours: '' })
+  const [account, setAccount] = useState('')
+  const bound = row.publication_account || (row.account === '人工发布' ? '' : row.account)
+
+  const accountField = bound ? <p>发布账号 · {bound}</p> : (
+    <label className="flex flex-col gap-1 text-sm">
+      发布账号标识
+      <Input maxLength={128} onChange={event => setAccount(event.target.value)} placeholder="填写稳定账号 ID，请勿填写密码" required value={account} />
+    </label>
+  )
+
+  const attribution: Record<string, string> = bound ? {} : { account_id: account.trim() }
+
   return (
     <details className="space-y-2 border-t pt-2">
       <summary className="cursor-pointer">
@@ -43,19 +57,21 @@ export function TrialRecord({ row, change }: Props) {
             {row.measurements?.map(m => (
               <p key={m.id}>
                 {m.day} · {m.name} {m.value}
-                {m.unit} · {m.definition}
+                {m.unit} · {m.definition} · {m.window_hours ? `观察 ${m.window_hours} 小时` : '观察时长未记录'}
               </p>
             ))}
             <form
               className="flex flex-wrap gap-2"
               onSubmit={e => {
                 e.preventDefault()
-                void change('measure', sample)
+                void change('measure', { ...sample, ...attribution })
               }}
             >
+              {accountField}
               {(
                 [
                   ['day', '观察日期', 'date'],
+                  ['window_hours', '观察时长（小时）', 'number'],
                   ['name', '指标名称', 'text'],
                   ['value', '数值', 'number'],
                   ['unit', '单位', 'text'],
@@ -64,18 +80,18 @@ export function TrialRecord({ row, change }: Props) {
               ).map(([key, label, type]) => (
                 <label className="flex flex-col gap-1 text-sm" key={key}>
                   {label}
-                  <input
-                    className="rounded border bg-transparent p-2"
-                    type={type}
-                    step={type === 'number' ? 'any' : undefined}
-                    value={sample[key]}
-                    required={key !== 'unit'}
+                  <Input
                     maxLength={200}
+                    min={key === 'window_hours' ? 1 : undefined}
                     onChange={e => setSample({ ...sample, [key]: e.target.value })}
+                    required={key !== 'unit'}
+                    step={key === 'window_hours' ? 1 : key === 'value' ? 'any' : undefined}
+                    type={type}
+                    value={sample[key]}
                   />
                 </label>
               ))}
-              <Button type="submit" className="self-end">
+              <Button className="self-end" type="submit">
                 登记指标
               </Button>
             </form>
@@ -85,18 +101,18 @@ export function TrialRecord({ row, change }: Props) {
             className="flex flex-wrap gap-2"
             onSubmit={e => {
               e.preventDefault()
-              void change('release', { url })
+              void change('release', { url, ...attribution })
             }}
           >
-            <input
-              className="min-w-0 flex-1 rounded border bg-transparent p-2"
+            {accountField}
+            <Input
               aria-label="公开作品链接"
+              maxLength={1200}
+              onChange={e => setUrl(e.target.value)}
               placeholder="在平台发布后粘贴公开作品链接"
               required
               type="url"
-              maxLength={1200}
               value={url}
-              onChange={e => setUrl(e.target.value)}
             />
             <Button type="submit">登记已人工发布</Button>
           </form>

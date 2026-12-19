@@ -1,0 +1,53 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { BusinessDirection } from './business-direction'
+import { TrialRecord } from './trial-record'
+
+afterEach(cleanup)
+
+const draft = { id: 'draft', topic_id: 'topic', day: '2026-12-10', title: '活动指南', platform: '论坛',
+  account: '人工发布', revision: 0, body: '正文', trial_started: '2026-12-10T08:00:00Z' }
+
+it('binds the publication to an account and collects the observation length independently of its definition', () => {
+  const change = vi.fn(async () => {})
+  const { rerender } = render(<TrialRecord change={change} row={draft} />)
+  fireEvent.click(screen.getByText(/活动指南/))
+  fireEvent.change(screen.getByLabelText('公开作品链接'), { target: { value: 'https://forum.example/p/1' } })
+  const publish = screen.getByRole('button', { name: '登记已人工发布' })
+  fireEvent.click(publish)
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('发布账号标识'), { target: { value: 'storeA' } })
+  fireEvent.click(publish)
+  expect(change).toHaveBeenCalledWith('release', { url: 'https://forum.example/p/1', account_id: 'storeA' })
+  rerender(<TrialRecord change={change} row={{ ...draft, revision: 1, publication_account: 'storeA',
+    publication_url: 'https://forum.example/p/1' }} />)
+  expect(screen.queryByLabelText('发布账号标识')).toBeNull()
+  const fields = { 观察日期: '2026-12-11', 指标名称: '咨询', 数值: '0', 单位: '次', 统计口径: '去重咨询' }
+
+  for (const [label, value] of Object.entries(fields)) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  }
+
+  const measure = screen.getByRole('button', { name: '登记指标' })
+  fireEvent.click(measure)
+  expect(change).toHaveBeenCalledTimes(1)
+  fireEvent.change(screen.getByLabelText('观察时长（小时）'), { target: { value: '24' } })
+  fireEvent.click(measure)
+  expect(change).toHaveBeenCalledWith('measure', expect.objectContaining({ value: '0', window_hours: '24' }))
+})
+
+it('shows the duration and denominators and keeps missing readings distinct from zero', () => {
+  const signal = { dimension: '业务结果', name: '咨询', platform: '论坛', account_id: 'storeA',
+    definition: '去重咨询', unit: '次', samples: [2, 0], previous: 0, value: null, missing: [1, 3], window_hours: 24 }
+
+  render(<BusinessDirection strategy={{ topics: [
+    { topic_id: 't', topic: '咖啡', day: draft.day, reason: '测试', goal: '经营', direction: '继续观察', signals: [signal] }
+  ] }} />)
+  fireEvent.click(screen.getByText('咖啡 · 测试'))
+  expect(screen.getByText('观察 24 小时')).toBeTruthy()
+  expect(screen.getByText('0次')).toBeTruthy()
+  expect(screen.getByText('暂无数据')).toBeTruthy()
+  expect(screen.getByText('有效 2 / 0')).toBeTruthy()
+  expect(screen.getByText('缺失 1 / 3')).toBeTruthy()
+})

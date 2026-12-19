@@ -118,7 +118,9 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     lines.extend(f"- {json.loads(e['data']).get('error', '')}" for e in events if e["kind"].endswith("error"))
     feedback = review(store, day, scope=scope)
     lines.append(f"- {feedback['reason']}")
-    lines.extend(f"- {s['text']}；依据：{', '.join(s['metric_ids'])}。{s['caveat']}。" for s in feedback["suggestions"])
+    lines.extend(f"- {s['platform']} · {s['account_id']} · 观察 {s['window_hours']} 小时 · "
+                 f"有效 {s['sample_size']} 篇，缺失 {s['missing']} 篇。{s['text']} "
+                 f"依据 {', '.join(s['metric_ids'])}。{s['caveat']}。" for s in feedback["suggestions"])
     lines.append("- 优先处理未完成任务，结合已收集来源继续验证选题；不自动扩大权限或额度。")
     daily_numbers = append_daily_progress(store, day, lines)
     lines.extend(observation_lines(execution))
@@ -180,7 +182,14 @@ def _consumption(scope, source_count, action_count):
             if usage.get("cost") is not None:
                 lines.append(f"- 已知单次费用：{usage['cost']}（{usage.get('currency') or '回执未提供币种'}）；其他缺失费用不作推测。")
     metrics = scope.objects("metric")
-    lines.extend(f"- {m['name']}：{m.get('value')}；口径：{m.get('definition', '未提供')}；来源：{m.get('source', '人工录入')}；统计时间：{m.get('observed_at', '未提供')}" for m in metrics)
+    for metric in metrics:
+        value = metric.get("value")
+        hours = metric.get("window_hours")
+        window = f"观察 {hours} 小时" if hours else "观察时长未记录"
+        reading = f"{value}{metric.get('unit') or ''}" if value is not None else "缺失"
+        lines.append(f"- {metric['name']} · {reading} · "
+                     f"{metric.get('definition', '口径未提供')} · {window} · 来源 {metric.get('source', '人工录入')} · "
+                     f"统计时间 {metric.get('observed_at') or metric.get('day', '未提供')}")
     if not metrics:
         lines.append("- 未取得平台指标，不生成增长或转化率结论。")
     return lines

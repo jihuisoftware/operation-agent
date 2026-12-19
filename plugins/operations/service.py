@@ -153,11 +153,11 @@ def revoke_asset(store, identity):
 
 def add_record(store, kind, body):
     if kind == "metric":
-        date.fromisoformat(body["day"])
+        from .metric_basis import normalized
+        body = normalized(body)
+        body["day"] = date.fromisoformat(body["day"]).isoformat()
         if not all(body.get(key) for key in ("id", "name", "definition", "source")):
             raise ValueError("指标需包含稳定导入 ID、日期、名称、口径和来源")
-        if body.get("value") is not None and type(body["value"]) not in {int, float}:
-            raise ValueError("指标值必须是数值或 null，缺失不能填零")
         return store.put(kind, body, "metric:" + body["id"])
     if kind == "content":
         from .content import validate_content

@@ -2,6 +2,8 @@
 
 import json
 
+from ..metric_basis import basis
+
 FIELDS = (
     "id",
     "content_id",
@@ -14,6 +16,7 @@ FIELDS = (
     "day",
     "unit",
     "observed_at",
+    "window_hours",
 )
 
 
@@ -33,7 +36,8 @@ def repair(db, entry):
             return None
         metric = json.loads(record[0])
         if (
-            metric.get("debug_id")
+            not basis(metric)
+            or metric.get("debug_id")
             or metric.get("visibility", "public") != "public"
             or metric.get("platform", "") != entry.get("platform", "")
             or metric.get("value") != ref.get("value")
@@ -49,7 +53,7 @@ def repair(db, entry):
             {
                 tuple(
                     str(r.get(k, ""))
-                    for k in ("name", "definition", "unit", "account_id")
+                    for k in ("name", "definition", "unit", "account_id", "window_hours")
                 )
                 for r in evidence
             }

@@ -29,6 +29,7 @@ def test_effect_review_requires_distinct_manuscripts(tmp_path):
     day = '2026-11-30'
     def metric(identity, content, value):
         store.put('metric', {'day': day, 'name': '阅读', 'definition': '当天', 'source': '后台',
+                             'account_id': 'shop', 'platform': 'forum', 'window_hours': 24,
                              'content_id': content, 'value': value}, identity)
     metric('first', 'a', 12)
     metric('second', 'a', 15)

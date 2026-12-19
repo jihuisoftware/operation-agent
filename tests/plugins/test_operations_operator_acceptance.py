@@ -243,6 +243,8 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
                     "name": "咨询",
                     "value": value,
                     "definition": "一周咨询",
+                    "account_id": "me",
+                    "window_hours": 168,
                     "content_id": key,
                     "platform": "xiaohongshu",
                     "unit": "次",
@@ -266,6 +268,7 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
         )
     (lesson,) = lessons(shop, after(15))
     assert lesson["guidance"] == "avoid"
+    assert all(r["window_hours"] == 168 and r["samples"] == [1, 1] for r in lesson["observations"])
     with shop.workspace.connection() as db:
         (reviewed,) = operator_memory.records(
             db, shop.scope["business_id"], "experience"
@@ -458,7 +461,7 @@ def test_manual_platform_receipt_binds_domain_revision_and_campaign(shop, monkey
     }
     with pytest.raises(ValueError, match="平台"):
         platform_trials.record(shop, draft["id"], body)
-    receipt = platform_trials.record(shop, draft["id"], {**body, "url": url + "note"})
+    receipt = platform_trials.record(shop, draft["id"], {**body, "url": url + "note", "account_id": "shop-a"})
     assert platform_trials.subjects(shop, candidate) == [draft["id"]]
     assert platform_trials.subjects(shop, {**candidate, "started": "different"}) == []
     sample = {
@@ -471,15 +474,25 @@ def test_manual_platform_receipt_binds_domain_revision_and_campaign(shop, monkey
         "value": 3,
         "definition": "当日新增",
     }
-    platform_trials.record(shop, draft["id"], sample)
+    with pytest.raises(ValueError, match="发布账号"):
+        platform_trials.record(shop, draft["id"], {**sample, "account_id": "shop-b"})
+    sample["window_hours"] = "24"
+    saved = platform_trials.record(shop, draft["id"], sample)
     with pytest.raises(ValueError, match="已变化"):
         platform_trials.record(shop, draft["id"], sample)
     (metric,) = shop.objects("metric")
+    assert metric["window_hours"] == 24 and metric["account_id"] == "shop-a"
+    assert metric["publication_key"] and platform_trials.subject_accounts(shop, candidate) == {draft["id"]: "shop-a"}
     assert (metric["content_id"], metric["platform"], metric["value"]) == (
         draft["id"],
         candidate["platform"],
         3,
     )
+    updated = {**sample, "revision": saved["revision"]}
+    with pytest.raises(ValueError, match="时长"):
+        platform_trials.record(shop, draft["id"], updated)
+    saved = platform_trials.record(shop, draft["id"], {**updated, "window_hours": "12"})
+    assert [r["window_hours"] for r in saved["measurements"]] == [24, 12]
     with shop.connection() as db:
         assert db.execute("SELECT count(*) FROM commands").fetchone()[0] == 0
 

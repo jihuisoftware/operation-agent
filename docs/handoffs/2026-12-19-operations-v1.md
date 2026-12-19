@@ -86,3 +86,14 @@
 - 在实现前观察到 3 项后端用例缺失统计字段、5 项桌面用例缺少展示或停止原因。另实测旧客户端在不合格试跑后仍会清理，修复后原窗口可完成清理，不影响已开始的新任务。回退前结束进行中的读取再退出新版，旧版不会显示计数。旧版若覆盖同一规则，不能保证保留新版计量，建议保留目录库备份。尚未完成跨安装包降级或真机联调。
 - 下一阶段按 [0.5 经营反馈](../architecture/04-delivery.md)核对真实的指标登记和比较链路。[复盘输入](../../plugins/operations/operator_planning.py)和[实验分组](../../plugins/operations/operator_experiments.py)目前带平台、账号及指标口径，尚无独立的观察时长。优先保证同口径、同账号、同观察周期，处理缺失值、重复外部对象和样本不足。保留现有批准及人工接管边界。
 - 本批验证通过。后端 `scripts/run_tests.sh tests/plugins/test_operations*.py` 135 文件 989 项，桌面 `vitest run --maxWorkers=4 src/plugins/operations` 87 文件 585 项。桌面 typecheck、修改模块 ESLint、`scripts/check --base f96aff6ade` 12 项、`git diff --check` 及[两个本地无头 Chrome 演示站](../../evals/operations_platforms/README.md)均通过。浏览器演练只验证页面执行，统计在临时 Profile 的 HTTP 测试和桌面组件测试中核对。
+
+## 第九批 · 经营指标口径、作品去重和独立观察周期
+
+2026-12-19，基准 `1e11fbb34c`，开始时工作树干净。开始[0.5 经营反馈](../architecture/04-delivery.md)的指标和试验复盘路径。未改变发布、评论、私信许可、调度额度或会话工具。
+
+- [指标口径](../../plugins/operations/metric_basis.py)用于 JSON 导入、[试运营登记](../../plugins/operations/platform_trials.py)、[日报复盘](../../plugins/operations/feedback.py)、[两周经营重点](../../plugins/operations/business_strategy.py)和[试验判定](../../plugins/operations/operator_experiments.py)。按平台、实际账号、名称、统计定义、单位、观察小时分组。在同一组中按稿件和已知作品身份去重，使用最新读数。读数缺失计入缺失篇数，不按零处理。公开作品链接按既有规则规范化，小红书复用笔记原生编号。导入的作品编号只保留摘要，模型输入不带去重键。
+- [人工登记](../../apps/desktop/src/plugins/operations/trial-record.tsx)区分人工发布方式和实际账号标识，已登记账号不能由后续读数覆盖。日期是观察截止日，时长用正整数小时。旧版未填写的字段不按当前登录或文字猜测补齐。旧报告保留快照，旧记录仍可查看，缺少平台、账号、稿件、时长或口径的读数不参与新的比较。原有 6 项正例缺少维度，补齐夹具并独立覆盖缺失维度的负例。详见[导入指南](../user-guide.md)。
+- 试验复盘只采用同口径的试验与对照，提交结论前复核原读数。根据运营日期和观察时长保守排除重叠周期，时长变化重新积累两期证据。历史结论缺少可验证窗口时不作为新建议依据。结果列表、经营重点和日报详情显示样本量与缺失篇数。没有稳定的外部作品编号或可确认的同一链接时，只能按稿件去重。人工账号和指标来自用户提供的证据，未在线验证真实平台身份。按日期判断独立周期，未提供小时级的开始、结束时刻。
+- 在基准复现了时长混排、同一外部作品自我对照、字段缺失和滚动观察期重叠等 9 个失败用例。随后验证链接变体、模型输入、历史结论和试运营引用的 4 个问题。另有两项桌面用例在加字段前失败。通过临时 Profile 的 HTTP 导入、真实试运营账本与复盘、日报快照、桌面登记及经营重点组件验证。未连接真实账号、付费模型或设备。
+- 回退时退出执行端并保留业务数据备份。新增字段保存在现有记录内，未改表结构。旧代码不识别观察时长，会混合不同周期，回退后不应直接按旧版跨期结论改排。下一批沿[改排决策](../../plugins/operations/operator_planning.py)、[计划状态](../../plugins/operations/operator_plan.py)和[任务卡片](../../apps/desktop/src/plugins/operations/operator-tasks.tsx)继续推进，优先让用户核对依据、反例、成本和复查日期，可撤销仍未执行的调整，不触碰已审核发布和已人工确认的任务。
+- 验证通过。后端 `scripts/run_tests.sh tests/plugins/test_operations*.py` 136 文件 1,011 项，桌面 `vitest run --maxWorkers=4 src/plugins/operations` 88 文件 587 项。桌面 typecheck、修改模块 ESLint、`scripts/check --base 1e11fbb34c` 12 项和 `git diff --check` 均通过。

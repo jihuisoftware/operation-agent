@@ -3,6 +3,8 @@
 from datetime import date, timedelta
 import json
 
+from .metric_basis import Readings, basis, comparable_sample, consistent, numeric
+
 
 def specification(row, body, day):
     variable = str(body.get("variable") or row["statement"]).strip()
@@ -60,57 +62,28 @@ def evidence_for_review(store, row, metrics):
     groups = {}
     since = row["observations"][-1]["day"] if row.get("observations") else ""
     for observation in sorted(metrics, key=lambda r: r.get("day") or "", reverse=True):
-        if (observation.get("day") or "") <= since:
+        observed = observation.get("day") or ""
+        if observed <= since or observed < trial["start"]:
             continue
-        if observation["name"] != trial["metric"] or not observation["definition"]:
+        key = basis(observation)
+        if not key or key.name != trial["metric"] or (row["platform"] and key.platform != row["platform"]):
             continue
-        if (
-            type(observation["value"]) not in (int, float)
-            or not observation["content_id"]
-        ):
+        if trial["control"] and observation["content_id"] not in subjects | {trial["control"]}:
             continue
-        if not all(
-            isinstance(observation.get(k), str) and observation[k].strip()
-            for k in ("definition", "content_id", "platform")
-        ):
-            continue
-        if not isinstance(observation.get("unit") or "", str):
-            continue
-        if row["platform"] and observation.get("platform") != row["platform"]:
-            continue
-        key = (
-            observation["definition"],
-            observation.get("unit") or "",
-            observation["platform"],
-            str(observation.get("account_id") or ""),
-        )
-        groups.setdefault(key, {}).setdefault(observation["content_id"], observation)
+        groups.setdefault(key, Readings()).add(observation)
+
     comparisons = []
-    for (definition, unit, platform, account), points in groups.items():
-        observed = [
-            v
-            for k, v in points.items()
-            if k in subjects and (v.get("day") or "") >= trial["start"]
-        ]
-        controls = [
-            v
-            for k, v in points.items()
-            if k not in subjects
-            and (not trial["control"] or k == trial["control"])
-            and (v.get("day") or "") >= trial["start"]
-        ]
+    for key, readings in groups.items():
+        observed = [r["id"] for k, r in readings.valid.items() if k in subjects]
+        controls = [r["id"] for k, r in readings.valid.items() if k not in subjects]
         if observed and controls:
-            comparisons.append(
-                {
-                    "definition": definition,
-                    "unit": unit,
-                    "platform": platform,
-                    "account_id": account,
-                    "sample_size": len(observed) + len(controls),
-                    "observed": [v["id"] for v in observed],
-                    "controls": [v["id"] for v in controls],
-                }
-            )
+            comparisons.append({
+                **key._asdict(),
+                "sample_size": len(observed) + len(controls),
+                "missing": readings.missing,
+                "observed": observed,
+                "controls": controls,
+            })
     return comparisons
 
 
@@ -125,16 +98,26 @@ def comparable_refs(prior, refs, measure):
                 ]
         return []
     if "trial_task" in prior:
-        return [
-            key
-            for key in refs
-            if measure[key].get("content_id") in prior.get("trial_subjects", [])
-            and measure[key].get("platform") == prior["platform"]
-            and type(measure[key].get("value")) in (float, int)
-            and measure[key].get("definition")
-            and (measure[key].get("day") or "") >= prior.get("started", "")[:10]
-        ]
+        return _platform_refs(prior, refs, measure)
     return refs
+
+
+def _platform_refs(prior, refs, measure):
+    selected = Readings()
+    keys = set()
+    for identity in dict.fromkeys(refs):
+        row = measure[identity]
+        content = row.get("content_id")
+        key = basis(row)
+        if (not key or content not in prior.get("trial_subjects", []) or key.platform != prior["platform"]
+                or key.account_id != prior.get("trial_accounts", {}).get(content)
+                or not numeric(row.get("value")) or (row.get("day") or "") < prior.get("started", "")[:10]):
+            return []
+        keys.add(key)
+        selected.add(row)
+    if len(keys) != 1 or len(selected.valid) != len(set(refs)):
+        return []
+    return [r["id"] for r in selected.valid.values()]
 
 
 def learning_history(db, business, key):
@@ -174,6 +157,8 @@ def weekly(store, day, metrics, proposal):
         or not all(isinstance(k, str) and k in material for k in refs)
     ):
         return
+    if any(not basis(material[k]) for k in refs):
+        return
     fields = ("judgment", "next_action", "reconsider_if")
     if not all(
         isinstance(proposal.get(k), str) and proposal[k].strip() for k in fields
@@ -202,7 +187,8 @@ def weekly(store, day, metrics, proposal):
                 "topic_id": store.scope["id"],
                 "topic": store.scope["name"],
                 **{k: proposal[k][:500] for k in fields},
-                "evidence": [material[k] for k in refs[:6]],
+                "evidence": [{field: value for field, value in material[k].items() if field != "publication_key"}
+                             for k in dict.fromkeys(refs[:6])],
             },
         )
 
@@ -237,8 +223,10 @@ def report_lines(store, day):
             if topic.get("feedback"):
                 lines.append(topic["feedback"])
             lines.extend(
-                f"{s['dimension']} · {s['name']} 近七日篇均 {s['value']}{s['unit']}，样本 {s['samples'][1]} 篇"
-                for s in topic["signals"]
+                f"{s['dimension']} · {s['platform']} {s.get('account_id', '')} · {s['name']}（{s['definition']}，"
+                f"观察 {s['window_hours']} 小时）近七日篇均 {s['value']}{s['unit']}，"
+                f"样本 {s['samples'][1]} 篇，缺失 {s['missing'][1]} 篇"
+                for s in topic["signals"] if s.get("window_hours") and s.get("value") is not None
             )
     for item in decisions:
         lines.extend(
@@ -267,13 +255,7 @@ def record_outcome(row, prior, measures, day):
         sample_ids = comparison["observed"] + comparison["controls"]
         if used.intersection(sample_ids):
             continue
-        current = [measures[k] for k in sample_ids]
-        if any(
-            not v.get("day") or v["day"] > day or v["day"] < trial["start"]
-            for v in current
-        ):
-            continue
-        if previous and min(v["day"] for v in current) <= previous[-1]["day"]:
+        if not comparable_sample(comparison, measures, trial, previous, day):
             continue
         outcome = mean(measures[k]["value"] for k in comparison["observed"])
         baseline = mean(measures[k]["value"] for k in comparison["controls"])
@@ -288,6 +270,9 @@ def record_outcome(row, prior, measures, day):
             {
                 "day": day,
                 "metric_ids": sample_ids,
+                "window_hours": comparison["window_hours"],
+                "samples": [len(comparison["observed"]), len(comparison["controls"])],
+                "missing": comparison.get("missing", 0),
                 "value": round(outcome, 3),
                 "baseline": round(baseline, 3),
                 "result": label,
@@ -298,11 +283,7 @@ def record_outcome(row, prior, measures, day):
             }
         )
         row["observations"] = previous[-8:]
-        recent = previous[-2:]
-        if len(recent) == 2 and all(
-            recent[0].get(k,"") == recent[1].get(k,"")
-            for k in ("result", "unit", "definition", "platform","account_id")
-        ):
+        if consistent(previous):
             positive = trial.get("direction", "higher")
             row["guidance"] = (
                 "observe"
@@ -342,5 +323,5 @@ def lessons(store, day):
             "guidance": r["guidance"],
             "observations": r["observations"][-2:],
         }
-        for r in rows
+        for r in rows if consistent(r.get("observations", []))
     ]

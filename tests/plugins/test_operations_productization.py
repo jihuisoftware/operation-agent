@@ -41,6 +41,8 @@ def metric(content, day, value):
         name="有效评论",
         day=day,
         definition="发布后24小时",
+        window_hours=24,
+        account_id="shop",
         unit="次",
         content_id=content,
         platform="xiaohongshu",

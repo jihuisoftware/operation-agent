@@ -1,7 +1,7 @@
 import { Button, formatTimestampMinute, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import {BusinessByline} from './assistant-avatar'
 import { useEffect, useState } from 'react'
 
+import {BusinessByline} from './assistant-avatar'
 import { ReportCard } from './report-card'
 import { ReportDateCalendar } from './report-date-calendar'
 import type { RecordRow } from './types'
@@ -16,7 +16,7 @@ interface Daily extends RecordRow {
   headline?: string
   blockers?: { title: string; detail: string }[]
   follow_up?: { id: string; kind: string; state: string }[]
-  effect_review?: { suggestions: { text: string; name: string; definition: string; unit: string; evidence: Evidence[] }[]; reason: string }
+  effect_review?: { suggestions: { text: string; name: string; definition: string; unit: string; window_hours?: number; sample_size?: number; missing?: number; platform?: string; account_id?: string; evidence: Evidence[] }[]; reason: string }
 }
 interface History { days: string[]; versions: Version[]; report: Daily | null }
 const kinds = { daily: '日常运营', manual: '手动执行', debug: '调试记录' }
@@ -48,7 +48,7 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
     <header className="flex flex-wrap items-center gap-3">
       <Button onClick={() => go('/overview')} variant="ghost">返回首页</Button>
       <h1 className="text-xl font-semibold">日报与复盘</h1>
-      {business && <BusinessByline ctx={ctx} businessId={business.id}/>}
+      {business && <BusinessByline businessId={business.id} ctx={ctx}/>}
       {topic && business && <span>{business.name} / {topic.name}</span>}
       <Button onClick={() => setRevision(n => n + 1)} variant="ghost">刷新</Button>
     </header>
@@ -95,6 +95,10 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
       {row.effect_review && <section className="space-y-2"><h2 className="font-semibold">效果复盘</h2>
         {row.effect_review.suggestions.length ? row.effect_review.suggestions.map((s, i) => <details key={i}>
           <summary>{s.text}</summary>
+          <p>{s.platform} {s.account_id} · {s.window_hours ? `观察 ${s.window_hours} 小时` : '观察时长未记录'}
+            {s.sample_size !== undefined && ` · 有效 ${s.sample_size} 篇`}
+            {s.missing !== undefined && ` · 缺失 ${s.missing} 篇`}
+          </p>
           <ul>{s.evidence.map(e => <li key={e.id}>{e.title ? <Button onClick={() => go('/content?tab=drafts&record=' + encodeURIComponent(e.content_id))} variant="link">{e.title}</Button> : e.content_id} · {s.name} {e.value} {s.unit} · {e.source}（{s.definition}，{e.id}）</li>)}</ul>
         </details>) : <p>{row.effect_review.reason}。 {!business?.archived && !topic?.archived && <Button onClick={() => go('/materials?tab=business&import=metrics')} variant="link">导入指标</Button>}</p>}
       </section>}
