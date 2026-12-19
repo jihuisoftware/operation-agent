@@ -1,9 +1,12 @@
 import { runReadSearch } from './read-search'
 import type { Guest } from './types'
 
-export interface SearchRule {
+export interface SearchEntry {
   path: string
   parameter: string
+}
+
+export interface SearchRule extends SearchEntry {
   layout: 'article' | 'list'
 }
 
@@ -29,8 +32,8 @@ export class SearchDrift extends Error {
 
 class UnexpectedPage extends Error {}
 
-const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
-const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
+export const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
+export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
 export function validKeyword(value: string) {
   return /^[a-zA-Z0-9一-鿿 ]{1,40}$/.test(value.trim())
@@ -43,7 +46,7 @@ export function validateRule(rule: SearchRule) {
   }
 }
 
-function locationOf(page: LessonPage, home = false) {
+export function locationOf(page: LessonPage, home = false) {
   page.assertCurrent()
   const url = new URL(page.guest.getURL())
 
@@ -75,10 +78,14 @@ function visibleLink(link: Element, origin: string) {
   return match[1] + '_' + match[2]
 }
 
-function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink) {
-  if (location.origin !== expectedOrigin || location.pathname !== path || location.hash || document.querySelector(
-    'iframe,dialog[open],[role="dialog"],[contenteditable="true"],input[type="password"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"],[data-captcha],form[method="post" i]'
-  )) { return null }
+export function publicContext(expectedOrigin: string, path: string) {
+  return location.origin === expectedOrigin && location.pathname === path && !location.hash && !document.querySelector(
+    'iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),input[type="password"],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i],[data-captcha],form[method="post" i]'
+  )
+}
+
+function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink, allowed: typeof publicContext) {
+  if (!allowed(expectedOrigin, path)) { return null }
 
   const roots = document.querySelectorAll('main,[role="main"]')
 
@@ -112,7 +119,7 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
 async function observe(page: LessonPage, inspect: boolean) {
   const url = locationOf(page, !inspect)
 
-  const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${JSON.stringify(page.origin)},${JSON.stringify(url.pathname)},${inspect},${visibleLink.toString()})`).catch(() => {
+  const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${JSON.stringify(page.origin)},${JSON.stringify(url.pathname)},${inspect},${visibleLink.toString()},${publicContext.toString()})`).catch(() => {
     throw new Error('当前页面无法读取，请返回公开搜索页再试')
   })
 
@@ -137,6 +144,8 @@ function resultIds(result: unknown) {
 
 export async function demonstrateSearch(page: LessonPage) {
   const { url, result } = await observe(page, true)
+
+  if (result.layout === 'empty') { throw new Error('没有可用于学习的结果，请换一个公开关键词后再试') }
   const rule: SearchRule = { path: url.pathname, parameter: [...url.searchParams.keys()][0], layout: result.layout }
   validateRule(rule)
 
@@ -160,6 +169,24 @@ async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string)
   }
 }
 
+export async function navigateSearch(page: LessonPage, entry: SearchEntry, keyword: string) {
+  if (!paths.includes(entry.path) || !parameters.includes(entry.parameter) || !validKeyword(keyword)) {
+    throw new Error('搜索路径或关键词无效')
+  }
+
+  const target = new URL(entry.path, page.origin)
+  target.searchParams.set(entry.parameter, keyword.trim())
+  page.assertCurrent()
+  const stop = () => page.guest.stop?.()
+  page.signal?.addEventListener('abort', stop, { once: true })
+
+  try { await page.guest.loadURL(target.href) } catch {
+    throw new Error('搜索页未能打开，请检查连接和平台地址')
+  } finally {
+    page.signal?.removeEventListener('abort', stop)
+  }
+}
+
 export async function replaySearch(page: LessonPage, rule: SearchRule, word: string) {
   validateRule(rule)
 
@@ -172,18 +199,7 @@ export async function replaySearch(page: LessonPage, rule: SearchRule, word: str
       const { result: before } = await observe(page, false)
 
       if (before.safe !== true) { throw new Error('页面状态不明，已停止') }
-      const target = new URL(rule.path, page.origin)
-      target.searchParams.set(rule.parameter, keyword)
-      page.assertCurrent()
-
-      const stop = () => page.guest.stop?.()
-      page.signal?.addEventListener('abort', stop, { once: true })
-
-      try { await page.guest.loadURL(target.href) } catch {
-        throw new Error('搜索页未能打开，请检查连接和平台地址')
-      } finally {
-        page.signal?.removeEventListener('abort', stop)
-      }
+      await navigateSearch(page, rule, keyword)
 
       return verifyResult(page, rule, keyword)
     }

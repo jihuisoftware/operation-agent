@@ -27,6 +27,7 @@ _FIELDS = {
     "status": set(), "save": {"revision", "rule"}, "disable": {"revision"},
     "begin": {"revision", "mode", "keyword"}, "finish": {"revision", "attempt", "ids"},
     "cancel": {"revision", "attempt"}, "drift": {"revision", "attempt", "reason"},
+    "probe": {"revision", "entry", "keyword"}, "suggest": {"revision", "attempt", "rule", "count"},
     "history": set(), "replace": {"revision", "rule"}, "restore": {"revision", "version"},
 }
 _CONTEXT = {"action", "site", "account", "worker", "epoch"}
@@ -70,17 +71,27 @@ def _digest(salt, value):
     return hashlib.sha256((salt + value).encode()).hexdigest()
 
 
-def _begin(store, db, body, lesson, window):
+def _input(body, lesson):
+    keyword = SearchRequest(body["keyword"], 5).keyword
+    if not re.fullmatch(r"[a-zA-Z0-9一-鿿 ]{1,40}", keyword):
+        raise ValueError("请使用不超过 40 字的普通中英文关键词")
+    if body["action"] == "probe":
+        if lesson.get("rule") or lesson.get("suspended"):
+            raise ValueError("已有规则，请通过重新示范修改")
+        # Discovery only checks the chosen route. Its keyword never enters the trial ledger.
+        return {"entry": versions.validate_entry(body["entry"])}
     mode = "search" if lesson["passes"] == 2 else "trial"
     if not lesson.get("rule") or body["mode"] != mode:
         raise ValueError("请先确认示范并按顺序完成两次试跑")
     versions.validate_rule(lesson["rule"])
-    keyword = SearchRequest(body["keyword"], 5).keyword
-    if not re.fullmatch(r"[a-zA-Z0-9一-鿿 ]{1,40}", keyword):
-        raise ValueError("请使用不超过 40 字的普通中英文关键词")
     word = _digest(lesson["salt"], keyword.casefold())
     if word == lesson.get("word"):
         raise ValueError("请换一个关键词完成第二次试跑")
+    return {"word": word}
+
+
+def _begin(store, db, body, lesson, window):
+    binding = _input(body, lesson)
     attempt = "lesson-" + uuid.uuid4().hex
     command = {"id": attempt, "kind": "search_lesson", "expires": time.time() + 30}
     try:
@@ -89,8 +100,8 @@ def _begin(store, db, body, lesson, window):
         raise ValueError(str(exc)) from exc
     if not claimed:
         raise ValueError("该账号正在执行其他任务，请稍后再试")
-    lesson["pending"] = {"id": attempt, "window": window, "word": word}
-    return attempt
+    lesson["pending"] = {"id": attempt, "window": window, **binding}
+    return {"attempt": attempt, **(binding if "entry" in binding else {})}
 
 
 def _finish(store, db, body, lesson, window):
@@ -102,15 +113,26 @@ def _finish(store, db, body, lesson, window):
                        (body["account"], store.scope["id"], body["worker"], pending["id"])).fetchone()
     if not owner:
         raise ValueError("搜索已由其他窗口接管")
-    if body["action"] in ("finish", "drift"):
+    if body["action"] != "cancel":
+        if ("entry" in pending) != (body["action"] == "suggest"):
+            raise ValueError("搜索回执与本次操作不匹配")
         if owner[0] <= time.time() or pending["window"] != window:
             raise ValueError("搜索窗口已变化，请重新试跑")
         if body["action"] == "drift":
             versions.suspend(lesson, body["reason"])
+        elif body["action"] == "suggest":
+            _check_suggestion(body, pending["entry"])
         else:
             _record(lesson, body["ids"], pending)
     release_account(store, db, pending["id"], body["worker"])
     del lesson["pending"]
+
+
+def _check_suggestion(body, entry):
+    rule = versions.validate_rule(body["rule"])
+    if (any(rule[key] != value for key, value in entry.items())
+            or type(body["count"]) is not int or not 1 <= body["count"] <= 5):
+        raise ValueError("结果未匹配已确认的搜索入口，未生成候选步骤")
 
 
 def _record(lesson, ids, pending):
@@ -144,6 +166,7 @@ def _change(store, db, body, lesson, window, key):
     if action == "save":
         if lesson.get("rule") or lesson.get("suspended"):
             raise ValueError("已有规则，请在重新示范后确认修改")
+        versions.require_idle(db, key, lesson)
         lesson.update(rule=versions.validate_rule(body["rule"]), salt=uuid.uuid4().hex, version=1)
         return True
     if action in ("replace", "restore"):
@@ -178,10 +201,12 @@ def request(store, body):
         elif action != "status":
             if type(body["revision"]) is not int or body["revision"] != revision:
                 raise ValueError("搜索规则已变化，请重新打开学习搜索")
-            if action == "begin":
-                response["attempt"] = _begin(store, db, body, lesson, window)
+            if action in ("begin", "probe"):
+                response.update(_begin(store, db, body, lesson, window))
             elif _change(store, db, body, lesson, window, key):
                 revision += 1
+            if action == "suggest":
+                response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
             db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                           ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                        (*key, revision, json.dumps(lesson)))

@@ -1091,3 +1091,86 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   expect(panel.queryByRole('button', { name: '仅搜索一次' })).toBeNull()
   expect(guest.loadURL).toHaveBeenCalledTimes(1)
 })
+
+it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
+  const origin = 'https://books.example'
+  const page = { id: 'manual-explore', name: '站内检索', url: origin + '/' }
+  const selected = { business_id: 'b', topic_id: 't' }
+
+  const state = { ...catalog, current_business_id: 'b', run_epoch: 8, selection: selected,
+    accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
+
+  const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
+  const rule = { ...entries[1], layout: 'article' }
+  const empty = { origin, rule: null, passes: 0, revision: 0 }
+  let permit!: () => void
+  const actions: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path === '/workspaces') { return state }
+
+    if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
+    const body = options!.body!
+    actions.push(body)
+
+    switch (body.action) {
+      case 'probe':
+        await new Promise<void>(resolve => { permit = resolve })
+
+        return { ...empty, entry: entries[1], attempt: 'discovery' }
+
+      case 'suggest': return { ...empty, suggestion: { rule, count: 1 } }
+
+      case 'save': return { ...empty, revision: 1, version: 1, rule }
+
+      default: return empty
+    }
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await waitFor(() => expect(Object.values($workspaces.get())[0]?.selected).toEqual(selected))
+  act(() => { $loginRequest.set({ owner: workerOwner, platform: page.id, url: page.url, openOnly: true, id: 'explore' }) })
+  const frame = await screen.findByRole('region', { name: '站内检索页面' })
+  await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
+  const guest = frame.querySelector('webview') as Guest
+  const panel = within(frame)
+  let url = page.url
+  guest.getURL = () => url
+  guest.loadURL = vi.fn(async next => { url = next })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
+    .mockResolvedValueOnce({ layout: 'article', ids: ['post_test'] })
+  fireEvent(guest, new Event('dom-ready'))
+  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.click(await panel.findByRole('button', { name: '查找搜索入口' }))
+  const second = await panel.findByRole('button', { name: '/find · 参数 keyword' })
+  expect(panel.queryByLabelText('探索关键词')).toBeNull()
+  expect(actions.map(item => item.action)).toEqual(['status', 'status'])
+  fireEvent.click(second)
+  fireEvent.change(panel.getByLabelText('探索关键词'), { target: { value: 'books' } })
+  expect(panel.getByText(origin + '/find?keyword=books')).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: '允许本次探索' }))
+  expect(guest.loadURL).not.toHaveBeenCalled()
+  expect(actions.at(-1)).toMatchObject({ action: 'probe', entry: entries[1], revision: 0, keyword: 'books' })
+
+  if (mode === 'reload') { fireEvent(guest, new Event('did-start-navigation')) }
+
+  if (mode === 'pause') { fireEvent.click(panel.getByRole('button', { name: '丢弃示范' })) }
+  await act(async () => permit())
+
+  if (mode !== 'confirm') {
+    expect(guest.loadURL).not.toHaveBeenCalled()
+    expect(actions.at(-1)).toMatchObject({ action: 'cancel', attempt: 'discovery' })
+    expect(panel.queryByRole('button', { name: '确认步骤' })).toBeNull()
+
+    return
+  }
+
+  const approve = await panel.findByRole('button', { name: '确认步骤' })
+  expect(guest.loadURL).toHaveBeenCalledExactlyOnceWith(origin + '/find?keyword=books')
+  expect(actions.at(-1)).toMatchObject({ action: 'suggest', rule, count: 1 })
+  expect(JSON.stringify(actions)).not.toContain('post_test')
+  expect(panel.queryByLabelText('搜索关键词')).toBeNull()
+  fireEvent.click(approve)
+  await panel.findByText(/版本 1 · 试跑已通过 0\/2 次/)
+  expect(actions.at(-1)).toMatchObject({ action: 'save', rule })
+})

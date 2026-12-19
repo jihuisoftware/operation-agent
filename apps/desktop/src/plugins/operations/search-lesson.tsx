@@ -2,7 +2,9 @@ import { Button, ConfirmDialog, host, Input, type PluginContext, useValue } from
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { LoginOwner } from './login-state'
-import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
+import { type DiscoveryProps, SearchDiscoveryPanel } from './search-discovery-panel'
+import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -27,6 +29,8 @@ interface Lesson {
   passes: number
   revision: number
   attempt?: string
+  entry?: SearchEntry
+  suggestion?: Awaited<ReturnType<typeof demonstrateSearch>>
   version?: number
   restored_from?: number
   blocked?: keyof typeof driftLabels
@@ -179,12 +183,67 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     })
   }
 
+  async function recheck(reader: LessonPage) {
+    const latest = await api('status')
+    reader.assertCurrent()
+
+    if (latest.revision !== lesson?.revision) { throw new Error('规则已变化，请重新打开学习搜索') }
+  }
+
+  const scan: DiscoveryProps['scan'] = ready => {
+    void task(async reader => {
+      await recheck(reader)
+      const found = await discoverEntries(reader)
+      reader.assertCurrent()
+      ready(found)
+    })
+  }
+
+  function hold(work: Work, attempt: string, revision: number) {
+    work.cancel = () => {
+      work.cancel = undefined
+      void api('cancel', { revision, attempt }).catch(() => { /* bounded lease expires independently */ })
+    }
+  }
+
+  const probe: DiscoveryProps['probe'] = (found, entry, keyword, checkHome) => {
+    if (!lesson || lesson.rule) { return }
+    const { revision } = lesson
+    void task(async (reader, work) => {
+      const permit = await api('probe', { revision, entry, keyword })
+      const attempt = permit.attempt
+
+      if (!attempt) { throw new Error('未取得本次探索许可') }
+      hold(work, attempt, revision)
+
+      try {
+        reader.assertCurrent()
+
+        if (permit.revision !== revision || !permit.entry || !sameEntry(permit.entry, entry)) {
+          throw new Error('搜索入口已变化，请重新查找')
+        }
+
+        const result = await probeEntry(reader, found, entry, keyword, checkHome)
+        reader.assertCurrent()
+        const reply = await api('suggest', { revision, attempt, ...result })
+        work.cancel = undefined
+        reader.assertCurrent()
+
+        if (reply.revision !== revision || !reply.suggestion || !sameEntry(reply.suggestion.rule, entry) ||
+          reply.suggestion.rule.layout !== result.rule.layout || reply.suggestion.count !== result.count) {
+          throw new Error('候选步骤与本次结果不一致，请手动示范')
+        }
+
+        setSample(result)
+      } finally {
+        work.cancel?.()
+      }
+    })
+  }
+
   function demonstrate() {
     void task(async reader => {
-      const latest = await api('status')
-      reader.assertCurrent()
-
-      if (latest.revision !== lesson?.revision) { throw new Error('规则已变化，请重新打开学习搜索') }
+      await recheck(reader)
       const result = await demonstrateSearch(reader)
       reader.assertCurrent()
       setSample(result)
@@ -201,10 +260,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
       if (!attempt || !permit.rule) { throw new Error('未取得本次搜索许可') }
 
-      work.cancel = () => {
-        work.cancel = undefined
-        void api('cancel', { revision, attempt }).catch(() => { /* bounded lease expires independently */ })
-      }
+      hold(work, attempt, revision)
 
       try {
         reader.assertCurrent()
@@ -248,6 +304,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
       </div>
       <LessonSteps busy={busy} change={change} demonstrate={demonstrate} discard={() => setSample(undefined)}
+        discovery={{ busy, guest, origin, scan, probe }}
         lesson={lesson} sample={sample} />
       {lesson.rule && !sample && !lesson.blocked && <>
         <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
@@ -265,6 +322,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 }
 
 interface StepsProps {
+  discovery: DiscoveryProps
   busy: boolean
   lesson: Lesson
   sample?: Awaited<ReturnType<typeof demonstrateSearch>>
@@ -273,14 +331,15 @@ interface StepsProps {
   demonstrate: () => void
 }
 
-function LessonSteps({ busy, lesson, sample, change, discard, demonstrate }: StepsProps) {
+function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, discovery }: StepsProps) {
   const rule = sample?.rule || lesson.rule
 
   return <>
     {lesson.blocked && <p role="alert">已暂停 · {driftLabels[lesson.blocked]}。请手动搜索后重新识别，或检查历史版本。</p>}
     {lesson.restored_from && <p>步骤来自版本 {lesson.restored_from}，验证记录与原版本分开。</p>}
     {!rule && <>
-      <p>请在下方网站手动搜索一个公开词语，再点识别。仅此时检查网址结构与公开结果链接。不会读取输入框、保存示范词或调用模型。</p>
+      <SearchDiscoveryPanel {...discovery} />
+      <p>也可以在下方网站手动搜索一个公开词语，再识别网址结构和公开结果链接。不会读取输入框内容、保存示范词或调用模型。</p>
       <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
     </>}
     {sample && lesson.rule && <p>原步骤 · {describeRule(lesson.rule)}</p>}
@@ -292,7 +351,10 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate }: Ste
           <Button disabled={busy} onClick={() => change('replace')} size="sm">保存为新版本并重新验证</Button>
           <Button disabled={busy} onClick={() => discard()} size="sm" variant="ghost">放弃修改</Button>
         </>
-        : <Button disabled={busy} onClick={() => change('save')} size="sm">确认步骤</Button>}
+        : <>
+          <Button disabled={busy} onClick={() => change('save')} size="sm">确认步骤</Button>
+          <Button disabled={busy} onClick={discard} size="sm" variant="ghost">重新选择入口</Button>
+        </>}
     </>}
     {lesson.rule && !sample && <>
       <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">重新识别当前页</Button>

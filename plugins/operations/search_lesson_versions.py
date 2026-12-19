@@ -12,12 +12,19 @@ CREATE TABLE IF NOT EXISTS search_lesson_versions(
 REASONS = ("layout", "target", "ambiguous")
 
 
+def validate_entry(entry):
+    if (not isinstance(entry, dict) or entry.keys() != {"path", "parameter"}
+            or entry["path"] not in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
+            or entry["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")):
+        raise ValueError("仅支持单参数公开搜索入口")
+    return entry
+
+
 def validate_rule(rule):
     if (not isinstance(rule, dict) or rule.keys() != {"path", "parameter", "layout"}
-            or rule["path"] not in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
-            or rule["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")
             or rule["layout"] not in ("article", "list")):
         raise ValueError("仅支持已示范的单参数公开搜索页和明确的结果列表")
+    validate_entry({"path": rule["path"], "parameter": rule["parameter"]})
     return rule
 
 
@@ -64,15 +71,20 @@ def _prior(db, key, version):
     return prior["rule"]
 
 
-def revise(db, key, body, lesson):
-    previous = public(lesson)
-    if not previous["rule"]:
-        raise ValueError("请先示范搜索")
+def require_idle(db, key, lesson):
     pending = lesson.get("pending")
     if pending and db.execute("""SELECT 1 FROM directory.account_leases
             WHERE topic_id=? AND account_id=? AND command_id=? AND expires>?""",
                               (key[0], key[1], pending["id"], time.time())).fetchone():
         raise ValueError("请等待当前搜索结束或暂停后再修改规则")
+    lesson.pop("pending", None)
+
+
+def revise(db, key, body, lesson):
+    previous = public(lesson)
+    if not previous["rule"]:
+        raise ValueError("请先示范搜索")
+    require_idle(db, key, lesson)
     if body["action"] == "restore":
         candidate = _prior(db, key, body["version"])
     else:

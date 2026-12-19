@@ -239,3 +239,62 @@ def test_legacy_verified_lesson_is_archived_without_private_state_or_invented_da
     with directory.connection() as db:
         for row in db.execute("SELECT snapshot FROM search_lesson_versions"):
             assert "salt" not in row[0] and "pending" not in row[0]
+
+
+def test_discovery_returns_only_a_candidate_and_never_counts_as_a_trial(lesson):
+    call, directory, _, client, base, scope = lesson
+    entry = {"path": "/find", "parameter": "keyword"}
+    candidate = {**entry, "layout": "list"}
+    probe = {"revision": 0, "keyword": "公开测试", "entry": entry}
+    started = call("probe", **probe)
+    assert started["entry"] == entry and started["rule"] is None
+    attempt = started["attempt"]
+    with directory.connection() as db:
+        assert db.execute("SELECT command_id FROM account_leases").fetchone()[0] == attempt
+        assert "公开测试" not in db.execute("SELECT data FROM search_lessons").fetchone()[0]
+    call("probe", code=400, **probe)
+    call("save", revision=0, rule=RULE, code=400)
+    call("finish", revision=0, attempt=attempt, ids=["ok"], code=400)
+    call("drift", revision=0, attempt=attempt, reason="layout", code=400)
+    observed = {"revision": 0, "attempt": attempt, "rule": candidate, "count": 3}
+    for change in ({"rule": RULE}, {"rule": {**candidate, "extra": "submit"}},
+                   {"count": True}, {"count": 0}, {"count": 6}, {"worker": "other"}):
+        call("suggest", code=400, **{**observed, **change})
+    result = call("suggest", **observed)
+    assert result["suggestion"] == {"rule": candidate, "count": 3}
+    assert result["rule"] is None and result["passes"] == result["revision"] == 0
+    call("suggest", code=400, **observed)
+    assert client.get(base + "/search-lessons", params=scope).json()["items"] == []
+    assert "suggestion" not in call("status")
+    with directory.connection() as db:
+        assert not db.execute("SELECT * FROM account_leases").fetchall()
+        assert "/find" not in db.execute("SELECT data FROM search_lessons").fetchone()[0]
+    saved = call("save", revision=0, rule=candidate)
+    assert saved["passes"] == 0
+    call("begin", revision=1, mode="search", keyword="新词", code=400)
+    call("probe", code=400, **{**probe, "revision": 1})
+    trial = call("begin", revision=1, mode="trial", keyword="新词")
+    call("suggest", code=400, **{**observed, "revision": 1, "attempt": trial["attempt"]})
+    assert call("finish", revision=1, attempt=trial["attempt"], ids=["valid"])["passes"] == 1
+
+
+def test_discovery_is_bounded_to_a_foreground_get_and_rejects_stale_proposals(lesson):
+    call, directory, context, client, base, _ = lesson
+    entry = {"path": "/search", "parameter": "q"}
+    probe = {"revision": 0, "keyword": "test", "entry": entry}
+    for fields in ({"entry": None}, {"keyword": "a&post=1"}, {"entry": {**entry, "method": "post"}},
+                   {"entry": {**entry, "path": "/login"}}, {"entry": {**entry, "parameter": "password"}},
+                   {"entry": {**entry, "path": "https://other.example/search"}}, {"worker": "unknown"},
+                   {"entry": RULE}, {"revision": False}):
+        call("probe", code=400, **{**probe, **fields})
+    first = call("probe", **probe)["attempt"]
+    with directory.connection() as db:
+        db.execute("UPDATE read_endpoints SET seen=0")
+    body = {"worker": context["worker"], "account_id": context["account"], "read_protocol": 2, "busy": True}
+    assert client.post(base + "/worker/poll", json=body).json()["read_endpoint"]["generation"] > 1
+    call("suggest", revision=0, attempt=first, rule=RULE, count=1, code=400)
+    call("cancel", revision=0, attempt=first)
+    second = call("probe", **probe)["attempt"]
+    call("cancel", revision=0, attempt=first, code=400)
+    call("suggest", revision=0, attempt=first, rule=RULE, count=1, code=400)
+    assert call("suggest", revision=0, attempt=second, rule=RULE, count=1)["suggestion"]["rule"] == RULE
