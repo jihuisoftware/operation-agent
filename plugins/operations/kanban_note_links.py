@@ -1,6 +1,6 @@
 """Resolve a collected note in the profile and business that supplied the receipt."""
 import json
-from .kanban_collection import note_link
+from .execution.xhs_read import note_link
 from .workspaces import Workspaces
 
 

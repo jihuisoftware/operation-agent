@@ -36,7 +36,13 @@ def browser(store, kind, payload, action_id=None):
         if command["state"] == "done":
             if result.get("error"):
                 raise ValueError(result["error"])
-            receipt = {"count": len(result.get("items", []))} if payload.get("kind") == "dm" else result
+            if payload.get("readonly_inventory") == "xiaohongshu_collection":
+                # Keep signed navigation links and raw note text out of general task progress.
+                receipt = {"operation": payload.get("operation")}
+                if isinstance(result.get("urls"), list):
+                    receipt["count"] = len(result["urls"])
+            else:
+                receipt = {"count": len(result.get("items", []))} if payload.get("kind") == "dm" else result
             store.progress("已收到桌面执行回执", {"operation": kind, "action_id": action_id, "result": receipt})
             return result
         if command["state"] in {"cancelled", "unknown"}:

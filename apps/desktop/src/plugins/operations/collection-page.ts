@@ -1,37 +1,88 @@
 import type { BrowserExecution } from './browser-execution'
 import { READINESS_MS } from './browser-timeouts'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
+import { runReadSearch, type SearchObservation } from './read-search'
 import type { BrowserCommand } from './types'
 
-type CollectionResult = { ready?: boolean; error?: string; code?: string; urls?: string[]; state?: string; [key: string]: any }
+type CollectionResult = { observation?: SearchObservation; ready?: boolean; error?: string; code?: string; urls?: string[]; state?: string; [key: string]: any }
 
-export async function readCollection(payload: BrowserCommand['payload'], enabled: boolean, navigate: (url: string) => Promise<void>,
-  read: (operation: string, data: Record<string, unknown>) => Promise<any>, execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>) {
-  if (!payload.account_id || !enabled) { throw new BrowserReadinessError('未确认账号或未开启资料采集') }
-  const search = payload.operation === 'search'
-  const target = search
-    ? `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(payload.keyword)}` : payload.url
+interface WebReader {
+  navigate: (url: string) => Promise<void>
+  read: (operation: string, data: Record<string, unknown>) => Promise<CollectionResult>
+  execution: BrowserExecution
+  sleep?: (ms: number) => Promise<unknown>
+}
 
+const origin = 'https://www.xiaohongshu.com'
+
+function noteId(value: string) {
+  const url = new URL(value)
+  const id = url.pathname.match(/^\/(?:explore|search_result|discovery\/item)\/([a-f\d]{24})\/?$/i)?.[1]
+
+  if (url.origin !== origin || url.username || url.password || !id) {
+    throw new BrowserReadinessError('采集链接与小红书笔记不匹配')
+  }
+
+  return id.toLowerCase()
+}
+
+async function inspect(reader: WebReader, target: string, account: string, limit: number, search: boolean) {
+  const { navigate, read, execution, sleep } = reader
   await navigate(target)
-  const result: CollectionResult = await waitForRead(
-    () => read('collection', { target, account_id: payload.account_id, limit: payload.limit || 1 }),
-    value => value.ready || Boolean(value.error), READINESS_MS, search, sleep, execution
-  )
-  // On a search timeout, waitForRead returns the last observation. Interruptions still throw.
-  if (search && !result.ready && !result.error) {
-    if (result.missingToken) { throw new BrowserReadinessError('搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试', 'SEARCH_UNAVAILABLE') }
-    throw new BrowserReadinessError('等待小红书搜索结果加载超时，请刷新搜索结果后重试')
-  }
 
-  if (result.error && search) {
-    // The search action itself failed: that is a retrieval outage, not one note being restricted.
-    throw new BrowserReadinessError(result.error, result.code === 'SEARCH_UNAVAILABLE' ? 'SEARCH_UNAVAILABLE' : 'PAGE_UNAVAILABLE')
-  }
+  return waitForRead(
+    () => read('collection', { target, account_id: account, limit }),
+    value => value.ready === true || Boolean(value.error), READINESS_MS, search, sleep, execution
+  )
+}
+
+async function webSearch(reader: WebReader, payload: BrowserCommand['payload']) {
+  let urls: string[] = []
+
+  const observation = await runReadSearch({ keyword: payload.keyword, limit: payload.limit ?? 1 }, {
+    platform: 'xiaohongshu',
+    assertCurrent: () => reader.execution.assert(),
+    search: async ({ keyword, limit }) => {
+      const result = await inspect(reader, origin + '/search_result?keyword=' + encodeURIComponent(keyword), payload.account_id, limit, true)
+
+      if (result.error) {
+        throw new BrowserReadinessError(result.error, result.code === 'SEARCH_UNAVAILABLE' ? 'SEARCH_UNAVAILABLE' : 'PAGE_UNAVAILABLE')
+      }
+
+      if (!result.ready || !Array.isArray(result.urls)) {
+        if (result.missingToken) { throw new BrowserReadinessError('搜索结果卡片未带访问令牌（xsec_token），请刷新搜索结果后重试', 'SEARCH_UNAVAILABLE') }
+        throw new BrowserReadinessError('等待小红书搜索结果加载超时，请刷新搜索结果后重试')
+      }
+
+      urls = result.urls
+
+      return urls.map(noteId)
+    }
+  })
+
+  return { ready: true, urls, observation, account_id: payload.account_id }
+}
+
+export async function readCollection(payload: BrowserCommand['payload'], enabled: boolean, navigate: WebReader['navigate'],
+  read: WebReader['read'], execution: BrowserExecution, sleep?: WebReader['sleep']): Promise<CollectionResult> {
+  if (!payload.account_id || !enabled) { throw new BrowserReadinessError('未确认账号或未开启资料采集') }
+  const reader = { navigate, read, execution, sleep }
+
+  if (payload.operation === 'search') { return webSearch(reader, payload) }
+
+  if (payload.operation !== 'read') { throw new BrowserReadinessError('未知的采集操作') }
+
+  noteId(payload.url)
+  const result = await inspect(reader, payload.url, payload.account_id, 1, false)
 
   if (result.error && result.code === 'NOTE_UNAVAILABLE') {
     // One restricted note must not leave the embedded window on the platform error page.
     if (payload.fallback_url) {
-      try { await navigate(payload.fallback_url) } catch { /* the receipt still names the unreachable note */ }
+      const fallback = new URL(payload.fallback_url)
+
+      if (fallback.origin === origin && !fallback.username && !fallback.password && fallback.pathname === '/search_result') {
+        try { await navigate(payload.fallback_url) } catch { /* the receipt still names the unreachable note */ }
+      }
     }
 
     return { ...result, error: undefined, reason: result.error, state: 'unavailable', account_id: payload.account_id }
@@ -64,6 +115,7 @@ export function collectionPage(target: string, limit: number) {
     if (here.pathname !== wanted.pathname || here.searchParams.get('keyword') !== wanted.searchParams.get('keyword')) {
       return { error: '当前页面与任务的搜索词不一致', code: 'SEARCH_UNAVAILABLE' }
     }
+
     const notes = new Map<string, string>()
     let noteLinkCount = 0
 
@@ -74,15 +126,20 @@ export function collectionPage(target: string, limit: number) {
       const links = Array.from(section.querySelectorAll<HTMLAnchorElement>('a[href]'))
         .map(anchor => new URL(anchor.getAttribute('href')!, here))
         .filter(link => link.origin === here.origin && noteId(link.pathname))
+
       noteLinkCount += links.length
+
       const url = links.filter(link => link.searchParams.get('xsec_token'))
         .sort((a, b) => Number(b.pathname.startsWith('/search_result/')) - Number(a.pathname.startsWith('/search_result/')))
         .at(0)
+
       const id = url && noteId(url.pathname)
 
       if (url && id && !notes.has(id)) { notes.set(id, url.href) }
+
       if (notes.size >= limit) { break }
     }
+
     const empty = /暂无(?:相关)?(?:笔记|结果)|没有找到相关/.test(document.querySelector('.empty-container,.search-empty,.empty-result')?.textContent || '')
 
     if (!notes.size && !empty) {
@@ -95,6 +152,7 @@ export function collectionPage(target: string, limit: number) {
   if (!noteId(wanted.pathname) || noteId(here.pathname) !== noteId(wanted.pathname)) {
     return { error: '当前页面与任务的笔记链接不一致', code: 'NOTE_UNAVAILABLE' }
   }
+
   const text = document.querySelector<HTMLElement>('#detail-desc,.note-detail .desc')?.innerText?.trim() || ''
   const title = document.querySelector<HTMLElement>('#detail-title,.note-detail .title')?.innerText?.trim() || ''
 

@@ -22,12 +22,11 @@ def _next(db, *, login_only, only_read, probe_only):
     ).fetchone()
 
 
-def _refuse(store, db, row):
+def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发，请核对任务与执行器版本", code="UNSUPPORTED_COMMAND"):
     from ..store import encoded
     from ..workspace_execution import sync_actions
 
-    result = encoded({"state": "blocked", "error_code": "UNSUPPORTED_COMMAND",
-                      "error": "无法确认任务操作类型，未派发，请核对任务与执行器版本",
+    result = encoded({"state": "blocked", "error_code": code, "error": error,
                       "submitted": False, "dispatch_state": "not_started"})
     db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (result, row["id"]))
     if row["action_id"]:
@@ -48,6 +47,13 @@ def _admit(store, db, row, payload, intent, version, cfg):
     if payload_cancelled(db, row):
         cancel_commands(db, payload["manual_run_id"])
         return False
+    if intent.name == "content.collect":
+        from .xhs_read import validate_binding
+        try:
+            validate_binding(store, db, payload, cfg, version)
+        except ValueError as exc:
+            _refuse(store, db, row, error=str(exc), code="COLLECTION_CHANGED")
+            return False
     if row["action_id"]:
         action = db.execute("SELECT * FROM actions WHERE id=?", (row["action_id"],)).fetchone()
         if not action or not compatible(db, action["version"], version) or action["state"] != "queued":
@@ -83,12 +89,16 @@ def claim(store, worker, busy, *, takeover, wake_only):
             return None
         policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         cfg = json.loads(policy["data"])
-        row = _next(db, login_only=bool(task_conflict(db)), only_read=dispatch_block(store, db) is not None,
+        only_read = dispatch_block(store, db) is not None
+        row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read,
                     probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
         if not row:
             return None
         payload = json.loads(row["payload"])
         intent = intent_of(row["kind"], payload)
+        if only_read and intent and intent.name == "content.collect":
+            _refuse(store, db, row, error="网页操作已暂停，停止采集", code="COLLECTION_PAUSED")
+            return None
         if not _admit(store, db, row, payload, intent, policy["version"], cfg):
             return None
 

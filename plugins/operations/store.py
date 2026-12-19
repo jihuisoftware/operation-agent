@@ -426,7 +426,11 @@ class Store:
             blocked = block_reason(db, login_check=retry_login_check(kind, payload))
             if blocked:
                 raise StageSkipped(blocked)
-            if kind not in {'account', 'verify'}:
+            if intent.name == "content.collect":
+                from .execution.xhs_read import validate_binding
+                current = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+                payload.update(validate_binding(self, db, payload, json.loads(current["data"]), current["version"]))
+            if kind not in {'account', 'verify'} or intent.name == "content.collect":
                 from .execution_pause import guard
                 guard(self, web=True, db=db)
             db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",

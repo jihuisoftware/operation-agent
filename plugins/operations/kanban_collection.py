@@ -4,23 +4,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 import uuid
 
 from . import collection_ledger as ledger
 from .collection_revisit import save_observation
 from .execution_pause import ExecutionPaused
-from .kanban_receipts import account_problem, account_target
+from .execution.search import SearchRequest
+from .execution.xhs_account import account_problem, account_target
+from .execution.xhs_read import note_link, search_page, search_payload, search_results
 from .kanban_scope import current_task, topics
 from .outcomes import StageSkipped
 from .policy import local_day, now_iso
 from .source_documents import prepared
 from .workspace_execution import check_running
 from .workspaces import Workspaces, bind_scope
-
-HOME = 'https://www.xiaohongshu.com'
 
 
 class NoteUnavailable(ValueError):
@@ -48,20 +46,6 @@ def register(ctx):
             'business_id': {'type': 'string'}, 'topic_id': {'type': 'string'},
             'keyword': {'type': 'string', 'maxLength': 120}, 'url': {'type': 'string'},
             'limit': {'type': 'integer', 'minimum': 1, 'maximum': 5, 'default': 3}}}})
-
-
-def note_link(value):
-    parts = urlsplit(value if isinstance(value, str) else '')
-    match = re.fullmatch(r'/(explore|search_result|discovery/item)/([a-fA-F0-9]{24})/?', parts.path)
-    if parts.scheme != 'https' or parts.netloc.lower() != 'www.xiaohongshu.com' or not match:
-        raise ValueError('请在内嵌小红书中打开笔记，复制完整笔记链接')
-    note_id = match[2].lower()
-    canonical = HOME + '/explore/' + note_id
-    # Search issues its token for /search_result/<id>; replaying it as a bare /explore/<id>
-    # loses the listing context and answers 300031. Keep the entry the card was listed under.
-    path = '/search_result/' if match[1] == 'search_result' else '/explore/'
-    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k in {'xsec_token', 'xsec_source'}])
-    return canonical, HOME + path + note_id + ('?' + query if query else '')
 
 
 def check_target(db, store, target, policy):
@@ -150,19 +134,13 @@ def collect(store, task, args, results, skipped=None):
         check_target(db, store, target, policy)
     check_running(store, web=True)
     if args['action'] == 'search':
-        keyword, limit = args.get('keyword'), args.get('limit', 3)
-        if not isinstance(keyword, str) or not 0 < len(keyword.strip()) <= 120 or type(limit) is not int or not 1 <= limit <= 5:
-            raise ValueError('请输入 1 至 120 字的关键词和 1 至 5 条笔记的数量')
-        search_url = f'{HOME}/search_result?keyword={quote(keyword.strip())}'
+        request = SearchRequest(args.get("keyword"), args.get("limit", 3))
+        search_url = search_page(request)
         try:
-            response = embedded(store, policy, target, operation='search', keyword=keyword.strip(), limit=limit)
+            response = embedded(store, policy, target, **search_payload(request))
+            urls = search_results(request, response)
         except ValueError as error:
-            # A search-page/readiness failure is a retrieval outage, distinct from one restricted note.
             raise ValueError(f'小红书搜索整体不可用：{error}') from error
-        urls = response.get('urls')
-        if not isinstance(urls, list):
-            raise ValueError('小红书搜索整体不可用：内嵌窗口没有返回可核对的搜索结果')
-        urls = urls[:limit]
     elif args['action'] == 'read':
         urls, search_url = [args.get('url')], None
     else:

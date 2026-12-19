@@ -1,0 +1,25 @@
+{
+  "request": {"keyword": "手冲咖啡", "limit": 3},
+  "web": [
+    "https://www.xiaohongshu.com/search_result/abcdef012345abcdef012345?xsec_token=fixture",
+    "https://www.xiaohongshu.com/explore/abcdef012345abcdef012345?xsec_token=duplicate",
+    "https://www.xiaohongshu.com/explore/012345abcdef012345abcdef?xsec_token=second"
+  ],
+  "mobile": [
+    {"nativeId":"abcdef012345abcdef012345", "label":"手冲咖啡的水温"},
+    {"nativeId":"012345abcdef012345abcdef", "label":"手冲咖啡的研磨度"}
+  ],
+  "observation": {
+    "platform":"xiaohongshu",
+    "intent":"content.search",
+    "ids":["abcdef012345abcdef012345","012345abcdef012345abcdef"]
+  },
+  "invalid": [
+    {"keyword":" ", "limit":1},
+    {"keyword":"搜索", "limit":0},
+    {"keyword":123, "limit":1},
+    {"keyword":"搜索", "limit":6},
+    {"keyword":"搜索", "limit":true},
+    {"keyword":"搜索", "limit":1, "action":"publish"}
+  ]
+}

@@ -68,7 +68,8 @@ def handle(args, **kwargs):
 
 
 def submit(store, task, args):
-    from .kanban_receipts import sync, account_target, receipt
+    from .kanban_receipts import sync, receipt
+    from .execution.xhs_account import account_target
     from .writing_submission import submit as submit_manuscript
     board_db = str(Path(os.environ["HERMES_KANBAN_DB"]).resolve(strict=True))
     key = "kanban-publication:" + hashlib.sha256(encoded([board_db, task]).encode()).hexdigest()
