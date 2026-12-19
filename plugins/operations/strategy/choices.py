@@ -13,6 +13,8 @@ INSTRUCTION = (
     "在 reason 中说明对长期目标的影响和与保留原安排相比的代价。review_on 填复查日期 YYYY-MM-DD，"
     "reconsider_if 填何种情况需要重新考虑。counter_evidence_ids 只引用本轮与建议相反的依据 ID，没有则填空数组。"
     "遇到高风险、依据冲突或执行结果反复不佳时，提出具体的审核问题。"
+    "参考 planning_limits。needs 取 none（本地整理）、platform_account（需要小红书账号）或 manual_search（需用户手动搜索）。"
+    "未核实账号时只能建议或准备本地稿件，手动站点不能自动操作。不得推断已获发布、评论或其他授权。"
 )
 SENSITIVE = re.compile(
     "赔偿|赔付|承诺|保证|涨价|降价|预算|加投|免审|退款|保证金|品牌立场|提高频率|加大发布"
@@ -37,6 +39,7 @@ class Adjustment(BaseModel):
     risk: int = Field(default=2, ge=1, le=5)
     confidence: int = Field(default=65, ge=0, le=100)
     mode: Literal["adjust", "later", "skip"] = "adjust"
+    needs: Literal["none", "platform_account", "manual_search"] = "none"
 
 
 def opportunities(messages, metrics, prior):

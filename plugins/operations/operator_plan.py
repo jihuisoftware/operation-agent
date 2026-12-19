@@ -233,7 +233,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
     instant = datetime.now(UTC)
     operating_days = []
     first_topic = None
-    followups = []
+    followups, planning_limits = [], []
     tasks, reports, stops, drafts = [], [], [], []
     for topic in catalog["topics"]:
         if topic["business_id"] != business:
@@ -252,6 +252,11 @@ def snapshot(directory, business, day=None, *, card_only=False):
             db.execute("BEGIN")
             if not day:
                 followups.extend(pending_messages(db, store.scope))
+                if not topic["archived"]:
+                    from .planning import limits
+                    notes = limits.read(store, db).summary()
+                    if notes:
+                        planning_limits.append({"topic_id": topic["id"], "topic": topic["name"], "notes": notes})
             changes = history(db, date)
             results = activity(db, date)
             epoch = catalog["run_epoch"]
@@ -308,6 +313,8 @@ def snapshot(directory, business, day=None, *, card_only=False):
     )
     with directory.connection() as db:
         shared = plan_snapshot(db, business, min(operating_days, default=day))
+    if not day:
+        shared["planning_limits"] = planning_limits
     shared.update(
         briefing=briefing(tasks, reports),
         followups=followups,

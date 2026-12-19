@@ -1,0 +1,124 @@
+"""Daily planning can suggest work within a scope, never grant a platform permission."""
+from collections import Counter
+from dataclasses import dataclass
+import json
+
+from ..business_run import active
+from ..outcomes import StageSkipped
+from ..policy import stored_policy
+from ..session_authority import revision
+from ..web_control import account_state, scope_account
+
+
+def _state(data):
+    if data.get("blocked"):
+        return "页面已变化，需重新示范"
+    if data.get("paused"):
+        return "已停用"
+    if not data.get("rule"):
+        return "未示范"
+    return "已验证，逐次确认" if data.get("passes") == 2 else "待验证"
+
+
+def _sites(db, slot, prefix):
+    pages = db.execute(f"SELECT data FROM {prefix}preferences WHERE id=?", ("manual-platforms:" + slot,)).fetchone()
+    return [item["id"] for item in json.loads(pages[0])] if pages else []
+
+
+def _lessons(db, slot, topic):
+    sites = _sites(db, slot, "directory.")
+    if not sites:
+        return ()
+    rows = db.execute("""SELECT site,revision,data FROM directory.search_lessons
+                         WHERE topic=? AND account=?""", (topic, slot))
+    saved = {site: (version, _state(json.loads(data))) for site, version, data in rows}
+    return tuple((site, *saved.get(site, (0, "未示范"))) for site in sites)
+
+
+def _account(db, slot, prefix="directory."):
+    state = account_state(db, slot, prefix, cleanup=False)
+    row = db.execute(f"""SELECT a.identity,l.record FROM {prefix}accounts a
+        LEFT JOIN {prefix}account_logins l ON l.account_id=a.id AND l.platform='xiaohongshu'
+        WHERE a.id=?""", (slot,)).fetchone()
+    login = json.loads(row["record"]) if row["record"] else {}
+    principal = login.get("account_id") if login.get("state") == "logged_in" else ""
+    if state["held"] or state["conflict"]:
+        return "", "账号正在接管或存在冲突"
+    if not row["identity"]:
+        return "", "小红书账号未绑定"
+    if not principal or principal != row["identity"]:
+        return "", "小红书账号待核对"
+    return principal, ""
+
+
+def _changes(db, slot, business, prefix="directory."):
+    phone = db.execute(f"SELECT max(revision) FROM {prefix}phone_controls WHERE account=?", (slot,)).fetchone()
+    return revision(db, "binding", business, prefix), revision(db, "login", slot, prefix), phone[0]
+
+
+def stamp(db, business):
+    row = db.execute("SELECT account FROM businesses WHERE id=?", (business,)).fetchone()
+    if not row:
+        return ()
+    slot = row[0]
+    changes = db.execute("""SELECT l.topic,l.site,l.revision FROM search_lessons l
+        JOIN topics t ON t.id=l.topic WHERE l.account=? AND t.business_id=? AND t.archived=0
+        ORDER BY l.topic,l.site""", (slot, business))
+    return (_changes(db, slot, business, ""), _account(db, slot, ""),
+            _sites(db, slot, ""), [tuple(row) for row in changes])
+
+
+@dataclass(frozen=True)
+class Limits:
+    version: int
+    revisions: tuple
+    stopped: str
+    account: str
+    issue: str
+    lessons: tuple
+
+    def summary(self):
+        # No site IDs, URLs, keywords, credentials or account identifiers in this view.
+        result = [text for text in (self.stopped, self.issue) if text]
+        if self.lessons:
+            counts = Counter(state for _, _, state in self.lessons)
+            items = "、".join(f"{name} {count} 个" for name, count in sorted(counts.items()))
+            result.append(f"手动平台共 {len(self.lessons)} 个，{items}。只支持用户逐次确认的搜索。")
+        return result
+
+    def question(self, proposal, task):
+        if proposal.needs == "manual_search":
+            return "手动平台不能自动搜索。是否先由你核对资料，再决定如何调整？"
+        accounts = task["target"].get("accounts", {})
+        if proposal.needs == "platform_account" or "xiaohongshu" in accounts:
+            if self.issue or accounts.get("xiaohongshu", self.account) != self.account:
+                return (self.issue or "任务账号已变化") + "，是否先保留为本地建议？"
+        return ""
+
+
+def read(store, db, policy=None):
+    version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    current = stored_policy(json.loads(raw))
+    if policy is not None and policy != current:
+        raise StageSkipped("运营规则已变化，保留原计划")
+    slot = scope_account(store, db)
+    scope = store.scope
+    stopped = ""
+    if not active(store, db) or slot != scope["account"]:
+        stopped = "业务未运行或已切换，保留原计划"
+    elif not current["enabled"] or current["paused"]:
+        stopped = "主题未启用或已暂停，保留原计划"
+    account, issue = _account(db, slot)
+    if account and current["account_id"] and account != current["account_id"]:
+        account, issue = "", "小红书账号与主题设置不符"
+    return Limits(version, _changes(db, slot, scope["business_id"]), stopped, account, issue,
+                  _lessons(db, slot, scope["id"]))
+
+
+def capture(store, policy):
+    with store.connection() as db:
+        db.execute("BEGIN")
+        value = read(store, db, policy)
+    if value.stopped:
+        raise StageSkipped(value.stopped)
+    return value

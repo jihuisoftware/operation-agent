@@ -14,7 +14,11 @@ def test_study_plans_with_evidence_and_only_enrolls_after_login(tmp_path, monkey
 
     directory = Workspaces(tmp_path)
     store = directory.store()
-    _, policy = store.policy()
+    version, policy = store.policy()
+    policy.update(enabled=True, topic="宠物友好门店", goal="核对到店指南")
+    policy["modules"]["content"] = True
+    store.configure(policy, version)
+    policy = store.policy()[1]
     now = datetime.now(UTC)
     day = local_day(policy, now)
     source = store.put(

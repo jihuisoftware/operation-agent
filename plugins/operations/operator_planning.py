@@ -214,14 +214,23 @@ def inputs(store, day):
     return tasks, messages, metrics, due
 
 
-def apply(store, day, decisions, tasks, evidence, *, signals=None):
+def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None, gaps=None, source_ids=None):
     """Only the exact pending revision shown to the planner may be adjusted."""
     shown = {t["id"]: t["revision"] for t in tasks}
     changed_count = 0
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        if not active(store, db):
+        from .planning import limits
+        from .outcomes import StageSkipped
+        from .operator_learning import queue
+
+        current = limits.read(store, db)
+        if expected is not None and current != expected:
+            raise StageSkipped("经营范围、账号或平台技能已变化，保留原计划")
+        if current.stopped:
             return 0
+        if gaps:
+            queue(store, day, gaps, source_ids or set(), transaction=db)
         from .evaluation.outcomes import evaluate
 
         # The prompt may be stale. Capture undo data only from rows still eligible
@@ -235,6 +244,9 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None):
         policy_goal = db.execute("SELECT json_extract(data,'$.goal') FROM settings WHERE id=1").fetchone()[0]
         for proposal, state, alternatives in winners:
             task = requested[proposal.id]
+            if question := current.question(proposal, task):
+                state = "review"
+                proposal.question = " ".join(filter(None, [question, proposal.question]))[:240]
             changed = db.execute(
                 "UPDATE operator_tasks SET state=?,instruction=?,reason=?,revision=revision+1,updated=? "
                 "WHERE id=? AND revision=? AND state='ready' AND epoch=? AND day=? "

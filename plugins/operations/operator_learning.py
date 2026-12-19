@@ -1,6 +1,7 @@
 """Investigate one public knowledge gap per topic and day using existing budgets."""
 
 import base64
+from contextlib import nullcontext
 from datetime import date, timedelta
 from io import BytesIO
 import json
@@ -14,13 +15,14 @@ from .operator_memory import identity, records, save
 from .policy import now_iso
 
 
-def queue(store, day, gaps, source_ids):
+def queue(store, day, gaps, source_ids, *, transaction=None):
     """Model suggestions select an approved research category. Search terms come from the topic."""
     if not isinstance(gaps, list):
         return
     business = store.scope["business_id"]
-    with store.workspace.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+    with store.workspace.connection() if transaction is None else nullcontext(transaction) as db:
+        if transaction is None:
+            db.execute("BEGIN IMMEDIATE")
         if not active(store, db):
             return
         for item in gaps[:3]:

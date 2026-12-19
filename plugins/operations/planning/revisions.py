@@ -62,13 +62,14 @@ DIRECTORY = counters(
 
 
 def stamp(directory, business):
+    from . import limits
     from ..business_run import current
     from ..operator_memory import identity
 
     with directory.connection() as db:
         db.execute("BEGIN")
         version = db.execute("SELECT version FROM plan_revision").fetchone()[0]
-        inputs = [business, current(directory, db), version]
+        inputs = [business, current(directory, db), version, limits.stamp(db, business)]
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='inbound_messages'"
         ).fetchone():

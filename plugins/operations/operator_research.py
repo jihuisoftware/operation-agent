@@ -24,11 +24,15 @@ def decision_pass(store, policy, day, *, initial):
     from .operator_planning import inputs, apply
     from .business_strategy import context
     from .strategy.choices import INSTRUCTION, opportunities
-    from .planning import brief
+    from .planning import brief, limits
     from .operator_experiments import lessons
     from .operator_evidence import passages
     import json
 
+    access = limits.capture(store, policy)
+    if initial:
+        from .learning.preferences import learn_from_edits
+        learn_from_edits(store, day)
     tasks, messages, metrics, due = inputs(store, day)
     if not initial and not tasks:
         return {}, [], [], [], 0
@@ -43,6 +47,7 @@ def decision_pass(store, policy, day, *, initial):
     data = {
         "objectives":objectives(store,day),
         "operating_day": day,
+        "planning_limits": access.summary(),
         "business_plan": brief.business(context(store, day), store.scope["id"]),
         "prior_trials": lessons(store, day),
         "goal": policy["goal"],
@@ -138,11 +143,6 @@ def decision_pass(store, policy, day, *, initial):
             for r in data["metrics"]
         }
     )
-    from .operator_learning import queue
-
-    queue(
-        store, day, response.get("gaps", []), {row["id"] for row in evidence + messages}
-    )
     labels.update(
         {
             r["id"]: f"跨期试验 · {r['variable']} · {r['metric']}"
@@ -156,6 +156,9 @@ def decision_pass(store, policy, day, *, initial):
         data["tasks"],
         labels,
         signals={m["id"]: m["occurrences"] for m in messages},
+        expected=access,
+        gaps=response.get("gaps", []),
+        source_ids={row["id"] for row in evidence + messages},
     )
     brief.restrict_citations(response, data["metrics"])
     visible = {r["id"] for r in data.get("review_due", [])}
@@ -170,9 +173,6 @@ def replan(store, policy, day):
 
 def study(store, policy, day):
     from .operator_planning import retrospective
-    from .learning.preferences import learn_from_edits
-
-    learn_from_edits(store, day)
 
     response, sources, due, metrics, count = decision_pass(
         store, policy, day, initial=True

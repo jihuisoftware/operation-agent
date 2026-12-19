@@ -17,6 +17,10 @@ from plugins.operations.workspaces import Workspaces
 @pytest.fixture
 def platform(tmp_path, monkeypatch):
     store = Workspaces(tmp_path).store()
+    version, policy = store.policy()
+    policy.update(enabled=True, topic="荷兰猪", goal="准备喂养指南")
+    policy["modules"]["content"] = True
+    store.configure(policy, version)
     policy = store.policy()[1]
     source = {
         "url": "https://www.douyin.com/video/1",

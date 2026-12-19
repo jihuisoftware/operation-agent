@@ -48,6 +48,21 @@ it('a stopped business can inspect its plan without authorizing work', async () 
   expect((await screen.findByRole('button', { name: '批准执行' })).closest('fieldset')?.disabled).toBe(true)
 })
 
+it('shows current planning limits without resuming the business or enabling a lesson', async () => {
+  const rest = vi.fn().mockResolvedValue({
+    ...card,
+    active: false,
+    planning_limits: [{ topic_id: 't', topic: '咖啡店', notes: ['小红书账号未绑定', '手动平台已停用'] }]
+  })
+
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  const summary = await screen.findByText('执行条件待核对 · 1 个主题')
+  fireEvent.click(summary)
+  expect(screen.getByText('小红书账号未绑定').closest('details')?.open).toBe(true)
+  expect(screen.getByText('手动平台已停用').closest('details')?.querySelector('button')).toBeNull()
+  expect(rest).toHaveBeenCalledOnce()
+})
+
 it('keeps uncertain tasks visible and separate from closed tasks without retrying them', async () => {
   const rest = vi.fn().mockResolvedValue({ ...card, tasks: [
     { ...card.tasks[0], status: 'needs_attention', detail: '先到平台核对' },
