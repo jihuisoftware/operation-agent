@@ -1,0 +1,538 @@
+{
+  "plugin": {
+    "files": 307,
+    "lines": 38106,
+    "flat": 262,
+    "largest": [
+      [
+        627,
+        "store.py"
+      ],
+      [
+        618,
+        "assistant_tools.py"
+      ],
+      [
+        577,
+        "message_review.py"
+      ],
+      [
+        550,
+        "operator_plan.py"
+      ],
+      [
+        491,
+        "assistant_execute.py"
+      ]
+    ]
+  },
+  "dashboard": {
+    "files": 27,
+    "lines": 2141
+  },
+  "python_tests": {
+    "files": 131,
+    "lines": 20341
+  },
+  "devtools": {
+    "files": 11,
+    "lines": 1079
+  },
+  "ui_tests": {
+    "files": 83,
+    "lines": 10210
+  },
+  "ui": {
+    "files": 224,
+    "lines": 28052,
+    "flat": 190,
+    "largest": [
+      [
+        471,
+        "workspace-management.tsx"
+      ],
+      [
+        470,
+        "message-page.tsx"
+      ],
+      [
+        458,
+        "operator-tasks.tsx"
+      ],
+      [
+        450,
+        "operator-page.tsx"
+      ],
+      [
+        447,
+        "platform-candidates.tsx"
+      ]
+    ]
+  },
+  "ui_debug": {
+    "files": 12,
+    "lines": 947
+  },
+  "desktop_main": {
+    "files": 330,
+    "lines": 79011
+  },
+  "agent": {
+    "files": 399,
+    "lines": 146585
+  },
+  "gateway": {
+    "files": 444,
+    "lines": 168611
+  },
+  "cron": {
+    "files": 47,
+    "lines": 19429
+  },
+  "state": {
+    "files": 61,
+    "lines": 26622
+  },
+  "hermes_cli": {
+    "files": 768,
+    "lines": 292335
+  },
+  "tools": {
+    "files": 361,
+    "lines": 126412
+  },
+  "pm": {
+    "files": 52,
+    "lines": 12974
+  },
+  "py_all": {
+    "edges": 1749,
+    "scc_sizes": [
+      211,
+      2
+    ],
+    "fan_in": [
+      [
+        145,
+        "policy.py"
+      ],
+      [
+        118,
+        "store.py"
+      ],
+      [
+        41,
+        "content_release.py"
+      ],
+      [
+        39,
+        "business_run.py"
+      ],
+      [
+        36,
+        "execution_pause.py"
+      ],
+      [
+        34,
+        "workspace_execution.py"
+      ],
+      [
+        29,
+        "operator_memory.py"
+      ],
+      [
+        28,
+        "outcomes.py"
+      ]
+    ],
+    "fan_out": [
+      [
+        48,
+        "store.py"
+      ],
+      [
+        36,
+        "runtime.py"
+      ],
+      [
+        30,
+        "assistant_execute.py"
+      ],
+      [
+        25,
+        "dashboard/plugin_api.py"
+      ],
+      [
+        25,
+        "content.py"
+      ],
+      [
+        23,
+        "service.py"
+      ],
+      [
+        23,
+        "operator_research.py"
+      ],
+      [
+        22,
+        "content_revision.py"
+      ]
+    ],
+    "largest_scc_sample": [
+      "account_calendar.py",
+      "action_admission.py",
+      "action_history.py",
+      "agent_evidence.py",
+      "agent_tools.py",
+      "analysis_config.py",
+      "analysis_data.py",
+      "analysis_publication.py",
+      "analysis_runs.py",
+      "analysis_samples.py"
+    ]
+  },
+  "py_top": {
+    "edges": 693,
+    "scc_sizes": [],
+    "fan_in": [
+      [
+        120,
+        "policy.py"
+      ],
+      [
+        100,
+        "store.py"
+      ],
+      [
+        21,
+        "content_release.py"
+      ],
+      [
+        16,
+        "business_run.py"
+      ],
+      [
+        14,
+        "dashboard/request_errors.py"
+      ],
+      [
+        13,
+        "outcomes.py"
+      ],
+      [
+        13,
+        "operator_memory.py"
+      ],
+      [
+        12,
+        "execution_pause.py"
+      ]
+    ],
+    "fan_out": [
+      [
+        25,
+        "dashboard/plugin_api.py"
+      ],
+      [
+        10,
+        "kanban_collection.py"
+      ],
+      [
+        9,
+        "organization.py"
+      ],
+      [
+        9,
+        "learning/research.py"
+      ],
+      [
+        9,
+        "content_writer.py"
+      ],
+      [
+        8,
+        "industry.py"
+      ],
+      [
+        8,
+        "content.py"
+      ],
+      [
+        7,
+        "topics.py"
+      ]
+    ],
+    "largest_scc_sample": []
+  },
+  "scc_excluding_store.py": [
+    199,
+    2
+  ],
+  "scc_excluding_policy.py": [
+    201,
+    2
+  ],
+  "scc_excluding_policy.py_store.py": [
+    182,
+    2
+  ],
+  "py_external": {
+    "agent": 14,
+    "cron": 4,
+    "gateway": 1,
+    "hermes_cli": 13,
+    "plugins": 6,
+    "state": 4,
+    "tools": 12,
+    "pm": 0,
+    "run_agent": 1,
+    "sqlite3": 18,
+    "fastapi": 27,
+    "hermes_constants": 5
+  },
+  "routes": {
+    "get": 80,
+    "post": 88,
+    "put": 11
+  },
+  "ddl_names": 59,
+  "writer_candidates": [
+    [
+      79,
+      "objects"
+    ],
+    [
+      20,
+      "commands"
+    ],
+    [
+      20,
+      "actions"
+    ],
+    [
+      16,
+      "preferences"
+    ],
+    [
+      12,
+      "events"
+    ],
+    [
+      9,
+      "settings"
+    ],
+    [
+      9,
+      "resources"
+    ],
+    [
+      7,
+      "topics"
+    ],
+    [
+      7,
+      "leases"
+    ],
+    [
+      7,
+      "businesses"
+    ],
+    [
+      6,
+      "operator_tasks"
+    ],
+    [
+      6,
+      "account_claims"
+    ],
+    [
+      5,
+      "inbound_messages"
+    ],
+    [
+      5,
+      "collection_urls"
+    ],
+    [
+      5,
+      "account_actions"
+    ]
+  ],
+  "ts_all": {
+    "edges": 681,
+    "scc_sizes": [
+      4,
+      3,
+      2,
+      2,
+      2,
+      2
+    ],
+    "fan_in": [
+      [
+        59,
+        "types.ts"
+      ],
+      [
+        55,
+        "workspace-state.ts"
+      ],
+      [
+        20,
+        "workspace-navigation.ts"
+      ],
+      [
+        19,
+        "browser-execution.ts"
+      ],
+      [
+        18,
+        "login-state.ts"
+      ],
+      [
+        17,
+        "browser-timeouts.ts"
+      ],
+      [
+        17,
+        "blueprint-types.ts"
+      ],
+      [
+        13,
+        "asset-image.tsx"
+      ]
+    ],
+    "fan_out": [
+      [
+        28,
+        "plugin.tsx"
+      ],
+      [
+        23,
+        "worker.tsx"
+      ],
+      [
+        22,
+        "browser.ts"
+      ],
+      [
+        15,
+        "workspace-management.tsx"
+      ],
+      [
+        15,
+        "plan-editor.tsx"
+      ],
+      [
+        15,
+        "content-library.tsx"
+      ],
+      [
+        14,
+        "section-page.tsx"
+      ],
+      [
+        12,
+        "platform-pages.tsx"
+      ]
+    ],
+    "largest_scc_sample": [
+      "assistant-avatar.tsx",
+      "business-chat.tsx",
+      "workspace-navigation.ts",
+      "workspace-state.ts"
+    ]
+  },
+  "ts_static": {
+    "edges": 541,
+    "scc_sizes": [],
+    "fan_in": [
+      [
+        52,
+        "workspace-state.ts"
+      ],
+      [
+        20,
+        "workspace-navigation.ts"
+      ],
+      [
+        17,
+        "browser-timeouts.ts"
+      ],
+      [
+        13,
+        "asset-image.tsx"
+      ],
+      [
+        12,
+        "login-state.ts"
+      ],
+      [
+        11,
+        "browser-wait.ts"
+      ],
+      [
+        11,
+        "blueprint-types.ts"
+      ],
+      [
+        9,
+        "writing/navigation.ts"
+      ]
+    ],
+    "fan_out": [
+      [
+        27,
+        "plugin.tsx"
+      ],
+      [
+        21,
+        "worker.tsx"
+      ],
+      [
+        21,
+        "browser.ts"
+      ],
+      [
+        15,
+        "workspace-management.tsx"
+      ],
+      [
+        14,
+        "content-library.tsx"
+      ],
+      [
+        13,
+        "plan-editor.tsx"
+      ],
+      [
+        12,
+        "overview.tsx"
+      ],
+      [
+        11,
+        "platform-pages.tsx"
+      ]
+    ],
+    "largest_scc_sample": []
+  },
+  "ui_external": {
+    "@hermes/plugin-sdk": 165,
+    "apps/desktop/src/store/": 0,
+    "apps/desktop/src/lib/": 0,
+    "apps/desktop/src/components/": 0
+  },
+  "ui_inbound": [
+    "apps/desktop/src/plugins/kanban/collected-notes.tsx",
+    "apps/desktop/src/test-fixtures/writing/recovery-probe.ts",
+    "apps/desktop/src/test-fixtures/writing/renderer.tsx"
+  ],
+  "ui_markers": {
+    ".executeJavaScript(": 7,
+    "BrowserCommand": 16,
+    "Guest": 21,
+    "Xiaohongshu": 1,
+    "xiaohongshu": 26
+  }
+}
