@@ -9,23 +9,33 @@ export interface UsbChoice {
 }
 
 export interface UsbPhone {
+  pending?: string
   ticket: string
   name: string
   apiLevel: number
 }
 
-export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close'
+export interface PhoneAsset {
+  business: string
+  topic: string
+  digest: string
+  covers: boolean
+}
+
+export type UsbAction = 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'export' | 'verify'
 
 export interface UsbRequest {
   action: UsbAction
   profile: string
   connectionId: 'local'
   ticket?: string
+  asset?: PhoneAsset
   address?: string
   code?: string
 }
 
 export type UsbReply =
+  | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'missing' | 'cancelled'; location: string }
   | { kind: 'devices'; devices: UsbChoice[] }
   | { kind: 'connected'; phone: UsbPhone }
   | { kind: 'frame'; phone: UsbPhone; image: string; packageName: string }

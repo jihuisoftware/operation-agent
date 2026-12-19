@@ -27,9 +27,9 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
             <div className="flex flex-wrap gap-2">
               {owner.connectionId === 'local' && owner.profile && window.hermesDesktop?.androidUsb &&
                 state?.catalog?.current_business_id === business && (
-                  <AndroidUsb api={window.hermesDesktop.androidUsb}
+                  <AndroidUsb api={window.hermesDesktop.androidUsb} ctx={ctx}
                     key={JSON.stringify([platformOwner, state?.selected?.topic_id, state?.catalog?.run_epoch])}
-                    profile={owner.profile} />
+                    profile={owner.profile} scope={topic ? state.selected : undefined} />
                 )}
               {state?.selected && topic && pages.length > 0 && state.catalog?.current_business_id === business &&
                 <SearchCatalog ctx={ctx} key={JSON.stringify([platformOwner, topic.id, state.catalog?.run_epoch, pages.map(p => p.id)])}

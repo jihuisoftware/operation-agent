@@ -1,7 +1,7 @@
 /** Launch an isolated Electron shell with the production preload and IPC handler.
- * Only the device adapter and native prompt responses are simulated. */
+ * The device adapter, asset responses and native prompt responses are simulated. */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -13,6 +13,10 @@ import executablePath from 'electron'
 const root = fileURLToPath(new URL('../../apps/desktop/electron/', import.meta.url))
 const temp = await mkdtemp(path.join(tmpdir(), 'operations-usb-'))
 const main = path.join(temp, 'main.cjs')
+const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const digest = createHash('sha256').update(Buffer.from(image, 'base64')).digest('hex')
+const asset = { business: '1'.repeat(32), topic: '2'.repeat(32), digest, covers: false }
+const simulateFocus = process.argv.includes('--simulate-focus')
 const common = { bundle: true, minify: true, format: 'cjs', platform: 'node', target: 'node22', external: ['electron'] }
 let desktop
 try {
@@ -35,6 +39,14 @@ try {
             }
           },
           inspect: async () => 35,
+          screen: async () => ({ packageName: 'org.example.demo', windowId: '01' }),
+          files: {
+            write: async (device, signal, copy, bytes) => {
+              if (device.transport !== '8' || copy.digest !== '${digest}' || bytes.toString('base64') !== '${image}') throw new Error('copy')
+              globalThis.writes++
+            },
+            probe: async () => 'saved'
+          },
           validate: async () => {},
           preview: async (_device, _signal, confirm) => await confirm('org.example.demo')
             ? { image: 'synthetic-frame', packageName: 'org.example.demo' } : null
@@ -57,7 +69,23 @@ try {
         preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false
       } })
       const route = { profile: 'demo', connectionId: 'local', registryScoped: true }
-      installAndroidUsb({ rendererUrl: pathToFileURL(html).href, chatWindow: w => w === win, route: () => route })
+      globalThis.writes = 0
+      const dispatch = async (request, connection) => {
+        if (connection !== 'local' || request.profile !== 'demo' || request.method !== 'GET') throw new Error('scope')
+        if (request.path === '/api/plugins/operations/workspaces') return {
+          current_business_id: '${asset.business}', run_epoch: 1,
+          businesses: [{ id: '${asset.business}', name: '业务', paused: 0, archived: 0 }],
+          topics: [{ id: '${asset.topic}', business_id: '${asset.business}', archived: 0, name: '主题' }]
+        }
+        const query = '?business_id=${asset.business}&topic_id=${asset.topic}'
+        if (request.path === '/api/plugins/operations/library/assets' + query + '&record=${digest}') {
+          return { asset: [{ id: '${digest}', sha256: '${digest}', name: 'demo.png', authorized: true,
+            business_id: '${asset.business}', topic_id: '${asset.topic}' }] }
+        }
+        if (request.path === '/api/plugins/operations/assets/${digest}' + query) return { name: 'demo.png', data: '${image}' }
+        throw new Error('asset')
+      }
+      installAndroidUsb({ rendererUrl: pathToFileURL(html).href, chatWindow: w => w === win, route: () => route, dispatch })
       globalThis.prompts = []
       dialog.showMessageBox = async (parent, options) => {
         if (parent !== win || options.defaultId !== 0 || options.cancelId !== 0) throw new Error('invalid prompt')
@@ -66,6 +94,7 @@ try {
       }
       await win.loadFile(html)
       win.focus()
+      if (${simulateFocus}) win.isFocused = () => Boolean(globalThis.fixtureFocus)
       globalThis.dial = mode => rememberUsbDial(win.webContents, 'demo', mode)
       globalThis.dial('local')
     })
@@ -77,10 +106,24 @@ try {
   })
   const page = await desktop.firstWindow({ timeout: 12000 })
   await page.waitForFunction(() => document.title === 'USB 离线验证' && Boolean(window.hermesDesktop?.androidUsb), null, { timeout: 10000 })
-  await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus())
-  await page.waitForFunction(() => document.hasFocus(), null, { timeout: 8000 })
+  if (!simulateFocus) await desktop.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win.isVisible() && win.isFocused()) return
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Test window lacks native focus')), 8000)
+      win.once('focus', () => { clearTimeout(timer); resolve() })
+      win.show()
+      win.focus()
+    })
+  })
+  if (!simulateFocus) await page.waitForFunction(() => document.hasFocus(), null, { timeout: 8000 })
   const call = (action, fields = {}) => page.evaluate(body => window.hermesDesktop.androidUsb.invoke(body),
     { profile: 'demo', connectionId: 'local', action, ...fields })
+  if (simulateFocus) {
+    assert.equal((await call('list')).kind, 'error')
+    await desktop.evaluate(() => { globalThis.fixtureFocus = true })
+    console.log('Window focus simulated for this run, including unfocused denial')
+  }
   assert.equal((await call('list', { profile: 'different' })).kind, 'error')
   assert.equal((await call('shell')).kind, 'error')
   const list = await call('list')
@@ -97,6 +140,10 @@ try {
   assert.doesNotMatch(JSON.stringify(registered), /PRIVATE|012345|192\.168/)
   const wifi = registered.devices[0].ticket
   assert.equal((await call('open', { ticket: wifi })).phone.apiLevel, 35)
+  assert.equal((await call('export', { ticket: wifi, asset, path: '/tmp' })).kind, 'error')
+  const transfer = await call('export', { ticket: wifi, asset })
+  assert.equal(transfer.status, 'saved', JSON.stringify(transfer))
+  assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
   await page.evaluate(() => {
     window.hermesDesktop.androidUsb.onRevoked(ticket => { globalThis.revoked = ticket })
   })
@@ -105,10 +152,10 @@ try {
   assert.equal((await call('frame', { ticket: wifi })).kind, 'error')
   const known = await call('wifi')
   assert.deepEqual((await call('forget', { ticket: known.devices[0].ticket })).devices, [])
-  assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)), ['无线调试配对', '连接 Android 手机', '解除手机绑定'])
+  assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)), ['无线调试配对', '连接 Android 手机', '导出一张原图', '解除手机绑定'])
   await desktop.evaluate(() => globalThis.dial('remote'))
   assert.equal((await call('list')).kind, 'error')
-  console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, lock notification, unbind and remote denial passed')
+  console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, scoped image export, lock notification, unbind and remote denial passed')
 } finally {
   if (desktop) await desktop.close()
   await rm(temp, { recursive: true, force: true })

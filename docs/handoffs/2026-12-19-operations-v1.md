@@ -130,3 +130,14 @@
 - 先复现网络地址变更、有线身份不符及 4 项配置生命周期断言失败，再修复并增加配对中途撤销用例。最终 Vitest 覆盖运营区、USB/Wi-Fi、窗口与远程路由、连接注册、配置与变更和 preload，共 99 文件 820 项通过。桌面 typecheck、设备及变更相关模块 ESLint 和 `scripts/check --base b732a0de9d` 12 项通过。[两段离线验证](../../evals/operations_platforms/README.md)均通过，真实 ADB 客户端访问回环合成服务，真实 Electron 与沙箱 preload 使用模拟手机和确认应答。未连接真实手机或账号。
 - Node 22.23.2 使用已有 native-deps 和工作树安装戳，在独立临时目录运行 `scripts/build/desktop.mjs` 生成 Darwin arm64 桌面产物。`hermes-build.json` 的 sourceHash 为 `f83cfde72b39d2ffc9f0e5ccbff6bf7144f64048bf8611cf92f58954e7b3a583`，outputHash 为 `d4c6b037a201b4c3df5c3d71b54c5b806df7b5ebe0d0d2012bed3aa8e0c95b11`。Vite 仍提示 advancedChunks 弃用。未制作或安装 DMG。
 - 回退前需在每个配置下解除绑定，在手机上忘记该电脑，退出桌面，再整体回退主进程、preload 和界面。旧 USB 版本不读取无线登记，不执行跨通道归属限制。下一批推进受控素材传输、用户接管与手机教学。Android 真机握手、无线发现与重连、厂商标识格式、双手机、Windows、升级恢复、正式分发及 168 小时实跑仍待验。
+
+## 第十三批 · 从运营素材库导出原图并核对手机副本
+
+2026-12-19，基准 `765a795c4b`，起始工作树干净。本批交付 0.6 的单张原图人工导出。路径为「运营平台 → 连接手机 → 从素材库导出图片」，见[使用说明](../user-guide.md#导出一张原图到手机开发版)。仅开发版，未推送或发行。
+
+- [选图面板](../../apps/desktop/src/plugins/operations/android-asset.tsx)按需读取当前业务及主题的授权图片、封面与缩略图。桌面只提交设备票据、业务、主题、分类和素材摘要。[主进程](../../apps/desktop/electron/android-export.ts)复用本地配置下的私有工作区、素材列表和原图接口，确认前后复核运行轮次、业务和主题状态、授权、文件名、格式、20 MiB 上限和字节摘要。系统弹窗展示目标、业务、原图及隐私提示，默认取消。检查解锁与前台窗口、设备身份和会话归属。仅允许用户逐次发起，不给模型开放设备控制或发送能力。
+- 每次写入前在[本机登记](../../apps/desktop/electron/android-bindings.ts)中按配置及设备摘要保存随机目录编号、图片摘要和扩展名。仅向选定的传输通道写入单张原图，手机新建独立目录，经标准输入写入临时文件，核对长度与摘要后改名。主机再读一次手机计算的摘要。成功后解除待核对状态。中途断开或回执不确定时只允许在该配置重连同一手机后核对，不自动重传。目录不存在会提示可能已被移动或删除，内容不符或有残片时需手动检查。最终副本留在用户的下载目录，可能含定位信息。撤回或解绑不能删除该副本。后续自动任务仍需独立的私有暂存、租约、到期和清理机制，不能直接使用本次人工导出通道。
+- [离线验证](../../evals/operations_platforms/README.md)分开检查各段。真实 ADB 1.0.41 与仅回环合成服务验证二进制输入、一次写入和回读摘要。首轮末尾解绑触发单窗口速率上限，改为两个测试窗口分担 USB 和无线流程后通过，未调高产品限制。本地 POSIX 临时目录实测正常保存、摘要不符清理、目录冲突和拒绝覆盖。Electron 的原生焦点检查本次未通过，窗口无法取得前台焦点；显式使用 `--simulate-focus` 后确认失焦拒绝、模拟前台导出、锁屏和解绑通过，使用实际沙箱 preload 和 IPC、模拟设备、素材服务和确认回复。真实电脑前台流程及真实手机传输仍需复测。
+- Node 22.23.2 在本机以工作区安装戳和已有 native-deps 隔离构建 Darwin arm64 桌面产物，`hermes-build.json` 的 sourceHash 为 `f3cd18b0cc41ebf63c97d284b55ebfdd77b364dca5d77b347cb68806a09ea467`，outputHash 为 `13669c633b7beb817b6ecedd49b0b586c3e646ce52ca11b84b3e0fa38c827eec`。Vite 提示既有 advancedChunks 弃用。未制作安装包。
+- 最初 11 项[导出行为测试](../../apps/desktop/electron/android-export.test.ts)失败，接线后转绿，并补充业务轮次、暂停与归档、[选图和待核对交互](../../apps/desktop/src/plugins/operations/accounts.test.tsx)及[私有接口授权和作用域](../../tests/plugins/test_operations_workspace_http.py)。最终 `scripts/run_tests.sh tests/plugins/test_operations*.py` 137 文件 1,030 项通过。Vitest 覆盖运营区、手机、窗口和远程路由、连接注册、配置变更及 preload，100 文件 835 项通过。桌面 typecheck、手机与账号模块 ESLint、`scripts/check --base 765a795c4b` 12 项和差异空白检查通过。首轮代码健康检查提示 IPC 请求解析复杂度超限，已将仅需票据的动作整理为白名单并复测。
+- 回退前请在对应配置与设备核对所有未完成的导出，手动检查手机下载目录，退出桌面后再一起回退界面和 Electron。旧版本不认识待核对记录。下一批按 T06 处理用户接管、停止采样和重验，再推进受控 App 教学、任务暂存与移动端身份绑定。未验收 Android 系统命令与存储权限、厂商文件管理器、传输中断残片、授权变更与写入瞬间的竞态、双设备和 Windows。未连接实际手机、操作真实平台账号或启动长稳验收。

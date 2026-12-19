@@ -3,6 +3,7 @@ import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerMonitor, type WebContents } from 'electron'
 
 import { androidBindings } from './android-bindings'
+import type { AssetDispatch, ExportReview } from './android-export'
 import { createUsbSession, usbRequest } from './android-usb-session'
 import type { UsbReply, UsbRequest } from './android-usb-types'
 import type { WindowConnectionRoute } from './window-connection-route'
@@ -14,6 +15,7 @@ const localIdentities = new Map<string, symbol>()
 const watched = new WeakSet<WebContents>()
 
 interface UsbHost {
+  dispatch?: AssetDispatch
   rendererUrl: string
   chatWindow: (win: BrowserWindow) => boolean
   route: (id: number) => WindowConnectionRoute | null
@@ -38,7 +40,9 @@ export function rememberUsbDial(sender: WebContents | undefined, profile: string
 
 export function retireAndroidProfile(profile: string) {
   try {
-    sessions.retire(profile)
+    if (sessions.retire(profile)) {
+      dialog.showErrorBox('手机传输尚未核对', '配置已变更。请在原手机的下载目录中手动核对 Operations 文件夹，已导出的图片会保留。')
+    }
   } catch {
     // The backend has already changed the profile. Do not report that mutation as failed.
     dialog.showErrorBox('无法清理手机登记', '配置已变更，但本机手机登记未能清理。请在手机上撤销调试授权，检查本机数据后再使用原配置名。')
@@ -97,7 +101,7 @@ async function confirm(win: BrowserWindow, profile: string, name: string, signal
     detail: [
       `${name} · 当前配置 ${profile}`,
       packageName ? `前台应用 ${packageName}。请先关闭敏感内容与通知。画面只在本机短暂显示，不保存或发送给模型。`
-        : '仅检查手机连接和 Android 版本，不允许点击、输入或发布。查看画面需要另行确认。'
+        : '仅检查手机连接和 Android 版本，不允许点击、输入或发布。查看画面和导出图片需分别确认。'
     ].join('\n'),
     buttons: ['取消', packageName ? '查看一次' : '只读连接'],
     defaultId: 0, cancelId: 0, noLink: true
@@ -118,6 +122,22 @@ async function authorize(win: BrowserWindow, profile: string, action: 'pair' | '
         : '将终止应用内对此手机的读取。系统级调试授权请另在手机「无线调试」中选择此电脑并忘记设备。'
     ].join('\n'),
     buttons: ['取消', pairing ? '确认配对' : '解除绑定'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  return response.response === 1
+}
+
+async function confirmExport(win: BrowserWindow, profile: string, info: ExportReview, signal: AbortSignal) {
+  const response = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '导出一张原图', message: '仅本次允许将原图保存到手机？',
+    detail: [
+      `${info.phone} · 当前配置 ${profile}`,
+      info.workspace,
+      `${info.name} · ${info.size} 字节 · SHA-256 ${info.digest.slice(0, 12)}`,
+      info.location,
+      '原图可能含拍摄位置等信息。手机上的其他应用可能读到副本，断开或撤销授权后仍会保留。不会发布或发送给他人。'
+    ].join('\n'),
+    buttons: ['取消', '保存到手机'], defaultId: 0, cancelId: 0, noLink: true
   })
 
   return response.response === 1
@@ -145,6 +165,8 @@ export function installAndroidUsb(host: UsbHost) {
 
     return sessions.invoke({
       id: event.sender.id, current,
+      dispatch: host.dispatch,
+      confirmExport: (info, signal) => confirmExport(win, request.profile, info, signal),
       notify: ticket => {
         if (trusted(host, event, request, expected) === win) { event.sender.send('hermes:android-usb:revoked', ticket) }
       },

@@ -17830,7 +17830,7 @@ app.whenReady().then(() => {
   const rendererUrl = DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString()
   installCommandScreenshot({ rendererUrl })
   installAndroidUsb({
-    rendererUrl,
+    rendererUrl, dispatch: dispatchRegistryApiRequest,
     chatWindow: win => win === mainWindow || instanceWindows.has(win),
     route: id => windowConnectionRoutes.get(id)
   })

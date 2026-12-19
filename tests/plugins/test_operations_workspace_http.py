@@ -1,4 +1,6 @@
 """Scope validation is enforced on reads, exports and writes by the private API."""
+import base64
+import hashlib
 import uuid
 from starlette.testclient import TestClient
 
@@ -32,6 +34,44 @@ def test_scoped_http_requires_an_unambiguous_workspace(tmp_path, monkeypatch):
         assert archived.status_code == 200, archived.text
         assert client.get(base + '/sources', params=first).status_code == 200
         assert client.put(base + '/policy', params=first, json={'version': 0, 'policy': {}}).status_code == 409
+
+
+def test_phone_export_reads_authorized_original_only_inside_its_business(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text("{}")
+    from hermes_cli import web_server
+
+    image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    digest = hashlib.sha256(base64.b64decode(image)).hexdigest()
+    base = "/api/plugins/operations"
+    with TestClient(web_server.app) as client:
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+
+        def create(name):
+            folder = tmp_path.parent / (tmp_path.name + name)
+            body = {"action": "create", "name": name, "folder": str(folder), "request_id": str(uuid.uuid4())}
+            return client.post(base + "/workspaces", json=body).json()
+
+        owner, other = create("甲"), create("乙")
+        original = {"name": "海边.png", "data": image}
+        uploaded = client.post(base + "/assets", params=owner, json={**original, "authorized": True})
+        assert uploaded.json() == {"id": digest}
+
+        def records(scope):
+            params = dict(scope, record=digest)
+            return client.get(base + "/library/assets", params=params).json()["asset"]
+
+        url = base + "/assets/" + digest
+        entry, = records(owner)
+        assert entry["id"] == entry["sha256"] == digest
+        assert entry["authorized"] is True and not entry.get("revoked")
+        assert all(entry[key] == owner[key] for key in ("business_id", "topic_id"))
+        assert client.get(url, params=owner).json() == original
+        assert not records(other)
+        assert client.get(url, params=other).status_code == 404
+        assert client.post(url + "/revoke", params=owner).status_code == 200
+        assert not records(owner)
+        assert client.get(url, params=owner).status_code == 404
 
 
 def test_outdated_directory_requires_explicit_development_reset(tmp_path, monkeypatch):

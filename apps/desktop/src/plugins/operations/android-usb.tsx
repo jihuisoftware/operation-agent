@@ -1,22 +1,27 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, host, useValue } from '@hermes/plugin-sdk'
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { AndroidAsset } from './android-asset'
 import { AndroidWifi, type PairFields } from './android-wifi'
+import type { OperationScope } from './workspace-state'
 
 type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
+type Asset = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['asset']>
 type UsbReply = Awaited<ReturnType<AndroidUsbApi['invoke']>>
 type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
 type UsbPhone = Extract<UsbReply, { kind: 'connected' }>['phone']
 
 interface Props {
+  ctx: PluginContext
+  scope?: OperationScope
   api: AndroidUsbApi
   profile: string
 }
 
 const states = { device: '可连接', unauthorized: '请在手机上允许 USB 调试', offline: '设备离线', occupied: '其他窗口正在使用' }
 
-export function AndroidUsb({ api, profile }: Props) {
+export function AndroidUsb(props: Props) {
   const [open, setOpen] = useState(false)
   const gateway = useValue(host.state.gateway)
 
@@ -25,18 +30,18 @@ export function AndroidUsb({ api, profile }: Props) {
   return <>
     <Button onClick={() => setOpen(true)} size="sm" variant="outline">连接手机</Button>
     <Dialog onOpenChange={setOpen} open={open}>
-      {open && <DialogContent>
+      {open && <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Android · 只读连接</DialogTitle>
+          <DialogTitle>Android · 预览与图片导出</DialogTitle>
           <DialogDescription>仅连接你授权的手机。退出此面板会结束本次连接，不会撤销手机对这台电脑的系统调试授权。</DialogDescription>
         </DialogHeader>
-        <UsbPanel api={api} profile={profile} />
+        <UsbPanel {...props} />
       </DialogContent>}
     </Dialog>
   </>
 }
 
-function UsbPanel({ api, profile }: Props) {
+function UsbPanel({ api, profile, ctx, scope }: Props) {
   const [wifi, setWifi] = useState(false)
   const [message, setMessage] = useState('')
   const [devices, setDevices] = useState<UsbChoice[]>()
@@ -92,7 +97,7 @@ function UsbPanel({ api, profile }: Props) {
     setError('连接已过期或授权已撤销，请重新选择手机。')
   }), [api, disconnect])
 
-  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields) => {
+  const perform = useCallback(async (action: UsbAction, ticket?: string, fields?: PairFields | { asset: Asset }) => {
     if (current.current.operation) { return }
     const operation = Symbol()
     current.current = { ticket, operation }
@@ -110,6 +115,16 @@ function UsbPanel({ api, profile }: Props) {
       if (current.current.operation !== operation) { return }
 
       switch (result.kind) {
+        case 'transfer':
+          setPhone(result.phone)
+          setMessage({
+            saved: '已核对原图，保存在 ' + result.location,
+            cancelled: '已取消，本次没有写入手机。',
+            missing: '未找到上次导出的目录，图片可能已被移动或删除。未重新发送。'
+          }[result.status])
+
+          break
+
         case 'error':
           disconnect()
           setError(result.message)
@@ -175,7 +190,7 @@ function UsbPanel({ api, profile }: Props) {
       disconnect()
       setWifi(wireless)
     }} wifi={wifi} />}
-    {message && <p role="status">{message}</p>}
+    {message && <p className="break-all" role="status">{message}</p>}
     {phone && <>
       <p role="status">{phone.name} · Android API {phone.apiLevel} · 已只读连接</p>
       <p>请先在手机上打开要查看的普通应用并隐藏敏感信息。每次确认只读取一帧，画面在本机显示最多 15 秒，不发送给模型。</p>
@@ -185,6 +200,14 @@ function UsbPanel({ api, profile }: Props) {
         </Button>
         <Button onClick={disconnect} size="sm" variant="outline">断开手机</Button>
       </div>
+      {phone.pending ? <div className="space-y-1">
+        <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。若文件损坏，请在手机上移除该次导出的独立目录再核对。</p>
+        <Button disabled={!!busy} onClick={() => void perform('verify', phone.ticket)} size="sm">仅核对传输结果</Button>
+      </div> : scope && phone.apiLevel >= 30 && !snapshot && <AndroidAsset busy={!!busy} ctx={ctx}
+        send={(digest, covers) => void perform('export', phone.ticket, { asset: {
+          business: scope.business_id, topic: scope.topic_id, digest, covers
+        } })} />}
+      {busy === 'export' && <p role="status">正在核对素材与手机，请保持手机解锁…</p>}
     </>}
     {snapshot && <div className="space-y-1">
       <p className="break-all text-xs text-muted-foreground">{snapshot.packageName} · 静态画面</p>

@@ -37,6 +37,14 @@ function setup(url = 'https://example.org/blog') {
   })
 
   const rest = vi.fn(async (path: string) => {
+    if (path === '/library/assets') {
+      const item = { id: 'a'.repeat(64), sha256: 'a'.repeat(64), name: '海边.png', authorized: true }
+
+      return { asset: [item, { ...item, revoked: true, name: '撤回.png' }, { ...item, authorized: false, name: '未授权.png' }] }
+    }
+
+    if (path.endsWith('?thumbnail=true')) { return { name: '海边.png', data: 'AA==' } }
+
     if (path.endsWith('publication-calendar')) {
       return { slots: ['10:00'], timezone: 'Asia/Shanghai', limit: 1, revision: 0 }
     }
@@ -52,6 +60,54 @@ function setup(url = 'https://example.org/blog') {
 
   return rest
 }
+
+it('sends only a scoped image reference after selection and reserves recovery for verification', async () => {
+  const phone = { ticket: 'current', name: 'USB 1', apiLevel: 35 }
+  let recovery = false
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone: recovery ? { ...phone, pending: 'Download/Operations-test/image.png' } : phone } }
+
+    if (action === 'export' || action === 'verify') {
+      return { kind: 'transfer', status: 'saved', phone, location: 'Download/Operations-test/image.png' }
+    }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  const rest = setup()
+
+  const connect = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: '检查 USB 设备' }))
+    fireEvent.click(await screen.findByRole('button', { name: '只读连接' }))
+    await screen.findByText(/已只读连接/)
+  }
+
+  fireEvent.click(await screen.findByRole('button', { name: '连接手机' }))
+  await connect()
+  expect(rest).not.toHaveBeenCalledWith('/library/assets')
+  fireEvent.click(screen.getByRole('button', { name: '从素材库导出图片' }))
+  const select = await screen.findByLabelText('选择已授权图片')
+  expect(select.textContent).not.toMatch(/撤回|未授权/)
+  fireEvent.change(select, { target: { value: 'a'.repeat(64) } })
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/assets/' + 'a'.repeat(64) + '?thumbnail=true'))
+  expect(invoke.mock.calls.some(([value]) => value.action === 'export')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '核对并导出原图' }))
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'export', profile: 'one', connectionId: 'local', ticket: 'current',
+    asset: { business: 'b', topic: 't', digest: 'a'.repeat(64), covers: false } })
+  await screen.findByText(/已核对原图/)
+  fireEvent.click(screen.getByRole('button', { name: '断开手机' }))
+  recovery = true
+  await connect()
+  expect(screen.queryByText('从素材库导出图片')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '仅核对传输结果' }))
+  await screen.findByText(/已核对原图/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'verify', profile: 'one', connectionId: 'local', ticket: 'current' })
+  expect(invoke.mock.calls.filter(([value]) => value.action === 'export')).toHaveLength(1)
+})
 
 it('accepts a supplied address for an unknown name and keeps the form open when saving fails', async () => {
   const rest = setup()

@@ -3,6 +3,7 @@ import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+import { phoneFiles } from './android-export'
 import { UsbError } from './android-usb-types'
 import { type LocalNetwork, wifiAdb } from './android-wifi'
 
@@ -53,7 +54,7 @@ const runAdb: Run = async (args, signal, maxBytes, secret) => {
       })
 
     if (secret) {
-      child.stdin?.on('error', () => reject(new UsbError('配对码未能送达本机 ADB。')))
+      child.stdin?.on('error', () => reject(new UsbError('数据未能送达本机 ADB。')))
       child.stdin?.end(secret)
     }
   })
@@ -173,6 +174,8 @@ export function usbAdb(run: Run = runAdb, networks?: () => LocalNetwork[]) {
   return {
     devices,
     validate,
+    screen,
+    files: phoneFiles(run),
     wifi,
     async inspect(device: UsbTransport, signal: AbortSignal) {
       await validate(device, signal)

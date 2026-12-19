@@ -1,7 +1,7 @@
 /** Actual SDK client, synthetic Android. No command targets the normal ADB server. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -24,6 +24,26 @@ const { stdout } = await execute(sdk, ['version'])
 const version = stdout.match(/version 1\.0\.(\d+)/)?.[1]
 assert.ok(version, 'ADB version unavailable')
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const digest = createHash('sha256').update(Buffer.from(image, 'base64')).digest('hex')
+const asset = { business: '1'.repeat(32), topic: '2'.repeat(32), digest, covers: false }
+const dispatch = async ({ path }) => {
+  if (path === '/api/plugins/operations/workspaces') return {
+    current_business_id: asset.business, run_epoch: 1,
+    businesses: [{ id: asset.business, name: '业务', paused: 0, archived: 0 }],
+    topics: [{ id: asset.topic, business_id: asset.business, archived: 0, name: '主题' }]
+  }
+  return path.startsWith('/api/plugins/operations/library/assets?')
+    ? { asset: [{ authorized: true, id: digest, sha256: digest, name: 'demo.png', business_id: asset.business, topic_id: asset.topic }] }
+    : { name: 'demo.png', data: image }
+}
+let received = Buffer.alloc(0)
+let writes = 0
+function packet(channel, data) {
+  const header = Buffer.alloc(5)
+  header[0] = channel
+  header.writeUInt32LE(data.length, 1)
+  return Buffer.concat([header, data])
+}
 const replies = new Map([
   ['exec:getprop ro.serialno', 'private-serial\n'],
   ['exec:getprop ro.build.version.sdk', '35\n'],
@@ -49,11 +69,26 @@ const answer = (socket, text) => socket.end('OKAY' + hex(Buffer.byteLength(text)
 const unexpected = []
 const server = createServer(socket => {
   let selected = false
+  let uploading = false
   let bytes = Buffer.alloc(0)
   socket.on('error', () => socket.destroy())
   socket.on('data', chunk => {
     bytes = Buffer.concat([bytes, chunk])
     if (bytes.length > 8192) { return socket.destroy() }
+    if (uploading) {
+      while (bytes.length >= 5) {
+        const type = bytes[0]
+        const size = bytes.readUInt32LE(1)
+        if (bytes.length < size + 5) { return }
+        if (type === 0) { received = Buffer.concat([received, bytes.subarray(5, size + 5)]) }
+        bytes = bytes.subarray(5 + size)
+        if (type === 4) {
+          socket.write(packet(1, Buffer.from('saved\n')))
+          return socket.end(packet(3, Buffer.from([0])))
+        }
+      }
+      return
+    }
     while (bytes.length >= 4) {
       const length = Number.parseInt(bytes.toString('ascii', 0, 4), 16)
       if (!length || length > 4096) { return socket.destroy() }
@@ -62,6 +97,15 @@ const server = createServer(socket => {
       bytes = bytes.subarray(length + 4)
       if (request === 'host:version') {
         socket.end('OKAY0004' + hex(Number(version)))
+      } else if (/^host-transport-id:[78]:features$/.test(request)) {
+        answer(socket, 'shell_v2')
+      } else if (selected && request.startsWith('shell,v2,') && request.includes(':cd /sdcard/Download && mkdir Operations-')) {
+        uploading = true
+        writes++
+        socket.write('OKAY')
+      } else if (selected && request.startsWith('exec:sh ') && request.includes('sha256sum image.png')) {
+        socket.write('OKAY')
+        socket.end(createHash('sha256').update(received).digest('hex') + '\n')
       } else if (request === 'host:pair:' + code + ':' + address) {
         answer(socket, 'Successfully paired to ' + address + ' [guid=' + guid + ']')
       } else if (request === 'host:mdns:services') {
@@ -101,9 +145,9 @@ try {
   }
   const devices = androidBindings(() => path.join(temp, 'devices.json'))
   const session = createUsbSession(usbAdb(run, () => [{ address: '192.168.42.9', netmask: '255.255.255.0' }]), Date.now, devices)
-  const caller = { id: 3, current: () => true, confirm: async () => true, authorize: async () => true }
+  const caller = { id: 3, current: () => true, confirm: async () => true, authorize: async () => true, dispatch, confirmExport: async () => true }
   const invoke = (action, ticket) => session.invoke(caller, { action, ticket, connectionId: 'local', profile: 'fixture',
-    ...(action === 'pair' ? { address, code } : {}) })
+    ...(action === 'pair' ? { address, code } : {}), ...(action === 'export' ? { asset } : {}) })
   const inventory = await invoke('list')
   assert.deepEqual(unexpected, [])
   assert.equal(inventory.kind, 'devices', JSON.stringify(inventory))
@@ -123,6 +167,8 @@ try {
   assert.equal((await invoke('frame', ticket)).kind, 'error')
   assert.equal(captures, 1)
   console.log('ADB 1.0.' + version, 'USB fixture: enumeration, selection, one frame, disconnect and stale request passed')
+  // Exercise a second window without bursting through the first window's ten-call limit.
+  caller.id = 4
   const paired = await invoke('pair', randomUUID())
   assert.deepEqual(unexpected, [])
   assert.equal(paired.kind, 'devices', JSON.stringify(paired))
@@ -131,6 +177,12 @@ try {
   assert.deepEqual(unexpected, [])
   assert.equal(opened.kind, 'connected', JSON.stringify(opened))
   assert.equal((await invoke('frame', saved)).image, 'data:image/png;base64,' + image)
+  const transfer = await invoke('export', saved)
+  assert.deepEqual(unexpected, [])
+  assert.equal(transfer.status, 'saved', JSON.stringify(transfer))
+  assert.equal(writes, 1)
+  assert.equal(received.toString('base64'), image)
+  console.log('Image export: binary stdin, one write and independent digest readback passed')
   assert.equal((await invoke('close', saved)).kind, 'closed')
   const bound = await invoke('wifi')
   assert.deepEqual((await invoke('forget', bound.devices[0].ticket)).devices, [])

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
+import { type AssetDispatch, assetInput, type ExportReview, locationOf, transferAsset } from './android-export'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
 
@@ -23,6 +24,8 @@ interface Session {
 }
 
 export interface UsbCaller {
+  dispatch?: AssetDispatch
+  confirmExport?: (info: ExportReview, signal: AbortSignal) => Promise<boolean>
   id: number
   current: () => boolean
   notify?: (ticket: string) => void
@@ -41,6 +44,8 @@ function pairingInput(body: Record<string, unknown>) {
 
   return { address, code }
 }
+
+const ticketActions = ['open', 'check', 'frame', 'close', 'forget', 'verify'] as const
 
 export function usbRequest(value: unknown): UsbRequest | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) { return null }
@@ -61,9 +66,17 @@ export function usbRequest(value: unknown): UsbRequest | null {
     return input && { action, profile, connectionId, ticket, ...input }
   }
 
-  if (size !== 4 || (action !== 'open' && action !== 'check' && action !== 'frame' && action !== 'close' && action !== 'forget')) { return null }
+  if (action === 'export' && size === 5) {
+    const asset = assetInput(body.asset)
 
-  return { action, profile, connectionId, ticket }
+    return asset && { action, profile, connectionId, ticket, asset }
+  }
+
+  const supported = ticketActions.find(key => key === action)
+
+  if (size !== 4 || !supported) { return null }
+
+  return { action: supported, profile, connectionId, ticket }
 }
 
 export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, registry?: AndroidBindings) {
@@ -84,7 +97,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       if (session.profile === profile) { revoke(id, true) }
     }
 
-    registry?.retire(profile)
+    return registry?.retire(profile)
   }
 
   function expire() {
@@ -215,6 +228,9 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     const apiLevel = await adb.inspect(selected.device, signal)
     check(caller, session)
     session.phone = { name: selected.choice.name, ticket, apiLevel }
+    const pending = registry?.pendingCopy(session.profile, selected.device.serial)
+
+    if (pending) { session.phone.pending = locationOf(pending) }
 
     return { kind: 'connected', phone: session.phone }
   }
@@ -230,6 +246,15 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     const { phone, selected } = session
 
     if (!phone || !selected?.device || phone.ticket !== request.ticket) { throw new UsbError(invalid) }
+
+    if (request.action === 'export' || request.action === 'verify') {
+      if (!registry || (request.action === 'export' && !request.asset)) { throw new UsbError(invalid) }
+
+      return transferAsset({
+        phone, adb, device: selected.device, registry, profile: session.profile, signal,
+        dispatch: caller.dispatch, confirmExport: caller.confirmExport, check: () => check(caller, session)
+      }, request.asset)
+    }
 
     if (request.action === 'check') {
       await adb.validate(selected.device, signal)

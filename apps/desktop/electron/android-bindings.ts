@@ -11,10 +11,22 @@ export interface PhoneBinding {
   generation: string
 }
 
+export interface PhoneCopy {
+  id: string
+  digest: string
+  suffix: string
+}
+
+interface Pending extends PhoneCopy {
+  owner: string
+  hardware: string
+}
+
 interface Directory {
   salt: string
   revision: string
   devices: PhoneBinding[]
+  pending?: Pending[]
 }
 
 function digest(salt: string, key: string) {
@@ -27,6 +39,11 @@ const hash = /^[a-f0-9]{64}$/
 function valid(row: PhoneBinding) {
   return token.test(row.id) && token.test(row.generation) && hash.test(row.owner) &&
     hash.test(row.hardware) && hash.test(row.wireless)
+}
+
+function validPending(row: Pending) {
+  return typeof row.id === 'string' && token.test(row.id) && typeof row.digest === 'string' && hash.test(row.digest) &&
+    ['png', 'jpg', 'jpeg', 'webp'].includes(row.suffix) && hash.test(row.owner) && hash.test(row.hardware)
 }
 
 /** Single Electron host. No plaintext platform IDs, IP addresses or pairing secrets on disk. */
@@ -51,7 +68,8 @@ export function androidBindings(file: () => string) {
       const parsed: Directory = JSON.parse(readFileSync(path, 'utf8'))
 
       if (!token.test(parsed.salt) || !token.test(parsed.revision) || !Array.isArray(parsed.devices) ||
-        !parsed.devices.every(valid)) { throw new Error() }
+        !parsed.devices.every(valid) || (parsed.pending !== undefined &&
+          (!Array.isArray(parsed.pending) || !parsed.pending.every(validPending)))) { throw new Error() }
 
       directory = parsed
 
@@ -61,8 +79,8 @@ export function androidBindings(file: () => string) {
     }
   }
 
-  function save(devices: PhoneBinding[]) {
-    const next = { ...read(), devices, revision: randomUUID() }
+  function save(devices: PhoneBinding[], pending = read().pending) {
+    const next = { ...read(), devices, pending, revision: randomUUID() }
     const path = file()
     const temp = path + '.' + next.revision + '.tmp'
 
@@ -81,15 +99,37 @@ export function androidBindings(file: () => string) {
   const wireless = (guid: string) => digest(read().salt, 'guid:' + guid)
   const find = (serial: string) => read().devices.find(row => row.hardware === hardware(serial))
 
-  return {
-    retire(profile: string) {
-      const { devices } = read()
-      const retained = devices.filter(row => row.owner !== owner(profile))
+  const pendingCopy = (profile: string, serial: string) =>
+    read().pending?.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
 
-      if (retained.length === devices.length) { return }
+  return {
+    pendingCopy,
+    beginCopy(profile: string, serial: string, copy: PhoneCopy) {
+      const entry = { ...copy, owner: owner(profile), hardware: hardware(serial) }
+
+      if (!validPending(entry) || pendingCopy(profile, serial) || !this.owned(profile, serial)) {
+        throw new UsbError('请先核对上次传输的结果。')
+      }
+
+      save(read().devices, [...(read().pending ?? []), entry])
+    },
+    finishCopy(profile: string, serial: string, copy: PhoneCopy) {
+      const entry = pendingCopy(profile, serial)
+
+      if (entry?.id !== copy.id) { throw new UsbError('传输登记已变化，请重新连接。') }
+      save(read().devices, read().pending?.filter(item => item !== entry))
+    },
+    retire(profile: string) {
+      const { devices, pending = [] } = read()
+      const retained = devices.filter(row => row.owner !== owner(profile))
+      const receipts = pending.filter(row => row.owner !== owner(profile))
+
+      if (retained.length === devices.length && receipts.length === pending.length) { return false }
 
       try {
-        save(retained)
+        save(retained, receipts)
+
+        return receipts.length !== pending.length
       } catch (error) {
         retirementFailed = true
         throw error
