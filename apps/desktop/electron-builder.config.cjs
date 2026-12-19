@@ -18,6 +18,7 @@ const { createMacSigner } = require('./scripts/mac-sign.mjs')
 
 const {
   light,
+  operationsPreview,
   displayName,
   appId,
   appNamePascal,
@@ -180,14 +181,14 @@ module.exports = {
     // drive-with-the-girl artwork instead (dmgbuild's badge option can only
     // paste onto the stock removable-drive icon). It lives in packaging/ with
     // the background so the `files` whitelist keeps it out of the app bundle.
-    icon: 'packaging/dmg-volume.icns',
-    title: 'Hermes Agent Installer',
+    icon: operationsPreview ? 'assets/icon.icns' : 'packaging/dmg-volume.icns',
+    title: operationsPreview ? '安装营运智能体' : 'Hermes Agent Installer',
     // A prebuilt .tiff on purpose, not a PNG plus a @2x sibling: dmg-builder's
     // PNG path runs `tiffutil -cathidpicheck`, which on macOS 26 rewrites both
     // frames to 72 dpi and silently drops the 2x representation. A .tiff is
     // handed to dmgbuild untouched (dmg-builder/dist/dmgUtil.js), and living
     // outside assets/ keeps it out of the app bundle via the `files` whitelist.
-    background: 'packaging/nous-dmg-2b.tiff',
+    background: operationsPreview ? 'assets/operations-install.png' : 'packaging/nous-dmg-2b.tiff',
     iconSize: 96,
     iconTextSize: 11,
     window: {
@@ -196,12 +197,12 @@ module.exports = {
     },
     contents: [
       {
-        x: 253,
+        x: operationsPreview ? 169 : 253,
         y: 238,
         type: 'file'
       },
       {
-        x: 512,
+        x: operationsPreview ? 491 : 512,
         y: 235,
         type: 'link',
         path: '/Applications'

@@ -632,6 +632,7 @@ import { verifyPreparedChannelInstaller } from './updater/channel-windows-host'
 import { type CheckoutStrategy, createCheckoutStrategy } from './updater/checkout'
 import { readSourceUpdate, sourceChannelName, type SourceUpdate } from './updater/checkout-source'
 import { ExternalStrategy } from './updater/external'
+import { OperationsPreviewStrategy } from './updater/operations-preview'
 import { readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './updater/feed-config'
 import { createChannelMacStrategy, createMacStrategy } from './updater/mac-client'
 import { UpdateOperation } from './updater/operation'
@@ -3450,29 +3451,7 @@ function emitUpdateProgress(payload) {
 }
 
 async function checkUpdates(opts: { force?: boolean } = {}): Promise<UpdaterStatusWire> {
-  // A packaged install delegates to the update owner named by its stamp.
-  let strategy: UpdaterStrategy | null = null
-
-  try {
-    strategy = await resolvePackagedUpdateStrategy()
-
-    if (strategy) {
-      return await strategy.check(opts)
-    }
-  } catch (error) {
-    return {
-      supported: true,
-      mechanism: strategy?.mechanism,
-      error: 'check-failed',
-      message: error instanceof Error ? error.message : String(error),
-      fetchedAt: Date.now()
-    }
-  }
-
-  // Checkout install: dispatch through the strategy layer — one mechanism,
-  // one stamp, no direct body path. The flow lives in updater/checkout.ts;
-  // this is the only production door to the checkout arms.
-  return resolveCheckoutUpdateStrategy().check(opts)
+  return updateOperation.check(opts, resolveCheckoutUpdateStrategy)
 }
 
 let updateInFlight = false
@@ -3620,6 +3599,16 @@ function createNativePackagedStrategy(
               1860
             )
         })
+    })
+  }
+
+  if (IS_MAC && process.arch === 'arm64' && PRODUCT_IDENTITY.operationsPreview && INSTALL_STAMP?.source === 'commit-build') {
+    return new OperationsPreviewStrategy({
+      version: app.getVersion(),
+      request: fetch,
+      downloads: () => app.getPath('downloads'),
+      reveal: file => shell.showItemInFolder(file),
+      progress: percent => emitUpdateProgress({ stage: 'fetch', percent, message: `正在下载营运智能体 · ${percent}%` })
     })
   }
 

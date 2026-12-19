@@ -281,3 +281,50 @@ test('store carries the Partner Center MSIX identity and no other variant does',
     assert.equal((await identityForVariant(v)).storeMsix, undefined, `variant ${v} must carry no storeMsix`)
   }
 })
+
+test('operations previews retain previous login storage across upgrades without sharing arbitrary commit state', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'operations-identity-'))
+  const paths = { appData: root, userData: '' }
+
+  const app = {
+    getPath: () => root,
+    setPath: (_key: 'userData', value: string) => { paths.userData = value },
+    setName: vi.fn()
+  }
+
+  try {
+    vi.stubEnv('HERMES_DESKTOP_USER_DATA_DIR', '')
+    vi.stubEnv('HERMES_DATA_DIR_SUFFIX', '')
+    process.env.HERMES_BUILD_COMMIT = 'a58a9aa'.padEnd(40, '0')
+    const previous = await identityForVariant('bundled')
+    const legacy = path.join(root, previous.appNamePascal)
+    fs.mkdirSync(legacy)
+    fs.writeFileSync(path.join(legacy, 'Preferences'), 'existing browser profile')
+    vi.stubEnv('OPERATIONS_DESKTOP_PREVIEW', '1')
+    process.env.HERMES_BUILD_COMMIT = 'c'.repeat(40)
+    const upgraded = await identityForVariant('bundled')
+    process.env.HERMES_BUILD_COMMIT = 'b'.repeat(40)
+    const next = await identityForVariant('bundled')
+    const runtime = await import('./product-identity')
+    assert.equal(upgraded.appId, next.appId)
+    assert.equal(upgraded.displayName, '营运智能体')
+    assert.notEqual(upgraded.cliName, next.cliName)
+
+    for (const identity of [upgraded, next]) {
+      runtime.applyDesktopIdentity(app, identity)
+      assert.equal(paths.userData, legacy)
+      assert.equal(fs.readFileSync(path.join(paths.userData, 'Preferences'), 'utf8'), 'existing browser profile')
+    }
+
+    fs.mkdirSync(path.join(root, next.appNamePascal))
+    runtime.applyDesktopIdentity(app, next)
+    assert.equal(paths.userData, path.join(root, next.appNamePascal))
+    const fresh = path.join(root, 'fresh')
+    fs.mkdirSync(path.join(fresh, 'HermesBundledCommit1234567'), { recursive: true })
+    runtime.applyDesktopIdentity({ ...app, getPath: () => fresh }, next)
+    assert.equal(paths.userData, path.join(fresh, next.appNamePascal))
+  } finally {
+    vi.unstubAllEnvs()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

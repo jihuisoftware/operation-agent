@@ -48,6 +48,7 @@ def identity_environment(request: BuildRequest, variant: str, inherited: Mapping
     if request.channel_request is not None and variant != "bundled":
         raise ValueError("channel builds currently support only the bundled variant")
     env = dict(inherited)
+    env["OPERATIONS_DESKTOP_PREVIEW"] = "1" if request.compact else "0"
     env.update(CI="true", PYTHONUTF8="1", GITHUB_SHA=request.commit,
                HERMES_DESKTOP_VARIANT=variant,
                HERMES_PAYLOAD_VERSION=request.version,

@@ -202,3 +202,23 @@ describe('AboutSettings', (): void => {
     expect(checkUpdates).toHaveBeenCalledTimes(1)
   })
 })
+
+it('prepares feedback locally without transmitting the description to the issue tracker', async () => {
+  const writeClipboard = vi.fn().mockResolvedValue(undefined)
+  const openExternal = vi.fn()
+  vi.stubGlobal('hermesDesktop', { writeClipboard, openExternal })
+
+  try {
+    render(<AboutSettings />)
+    fireEvent.click(screen.getByText('反馈问题或建议'))
+    fireEvent.change(await screen.findByLabelText('反馈内容'), { target: { value: '试写后希望直接编辑' } })
+    fireEvent.click(screen.getByText('复制反馈'))
+    await screen.findByText(/已复制，尚未发送/)
+    expect(writeClipboard).toHaveBeenCalledWith(expect.stringContaining('试写后希望直接编辑'))
+    expect(openExternal).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('打开 GitHub 反馈页'))
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/jihuisoftware/operation-agent/issues/new')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

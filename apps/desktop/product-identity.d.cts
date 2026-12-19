@@ -1,4 +1,5 @@
 interface ProductIdentity {
+  readonly operationsPreview?: boolean
   /** True when this artifact is Hermes Light (remote-only client). */
   light: boolean
   /** True for a Store-submission build (Windows Store packaging identity). */

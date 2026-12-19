@@ -1,20 +1,23 @@
-import { type PluginContext, host } from '@hermes/plugin-sdk'
+import type * as PluginSdk from '@hermes/plugin-sdk'
+import { host, type PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PlanCard, type PlanTask } from './operator-tasks'
+
 import { AssistantHome } from './assistant-home'
-import { SimplePlan } from './simple-plan'
-import { PlanEditor } from './plan-editor'
-import { modeFor, suggestBusiness } from './simple-start'
-import { simpleProblem } from './simple-problem'
-import { works } from './work-gallery'
-import { catalog } from './plan-fixtures'
-import { $workspaces, ownerKey } from './workspace-state'
+import { PlanCard, type PlanTask } from './operator-tasks'
 import { applyMode, initialPlan } from './plan-config'
+import { PlanEditor } from './plan-editor'
+import { catalog } from './plan-fixtures'
+import { SimplePlan } from './simple-plan'
+import { simpleProblem } from './simple-problem'
+import { modeFor, suggestBusiness } from './simple-start'
+import { works } from './work-gallery'
+import { $workspaces, ownerKey } from './workspace-state'
 
 vi.mock('@hermes/plugin-sdk', async original => {
-  const sdk = await original<typeof import('@hermes/plugin-sdk')>()
+  const sdk = await original<typeof PluginSdk>()
   const { atom } = await import('nanostores')
+
   return {
     ...sdk,
     host: {
@@ -36,6 +39,7 @@ afterEach(() => {
 const owner = { connectionId: 'local', profile: 'one' }
 const business = { id: 'shop', name: '咖啡店', folder: '/coffee', paused: 0, archived: 0, account: 'a', category: '' }
 const scope = { business_id: 'shop', topic_id: 'topic' }
+
 const state = {
   current_business_id: 'shop',
   run_epoch: 3,
@@ -43,6 +47,7 @@ const state = {
   topics: [{ id: 'topic', business_id: 'shop', name: '咖啡', archived: 0 }],
   accounts: []
 }
+
 const primary = {
   business: 'shop',
   read_only: false,
@@ -51,6 +56,7 @@ const primary = {
   name: '咖啡店',
   assistant: { revision: 0 }
 }
+
 const context = (rest: PluginContext['rest'] | ReturnType<typeof vi.fn>) => ({ rest }) as unknown as PluginContext
 
 it('restores the active business session on launch with no write or generation', async () => {
@@ -82,6 +88,7 @@ it('keeps intro and demo free of platform calls', async () => {
         }
       : { ...primary, session_id: null }
   )
+
   render(<AssistantHome ctx={context(rest)} />)
   fireEvent.click(await screen.findByText('体验咖啡店演示'))
   fireEvent.click(screen.getByText('模拟审核通过'))
@@ -92,6 +99,7 @@ it('keeps intro and demo free of platform calls', async () => {
 
 it('drops a response arriving after a change of business', async () => {
   let finish!: (v: unknown) => void
+
   const rest = vi.fn((path: string) =>
     path === '/workspaces'
       ? Promise.resolve(state)
@@ -99,6 +107,7 @@ it('drops a response arriving after a change of business', async () => {
           finish = resolve
         })
   )
+
   render(<AssistantHome ctx={context(rest)} />)
   await waitFor(() => expect(rest).toHaveBeenCalledTimes(2))
   await act(async () => {
@@ -117,7 +126,7 @@ it('uses simple setup by default and requires a decision before enabling externa
     allowed: { publish: false, dm: false, comment: false, reply: false }
   })
   const rest = vi.fn(async (path: string) => (path === '/blueprints' ? start : { changes: [], blocking: [] }))
-  render(<PlanEditor owner={owner} ctx={context(rest)} />)
+  render(<PlanEditor ctx={context(rest)} owner={owner} />)
   expect(await screen.findByText('切换到专业模式')).toBeTruthy()
   expect(screen.queryByRole('tab', { name: '日常操作' })).toBeNull()
   expect(screen.getByRole('button', { name: '内容助手' }).getAttribute('aria-pressed')).toBe('true')
@@ -131,7 +140,7 @@ it('does not mutate a saved policy when comparing work modes', () => {
   const original = catalog('选豆').policy
   const copy = structuredClone(original)
   const change = vi.fn()
-  render(<SimplePlan policy={original} busy={false} change={change} />)
+  render(<SimplePlan busy={false} change={change} policy={original} />)
   fireEvent.click(screen.getByText('自主运营'))
   fireEvent.click(screen.getByText('取消选择'))
   expect(change).not.toHaveBeenCalled()
@@ -153,6 +162,7 @@ it('does not mutate a saved policy when comparing work modes', () => {
 
 it('keeps independent edits separate from submitted articles and opens actual publication receipts', () => {
   const common = { title: '选豆', asset_ids: [], created: '2026-12-01', id: 'post' }
+
   const edits = works(
     [{ ...common, cover_error: '缺少图片' }],
     [
@@ -161,15 +171,18 @@ it('keeps independent edits separate from submitted articles and opens actual pu
       { id: 'another', title: '另一份修改', updated: '2026-12-04', article_id: 'post' }
     ]
   )
+
   expect(edits).toHaveLength(4)
   expect(edits.find(c => c.id === 'post')).toMatchObject({ status: '待补封面' })
   expect(edits.find(c => c.id === 'writing:continued')).toMatchObject({
     asset: 'photo', status: '编辑草稿', draft: { id: 'continued' }
   })
+
   const cards = works(
     [{ ...common, publication_state: 'unknown', publication_action_id: 'action' }],
     [{ title: '选豆改稿', content_id: 'post', id: 'draft', updated: '2026-12-02' }]
   )
+
   expect(cards).toHaveLength(2)
   expect(cards.find(c => c.id === 'post')).toMatchObject({
     path: '/content?tab=published&record=action',
@@ -185,6 +198,7 @@ it('routes daily actions straight to the original topic and deduplicates linked 
     label: '写作',
     manuscripts: [{ id: 'post', tab: 'drafts', title: '选豆' }]
   } as PlanTask
+
   const followups = [{ ...scope, topic_id: 'other', id: 'dm&1', detail: '', topic: '门店', status: 'pending' }]
   render(<PlanCard plan={{ ...scope, tasks: [task, task], reports: [], followups }} />)
   fireEvent.click(screen.getByText('看草稿（1）'))
@@ -201,4 +215,42 @@ it('extracts local suggestions and explains unknown status without encouraging r
   expect(simpleProblem('TOOL_ERROR: Timeout')).toContain('核对')
   expect(simpleProblem('[TOOL_ERROR] ValueError: 封面样式无效：template')).toContain('重新选择封面')
   expect(simpleProblem('API 401')).toContain('重新连接')
+})
+
+it('writes the first draft in the current topic only after checking the model and receiving a click', async () => {
+  const fresh = { ...state, businesses: [{ ...business, folder: null, name: '我的业务' }],
+    topics: [{ ...state.topics[0], name: '未设置主题' }] }
+
+  let configured = false
+
+  const rest = vi.fn(async (path: string, options?: { method?: string }) => {
+    if (path === '/workspaces') { return fresh }
+
+    if (path.startsWith('/assistant/business-chat')) { return { ...primary, session_id: null } }
+
+    if (path === '/blueprints?business_id=shop&topic_id=topic') {
+      return { ...catalog(''), model_ready: configured }
+    }
+
+    if (path.startsWith('/operator/try-writing?') && options?.method === 'POST') {
+      return { draft: 'sample' }
+    }
+
+    throw new Error(path)
+  })
+
+  render(<AssistantHome ctx={context(rest)} />)
+  fireEvent.click(await screen.findByText('先试写一篇'))
+  expect(await screen.findByText('连接 AI 服务')).toBeTruthy()
+  expect(screen.queryByText('试写一篇')).toBeNull()
+  configured = true
+  fireEvent.click(screen.getByText('重新检查配置'))
+  fireEvent.change(await screen.findByLabelText(/想写什么/), { target: { value: '家庭咖啡器具' } })
+  fireEvent.click(screen.getByText('试写一篇'))
+  fireEvent.click(await screen.findByText('打开试写草稿'))
+  const writes = rest.mock.calls.filter(([, options]) => options?.method === 'POST')
+  expect(writes).toEqual([['/operator/try-writing?business_id=shop&topic_id=topic', expect.objectContaining({
+    owner, body: expect.objectContaining({ topic: '家庭咖啡器具', version: 4 })
+  })]])
+  expect(host.navigate).toHaveBeenCalledWith('/create?draft=sample&business_id=shop&topic_id=topic')
 })

@@ -32,6 +32,7 @@ interface Overview extends BusinessCard {
   stops: { unscheduled: number; cancelled: number }[]
   drafts: TrialDraft[]
 }
+
 function WeeklySummary({ data }: { data: Overview }) {
   return (
     <>
@@ -146,10 +147,12 @@ function PlatformDrafts({ busy, day, selectDate, drafts, readOnly, change }: Pla
 export function OperatorPage({
   ctx,
   tab = 'plan',
+  topicFeedback = false,
   record
 }: {
   ctx: PluginContext
   tab?: PlanView
+  topicFeedback?: boolean
   record?: string | null
 }) {
   const research = usePlatformText()
@@ -171,28 +174,42 @@ export function OperatorPage({
   const [topicOnly, setTopicOnly] = useState(false)
   const [loadError, setLoadError] = useState('')
   useEffect(() => {
+    if (topicFeedback && !statement && !question) {
+      setCategory('受众反馈')
+      setTopicOnly(true)
+    }
+  }, [topicFeedback, statement, question])
+  useEffect(() => {
     let live = true
     let loading = false
     let token = ''
+
     const refresh = async (background = false) => {
       if (loading || (background && (document.hidden || document.activeElement?.matches('input,textarea,select')))) {
         return
       }
+
       loading = true
+
       try {
         const path = day
           ? '/operator?day=' + encodeURIComponent(day)
           : token
             ? '/operator?since=' + encodeURIComponent(token)
             : '/operator'
+
         const value = await ctx.rest<Overview | { unchanged: true }>(path)
+
         if (!live || (background && document.activeElement?.matches('input,textarea,select'))) {
           return
         }
+
         setLoadError('')
+
         if ('unchanged' in value) {
           return
         }
+
         token = value.snapshot_version || ''
         setData(value)
       } catch (reason) {
@@ -203,29 +220,36 @@ export function OperatorPage({
         loading = false
       }
     }
+
     void refresh()
+
     const wake = () => {
       if (!day && !document.hidden) {
         void refresh(true)
       }
     }
+
     document.addEventListener('visibilitychange', wake)
     const timer = day ? undefined : window.setInterval(() => void refresh(true), 30000)
+
     return () => {
       live = false
       document.removeEventListener('visibilitychange', wake)
       window.clearInterval(timer)
     }
   }, [ctx, revision, day])
+
   const selectDate = (value: string) => {
     if (day === value) {
       return
     }
+
     setData(undefined)
     setDay(value)
     setError('')
     setLoadError('')
   }
+
   const change = async (
     path: string,
     row: { id: string; revision: number },
@@ -235,6 +259,7 @@ export function OperatorPage({
   ) => {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest('/operator/' + path + '/' + row.id, {
         method: 'POST',
@@ -253,9 +278,11 @@ export function OperatorPage({
       setBusy(false)
     }
   }
+
   const add = async () => {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest('/operator/experiences', {
         method: 'POST',
@@ -264,7 +291,7 @@ export function OperatorPage({
       setStatement('')
       setQuestion('')
       setValidUntil('')
-      setTopicOnly(false)
+      setTopicOnly(topicFeedback)
       setRevision(n => n + 1)
     } catch (reason) {
       setError(String(reason))
@@ -272,12 +299,15 @@ export function OperatorPage({
       setBusy(false)
     }
   }
+
   const toggleBrowse = async () => {
     if (!data) {
       return
     }
+
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest('/operator/browse', { method: 'POST', body: { enabled: !data.browse, epoch: data.epoch } })
       setRevision(n => n + 1)
@@ -287,7 +317,9 @@ export function OperatorPage({
       setBusy(false)
     }
   }
+
   const readOnly = !data?.active || busy || Boolean(day || loadError)
+
   return (
     <main className="space-y-5 p-5">
       <PlanToolbar busy={busy} day={day} refresh={() => setRevision(n => n + 1)} selectDate={selectDate} tab={tab} />
@@ -347,6 +379,9 @@ export function OperatorPage({
           </div>
           <fieldset className="space-y-3" disabled={readOnly} hidden={tab !== 'experience'}>
             <legend id="business-experiences">我的偏好与运营经验</legend>
+            {topicFeedback && (
+              <p className="text-sm text-muted-foreground">记录读者的实际反应和下次想调整的做法。保存后可供后续选题和写稿参考。</p>
+            )}
             {!!data.gaps?.length && (
               <details>
                 <summary>待研究的问题 · {data.gaps.length}</summary>

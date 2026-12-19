@@ -1,0 +1,16 @@
+<svg width="660" height="400" viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#102b49"/><stop offset="1" stop-color="#116263"/></linearGradient>
+    <linearGradient id="paper" x2="1" y2="1"><stop stop-color="#eef4fd"/><stop offset="1" stop-color="#e0f7f3"/></linearGradient>
+  </defs>
+  <rect width="660" height="400" fill="url(#paper)"/>
+  <path d="M0 0H660V112Q385 169 0 117Z" fill="url(#sky)"/>
+  <path d="M-22 96Q95 76 135 8T230 -20M473 122Q570 114 709 -39" stroke="#9deacf" stroke-opacity=".26" fill="none" stroke-width="2"/>
+  <circle cx="95" cy="51" r="5" fill="#88f2d2"/><circle cx="565" cy="89" r="5" fill="#88f2d2"/>
+  <g font-family="PingFang SC,Heiti SC,sans-serif" text-anchor="middle">
+    <text x="330" y="63" font-size="30" font-weight="600" fill="#fff">营运智能体</text>
+    <text x="330" y="95" font-size="15" fill="#bff9ea">把左侧应用拖入右侧的「应用程序」文件夹</text>
+  </g>
+  <path d="M283 237H376M354 215L376 237L354 259" fill="none" stroke="#13716c" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 373Q160 334 297 370T660 348V400H0Z" fill="#acdcd7" opacity=".42"/>
+</svg>

@@ -62,7 +62,7 @@ function totalItems(groups: readonly CommitGroup[]) {
 
 /** Release notes (stable) or the latest merged PRs (main); undefined while loading. */
 function useUpdateNotes(status: DesktopUpdateStatus | null, updateAvailable: boolean) {
-  const enabled = Boolean(status?.supported && !status.error && updateAvailable)
+  const enabled = Boolean(status?.supported && status.reason !== 'operations-preview' && !status.error && updateAvailable)
   const source = status && enabled ? updateNotesSource(status) : null
   const [items, setItems] = useState<{ for: DesktopUpdateStatus; items: string[] } | null>(null)
 
@@ -244,6 +244,7 @@ export function UpdatesOverlay() {
             isBackend={isBackend}
             message={apply.message}
             onDone={() => handleClose(false)}
+            preview={status?.reason === 'operations-preview'}
           />
         )}
 
@@ -396,6 +397,17 @@ function IdleView({
     )
   }
 
+  if (status.reason === 'operations-preview') {
+    return (
+      <div className="grid gap-5 px-6 pb-6 pt-7">
+        <DialogTitle>营运智能体有新版本</DialogTitle>
+        <DialogDescription>{status.message} 下载后将核对文件大小和 SHA-256。请先备份业务，确认没有运行中的任务，再退出应用并手动安装。</DialogDescription>
+        <Button onClick={onInstall}>下载并校验</Button>
+        <Button onClick={onLater} variant="text">{u.maybeLater}</Button>
+      </div>
+    )
+  }
+
   const groups = buildCommitChangelog(commits, {
     labels: {
       new: u.changeLogNew,
@@ -466,11 +478,13 @@ function IdleView({
 }
 
 function ManualView({
+  preview,
   command,
   isBackend,
   message,
   onDone
 }: {
+  preview: boolean
   command: string | null
   isBackend: boolean
   message?: string
@@ -501,7 +515,7 @@ function ManualView({
           <Terminal className="size-8 text-primary" />
 
           <DialogTitle className="text-center text-xl">
-            {isBackend ? u.manualUnavailableTitle : u.manualTitle}
+            {preview ? '安装包已就绪' : isBackend ? u.manualUnavailableTitle : u.manualTitle}
           </DialogTitle>
           <DialogDescription className="text-center text-sm">{message || u.manualPickedUp}</DialogDescription>
         </div>
@@ -600,7 +614,9 @@ function ApplyingView({
   const label = u.stages[apply.stage as DesktopUpdateStage] ?? u.stages.idle
   const isWindowsPackage = statusMechanism === 'app-installer' || statusMechanism === 'microsoft-store'
 
-  const body = isWindowsPackage ? u.applyingBodyAppInstaller : isBackend ? u.applyingBodyBackend : u.applyingBody
+  const body = statusMechanism === 'external'
+    ? '正在下载并检查安装包，当前版本将继续运行。'
+    : isWindowsPackage ? u.applyingBodyAppInstaller : isBackend ? u.applyingBodyBackend : u.applyingBody
 
   const currentMessage = apply.message.trim()
   const recentLog = apply.log.slice(-4)

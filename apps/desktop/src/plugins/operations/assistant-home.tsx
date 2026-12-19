@@ -1,56 +1,71 @@
-import { Button, host, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { Button, type CronBlueprintOwner, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { useEffect, useMemo, useState } from 'react'
+
 import { AssistantAvatar } from './assistant-avatar'
 import { BusinessChat, openBusinessConversation } from './business-chat'
 import { CoffeeDemo } from './coffee-demo'
-import { $workspaces, loadWorkspaces, ownerKey } from './workspace-state'
-import { guardWorkspaceChange, WORKSPACES_PATH, workspaceLink } from './workspace-navigation'
+import { FirstDraft } from './first-draft'
 import { recyclePath } from './recycle-controls'
 import { simpleProblem } from './simple-problem'
+import { guardWorkspaceChange, workspaceLink, WORKSPACES_PATH } from './workspace-navigation'
+import { $workspaces, loadWorkspaces, ownerKey, scopedContext } from './workspace-state'
 
 export function AssistantHome({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
-  return <Landing key={ownerKey(owner)} ctx={ctx} owner={owner} />
+
+  return <Landing ctx={ctx} key={ownerKey(owner)} owner={owner} />
 }
 
 interface LandingProps {
   ctx: PluginContext
   owner: CronBlueprintOwner
 }
+
 function Landing({ ctx, owner }: LandingProps) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const [phase, setPhase] = useState<'loading' | 'fresh' | 'empty' | 'paused' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   const [demo, showDemo] = useState(false)
+  const [writing, setWriting] = useState(false)
   const catalog = state?.catalog
   const business = catalog?.businesses.find(b => b.id === catalog.current_business_id)
   useEffect(() => {
     let live = true
     const key = ownerKey(owner)
     const valid = () => live && key === ownerKey(host.state.requestOwner.get())
+
     const start = async () => {
       setPhase('loading')
       setError('')
       await loadWorkspaces(ctx, owner)
-      if (!valid()) return
+
+      if (!valid()) {return}
       const snapshot = $workspaces.get()[key]
       const model = snapshot?.catalog
-      if (!model || snapshot.error) throw new Error(snapshot?.error || '无法读取当前业务')
+
+      if (!model || snapshot.error) {throw new Error(snapshot?.error || '无法读取当前业务')}
       const current = model.businesses.find(b => b.id === model.current_business_id)
+
       if (!current || current.archived || current.paused) {
         setPhase('paused')
+
         return
       }
+
       if (!model.topics.some(t => t.business_id === current.id && !t.archived)) {
         setPhase('empty')
+
         return
       }
+
       const initial = snapshot.selected
+
       const stillCurrent = () =>
         valid() &&
         $workspaces.get()[key]?.catalog?.run_epoch === model.run_epoch &&
         $workspaces.get()[key]?.selected === initial
+
       const primary = await ctx.rest<{
         session_id: string | null
         read_only: boolean
@@ -59,12 +74,16 @@ function Landing({ ctx, owner }: LandingProps) {
         name: string
         assistant: NonNullable<typeof current.assistant>
       }>('/assistant/business-chat?' + new URLSearchParams({ business: current.id }), { owner })
+
       if (!stillCurrent()) {
-        if (valid()) setPhase('ready')
+        if (valid()) {setPhase('ready')}
+
         return
       }
+
       if (primary.business !== current.id || primary.read_only || primary.epoch !== model.run_epoch)
-        throw new Error('业务已变化，请刷新')
+        {throw new Error('业务已变化，请刷新')}
+
       if (
         !primary.session_id &&
         !current.folder &&
@@ -73,35 +92,62 @@ function Landing({ ctx, owner }: LandingProps) {
         model.topics[0].name === '未设置主题'
       ) {
         setPhase('fresh')
+
         return
       }
+
       await openBusinessConversation({ ctx, owner, business: current }, stillCurrent, primary)
-      if (valid()) setPhase('ready')
+
+      if (valid()) {setPhase('ready')}
     }
+
     void start().catch(reason => {
       if (valid()) {
         setError(String(reason))
         setPhase('error')
       }
     })
+
     return () => {
       live = false
     }
   }, [ctx, owner, attempt])
+  const topic = catalog?.topics.find(t => t.business_id === business?.id && !t.archived)
+  const businessId = topic?.business_id
+  const topicId = topic?.id
+
+  const trial = useMemo(() => {
+    if (!businessId || !topicId) { return null }
+    const scope = { business_id: businessId, topic_id: topicId }
+
+    return { scope, ctx: scopedContext(ctx, owner, scope) }
+  }, [businessId, topicId, ctx, owner])
+
   const go = (path: string) => guardWorkspaceChange(owner, () => host.navigate(path))
+
   if (demo)
-    return (
+    {return (
       <main className="h-full overflow-auto">
         <CoffeeDemo close={() => showDemo(false)} />
       </main>
+    )}
+
+  if (phase === 'fresh' && writing && trial) {
+    return (
+      <main className="mx-auto h-full w-full max-w-xl overflow-auto p-6">
+        <FirstDraft close={() => setWriting(false)} ctx={trial.ctx} key={JSON.stringify(trial.scope)} navigate={go}
+          scope={trial.scope} />
+      </main>
     )
-  const topic = catalog?.topics.find(t => t.business_id === business?.id && !t.archived)
+  }
+
   const plan = topic ? workspaceLink('plan', { business_id: topic.business_id, topic_id: topic.id }) : WORKSPACES_PATH
+
   return (
     <main className="flex h-full overflow-auto p-6">
       <div className="m-auto flex max-w-xl flex-col items-center gap-5 text-center">
         {business && (
-          <AssistantAvatar ctx={ctx} owner={owner} business={business.id} profile={business.assistant} size={64} />
+          <AssistantAvatar business={business.id} ctx={ctx} owner={owner} profile={business.assistant} size={64} />
         )}
         {phase === 'loading' && <p role="status">正在打开运营助手…</p>}
         {phase === 'error' && (
@@ -114,21 +160,19 @@ function Landing({ ctx, owner }: LandingProps) {
           <>
             <h1 className="text-2xl font-semibold">你想让我帮你运营什么？</h1>
             <p className="text-muted-foreground">
-              用一句话介绍你的业务，我会先帮你准备草稿。没有你的授权，不会发布或回复。
+              先连接文字模型，写一篇草稿看看效果。无需登录运营平台，也不会自动发布或回复。
             </p>
             <div className="flex flex-wrap justify-center gap-2">
-              <Button onClick={() => go(WORKSPACES_PATH + '?view=new')}>介绍我的业务</Button>
-              <Button variant="outline" onClick={() => go(plan)}>
-                先试写一篇
-              </Button>
+              <Button onClick={() => setWriting(true)}>先试写一篇</Button>
+              <Button onClick={() => go(WORKSPACES_PATH + '?view=new')} variant="outline">介绍我的业务</Button>
             </div>
           </>
         )}
         {phase === 'ready' && business && (
           <>
             <h1 className="text-xl font-semibold">{business.name}</h1>
-            <BusinessChat ctx={ctx} owner={owner} business={business} />
-            <Button variant="link" onClick={() => go(plan)}>
+            <BusinessChat business={business} ctx={ctx} owner={owner} />
+            <Button onClick={() => go(plan)} variant="link">
               试写或调整每日安排
             </Button>
           </>
@@ -149,14 +193,14 @@ function Landing({ ctx, owner }: LandingProps) {
         {phase !== 'loading' && (
           <div className="flex flex-wrap justify-center gap-2">
             {['empty', 'paused'].includes(phase) && (
-              <Button variant="ghost" onClick={() => go(recyclePath)}>
+              <Button onClick={() => go(recyclePath)} variant="ghost">
                 回收站
               </Button>
             )}
-            <Button variant="ghost" onClick={() => showDemo(true)}>
+            <Button onClick={() => showDemo(true)} variant="ghost">
               体验咖啡店演示
             </Button>
-            <Button variant="ghost" onClick={() => go(WORKSPACES_PATH)}>
+            <Button onClick={() => go(WORKSPACES_PATH)} variant="ghost">
               管理业务
             </Button>
           </div>

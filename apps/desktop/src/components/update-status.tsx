@@ -25,8 +25,8 @@ import {
   type UpdateTarget
 } from '@/store/updates'
 
-const RELEASE_NOTES_URL = 'https://github.com/NousResearch/hermes-agent/releases'
-const INSTALLER_URL = 'https://hermes-agent.nousresearch.com/'
+const RELEASE_NOTES_URL = 'https://github.com/jihuisoftware/operation-agent/releases'
+const INSTALLER_URL = 'https://github.com/jihuisoftware/operation-agent#下载与试用'
 
 export type UpdateStatusTone = 'idle' | 'available' | 'error' | 'unsupported'
 
@@ -139,6 +139,10 @@ function ordinaryUpdateStatus({
 
   if (applying) {
     return { applying, line: u.installing, supported, tone: 'available', updateAvailable }
+  }
+
+  if (status?.reason === 'operations-preview' && status.message) {
+    return { applying, line: status.message, supported, tone: updateAvailable ? 'available' : 'idle', updateAvailable }
   }
 
   if (updateAvailable) {
@@ -292,12 +296,13 @@ export function VersionHero({
 }
 
 interface UpdateActionsProps {
+  preview: boolean
   target: UpdateTarget
   u: Translations['updates']
   view: UpdateStatusView
 }
 
-function UpdateActions({ target, u, view }: UpdateActionsProps): ReactElement | null {
+function UpdateActions({ target, u, view, preview }: UpdateActionsProps): ReactElement | null {
   if (view.applying) {
     return null
   }
@@ -309,7 +314,7 @@ function UpdateActions({ target, u, view }: UpdateActionsProps): ReactElement | 
   return (
     <>
       <Button onClick={() => startActiveUpdate(target)} size="sm">
-        {u.updateNow}
+        {preview ? '下载并校验' : u.updateNow}
       </Button>
       <Button onClick={() => openUpdateOverlayFor(target)} size="sm" variant="textStrong">
         {u.seeWhatsNew}
@@ -396,7 +401,7 @@ export function UpdateStatusCard({
             {checking ? u.checkingShort : u.checkNow}
           </Button>
 
-          <UpdateActions target={target} u={u} view={view} />
+          <UpdateActions preview={status?.reason === 'operations-preview'} target={target} u={u} view={view} />
 
           {showReleaseNotes && (
             <Button asChild className="ml-auto" size="sm" variant="text">

@@ -1,4 +1,4 @@
-import type { UpdaterApplyResultWire, UpdaterStrategy } from './index'
+import type { UpdaterApplyResultWire, UpdaterStatusWire, UpdaterStrategy } from './index'
 
 /** Preserve one native selection across check/apply and one owner through handoff. */
 export class UpdateOperation {
@@ -14,6 +14,32 @@ export class UpdateOperation {
     })
 
     return this.strategy
+  }
+
+  async check(opts: { force?: boolean }, checkout: () => UpdaterStrategy): Promise<UpdaterStatusWire> {
+    // A packaged install delegates to the update owner named by its stamp.
+    let strategy: UpdaterStrategy | null = null
+
+    try {
+      strategy = await this.resolve()
+
+      if (strategy) {
+        return await strategy.check(opts)
+      }
+    } catch (error) {
+      return {
+        supported: true,
+        mechanism: strategy?.mechanism,
+        error: 'check-failed',
+        message: error instanceof Error ? error.message : String(error),
+        fetchedAt: Date.now()
+      }
+    }
+
+    // Checkout install: dispatch through the strategy layer — one mechanism,
+    // one stamp, no direct body path. The flow lives in updater/checkout.ts;
+    // this is the only production door to the checkout arms.
+    return checkout().check(opts)
   }
 
   async apply(run: () => Promise<UpdaterApplyResultWire>): Promise<UpdaterApplyResultWire> {

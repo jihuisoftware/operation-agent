@@ -70,6 +70,12 @@ Python 测试需要独立测试环境。完整运行时安装包、签名、公�
 
 Mac 公开预览版由 `release.sh macos` 调用 `scripts/build-bundle.sh --variant bundled --compact`。它保留本地后台、运营所需依赖和内嵌网页，不附带离线重建缓存。单独的 `light` 变体只连接远端后台。签名发行、商店和更新渠道构建不使用 `--compact`。
 
+### 运营预览版的安装身份
+
+轻量提交构建通过构建器传入的 `OPERATIONS_DESKTOP_PREVIEW` 选择固定的应用身份，保留独立的后台启动器。只有 Apple Silicon 的运营轻量预览版启用 GitHub 版本检查和用户点击下载。完整包、开发构建和其他分发渠道继续沿用原来的更新策略。验证升级时使用临时配置目录，不要将开发环境凭证放进测试包。
+
+`windows-check-v0.3.0` 这类标签只触发 Windows x64 构建和启动验收，产物留在 Actions。它不发布 GitHub Release，不能替代真实电脑上的安装、升级、卸载和平台登录验收。
+
 ### 创建安装包草稿与更新下载入口
 
 [桌面工作流](../.github/workflows/desktop-installers.yml)默认仅保存构建产物。勾选 `draft` 才会把本次构建的 DMG、Windows 安装向导和校验文件上传到 GitHub Releases 草稿。ZIP 和 MSIX 仍可在 Actions 中获取。此流程不修改自动更新渠道。

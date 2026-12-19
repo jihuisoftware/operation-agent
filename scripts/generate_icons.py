@@ -888,6 +888,8 @@ def build_art(source: Path) -> tuple[IconArt, IconArt]:
             raise ValueError("Commit builds cannot also select HERMES_PAYLOAD_TAG")
         if not re.fullmatch(r"[a-f0-9]{40}", commit):
             raise ValueError("HERMES_BUILD_COMMIT requires an exact full 40-character SHA")
+        if os.environ.get("OPERATIONS_DESKTOP_PREVIEW") == "1":
+            return art, IconArt(source, operations=True)
         return art, IconArt(source, colors=("#e34850", "#4a1117"), commit=commit, operations=True)
     if _CANARY_TAG_RE.match(tag.strip()):
         return art, IconArt(source, colors=("#f5cc32", "#443808"), operations=True)
@@ -897,6 +899,11 @@ def build_art(source: Path) -> tuple[IconArt, IconArt]:
 def cmd_write(source: Path, out: Path) -> int:
     """Return failure when any target cannot be generated or verified."""
     art, desktop_art = build_art(source)
+    if os.environ.get("OPERATIONS_DESKTOP_PREVIEW") == "1":
+        background = out / "apps/desktop/assets/operations-install.png"
+        background.parent.mkdir(parents=True, exist_ok=True)
+        svg = source / "apps/desktop/packaging/operations-install.svg"
+        render_svg(svg.read_text(encoding="utf-8-sig"), (660, 400)).save(background)
     written = 0
     failures = 0
     for rel, kind, arg in TARGETS:

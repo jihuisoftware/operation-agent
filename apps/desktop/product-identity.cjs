@@ -87,6 +87,19 @@ const identity = {
     : {})
 }
 
+// Preview packages share a desktop identity. Keep the SHA-scoped CLI in
+// the payload so a launcher never resolves another installation's backend.
+if (variant === 'bundled' && buildCommit && process.env.OPERATIONS_DESKTOP_PREVIEW === '1') {
+  Object.assign(identity, {
+    operationsPreview: true,
+    displayName: '营运智能体',
+    appId: 'com.jihuisoftware.operations.preview',
+    appNamePascal: 'OperationsAgentPreview',
+    windowsExecutableName: 'OperationsAgent',
+    msixAppIdWithOrg: 'JihuiSoftware.OperationsAgentPreview'
+  })
+}
+
 const { channelBuildRequest } = require('../../scripts/msix-shared.mjs')
 const request = channelBuildRequest()
 

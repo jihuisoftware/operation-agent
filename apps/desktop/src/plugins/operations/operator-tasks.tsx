@@ -1,6 +1,7 @@
 import { Badge, Button, formatTimestamp, host } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { recentRunsLink } from './workspace-navigation'
 import { scopePath } from './workspace-state'
 
 interface PlanChange {
@@ -84,6 +85,7 @@ const states: Record<string, string> = {
   superseded: '已替换',
   paused: '已暂停'
 }
+
 const decisions: Record<string, string> = {
   take: '人工接手',
   finish: '办结',
@@ -95,7 +97,8 @@ const decisions: Record<string, string> = {
 }
 
 function TaskHistory({ changes }: { changes: PlanChange[] }) {
-  if (!changes.length) return null
+  if (!changes.length) {return null}
+
   return (
     <details className="text-sm">
       <summary className="cursor-pointer text-muted-foreground">调整记录（{changes.length}）</summary>
@@ -111,14 +114,14 @@ function TaskHistory({ changes }: { changes: PlanChange[] }) {
                   : decisions[entry.action || ''] || '人工调整'}{' '}
               · {states[entry.state] || entry.state}
             </p>
-            {!entry.previous_instruction && entry.previous_reason && <p>原计划　{entry.previous_reason}</p>}
+            {!entry.previous_instruction && entry.previous_reason && <p>原计划&emsp;{entry.previous_reason}</p>}
             {entry.previous_instruction && entry.previous_instruction !== entry.instruction && (
-              <p>原要求　{entry.previous_instruction}</p>
+              <p>原要求&emsp;{entry.previous_instruction}</p>
             )}
-            {entry.instruction && <p>新要求　{entry.instruction}</p>}
+            {entry.instruction && <p>新要求&emsp;{entry.instruction}</p>}
             {entry.reason && <p>{entry.reason}</p>}
             {entry.alternatives?.map((option, index) => (
-              <div key={index} className="border-l pl-2">
+              <div className="border-l pl-2" key={index}>
                 <p>
                   {index === 0 ? '选中方案' : '备选方案'} · 综合分 {option.score} · {option.instruction}
                 </p>
@@ -130,7 +133,7 @@ function TaskHistory({ changes }: { changes: PlanChange[] }) {
               </div>
             ))}
             {entry.basis?.map((item, index) => (
-              <p key={index} className="text-muted-foreground">
+              <p className="text-muted-foreground" key={index}>
                 {item}
               </p>
             ))}
@@ -148,28 +151,31 @@ interface TaskProps {
 
 function TaskControls({ task, onChange }: TaskProps) {
   const [draft, setDraft] = useState<{ text: string; revision: number }>()
+
   const stale =
     draft !== undefined && draft.revision !== task.revision && draft.text !== task.instruction ? draft : undefined
+
   const editing = draft !== undefined && draft.text !== task.instruction
   const waiting = task.status === 'review'
+
   return (
     <>
       <label className="block text-sm">
         本次任务要求
         <textarea
           className="mt-1 block w-full rounded border bg-transparent p-2 text-sm"
-          rows={2}
           maxLength={800}
-          value={draft?.text ?? task.instruction}
           onChange={event =>
             setDraft({ text: event.target.value, revision: editing && draft ? draft.revision : task.revision })
           }
+          rows={2}
+          value={draft?.text ?? task.instruction}
         />
       </label>
       {stale && (
         <div role="alert">
-          <p>任务已更新。当前要求　{task.instruction || '沿用原计划'}</p>
-          <Button variant="link" onClick={() => setDraft({ text: stale.text, revision: task.revision })}>
+          <p>任务已更新。当前要求&emsp;{task.instruction || '沿用原计划'}</p>
+          <Button onClick={() => setDraft({ text: stale.text, revision: task.revision })} variant="link">
             保留我的修改
           </Button>
         </div>
@@ -177,22 +183,22 @@ function TaskControls({ task, onChange }: TaskProps) {
       <div className="flex flex-wrap gap-2">
         <Button
           disabled={!editing || Boolean(stale)}
-          variant="outline"
           onClick={() => void onChange(task, 'edit', draft?.text)}
+          variant="outline"
         >
           保存本次要求
         </Button>
         <Button disabled={editing} onClick={() => void onChange(task, waiting ? 'approve' : 'hold')}>
           {waiting ? (task.proposed_skip ? '批准跳过' : '批准执行') : '等待审核'}
         </Button>
-        <Button disabled={editing} variant="ghost" onClick={() => void onChange(task, 'skip')}>
+        <Button disabled={editing} onClick={() => void onChange(task, 'skip')} variant="ghost">
           跳过
         </Button>
-        <Button disabled={editing} variant="ghost" onClick={() => void onChange(task, 'take')}>
+        <Button disabled={editing} onClick={() => void onChange(task, 'take')} variant="ghost">
           人工接手
         </Button>
         {editing && (
-          <Button variant="link" onClick={() => setDraft(undefined)}>
+          <Button onClick={() => setDraft(undefined)} variant="link">
             放弃修改
           </Button>
         )}
@@ -205,17 +211,17 @@ function Outcome({ task }: { task: PlanTask }) {
   return (
     <>
       {task.references?.map(ref => (
-        <p key={ref.id + ref.section} className="text-sm">
+        <p className="text-sm" key={ref.id + ref.section}>
           引用 · {ref.title} · 第 {ref.section} 节
         </p>
       ))}
       {task.experience_refs?.map(ref => (
         <Button
           key={ref.id}
-          variant="link"
           onClick={() =>
             host.navigate(scopePath('/operator?view=experience&record=' + encodeURIComponent(ref.id), task))
           }
+          variant="link"
         >
           查看采用的经验 · 版本 {ref.revision}
         </Button>
@@ -230,12 +236,12 @@ function Outcome({ task }: { task: PlanTask }) {
           {m.detail && <p>{m.detail}</p>}
           {m.tab && (
             <Button
-              variant="link"
               onClick={() =>
                 host.navigate(
                   scopePath('/content?tab=' + m.tab + '&record=' + encodeURIComponent(m.action_id || m.id), task)
                 )
               }
+              variant="link"
             >
               查看稿件与回执
             </Button>
@@ -246,8 +252,11 @@ function Outcome({ task }: { task: PlanTask }) {
   )
 }
 
+const needsReview = new Set(['failed', 'expired', 'needs_attention', 'paused', 'interrupted'])
+
 function TaskRow({ task, onChange }: TaskProps) {
   const waiting = task.status === 'review'
+
   return (
     <article className="space-y-2 border-b py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -278,7 +287,7 @@ function TaskRow({ task, onChange }: TaskProps) {
         )}
         <p>{task.reason}</p>
         {task.basis?.map((item, index) => (
-          <p key={index} className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground" key={index}>
             {item}
           </p>
         ))}
@@ -286,8 +295,16 @@ function TaskRow({ task, onChange }: TaskProps) {
       </details>
       {waiting && <p className="font-medium">{task.question || '请确认是否按当前要求继续执行'}</p>}
       {task.detail && <p>{task.detail}</p>}
+      {needsReview.has(task.status) && (
+        <Button onClick={() => host.navigate(recentRunsLink(task))} variant="link">核对该主题的执行记录</Button>
+      )}
+      {task.status === 'completed' && (
+        <Button onClick={() => host.navigate(scopePath('/operator?view=experience&feedback=topic', task))} variant="link">
+          记录本主题的运营反馈
+        </Button>
+      )}
       {task.status === 'ready' || waiting ? (
-        <TaskControls task={task} onChange={onChange} />
+        <TaskControls onChange={onChange} task={task} />
       ) : (
         task.instruction && <p>{task.instruction}</p>
       )}
@@ -299,14 +316,23 @@ export function TaskList({ tasks, onChange }: { tasks: PlanTask[]; onChange: Tas
   const pending = tasks.filter(t => t.status === 'review')
   const running = tasks.filter(t => t.status === 'running')
   const open = tasks.filter(t => t.status === 'ready' || t.status === 'manual')
-  const closed = tasks.filter(t => !['running', 'ready', 'review', 'manual'].includes(t.status))
-  const row = (task: PlanTask) => <TaskRow key={task.id} task={task} onChange={onChange} />
+  const issues = tasks.filter(t => needsReview.has(t.status))
+  const closed = tasks.filter(t => !needsReview.has(t.status) && !['running', 'ready', 'review', 'manual'].includes(t.status))
+  const row = (task: PlanTask) => <TaskRow key={task.id} onChange={onChange} task={task} />
+
   return (
     <>
       {!!pending.length && (
         <section>
           <h2 className="font-medium">等我决定 · {pending.length}</h2>
           {pending.map(row)}
+        </section>
+      )}
+      {!!issues.length && (
+        <section>
+          <h2 className="font-medium">需要核对 · {issues.length}</h2>
+          <p className="text-sm text-muted-foreground">先查看原记录和平台结果，确认没有提交后再决定是否重试。</p>
+          {issues.map(row)}
         </section>
       )}
       {!!running.length && (
@@ -333,21 +359,27 @@ export function TaskList({ tasks, onChange }: { tasks: PlanTask[]; onChange: Tas
 
 export function PlanCard({ plan }: { plan: BusinessCard }) {
   const topic = plan.tasks[0]?.topic_id || plan.topic_id
-  if (!topic) return null
+
+  if (!topic) {return null}
   const waiting = plan.tasks.filter(t => t.status === 'review')
+
   const focus = waiting.length
     ? waiting
     : plan.tasks.filter(t => t.status === 'running' || t.status === 'ready' || t.status === 'manual')
+
   const running = plan.tasks.find(t => t.status === 'running')
   const reply = plan.followups?.[0]
   const drafts = new Map<string, string>()
+
   for (const task of plan.tasks) {
     for (const m of task.manuscripts ?? []) {
       if (m.tab === 'drafts')
-        drafts.set(scopePath('/content?tab=drafts&record=' + encodeURIComponent(m.id), task), m.title)
+        {drafts.set(scopePath('/content?tab=drafts&record=' + encodeURIComponent(m.id), task), m.title)}
     }
   }
+
   const draft = drafts.keys().next().value
+
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3">
@@ -358,17 +390,17 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
           </span>
         )}
         {draft && (
-          <Button size="sm" variant="link" title={drafts.get(draft)} onClick={() => host.navigate(draft)}>
+          <Button onClick={() => host.navigate(draft)} size="sm" title={drafts.get(draft)} variant="link">
             看草稿（{drafts.size}）
           </Button>
         )}
         {reply && (
           <Button
-            size="sm"
-            variant="link"
             onClick={() =>
               host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(reply.id), reply))
             }
+            size="sm"
+            variant="link"
           >
             跟进互动（{plan.followups?.length}）
           </Button>
@@ -386,12 +418,12 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
         {!!plan.followups?.length && <p>还有 {plan.followups.length} 条互动待跟进</p>}
         {!!plan.reports?.length && <p>今日已生成 {plan.reports.length} 份日结</p>}
         <Button
-          variant="link"
           onClick={() =>
             host.navigate(
               scopePath('/operator', { business_id: plan.business_id, topic_id: focus[0]?.topic_id || topic })
             )
           }
+          variant="link"
         >
           打开完整计划
         </Button>
@@ -401,20 +433,21 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
 }
 
 export function PendingMessages({ plan }: { plan: BusinessCard }) {
-  if (!plan.followups?.length) return null
+  if (!plan.followups?.length) {return null}
+
   return (
     <section className="space-y-2">
       <h2 className="font-medium">待确认与跟进 · {plan.followups.length}</h2>
       {plan.followups.map(row => (
-        <div key={row.id} className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2" key={row.id}>
           <span>
             {row.topic} · {row.detail}
           </span>
           <Button
-            variant="link"
             onClick={() =>
               host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(row.id), row))
             }
+            variant="link"
           >
             打开原对话
           </Button>

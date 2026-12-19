@@ -5,7 +5,7 @@
 // test runs import the .cjs itself so the derivation exists in exactly
 // one place.
 
-import { mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
 // without this rename it breaks due to some bundler injection of the same name
 import { createRequire as nodeCreateRequire } from 'node:module'
 import path from 'node:path'
@@ -23,6 +23,23 @@ export const PRODUCT_IDENTITY: Readonly<ProductIdentity> =
     ? Object.freeze(nodeCreateRequire(import.meta.url)('../product-identity.cjs') as ProductIdentity)
     : Object.freeze(__HERMES_PRODUCT_IDENTITY__)
 
+// Only public preview builds are predecessors. Never adopt an arbitrary
+// developer checkout, copy a live browser database or merge profiles.
+const legacyPreviews = ['a58a9aa', 'edacbbf', '6f291a5']
+
+function previewDirectory(root: string, current: string): string {
+  for (const name of [current, ...legacyPreviews.map(sha => 'HermesBundledCommit' + sha)]) {
+    const directory = path.join(root, name)
+    const entry = lstatSync(directory, { throwIfNoEntry: false })
+
+    if (entry?.isDirectory()) {
+      return directory
+    }
+  }
+
+  return path.join(root, current)
+}
+
 /** Pin before the first userData lookup and single-instance lock. Electron's
  * later display-name changes must not redirect an installed build's state.
  * Stable keeps its historical userData and runtime naming behavior.
@@ -39,7 +56,19 @@ export function applyDesktopIdentity(
     return null
   }
 
-  const userData: string = path.join(app.getPath('appData'), identity.appNamePascal)
+  const root = app.getPath('appData')
+  const isolated = process.env.HERMES_DESKTOP_USER_DATA_DIR || process.env.HERMES_DATA_DIR_SUFFIX
+
+  if (isolated && identity.operationsPreview) {
+    app.setName(identity.displayName)
+
+    return identity.displayName
+  }
+
+  const userData = identity.operationsPreview
+    ? previewDirectory(root, identity.appNamePascal)
+    : path.join(root, identity.appNamePascal)
+
   mkdirSync(userData, { recursive: true })
   app.setPath('userData', userData)
   app.setName(identity.displayName)

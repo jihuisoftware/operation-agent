@@ -8,6 +8,7 @@ import { RefreshCw } from '@/lib/icons'
 import { $connection } from '@/store/session'
 import { $desktopVersion, checkBackendUpdates, refreshDesktopVersion } from '@/store/updates'
 
+import { OperationsFeedback } from './operations-feedback'
 import { SectionHeading, SettingsContent } from './primitives'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
 import { UninstallSection } from './uninstall-section'
@@ -63,6 +64,7 @@ function AppUpdatesSettings({ includeUninstall }: AppUpdatesSettingsProps): Reac
           {remote && <UpdateStatusCard showReleaseNotes={false} target="backend" />}
         </div>
         {version && <VersionDetails version={version} />}
+        <OperationsFeedback version={version?.appVersion} />
         {includeUninstall && <UninstallSection />}
       </div>
     </SettingsContent>
