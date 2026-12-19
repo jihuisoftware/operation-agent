@@ -20,7 +20,7 @@
 <a id="下载与试用"></a>
 
 <!-- desktop-downloads:start -->
-<p align="center"><strong>开发预览中 · 暂无公开安装包</strong><br>目前可从源码运行，点击下方平台查看步骤。</p>
+<p align="center"><strong>Mac 预览版正在更新</strong><br>请暂缓安装 r2，等待通过应用完整性检查的版本。下方提供源码运行指南。</p>
 
 <p align="center">
   <a href="docs/desktop-development.md#本地开发"><img src="docs/assets/readme/download-macos.svg" width="280" alt="macOS 源码运行指南"></a>

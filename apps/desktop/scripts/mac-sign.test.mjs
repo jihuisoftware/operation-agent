@@ -169,3 +169,32 @@ test('payload digest refresh rejects corrupt and missing PM facts but skips payl
     fs.rmSync(f.root, { recursive: true, force: true })
   }
 }, 30000)
+
+test.runIf(process.platform === 'darwin')('a preview seals its renamed helper and detects resource changes', async () => {
+  const { signMacPreview } = await import('./mac-sign.mjs')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-preview-'))
+  try {
+    const app = path.join(root, 'Preview.app')
+    const helper = path.join(app, 'Contents', 'Frameworks', 'Preview Helper.app')
+    for (const bundle of [app, helper]) {
+      const contents = path.join(bundle, 'Contents')
+      fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true })
+      fs.copyFileSync('/usr/bin/true', path.join(contents, 'MacOS', 'Preview'))
+      fs.writeFileSync(path.join(contents, 'Info.plist'), `<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>test.preview.${bundle === app ? 'main' : 'helper'}</string>
+        <key>CFBundleExecutable</key><string>Preview</string>
+        <key>CFBundlePackageType</key><string>APPL</string></dict></plist>`)
+    }
+    const resource = path.join(app, 'Contents', 'Resources', 'sample.txt')
+    fs.mkdirSync(path.dirname(resource))
+    fs.writeFileSync(resource, 'original')
+    signMacPreview(app)
+    const verify = file => childProcess.spawnSync('codesign', ['--verify', '--deep', '--strict', file]).status
+    assert.equal(verify(helper), 0)
+    assert.equal(verify(app), 0)
+    fs.writeFileSync(resource, 'changed')
+    assert.notEqual(verify(app), 0)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

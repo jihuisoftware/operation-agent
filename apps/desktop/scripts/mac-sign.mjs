@@ -1,7 +1,28 @@
+import { execFileSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { createMacSignCache, identityTeam, looseMachOFiles } from './mac-sign-cache.mjs'
 import { rehashPayloadDigests } from './payload-digests.mjs'
+
+// Electron's original resource seals no longer match the renamed application.
+// Seal the shell inside out without touching the already-hashed agent payload.
+export function signMacPreview(app) {
+  const frameworks = path.join(app, 'Contents', 'Frameworks')
+  const entries = readdirSync(frameworks)
+  const sign = (file, plist) => {
+    const options = plist ? ['--entitlements', path.join(import.meta.dirname, '..', 'electron', plist)] : []
+    execFileSync('codesign', ['--force', '--sign', '-', ...options, file], { stdio: 'inherit' })
+  }
+  for (const name of entries.filter(name => name.endsWith('.framework'))) {
+    sign(path.join(frameworks, name))
+  }
+  for (const name of entries.filter(name => name.endsWith('.app'))) {
+    sign(path.join(frameworks, name), 'entitlements.mac.inherit.plist')
+  }
+  sign(app, 'entitlements.mac.plist')
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
+}
 
 /**
  * @param {Pick<import('app-builder-lib').ElectronSignOptions, 'entitlements' | 'entitlementsInherit' | 'hardenedRuntime'> & { ignore: (file: string) => boolean }} policy

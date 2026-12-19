@@ -16,6 +16,7 @@ import { copyFile, mkdir, readdir } from 'node:fs/promises'
 import { runPython } from '../../../scripts/build/python.mjs'
 
 import { assertPackagedBackendReadyArtifact, resolvePackagedAsarPath } from './backend-ready-artifact.mjs'
+import { signMacPreview } from './mac-sign.mjs'
 import { rehashPayloadDigests } from './payload-digests.mjs'
 import { resolveSigningIdentity, signNestedChromium } from './sign-nested-chromium.mjs'
 import { signWheelZipMembers } from './sign-wheel-zips.mjs'
@@ -96,6 +97,9 @@ export default async function afterPack(context) {
       // The macOS signer refreshes this again before sealing the outer app.
       // Unsigned builds end here and still need final-byte facts.
       rehashPayloadDigests(payload)
+      if (!identity && process.env.HERMES_BUILD_COMMIT && process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
+        signMacPreview(path.resolve(resources, '../..'))
+      }
     }
     return
   }
