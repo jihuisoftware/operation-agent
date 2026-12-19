@@ -2,10 +2,12 @@ import { Button, CopyButton, Dialog, DialogContent, DialogDescription, DialogHea
 import { useState } from 'react'
 
 import type { PlatformOwner } from './manual-platforms'
+import { type SearchQuality, VersionQuality } from './search-lesson-quality'
 import { driftLabels, type SearchRule, validateRule } from './search-lesson-reader'
 import { type ManualPlatform, type OperationScope, scopePath } from './workspace-state'
 
 interface Metadata {
+  quality?: SearchQuality
   version: number
   passes: number
   blocked?: keyof typeof driftLabels
@@ -57,6 +59,7 @@ export function PreviousVersions({ history, busy, restore }: VersionsProps) {
           {item.verified_at && ` · ${formatTimestamp(item.verified_at)}`}
           {item.blocked && ` · ${driftLabels[item.blocked]}`}
         </p>
+        <VersionQuality quality={item.quality} />
       </div>
       {item.passes === 2 && <Button disabled={busy} onClick={() => restore(item.version)} size="sm" variant="outline">
         回退到版本 {item.version} 并重新验证
@@ -112,9 +115,10 @@ export function SearchCatalog({ ctx, pages, owner, scope, topic }: CatalogProps)
           <strong>{pages.find(page => page.id === item.site)?.name} · 版本 {item.version}</strong>
           <p>{describe(item)}</p>
           <p className="text-muted-foreground">{describeRule(item.template.rule)}</p>
+          <VersionQuality quality={item.quality} />
           <CopyButton label="复制搜索模板" text={() => templateText(item)}>复制搜索模板</CopyButton>
         </div>)}
-        {Boolean(items?.length) && <p className="text-xs text-muted-foreground">打开对应网站的「学习搜索」，可重新示范、查看历史版本或删除规则。</p>}
+        {Boolean(items?.length) && <p className="text-xs text-muted-foreground">成功率以此版本开始统计后获准执行的全部次数为分母。这里只统计步骤执行情况，不代表经营效果。打开「学习搜索」可查看历史版本。</p>}
       </DialogContent>
     </Dialog>
   </>

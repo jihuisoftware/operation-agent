@@ -166,7 +166,7 @@ def test_drift_suspends_across_reopen_and_restores_only_as_unverified_steps(less
     call("replace", revision=blocked["revision"], rule=changed, code=400)
     history = call("history")["history"]
     assert history[0]["rule"] == RULE and history[0]["verified_at"] and history[0]["blocked"] == "layout"
-    assert set(history[0]) == {"version", "rule", "verified_at", "passes", "blocked"}
+    assert set(history[0]) == {"version", "rule", "verified_at", "passes", "blocked", "quality"}
     current = revised["revision"]
     for version in (True, 0, 2, 3):
         call("restore", revision=current, version=version, code=400)
@@ -200,7 +200,7 @@ def test_catalog_is_scoped_and_templates_omit_identity_and_validation_evidence(l
     item, = catalog(scope)
     assert item["site"] == context["site"] and item["passes"] == 2
     assert item["template"] == {"schema": 1, "intent": "content.search", "surface": "web", "rule": RULE}
-    assert set(item) == {"site", "passes", "version", "verified_at", "template"}
+    assert set(item) == {"site", "passes", "version", "verified_at", "template", "quality"}
     call("replace", revision=saved["revision"], rule={**RULE, "path": "/find"})
     other = directory.create("同账号另一个主题", business=scope["business_id"])
     assert client.put(base + "/selection", json=other).status_code == 200
@@ -298,3 +298,108 @@ def test_discovery_is_bounded_to_a_foreground_get_and_rejects_stale_proposals(le
     call("cancel", revision=0, attempt=first, code=400)
     call("suggest", revision=0, attempt=first, rule=RULE, count=1, code=400)
     assert call("suggest", revision=0, attempt=second, rule=RULE, count=1)["suggestion"]["rule"] == RULE
+
+
+def _quality(lesson):
+    _, _, _, client, base, scope = lesson
+    reply = client.get(base + "/search-lessons", params=scope)
+    assert reply.status_code == 200, reply.text
+    item, = reply.json()["items"]
+    return item.get("quality", {})
+
+
+def test_quality_separates_trial_search_and_unconfirmed_work_without_replaying(lesson):
+    import json
+
+    call, directory, _, _, _, _ = lesson
+    saved = call("save", revision=0, rule=RULE)
+    assert not _quality(lesson)
+    call("begin", revision=1, mode="search", keyword="手冲", code=400)
+    assert not _quality(lesson)
+    first = call("begin", revision=1, mode="trial", keyword="测试")["attempt"]
+    live = _quality(lesson)["trial"]
+    assert live["started"] == live["running"] == 1 and live["success"] == 0
+    call("finish", revision=1, attempt=first, ids=[], code=400)
+    assert _quality(lesson)["trial"]["failed"] == 1
+    call("cancel", revision=1, attempt=first, worker="other", code=400)
+    call("cancel", revision=1, attempt=first)
+    assert _quality(lesson)["trial"]["started"] == 1
+    verified = _verify(call, saved)
+    revision = verified["revision"]
+    assert _quality(lesson)["trial"]["success"] == 2
+    for reason in ("paused", "failed", "blocked", "unknown"):
+        attempt = call("begin", revision=revision, mode="search", keyword="手冲")["attempt"]
+        for invalid in ("success", "takeover", "https://private.example", True):
+            call("cancel", revision=revision, attempt=attempt, reason=invalid, code=400)
+        call("cancel", revision=revision, attempt=attempt, reason=reason)
+        call("cancel", revision=revision, attempt=attempt, reason=reason, code=400)
+        call("finish", revision=revision, attempt=attempt, ids=["late"], code=400)
+    for ids in ([], ["private_id"]):
+        attempt = call("begin", revision=revision, mode="search", keyword="手冲")["attempt"]
+        call("finish", revision=revision, attempt=attempt, ids=ids)
+        call("finish", revision=revision, attempt=attempt, ids=ids, code=400)
+    stats = _quality(lesson)
+    assert stats["trial"]["started"] == 3
+    assert stats["search"] == {"started": 6, "success": 2, "empty": 1, "paused": 1, "blocked": 1,
+                               "unknown": 1, "running": 0, "failed": 1, "takeover": 0}
+    assert call("status")["revision"] == revision
+    assert all(token not in json.dumps(stats, ensure_ascii=False) for token in (attempt, "private_id", "手冲", "foreground"))
+    with directory.connection() as db:
+        assert not db.execute("SELECT * FROM account_leases").fetchall()
+
+
+def test_expiry_and_reconnect_are_unknown_once_even_when_version_is_replaced(lesson):
+    call, directory, context, client, base, _ = lesson
+    verified = _verify(call, call("save", revision=0, rule=RULE))
+    revision = verified["revision"]
+    key = call("begin", revision=revision, mode="search", keyword="红茶")["attempt"]
+    with directory.connection() as db:
+        db.execute("UPDATE read_endpoints SET seen=0")
+    assert _quality(lesson)["search"]["unknown"] == 1
+    poll = {"worker": context["worker"], "account_id": context["account"], "read_protocol": 2, "busy": True}
+    client.post(base + "/worker/poll", json=poll).raise_for_status()
+    call("cancel", revision=revision, attempt=key, reason="paused")
+    assert _quality(lesson)["search"]["paused"] == 0
+    expired = call("begin", revision=revision, mode="search", keyword="红茶")["attempt"]
+    with directory.connection() as db:
+        db.execute("UPDATE account_leases SET expires=0")
+    assert _quality(lesson)["search"]["unknown"] == 2
+    newer = call("begin", revision=revision, mode="search", keyword="绿茶")["attempt"]
+    call("cancel", revision=revision, attempt=expired, reason="failed", code=400)
+    assert _quality(lesson)["search"]["running"] == 1
+    call("drift", revision=revision, attempt=newer, reason="target")
+    assert _quality(lesson)["search"]["failed"] == 1
+    after = call("replace", revision=revision + 1, rule={**RULE, "layout": "list"})
+    assert _quality(lesson) == {}
+    previous = call("history")["history"][0]["quality"]
+    assert previous["search"]["started"] == 3 and previous["search"]["unknown"] == 2
+    assert previous["search"]["failed"] == 1 and previous["search"]["running"] == 0
+    trial = call("begin", revision=after["revision"], mode="trial", keyword="绿茶")["attempt"]
+    with directory.connection() as db:
+        db.execute("UPDATE account_leases SET expires=0")
+    call("restore", revision=after["revision"], version=1)
+    history = call("history")["history"]
+    assert history[0]["quality"]["trial"]["unknown"] == 1 and history[1]["quality"] == previous
+    assert _quality(lesson) == {}
+    call("cancel", revision=after["revision"], attempt=trial, reason="paused", code=400)
+
+
+def test_account_takeover_settles_only_its_lesson_and_does_not_credit_a_late_finish(lesson):
+    from plugins.operations import readiness
+
+    call, directory, context, client, base, _ = lesson
+    call("save", revision=0, rule=RULE)
+    key = call("begin", revision=1, mode="trial", keyword="茶")["attempt"]
+    store = directory.store()
+    assert readiness.takeover(store, "human", True, only_if_idle=True)["needs_confirmation"]
+    assert _quality(lesson)["trial"]["running"] == 1
+    readiness.takeover(store, "human", True)
+    readiness.takeover(store, "human", False)
+    poll = {"worker": context["worker"], "account_id": context["account"], "read_protocol": 2, "busy": True}
+    client.post(base + "/worker/poll", json=poll).raise_for_status()
+    call("finish", revision=1, attempt=key, ids=["late"], code=400)
+    current = call("begin", revision=1, mode="trial", keyword="茶")["attempt"]
+    assert _quality(lesson)["trial"]["takeover"] == 1
+    call("cancel", revision=1, attempt=current)
+    stats = _quality(lesson)["trial"]
+    assert stats["unknown"] == 1 and stats["started"] == 2 and stats["success"] == 0

@@ -6,6 +6,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from . import search_lesson_quality as quality
 from . import search_lesson_versions as versions
 from .business_run import active
 from .policy import now_iso
@@ -87,7 +88,7 @@ def _input(body, lesson):
     word = _digest(lesson["salt"], keyword.casefold())
     if word == lesson.get("word"):
         raise ValueError("请换一个关键词完成第二次试跑")
-    return {"word": word}
+    return {"word": word, "mode": mode}
 
 
 def _begin(store, db, body, lesson, window):
@@ -100,12 +101,25 @@ def _begin(store, db, body, lesson, window):
         raise ValueError(str(exc)) from exc
     if not claimed:
         raise ValueError("该账号正在执行其他任务，请稍后再试")
+    # A successful claim proves the preceding lease is no longer live.
+    quality.complete(lesson, "unknown")
+    lesson.pop("rejected_cleanup", None)
     lesson["pending"] = {"id": attempt, "window": window, **binding}
-    return {"attempt": attempt, **(binding if "entry" in binding else {})}
+    return {"attempt": attempt, **(binding if "entry" in binding else {"track_stop": True})}
+
+
+def _cleanup_key(lesson, body):
+    # A rejected trial used to retain its lease until the renderer cancelled it.
+    # Accept that cleanup without retaining a usable attempt or worker identifier.
+    return _digest(lesson["salt"], json.dumps([body["worker"], body["attempt"]]))
 
 
 def _finish(store, db, body, lesson, window):
     pending = lesson.get("pending")
+    if not pending and body["action"] == "cancel" and lesson.get("rejected_cleanup"):
+        if lesson["rejected_cleanup"] == _cleanup_key(lesson, body):
+            del lesson["rejected_cleanup"]
+            return False
     if not pending or pending["id"] != body["attempt"]:
         raise ValueError("本次搜索已结束或已停用")
     owner = db.execute("""SELECT expires FROM directory.account_leases WHERE account_id=?
@@ -113,19 +127,31 @@ def _finish(store, db, body, lesson, window):
                        (body["account"], store.scope["id"], body["worker"], pending["id"])).fetchone()
     if not owner:
         raise ValueError("搜索已由其他窗口接管")
-    if body["action"] != "cancel":
-        if ("entry" in pending) != (body["action"] == "suggest"):
-            raise ValueError("搜索回执与本次操作不匹配")
+    if body["action"] == "cancel":
+        live = quality.owns(quality.live_lease(store, db), store.scope["id"], pending)
+        outcome = body.get("reason", "unknown") if live else "unknown"
+    else:
         if owner[0] <= time.time() or pending["window"] != window:
             raise ValueError("搜索窗口已变化，请重新试跑")
-        if body["action"] == "drift":
-            versions.suspend(lesson, body["reason"])
-        elif body["action"] == "suggest":
-            _check_suggestion(body, pending["entry"])
-        else:
-            _record(lesson, body["ids"], pending)
+        outcome = _outcome(body, lesson, pending)
     release_account(store, db, pending["id"], body["worker"])
-    del lesson["pending"]
+    quality.complete(lesson, outcome, empty=outcome == "success" and body.get("ids") == [])
+    rejected = body["action"] == "finish" and outcome == "failed"
+    if rejected:
+        lesson["rejected_cleanup"] = _cleanup_key(lesson, body)
+    return rejected
+
+
+def _outcome(body, lesson, pending):
+    if ("entry" in pending) != (body["action"] == "suggest"):
+        raise ValueError("搜索回执与本次操作不匹配")
+    if body["action"] == "drift":
+        versions.suspend(lesson, body["reason"])
+        return "failed"
+    if body["action"] == "suggest":
+        _check_suggestion(body, pending["entry"])
+        return "success"
+    return "success" if _record(lesson, body["ids"], pending) else "failed"
 
 
 def _check_suggestion(body, entry):
@@ -141,16 +167,17 @@ def _record(lesson, ids, pending):
             or len(set(ids)) != len(ids)):
         raise ValueError("结果标识无效")
     if lesson["passes"] == 2:
-        return
+        return True
     signature = _digest(lesson["salt"], json.dumps(sorted(ids)))
     if not ids or signature == lesson.get("results"):
-        raise ValueError("试跑需要非空且有变化的结果，请检查页面或更换关键词")
+        return False
     lesson["passes"] += 1
     if lesson["passes"] == 1:
         lesson.update(word=pending["word"], results=signature)
     else:
         del lesson["word"], lesson["results"]
         lesson["verified_at"] = now_iso()
+    return True
 
 
 def _change(store, db, body, lesson, window, key):
@@ -162,24 +189,29 @@ def _change(store, db, body, lesson, window, key):
         versions.forget(db, key)
         lesson.clear()
         lesson["passes"] = 0
-        return True
+        return True, False
     if action == "save":
         if lesson.get("rule") or lesson.get("suspended"):
             raise ValueError("已有规则，请在重新示范后确认修改")
         versions.require_idle(db, key, lesson)
         lesson.update(rule=versions.validate_rule(body["rule"]), salt=uuid.uuid4().hex, version=1)
-        return True
+        return True, False
     if action in ("replace", "restore"):
         versions.revise(db, key, body, lesson)
-        return True
+        return True, False
     previous = lesson["passes"]
-    _finish(store, db, body, lesson, window)
-    return action == "drift" or lesson["passes"] != previous
+    rejected = _finish(store, db, body, lesson, window)
+    return action == "drift" or lesson["passes"] != previous, rejected
 
 
 def _action(body):
     action = body.get("action")
-    if (not isinstance(action, str) or action not in _FIELDS or body.keys() != _CONTEXT | _FIELDS[action]
+    extra = set()
+    if action == "cancel" and "reason" in body:
+        if body["reason"] not in quality.STOP_REASONS:
+            raise ValueError("未知的中断原因")
+        extra.add("reason")
+    if (not isinstance(action, str) or action not in _FIELDS or body.keys() != _CONTEXT | _FIELDS[action] | extra
             or not all(isinstance(body[k], str) and 0 < len(body[k]) <= 128 for k in ("account", "worker", "site"))):
         raise ValueError("搜索教学参数不完整或包含额外指令")
     return action
@@ -187,6 +219,7 @@ def _action(body):
 
 def request(store, body):
     action = _action(body)
+    rejected = False
     key = (store.scope["id"], body["account"], body["site"])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -203,14 +236,20 @@ def request(store, body):
                 raise ValueError("搜索规则已变化，请重新打开学习搜索")
             if action in ("begin", "probe"):
                 response.update(_begin(store, db, body, lesson, window))
-            elif _change(store, db, body, lesson, window, key):
-                revision += 1
+            else:
+                changed, rejected = _change(store, db, body, lesson, window, key)
+                revision += int(changed)
             if action == "suggest":
                 response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
             db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                           ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                        (*key, revision, json.dumps(lesson)))
-        return {**response, **versions.public(lesson), "revision": revision}
+        result = {**response, **versions.public(lesson), "revision": revision}
+    # A valid but unsuccessful trial is terminal. Commit the outcome and release
+    # before reporting the negative result to the existing HTTP caller.
+    if rejected:
+        raise ValueError("试跑需要非空且有变化的结果，请检查页面或更换关键词")
+    return result
 
 
 def catalog(store):
@@ -220,6 +259,7 @@ def catalog(store):
         if not active(store, db) or not _selected(store, db):
             raise ValueError("请切换到正在运行的业务与当前主题")
         account = store.scope["account"]
+        lease = quality.live_lease(store, db)
         rows = db.execute("""SELECT site,data FROM directory.search_lessons
             WHERE topic=? AND account=? ORDER BY site""", (store.scope["id"], account))
-        return {"items": [item for row in rows if (item := versions.catalog_item(*row))]}
+        return {"items": [item for row in rows if (item := versions.catalog_item(*row, store.scope["id"], lease))]}

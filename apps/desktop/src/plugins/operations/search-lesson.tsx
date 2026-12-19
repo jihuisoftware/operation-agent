@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, SearchDiscoveryPanel } from './search-discovery-panel'
-import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, SearchInterrupted, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -29,6 +29,7 @@ interface Lesson {
   passes: number
   revision: number
   attempt?: string
+  track_stop?: boolean
   entry?: SearchEntry
   suggestion?: Awaited<ReturnType<typeof demonstrateSearch>>
   version?: number
@@ -41,6 +42,7 @@ type Change = 'status' | 'history' | 'save' | 'replace' | 'restore' | 'disable'
 
 interface Work {
   controller: AbortController
+  reason?: 'paused' | 'unknown' | 'failed' | 'blocked'
   cancel?: () => void
 }
 
@@ -57,9 +59,11 @@ export function SearchLesson(props: LessonProps) {
     scope={scope} topic={topic.name} />
 }
 
-function stop(work: Work | null) {
-  work?.controller.abort()
-  work?.cancel?.()
+function stop(work: Work | null, reason: 'paused' | 'unknown' = 'unknown') {
+  if (!work) { return }
+  work.reason = reason
+  work.controller.abort()
+  work.cancel?.()
 }
 
 function lessonLabel(lesson: Lesson) {
@@ -81,14 +85,14 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   const active = useRef<Work | null>(null)
   const origin = new URL(page.url).origin
 
-  const cancelActive = useCallback(() => {
+  const cancelActive = useCallback((reason: 'paused' | 'unknown' = 'unknown') => {
     const work = active.current
     active.current = null
-    stop(work)
+    stop(work, reason)
   }, [])
 
-  const pause = useCallback(() => {
-    cancelActive()
+  const pause = useCallback((reason: 'paused' | 'unknown') => {
+    cancelActive(reason)
     setBusy(false)
     setLesson(undefined)
     setSample(undefined)
@@ -98,7 +102,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }, [cancelActive])
 
   useEffect(() => {
-    const hidden = () => { if (document.hidden) { pause() } }
+    const hidden = () => { if (document.hidden) { pause('unknown') } }
     document.addEventListener('visibilitychange', hidden)
 
     return () => {
@@ -199,10 +203,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     })
   }
 
-  function hold(work: Work, attempt: string, revision: number) {
+  function hold(work: Work, attempt: string, revision: number, track = false) {
     work.cancel = () => {
       work.cancel = undefined
-      void api('cancel', { revision, attempt }).catch(() => { /* bounded lease expires independently */ })
+      const detail = track ? { reason: work.reason ?? 'unknown' } : {}
+      void api('cancel', { revision, attempt, ...detail }).catch(() => { /* bounded lease expires independently */ })
     }
   }
 
@@ -260,7 +265,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
       if (!attempt || !permit.rule) { throw new Error('未取得本次搜索许可') }
 
-      hold(work, attempt, revision)
+      hold(work, attempt, revision, permit.track_stop)
 
       try {
         reader.assertCurrent()
@@ -269,6 +274,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
           permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
 
         const observation = await replaySearch(reader, saved, word).catch(async error => {
+          if (!work.controller.signal.aborted && error instanceof SearchInterrupted) { work.reason = error.reason }
+
           if (!(error instanceof SearchDrift)) { throw error }
           reader.assertCurrent()
           setLesson({ ...lesson, blocked: error.reason })
@@ -299,7 +306,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       <div className="flex flex-wrap items-center gap-2">
         <strong>{lessonLabel(lesson)} · {topic}</strong>
         <span className="break-all">{origin}</span>
-        <Button onClick={pause} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
+        <Button onClick={() => pause('paused')} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
         {(lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
         {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
       </div>

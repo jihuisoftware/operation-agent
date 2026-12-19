@@ -30,7 +30,13 @@ export class SearchDrift extends Error {
   }
 }
 
-class UnexpectedPage extends Error {}
+export class SearchInterrupted extends Error {
+  constructor(message: string, readonly reason: 'blocked' | 'failed' = 'blocked') {
+    super(message)
+  }
+}
+
+class UnexpectedPage extends SearchInterrupted {}
 
 export const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
@@ -120,11 +126,11 @@ async function observe(page: LessonPage, inspect: boolean) {
   const url = locationOf(page, !inspect)
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${JSON.stringify(page.origin)},${JSON.stringify(url.pathname)},${inspect},${visibleLink.toString()},${publicContext.toString()})`).catch(() => {
-    throw new Error('当前页面无法读取，请返回公开搜索页再试')
+    throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
   })
 
   if (!result || locationOf(page, !inspect).href !== url.href) {
-    throw new Error('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
+    throw new SearchInterrupted('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
   }
 
   if (result.ambiguous) { throw new SearchDrift('ambiguous') }
@@ -137,7 +143,7 @@ function resultIds(result: unknown) {
 
   if (!Array.isArray(sample.ids) || sample.ids.length > 5 ||
     sample.ids.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) ||
-    (sample.layout === 'empty') !== (sample.ids.length === 0)) { throw new Error('搜索结果格式异常') }
+    (sample.layout === 'empty') !== (sample.ids.length === 0)) { throw new SearchInterrupted('搜索结果格式异常', 'failed') }
 
   return sample.ids as string[]
 }
@@ -181,7 +187,7 @@ export async function navigateSearch(page: LessonPage, entry: SearchEntry, keywo
   page.signal?.addEventListener('abort', stop, { once: true })
 
   try { await page.guest.loadURL(target.href) } catch {
-    throw new Error('搜索页未能打开，请检查连接和平台地址')
+    throw new SearchInterrupted('搜索页未能打开，请检查连接和平台地址', 'failed')
   } finally {
     page.signal?.removeEventListener('abort', stop)
   }
@@ -198,7 +204,7 @@ export async function replaySearch(page: LessonPage, rule: SearchRule, word: str
     search: async ({ keyword }) => {
       const { result: before } = await observe(page, false)
 
-      if (before.safe !== true) { throw new Error('页面状态不明，已停止') }
+      if (before.safe !== true) { throw new SearchInterrupted('页面状态不明，已停止') }
       await navigateSearch(page, rule, keyword)
 
       return verifyResult(page, rule, keyword)

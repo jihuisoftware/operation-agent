@@ -7,10 +7,11 @@ import { AccountsPage } from './accounts'
 import { executeBrowser } from './browser'
 import { openCollectedNote } from './collected-note-navigation'
 import { $loginRequest } from './login-state'
+import { SearchLesson } from './search-lesson'
 import { $operationsBrowserActivity, $showOperationsBrowser } from './state'
 import type { Guest } from './types'
 import { OperationsWorker } from './worker'
-import { $workspaceBrowser, $workspaces, chooseScope, loadWorkspaces } from './workspace-state'
+import { $workspaceBrowser, $workspaces, chooseScope, loadWorkspaces, ownerKey } from './workspace-state'
 
 const workerOwner = { connectionId: 'local', profile: 'one', account_id: 'account', business_id: 'b', topic_id: 't' }
 const catalog = { businesses: [{ id: 'b', name: '业务', account: 'account', archived: 0 }], topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }], accounts: [{ id: 'account', identity: '' }] }
@@ -1050,7 +1051,9 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
 
  break
 
-      case 'history': return { ...current, history: [suspended] }
+      case 'history': return { ...current, history: [{ ...suspended, quality: {
+        search: { started: 2, success: 1, empty: 0, failed: 1, paused: 0, takeover: 0, blocked: 0, unknown: 0, running: 0 }
+      } }] }
 
       case 'restore': return { ...first, version: 3, revision: 6, passes: 0, restored_from: 1 }
     }
@@ -1085,8 +1088,10 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   fireEvent.click(confirm)
   fireEvent.click(await panel.findByRole('button', { name: '历史版本' }))
   expect(events.find(e => e.action === 'replace')).toMatchObject({ rule: second.rule, revision: 4 })
+  expect(await panel.findByText('单次搜索 · 成功 1/2 次（50%）')).toBeTruthy()
   fireEvent.click(await panel.findByRole('button', { name: '回退到版本 1 并重新验证' }))
   await panel.findByText(/版本 3 · 试跑已通过 0\/2 次/)
+  expect(panel.queryByText('单次搜索 · 成功 1/2 次（50%）')).toBeNull()
   expect(events.find(e => e.action === 'restore')).toMatchObject({ version: 1, revision: 5 })
   expect(panel.queryByRole('button', { name: '仅搜索一次' })).toBeNull()
   expect(guest.loadURL).toHaveBeenCalledTimes(1)
@@ -1173,4 +1178,59 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   fireEvent.click(approve)
   await panel.findByText(/版本 1 · 试跑已通过 0\/2 次/)
   expect(actions.at(-1)).toMatchObject({ action: 'save', rule })
+})
+
+it.each(['failed', 'paused', 'blocked', 'unknown'])('records a %s search stop without reporting the page or keyword', async reason => {
+  const page = { id: 'manual-stop', name: '检索', url: 'https://books.example/' }
+  const selected = { business_id: 'b', topic_id: 't' }
+
+  const state = {
+    ...catalog, current_business_id: 'b', run_epoch: 8,
+    businesses: [{ ...catalog.businesses[0], category: '', paused: 0 }],
+    accounts: [{ ...catalog.accounts[0], conflict: '', held: 0, manual_platforms: [page] }]
+  }
+
+  $workspaces.set({ [ownerKey(workerOwner)]: { selected, catalog: state } })
+  const rule = { path: '/search', parameter: 'q', layout: 'list' }
+  const cancels: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (_path: string, options: { body: Record<string, unknown> }) => {
+    const { action } = options.body
+
+    if (action === 'cancel') { cancels.push(options.body) }
+
+    if (action === 'finish') { throw new Error('回执超时') }
+
+    return { rule, origin: 'https://books.example', revision: 7, passes: 2, track_stop: true, attempt: 'one' }
+  })
+
+  const { container } = render(<div />)
+  const guest = container.ownerDocument.createElement('webview') as Guest
+  let url = page.url
+  guest.getURL = () => url
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(reason === 'blocked' ? null : { safe: true })
+    .mockResolvedValue({ layout: 'list', ids: ['post_private'] })
+  guest.loadURL = vi.fn(async next => {
+    if (reason === 'failed') { throw new Error('private network error') }
+
+    if (reason === 'paused') { await new Promise<void>(resolve => { guest.stop = resolve }) }
+    url = next
+  })
+  container.append(guest)
+
+  try {
+    render(<SearchLesson ctx={{ rest } as unknown as PluginContext} guest={guest} owner={workerOwner} page={page} worker="worker" />)
+    fireEvent.click(screen.getByRole('button', { name: '学习搜索' }))
+    fireEvent.change(await screen.findByLabelText('搜索关键词'), { target: { value: 'private' } })
+    fireEvent.click(screen.getByRole('button', { name: '仅搜索一次' }))
+
+    if (reason === 'paused') {
+      await waitFor(() => expect(guest.loadURL).toHaveBeenCalledOnce())
+      fireEvent.click(screen.getByRole('button', { name: '暂停并收起' }))
+    }
+
+    await waitFor(() => expect(cancels).toHaveLength(1))
+    expect(cancels[0]).toMatchObject({ reason, revision: 7, attempt: 'one' })
+    expect(JSON.stringify(cancels)).not.toContain('private')
+  } finally { guest.remove() }
 })

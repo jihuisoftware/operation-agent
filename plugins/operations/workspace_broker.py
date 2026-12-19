@@ -70,4 +70,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
 def takeover(store, db, worker, active):
     account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
     from .web_control import account_takeover
+    if active:
+        from . import search_lesson_quality
+        search_lesson_quality.takeover(store, db, account)
     account_takeover(db, account, worker, active)

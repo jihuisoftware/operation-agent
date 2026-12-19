@@ -149,13 +149,18 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
     }
   })
 
+  const quality = {
+    trial: { started: 2, success: 2, failed: 0, paused: 0, unknown: 0, running: 0, takeover: 0, blocked: 0, empty: 0 },
+    search: { started: 8, success: 2, failed: 1, paused: 1, unknown: 1, running: 1, takeover: 1, blocked: 1, empty: 1 }
+  }
+
   const template = { schema: 1, intent: 'content.search', surface: 'web',
     rule: { path: '/search', parameter: 'q', layout: 'article' } }
 
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces/search-lessons?business_id=b&topic_id=t') {
       return { items: [
-        { site: page.id, version: 2, passes: 2, blocked: 'layout', template: { ...template, origin: page.url, keyword: 'private', permit: 'never-export' } },
+        { site: page.id, version: 2, passes: 2, blocked: 'layout', quality, template: { ...template, origin: page.url, keyword: 'private', permit: 'never-export' } },
         { site: 'removed', version: 3, passes: 2, template }
       ] }
     }
@@ -172,6 +177,10 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   expect(await screen.findByText('书库 · 版本 2')).toBeTruthy()
   expect(screen.getByText('已暂停 · 结果布局变化')).toBeTruthy()
   expect(screen.queryByText(/版本 3/)).toBeNull()
+  expect(screen.getByText('试跑 · 成功 2/2 次（100%）')).toBeTruthy()
+  expect(screen.getByText('单次搜索 · 成功 2/8 次（25%）')).toBeTruthy()
+  expect(screen.getByText(/失败 1.*主动暂停 1.*人工接管 1.*安全拦截 1.*未确认 1.*进行中 1/)).toBeTruthy()
+  expect(screen.getByText(/成功中有 1 次为空结果/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '复制搜索模板' }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   expect(JSON.parse(write.mock.calls[0][0])).toEqual(template)

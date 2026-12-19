@@ -3,6 +3,8 @@ import json
 import time
 import uuid
 
+from . import search_lesson_quality as quality
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS search_lesson_versions(
     topic TEXT NOT NULL, account TEXT NOT NULL, site TEXT NOT NULL, version INTEGER NOT NULL,
@@ -40,8 +42,12 @@ def public(lesson):
     return view
 
 
+def _snapshot(lesson):
+    return {**public(lesson), **quality.project(lesson)}
+
+
 def history(db, key):
-    return [public(json.loads(row[0])) for row in db.execute(
+    return [_snapshot(json.loads(row[0])) for row in db.execute(
         """SELECT snapshot FROM directory.search_lesson_versions
            WHERE topic=? AND account=? AND site=? ORDER BY version DESC""", key)]
 
@@ -77,14 +83,14 @@ def require_idle(db, key, lesson):
             WHERE topic_id=? AND account_id=? AND command_id=? AND expires>?""",
                               (key[0], key[1], pending["id"], time.time())).fetchone():
         raise ValueError("请等待当前搜索结束或暂停后再修改规则")
-    lesson.pop("pending", None)
+    quality.complete(lesson, "unknown")
 
 
 def revise(db, key, body, lesson):
-    previous = public(lesson)
+    require_idle(db, key, lesson)
+    previous = _snapshot(lesson)
     if not previous["rule"]:
         raise ValueError("请先示范搜索")
-    require_idle(db, key, lesson)
     if body["action"] == "restore":
         candidate = _prior(db, key, body["version"])
     else:
@@ -97,10 +103,11 @@ def revise(db, key, body, lesson):
         lesson["restored_from"] = body["version"]
 
 
-def catalog_item(site, data):
-    view = public(json.loads(data))
+def catalog_item(site, data, topic, lease):
+    lesson = json.loads(data)
+    view = public(lesson)
     rule = view.pop("rule")
     if not rule:
         return None
     template = {"schema": 1, "intent": "content.search", "surface": "web", "rule": rule}
-    return {"site": site, "template": template, **view}
+    return {"site": site, "template": template, **view, **quality.project(lesson, topic=topic, lease=lease)}
