@@ -41,16 +41,15 @@ def negotiate(db, endpoint, version):
     return endpoint
 
 
-def busy_reason(directory, account, worker):
-    with directory.connection() as db:
-        lease = db.execute("SELECT worker FROM account_leases WHERE account_id=? AND expires>?",
-                           (account, time.time())).fetchone()
-        if lease and lease["worker"] != worker:
-            return "该账号由其他终端占用，等待原任务结束"
-        if db.execute("""SELECT 1 FROM principal_leases l JOIN accounts a ON a.identity=l.principal
-                      WHERE a.id=? AND l.platform='xiaohongshu' AND l.worker!=? AND l.expires>?""",
-                      (account, worker, time.time())).fetchone():
-            return "该平台实际账号由其他终端占用，等待原任务结束"
+def busy_reason(db, account, worker):
+    lease = db.execute("SELECT worker FROM account_leases WHERE account_id=? AND expires>?",
+                       (account, time.time())).fetchone()
+    if lease and lease["worker"] != worker:
+        return "该账号由其他终端占用，等待原任务结束"
+    if db.execute("""SELECT 1 FROM principal_leases l JOIN accounts a ON a.identity=l.principal
+                  WHERE a.id=? AND l.platform='xiaohongshu' AND l.worker!=? AND l.expires>?""",
+                  (account, worker, time.time())).fetchone():
+        return "该平台实际账号由其他终端占用，等待原任务结束"
     return ""
 
 

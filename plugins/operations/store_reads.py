@@ -27,8 +27,10 @@ def objects(store, kind, day=None, *, limit=None):
 
 
 def worker_status(db):
-    seen = db.execute('SELECT max(seen) FROM workers').fetchone()[0]
-    return {'online': seen is not None and seen > time.time() - 15,
+    from .worker_heartbeat import account_seen, HEARTBEAT_SECONDS
+    local = db.execute('SELECT max(seen) FROM workers').fetchone()[0]
+    seen = max(local or 0, account_seen(db) or 0) or None
+    return {'online': seen is not None and seen > time.time() - HEARTBEAT_SECONDS,
             'last_seen': datetime.fromtimestamp(seen, UTC).isoformat() if seen is not None else None}
 
 

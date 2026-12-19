@@ -1,7 +1,8 @@
-"""Account workers heartbeat every owning topic and claim work in rotation."""
+"""One account heartbeat, shared topic hints and per-claim rotation."""
 import json
 
 from .worker_heartbeat import heartbeat
+from . import worker_rotation as rotation
 
 
 def _protocols(read, write):
@@ -13,69 +14,84 @@ def _protocols(read, write):
 
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
          read_protocol=None, write_protocol=None):
-    from . import kanban_receipts
     from .execution import writes
+    from .business_run import current
     _protocols(read_protocol, write_protocol)
     endpoint = None
-    catalog = directory.catalog()
-    businesses = {b['id']: b['name'] for b in catalog['businesses'] if b['account'] == account and b['id'] == catalog['current_business_id']}
-    topics = [t for t in catalog['topics'] if t['business_id'] in businesses and not t['archived']]
     with directory.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        key = 'worker-cursor:' + account
-        row = db.execute('SELECT data FROM preferences WHERE id=?', (key,)).fetchone()
-        cursor = int(row[0]) if row else 0
-        db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', (key, str(cursor + 1)))
+        business, epoch = current(directory, db)
+        topics = db.execute("""SELECT t.id,t.business_id,t.name,b.name AS business_name
+                             FROM topics t JOIN businesses b ON b.id=t.business_id
+                             WHERE b.id=? AND b.account=? AND b.archived=0 AND t.archived=0
+                             ORDER BY t.rowid""", (business, account)).fetchall()
+        previous, turn = rotation.cursor(db, account)
         from .web_control import account_heartbeat
         control = account_heartbeat(db, account, worker, takeover, prefix='')
-        from .business_run import current
-        if current(directory,db) != (catalog['current_business_id'],catalog['run_epoch']):
-            topics = []
         if read_protocol and topics:
             from .execution.endpoints import register
-            endpoint = register(db, account, worker, catalog["current_business_id"], catalog["run_epoch"],
+            endpoint = register(db, account, worker, business, epoch,
                                 ready=not (wake_only or control["held"]))
             endpoint = writes.negotiate(db, endpoint, write_protocol)
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
-    if topics:
-        start = cursor % len(topics)
-        topics = topics[start:] + topics[:start]
+        hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
     command, reports, notices, cancellations = None, [], [], []
     heartbeat_topics = []
-    for topic in topics:
-        store = directory.store(topic['business_id'], topic['id'])
-        if store.scope["run_epoch"] != catalog["run_epoch"]:
-            continue
+    for topic in rotation.ordered(topics, previous):
         scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
-        label = businesses[topic['business_id']] + ' / ' + topic['name']
-        with store.connection() as db:
-            from .batch_cancellation import worker_commands
-            cancellations.extend(worker_commands(db, worker))
-            heartbeat(db, worker, wake_only)
-            heartbeat_topics.append(topic['id'])
-            # Publish the heartbeat before receipt lookups read the shared directory.
-            # Holding a topic write lock across those reads can deadlock a directory writer.
-            db.commit()
-            db.execute('BEGIN')
-            report = db.execute("SELECT id,created,json_extract(data,'$.day') AS day FROM objects WHERE kind='report' ORDER BY created DESC LIMIT 1").fetchone()
-            if report:
-                reports.append({**dict(report), 'record_id': report['id'], 'id': topic['id'] + ':' + report['id'], 'scope': scope, 'label': label})
-            for row in db.execute("SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10"):
-                notices.append({**json.loads(row['data']), 'id': topic['id'] + ':' + str(row['id']), 'scope': scope, 'label': label})
-            changed = kanban_receipts.changed(db)
-        kanban_receipts.sync(store, changed)
-        if command or (directory.blocked(store.scope) and not wake_only):
-            continue
-        claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only, read_endpoint=endpoint)
-        if claimed:
-            command = {**claimed, 'scope': scope, 'topic_name': label}
-    from .execution_pause import dispatch_block
-    execution_block = dispatch_block(directory.store(topics[0]['business_id'], topics[0]['id'])) if topics else None
-    return {**({"read_endpoint": endpoint} if endpoint else {}),
-            **({"write_block": writes.busy_reason(directory, account, worker)} if write_protocol else {}),
+        label = topic['business_name'] + ' / ' + topic['name']
+        hint = hints.get(topic["id"])
+        if hint and (not hint["queued"] or command or busy):
+            report, events = rotation.projection(hint)
+        else:
+            store = directory.store(topic["business_id"], topic["id"])
+            if store.scope["run_epoch"] != epoch or store.scope["account"] != account:
+                continue
+            report, events, pending = _refresh(store, worker, wake_only, cancellations)
+            if pending and not command:
+                claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
+                                      read_endpoint=endpoint, turn=turn)
+                if claimed:
+                    command = {**claimed, "scope": scope, "topic_name": label}
+                elif not busy:
+                    busy = rotation.occupied(directory, account, turn)
+        heartbeat_topics.append(topic["id"])
+        if report:
+            reports.append({**report, "record_id": report["id"], "id": topic["id"] + ":" + report["id"],
+                            "scope": scope, "label": label})
+        for event in events:
+            notices.append({**event, "id": topic["id"] + ":" + str(event["id"]), "scope": scope, "label": label})
+    from .execution_pause import account_block
+    with directory.connection() as db:
+        db.execute("BEGIN")
+        execution_block = account_block(db, account) if topics else None
+        write_status = {"write_block": writes.busy_reason(db, account, worker)} if write_protocol else {}
+    return {**({"read_endpoint": endpoint} if endpoint else {}), **write_status,
             'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
+
+
+def _refresh(store, worker, wake_only, cancellations):
+    from . import kanban_receipts
+    from .batch_cancellation import worker_commands
+
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        heartbeat(db, worker, wake_only)
+        cancellations.extend(worker_commands(db, worker))
+        row = db.execute("""SELECT id,created,json_extract(data,'$.day') AS day FROM objects
+                          WHERE kind='report' ORDER BY created DESC LIMIT 1""").fetchone()
+        report = dict(row) if row else None
+        events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
+            "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
+        pending = rotation.remember(store, db, report, events)
+        # Board receipt lookup may open another reader. Publish the heartbeat first.
+        db.commit()
+        db.execute("BEGIN")
+        changed = kanban_receipts.changed(db)
+    kanban_receipts.sync(store, changed)
+    return report, events, pending
 
 
 def takeover(store, db, worker, active):

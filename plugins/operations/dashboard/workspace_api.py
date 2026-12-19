@@ -199,9 +199,9 @@ def poll_account(body: dict):
     account, worker = body.get('account_id'), body.get('worker')
     if not isinstance(worker, str) or not 1 <= len(worker) <= 128:
         raise HTTPException(400, '执行器标识无效')
-    catalog = directory.catalog()
-    if account not in {a['id'] for a in catalog['accounts']}:
-        raise HTTPException(404, '账号不存在')
+    with directory.connection() as db:
+        if not isinstance(account, str) or not db.execute("SELECT 1 FROM accounts WHERE id=?", (account,)).fetchone():
+            raise HTTPException(404, '账号不存在')
     from ..workspace_broker import poll
     from ..web_control import validate_intent
     try:

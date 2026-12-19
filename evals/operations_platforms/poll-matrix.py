@@ -1,0 +1,174 @@
+"""T17: real SQLite polling, simultaneous desktop clients, and a persistent hot topic."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import io
+import json
+from math import ceil
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import threading
+import time
+
+import psutil
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = "22d6c749fa"
+metrics = threading.local()
+
+
+class MeasuredConnection(sqlite3.Connection):
+    def execute(self, sql, *args, **kwargs):
+        if not sql.lstrip().upper().startswith("BEGIN IMMEDIATE") or not getattr(metrics, "active", False):
+            return super().execute(sql, *args, **kwargs)
+        started = time.perf_counter()
+        try:
+            return super().execute(sql, *args, **kwargs)
+        finally:
+            metrics.lock += time.perf_counter() - started
+
+
+def instrument():
+    connect = sqlite3.connect
+
+    def measured(*args, **kwargs):
+        if getattr(metrics, "active", False):
+            metrics.opens += 1
+            kwargs.setdefault("factory", MeasuredConnection)
+        return connect(*args, **kwargs)
+
+    sqlite3.connect = measured
+
+
+def quantiles(samples):
+    ordered = sorted(samples)
+    return {name: round(ordered[ceil(len(ordered) * p) - 1], 3)
+            for name, p in (("p50", .5), ("p95", .95), ("max", 1))}
+
+
+def prepare(root, topics):
+    from plugins.operations.workspaces import Workspaces
+
+    directory = Workspaces(root)
+    first = directory.store()
+    scopes = [directory.create("topic-" + str(i), business=first.scope["business_id"]) for i in range(1, topics)]
+    stores = [first, *(directory.store(item["business_id"], item["topic_id"]) for item in scopes)]
+    for store in stores:
+        version, policy = store.policy()
+        policy.update(enabled=True, paused=False, goal="调度演练", topic="公开演示")
+        policy["modules"]["research"] = True
+        store.configure(policy, version)
+    return directory, stores
+
+
+def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
+    from plugins.operations.workspace_broker import poll
+    directory, stores = prepare(root, topics)
+    account = stores[0].scope["account"]
+    by_topic = {store.scope["id"]: store for store in stores}
+    barrier = threading.Barrier(clients, timeout=60)
+    samples, queued, waits, turns = [], {}, [], []
+    served = dict.fromkeys(by_topic, 0)
+    process = psutil.Process()
+
+    def issue(store, turn):
+        queued[store.enqueue("account", {})] = (turn, time.perf_counter())
+
+    def tick(i):
+        worker = "desktop-" + str(i)
+        metrics.opens, metrics.lock = 0, 0.0
+        barrier.wait()
+        start = time.perf_counter()
+        metrics.active = True
+        try:
+            reply = poll(directory, account, worker, False, notify=True, read_protocol=2, write_protocol=1)
+        finally:
+            metrics.active = False
+        returned = time.perf_counter()
+        elapsed = returned - start
+        assert len(reply["heartbeat_topics"]) == topics
+        return worker, reply["command"], elapsed * 1000, metrics.opens, metrics.lock * 1000, returned
+
+    with ThreadPoolExecutor(max_workers=clients) as pool:
+        for i in range(2):
+            assert not any(row[1] for row in pool.map(tick, range(clients)))
+        if loaded:
+            for store in stores:
+                issue(store, 0)
+        rss_start = peak = process.memory_info().rss
+        wall, cpu = time.perf_counter(), time.process_time()
+        for turn in range(rounds):
+            if interval:
+                delay = wall + interval * turn - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+            responses = list(pool.map(tick, range(clients)))
+            samples.extend(responses)
+            commands = [(row[0], row[1], row[5]) for row in responses if row[1]]
+            assert len(commands) == int(loaded), (turn, len(commands))
+            if commands:
+                worker, command, returned = commands[0]
+                topic = command["scope"]["topic_id"]
+                entered, started = queued.pop(command["id"])
+                waits.append((returned - started) * 1000)
+                served[topic] += 1
+                if topic != stores[0].scope["id"]:
+                    turns.append(turn - entered + 1)
+                by_topic[topic].acknowledge(command["id"], worker, {"state": "logged_out"})
+                if topic == stores[0].scope["id"]:
+                    issue(stores[0], turn + 1)
+                if (turn + 1) % (2 * topics) == 0:
+                    for store in stores[1:]:
+                        issue(store, turn + 1)
+            peak = max(peak, process.memory_info().rss)
+        wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
+    opens = sum(row[3] for row in samples)
+    result = dict(topics=topics, clients=clients, polls=len(samples), rounds=rounds,
+                  opens=opens, opens_per_poll=round(opens / len(samples), 2),
+                  poll_ms=quantiles([row[2] for row in samples]), begin_immediate_ms=quantiles([row[4] for row in samples]),
+                  cpu_ms=round(cpu * 1000, 1), wall_ms=round(wall * 1000, 1),
+                  rss_start_mib=round(rss_start / 2**20, 2), rss_peak_mib=round(peak / 2**20, 2))
+    if loaded:
+        result.update(queue_ms=quantiles(waits), serviced=list(served.values()),
+                      cold_max_turns=max(turns, default=None), cold_unserved=sum(not n for n in list(served.values())[1:]))
+    if interval:
+        result["interval"] = interval
+    print(json.dumps(result), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--baseline", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--paced", action="store_true")
+    mode.add_argument("--load", action="store_true")
+    parser.add_argument("--rounds", type=int, default=112)
+    args = parser.parse_args()
+    if args.rounds < 100:
+        parser.error("At least 100 rounds are needed for this probe")
+    with TemporaryDirectory(prefix="ops-polls-") as temp:
+        root = Path(temp)
+        os.environ.update(HOME=temp, HERMES_HOME=str(root / "home"), HERMES_RUNTIME_DIR=str(root / "runtime"),
+                          HERMES_DISABLE_LAZY_INSTALLS="1", UV_OFFLINE="1")
+        sys.path.insert(0, str(ROOT))
+        if args.baseline:
+            import plugins
+            data = subprocess.check_output(["git", "archive", BASE, "plugins/operations"], cwd=ROOT, timeout=30)
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as bundle:
+                bundle.extractall(root, filter="data")
+            plugins.__path__.insert(0, str(root / "plugins"))
+        instrument()
+        if args.paced:
+            measure(root / "paced", 8, 3, args.rounds, interval=2)
+            return
+        for topics in (1, 4, 8):
+            for clients in (1, 2, 3):
+                measure(root / f"case-{topics}-{clients}", topics, clients, args.rounds, loaded=args.load)
+
+
+if __name__ == "__main__":
+    main()

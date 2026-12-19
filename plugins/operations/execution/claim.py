@@ -101,13 +101,14 @@ def _attach_attempt(store, db, worker, command, intent, endpoint):
     return command
 
 
-def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
+def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None):
     from ..browser_timing import EXECUTION_SECONDS
     from ..business_run import active
     from ..execution_pause import dispatch_block
     from ..store import encoded
     from ..web_control import block_reason, heartbeat, task_conflict
     from ..worker_heartbeat import heartbeat as record_heartbeat
+    from ..worker_rotation import advance, cursor
     from ..workspace_execution import claim_account, sync_actions
 
     with store.connection() as db:
@@ -121,6 +122,8 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
             from .endpoints import retire_disconnected
             retire_disconnected(store, db)
         if busy or block_reason(db, login_check=True):
+            return None
+        if turn is not None and cursor(db, store.scope["account"], prefix="directory.")[1] != turn:
             return None
         if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
             return None
@@ -155,4 +158,5 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint):
             from ..review_queue import mark_running
             mark_running(db, row)
         command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
+        advance(store, db, turn)
         return _attach_attempt(store, db, worker, command, intent, read_endpoint)

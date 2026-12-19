@@ -1,11 +1,10 @@
 """Small read model for the Profile overview; never load collected source bodies."""
-import time
-
 from .attention import counts as pending_counts
 from .blueprints import timeline
 from .login_status import catalog as login_catalog
 from .policy import local_day, now_iso
 from .publication_status import PLATFORM_PUBLISHED_SQL
+from .store_reads import worker_status
 
 
 def overview(store):
@@ -29,7 +28,7 @@ def overview(store):
             "ORDER BY created DESC,rowid DESC LIMIT 4", (day,))]
         from .report_reader import latest_daily
         report = latest_daily(db, day)
-        online = bool(db.execute("SELECT 1 FROM workers WHERE seen>?", (time.time() - 15,)).fetchone())
+        online = worker_status(db)["online"]
     from .pause_origin import project_runs
     runs = project_runs(store, runs)
     scheduled = timeline(policy) if policy["enabled"] and not paused else []

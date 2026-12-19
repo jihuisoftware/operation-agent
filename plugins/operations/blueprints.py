@@ -64,8 +64,8 @@ def catalog(store):
     version, policy = store.policy()
     assets = store.objects("asset")
     with store.connection() as db:
-        import time
-        online = bool(db.execute("SELECT 1 FROM workers WHERE seen>?", (time.time() - 15,)).fetchone())
+        from .store_reads import worker_status
+        online = worker_status(db)["online"]
     templates = []
     for template in TEMPLATES:
         modules = template["modules"] if template["id"] != "daily" else [m for m in TIMES if policy["modules"][m]]

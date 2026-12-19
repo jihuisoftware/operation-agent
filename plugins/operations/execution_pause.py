@@ -44,6 +44,16 @@ def block(store, db=None):
 def dispatch_block(store, db=None):
     """Transport failures belong to one command. Every new command checks live login."""
     reason = block(store, db)
+    return _persistent(reason)
+
+
+def account_block(db, account):
+    row = db.execute("SELECT data FROM preferences WHERE id=?", ("execution-block:" + account,)).fetchone()
+    reason = json.loads(row[0]) if row else None
+    return _persistent(reason) if reason and reason.get("active") else None
+
+
+def _persistent(reason):
     if reason and reason.get('error_code') in TRANSPORT_ERRORS:
         return None
     return reason
