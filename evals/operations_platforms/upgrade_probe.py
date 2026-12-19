@@ -100,6 +100,8 @@ def exercise(stage, current):
         sample, = store.objects("metric")
         enforce(sample["publication_key"] == hashlib.sha256(b"external").hexdigest()
                 and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
+    from upgrade_articles import exercise as articles
+    articles(stage, workspaces.Workspaces)
     print(stage, "ok", flush=True)
 
 

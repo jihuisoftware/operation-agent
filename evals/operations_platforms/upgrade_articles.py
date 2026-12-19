@@ -1,0 +1,91 @@
+"""Offline package fixture with actual scope, permissions and observation stores."""
+import hashlib
+import json
+from pathlib import Path
+from uuid import uuid4
+
+ORIGIN = "https://library.example"
+PATH = "/post/first"
+TITLE = "公开资料"
+TEXT = "这些资料只用于临时业务的旧版回读和新版恢复测试，不会投递到外部平台。"
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def learn(store):
+    from plugins.operations import manual_platforms, search_lessons, workspace_broker
+    version, policy = store.policy()
+    policy.update(enabled=True, goal="保留资料", topic="公开演练")
+    policy["modules"]["research"] = True
+    store.configure(policy, version)
+    scope = store.scope
+    page, = manual_platforms.change(store.workspace, {"action": "add_platform", "name": "公开演练站",
+        "url": ORIGIN + "/", "account_id": scope["account"], "business_id": scope["business_id"]})["manual_platforms"]
+    context = {"site": page["id"], "worker": "local-fixture", "epoch": scope["run_epoch"], "account": scope["account"]}
+    workspace_broker.poll(store.workspace, scope["account"], context["worker"], True, read_protocol=2)
+    status = search_lessons.request(store, {**context, "action": "status"})
+
+    def call(action, **fields):
+        nonlocal status
+        body = {**context, "action": action, "revision": status["revision"], **fields}
+        if action in ("save", "begin") or action.startswith("article_"):
+            body["session"] = status["session"]
+        status = search_lessons.request(store, body)
+        return status
+
+    call("save", rule={"path": "/find", "parameter": "q", "layout": "article"})
+    for word, items in [("first", ["post_first"]), ("last", ["post_last"]),
+                        ("all", ["post_first", "post_middle", "post_last"])]:
+        key = call("begin", mode="search" if word == "all" else "trial", keyword=word, guard_version=1)["attempt"]
+        for phase in ("navigate", "observe"):
+            call("gate", attempt=key, phase=phase)
+        call("finish", attempt=key, ids=items)
+    for mode, path in (("teach", PATH), ("trial", "/post/middle"), ("trial", "/post/last")):
+        token = call("article_begin", mode=mode, search=key, path=path)["attempt"]
+        result = call("article_finish", search=key, attempt=token, layout="article", digest="")
+        if mode == "teach":
+            call("article_adopt", search=key, candidate=result["candidate"], path=path, layout="article")
+    return call, key, {k: context[k] for k in ("site", "account", "epoch")}
+
+
+def create(store):
+    from plugins.operations import phone_articles
+    call, key, scope = learn(store)
+    binding = phone_articles.handle(store, {**scope, "action": "prepare"})["binding"]
+    share = {**scope, "action": "receive", "binding": binding, "device": digest("test-device"),
+             "event": str(uuid4()), "origin": digest(ORIGIN), "address": digest(ORIGIN + PATH), "route": "post"}
+    if phone_articles.handle(store, share)["state"] != "waiting":
+        raise RuntimeError("未保存正文前线索状态异常")
+    token = call("article_begin", mode="read", path=PATH, search=key)["attempt"]
+    checksum = digest(json.dumps([PATH, TITLE, TEXT], ensure_ascii=False, separators=(",", ":")))
+    result = call("article_finish", search=key, attempt=token, layout="article", digest=checksum)
+    call("article_save", search=key, path=PATH, title=TITLE, text=TEXT, preview=result["preview"])
+    if phone_articles.handle(store, share)["state"] != "linked":
+        raise RuntimeError("重放线索未关联原文")
+
+
+def exercise(stage, workspace):
+    if stage == "seed":
+        return
+    store = workspace(Path.cwd() / "articles").store()
+    if stage == "upgrade":
+        create(store)
+    source, = store.objects("source")
+    if source["text"] != TEXT or source["title"] != TITLE or source["url"] != ORIGIN + PATH:
+        raise RuntimeError("资料正文或归属地址发生变化")
+    with store.connection() as db:
+        if db.execute("SELECT 1 FROM commands").fetchone() or db.execute("SELECT 1 FROM actions").fetchone():
+            raise RuntimeError("资料核对意外创建动作")
+        if db.execute("SELECT count(*) FROM directory.charges WHERE kind='source'").fetchone()[0] != 1:
+            raise RuntimeError("原文重复扣费")
+    if stage == "return":
+        from plugins.operations import search_lessons, source_library
+        item, = search_lessons.catalog(store)["items"]
+        detail = source_library.detail(store, source["id"])
+        if item["article"]["passes"] != 2 or detail["phone_links"]["shares"] != 1:
+            raise RuntimeError("回读后的规则或手机线索丢失")
+        if detail["web_observations"]["reads"] != 1 or detail["web_observations"]["searches"] != 1:
+            raise RuntimeError("网页观察链发生变化")
+        print("article rule, phone link, web observations, single charge and no queued operation verified")

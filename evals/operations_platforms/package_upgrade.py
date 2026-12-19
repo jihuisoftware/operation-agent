@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -30,8 +31,11 @@ def runtime(app, commit):
     return paths
 
 
-def run(root, app=None):
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=ROOT, timeout=10).strip()
+def run(root, app=None, built_from=None):
+    if built_from is not None:
+        enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
+    commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
+                                     text=True, cwd=ROOT, timeout=10).strip()
     code = subprocess.check_output(["git", "archive", BASE, "plugins/operations"], cwd=ROOT, timeout=30)
     legacy = root / "legacy"
     with tarfile.open(fileobj=io.BytesIO(code), mode="r:") as bundle:
@@ -64,6 +68,8 @@ def run(root, app=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, help="Local compact .app built from the current HEAD")
+    parser.add_argument("--app", type=Path, help="Local compact .app to exercise")
+    parser.add_argument("--built-from", help="Expected full build commit for a retained package, defaults to HEAD")
+    args = parser.parse_args()
     with TemporaryDirectory(prefix="operations-upgrade-") as folder:
-        run(Path(folder).resolve(), parser.parse_args().app)
+        run(Path(folder).resolve(), args.app, args.built_from)
