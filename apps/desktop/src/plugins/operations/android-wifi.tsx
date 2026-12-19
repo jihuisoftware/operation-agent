@@ -1,6 +1,30 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useRef } from 'react'
 
+type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
+type PhoneCleanup = Extract<Awaited<ReturnType<AndroidUsbApi['invoke']>>, { kind: 'devices' }>['cleanup']
+
+export function cleanupMessage(forgotten: boolean, cleanup?: PhoneCleanup) {
+  const message = forgotten ? ['已解除应用内绑定。'] : []
+
+  if (cleanup) {
+    const at = new Date(cleanup.at).toLocaleString('zh-CN')
+
+    message.push(`上次解绑时（${at}）已移除 ${cleanup.copies} 条素材核对记录。`)
+
+    if (cleanup.teaching) { message.push('本机教学关联已移除，重新连接需要重新示范。') }
+
+    if (cleanup.pending) { message.push('解绑时保留了待核对传输，请用原手机核对，勿重复发送。') }
+
+    if (cleanup.held) { message.push('解绑时人工接管仍保留，需用原手机确认结束。') }
+    message.push('手机文件未删除。')
+  }
+
+  if (message.length) { message.push('如需撤销系统授权，请在手机的无线调试设置中忘记此电脑。') }
+
+  return message.join('')
+}
+
 export interface PairFields {
   address: string
   code: string

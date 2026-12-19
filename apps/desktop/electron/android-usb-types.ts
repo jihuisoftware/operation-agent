@@ -32,6 +32,14 @@ export interface PhoneCopyView {
   status: 'saved' | 'missing' | 'pending' | 'changed'
 }
 
+export interface PhoneCleanup {
+  at: number
+  copies: number
+  teaching: boolean
+  pending: boolean
+  held: boolean
+}
+
 export interface PhoneScope {
   business: string
   topic: string
@@ -92,7 +100,7 @@ export type UsbReply =
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'copies'; copies: PhoneCopyView[] }
   | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'reused' | 'missing' | 'changed' | 'cancelled'; location: string }
-  | { kind: 'devices'; devices: UsbChoice[] }
+  | { kind: 'devices'; devices: UsbChoice[]; cleanup?: PhoneCleanup }
   | { kind: 'connected'; phone: UsbPhone }
   | { kind: 'frame'; phone: UsbPhone; image: string; packageName: string }
   | { kind: 'closed' }

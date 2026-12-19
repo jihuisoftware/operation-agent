@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AndroidAsset, type CopyHistory } from './android-asset'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
-import { AndroidWifi, type PairFields } from './android-wifi'
+import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
 import type { ManualPlatform, OperationScope } from './workspace-state'
 
 type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUsb']>
@@ -166,7 +166,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
 
         if (action === 'pair') { setMessage('配对成功。请选择手机，确认只读连接。') }
 
-        if (action === 'forget') { setMessage('已解除应用内绑定。如需撤销系统授权，请在手机的无线调试设置中忘记此电脑。') }
+        if (action !== 'pair') { setMessage(cleanupMessage(action === 'forget', result.cleanup)) }
 
         break
 

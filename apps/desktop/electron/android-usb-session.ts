@@ -17,6 +17,7 @@ interface Selection {
 }
 
 interface Session {
+  invalidatedDuringScan?: Set<string>
   trust?: { digest?: string }
   profile: string
   expires: number
@@ -180,10 +181,15 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
   }
 
   async function list(caller: UsbCaller, session: Session, signal: AbortSignal): Promise<UsbReply> {
+    const invalidated = new Set<string>()
+    session.invalidatedDuringScan = invalidated
     const devices = await adb.devices(signal)
     check(caller, session)
+    delete session.invalidatedDuringScan
     session.choices = devices.slice(0, 16).map((device, index) => {
       const hardware = registry?.hardware(device.serial) ?? device.serial
+
+      if (invalidated.has(hardware)) { throw new UsbError(invalid) }
       const occupied = busy(hardware, caller.id) || registry?.owned(session.profile, device.serial) === false
 
       const choice: UsbChoice = {
@@ -200,6 +206,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
   function invalidate(hardware: string, except: number) {
     for (const [id, session] of sessions) {
+      session.invalidatedDuringScan?.add(hardware)
+
       if (id !== except && (session.selected?.hardware === hardware || session.choices.some(item => item.hardware === hardware))) {
         revoke(id, true)
       }
@@ -238,13 +246,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       invalidate(choice.hardware, caller.id)
     }
 
+    const cleanup = request.action === 'pair' ? undefined : registry.lastCleanup(profile)
     session.choices = registry.list(profile).map(binding => ({
       binding, hardware: binding.hardware,
       choice: { ticket: randomUUID(), name: 'Wi-Fi 手机 · ' + binding.id.slice(0, 8), wireless: true,
         state: busy(binding.hardware, caller.id) ? 'occupied' : 'device' }
     }))
 
-    return { kind: 'devices', devices: session.choices.map(item => item.choice) }
+    return { kind: 'devices', devices: session.choices.map(item => item.choice), ...(cleanup ? { cleanup } : {}) }
   }
 
   async function connect(caller: UsbCaller, session: Session, ticket: string, signal: AbortSignal): Promise<UsbReply> {

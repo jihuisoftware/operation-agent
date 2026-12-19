@@ -97,6 +97,7 @@ try {
       globalThis.prompts = []
       dialog.showMessageBox = async (parent, options) => {
         if (parent !== win || options.defaultId !== 0 || options.cancelId !== 0) throw new Error('invalid prompt')
+        if (options.title === '核对手机原图' && options.buttons[1] !== '保存到手机') throw new Error('expected save prompt')
         globalThis.prompts.push(options.title)
         return { response: 1 }
       }
@@ -170,9 +171,14 @@ try {
   assert.equal(await desktop.evaluate(() => globalThis.hold), null)
   assert.equal((await call('frame', { ticket: cable })).kind, 'error')
   const known = await call('wifi')
-  assert.deepEqual((await call('forget', { ticket: known.devices[0].ticket })).devices, [])
+  const removed = await call('forget', { ticket: known.devices[0].ticket })
+  assert.deepEqual(removed.devices, [])
+  assert.equal(removed.cleanup.copies, 1)
+  assert.doesNotMatch(JSON.stringify(removed), /PRIVATE|012345|192\.168|Operations-/)
+  assert.deepEqual((await call('wifi')).cleanup, removed.cleanup)
+  assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
   assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)),
-    ['无线调试配对', '连接 Android 手机', '导出一张原图', '连接 Android 手机', '结束手机接管', '解除手机绑定'])
+    ['无线调试配对', '连接 Android 手机', '核对手机原图', '连接 Android 手机', '结束手机接管', '解除手机绑定'])
   await desktop.evaluate(() => globalThis.dial('remote'))
   assert.equal((await call('list')).kind, 'error')
   console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, scoped image export, lock notification, unbind and remote denial passed')

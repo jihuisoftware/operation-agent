@@ -88,6 +88,8 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 
 ## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 
+T20 在 [合成 ADB 服务](android-usb.mjs)中验证解绑清理。导出一次图片，换线接管并恢复后解除绑定，重新读取本机登记，检查原配置可以查看清理摘要，其他配置看不到，已核对的副本记录清空且没有第二次写入。[跨窗口测试](../../apps/desktop/electron/android-wifi.test.ts)另覆盖解绑时仍在扫描、撤销后续租、取消解绑、未决传输、人工接管和配置删除。此处只验证应用内撤销。系统级调试授权和手机端原文件仍由用户管理。
+
 手机应用关联与示范的验收使用独立的 [Android 教学场和专用模拟器](android-lab/README.md)。下列合成设备测试可以单独执行。
 
 T07 使用[营运收件的 Android 分享与合成网页联测](../../apps/android-share/README.md#离线联测)。这条路径还验证两种到达顺序、缺少评论编号、审核和单次回复回执。用 `scripts/run_tests.sh tests/plugins/test_operations_shared_inbox.py` 验证并发上报、账号和主题隔离、撤回和防重。

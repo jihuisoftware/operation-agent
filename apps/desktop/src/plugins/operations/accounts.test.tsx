@@ -564,7 +564,9 @@ it('only pairs after explicit submit, immediately clears the code and never forw
   const invoke = vi.fn(async ({ action }: { action: string }) => {
     if (action === 'pair') { return new Promise(resolve => { reply = resolve }) }
 
-    return { kind: 'devices', devices: [] }
+    return { kind: 'devices', devices: [], cleanup: {
+      at: Date.now(), copies: 2, teaching: true, pending: true, held: true
+    } }
   })
 
   vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
@@ -590,6 +592,12 @@ it('only pairs after explicit submit, immediately clears the code and never forw
   expect(invoke).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: '解除绑定' }))
   await screen.findByText(/已解除应用内绑定/)
-  expect(invoke).toHaveBeenLastCalledWith({ action: 'forget', connectionId: 'local', profile: 'one', ticket: 'wireless' })
+  expect(screen.getByText(/已移除 2 条素材核对记录/)).toBeTruthy()
+  expect(screen.getByText(/保留了待核对传输/)).toBeTruthy()
+  expect(screen.getByText(/人工接管仍保留/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '已配对手机' }))
+  await screen.findByText(/上次解绑时/)
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'wifi', connectionId: 'local', profile: 'one' })
+  expect(invoke).toHaveBeenCalledWith({ action: 'forget', connectionId: 'local', profile: 'one', ticket: 'wireless' })
   expect(JSON.stringify(rest.mock.calls)).not.toMatch(/001234|192\.168|wireless/)
 })

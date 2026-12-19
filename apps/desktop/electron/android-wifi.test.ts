@@ -80,8 +80,99 @@ function fixture() {
       action, connectionId: 'local', profile: owner, ticket, ...(action === 'pair' ? { address, code } : {})
     })
 
-  return { state, file, call, registry, commands, confirm, authorize, paired, manager }
+  return { state, file, call, registry, commands, confirm, authorize, paired, manager, adb }
 }
+
+it('does not issue a USB ticket from a scan started before the same device was forgotten', async () => {
+  const { call, adb } = fixture()
+  const [known] = choices(await call('pair', randomUUID()))
+  const devices = await adb.devices(new AbortController().signal)
+  let release!: () => void
+
+  vi.spyOn(adb, 'devices').mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(devices)
+  }))
+  const scan = call('list', undefined, 2)
+  await call('forget', known.ticket)
+  release()
+  expect((await scan).kind).toBe('error')
+  const [fresh] = choices(await call('list', undefined, 2))
+  expect((await call('open', fresh.ticket, 2)).kind).toBe('connected')
+})
+
+it('keeps an unrelated USB discovery valid when another phone is forgotten', async () => {
+  const { call, adb, state } = fixture()
+  const [known] = choices(await call('pair', randomUUID()))
+  state.listing = listing.replace(serial, 'SECONDDEVICE')
+  const devices = await adb.devices(new AbortController().signal)
+  let release!: () => void
+
+  vi.spyOn(adb, 'devices').mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(devices)
+  }))
+  const scan = call('list', undefined, 2)
+  await call('forget', known.ticket)
+  release()
+  expect(choices(await scan)).toMatchObject([{ state: 'device' }])
+})
+
+it('never claims cleanup after cancellation and retires a summary even without any devices', async () => {
+  const { call, state, registry, file, manager } = fixture()
+  const [phone] = choices(await call('pair', randomUUID()))
+  state.allow = false
+  expect(await call('forget', phone.ticket)).toEqual({ kind: 'closed' })
+  expect(registry.list(profile)).toHaveLength(1)
+  expect(registry.lastCleanup(profile)).toBeUndefined()
+  state.allow = true
+  const [known] = choices(await call('wifi'))
+  await call('forget', known.ticket)
+  expect(registry.lastCleanup(profile)).toMatchObject({ copies: 0, held: false, pending: false, teaching: false })
+  manager.retire(profile)
+  expect(androidBindings(() => file).lastCleanup(profile)).toBeUndefined()
+})
+
+it('records only the owner’s cleanup counts and keeps outstanding checks and manual control after restart', async () => {
+  const { call, registry, file, adb } = fixture()
+  const [known] = choices(await call('pair', randomUUID()))
+  const ref = { digest: 'a'.repeat(64), business: 'shop', topic: 'tea', covers: false }
+  const copy = { id: randomUUID(), digest: ref.digest, suffix: 'png' }
+  const pending = { ...copy, digest: 'b'.repeat(64), id: randomUUID() }
+  const alias = registry.deviceAlias(profile, serial, 'site')
+
+  registry.beginCopy(profile, serial, copy, ref, 'usb')
+  registry.finishCopy(profile, serial, copy, 'saved', 'wifi')
+  registry.beginCopy(profile, serial, pending, { ...ref, digest: pending.digest }, 'wifi')
+  const hold = registry.pause(profile, serial)
+  const forgotten = await call('forget', known.ticket)
+
+  expect(forgotten).toMatchObject({
+    kind: 'devices', devices: [],
+    cleanup: { at: expect.any(Number), copies: 1, teaching: true, pending: true, held: true }
+  })
+  const result = JSON.stringify(forgotten)
+
+  for (const secret of [serial, guid, alias, profile, ref.digest, hold, pending.id, registry.hardware(serial)]) {
+    expect(result).not.toContain(secret)
+  }
+
+  const reopened = androidBindings(() => file)
+  const manager = createUsbSession(adb, Date.now, reopened)
+
+  const query = (owner: string) => manager.invoke({ id: 5, current: () => true, confirm: async () => true,
+    authorize: async () => true }, { action: 'wifi', connectionId: 'local', profile: owner })
+
+  expect(await query(profile)).toEqual(forgotten)
+  expect(await query('other')).not.toHaveProperty('cleanup')
+  expect(reopened.pendingCopy(profile, serial)?.id).toBe(pending.id)
+  expect(reopened.controlId(profile, serial)).toBe(hold)
+  expect(reopened.history(profile, serial, ref)).toEqual([])
+  reopened.resume(profile, serial, hold)
+  expect(reopened.lessonAliases(profile, serial, ['site'])).toEqual({})
+  expect(reopened.deviceAlias('other', serial, 'site')).not.toBe(alias)
+  manager.retire(profile, 'renamed')
+  expect(await query(profile)).not.toHaveProperty('cleanup')
+  expect(await query('renamed')).not.toHaveProperty('cleanup')
+})
 
 function choices(reply: UsbReply) {
   if (reply.kind !== 'devices') { throw new Error(JSON.stringify(reply)) }
