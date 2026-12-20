@@ -121,6 +121,7 @@ if __name__ == "__main__":
         "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
         "--article-capacity": "Verify phone share capacity, cleanup and receipt recovery across rollback",
         "--share-receipts": "Check phone counters and comment receipts and v0.3.0 route rejection",
+        "--draft-sources": "Remove a broken citation from an old draft and verify the saved edit across rollback",
     }
     for flag, description in scenarios.items():
         parser.add_argument(flag, dest="options", action="append_const", const=flag, help=description)

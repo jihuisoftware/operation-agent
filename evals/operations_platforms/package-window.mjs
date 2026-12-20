@@ -94,6 +94,28 @@ async function checkShortcut(window) {
   console.log(stage, 'packaged platform shortcuts verified')
 }
 
+async function checkDraft(window) {
+  await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click({ timeout: 10000 })
+  await window.getByRole('navigation', { name: '内容作品分类' }).getByRole('button', { name: '草稿', exact: true }).click()
+  const title = '引用复核演练'
+  await window.getByRole('region', { name: '最近草稿' }).getByText(title, { exact: true }).click({ timeout: 30000 })
+  await expect(window.getByLabel('稿件标题')).toHaveValue(title, { timeout: 30000 })
+  await expect(window.getByLabel('正文编辑器')).toContainText('核对这份稿件的引用并保留正文。')
+  await window.getByText('原创与来源', { exact: true }).click()
+  const valid = window.getByRole('checkbox', { name: '保留资料', exact: true })
+  await expect(valid).toBeChecked({ timeout: 15000 })
+  await expect(window.getByText('已回收的演练资料', { exact: true })).toHaveCount(0)
+  const remove = window.getByRole('button', { name: '移除 1 条失效引用', exact: true })
+  if (stage === 'upgrade') {
+    await remove.click({ timeout: 10000 })
+    await window.getByRole('button', { name: '保存草稿 ⌘S', exact: true }).click()
+    await expect(window.getByText('已保存', { exact: true }).first()).toBeVisible({ timeout: 15000 })
+  }
+  await expect(remove).toHaveCount(0)
+  await expect(valid).toBeChecked()
+  console.log(stage, 'packaged working draft and active citation verified')
+}
+
 async function inspect(instance, previous) {
   const paths = await instance.evaluate(({ app }) => ({
     packaged: app.isPackaged, exe: app.getPath('exe'), data: app.getPath('userData')
@@ -120,6 +142,7 @@ async function inspect(instance, previous) {
       .toBeVisible({ timeout: 30000 })
     await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })
     if (stage !== 'seed' && process.argv.includes('--shortcut-privacy')) await checkShortcut(window)
+    if (stage !== 'seed' && process.argv.includes('--draft-sources')) await checkDraft(window)
   } catch (error) {
     console.error(stage, 'packaged operations screen unavailable')
     throw error

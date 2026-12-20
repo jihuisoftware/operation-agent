@@ -177,6 +177,9 @@ def exercise(stage, base):
     if "--shortcut-privacy" in sys.argv[3:]:
         from upgrade_shortcut import exercise as shortcut
         shortcut(stage, directory, store.scope, enforce, window="--desktop-window" in sys.argv[3:])
+    if "--draft-sources" in sys.argv[3:]:
+        from upgrade_draft import exercise as draft
+        draft(stage, store, enforce, window="--desktop-window" in sys.argv[3:])
     if not legacy:
         current_checks(store, expected, stage)
     if stage != "seed":

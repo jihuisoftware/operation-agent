@@ -1,6 +1,6 @@
 # 营运智能体 v1.0 验收记录
 
-2026-12-20 · 开发分支 `operation` · 最近一次配套构建 `7a2b79d384ca53942cfecd06bdf6659909d1b963`
+2026-12-20 · 开发分支 `operation` · 最近一次配套构建 `a77f45345662663951c044a6e21e2506c6bca2e0`
 
 **当前不满足 v1.0 发行条件。** 本表用[交付设计的 T01–T20](04-delivery.md)核对现有实现。每行只说明已经取得的证据。真实平台写入、真实设备、外部试点和正式发行分别需要独立验收。现有公开下载仍是 v0.3.0。
 
@@ -22,7 +22,7 @@
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [交叉演练](../../evals/operations_platforms/worker-versions.mjs)在四组新旧执行组件和后端上验证登录与采集。旧组件连接新后端另跑两组通知回复，确认正常只提交一次、接管后零发送和零重复调度。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主跨版本写入和真实系统授权。v0.3.0 的多步骤通知只能按剩余次数复核。 |
 | T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
-| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[双包窗口回读](../../evals/operations_platforms/README.md#两个轻量包交替启动)在同一临时配置中交替启动两个版本的 Electron 主窗口与包内后台，验证升级、回退、重新升级。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 覆盖安装、系统重启、正式发行包及系统级回滚。回退前先交还手机。 |
+| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[双包窗口回读](../../evals/operations_platforms/README.md#两个轻量包交替启动)在同一临时配置中交替启动两个版本的 Electron 主窗口与包内后台，验证升级、回退、重新升级。[旧稿来源修复](../../evals/operations_platforms/upgrade_draft.py)保存一次，保留正文与有效来源，未产生交审和排期。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 覆盖安装、系统重启、正式发行包及系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
@@ -42,11 +42,11 @@
 
 [评论和计数的丢包验证](../../evals/operations_platforms/android-lab/README.md#评论和计数的登记响应中断)使用两台隔离 Android 11 模拟器、收件 0.4 测试 APK 和本地测试接口。三条评论线索和两份计数各丢弃一次成功响应，各只读查询一次，均找回本次状态，无重复登记。缺少原生评论编号时转人工。两条完整评论在模拟审批前没有命令，审批后分别在本地 DOM 产生一次回复。网页 27 和手机 31、19 仍分别保留。另跑正常响应和双机文章最后名额回归。没有操作真实账号。
 
-[v0.3.0 回退](../../evals/operations_platforms/upgrade_inbox.py)验证旧路由拒绝三类手机准备及回执查询。重开新版后一条关联、一条撤回，只有一份网页原通知，未创建回复任务。计数满额与响应丢失有[独立测试](../../tests/plugins/test_operations_phone_metrics.py)。旧版本分别使用仓库归档和从原始提交重建的 ZIP 包内环境，新版使用开发分支。
+[v0.3.0 回退](../../evals/operations_platforms/upgrade_inbox.py)验证旧路由拒绝三类手机准备及回执查询。重开新版后一条关联、一条撤回，只有一份网页原通知，未创建回复任务。计数满额与响应丢失有[独立测试](../../tests/plugins/test_operations_phone_metrics.py)。旧版本分别使用仓库归档和从原始提交重建的 ZIP 包内环境，新版使用开发分支和下方 `a77f453456` 包内环境。
 
 [最后一个名额的双模拟器演练](../../evals/operations_platforms/android-lab/README.md#两台手机共用最后一个名额)在同一窗口通过两轮，中间另跑一轮普通双机分享。预置 99 条合成线索，两台 Android 11 模拟器同时分享一篇已在离线 Chrome 核对的原文。两个线程竞争私有接口，只有一个取得第 100 号。丢弃其成功响应后，桌面通过一次只读查询找回原编号，另一台收到已满提示。确认清理一条过期记录后，另一台登记为第 101 号。撤回一台并断开后，另一台可继续核对，保留 98 条待匹配和 1 条已关联记录。使用测试 APK，USB 枚举、用户确认、已有数据、过期时刻和丢包均由夹具提供。
 
-[源码升级与回退](../../evals/operations_platforms/README.md#运营数据升级与旧版回读)增加 `--article-capacity`。旧插件回读期间记录总数、撤回状态、已清空字段和序号均保持，重新升级后原编号和防重仍生效。未覆盖真机传输、真实平台或包含这次改动的系统安装包。
+[源码升级与回退](../../evals/operations_platforms/README.md#运营数据升级与旧版回读)增加 `--article-capacity`。旧插件回读期间记录总数、撤回状态、已清空字段和序号均保持，重新升级后原编号和防重仍生效。另在下方双包窗口演练中核对清理与回执。真机传输、真实平台及系统覆盖安装待验。
 
 开发分支的[写稿引用联测](../../tests/plugins/test_operations_writing_sources.py)用合成手机分享和经过两轮验证的正文规则关联一份网页资料。撤回手机线索后草稿可以继续使用原文，删除原文则阻止交审。恢复原文不会恢复已撤回的手机线索。另用已排期稿件核对删除受阻，取消后才允许删除，恢复资料后仍未重新排期。[编辑器窗口演练](../../apps/desktop/e2e/writing-native.mjs)另用模拟接口检查离线恢复后只保留有效引用。上述检查不涉及真实平台发布。
 
@@ -63,6 +63,21 @@
 已验证的只是公开网址关联，不能推断手机看到的正文版本、第三方应用登录身份或真实提交结果。多部实体手机、不同厂商系统、USB 与无线网络切换及真实平台仍待验。下方 `66642a3264` 安装包不包含这次新增的文章入口。
 
 ## 本机打包与升级
+
+### 三类手机收件与草稿来源
+
+从干净克隆构建 `a77f453456`，本机目录为 `apps/desktop/release/validation-a77f453456/`。Apple Silicon 轻量预览版保留 0.3.0 版本号，临时签名，未经 Apple 公证。Android 两份测试包沿用已验证的版本。进入该目录运行 `shasum -a 256 -c SHA256SUMS` 可复核，公开下载未变。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.3.0-a77f453456-local-arm64.dmg | 473094652 | `894be8fed6b56f1a5dadb1f7ad76e129f8a1add8b91e8871a6d3dd939c80a372` |
+| Operations-Agent-0.3.0-a77f453456-local-arm64.zip | 479667275 | `39e673b6664bed9a9fe0a262be07ccb6d2d13abafc4b2e6fab92c9635c5e78f5` |
+| share.apk | 16801 | `7fbc5bac6205c8385b7224721fdeb7be1c127ed0330d37176bb243fbc1d35461` |
+| lesson.apk | 16801 | `7b4b2db472b394973106eba12930208a1f9922dc3b99526a120ace7dba48b32e` |
+
+DMG 通过镜像校验，构建应用与 ZIP 解压应用通过清单核对和严格签名检查。源码、构建目录、ZIP 解压副本均通过默认场景与 11 个附加场景。旧版的准备和回退步骤还使用 `1992246c0c` 重建的应用环境独立验证。
+
+[双包窗口演练](../../evals/operations_platforms/README.md#两个轻量包交替启动)共启动四次主窗口和对应包内网关。新版窗口先修复历史平台入口，再从「内容作品 → 草稿」打开 v0.3.0 创建的工作稿。移除失效引用后保存一次，回退和再升级时都能打开原稿。独立进程核对稿件修订号为 2，标题、正文、有效来源、回收站状态均保留，没有生成正式稿或排期。三类手机分享的回执和名额通过包内接口及存储验证，窗口未连接设备。退出后两份应用的严格签名与本表四个文件的摘要复验通过。未测试系统覆盖安装、跨电脑更新或真实账号。
 
 ### 历史平台入口修复与多语言隐私检查
 

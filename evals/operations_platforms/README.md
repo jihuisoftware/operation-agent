@@ -120,6 +120,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --shortcut-privacy
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --article-capacity
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --share-receipts
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --draft-sources
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -145,6 +146,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 第十一条加入[手机评论回执](upgrade_inbox.py)及[手机计数回执](upgrade_samples.py)。旧插件的三个接口都应拒绝准备请求和回执查询。两台模拟手机各登记一次同一评论，其中一台撤回。网页原通知到达后，切回旧插件再返回新版，检查一条线索已关联、一条已撤回，没有新增动作或命令。计数检查包含 `--publication-samples` 场景，另在新版本分别查询已保存和已撤回的事件。该开关只适用于含这两类回执查询的新版。
 
+第十二条用旧插件创建一份[含失效引用的工作草稿](upgrade_draft.py)，把两份来源中的一份移入回收站。升级后只移除失效引用并保存，回退和再次升级时逐项核对标题、原文、修订号、有效来源和回收站状态。没有创建正式稿件或排期。传入 `--desktop-node` 时从「内容作品 → 草稿」打开实际编辑器，独立进程只核对结果。此场景需要含「移除失效引用」功能的新版。
+
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
 应用模式核对包内架构、提交号、运行时路径和模块实际加载位置。默认要求包内提交号等于当前 HEAD。工作区更新后，要回测已留存的测试包，追加 `--built-from` 和预期构建提交的 40 位完整编号。脚本确认仓库里存在该提交，并与包内清单逐字核对。只对自行构建或已经核实来源的应用执行此检查。
@@ -165,16 +168,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 检查输出中的 `runtime` 与 `legacy_runtime` 均为 `packaged`，`gateway_starts` 为 4。演练不启动 Electron 主窗口，不更改系统安装、登录项或用户现有配置。系统更新器、签名信任、真实密钥和登录状态需要单独验收。含迁移防重记录的新格式仍需下方的拒绝回退检查。
 
-验证[网页接管保护测试包](../../docs/architecture/05-acceptance.md#共享账号接管保护与手机线索编号)时，将此处和下方命令的 `NEW_APP` 改为 `validation-5696de0f48` 目录内 ZIP 解压后的应用，把 `--built-from` 替换为 `5696de0f486d7639fc71b92080fe292097bc4407`，并加上 `--web-handover`。旧版仍使用 `1992246c0c` 对应的应用。
+验证[网页接管保护测试包](../../docs/architecture/05-acceptance.md#共享账号接管保护与手机线索编号)时，将上方命令的 `NEW_APP` 指向对应版本，将构建提交替换为 `5696de0f486d7639fc71b92080fe292097bc4407`，加上 `--web-handover`。验证[历史入口修复包](../../docs/architecture/05-acceptance.md#历史平台入口修复与多语言隐私检查)时，使用 `7a2b79d384ca53942cfecd06bdf6659909d1b963`，再加上 `--shortcut-privacy`。旧版始终使用 `1992246c0c`。下面的窗口命令使用同时支持收件回执和草稿来源核对的版本，测试较早构建时请只保留当时支持的开关。
 
 要验证完整应用，请在 Apple Silicon 图形会话中使用以下命令。需要 Node 22 和已安装的工作区 Playwright。只传入本机已核对的两份测试应用。[窗口检查](package-window.mjs)会短暂显示应用，在隔离的首次启动页面选择「稍后再选择提供方」，并通过侧栏打开工作计划。该模式自行管理网关，与 `--restart-gateways` 分开运行。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 7a2b79d384ca53942cfecd06bdf6659909d1b963 \
+  --built-from a77f45345662663951c044a6e21e2506c6bca2e0 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
+  --article-capacity --share-receipts --draft-sources \
   --desktop-node "$(node -p 'process.execPath')"
 codesign --verify --deep --strict "$OLD_APP"
 codesign --verify --deep --strict "$NEW_APP"
