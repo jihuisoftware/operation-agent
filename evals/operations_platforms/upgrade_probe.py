@@ -175,8 +175,10 @@ def exercise(stage, base):
     store = directory.store(expected["business"], expected["topic"])
     unchanged(store, expected)
     if "--shortcut-privacy" in sys.argv[3:]:
-        from upgrade_shortcut import exercise as shortcut
+        from upgrade_shortcut import exercise as shortcut, region_catalog
         shortcut(stage, directory, store.scope, enforce, window="--desktop-window" in sys.argv[3:])
+        if not legacy and "--region-articles" in sys.argv[3:]:
+            region_catalog(stage, store, enforce, window="--desktop-window" in sys.argv[3:])
     if "--draft-sources" in sys.argv[3:]:
         from upgrade_draft import exercise as draft
         draft(stage, store, enforce, window="--desktop-window" in sys.argv[3:])

@@ -15,7 +15,7 @@ def digest(value):
 
 
 def learn(store, prefix, *, region=False):
-    from plugins.operations import manual_platforms, search_lessons, workspace_broker
+    from plugins.operations import manual_platforms
     version, policy = store.policy()
     policy.update(enabled=True, goal="保留资料", topic="公开演练")
     policy["modules"]["research"] = True
@@ -23,7 +23,14 @@ def learn(store, prefix, *, region=False):
     scope = store.scope
     page, = manual_platforms.change(store.workspace, {"action": "add_platform", "name": "公开演练站",
         "url": ORIGIN + "/", "account_id": scope["account"], "business_id": scope["business_id"]})["manual_platforms"]
-    context = {"site": page["id"], "worker": "local-fixture", "epoch": scope["run_epoch"], "account": scope["account"]}
+    return demonstrate(store, page["id"], prefix, region=region)
+
+
+def demonstrate(store, site, prefix, *, region):
+    from plugins.operations import search_lessons, workspace_broker
+
+    scope = store.scope
+    context = {"site": site, "worker": "local-fixture", "epoch": scope["run_epoch"], "account": scope["account"]}
     workspace_broker.poll(store.workspace, scope["account"], context["worker"], True, read_protocol=2)
     status = search_lessons.request(store, {**context, "action": "status"})
 

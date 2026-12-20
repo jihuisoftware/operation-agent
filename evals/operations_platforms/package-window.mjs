@@ -94,6 +94,25 @@ async function checkShortcut(window) {
   console.log(stage, 'packaged platform shortcuts verified')
 }
 
+async function checkRegionSkill(window) {
+  const open = window.getByRole('button', { name: '搜索技能', exact: true })
+  const dialog = window.getByRole('dialog').filter({ hasText: '旧入口演练 · 版本 1' })
+  await open.click({ timeout: 15000 })
+  await expect(dialog).toContainText('/ja/find · 参数 q · 「搜索结果」区的列表', { timeout: 15000 })
+  await expect(dialog).toContainText('公开正文 · 版本 1 · 已验证，逐次确认')
+  await dialog.getByRole('button', { name: '停用此技能' }).click()
+  await expect(dialog).toContainText('公开正文 · 版本 1 · 随搜索技能暂停')
+  await window.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await open.click()
+  await expect(dialog.getByRole('button', { name: '恢复此技能' })).toBeVisible()
+  await expect(dialog).toContainText('已停用 · 保留步骤和验证记录')
+  await window.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(window.locator('webview[src*="reader.invalid"]')).toHaveCount(0)
+  console.log(stage, 'packaged search region, article status and stop after reopening verified')
+}
+
 async function checkDraft(window) {
   await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click({ timeout: 10000 })
   await window.getByRole('navigation', { name: '内容作品分类' }).getByRole('button', { name: '草稿', exact: true }).click()
@@ -171,6 +190,9 @@ async function inspect(instance, previous) {
       .toBeVisible({ timeout: 30000 })
     await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })
     if (stage !== 'seed' && process.argv.includes('--shortcut-privacy')) await checkShortcut(window)
+    if (stage === 'return' && process.argv.includes('--shortcut-privacy') && process.argv.includes('--region-articles')) {
+      await checkRegionSkill(window)
+    }
     if (stage !== 'seed' && process.argv.includes('--draft-sources')) await checkDraft(window)
     if (stage === 'return' && process.argv.includes('--teaching-retention')) await checkPendingTopic(window)
   } catch (error) {

@@ -268,17 +268,19 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from cfcb77a33f929c6931569a8abb54f0a86913fd97 \
+  --built-from 9441363579c3906a55edb7267cec3247ef39cebe \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \
-  --cancel-reservation --teaching-retention \
+  --cancel-reservation --teaching-retention --region-articles \
   --desktop-node "$(node -p 'process.execPath')"
 codesign --verify --deep --strict "$OLD_APP"
 codesign --verify --deep --strict "$NEW_APP"
 ```
 
 旧版先创建合成主题。之后每次切换都先启动目标包，退出窗口后再用同一版本的独立进程核对记录。渲染器和后台均在临时目录中使用独立用户数据，关闭系统协议注册，使用测试钥匙串和仅放行本地连接的代理设置。每次启动前和退出后均停止该临时配置的网关。演练检查可执行文件、用户目录、包内后台启动记录、原主题和实际加载后的计划内容。四轮通过时 `desktop_windows` 和 `gateway_starts` 均为 4。此项不验证覆盖安装、系统重启或登录凭据迁移。
+
+同时选择 `--shortcut-privacy` 和 `--region-articles` 时，首次升级会用包内接口在修复后的入口上登记一组分区规则。回退原版再升级后，窗口进入「搜索技能」，核对日语搜索路径、结果范围和正文状态，停用该技能并重新打开目录。必须看到「恢复此技能」，正文随搜索暂停，独立进程核对原站点编号、停用状态与两次验证记录。未启动窗口时，程序只核对已保存的规则，不主动停用。验证 `cfcb77a33f` 时请使用该构建的完整提交号，并省略 `--region-articles`。
 
 ## 业务备份中断与旧版读取
 
