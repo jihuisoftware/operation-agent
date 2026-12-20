@@ -2,6 +2,7 @@ import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, Pr
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
+import { PublicationSamples, readingMetrics, type WebMetrics } from './publication-samples'
 import type { RecordRow } from './types'
 import { WriteHistory, type WriteHistoryItem } from './write-history'
 
@@ -37,6 +38,7 @@ interface FinalSnapshot {
   sources: { id: string; title?: string; url?: string }[]
 }
 interface Detail {
+  web_metrics?: WebMetrics | null
   write_attempts?: WriteHistoryItem[]
   state?: string
   can_retry?: boolean
@@ -85,6 +87,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
   const [revision, setRevision] = useState(0)
   const observed = useRef('')
   const checking = ['queued', 'checking'].includes(detail?.tracking.state || '')
+  const sampling = readingMetrics(detail?.web_metrics)
   const result = typeof row.result === 'string' ? JSON.parse(row.result) : row.result || {}
 
   const refreshOnCheck = useEffectEvent(async (next: Detail) => {
@@ -117,10 +120,10 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     }
 
     void load()
-    const timer = checking || ['submitted', 'unknown', 'executing', 'queued'].includes(String(row.state)) ? setInterval(() => void load(), 5000) : undefined
+    const timer = checking || sampling || ['submitted', 'unknown', 'executing', 'queued'].includes(String(row.state)) ? setInterval(() => void load(), 5000) : undefined
 
     return () => { active = false; clearInterval(timer) }
-  }, [ctx, owner, row.id, row.state, row.result, revision, checking])
+  }, [ctx, owner, row.id, row.state, row.result, revision, checking, sampling])
 
   const check = async () => {
     setBusy(true)
@@ -163,6 +166,8 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
+      {detail.web_metrics && <PublicationSamples ctx={ctx} identity={row.id} metrics={detail.web_metrics} owner={owner}
+        reload={() => setRevision(value => value + 1)} />}
       <WriteHistory items={detail.write_attempts} />
       <div className="flex flex-wrap gap-2">
         {!publicationQueueLabel && canRequestCheck(row, detail) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}

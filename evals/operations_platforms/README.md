@@ -122,10 +122,13 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 
 ```sh
 node evals/operations_platforms/write-attempts.mjs
+node evals/operations_platforms/write-attempts.mjs --chrome-metrics
 scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
 [联测脚本](write-attempts.mjs)在临时工作区创建已审批的测试稿。两个模拟客户端并发调用实际账号轮询，服务端只交付一个写入尝试，另一个客户端能看到占用原因。运行生产版桌面许可校验、主进程持久日志和发布页面脚本。记录 JSDOM 合成发布控件接收的事件数量，不访问外部平台。
+
+在迟到发布回执核对成功后，脚本还会重复请求一次作品读数、重放读取回执，检查只有一条样本，原发布许可及扣次未增加。默认通过 JSDOM 读取。加 `--chrome-metrics` 需要本机已安装 Chrome，使用隔离的离线上下文、合成登录与作品页面和测试策略，运行桌面浏览器执行入口，仅接收两个本地响应的 GET 请求。期望点赞为 0、评论为 27，「1.5万」收藏不入库。真实页面、平台授权和手机原生读数均须独立验证。
 
 | 故障注入 | 实际接收事件 | 核对期望 |
 |---|---|---|

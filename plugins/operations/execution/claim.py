@@ -6,11 +6,12 @@ from .intents import intent_of
 from . import writes
 
 
-def _next(db, *, login_only, only_read, probe_only):
+def _next(db, *, login_only, only_read, probe_only, negotiated):
     # An account conflict permits a retry login check, never an inventory read.
     return db.execute(
         """SELECT * FROM commands
            WHERE state='queued'
+             AND (?=1 OR json_extract(payload,'$.readonly_inventory') IS NOT 'xiaohongshu_metrics')
              AND (?=0 OR (kind='account' AND action_id IS NULL
                          AND json_extract(payload,'$.retry_action_id') IS NOT NULL
                          AND json_extract(payload,'$.readonly_inventory') IS NULL))
@@ -19,7 +20,7 @@ def _next(db, *, login_only, only_read, probe_only):
                          AND COALESCE(json_extract(payload,'$.wake_probe'),'') != ''))
            ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,
                     rowid LIMIT 1""",
-        (int(login_only), int(only_read), int(probe_only)),
+        (int(negotiated), int(login_only), int(only_read), int(probe_only)),
     ).fetchone()
 
 
@@ -70,10 +71,10 @@ def _admit(store, db, row, payload, intent, version, cfg):
         return False
     if intent.may_submit and not _write_interlock(store, db, row, payload):
         return False
-    if intent.name == "content.collect":
-        from .xhs_read import validate_binding
+    if intent.bound_read:
+        from .endpoints import validate_read
         try:
-            validate_binding(store, db, payload, cfg, version)
+            validate_read(store, db, row["id"], payload, cfg, version)
         except ValueError as exc:
             _refuse(store, db, row, error=str(exc), code="COLLECTION_CHANGED")
             return False
@@ -93,7 +94,7 @@ def _admit(store, db, row, payload, intent, version, cfg):
 def _attach_attempt(store, db, worker, command, intent, endpoint):
     if intent.may_submit and store.workspace:
         writes.issue(store, db, worker, command, endpoint)
-    elif intent.name == "content.collect":
+    elif intent.bound_read:
         from .endpoints import issue
         attempt = issue(store, db, worker, command["id"], endpoint)
         if attempt:
@@ -130,13 +131,13 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None)
         policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         cfg = json.loads(policy["data"])
         only_read = dispatch_block(store, db) is not None
-        row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read,
+        row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read, negotiated=read_endpoint is not None,
                     probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
         if not row:
             return None
         payload = json.loads(row["payload"])
         intent = intent_of(row["kind"], payload)
-        if only_read and intent and intent.name == "content.collect":
+        if only_read and intent and intent.bound_read:
             _refuse(store, db, row, error="网页操作已暂停，停止采集", code="COLLECTION_PAUSED")
             return None
         if not _admit(store, db, row, payload, intent, policy["version"], cfg):

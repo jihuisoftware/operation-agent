@@ -18,6 +18,10 @@ const bundle = await build({
     "export * from './src/plugins/operations/browser-document'",
     "export * from './src/plugins/operations/browser-trace'",
     "export * from './src/plugins/operations/browser-inventory'",
+    "export * from './src/plugins/operations/publication-metrics'",
+    "export * from './src/plugins/operations/collection-page'",
+    "export * from './src/plugins/operations/read-session'",
+    "export * from './src/plugins/operations/browser'",
     "export * from './src/plugins/operations/page'",
     "export * from './electron/browser-power-journal'"
   ].join('\n'), resolveDir: desktop },
@@ -25,7 +29,7 @@ const bundle = await build({
   bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
 })
 const { BrowserExecution, pageScript, createBrowserPowerJournal, currentWrite, consumeWrite, xhsPage, withAttempt,
-  createBrowserTrace, verifyInteraction } =
+  createBrowserTrace, verifyInteraction, collectionScript, currentRead, readMetrics, executeBrowser } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 
 const setup = `
@@ -34,18 +38,18 @@ from threading import Barrier
 import json,sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
-from plugins.operations.dashboard import workspace_api, worker_api, browser_api
+from plugins.operations.dashboard import workspace_api, worker_api, browser_api, records_api
 from plugins.operations.content_release import fingerprint
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import login_status
 app=FastAPI()
-for router in (workspace_api.router,worker_api.router,browser_api.router):
+for router in (workspace_api.router,worker_api.router,browser_api.router,records_api.router):
     app.include_router(router,dependencies=[Depends(workspace_api.scope_dependency)])
 store=Workspaces().store()
 scope=store.scope
 version,policy=store.policy()
 policy.update(enabled=True,paused=False,topic='练习',goal='控制并发',account_id='fixture')
-policy['modules'].update(publish=True,comments=True)
+policy['modules'].update(publish=True,comments=True,analytics=True)
 store.configure(policy,version)
 store.claim('web',busy=True)
 login_status.observe(store,dict(platform='xiaohongshu',state='logged_in',worker='web',account_id='fixture'))
@@ -69,7 +73,7 @@ with TestClient(app) as api:
         return worker,reply.json()
     with ThreadPoolExecutor(len(workers)) as pool:
         results=list(pool.map(poll,workers))
-    print(json.dumps(dict(results=results,account=scope['account'])))
+    print(json.dumps(dict(results=results,account=scope['account'],action=action)))
     for line in sys.stdin:
         request=json.loads(line)
         if 'detail' in request:
@@ -148,7 +152,7 @@ async function race(loss, kind = 'publish') {
   }
   let receiver
   try {
-    const { results, account } = await receive()
+    const { results, account, action } = await receive()
     assert.equal(results.filter(([, reply]) => reply.command).length, 1)
     const [worker, { command, read_endpoint }] = results.find(([, reply]) => reply.command)
     for (const [, reply] of results) if (!reply.command) assert.match(reply.write_block, /占用/)
@@ -203,6 +207,7 @@ async function race(loss, kind = 'publish') {
         publication: { execution: 'verified', platform: 'published', content: 'matched' } }
       await ack(proof)
       await ack(proof)
+      await measurePublished(send, account, worker, action, proof)
       assert.deepEqual(await send({ inspect: true }), { ...uncertain, state: 'published', receipts: 2 })
     }
     execution.finish()
@@ -212,6 +217,93 @@ async function race(loss, kind = 'publish') {
     python.stdin.end()
     await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
     await rm(home, { recursive: true, force: true })
+  }
+}
+
+async function measurePublished(send, account, worker, action, proof) {
+  const request = { path: '/actions/' + action + '/sample', body: { note_id: proof.note_id } }
+  for (let n = 0; n < 2; n++) assert.equal((await send(request))[0], 200)
+  const [status, reply] = await send({ path: '/workspaces/worker/poll', body: {
+    worker, account_id: account, read_protocol: 2, write_protocol: 1
+  } })
+  assert.equal(status, 200)
+  const { command } = reply
+  assert.equal(command.intent, 'publication.metrics')
+  assert.ok(currentRead(command, reply.read_endpoint))
+  assert.equal(command.write_attempt, undefined)
+  const markup = `<nav><a href="/user/profile/fixture">我</a></nav><div class="note-detail">
+    <div class="author"><a href="/user/profile/fixture">本人</a></div>
+    <div class="like-wrapper"><span class="count">0</span></div>
+    <div class="chat-wrapper"><span class="count">27</span></div>
+    <div class="collect-wrapper"><span class="count">1.5万</span></div>
+    <p>private</p></div>`
+  const { window } = new JSDOM(markup, { url: proof.url + '?xsec_token=private' })
+  expose(window)
+  const execution = new BrowserExecution(command, { getURL: () => location.href })
+  try {
+    const result = process.argv.includes('--chrome-metrics')
+      ? await chromeMetrics(command, proof.url, markup, send, worker)
+      : await readMetrics(execution, true, async url => assert.equal(url, proof.url),
+      async (operation, data) => {
+        assert.equal(operation, 'collection')
+        return new Function('return ' + collectionScript(data))()
+      })
+    assert.deepEqual(result.counts, { likes: 0, comments: 27 })
+    const body = withAttempt(command, '/worker/ack', { worker, id: command.id, result })
+    for (let n = 0; n < 2; n++) assert.equal((await send({ path: '/worker/ack', body }))[0], 200)
+    const { web_metrics } = await send({ detail: true })
+    assert.equal(web_metrics.samples.length, 1)
+    assert.deepEqual(web_metrics.samples[0].counts, result.counts)
+    assert.doesNotMatch(JSON.stringify(web_metrics), /private|endpoint|account_id/)
+    console.log('published note: one read, one sample, exact zero retained, rounded counter omitted')
+  } finally {
+    execution.finish()
+    window.close()
+  }
+}
+
+async function chromeMetrics(command, note, markup, send, worker) {
+  const { chromium } = await import('@playwright/test')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', offline: true })
+    const home = 'https://www.xiaohongshu.com/explore'
+    const visited = []
+    await context.route('**/*', async route => {
+      const request = route.request()
+      if (request.method() !== 'GET' || ![home, note].includes(request.url())) return route.abort()
+      visited.push(request.url())
+      const html = request.url() === note ? markup : '<nav><a href="/user/profile/fixture">我</a></nav>'
+      await route.fulfill({ contentType: 'text/html;charset=utf-8', body: html })
+    })
+    const page = await context.newPage()
+    const events = new document.defaultView.EventTarget()
+    const guest = {
+      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+      getURL: () => page.url(), isLoadingMainFrame: () => false,
+      executeJavaScript: source => page.evaluate(source),
+      loadURL: async url => {
+        await page.goto(url)
+        events.dispatchEvent(new document.defaultView.Event('did-stop-loading'))
+      }
+    }
+    const api = async (path, body) => {
+      if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
+        policy: { enabled: true, account_id: 'fixture', topic: '离线作品', modules: { analytics: true } } }
+      assert.equal(path, '/worker/steps')
+      assert.doesNotMatch(JSON.stringify(body), /private|xsec_token|screenshot/)
+      const [code, response] = await send({ path, body })
+      assert.equal(code, 200, JSON.stringify(response))
+      return response
+    }
+    const trace = createBrowserTrace(command, guest, api, worker)
+    const result = await trace.step('execution', () => executeBrowser(command, guest, api, undefined, trace, worker))
+    assert.equal(result.state, 'measured', JSON.stringify(result))
+    assert.deepEqual(visited, [home, note])
+    console.log('offline Chrome: authenticated fixture, two GETs fulfilled locally, no publication submission')
+    return result
+  } finally {
+    await browser.close()
   }
 }
 

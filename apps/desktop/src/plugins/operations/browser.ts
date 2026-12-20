@@ -5,7 +5,7 @@ import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
-import { collectionPage, readCollection } from './collection-page'
+import { collectionScript, readInventory } from './collection-page'
 import { xhsCommentDom } from './comment-dom'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
@@ -17,6 +17,7 @@ import { publicationBaseline, resolvePublication, submissionReceipt } from './pu
 import { publicationPage } from './publication-page'
 import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { publishPost, UploadNotReadyError } from './publish-post'
+import { boundInventory } from './read-session'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 import { visualPublishAction } from './visual-publish-page'
 import { consumeWrite } from './write-session'
@@ -140,8 +141,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         throw new BrowserExecutionError('未确认当前页面的采集账号，请检查内嵌窗口', 'BROWSER_UNAVAILABLE')
       }
 
-      return pageScript(guest, execution, () => evaluateGuest(guest,
-        `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`), '读取小红书笔记资料', sleep)
+      return pageScript(guest, execution, () => evaluateGuest(guest, collectionScript(data)), '读取小红书笔记资料', sleep)
     }
 
     if (operation === 'ready') {
@@ -265,8 +265,8 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     if (command.kind === 'account') {
       if (!payload.readonly_inventory) { return identity }
 
-      if (payload.readonly_inventory === 'xiaohongshu_collection') {
-        return await readCollection(payload, initial.policy.modules.research, navigate, page, execution, sleep)
+      if (boundInventory(command)) {
+        return await readInventory(execution, initial.policy.modules, navigate, page, sleep)
       }
 
       if (payload.readonly_inventory === 'notifications') {

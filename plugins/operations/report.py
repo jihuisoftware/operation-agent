@@ -182,6 +182,9 @@ def _consumption(scope, source_count, action_count):
             if usage.get("cost") is not None:
                 lines.append(f"- 已知单次费用：{usage['cost']}（{usage.get('currency') or '回执未提供币种'}）；其他缺失费用不作推测。")
     metrics = scope.objects("metric")
+    if not scope.batch:
+        from .execution.publication_metrics import readings
+        metrics.extend(readings(scope.store, scope.day, scope.day))
     for metric in metrics:
         value = metric.get("value")
         hours = metric.get("window_hours")

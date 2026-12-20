@@ -87,6 +87,8 @@ def _task(command, stage):
         name = "接收平台通知"
     elif inventory == "xiaohongshu_collection":
         name = "笔记采集"
+    elif inventory == "xiaohongshu_metrics":
+        name = "读取作品累计数据"
     elif payload.get("wake_probe"):
         name = "唤醒重验"
     elif payload.get("resume_probe"):

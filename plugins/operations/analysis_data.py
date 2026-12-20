@@ -99,7 +99,8 @@ def business_summary(store, policy, window):
 
 
 def operational_metrics(store, window):
-    result = []
+    from .execution.publication_metrics import readings
+    result = readings(store, window["start"], window["end"])
     for row in store.objects('metric'):
         if not window['start'] <= row.get('day', '') <= window['end']:
             continue

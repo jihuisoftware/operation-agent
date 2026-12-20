@@ -22,6 +22,32 @@ const detail = {
   manual_history: [{ id: 'human', actor: '本机操作员', at: '2026-11-01T10:00:00Z', state: 'published', evidence: '人工核对证据', previous_result: { url: 'https://example.org/note' } }]
 }
 
+it('samples a published note once and distinguishes an unavailable counter from a visible zero', async () => {
+  const note_id = 'a'.repeat(24)
+  let pending = false
+
+  const rest = vi.fn(async (path: string) => {
+    if (path.endsWith('/sample')) {
+      pending = true
+
+      return { result: { status: 'queued' } }
+    }
+
+    return { ...detail, state: 'published', web_metrics: { note_id, status: pending ? 'queued' : 'measured',
+      samples: [{ observed_at: '2026-12-19T08:20:00Z', counts: { likes: 0, comments: 42 } }] } }
+  })
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'post', kind: 'publish', state: 'published', result: '{}' }} />)
+  const button = await screen.findByRole('button', { name: '读取公开数据' })
+  expect(screen.getByText(/点赞 0 · 收藏 未读到 · 评论 42/)).toBeTruthy()
+  expect(rest.mock.calls.every(([path]) => path.endsWith('/detail'))).toBe(true)
+  fireEvent.click(button)
+  await screen.findByText(/已排队读取/)
+  expect(rest).toHaveBeenCalledWith('/actions/post/sample', { method: 'POST', owner: { connectionId: 'local', profile: 'work' }, body: { note_id } })
+  expect((screen.getByRole('button', { name: '读取公开数据' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
 it('shows the grant separately from uncertain and late receipts with no resubmit on unknown', async () => {
   const rest = vi.fn(async () => ({ ...detail, state: 'unknown', can_retry: false, write_attempts: [{
     generation: 2, fence: 7, permits: [{ operation: 'publish.post', consumed: 100 }],

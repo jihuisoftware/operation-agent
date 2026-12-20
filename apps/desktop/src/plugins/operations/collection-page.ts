@@ -1,6 +1,7 @@
 import type { BrowserExecution } from './browser-execution'
 import { READINESS_MS } from './browser-timeouts'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
+import { metricPage, readMetrics } from './publication-metrics'
 import { runReadSearch, type SearchObservation } from './read-search'
 import type { BrowserCommand } from './types'
 
@@ -14,6 +15,23 @@ interface WebReader {
 }
 
 const origin = 'https://www.xiaohongshu.com'
+
+export function collectionScript(data: Record<string, unknown>) {
+  if (data.note_id) {
+    return `(${metricPage.toString()})(${JSON.stringify({ note_id: data.note_id, account_id: data.account_id })})`
+  }
+
+  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`
+}
+
+export function readInventory(execution: BrowserExecution, modules: Record<string, boolean>,
+  navigate: (url: string, reload?: boolean) => Promise<void>, page: WebReader['read'], sleep?: WebReader['sleep']) {
+  const payload = execution.command.payload
+
+  return payload.readonly_inventory === 'xiaohongshu_metrics'
+    ? readMetrics(execution, modules.analytics, navigate, page, sleep)
+    : readCollection(payload, modules.research, navigate, page, execution, sleep)
+}
 
 function noteId(value: string) {
   const url = new URL(value)

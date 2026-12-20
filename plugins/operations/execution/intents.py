@@ -7,6 +7,10 @@ class CommandIntent:
     name: str
     may_submit: bool = False
 
+    @property
+    def bound_read(self):
+        return self.name in {"content.collect", "publication.metrics"}
+
 
 _ACCOUNT = {
     None: CommandIntent("account.check"),
@@ -14,6 +18,7 @@ _ACCOUNT = {
     "weibo_notifications": CommandIntent("notifications.read"),
     "zhihu_notifications": CommandIntent("notifications.read"),
     "xiaohongshu_collection": CommandIntent("content.collect"),
+    "xiaohongshu_metrics": CommandIntent("publication.metrics"),
     "comment": CommandIntent("comment.candidates"),
 }
 _INBOX = {

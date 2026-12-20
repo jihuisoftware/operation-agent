@@ -8,6 +8,7 @@ import time
 import uuid
 
 from ..worker_heartbeat import HEARTBEAT_SECONDS
+from . import publication_metrics
 
 DIRECTORY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS read_endpoints(
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS read_endpoints(
 CREATE INDEX IF NOT EXISTS read_endpoint_seen ON read_endpoints(seen);
 """
 
-TOPIC_SCHEMA = """
+TOPIC_SCHEMA = publication_metrics.SCHEMA + """
 CREATE INDEX IF NOT EXISTS commands_running ON commands(id) WHERE state='running';
 CREATE TABLE IF NOT EXISTS read_attempts(
     command_id TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, endpoint_id TEXT NOT NULL,
@@ -94,15 +95,22 @@ def owns_attempt(store, db, attempt, worker):
     ).fetchone() is not None
 
 
+def validate_read(store, db, command, payload, policy, version):
+    if payload.get("readonly_inventory") == publication_metrics.INVENTORY:
+        return publication_metrics.validate(store, db, command, payload, version, policy)
+    from .xhs_read import validate_binding
+    return validate_binding(store, db, payload, policy, version)
+
+
 def _problem(store, db, attempt):
     from ..business_run import active
-    from .xhs_read import validate_binding
 
     if not active(store, db) or not owns_attempt(store, db, attempt, attempt["worker"]):
         return "READ_SESSION_ENDED", "只读终端已断开或被接管，请重新发起读取"
     current = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     try:
-        validate_binding(store, db, json.loads(attempt["payload"]), json.loads(current["data"]), current["version"])
+        validate_read(store, db, attempt["command_id"], json.loads(attempt["payload"]),
+                      json.loads(current["data"]), current["version"])
     except ValueError as exc:
         return "COLLECTION_CHANGED", str(exc)
     return None
@@ -143,7 +151,8 @@ def _check_failure(result):
     if (result.get("state") != "blocked" or result.get("submitted") is not False
             or not isinstance(result.get("error"), str) or not result["error"]
             or result.get("dispatch_state", "not_started") not in ("read_only", "not_started")
-            or result.keys() & {"observation", "urls", "url", "text", "title", "ready", "publication", "account_id"}):
+            or result.keys() & {"observation", "urls", "url", "text", "title", "ready", "publication",
+                                "account_id", "counts", "observed_at", "note_id"}):
         raise ValueError("只读中断不能同时包含提交状态或采集结果")
 
 
@@ -175,7 +184,11 @@ def check_receipt(store, db, command, worker, supplied, result, *, interruption=
     if interruption or "error" in result or "error_code" in result:
         _check_failure(result)
         return
-    _check_content(json.loads(attempt["payload"]), result)
+    payload = json.loads(attempt["payload"])
+    if payload["readonly_inventory"] == publication_metrics.INVENTORY:
+        publication_metrics.accept(db, command, payload, result)
+    else:
+        _check_content(payload, result)
 
 
 def _check_content(payload, result):

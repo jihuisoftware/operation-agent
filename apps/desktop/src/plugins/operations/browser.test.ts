@@ -89,6 +89,39 @@ it('returns a candidate on a separate comment check without entering the submiss
   expect(vi.mocked(api).mock.calls.every(([path]) => path === '/policy')).toBe(true)
 })
 
+it('samples a verified publication through a bound read without ever entering submission', async () => {
+  vi.useFakeTimers()
+  const { guest } = fixture()
+  const note = 'a'.repeat(24)
+  const operations: string[] = []
+
+  const api = vi.fn(async (path: string) => {
+    expect(path).toBe('/policy')
+
+    return { version: 3, policy: { enabled: true, paused: false, modules: { analytics: true }, account_id: 'me', topic: '主题' } }
+  }) as unknown as Api
+
+  vi.mocked(guest.executeJavaScript).mockImplementation(async code => {
+    const request = requestFromScript(code)
+
+    if (request === 'xiaohongshu') { return { state: 'logged_in', account_id: 'me' } }
+    operations.push(request.note_id)
+
+    return { ready: true, counts: { likes: 0, comments: 2 } }
+  })
+
+  const read: BrowserCommand = { ...command, kind: 'account', intent: 'publication.metrics',
+    read_attempt: { id: 'read', endpoint_id: 'web', generation: 1 },
+    payload: { policy_version: 3, account_id: 'me', note_id: note, readonly_inventory: 'xiaohongshu_metrics' } }
+
+  const pending = executeBrowser(read, guest, api)
+  await vi.runAllTimersAsync()
+  expect(await pending).toMatchObject({ state: 'measured', account_id: 'me', note_id: note, counts: { likes: 0, comments: 2 } })
+  expect(operations.length).toBeGreaterThan(0)
+  expect(operations.every(id => id === note)).toBe(true)
+  expect(guest.getURL()).toBe('https://www.xiaohongshu.com/explore/' + note)
+})
+
 it('refuses commands from an older policy without navigating', async () => {
   const { guest, api } = fixture()
   expect(

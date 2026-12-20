@@ -9,6 +9,8 @@ export const unrecordedTrace: BrowserTrace = { step: (_name, operation) => opera
 
 export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: Api, worker: string, execution?: BrowserExecution): BrowserTrace {
   const privateMessage = command.payload?.kind === 'dm'
+  const redact = privateMessage || command.payload?.readonly_inventory === 'xiaohongshu_metrics'
+  const failure = privateMessage ? '私信页面核对失败' : '公开作品读数核对失败'
   let sequence = 0
 
   const send = (body: Record<string, unknown>) => api('/worker/steps', { command_id: command.id, worker, ...body })
@@ -16,12 +18,14 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
   const capture = async (step: number) => {
     const evidence = await capturePage()
     execution?.login.capture(step, Boolean(evidence.screenshot))
+
     return evidence
   }
 
   const capturePage = async (): Promise<Record<string, unknown>> => {
     const evidence: Record<string, unknown> = { login_check: execution?.login.evidence() }
-    if (privateMessage) { return evidence }
+
+    if (redact) { return evidence }
     const expires = Math.min(command.expires || Infinity, Date.now() / 1000 + 3)
 
     if (execution?.quarantined) { return { ...evidence, capture_error: '网页已隔离，使用已保存的步骤证据' } }
@@ -48,7 +52,7 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
       const tick = performance.now()
       const record = { sequence: number, name, started }
       // A durable start must precede side effects. A failed end write never retries the operation.
-      const start = () => send({ ...record, phase: 'started', url: privateMessage ? '' : guest.getURL() })
+      const start = () => send({ ...record, phase: 'started', url: redact ? '' : guest.getURL() })
 
       if (execution) { await execution.wait(start, BACKEND_MS, false, `保存步骤 ${name}`); execution.assert() } else { await start() }
 
@@ -57,17 +61,19 @@ export function createBrowserTrace(command: BrowserCommand, guest: Guest, api: A
         const problem = result as { state?: string; error?: string; error_code?: string; publication?: { content: string; platform: string } } | null
         const failed = problem?.error || problem?.error_code || ['unknown', 'blocked'].includes(problem?.state || '') || problem?.publication?.content === 'mismatch'
         const evidence = failed ? { error_code: 'PAGE_RESULT_UNCONFIRMED', ...await capture(number) } : {}
+
         const privateCheck = name === 'account' && problem?.state && ['logged_in', 'logged_out', 'verification'].includes(problem.state)
           ? { state: problem.state } : undefined
+
         await evidenceDeadline(() => send({ ...record, phase: failed ? 'failed' : 'completed', ended: new Date().toISOString(),
-          duration_ms: Math.round(performance.now() - tick), url: privateMessage ? '' : guest.getURL(), result: privateMessage ? privateCheck : result,
+          duration_ms: Math.round(performance.now() - tick), url: redact ? '' : guest.getURL(), result: redact ? privateCheck : result,
           ...evidence }), Date.now() / 1000 + 3)
 
         return result
       } catch (error) {
         const evidence = await capture(number)
         await evidenceDeadline(() => send({ ...record, phase: 'failed', ended: new Date().toISOString(), duration_ms: Math.round(performance.now() - tick),
-          url: privateMessage ? '' : guest.getURL(), error_code: 'BROWSER_STEP_FAILED', error: privateMessage ? '私信页面核对失败' : String(error), ...evidence }), Date.now() / 1000 + 3)
+          url: redact ? '' : guest.getURL(), error_code: 'BROWSER_STEP_FAILED', error: redact ? failure : String(error), ...evidence }), Date.now() / 1000 + 3)
         throw error
       }
     }

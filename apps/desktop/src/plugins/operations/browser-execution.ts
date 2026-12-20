@@ -1,6 +1,7 @@
 import { WaitDiagnostics } from './browser-wait-diagnostics'
 import { diagnosticPlatform, LoginDiagnostics } from './login-diagnostics'
 import type { LoginObservation } from './login-state'
+import { boundInventory } from './read-session'
 import type { BrowserCommand, Guest } from './types'
 
 export interface ExecutionBlock { error_code: string; error: string; cause_at?: number }
@@ -71,9 +72,11 @@ export class BrowserExecution {
 
   abort(message: string, code: string, source: 'task' | 'monitor' = 'task') {
     if (this.controller.signal.aborted || this.ended) { return }
+
     if (['AUTH_REQUIRED', 'VERIFICATION_REQUIRED', 'ACCOUNT_CHANGED', 'BROWSER_UNAVAILABLE', 'COMMAND_EXPIRED'].includes(code)) {
       this.login.abort(code, this.dispatchState, source)
     }
+
     this.controller.abort(new BrowserExecutionError(message, code))
 
     if (this.pendingGuest > 0) {
@@ -93,7 +96,7 @@ export class BrowserExecution {
   }
 
   block(value: ExecutionBlock | null | undefined) {
-    const collection = this.command.payload.readonly_inventory === 'xiaohongshu_collection'
+    const collection = boundInventory(this.command)
 
     if (value && (collection || !['account', 'verify'].includes(this.command.kind)) && !this.controller.signal.aborted && !this.ended) {
       this.inheritedBlock = value
@@ -126,6 +129,7 @@ export class BrowserExecution {
         this.controller.signal.addEventListener('abort', aborted, { once: true })
         timer = setTimeout(() => {
           this.timeoutEvidence = this.waits.timeout(waitId)
+
           if (label.includes('登录识别') || label.includes('账号观察')) { this.login.error('SCRIPT_TIMEOUT') }
           this.abort(remaining <= timeoutMs ? '网页任务已到期，已停止后续操作' : `${label}超时，已停止本次执行，请重新打开网页后手动继续`,
             remaining <= timeoutMs ? 'COMMAND_EXPIRED' : 'BROWSER_UNAVAILABLE')

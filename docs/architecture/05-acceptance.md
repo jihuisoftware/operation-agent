@@ -26,7 +26,7 @@
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
-| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。 | 自动获取平台和 App 读数，核对设备时钟与指标语义。目前支持人工登记和 JSON。 |
+| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[原帖只读采样](../../tests/plugins/test_operations_publication_metrics.py)在已核对的小红书发布记录上由用户发起。离线 Chrome 与[私有路由联测](../../evals/operations_platforms/write-attempts.mjs)保留精确零值，略过缩写和歧义读数，重复回执只计一份。网页累计值单列，不充当新增。 | 合成页面与合成账号，实际平台布局、受限链接、手机 App 自动采样、跨端时钟与指标口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
 
 ## 构建后追加的正文教学验收
@@ -83,7 +83,7 @@
 
 ## 记录方法与门槛
 
-- [后端与桌面交接](../handoffs/2026-12-19-operations-v1.md)按批次列出提交、回归范围和回退条件。主动评论批次覆盖 158 个后端及验收文件的 1,311 项和 110 个桌面相关文件的 985 项。打包工具单测此前另有 43 项通过和 2 项非本机平台跳过。
+- [后端与桌面交接](../handoffs/2026-12-19-operations-v1.md)按批次列出提交、回归范围和回退条件。网页采样批次覆盖 160 个后端及验收文件的 1,341 项和 111 个桌面相关文件的 996 项。打包工具单测此前另有 43 项通过和 2 项非本机平台跳过。
 - [隔离运行与对账](../../evals/operations_platforms/README.md)给出浏览器、USB、Wi-Fi、预算、迁移、异常回执和持续运行的复现步骤。连续运行以 `04937d21fd` 的插件快照为准。首轮北京时间 12 月 20 日 05:05:26，至少到 12 月 27 日同一时刻才能复核 168 小时。运行完成前不得勾选。该进程不覆盖之后的统计、打包或界面变更。
 - [动作统计](../../plugins/operations/execution/quality.py)按已领取动作计算确认率，[通知统计](../../plugins/operations/execution/notification_quality.py)按已批准并发起执行的步骤归因。[到期排期](../../plugins/operations/execution/publication_due.py)另按小红书图文原定发布日期统计全部到期和已入队两个分母，包含离线未领取和到期后取消。安全拦截与接管信号单列。已用[四进程演练](../../evals/operations_platforms/upgrade_probe.py)验证旧插件取消排期、再升级后原到期记录保留且无重复派发。历史上被旧版覆盖的排期无法补录。目前不能用入队代替所有平台的执行条件判断，仍需其他动作的到期记录和真实试点才能验收 95% 目标。出现重复提交、越权或跨配置泄露时应停止受影响能力，保存原始凭据并人工核对。
 - 新一轮真实验收需另记平台、客户端版本、设备与系统版本、业务范围、审批依据、动作与尝试编号、许可、终端实际接收次数、回执、扣费、核对时延和回滚结果。仅保存脱敏证据，不能将模拟服务接收数标为真实平台回执。

@@ -5,6 +5,7 @@
   {"kind":"account","payload":{"readonly_inventory":"weibo_notifications"},"intent":"notifications.read","submit":false},
   {"kind":"account","payload":{"readonly_inventory":"zhihu_notifications"},"intent":"notifications.read","submit":false},
   {"kind":"account","payload":{"readonly_inventory":"xiaohongshu_collection"},"intent":"content.collect","submit":false},
+  {"kind":"account","payload":{"readonly_inventory":"xiaohongshu_metrics"},"intent":"publication.metrics","submit":false},
   {"kind":"account","payload":{"readonly_inventory":"comment"},"intent":"comment.candidates","submit":false},
   {"kind":"inbox","payload":{"kind":"comment"},"intent":"comment.candidates","submit":false},
   {"kind":"inbox","payload":{"kind":"reaction"},"intent":"notifications.read","submit":false},

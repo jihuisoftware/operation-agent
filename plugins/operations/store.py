@@ -413,7 +413,7 @@ class Store:
             return row["id"]
         from .execution.intents import intent_of
         intent = intent_of(kind, payload)
-        if intent is None or intent.may_submit or kind == "message_review":
+        if intent is None or intent.may_submit or kind == "message_review" or intent.name == "publication.metrics":
             raise ValueError("不支持的读取任务；外部动作须通过专用审核与预留流程")
         identity = uuid.uuid4().hex
         version, _ = self.policy()
