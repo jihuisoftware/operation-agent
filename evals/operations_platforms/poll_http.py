@@ -58,6 +58,8 @@ def run_case(args, app, launcher, case):
             cmd.append("--load")
         if args.paced:
             cmd.append("--paced")
+        if args.legacy_app:
+            cmd.extend(["--legacy-app", str(args.legacy_app.resolve(strict=True))])
         subprocess.run(cmd, cwd=root, env=worker_env, check=True, timeout=180 + args.rounds * 5)
 
 
@@ -137,7 +139,7 @@ class DesktopClients:
         return {"transport": "loopback_http", "build": self.ref, "authenticated": True,
                 "tcp_connections": len(self.connections)}
 
-    def verify(self, stores, served, rounds):
+    def verify_ledger(self, stores, rounds):
         received = len(self.expected)
         for store in stores:
             with store.connection() as db:
@@ -147,6 +149,9 @@ class DesktopClients:
                 enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone(),
                         "只读负载产生外部动作或写入许可")
         enforce(received == rounds and not self.expected, "命令或回执丢失")
+
+    def verify(self, stores, served, rounds):
+        self.verify_ledger(stores, rounds)
         batches = rounds // (2 * len(stores))
         enforce(all(count == batches for count in list(served.values())[1:]), "冷门主题未完成每批命令")
 

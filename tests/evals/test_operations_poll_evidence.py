@@ -9,17 +9,19 @@ from evals.operations_platforms.poll_evidence import comparison, read
 DATA = Path(__file__).resolve().parents[2] / "evals" / "operations_platforms"
 BEFORE = DATA / "poll-http-before.jsonl"
 AFTER = DATA / "poll-http-after.jsonl"
+SWEEP = DATA / "poll-http-sweep.jsonl"
 
 
-def test_comparison_includes_all_matched_measurements_and_both_directions():
-    rows = read(BEFORE)
-    candidates = read(AFTER)
+@pytest.mark.parametrize("before,after", [(BEFORE, AFTER), (AFTER, SWEEP)])
+def test_comparison_includes_all_matched_measurements_and_both_directions(before, after):
+    rows = read(before)
+    candidates = read(after)
     assert len(rows) == len(candidates)
     assert all(a["polls"] == b["polls"] for a, b in zip(rows, candidates, strict=True))
-    report = list(comparison(BEFORE, AFTER))
+    report = list(comparison(before, after))
     assert "两秒复测" in report[-1] and "两秒空闲" in report[-2] and "长负载" in report[-3]
     with pytest.raises(ValueError, match="不同构建"):
-        list(comparison(AFTER, AFTER))
+        list(comparison(after, after))
 
 
 @pytest.mark.parametrize("damage", ["truncated", "mixed", "auth", "slow", "unserved", "ack", "opens", "invalid_time", "groups"])

@@ -198,6 +198,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paced", action="store_true")
     mode.add_argument("--load", action="store_true")
+    mode.add_argument("--legacy-app", type=Path, help="Verify a v0.3.0 enqueue during the packaged HTTP sweep")
     parser.add_argument("--rounds", type=int, default=112)
     args = parser.parse_args()
     if args.rounds < 100:
@@ -207,6 +208,8 @@ def main():
         args.http_case = args.http_case or "8x3"
         if args.http_case not in CASES and (args.http_case != "all" or args.http_child):
             parser.error("HTTP case must be 1, 4 or 8 topics x 1, 2 or 3 clients, or all")
+        if args.legacy_app and args.http_case != "8x3":
+            parser.error("Legacy discovery uses eight topics and three clients")
         if not args.built_from or args.baseline or args.rounds % 16:
             parser.error("HTTP requires --built-from and complete 16-round load cycles, without --baseline")
         if args.http_child:
@@ -214,13 +217,17 @@ def main():
             with serve(args, metrics, Counters) as http:
                 topics, clients = CASES[args.http_case]
                 workspace = prepare(None, topics)
+                if args.legacy_app:
+                    from poll_legacy import exercise
+                    exercise(http, workspace, args.legacy_app, Counters)
+                    return
                 if args.load:
                     measure(workspace, clients, min(args.rounds, 112), http=http)
                 measure(workspace, clients, args.rounds, loaded=args.load, interval=2 if args.paced else 0, http=http)
         else:
             launch(args)
         return
-    if args.http_child or args.built_from or args.http_case:
+    if args.http_child or args.built_from or args.http_case or args.legacy_app:
         parser.error("Provide --http-app for package measurements")
     with TemporaryDirectory(prefix="ops-polls-") as temp:
         root = Path(temp)

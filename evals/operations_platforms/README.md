@@ -114,6 +114,20 @@ measure_poll_build "$AFTER_APP" 296e82f61e8ce44f1c716ed8b94b5a79cc7f3c35 after &
 scripts/run_tests.sh tests/evals/test_operations_poll_evidence.py tests/plugins/test_operations_worker_http.py
 ```
 
+#### 周期复查与旧版写入
+
+把 `NEW_APP` 指向[减少主题初始化连接后的应用](../../docs/architecture/05-acceptance.md#主题初始化与周期复查)，`OLD_APP` 指向原版 `1992246c0c`。沿用上方函数和临时目录，或直接比较留存的[上次数据](poll-http-after.jsonl)与[本次数据](poll-http-sweep.jsonl)。
+
+```sh
+measure_poll_build "$NEW_APP" cfcb77a33f929c6931569a8abb54f0a86913fd97 sweep &&
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/poll_evidence.py "$out/after.jsonl" "$out/sweep.jsonl"
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/poll-matrix.py \
+  --http-app "$NEW_APP" --built-from cfcb77a33f929c6931569a8abb54f0a86913fd97 \
+  --legacy-app "$OLD_APP"
+```
+
+[混合版本演练](poll_legacy.py)单独运行。旧包先打开临时业务库，等新版三个客户端预热八个主题后写入一条账号检查。程序确认旧版写入没有更新仍有效的排队提示，随后在另一主题用新版写入第二条检查。新版任务应在第一轮被领取。每两秒轮询一次，旧版任务应最迟在五秒复查期结束后的第一轮被发现。最后核对两条回执的归属、无重复派发、没有外部动作或写入许可。等待时间从旧进程完成入队算到客户端收到命令，只代表这次演练。
+
 #### 单个构建的长负载和定时空闲
 
 在 Apple Silicon Mac 上使用上方优化前的构建。将 `NEW_APP` 设为解压后「营运智能体.app」的完整路径。从仓库根目录依次运行两条命令。
@@ -247,7 +261,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 296e82f61e8ce44f1c716ed8b94b5a79cc7f3c35 \
+  --built-from cfcb77a33f929c6931569a8abb54f0a86913fd97 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \
