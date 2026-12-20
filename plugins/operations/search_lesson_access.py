@@ -54,6 +54,23 @@ def gate(store, db, body, lesson, window):
             "expires": min(now + 5, lease["expires"], lease["seen"] + HEARTBEAT_SECONDS)}
 
 
+def end_site_requests(db, account, site):
+    """Expire approvals for a repaired shortcut without losing verified steps."""
+    rows = db.execute("SELECT topic,data FROM search_lessons WHERE account=? AND site=?", (account, site)).fetchall()
+    for row in rows:
+        key = row["topic"], account, site
+        lesson = json.loads(row["data"])
+        pending = lesson.get("pending")
+        if pending:
+            db.execute("DELETE FROM account_leases WHERE topic_id=? AND account_id=? AND command_id=?",
+                       (*key[:2], pending["id"]))
+            quality.complete(lesson, "blocked")
+        lesson.pop("recent", None)
+        lesson.pop("rejected_cleanup", None)
+        db.execute("UPDATE search_lessons SET data=?,revision=revision+1 WHERE topic=? AND account=? AND site=?",
+                   (json.dumps(lesson), *key))
+
+
 def deselect(db, selected):
     """Switching away is terminal even if a window selects the old topic again."""
     from .search_lessons import _cleanup_key

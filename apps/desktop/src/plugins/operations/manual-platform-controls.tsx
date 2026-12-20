@@ -19,6 +19,7 @@ import { $loginNavigation, $loginRequest } from './login-state'
 import { changePlatform, platformAddress, type PlatformOwner, resolvePlatform } from './manual-platforms'
 import { PlatformAppIcon } from './platform-app-icon'
 import { LOGIN_PAGES } from './platform-pages'
+import { temporaryLink } from './shortcut-privacy'
 import type { ManualPlatform } from './workspace-state'
 
 interface Props {
@@ -27,24 +28,32 @@ interface Props {
   pages: ManualPlatform[]
 }
 
+function platformDraft(input: string, extra: string | undefined, pages: ManualPlatform[]) {
+  const suggestion = resolvePlatform(input)
+  const { byUrl } = suggestion
+  const name = byUrl ? (extra?.trim() ?? suggestion.name) : suggestion.name
+  const url = byUrl ? suggestion.url : platformAddress(extra ?? suggestion.url)?.href
+  const host = url && new URL(url).hostname.replace(/^www\./, '')
+
+  const match = [...LOGIN_PAGES, ...pages].find(
+    page =>
+      page.name.replaceAll(' ', '').toLowerCase() === name.replaceAll(' ', '').toLowerCase() ||
+      (host && URL.parse(page.url)?.hostname.replace(/^www\./, '') === host)
+  )
+
+  const invalid = temporaryLink(input) || (!byUrl && /[:/\\@]/.test(input))
+  const privateExtra = Boolean(extra && temporaryLink(extra))
+  const canSave = name && name.length <= 64 && url && !match && !invalid && !privateExtra
+
+  return { suggestion, byUrl, name, url, match, invalid, privateExtra, canSave }
+}
+
 function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
   const [input, setInput] = useState('')
   const [extra, setExtra] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const suggestion = resolvePlatform(input)
-  const { byUrl } = suggestion
-  const name = byUrl ? (extra?.trim() ?? suggestion.name) : suggestion.name
-  const url = byUrl ? suggestion.url : platformAddress(extra ?? suggestion.url)?.href
-
-  const match = [...LOGIN_PAGES, ...pages].find(
-    page =>
-      page.name.replaceAll(' ', '').toLowerCase() === name.replaceAll(' ', '').toLowerCase() ||
-      (url && new URL(page.url).hostname.replace(/^www\./, '') === new URL(url).hostname.replace(/^www\./, ''))
-  )
-
-  const invalid = !byUrl && /[:/\\@]/.test(input)
-  const canSave = name && name.length <= 64 && url && !match && !invalid
+  const { suggestion, byUrl, name, url, match, invalid, privateExtra, canSave } = platformDraft(input, extra, pages)
 
   async function save() {
     if (busy || !canSave || !url) {
@@ -86,6 +95,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
           <label className="block space-y-2 text-sm">
             <span>平台名称或网址</span>
             <Input
+              autoComplete="off"
               autoFocus
               disabled={busy}
               maxLength={2048}
@@ -100,7 +110,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
           </label>
           {invalid && (
             <p className="text-sm text-destructive" role="alert">
-              请输入有效的 HTTP 或 HTTPS 网址，网址中不能包含账号或密码。
+              请使用网站首页或公开页面的 HTTP 或 HTTPS 网址，勿粘贴含账号、密码或临时凭据的链接。
             </p>
           )}
           {!invalid && input.trim() && (
@@ -108,6 +118,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
               <label className="block space-y-2 text-sm">
                 <span>{byUrl ? '显示名称' : '平台网址'}</span>
                 <Input
+                  autoComplete="off"
                   disabled={busy}
                   maxLength={byUrl ? 64 : 2048}
                   onChange={event => {
@@ -120,9 +131,9 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
               </label>
               {match && <p role="status">「{match.name}」已在运营平台中</p>}
               {name.length > 64 && <p role="alert">平台名称最多 64 个字符</p>}
-              {extra && !url && (
+              {extra && (!url || privateExtra) && (
                 <p className="text-sm text-destructive" role="alert">
-                  请检查平台网址
+                  {privateExtra ? '请使用公开名称和网站首页，勿填写临时凭据。' : '请检查平台网址'}
                 </p>
               )}
             </>
@@ -163,15 +174,19 @@ export function AddPlatform(props: Props) {
 export function ManualPlatforms({ ctx, owner, pages }: Props) {
   const navigating = useValue($loginNavigation)
   const [removing, setRemoving] = useState<ManualPlatform>()
+  const [repair, setRepair] = useState<ManualPlatform>()
 
   return (
     <>
       {pages.map(page => (
         <div className="flex flex-wrap items-center gap-2 py-1" key={page.id}>
-          <PlatformAppIcon platform={page.id} url={page.url} />
+          {!page.needs_home_confirmation && <PlatformAppIcon platform={page.id} url={page.url} />}
           <span className="break-all font-medium">{page.name}</span>
-          <Badge variant="muted">{page.url.startsWith('https://') ? '可示范搜索' : '仅手动操作'}</Badge>
-          <Button
+          <Badge variant="muted">{page.needs_home_confirmation ? '旧链接已隐藏' : page.url.startsWith('https://') ? '可示范搜索' : '仅手动操作'}</Badge>
+          {page.needs_home_confirmation ? <Button aria-label={page.name + '改用首页'}
+            disabled={!page.url || Boolean(navigating)} onClick={() => setRepair(page)} size="sm" variant="outline">
+            改用首页
+          </Button> : <Button
             aria-label={page.name + '打开／登录'}
             disabled={Boolean(navigating)}
             onClick={() => $loginRequest.set({ owner, platform: page.id, url: page.url, id: crypto.randomUUID() })}
@@ -179,13 +194,22 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
             variant="outline"
           >
             打开／登录
-          </Button>
+          </Button>}
           <Button aria-label={'移除' + page.name} onClick={() => setRemoving(page)} size="sm" variant="ghost">
             移除
           </Button>
           <p className="w-full break-all text-xs text-muted-foreground">{page.url}</p>
         </div>
       ))}
+      {repair && <ConfirmDialog
+        confirmLabel="确认改用首页"
+        description={`旧链接可能包含临时凭据。确认后只保留「${repair.name}」和首页 ${repair.url}，保留已有教学记录。各主题正在进行的搜索和正文预览会失效。不会打开网页。`}
+        dismissOnConfirm
+        onClose={() => setRepair(undefined)}
+        onConfirm={() => changePlatform(ctx, owner, { action: 'use_platform_home', id: repair.id, url: repair.url })}
+        open
+        title="改用网站首页？"
+      />}
       {removing && (
         <ConfirmDialog
           confirmLabel="移除"

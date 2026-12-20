@@ -25,8 +25,9 @@ def _state(data):
 
 
 def _sites(db, slot, prefix):
-    pages = db.execute(f"SELECT data FROM {prefix}preferences WHERE id=?", ("manual-platforms:" + slot,)).fetchone()
-    return [item["id"] for item in json.loads(pages[0])] if pages else []
+    from ..manual_platforms import pages
+
+    return [(page["id"], bool(page.get("needs_home_confirmation"))) for page in pages(db, slot, prefix)]
 
 
 def _lessons(db, slot, topic):
@@ -36,7 +37,8 @@ def _lessons(db, slot, topic):
     rows = db.execute("""SELECT site,revision,data FROM directory.search_lessons
                          WHERE topic=? AND account=?""", (topic, slot))
     saved = {site: (version, _state(json.loads(data))) for site, version, data in rows}
-    return tuple((site, *saved.get(site, (0, "未示范"))) for site in sites)
+    return tuple((site, 0, "入口待核对") if hidden else (site, *saved.get(site, (0, "未示范")))
+                 for site, hidden in sites)
 
 
 def _account(db, slot, prefix="directory."):

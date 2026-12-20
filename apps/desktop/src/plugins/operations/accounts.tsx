@@ -14,7 +14,8 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const account = state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)?.account
   const loginOwner = { ...owner, account_id: account }
   const business = state?.selected?.business_id
-  const pages = (state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
+  const saved = (state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
+  const pages = saved.filter(page => !page.needs_home_confirmation)
   const topic = state?.catalog?.topics.find(item => item.id === state.selected?.topic_id && !item.archived)
   const platformOwner = account && business ? { ...owner, account_id: account, business_id: business } : null
 
@@ -36,7 +37,7 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
               {state?.selected && topic && pages.length > 0 && state.catalog?.current_business_id === business &&
                 <SearchCatalog ctx={ctx} key={JSON.stringify([platformOwner, topic.id, state.catalog?.run_epoch, pages.map(p => p.id)])}
                   owner={platformOwner} pages={pages} scope={state.selected} topic={topic.name} />}
-              <AddPlatform ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={pages} />
+              <AddPlatform ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={saved} />
             </div>
           )}
         </div>
@@ -44,7 +45,7 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
       </header>
       <PlatformLoginsPanel ctx={ctx} key={JSON.stringify(loginOwner)} owner={loginOwner}>
         {platformOwner && (
-          <ManualPlatforms ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={pages} />
+          <ManualPlatforms ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={saved} />
         )}
       </PlatformLoginsPanel>
       <details className="mt-4">

@@ -2,12 +2,13 @@ import { type CronBlueprintOwner, type PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 import type { AssistantProfile } from './business-chat'
+import { displayShortcut } from './shortcut-privacy'
 import type { Policy } from './types'
 
 export interface OperationScope { business_id: string; topic_id: string }
 export interface WorkspaceBusiness { assistant?: AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string; transfer_checks?: { pending: number; total: number } }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
-export interface ManualPlatform { id: string; name: string; url: string }
+export interface ManualPlatform { id: string; name: string; url: string; needs_home_confirmation?: boolean }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number; manual_platforms?: ManualPlatform[] }
 type PullPlatforms = NonNullable<Policy['notification_platforms']>
 export interface WorkspaceCatalog { pull_platforms?: PullPlatforms | null; run_epoch?: number; last_stop?: {name:string; unscheduled:number; cancelled:number; unresolved:number} | null; current_business_id?: string | null; businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
@@ -95,7 +96,7 @@ export async function updateManualPlatforms(owner: CronBlueprintOwner, accountId
   if (!state?.catalog) {return}
 
   const accounts = state.catalog.accounts.map(account =>
-    account.id === accountId ? { ...account, manual_platforms: pages } : account
+    account.id === accountId ? { ...account, manual_platforms: pages.map(displayShortcut) } : account
   )
 
   $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, accounts } } })
@@ -110,7 +111,11 @@ export function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
 
   if (pending) { return pending }
 
-  const request = ctx.rest<WorkspaceCatalog>('/workspaces', { owner }).then(catalog => {
+  const request = ctx.rest<WorkspaceCatalog>('/workspaces', { owner }).then(raw => {
+    const accounts = raw.accounts.map(account => account.manual_platforms
+      ? { ...account, manual_platforms: account.manual_platforms.map(displayShortcut) } : account)
+
+    const catalog = { ...raw, accounts }
     const current = $workspaces.get()[key]?.selected
 
     const topic = catalog.topics.find(t => t.id === current?.topic_id && t.business_id === current.business_id)

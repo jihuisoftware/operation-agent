@@ -32,7 +32,7 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
   const catalog = useValue($workspaces)[ownerKey(owner)]?.catalog
 
   const savedPages = (catalog?.accounts.find(a => a.id === owner.account_id)?.manual_platforms ?? [])
-    .filter(page => page.id.startsWith('manual-') && platformAddress(page.url)?.href === page.url)
+    .filter(page => !page.needs_home_confirmation && page.id.startsWith('manual-') && platformAddress(page.url)?.href === page.url)
 
   const manualPages = savedPages.filter(page => !weiboOrigin(page))
   const weiboSite = savedPages.map(weiboOrigin).find(Boolean) ?? 'https://weibo.com'

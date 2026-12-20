@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountsPage } from './accounts'
 import { Assets } from './workbench-widgets'
-import { $workspaces, ownerKey } from './workspace-state'
+import { $workspaces, ownerKey, updateManualPlatforms } from './workspace-state'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const sdk = await importOriginal<Record<string, unknown>>()
@@ -392,6 +392,47 @@ it('accepts a supplied address for an unknown name and keeps the form open when 
   }))
   expect(screen.queryByRole('button', { name: '我的社区打开／登录' })).toBeNull()
   expect(save.hasAttribute('disabled')).toBe(false)
+})
+
+it.each(['https://books.example/#access_token=ShortcutCanary', 'books.example?code=ShortcutCanary',
+  'https://books.example/callback?authCode=ShortcutCanary', 'https://books.example/#one_time_code=ShortcutCanary',
+  'https://books.example/callback?next=%253Fapi_key%253DShortcutCanary',
+  'https://books.example/reset-password/ShortcutCanary'])('does not submit a temporary platform link %#', async link => {
+  const rest = setup()
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  const primary = screen.getByLabelText('平台名称或网址')
+  const confirm = screen.getByRole('button', { name: '确认添加' })
+  fireEvent.change(primary, { target: { value: link } })
+  expect(confirm.hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('网站首页')
+  fireEvent.change(primary, { target: { value: '读书站' } })
+  fireEvent.change(screen.getByLabelText('平台网址'), { target: { value: link } })
+  expect(confirm.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(confirm)
+  expect(JSON.stringify(rest.mock.calls)).not.toContain('ShortcutCanary')
+})
+
+it('shows only the origin of an old private shortcut and asks before repairing it', async () => {
+  const home = 'https://books.example:8443/'
+  const rest = setup()
+  await act(() => updateManualPlatforms(initial, 'a', [
+    { id: 'manual-1', name: '示范站', url: home + 'login?token=ShortcutCanary' }
+  ]))
+  expect(JSON.stringify($workspaces.get())).not.toContain('ShortcutCanary')
+  const repair = await screen.findByRole('button', { name: '示范站改用首页' })
+  expect(screen.queryByText(/ShortcutCanary/)).toBeNull()
+  expect(screen.queryByRole('button', { name: '示范站打开／登录' })).toBeNull()
+  fireEvent.click(repair)
+  const dialog = await screen.findByRole('dialog', { name: '改用网站首页？' })
+  expect(dialog.textContent).toContain(home)
+  expect(JSON.stringify(rest.mock.calls)).not.toContain('use_platform_home')
+  rest.mockResolvedValueOnce({ manual_platforms: [{ id: 'manual-1', name: '示范站', url: home }] })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认改用首页' }))
+  await screen.findByRole('button', { name: '示范站打开／登录' })
+  expect(rest).toHaveBeenCalledWith('/workspaces', expect.objectContaining({
+    body: { action: 'use_platform_home', id: 'manual-1', url: home, business_id: 'b', account_id: 'a' }
+  }))
+  expect(JSON.stringify(rest.mock.calls)).not.toContain('ShortcutCanary')
 })
 
 it('shows account status independently and rebinds requests when the Profile changes', async () => {

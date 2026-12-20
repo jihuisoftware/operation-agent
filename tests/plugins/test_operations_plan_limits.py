@@ -29,7 +29,7 @@ def teach(store):
     directory = store.workspace
     account = store.scope["account"]
     page, = manual_platforms.change(directory, dict(
-        action="add_platform", name="私有站点名", url="https://private.example.org/?secret=abc",
+        action="add_platform", name="私有站点名", url="https://private.example.org/?view=PlanMarker",
         account_id=account, business_id=store.scope["business_id"]))["manual_platforms"]
     workspace_broker.poll(directory, account, "lesson", True, read_protocol=2)
     request = dict(site=page["id"], worker="lesson", epoch=store.scope["run_epoch"], account=account)
@@ -104,11 +104,16 @@ def test_model_only_sees_aggregate_lesson_limits_and_cannot_grant_a_search(plan,
     source(store, day)
     lesson = teach(store)
     search_lesson_access.change(store, dict(**lesson, action="pause", revision=1))
+    legacy = {"id": "manual-" + "a" * 32, "name": "已有旧链接", "url": "https://old.example.org/?secret=abc"}
+    with store.workspace.connection() as db:
+        db.execute("UPDATE preferences SET data=json_insert(data,'$[#]',json(?)) WHERE id=?",
+                   (json.dumps(legacy), "manual-platforms:" + lesson["account"]))
 
     def decide(_store, _policy, _day, _instruction, data):
         view = json.dumps(data["planning_limits"], ensure_ascii=False)
-        assert "已停用" in view and "未绑定" in view
-        for secret in (lesson["site"], "私有站点名", "private.example.org", "secret=abc"):
+        assert "已停用" in view and "未绑定" in view and "入口待核对" in view
+        for secret in (lesson["site"], "私有站点名", "private.example.org", "PlanMarker",
+                       legacy["id"], legacy["name"], "old.example.org", "secret=abc"):
             assert secret not in json.dumps(data, ensure_ascii=False)
         task = next(item for item in data["tasks"] if item["stage"] == "topics")
         return {"plan": [{"id": task["id"], "instruction": "补充平台案例", "reason": "近期咨询变化",

@@ -123,7 +123,7 @@ def manage(body: dict):
     directory = Workspaces()
     try:
         action = body.get('action')
-        if action in ('add_platform', 'remove_platform'):
+        if action in ('add_platform', 'remove_platform', 'use_platform_home'):
             from ..manual_platforms import change
             scope = ACTIVE_SCOPE.get()
             if scope and body.get('business_id') != scope[0]:

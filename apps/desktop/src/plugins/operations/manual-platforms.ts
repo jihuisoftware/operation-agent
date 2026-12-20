@@ -1,6 +1,7 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 
 import type { LoginOwner } from './login-state'
+import { temporaryLink } from './shortcut-privacy'
 import { type ManualPlatform, updateManualPlatforms } from './workspace-state'
 
 const sites = [
@@ -25,7 +26,7 @@ const sites = [
 export function platformAddress(input: string) {
   const value = input.trim()
 
-  if (!value || /[\s\\]/.test(value) || /^(?!https?:\/\/)[a-z][a-z\d+.-]*:\/\//i.test(value)) {
+  if (!value || /[\s\\]/.test(value) || temporaryLink(value) || /^(?!https?:\/\/)[a-z][a-z\d+.-]*:\/\//i.test(value)) {
     return
   }
 
@@ -49,6 +50,7 @@ export function platformAddress(input: string) {
 
 // Keep the original origin in the partition key when promoting a saved Weibo shortcut.
 export function weiboOrigin(page: ManualPlatform) {
+  if (page.needs_home_confirmation) { return undefined }
   const origin = platformAddress(page.url)?.origin
 
   return origin === 'https://weibo.com' || origin === 'https://www.weibo.com' ? origin : undefined
@@ -82,8 +84,13 @@ export interface PlatformOwner extends LoginOwner {
 export async function changePlatform(
   ctx: PluginContext,
   owner: PlatformOwner,
-  change: { action: 'add_platform'; name: string; url: string } | { action: 'remove_platform'; id: string }
+  change: { action: 'add_platform'; name: string; url: string } | { action: 'remove_platform'; id: string } |
+    { action: 'use_platform_home'; id: string; url: string }
 ) {
+  if (change.action === 'add_platform' && (temporaryLink(change.url) || temporaryLink(change.name))) {
+    throw new Error('链接可能含有临时凭据，请改用网站首页。')
+  }
+
   const { manual_platforms } = await ctx.rest<{ manual_platforms: ManualPlatform[] }>('/workspaces', {
     owner,
     method: 'POST',

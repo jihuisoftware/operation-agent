@@ -437,6 +437,34 @@ it('keeps a background account executing after switching businesses and acknowle
   expect(executeBrowser).toHaveBeenCalledTimes(1)
 })
 
+it('quarantines credentials returned by an older directory before the first tab or favicon is created', async () => {
+  const resolveFavicon = vi.fn()
+  vi.stubGlobal('hermesDesktop', { resolveFavicon })
+  const legacy = { id: 'manual-abc', name: '旧书站', url: 'https://reader.example/login?accessToken=OldLinkCanary' }
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') {
+      return { ...catalog, accounts: [{ ...catalog.accounts[0], manual_platforms: [legacy] }] }
+    }
+
+    if (path === '/platforms') { return { worker_online: true, platforms: [] } }
+
+    if (path === '/account/publication-calendar') { return { slots: [], timezone: 'Asia/Shanghai', limit: 1, revision: 0 } }
+
+    return { command: null }
+  })
+
+  const ctx = { rest } as unknown as PluginContext
+  const { container } = render(<><AccountsPage ctx={ctx} /><OperationsWorker ctx={ctx} /></>)
+  await screen.findByRole('button', { name: '旧书站改用首页' })
+  expect(JSON.stringify($workspaces.get())).not.toContain('OldLinkCanary')
+  expect(container.innerHTML).not.toContain('OldLinkCanary')
+  expect(resolveFavicon).not.toHaveBeenCalledWith('https://reader.example')
+  expect(screen.queryByRole('button', { name: '旧书站打开／登录' })).toBeNull()
+  expect(container.querySelector('webview[src*="reader.example"]')).toBeNull()
+  expect(executeBrowser).not.toHaveBeenCalled()
+})
+
 it('adds a manual page from Accounts and keeps it isolated from automatic guests', async () => {
   const resolveFavicon = vi.fn()
   vi.stubGlobal('hermesDesktop', { resolveFavicon })

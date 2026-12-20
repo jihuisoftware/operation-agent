@@ -50,6 +50,10 @@ def seed(store, scenario):
             db.execute("INSERT INTO commands VALUES (?,NULL,'account',?,'queued',NULL,?,'{}')",
                        (extra, json.dumps({"readonly_inventory": "xiaohongshu_metrics"}), time.time() + 120))
     if scenario == "legacy-server":
+        from plugins.operations import manual_platforms
+        manual_platforms.change(store.workspace, dict(
+            action="add_platform", name="旧版站点", account_id=store.scope["account"],
+            business_id=store.scope["business_id"], url="https://books.example/return#access_token=FixtureShortcutOnly"))
         extra = store.enqueue("account", {"readonly_inventory": "unsupported_inventory"})
     probe = store.enqueue("account", {"account_id": "fixture"})
     read = store.enqueue("account", {"readonly_inventory": "xiaohongshu_collection", "operation": "search",

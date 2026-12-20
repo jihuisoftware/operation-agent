@@ -79,7 +79,15 @@ async function renderer(source) {
   const entry = `
     import { createRoot } from 'react-dom/client'
     import { OperationsWorker } from './worker'
+    import { $workspaces } from './workspace-state'
     ;(${mount.toString()})()
+    window.shortcutMasked = () => {
+      const catalog = Object.values($workspaces.get())[0]?.catalog
+      const site = catalog?.accounts[0]?.manual_platforms?.[0]
+      return site?.needs_home_confirmation && site.url === 'https://books.example/' &&
+        !document.querySelector('webview[src*="books.example"]') &&
+        !JSON.stringify(catalog).includes('FixtureShortcutOnly') && !document.body.innerHTML.includes('FixtureShortcutOnly')
+    }
     const ctx = { rest: (path, {method='GET', body}={}) => window.privateRequest({path, method, body}) }
     createRoot(document.getElementById('root')).render(<OperationsWorker ctx={ctx}/>)`
   const app = await build({ ...common, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
@@ -122,6 +130,7 @@ async function install(context, bundle, visits, notification) {
   const pages = notification ? [home, notice] : [home, search]
   await context.route('**/*', route => {
     const url = route.request().url()
+    if (new URL(url).hostname === 'books.example') visits.push('books.example')
     if (route.request().method() !== 'GET') return route.abort()
     const page = body => route.fulfill({ contentType: 'text/html;charset=utf-8', body })
     const script = body => route.fulfill({ contentType: 'application/javascript', body })
@@ -138,6 +147,7 @@ async function install(context, bundle, visits, notification) {
   const host = await context.newPage()
   await host.exposeFunction('evaluateGuest', script => guest.evaluate(script))
   await host.exposeFunction('navigateGuest', async url => {
+    if (new URL(url).hostname === 'books.example') visits.push('books.example')
     assert(pages.includes(url))
     await guest.goto(url)
     return guest.url()
@@ -239,6 +249,12 @@ async function exercise(browser, directory, source, bundle, scenario) {
       return
     }
     verify(scenario, keys, calls, summary, visits)
+    if (scenario === 'legacy-server') {
+      assert(calls.some(call => call.path === '/workspaces' && JSON.stringify(call.response).includes('FixtureShortcutOnly')))
+      assert.equal(await host.evaluate(() => window.shortcutMasked()), true)
+      assert(!visits.some(url => url.includes('books.example')))
+      console.log('legacy shortcut: masked in the current desktop catalog and never navigated')
+    }
     console.log(scenario, 'account and collection receipts matched, protocol verified, zero writes')
   } catch (error) {
     console.error(scenario, calls.slice(-8).map(call => call.path.split('?')[0]), visits, error.message)

@@ -152,7 +152,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         ownerKey(host.state.requestOwner.get()) !== key || host.state.gateway.get() !== 'open' ||
         state?.selected?.topic_id !== scope.topic_id || state.selected.business_id !== scope.business_id ||
         state.catalog?.current_business_id !== scope.business_id || state.catalog.run_epoch !== epoch ||
-        !state.catalog.accounts.some(a => a.id === owner.account_id && a.manual_platforms?.some(p => p.id === page.id && p.url === page.url))) {
+        !state.catalog.accounts.some(a => a.id === owner.account_id &&
+          a.manual_platforms?.some(p => !p.needs_home_confirmation && p.id === page.id && p.url === page.url))) {
         throw new Error('页面或主题已切换，本次学习已停止')
       }
     }
