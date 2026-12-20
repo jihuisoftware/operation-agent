@@ -33,7 +33,7 @@ def validate_entry(entry):
 
 def validate_rule(rule):
     if (not isinstance(rule, dict) or rule.keys() != {"path", "parameter", "layout"}
-            or rule["layout"] not in ("article", "list")):
+            or rule["layout"] not in ("article", "list", "region-article", "region-list")):
         raise ValueError("仅支持已示范的单参数公开搜索页和明确的结果列表")
     validate_entry({"path": rule["path"], "parameter": rule["parameter"]})
     return rule

@@ -229,6 +229,22 @@ def _verify(call, rule):
     return rule
 
 
+@pytest.mark.parametrize("layout", ["region-list", "region-article"])
+def test_result_region_survives_rule_history_but_never_restores_a_read_grant(lesson, layout):
+    call, *_ = lesson
+    rule = {**RULE, "layout": layout}
+    call("save", revision=0, rule={**rule, "selector": "#arbitrary"}, code=400)
+    call("save", revision=0, rule={**rule, "layout": "region-anything"}, code=400)
+    verified = _verify(call, call("save", revision=0, rule=rule))
+    assert verified["rule"] == rule and verified["passes"] == 2
+    changed = call("replace", revision=verified["revision"], rule=RULE)
+    assert changed["passes"] == 0
+    assert call("history")["history"][0]["rule"] == rule
+    restored = call("restore", revision=changed["revision"], version=1)
+    assert restored["rule"] == rule and restored["passes"] == 0
+    call("begin", revision=restored["revision"], mode="search", keyword="茶", code=400)
+
+
 def test_drift_suspends_across_reopen_and_restores_only_as_unverified_steps(lesson):
     call, directory, _, _, _, _ = lesson
     verified = _verify(call, call("save", revision=0, rule=RULE))

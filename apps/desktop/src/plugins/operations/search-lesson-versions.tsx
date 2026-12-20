@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import type { PlatformOwner } from './manual-platforms'
 import { type SearchQuality, VersionQuality } from './search-lesson-quality'
-import { driftLabels, type SearchRule, validateRule } from './search-lesson-reader'
+import { driftLabels, resultLayouts, type SearchRule, validateRule } from './search-lesson-reader'
 import { type ManualPlatform, type OperationScope, scopePath } from './workspace-state'
 
 interface Metadata {
@@ -44,7 +44,7 @@ function describe(item: Metadata) {
 }
 
 export function describeRule(rule: SearchRule) {
-  return `${rule.path} · 参数 ${rule.parameter} · ${rule.layout === 'article' ? '文章卡片' : '列表'}`
+  return `${rule.path} · 参数 ${rule.parameter} · ${resultLayouts[rule.layout]}`
 }
 
 interface VersionsProps {

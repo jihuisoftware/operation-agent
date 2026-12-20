@@ -8,7 +8,9 @@ import { phoneArticle } from './android-lab/article.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const paired = process.argv.includes('--dual-phone')
+const region = process.argv.includes('--region-articles')
 const lastSlot = process.argv.includes('--last-slot')
+if (region) assert.ok(paired, 'The mobile region rehearsal uses two emulators')
 if (lastSlot) assert.ok(paired, 'Last slot requires two emulators')
 if (paired) assert.ok(sdk && apk, 'Two emulators require adb and the installed APK')
 
@@ -49,6 +51,10 @@ async function exercise(browser, layout, prefix) {
       const values = url.searchParams.get('q') === '选集' ? ['demo', 'a', 'b', 'public'] : [url.searchParams.get('q')]
       html = values.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
       if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
+      if (layout === 'article-body') {
+        html = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>' +
+          '<section aria-label="検索結果"><ul>' + html + '</ul></section>'
+      }
     } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
       html = layout === 'main' ? body : '<article>' + body + '</article>'
@@ -68,6 +74,12 @@ async function exercise(browser, layout, prefix) {
     await service.save(rule)
     for (const keyword of ['abc', 'def', '选集']) await service.search(rule, keyword)
     let recent = service.results()
+    if (layout === 'article-body') {
+      assert.equal(rule.layout, 'region-list')
+      assert.equal(recent.ids.some(id => id.endsWith('_extra')), false)
+      await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'extra', mode: 'teach' }),
+        /仅可选择最近一次搜索返回的公开结果/)
+    }
     const run = async mode => reader.inspectArticle(session, recent, mode, await api('status'), api)
     for (const id of ['demo', 'a', 'b', 'public']) {
       if (prefix && id === 'public') {
@@ -93,7 +105,7 @@ async function exercise(browser, layout, prefix) {
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
         if (sdk) {
-          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix, paired, lastSlot)
+          if (layout !== 'article') await phoneArticle(sdk, apk, service, origin, false, prefix, paired, lastSlot)
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)
@@ -139,7 +151,7 @@ async function exercise(browser, layout, prefix) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  if (paired) await exercise(browser, 'main', '/ja')
+  if (paired) await exercise(browser, region ? 'article-body' : 'main', '/ja')
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
     for (const layout of layouts) await exercise(browser, layout, prefix)

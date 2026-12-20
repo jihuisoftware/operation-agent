@@ -120,6 +120,7 @@ if __name__ == "__main__":
         "--notification-handover": "Check the legacy scheduler after hand-back",
         "--web-handover": "Check old approvals after a sibling topic takes control",
         "--localized-articles": "Retain a localized lesson and matched phone URL",
+        "--region-articles": "Keep named search results, a marked article body and a matched phone URL",
         "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
         "--article-capacity": "Verify phone share capacity, cleanup and receipt recovery across rollback",
         "--share-receipts": "Check phone counters and comment receipts and v0.3.0 route rejection",

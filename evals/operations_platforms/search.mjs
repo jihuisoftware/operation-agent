@@ -17,7 +17,9 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const fixtures = [
   { origin: 'https://library.example', path: '/search', parameter: 'q', layout: 'article' },
   { origin: 'https://board.example', path: '/find', parameter: 'keyword', layout: 'list' },
-  { origin: 'https://catalog.example', home: '/ja/', path: '/ja/search', parameter: 'q', layout: 'article' }
+  { origin: 'https://catalog.example', home: '/ja/', path: '/ja/search', parameter: 'q', layout: 'article' },
+  { origin: 'https://news.example', path: '/results', parameter: 'q', layout: 'region-list' },
+  { origin: 'https://reading.example', path: '/s', parameter: 'kw', layout: 'region-article' }
 ]
 
 function html(fixture, keyword) {
@@ -25,9 +27,18 @@ function html(fixture, keyword) {
   const form = `<form action="${fixture.path}"><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
   const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>
     <span style="opacity:0"><a href="/post/transparent">不可见内容</a></span>`
-  const results = fixture.layout === 'article' ? `<article>${link}</article>` : `<ol><li>${link}</li></ol>`
+  const card = fixture.layout.endsWith('article')
+  const results = card ? `<article>${link}</article>` : `<ol><li>${link}</li></ol>`
   const empty = '<p role="status" data-search-empty>没有结果</p>'
-  return `<!doctype html><meta charset="utf-8">${form}<main>${key ? results : empty}</main>`
+  let content = key ? results : empty
+  if (fixture.layout.startsWith('region-')) {
+    const related = '<a href="/post/recommended">推荐阅读</a>'
+    const sidebar = card ? `<article>${related}</article>` : `<ul><li>${related}</li></ul>`
+    const region = card ? `<div role="region" aria-label="Search results">${content}</div>` :
+      `<section aria-label="搜索结果">${content}</section>`
+    content = key === 'tea' ? region + sidebar : sidebar + region
+  }
+  return `<!doctype html><meta charset="utf-8">${form}<main>${content}</main>`
 }
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -94,7 +105,7 @@ try {
     const scan = await reader.discoverEntries(session)
     assert.deepEqual(scan.entries, choices)
     await page.evaluate(() => { document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden">') })
-    await assert.rejects(service.probe(scan, entry, '示范'), layout === 'article' ? /未找到可确认的公开搜索入口/ : /入口已变化/)
+    await assert.rejects(service.probe(scan, entry, '示范'), choices.length === 1 ? /未找到可确认的公开搜索入口/ : /入口已变化/)
     assert.deepEqual(requests, [home])
     await page.evaluate(() => { document.querySelector('input[type="hidden"]').remove() })
     const confirmed = await reader.discoverEntries(session)
@@ -128,7 +139,7 @@ try {
       assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
       console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
     }
-    active = { ...fixture, layout: layout === 'article' ? 'list' : 'article' }
+    active = { ...fixture, layout: layout.startsWith('region-') ? layout.slice(7) : layout === 'article' ? 'list' : 'article' }
     await assert.rejects(service.search(rule, '手冲'), { reason: 'layout' })
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })

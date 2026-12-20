@@ -6,7 +6,7 @@ import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
-import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -377,7 +377,7 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, disco
       <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
     </>}
     {sample && lesson.rule && <p>原步骤 · {describeRule(lesson.rule)}</p>}
-    {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{rule.layout === 'article' ? '文章卡片' : '列表'}中的公开链接，最多 5 条。</p>}
+    {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{resultLayouts[rule.layout]}中的公开链接，最多 5 条。</p>}
     {sample && <>
       <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
       {lesson.rule

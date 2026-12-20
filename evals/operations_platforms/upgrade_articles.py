@@ -14,7 +14,7 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def learn(store, prefix):
+def learn(store, prefix, *, region=False):
     from plugins.operations import manual_platforms, search_lessons, workspace_broker
     version, policy = store.policy()
     policy.update(enabled=True, goal="保留资料", topic="公开演练")
@@ -35,7 +35,8 @@ def learn(store, prefix):
         status = search_lessons.request(store, body)
         return status
 
-    call("save", rule={"path": prefix + "/find", "parameter": "q", "layout": "article"})
+    layout = "article-body" if region else "article"
+    call("save", rule={"path": prefix + "/find", "parameter": "q", "layout": "region-list" if region else "article"})
     for word, items in [("first", ["post_first"]), ("last", ["post_last"]),
                         ("all", ["post_first", "post_middle", "post_last"])]:
         key = call("begin", mode="search" if word == "all" else "trial", keyword=word, guard_version=1)["attempt"]
@@ -46,15 +47,15 @@ def learn(store, prefix):
     for mode, path in (("teach", PATH), ("trial", "/post/middle"), ("trial", "/post/last")):
         path = prefix + path
         token = call("article_begin", mode=mode, search=key, path=path)["attempt"]
-        result = call("article_finish", search=key, attempt=token, layout="article", digest="")
+        result = call("article_finish", search=key, attempt=token, layout=layout, digest="")
         if mode == "teach":
-            call("article_adopt", search=key, candidate=result["candidate"], path=path, layout="article")
+            call("article_adopt", search=key, candidate=result["candidate"], path=path, layout=layout)
     return call, key, {k: context[k] for k in ("site", "account", "epoch")}
 
 
-def create(store, prefix):
+def create(store, prefix, *, region=False):
     from plugins.operations import phone_articles
-    call, key, scope = learn(store, prefix)
+    call, key, scope = learn(store, prefix, region=region)
     path = prefix + PATH
     ready = phone_articles.handle(store, {**scope, "action": "prepare"})
     share = {**scope, "action": "receive", "binding": ready["binding"], "device": digest("test-device"),
@@ -66,18 +67,19 @@ def create(store, prefix):
         raise RuntimeError("未保存正文前线索状态异常")
     token = call("article_begin", mode="read", path=path, search=key)["attempt"]
     checksum = digest(json.dumps([path, TITLE, TEXT], ensure_ascii=False, separators=(",", ":")))
-    result = call("article_finish", search=key, attempt=token, layout="article", digest=checksum)
+    result = call("article_finish", search=key, attempt=token, layout="article-body" if region else "article", digest=checksum)
     call("article_save", search=key, path=path, title=TITLE, text=TEXT, preview=result["preview"])
     if phone_articles.handle(store, share)["state"] != "linked":
         raise RuntimeError("重放线索未关联原文")
     return share
 
 
-def exercise(stage, workspace, prefix="", *, capacity=False):
+def exercise(stage, workspace, prefix="", *, capacity=False, region=False):
     if stage == "seed":
         return
-    store = workspace(Path.cwd() / ("localized-articles" if prefix else "articles")).store()
-    original = create(store, prefix) if stage == "upgrade" else None
+    folder = "localized-articles" if prefix else "articles"
+    store = workspace(Path.cwd() / ("region-articles" if region else folder)).store()
+    original = create(store, prefix, region=region) if stage == "upgrade" else None
     if capacity:
         from article_capacity import check_rollback
         check_rollback(stage, store, original)
@@ -92,11 +94,28 @@ def exercise(stage, workspace, prefix="", *, capacity=False):
     if stage == "return":
         from plugins.operations import search_lessons, source_library
         item, = search_lessons.catalog(store)["items"]
-        if item["template"]["rule"]["path"] != prefix + "/find":
-            raise RuntimeError("搜索路径未保留原语言目录")
+        expected = {"path": prefix + "/find", "parameter": "q", "layout": "region-list" if region else "article"}
+        if item["template"]["rule"] != expected:
+            raise RuntimeError("搜索路径或结果范围改变")
+        if region:
+            verify_region(store, item)
         detail = source_library.detail(store, source["id"])
         if item["article"]["passes"] != 2 or detail["phone_links"]["shares"] != 1:
             raise RuntimeError("回读后的规则或手机线索丢失")
         if detail["web_observations"]["reads"] != 1 or detail["web_observations"]["searches"] != 1:
             raise RuntimeError("网页观察链发生变化")
         print(prefix or "/", "article rule, phone link, web observations, single charge and no queued operation verified")
+
+
+def verify_region(store, item):
+    from plugins.operations import search_lessons, workspace_broker
+
+    scope = store.scope
+    worker = "returned-window"
+    workspace_broker.poll(store.workspace, scope["account"], worker, True, read_protocol=2)
+    status = search_lessons.request(store, {"action": "status", "site": item["site"],
+                                            "worker": worker, "account": scope["account"], "epoch": scope["run_epoch"]})
+    article = status["article"]
+    if (article["protocol"] != 2 or article["rule"] != {"route": "ja/post", "layout": "article-body"}
+            or status["rule"] != item["template"]["rule"] or status["passes"] != 2):
+        raise RuntimeError("重新升级后文章或结果区规则不符")

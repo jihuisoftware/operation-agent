@@ -51,6 +51,61 @@ it.each(sites)('learns $origin from a manual result page and replays two terms a
   expect(page.loadURL).toHaveBeenCalledTimes(3)
 })
 
+const related = '<ol><li><a href="/post/other">推荐</a></li></ol>'
+const hits = '<ul><li><a href="/post/target">结果</a></li></ul>'
+const region = '<section aria-label="搜索结果">' + hits + '</section>'
+
+it('binds the result region and never returns a recommendation to the renderer', async () => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = related + region
+  const sample = await demonstrateSearch(page)
+  expect(sample).toEqual({ rule: { path: '/search', parameter: 'q', layout: 'region-list' }, count: 1 })
+  page.loadURL.mockImplementation(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = region + related
+  })
+  expect((await replaySearch(page, sample.rule, '咖啡')).ids).toEqual(['post_target'])
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = related
+  })
+  await expect(replaySearch(page, sample.rule, '茶')).rejects.toMatchObject({ reason: 'layout' })
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ changed: true })
+})
+
+it.each([region + region, hits + related, region.replace('<section', '<section hidden') + related,
+  '<aside>' + region + '</aside>', '<nav>' + related + '</nav>', '<aside><p role="status" data-search-empty></p></aside>',
+  region.replace(hits, hits + related), region.replace(hits, '') + related])(
+  'refuses to merge or fall back from ambiguous search results %#', async markup => {
+    const page = fixture()
+    document.querySelector('main')!.innerHTML = markup
+    await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'ambiguous' })
+  })
+
+it('requires a new demonstration if a page-wide list gains a result region', async () => {
+  const page = fixture(sites[1])
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = region
+  })
+  await expect(replaySearch(page, rule, '茶')).rejects.toMatchObject({ reason: 'layout' })
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ changed: true })
+})
+
+it('keeps empty results in the approved region and freezes if only a page-wide status remains', async () => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = region
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    const root = document.querySelector('main')!
+    root.innerHTML = related + region.replace(hits, root.innerHTML)
+  })
+  expect((await replaySearch(page, rule, '没有')).ids).toEqual([])
+  await expect(replaySearch(page, rule, '没有')).rejects.toMatchObject({ reason: 'layout' })
+})
+
 it('keeps the language and article type bound to each visible link even when the identifier is identical', async () => {
   const page = fixture()
   const { rule } = await demonstrateSearch(page)

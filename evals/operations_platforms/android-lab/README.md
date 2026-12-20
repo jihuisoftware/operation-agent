@@ -101,9 +101,12 @@ node evals/operations_platforms/write-attempts.mjs --chrome-metrics --phone-metr
 
 ```sh
 node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone
+node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --region-articles
 ```
 
 脚本用离线 Chrome 在 `/ja/post/` 完成教学、预览与确认入库。两台手机分别从 Android 的分享页面允许电脑核对同一网址。对照两份桌面接收提示与资料库的编号，要求两次并发读取和重复读取后均为两台手机、两条线索、同一来源。撤回第一台的记录，重放应提示已撤回。断开第一台后，第二台的编号与状态不变，资料详情只保留一份分享。
+
+第二条使用日语搜索结果区和单独标记的正文区。实际接收分享前，先验证结果区外的推荐链接无法获得正文许可。此用例也可追加 `--last-slot` 演练两个终端争用最后一个名额。
 
 ### 评论和计数的登记响应中断
 

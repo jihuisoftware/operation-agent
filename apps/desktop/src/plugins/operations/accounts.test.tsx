@@ -588,7 +588,7 @@ it('pauses and resumes one catalog version without requesting a new search or lo
   expect(container.querySelector('webview')).toBeNull()
 })
 
-it('lists only learned shortcuts in the selected topic and never opens a guest to view a template', async () => {
+it.each(['article', 'region-list'])('shows and copies the selected topic’s %s search scope without opening a guest', async layout => {
   const write = vi.fn(async (_text: string) => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
   const key = ownerKey(initial)
@@ -611,7 +611,7 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   }
 
   const template = { schema: 1, intent: 'content.search', surface: 'web',
-    rule: { path: '/search', parameter: 'q', layout: 'article' } }
+    rule: { path: '/search', parameter: 'q', layout } }
 
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces/search-lessons?business_id=b&topic_id=t') {
@@ -632,6 +632,7 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   const { container } = render(<AccountsPage ctx={{ rest } as unknown as PluginContext} />)
   fireEvent.click(screen.getByRole('button', { name: '搜索技能' }))
   expect(await screen.findByText('书库 · 版本 2')).toBeTruthy()
+  if (layout === 'region-list') { expect(screen.getByText(/「搜索结果」区的列表/)).toBeTruthy() }
   expect(screen.getByText('已暂停 · 结果布局变化')).toBeTruthy()
   expect(screen.getByText('公开正文 · 版本 1 · 随搜索技能暂停')).toBeTruthy()
   expect(screen.queryByText(/版本 3/)).toBeNull()

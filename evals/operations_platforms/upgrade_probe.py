@@ -190,6 +190,8 @@ def exercise(stage, base):
     articles(stage, workspaces.Workspaces, capacity="--article-capacity" in sys.argv[3:])
     if "--localized-articles" in sys.argv[3:]:
         articles(stage, workspaces.Workspaces, "/zh-Hant")
+    if "--region-articles" in sys.argv[3:]:
+        articles(stage, workspaces.Workspaces, "/ja", region=True)
     if stage != "seed" and "--comment-conflict" in sys.argv[3:]:
         conflict_checks(stage, workspaces.Workspaces)
     if "--due-publications" in sys.argv[3:]:

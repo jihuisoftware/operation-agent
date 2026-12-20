@@ -9,7 +9,12 @@ export interface SearchEntry {
 }
 
 export interface SearchRule extends SearchEntry {
-  layout: 'article' | 'list'
+  layout: keyof typeof resultLayouts
+}
+
+export const resultLayouts = {
+  article: '文章卡片', list: '列表',
+  'region-article': '「搜索结果」区的文章卡片', 'region-list': '「搜索结果」区的列表'
 }
 
 export interface LessonPage {
@@ -93,7 +98,7 @@ export function validKeyword(value: string) {
 
 export function validateRule(rule: SearchRule) {
   if (!rule || !paths.includes(rule.path) || !parameters.includes(rule.parameter) ||
-    !['article', 'list'].includes(rule.layout) || Object.keys(rule).length !== 3) {
+    !Object.keys(resultLayouts).includes(rule.layout) || Object.keys(rule).length !== 3) {
     throw new Error('搜索规则无效，请停用后重新示范')
   }
 }
@@ -168,9 +173,73 @@ function formRisk(expectedOrigin: string, path: string, route: string) {
   return document.querySelector('form[method="post" i],[formmethod="post" i]') ? 'blocked' : 'safe'
 }
 
+// Serialize only fixed interpretations. No accessible name, selector or page
+// text leaves the guest. Never substitute a nearby list for a missing region.
+function resultRegion(main: Element, visible: typeof visibleResult) {
+  const regions = main.querySelectorAll('section[aria-label],[role="region"][aria-label]')
+
+  if (regions.length > 16) { return null }
+  const matches = Array.from(regions).filter(node => {
+    const label = node.getAttribute('aria-label')!
+
+    return label.length <= 48 && ['搜索结果', '搜尋結果', '搜索結果', '検索結果', '검색 결과', 'search results']
+      .includes(label.trim().toLowerCase())
+  })
+
+  if (!matches.length) { return main }
+  const [region] = matches
+
+  if (matches.length !== 1 || region.closest('aside,nav,[role="navigation"],[role="complementary"]') ||
+    region.hasAttribute('aria-labelledby') || !visible(region)) { return null }
+
+  return region
+}
+
+function resultGroup(root: Element) {
+  const articles = root.querySelectorAll(':scope article a[href]')
+  const items = root.querySelectorAll(':scope li a[href],:scope [role="listitem"] a[href]')
+  const empty = root.querySelectorAll('[role="status"][data-search-empty]')
+
+  if ([articles, items, empty].filter(group => group.length).length !== 1) { return null }
+  const excluded = 'aside,nav,[role="navigation"],[role="complementary"]'
+
+  if (empty.length) {
+    return empty.length === 1 && !empty[0].closest(excluded) ? { layout: 'empty', links: empty } : null
+  }
+
+  // Distinguish sibling lists even when their links share the same post route.
+  const links = articles.length ? articles : items
+  if (links.length > 256) { return null }
+  const selector = articles.length ? 'article' : 'li,[role="listitem"]'
+  const owner = links[0].closest(selector)?.parentElement
+
+  for (const link of links) {
+    if (link.closest(selector)?.parentElement !== owner || link.closest(excluded)) { return null }
+  }
+
+  return { layout: articles.length ? 'article' : 'list', links }
+}
+
+function readLinks(links: NodeListOf<Element>, visible: typeof visibleResult, publicLink: typeof visibleLink,
+  origin: string, identify: (path: string) => string | undefined) {
+  const ids = new Set<string>()
+
+  for (const link of Array.from(links).slice(0, 50)) {
+    if (!visible(link)) { continue }
+    const identifier = publicLink(link, origin, identify)
+
+    if (identifier) { ids.add(identifier) }
+
+    if (ids.size === 5) { break }
+  }
+
+  return [...ids]
+}
+
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
-  identify: (path: string) => string | undefined) {
+  identify: (path: string) => string | undefined, locate: typeof resultRegion, group: typeof resultGroup,
+  read: typeof readLinks, expected: string) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
@@ -183,40 +252,36 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   if (!inspect) { return { safe: true } }
 
   if (!roots.length) { return { ambiguous: true } }
-  const root = roots[0]
-  const articles = root.querySelectorAll('article a[href]')
-  const items = root.querySelectorAll('li a[href],[role="listitem"] a[href]')
-  const empty = root.querySelectorAll('[role="status"][data-search-empty]')
+  const root = locate(roots[0], visible)
 
-  const layouts = [articles, items, empty].filter(group => group.length)
+  if (!root) { return { ambiguous: true } }
+  const scoped = root !== roots[0]
 
-  if (layouts.length !== 1) { return { ambiguous: true } }
+  if (expected && scoped !== expected.startsWith('region-')) { return { changed: true } }
+  const match = group(root)
 
-  if (empty.length) {
-    return empty.length === 1 && visible(empty[0]) ? { layout: 'empty', ids: [] } : { ambiguous: true }
+  if (!match) { return { ambiguous: true } }
+  const { links } = match
+
+  if (match.layout === 'empty') {
+    return visible(links[0]) ? { layout: 'empty', ids: [] } : { ambiguous: true }
   }
 
-  const links = articles.length ? articles : items
-  const ids = new Set<string>()
+  const layout = scoped ? 'region-' + match.layout : match.layout
 
-  for (const link of Array.from(links).slice(0, 50)) {
-    if (!visible(link)) { continue }
-    const identifier = publicLink(link, expectedOrigin, identify)
+  if (expected && expected !== layout) { return { changed: true } }
+  const ids = read(links, visible, publicLink, expectedOrigin, identify)
 
-    if (identifier) { ids.add(identifier) }
-
-    if (ids.size === 5) { break }
-  }
-
-  return ids.size ? { layout: articles.length ? 'article' : 'list', ids: [...ids] } : { ambiguous: true }
+  return ids.length ? { layout, ids } : { ambiguous: true }
 }
 
-async function observe(page: LessonPage, inspect: boolean, route = '') {
+async function observe(page: LessonPage, inspect: boolean, route = '', expected = '') {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
     publicContextSource(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
-    `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`]
+    `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
+    resultRegion.toString(), resultGroup.toString(), readLinks.toString(), JSON.stringify(expected)]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
@@ -227,6 +292,8 @@ async function observe(page: LessonPage, inspect: boolean, route = '') {
   }
 
   if (result.unsafe) { throw new SearchDrift('method') }
+
+  if (result.changed) { throw new SearchDrift('layout') }
 
   if (result.ambiguous) { throw new SearchDrift('ambiguous') }
 
@@ -261,7 +328,7 @@ async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string)
       throw new SearchDrift('target')
     }
 
-    const { result } = await observe(page, true, rule.path)
+    const { result } = await observe(page, true, rule.path, rule.layout)
 
     if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
 

@@ -6,7 +6,9 @@
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 ```
 
-[脚本](search.mjs)用 esbuild 打包并压缩实际桌面读取器，在 Playwright 新建的无头 Chrome 实例中执行。三个演示域名使用本地拦截返回 HTML。页面只接受本站首页与搜索页的 GET 请求，其余请求一律中止。不需要登录、模型凭据或正在运行的 Gateway。
+[脚本](search.mjs)用 esbuild 打包并压缩实际桌面读取器，在 Playwright 新建的无头 Chrome 实例中执行。五个演示域名使用本地拦截返回 HTML。页面只接受本站首页与搜索页的 GET 请求，其余请求一律中止。不需要登录、模型凭据或正在运行的 Gateway。
+
+后两站分别在 `section` 和 `role="region"` 的搜索结果区外加入相同布局的推荐内容。对调两个区块的先后次序，检查每个词只命中自己的结果，空结果时也不会取推荐编号。移除结果区标记并保留原来的卡片或列表，应冻结当前版本。规则只存布局类型，不接受网站提供的选择器。分区判断支持固定的中、英、日、韩文 `aria-label`。正文联测另验证区外链接不能取得教学许可。
 
 先在单入口和双入口首页上查找表单，核对候选只包含路径和参数名。选择后在页面中加入隐藏字段，确认助手在访问结果页之前停止。恢复原表单后，重新选择入口并允许一次搜索。脚本核对推导出的步骤与结果数量，再回到首页用真实表单搜索，比较两条路径的结果。第三站从 `/ja/` 识别 `/ja/search`，用「コーヒー」和「緑茶」分别试跑。每站检查两个关键词、明确空结果、隐藏链接过滤、密码框出现后不再导航。流程中途在卡片与列表之间切换，旧版应报告布局变化，重新识别后需用两个关键词验证新规则。每个站点应有十一次文档请求。最后将同一路径改成 POST 表单，必须冻结规则，再次发起搜索也不得导航。
 
@@ -203,6 +205,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --draft-sources
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --lesson-board --cancel-reservation
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --teaching-retention
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --region-articles
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -235,6 +238,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 第十四条验证[教学记录的回收和彻底删除](upgrade_teaching.py)。新版在独立临时主题中创建搜索、正文、手机分享及练习卡领取记录，移入回收站后核对教学数据仍在。旧版在回退时彻底删除该测试主题。立即检查，重开新版后再次检查。网页规则、手机关联和文章索引应当已被清理，重复分享和同卡重复保存仍受限制。仅在包含本次清理功能的新版上运行。
 
 同一开关还在主配置中创建[第二个演练主题](upgrade_pending_topic.py)，通过现有手机教学接口预留一项未完成的试跑。该主题保留到旧版回读和再次升级。窗口模式通过「管理业务与主题」检查待核对提示，先取消一次，再移入回收站，按名称找到该主题并恢复。退出后检查恰好两次状态变化，主题已暂停，同一项试跑仍待核对。不会连接手机、实际试跑或创建发布授权。
+
+第十五条 `--region-articles` 在独立业务中组合验证 `/ja/find` 的搜索结果区、`/ja/post/` 的分区正文和手机分享。返回新版后，另一个窗口需要读到两次验证记录、原搜索范围和正文协议 2。仅适用于支持这两种分区的开发版，`cfcb77a33f` 包不含此功能。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
