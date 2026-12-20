@@ -1,0 +1,155 @@
+/** A local HTTPS fixture in a fresh guest partition. No web or model credentials. */
+import assert from 'node:assert/strict'
+import { expect } from '@playwright/test'
+
+const origin = 'https://classroom.invalid'
+const search = '/ja/find?q='
+const detail = '/ja/post/'
+
+function pages() {
+  const keywords = { demo: ['sample'], tea: ['a'], coffee: ['a'], none: [], fruit: ['b'], book: ['demo', 'a', 'b', 'public'] }
+  const files = {
+    '/': '<form action="/ja/find"><input type="search" name="q"><button>搜索</button></form>'
+  }
+  for (const [word, items] of Object.entries(keywords)) {
+    const cards = items.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
+    const paid = '<li data-sponsored><a href="' + detail + 'promo-' + word + '">推广</a></li>'
+    files[search + word] = '<ul><li><a href="/ja/post/related">相似文章</a></li></ul>' +
+      '<section aria-labelledby="result-' + word + '"><h2 id="result-' + word + '">検索結果</h2>' +
+      (cards ? '<ul>' + paid + cards + '</ul>' : '<p role="status" data-search-empty>无结果</p>') + '</section>'
+  }
+  for (const id of keywords.book) {
+    files[detail + id] = '<nav><a href="' + search + 'book">返回</a></nav>' +
+      '<article><header><h1>公开资料 ' + id + '</h1></header><section itemprop="articleBody">' +
+      '<p>本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。</p></section></article>'
+  }
+  return files
+}
+
+async function install(instance) {
+  return instance.evaluateHandle(({ app }, { target, fixtures }) => {
+    const state = { served: [], rejected: 0 }
+    const base = app.getPath('userData') + '/Partitions/'
+    app.on('session-created', session => {
+      const location = session.storagePath
+      if (!location?.startsWith(base) || !/^operations-[a-f0-9]{64}$/.test(location.slice(base.length))) return
+      session.protocol.handle('https', request => {
+        const url = new URL(request.url)
+        const key = url.pathname + url.search
+        if (request.method !== 'GET' || url.origin !== target || !Object.hasOwn(fixtures, key)) {
+          if (url.origin === target && url.pathname !== '/favicon.ico') state.rejected++
+          return new Response('', { status: 404 })
+        }
+        state.served.push(key)
+        return new Response('<!doctype html><meta charset="utf-8"><main>' + fixtures[key] + '</main>', {
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+            'Content-Security-Policy': "default-src 'none'; form-action 'none'; base-uri 'none'" }
+        })
+      })
+    })
+    return state
+  }, { target: origin, fixtures: pages() })
+}
+
+function button(area, name) {
+  return area.getByRole('button', { name, exact: true })
+}
+
+async function open(window) {
+  await window.locator('[data-tour="sidebar-nav-operations:accounts-nav"]').click({ timeout: 15000 })
+  await button(window, '添加平台').click({ timeout: 15000 })
+  const dialog = window.getByRole('dialog')
+  await dialog.getByLabel('平台名称或网址').fill(origin + '/')
+  await dialog.getByLabel('显示名称').fill('教学站')
+  await button(dialog, '确认添加').click()
+  await button(window, '教学站打开／登录').click({ timeout: 15000 })
+  const area = window.getByRole('region', { name: '教学站页面' })
+  await expect(area).toBeVisible({ timeout: 15000 })
+  return area
+}
+
+async function ready(guest, path) {
+  await expect.poll(() => guest.evaluate(view =>
+    view.isLoadingMainFrame() ? null : view.getURL()), { timeout: 15000 }).toBe(origin + path)
+}
+
+async function follow(guest, from, to) {
+  await ready(guest, from)
+  // Equivalent to the operator choosing a link on the simulated site.
+  assert.ok(Object.hasOwn(pages(), to))
+  await guest.evaluate((view, { current, href }) => {
+    if (view.getURL() !== current) throw new Error('演练页面已切换')
+    return view.executeJavaScript('document.querySelector(' + JSON.stringify('a[href="' + href + '"]') + ').click()')
+  }, { current: origin + from, href: to })
+  await ready(guest, to)
+}
+
+async function teachSearch(area) {
+  // The entry itself must wait for the account heartbeat. A second click
+  // would hide a race between the first poll and the guest loading.
+  await button(area, '学习搜索').click({ timeout: 25000 })
+  await button(area, '查找搜索入口').click({ timeout: 10000 })
+  await area.getByLabel('探索关键词').fill('demo')
+  await button(area, '允许本次探索').click()
+  await expect(area).toContainText('「搜索结果」区的列表')
+  await expect(area).toContainText('本次发现 1 条')
+  await button(area, '确认步骤').click()
+  await expect(area).toContainText('试跑已通过 0/2 次')
+  const input = area.getByLabel('搜索关键词')
+  for (const [term, result] of [['tea', '试跑已通过 1/2 次'], ['coffee', '与第一次相同'],
+    ['none', '没有找到结果'], ['fruit', '搜索已验证']]) {
+    await input.fill(term)
+    await button(area, '允许本次试跑').click()
+    await expect(area).toContainText(result, { timeout: 10000 })
+  }
+  await input.fill('book')
+  await button(area, '仅搜索一次').click()
+  await expect(area).toContainText('已核对 4 条结果')
+  console.log('packaged webview: search discovered, rotating promotion ignored, 2/4 passed, four public IDs')
+}
+
+async function teachArticle(area, guest) {
+  const list = search + 'book'
+  for (const [id, n] of [['demo', 0], ['a', 1], ['b', 2]]) {
+    await follow(guest, list, detail + id)
+    if (n === 0) {
+      await button(area, '识别当前文章').click()
+      await expect(area).toContainText('文章页头和单独标记的正文区')
+      await button(area, '确认正文步骤').click()
+    } else {
+      await button(area, '试跑当前文章').click()
+    }
+    await expect(area).toContainText(n === 2 ? '已验证，每次单独确认' : '试跑 ' + n + '/2')
+    await expect(area.getByText('公开资料 ' + id, { exact: true })).toHaveCount(0)
+    await follow(guest, detail + id, list)
+  }
+  await follow(guest, list, detail + 'public')
+  await button(area, '仅预览当前正文').click()
+  await expect(area).toContainText('公开资料 public')
+  await button(area, '丢弃预览').click()
+  await expect(button(area, '确认公开并加入资料库')).toHaveCount(0)
+  await button(area, '仅预览当前正文').click()
+  await button(area, '确认公开并加入资料库').click()
+  await expect(area).toContainText('已保存到当前主题的资料库')
+}
+
+export async function exercise(instance, window) {
+  const log = await install(instance)
+  const area = await open(window)
+  const guest = area.locator('webview')
+  try {
+    await ready(guest, '/')
+    await teachSearch(area)
+    await teachArticle(area, guest)
+    const result = await log.jsonValue()
+    assert.equal(result.rejected, 0)
+    const list = search + 'book'
+    assert.deepEqual(result.served, ['/', ...['demo', 'tea', 'coffee', 'none', 'fruit', 'book'].map(term => search + term),
+      detail + 'demo', list, detail + 'a', list, detail + 'b', list, detail + 'public'])
+    console.log('packaged webview: article demo, two trials, discarded preview, confirmed preview, 14 requests')
+  } catch (error) {
+    console.error('synthetic site', await log.jsonValue())
+    if (await area.isVisible()) console.error('teaching controls:', (await area.innerText()).slice(-420))
+    throw error
+  }
+}

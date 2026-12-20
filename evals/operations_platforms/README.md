@@ -186,6 +186,19 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 新版桌面连接旧版后端时还会登记一个含合成临时令牌的测试入口。先断言旧版确实返回了测试值，再检查桌面目录只保留首页和待确认标记、界面无原始值、没有打开该网站的嵌入页或发起请求。请勿在演练中使用真实链接和凭据。
 
+## 在 Mac 安装包内完成网站教学
+
+需要 Apple Silicon、Node 22、工作区 Playwright 和本地轻量包。将 `NEW_APP` 指向已验证的应用副本，`BUILD` 设为对应提交的 40 位编号。在仓库根目录执行。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')"
+```
+
+[驱动](package_website.py)用包内运行时创建临时主题并开启资料采集，复用窗口测试的隔离用户目录、仅放行本地连接的代理和网关启停流程。[窗口操作](package-website.mjs)只在临时应用新建的运营网页分区提供 `classroom.invalid` 的固定页面。添加平台、学习搜索、确认规则、四次试跑和入库都通过真实桌面控件操作。文章链接由演练程序在合成网页上模拟用户选择。没有连接第三方平台。
+
+首次「学习搜索」只点一次，等待连接由产品处理。广告变化、明确空结果分别不能完成第二次试跑。核对四条公开结果，分别打开示范文章、两篇试跑文章和待收录文章。丢弃一次预览后重新预览并确认。检查 14 次访问的完整顺序。退出后独立进程检查规则、反馈、唯一来源、一次扣次和零写入许可。旧包 `13a94da0bf` 在首次心跳到达前可能出现窗口尚未就绪提示。
+
 ## 手机评论线索的编号迁移
 
 原版 v0.3.0 尚不支持手机评论。要验证已有线索的迁移，请另用[评论编号演练](comment-upgrade.py)，从仓库根目录执行。需要本地 Git 历史中包含编号功能上线前的开发提交 `4a1e0842b8`。

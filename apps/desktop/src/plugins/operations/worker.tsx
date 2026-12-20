@@ -13,7 +13,7 @@ import { createExecutionClock } from './execution-clock'
 import { recordWorkerCommand } from './login-diagnostics'
 import { $loginNavigation, $loginNavigationOwner, sameLoginOwner } from './login-state'
 import { ManualPlatformPage, PlatformLoginPage, PlatformPageFrame, PlatformPageTabs, usePlatformPages } from './platform-pages'
-import { currentRead } from './read-session'
+import { currentRead, lessonWindow } from './read-session'
 import { $showOperationsBrowser, beginBrowserActivity } from './state'
 import type { Api, BrowserCommand, Guest, ReadEndpoint } from './types'
 import { useLoginObservation } from './use-login-observation'
@@ -86,6 +86,8 @@ function Worker({
   const connection = useCallback(() => powerControl.current?.currentConnection() ?? null, [])
   execution.current.worker = worker
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
+  const [lesson, setLesson] = useState<{ owner: WorkerOwner; guest: Guest; key: string }>()
+  const lessonKey = lesson?.owner === scope && lesson.guest === guest ? lesson.key : undefined
 
   useWorkerDiagnostics(guest, worker, scope, true)
   const pages = usePlatformPages(guest, scope)
@@ -210,6 +212,15 @@ function Worker({
       power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
 
       readEndpoint = result.read_endpoint
+      // The manual guest can load before this window's first successful poll.
+      // An unchanged heartbeat must not reset the user's demonstration.
+      const key = lessonWindow(readEndpoint)
+      setLesson(previous => {
+        if (!key) { return undefined }
+
+        return previous?.key === key && previous.owner === scope && previous.guest === guest
+          ? previous : { owner: scope, guest, key }
+      })
       const active = execution.current.context
 
       if (active?.command.read_attempt && !currentRead(active.command, readEndpoint)) {
@@ -294,7 +305,10 @@ function Worker({
           running = false
         }
       } catch (error) {
-        if (ownsPoll && ownsRoute()) { power.heartbeat(revision, sentAt, false) }
+        if (ownsPoll && ownsRoute()) {
+          power.heartbeat(revision, sentAt, false)
+          setLesson(undefined)
+        }
 
         if (ownsRoute()) {
           setStatus(error instanceof Error ? error.message : '连接异常')
@@ -366,7 +380,8 @@ function Worker({
         <div className="min-h-0 flex-1" ref={container} />
       </PlatformPageFrame>
       {pages.manualPages.filter(page => pages.opened.includes(page.id)).map(page => (
-        <ManualPlatformPage ctx={ctx} key={page.id} owner={scope} page={page} visible={visible && pages.active === page.id} worker={worker} />
+        <ManualPlatformPage ctx={ctx} key={page.id} lessonKey={lessonKey} owner={scope} page={page}
+          visible={visible && pages.active === page.id} worker={worker} />
       ))}
       {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
         api={loginApi}

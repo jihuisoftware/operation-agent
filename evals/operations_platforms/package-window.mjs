@@ -222,6 +222,11 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (process.argv.includes('--lesson-site')) {
+      const { exercise } = await import('./package-website.mjs')
+      await exercise(instance, window)
+      return
+    }
     if (process.argv.includes('--comment-inbox')) {
       await checkCommentInbox(window)
       return

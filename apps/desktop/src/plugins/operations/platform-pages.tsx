@@ -127,6 +127,7 @@ export function PlatformPageTabs({ owner, active, opened, select, manualPages }:
 }
 
 interface ManualPageProps {
+  lessonKey?: string
   owner: LoginOwner
   page: ManualPlatform
   visible: boolean
@@ -134,14 +135,16 @@ interface ManualPageProps {
   worker: string
 }
 
-export function ManualPlatformPage({ owner, page, visible, ctx, worker }: ManualPageProps) {
+export function ManualPlatformPage({ owner, page, visible, ctx, worker, lessonKey }: ManualPageProps) {
   const container = useRef<HTMLDivElement>(null)
   const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, new URL(page.url).origin)
 
   return <PlatformPageFrame name={page.name} visible={visible}>
     <BrowserToolbar back={back} error={error} hide={() => $showOperationsBrowser.set(false)}
       loading={loading} reopen={reopen} status={page.name + ' · 手动浏览'} />
-    {visible && <SearchLesson ctx={ctx} guest={guest} owner={owner} page={page} worker={worker} />}
+    {visible && page.url.startsWith('https://') && (lessonKey
+      ? <SearchLesson ctx={ctx} guest={guest} key={lessonKey} owner={owner} page={page} worker={worker} />
+      : <p className="px-3 py-2 text-xs text-muted-foreground" role="status">等待运营窗口就绪，仍可手动浏览。若已接管，请结束接管后再学习搜索。</p>)}
     <div className="min-h-0 flex-1" ref={container} />
   </PlatformPageFrame>
 }

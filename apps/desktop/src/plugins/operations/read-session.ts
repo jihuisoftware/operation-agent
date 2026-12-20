@@ -1,5 +1,12 @@
 import type { BrowserCommand, ReadEndpoint } from './types'
 
+export function lessonWindow(endpoint?: ReadEndpoint) {
+  if (endpoint?.ready !== true || typeof endpoint.id !== 'string' || !endpoint.id ||
+    !Number.isSafeInteger(endpoint.generation) || endpoint.generation < 1) { return undefined }
+
+  return endpoint.id + ':' + endpoint.generation
+}
+
 export function boundInventory(command: BrowserCommand) {
   return command.kind === 'account' &&
     ['xiaohongshu_collection', 'xiaohongshu_metrics'].includes(command.payload.readonly_inventory)

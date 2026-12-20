@@ -969,6 +969,59 @@ it.each(['current', 'wrong', 'lost'])('fences a %s read attempt and returns its 
   }))
 })
 
+const readyPoll = { command: null, read_endpoint: { ready: true, generation: 1, id: 'lesson-window' } }
+
+it('keeps manual browsing available while waiting for the first ready heartbeat and drops stale lessons', async () => {
+  vi.useFakeTimers()
+  const page = { id: 'manual-start', name: '演练书站', url: 'https://books.example/' }
+
+  const state = { ...catalog, current_business_id: 'b', run_epoch: 8,
+    accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
+
+  const endpoint = { ...readyPoll.read_endpoint, ready: false }
+  const requests: string[] = []
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') { return state }
+
+    if (path === '/workspaces/worker/poll') { return { command: null, read_endpoint: { ...endpoint } } }
+
+    if (path.startsWith('/workspaces/search-lesson')) {
+      requests.push(path)
+
+      return { origin: 'https://books.example', revision: 0, session: 'b'.repeat(64) }
+    }
+  })
+
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await mountedGuest(container, 'webview')
+  act(() => { $loginRequest.set({ owner: workerOwner, platform: page.id, url: page.url, openOnly: true, id: 'manual' }) })
+  const guest = await mountedGuest(container, 'webview[src="https://books.example/"]')
+  const panel = within(screen.getByRole('region', { name: '演练书站页面' }))
+  const start = () => panel.queryByRole('button', { name: '学习搜索' })
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(panel.getByText(/等待运营窗口就绪/)).toBeTruthy()
+  expect(start()).toBeNull()
+  await poll()
+  expect(start()).toBeNull()
+  endpoint.ready = true
+  await poll()
+  expect(requests).toHaveLength(0)
+  await act(async () => { fireEvent.click(start()!) })
+  expect(panel.getByRole('button', { name: '查找搜索入口' })).toBeTruthy()
+  await poll()
+  expect(start()).toBeNull()
+  endpoint.generation++
+  await poll()
+  expect(start()).toBeTruthy()
+  endpoint.ready = false
+  await poll()
+  expect(start()).toBeNull()
+  expect(panel.getByText(/等待运营窗口就绪/)).toBeTruthy()
+  expect(requests).toHaveLength(1)
+  expect(guest.isConnected).toBe(true)
+})
+
 it('teaches only the selected topic, validates twice and revokes without closing the manual page', async () => {
   const page = { id: 'manual-library', name: '公开书库', url: 'https://books.example/' }
   const selected = { business_id: 'b', topic_id: 'topic2' }
@@ -986,6 +1039,8 @@ it('teaches only the selected topic, validates twice and revokes without closing
 
   const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
     if (path === '/workspaces') { return state }
+
+    if (path === '/workspaces/worker/poll') { return readyPoll }
 
     if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
     expect(path).toBe('/workspaces/search-lesson?business_id=b&topic_id=topic2')
@@ -1023,7 +1078,7 @@ it('teaches only the selected topic, validates twice and revokes without closing
   guest.loadURL = vi.fn(async next => { url = next })
   fireEvent(guest, new Event('dom-ready'))
   const panel = within(frame)
-  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
   const inspect = await panel.findByRole('button', { name: '识别当前结果页' })
   expect(guest.executeJavaScript).not.toHaveBeenCalled()
   fireEvent.click(inspect)
@@ -1073,6 +1128,8 @@ it.each([
   const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
     if (path === '/workspaces') { return state }
 
+    if (path === '/workspaces/worker/poll') { return readyPoll }
+
     if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
     const body = options!.body!
     events.push(body)
@@ -1103,10 +1160,11 @@ it.each([
     .mockResolvedValueOnce({ layout: 'list', ids: [route.replace('/', '-') + '_demo'] })
     .mockResolvedValue({ layout, title: '公开文章', text })
   fireEvent(guest, new Event('dom-ready'))
-  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
   fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: '咖啡' } })
   fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
   await panel.findByRole('button', { name: '仅预览当前正文' })
+
   if (protocol === 2) { expect(panel.getByText(/文章页头和单独标记的正文区/)).toBeTruthy() }
   url = origin + articlePath
   fireEvent(guest, new Event('did-start-navigation'))
@@ -1144,6 +1202,8 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
 
   const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
     if (path === '/workspaces') { return state }
+
+    if (path === '/workspaces/worker/poll') { return readyPoll }
 
     if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
     const body = options!.body!
@@ -1185,7 +1245,7 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
     .mockResolvedValue({ layout: 'list', ids: ['post_5'] })
   fireEvent(guest, new Event('dom-ready'))
-  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
   fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: 'coffee' } })
   fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
   await panel.findByText(/已暂停 · 结果布局变化/)
@@ -1226,6 +1286,8 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
     if (path === '/workspaces') { return state }
 
+    if (path === '/workspaces/worker/poll') { return readyPoll }
+
     if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
     const body = options!.body!
     actions.push(body)
@@ -1259,7 +1321,7 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
     .mockResolvedValueOnce({ layout: 'article', ids: ['post_test'] })
   fireEvent(guest, new Event('dom-ready'))
-  fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
+  fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
   fireEvent.click(await panel.findByRole('button', { name: '查找搜索入口' }))
   const second = await panel.findByRole('button', { name: '/find · 参数 keyword' })
   expect(panel.queryByLabelText('探索关键词')).toBeNull()
