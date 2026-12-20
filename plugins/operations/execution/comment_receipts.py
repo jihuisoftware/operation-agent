@@ -33,12 +33,19 @@ def bind(db, command, attempt, baseline):
         raise ValueError("同一评论已经领取许可，请核对原结果")
 
 
-def _confirmed(row, result):
+def _reference(row, result):
     comment = result.get("comment_id")
-    url = result.get("url")
-    if (result.get("state") != "confirmed" or not isinstance(comment, str) or not IDENTIFIER.fullmatch(comment)
+    if (not isinstance(comment, str) or not IDENTIFIER.fullmatch(comment)
             or comment in json.loads(row["seen"]) or result.get("note_id") != row["note"]
-            or result.get("account_id") != row["principal"] or not isinstance(url, str)
+            or result.get("account_id") != row["principal"]):
+        raise ValueError(INVALID)
+    return comment
+
+
+def _confirmed(row, result):
+    comment = _reference(row, result)
+    url = result.get("url")
+    if (result.get("state") != "confirmed" or not isinstance(url, str)
             or len(url) > 4096 or re.search(r"[\s\\\x00-\x1f]", url)):
         raise ValueError(INVALID)
     parsed = urlsplit(url)
@@ -71,6 +78,40 @@ def guard(db, attempt, armed, result):
     if row["proof"]:
         return json.loads(row["proof"])
     return result
+
+
+def _bound(db, action):
+    latest = db.execute("SELECT id FROM commands WHERE action_id=? ORDER BY rowid DESC LIMIT 1",
+                        (action["id"],)).fetchone()
+    row = latest and _check(db, latest[0])
+    if not row:
+        return None
+    data = json.loads(action["data"])
+    if data.get("account_id") == row["principal"] and data.get("target") == "note:" + row["note"]:
+        return row
+    return None
+
+
+def baseline(db, action):
+    row = _bound(db, action)
+    return {"target": "note:" + row["note"], "ids": json.loads(row["seen"])} if row else None
+
+
+def review(db, action, tracking, result, at):
+    """A reload may expose an older identical comment. Keep it separate from delivery evidence."""
+    from ..review_queue import save
+    if result.get("state") in {"published", "confirmed", "submitted"}:
+        raise ValueError("只读检查不能确认评论发送成功")
+    candidate = result.get("comment_candidate")
+    if candidate is not None:
+        row = _bound(db, action)
+        if (not row or result.get("state") != "unknown" or result.get("error") or result.get("error_code")
+                or not isinstance(candidate, dict) or set(candidate) != {"account_id", "note_id", "comment_id"}):
+            raise ValueError(INVALID)
+        _reference(row, candidate)
+    save(db, action["id"], {**tracking, "state": "needs_attention", "next_check_at": None, "command_id": None,
+                            "comment_candidate": candidate, "attempts": tracking.get("attempts", 0) + 1,
+                            "checked_at": at, "reason": "comment_candidate" if candidate else "unconfirmed"})
 
 
 def _current_action(db, command, *, expired=False):

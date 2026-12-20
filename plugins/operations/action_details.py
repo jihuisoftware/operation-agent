@@ -69,7 +69,20 @@ def publication_conclusion(state, result):
     return None
 
 
+def comment_issue(tracking, available):
+    if not available:
+        return {"kind": "pending", "title": "请人工核对原帖", "help": "缺少提交前的评论编号，无法判断是否新增。请勿重复发送。"}
+    candidate = tracking.get("comment_candidate")
+    if candidate:
+        return {"kind": "pending", "title": "发现相同内容，请人工核对",
+                "help": f"原帖 {candidate['note_id']} · 评论 {candidate['comment_id']}。可能是此前的评论，不能据此确认本次发送。"}
+    if tracking.get("state") == "needs_attention":
+        return {"kind": "pending", "title": "暂未核对到唯一评论", "help": "未能确认发送结果，请人工查看原帖。不会重新发送。"}
+    return {"kind": "pending", "title": "等待核对原评论", "help": "只读查找原帖下当前账号的同文评论，不会重新发送。"}
+
+
 def detail(store, identity):
+    from .execution.comment_receipts import baseline
     from .execution.writes import history as write_history
     from .publication_snapshot import read
     from .review_recovery import reconcile
@@ -82,10 +95,12 @@ def detail(store, identity):
             raise ValueError("请在私信页核对原会话")
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
+        pending_comment = row["kind"] == "comment" and row["state"] in {"unknown", "submitted"}
+        can_check_comment = pending_comment and baseline(db, row) is not None
         attempts = write_history(db, identity)
         from .publication_attempts import retryable
         can_retry = row['kind'] == 'publish' and row['state'] != 'confirmed_not_published' and retryable(db, dict(row), operator=True)
-    explanation = issue(dict(row))
+    explanation = comment_issue(tracking, can_check_comment) if pending_comment else issue(dict(row))
     if can_retry and row['state'] in ('submitted', 'unknown'):
         explanation = {'kind': 'failed', 'title': '未发布：未找到目标笔记', 'help': '本次已检查已发布、审核中和未通过列表，可直接重新发布。'}
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
@@ -104,6 +119,7 @@ def detail(store, identity):
                                'help': reason or '执行器未领取本次任务，未进行平台提交。'}
             elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
-    return {'state': row['state'], 'can_retry': can_retry, 'issue': explanation, 'tracking': tracking,
+    return {'state': row['state'], 'can_retry': can_retry, 'can_check_comment': can_check_comment,
+            'issue': explanation, 'tracking': tracking,
             'write_attempts': attempts, 'snapshot': read(store, identity) if row["kind"] == "publish" else None,
             'manual_history': history}

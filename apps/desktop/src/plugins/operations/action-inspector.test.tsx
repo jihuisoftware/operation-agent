@@ -38,6 +38,18 @@ it('shows the grant separately from uncertain and late receipts with no resubmit
   expect(screen.queryByRole('button', { name: '重新发布' })).toBeNull()
 })
 
+it.each([true, false])('offers comment readback only with an original baseline (%s)', async available => {
+  const rest = vi.fn(async () => ({ ...detail, state: 'unknown', can_check_comment: available,
+    issue: { kind: 'pending', title: '请核对原评论', help: '原帖下的同文评论仍需核对' }, snapshot: null }))
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'comment', kind: 'comment', state: 'unknown', result: '{}' }} />)
+  await screen.findByText('请核对原评论')
+  expect(Boolean(screen.queryByRole('button', { name: '立即核对（不重发）' }))).toBe(available)
+  expect(screen.queryByRole('button', { name: '重新发布' })).toBeNull()
+  expect(screen.queryByText('最终稿与内容对比')).toBeNull()
+})
+
 it('previews the frozen manuscript lazily and only requests read-only verification', async () => {
   let queued = false
 

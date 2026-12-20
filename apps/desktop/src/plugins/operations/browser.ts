@@ -1,6 +1,6 @@
 import { pageScript } from './browser-document'
 import { BrowserExecution, BrowserExecutionError } from './browser-execution'
-import { openInteraction, openInventory } from './browser-inventory'
+import { openInteraction, openInventory, verifyInteraction } from './browser-inventory'
 import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
@@ -288,13 +288,6 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     }
 
     if (command.kind === 'verify') {
-      if (payload.kind === 'dm') {
-        await openInteraction(payload, { navigate, page, ready, clickLabel, locations })
-        await ready('interaction')
-
-        return page('verify-direct-reply')
-      }
-
       if (payload.kind === 'publish') {
         return await resolvePublication(
           publication,
@@ -304,14 +297,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         )
       }
 
-      if (payload.kind === 'follow') {
-        await navigate(locations.follow)
-        await clickLabel('粉丝')
-
-        return await page('interaction-result')
-      }
-
-      return { state: 'unknown', evidence: '没有可可靠核对的外部链接或消息回执，请人工核对' }
+      return await verifyInteraction(payload, { navigate, page, ready, clickLabel, locations }, execution, sleep)
     }
 
     if (command.kind === 'inbox') {

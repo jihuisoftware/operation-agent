@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from plugins.operations import action_details, browser_evidence, evidence_storage, service
+from plugins.operations import action_details, browser_evidence, evidence_storage, review_queue, service
 from plugins.operations.execution.quality import report
 from plugins.operations.workspaces import Workspaces
 from tests.plugins.test_operations import action
@@ -158,9 +158,53 @@ def test_late_confirmation_does_not_overwrite_a_human_or_an_unrelated_attempt(cl
 
 
 def test_legacy_unstructured_late_comment_cannot_resolve_an_unknown_result(claimed):
-    store, _, command = claimed
+    store, identity, command = claimed
     grant(store, command)
     ack(store, command, {"state": "unknown"})
     with pytest.raises(ValueError):
         ack(store, command, {"state": "confirmed", "evidence": "unbound"})
     assert store.command(command["id"])["result"]["state"] == "unknown"
+    assert action_details.detail(store, identity)["can_check_comment"] is False
+    with pytest.raises(ValueError, match="人工核对"):
+        review_queue.request_check(store, identity)
+
+
+def check_after_disconnect(store, command):
+    grant(store, command, comment_baseline=BASELINE)
+    ack(store, command, {"state": "unknown", "submitted": True})
+    check = poll(store)["command"]
+    assert check["kind"] == "verify" and "write_attempt" not in check
+    assert check["payload"]["comment_baseline"] == BASELINE
+    return check
+
+
+def test_read_only_comment_match_stays_pending_until_human_or_original_receipt(claimed):
+    store, identity, command = claimed
+    check = check_after_disconnect(store, command)
+    candidate = {"state": "unknown", "comment_candidate": {k: PROOF[k] for k in ("account_id", "comment_id", "note_id")}}
+    store.acknowledge(check["id"], "web", candidate)
+    fresh = Workspaces().store()
+    detail = action_details.detail(fresh, identity)
+    assert detail["can_check_comment"] and detail["state"] == "unknown"
+    assert detail["tracking"]["state"] == "needs_attention" and "new-1" in detail["issue"]["help"]
+    assert fresh.reserve_action(action(target=BASELINE["target"]), 1) is None
+    with fresh.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM commands WHERE state IN ('running','queued')").fetchone()
+    ack(fresh, command, PROOF)
+    assert action_details.detail(fresh, identity)["state"] == "confirmed"
+
+
+@pytest.mark.parametrize("bad", [PROOF, {"state": "published"}, {"state": "unknown", "comment_candidate": {
+    "account_id": "me", "comment_id": "old", "note_id": NOTE}}])
+def test_independent_review_cannot_supply_a_write_receipt(claimed, bad):
+    store, identity, command = claimed
+    check = check_after_disconnect(store, command)
+    with pytest.raises(ValueError):
+        store.acknowledge(check["id"], "web", bad)
+    assert action_details.detail(store, identity)["state"] == "unknown"
+    store.acknowledge(check["id"], "web", {"state": "unknown"})
+    assert action_details.detail(store, identity)["tracking"]["state"] == "needs_attention"
+    new = review_queue.request_check(store, identity)["command_id"]
+    assert new != check["id"]
+    assert store.command(new)["kind"] == "verify"

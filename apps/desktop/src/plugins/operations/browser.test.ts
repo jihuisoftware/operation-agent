@@ -62,6 +62,33 @@ function fixture(account = 'me', configured = 'me') {
   return { guest, api: api as unknown as Api }
 }
 
+it('returns a candidate on a separate comment check without entering the submission path', async () => {
+  const { guest, api } = fixture()
+
+  const payload = { kind: 'comment', account_id: 'me', target: 'note:one', text: '谢谢分享',
+    policy_version: 3, comment_baseline: { target: 'note:one', ids: ['old'] } }
+
+  const operations: string[] = []
+  vi.mocked(guest.executeJavaScript).mockImplementation(async code => {
+    const request = requestFromScript(code)
+
+    if (request === 'xiaohongshu') { return { state: 'logged_in', account_id: 'me' } }
+    operations.push(request.operation)
+
+    if (request.operation === 'interaction-result') {
+      return { state: 'confirmed', note_id: 'one', account_id: 'me', comment_id: 'seen' }
+    }
+
+    return { ready: true, opened: payload.target }
+  })
+  const result = await executeBrowser({ ...command, kind: 'verify', payload }, guest, api)
+  expect(result).toMatchObject({ state: 'unknown', comment_candidate: { note_id: 'one', comment_id: 'seen', account_id: 'me' } })
+  expect(operations).toContain('interaction-result')
+  expect(operations).not.toContain('prepare-interaction')
+  expect(operations).not.toContain('commit-interaction')
+  expect(vi.mocked(api).mock.calls.every(([path]) => path === '/policy')).toBe(true)
+})
+
 it('refuses commands from an older policy without navigating', async () => {
   const { guest, api } = fixture()
   expect(

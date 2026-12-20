@@ -6,6 +6,7 @@ import time
 import uuid
 from .store import encoded
 from .policy import now_iso
+from .execution import comment_receipts
 
 
 def fingerprint(result):
@@ -89,6 +90,15 @@ def queue(db, row, version, *, now=None, force=False, store=None):
             return None
     if not manual and row['state'] not in {'submitted', 'unknown'}:
         raise ValueError('只有待核对的提交可发起只读检查')
+    comment = None
+    if row["kind"] == "comment":
+        comment = comment_receipts.baseline(db, row)
+        if not comment:
+            if force:
+                raise ValueError("缺少提交前的评论编号，请人工核对原帖")
+            save(db, identity, {**current, "action_id": identity, "state": "needs_attention",
+                                "reason": "missing_baseline", "next_check_at": None})
+            return None
     result = json.loads(row['result'])
     baseline = result.get('baseline')
     if not baseline:
@@ -102,6 +112,8 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     payload = {**json.loads(row['data']), 'policy_version': version, 'result_url': result.get('url'),
                'previous_result': result, 'baseline': baseline, 'verification_action_id': identity,
                'verification_revision': revision}
+    if comment:
+        payload["comment_baseline"] = comment
     if row["kind"]=="dm":
         from .direct_messages import check_readback
         check_readback(store,db,payload)
@@ -136,6 +148,9 @@ def accept(db, command, result, *, recovered_at=None):
     if manual:
         from .manual_publication_check import finish
         finish(db, row, result, tracking)
+        return
+    if row["kind"] == "comment":
+        comment_receipts.review(db, row, tracking, result, recovered_at or now_iso())
         return
     previous = previous_facts(db, row)
     if not result.get('error') and result.get('state') in {'submitted', 'published', 'confirmed'}:

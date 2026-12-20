@@ -40,6 +40,7 @@ interface Detail {
   write_attempts?: WriteHistoryItem[]
   state?: string
   can_retry?: boolean
+  can_check_comment?: boolean
   issue: { kind: string; title: string; help: string }
   tracking: { state?: string; next_check_at?: string; attempts?: number; checked_at?: string }
   snapshot: FinalSnapshot | null
@@ -59,7 +60,9 @@ function canRepublish(row: RecordRow, detail: Detail) {
   return row.kind === 'publish' && (detail.can_retry || (detail.state ?? row.state) === 'confirmed_not_published')
 }
 
-function canRequestCheck(row: RecordRow) {
+function canRequestCheck(row: RecordRow, detail: Detail) {
+  if (row.kind === 'comment') { return detail.can_check_comment === true }
+
   return ['unknown', 'submitted'].includes(String(row.state)) ||
     (row.kind === 'publish' && row.state === 'confirmed_not_published')
 }
@@ -162,7 +165,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
       <WriteHistory items={detail.write_attempts} />
       <div className="flex flex-wrap gap-2">
-        {!publicationQueueLabel && canRequestCheck(row) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}
+        {!publicationQueueLabel && canRequestCheck(row, detail) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}
         {!listOwnsRetry && canRepublish(row, detail) && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}
         {detail.issue.kind === 'login' && <Button onClick={() => host.navigate('/accounts')}>处理登录</Button>}
         <Button disabled={busy} onClick={() => void diagnostic()}>导出诊断包</Button>

@@ -17,13 +17,15 @@ const bundle = await build({
     "export * from './src/plugins/operations/browser-execution'",
     "export * from './src/plugins/operations/browser-document'",
     "export * from './src/plugins/operations/browser-trace'",
+    "export * from './src/plugins/operations/browser-inventory'",
     "export * from './src/plugins/operations/page'",
     "export * from './electron/browser-power-journal'"
   ].join('\n'), resolveDir: desktop },
   alias: { '@hermes/plugin-sdk': path.join(desktop, 'electron/login-diagnostic-data.ts') },
   bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
 })
-const { BrowserExecution, pageScript, createBrowserPowerJournal, currentWrite, consumeWrite, xhsPage, withAttempt, createBrowserTrace } =
+const { BrowserExecution, pageScript, createBrowserPowerJournal, currentWrite, consumeWrite, xhsPage, withAttempt,
+  createBrowserTrace, verifyInteraction } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 
 const setup = `
@@ -70,7 +72,10 @@ with TestClient(app) as api:
     print(json.dumps(dict(results=results,account=scope['account'])))
     for line in sys.stdin:
         request=json.loads(line)
-        if 'inspect' in request:
+        if 'detail' in request:
+            from plugins.operations.action_details import detail
+            print(json.dumps(detail(Workspaces().store(),action)))
+        elif 'inspect' in request:
             if 'expire' in request:
                 with store.connection() as db:
                     db.execute("UPDATE commands SET expires=0 WHERE id=?",(request['expire'],))
@@ -157,7 +162,7 @@ async function race(loss, kind = 'publish') {
     const execution = new BrowserExecution(command, guest)
     execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
     if (kind === 'comment') {
-      await commentRace({ command, execution, worker, guest, send, receiver, loss })
+      await commentRace({ command, execution, worker, guest, send, receiver, loss, account })
       execution.finish()
       return
     }
@@ -210,7 +215,55 @@ async function race(loss, kind = 'publish') {
   }
 }
 
-async function commentRace({ command, execution, worker, guest, send, receiver, loss }) {
+async function readBack(send, account, firstWorker, expected) {
+  const worker = firstWorker === 'web' ? 'simulated-a' : 'web'
+  const [status, reply] = await send({ path: '/workspaces/worker/poll', body: {
+    worker, account_id: account, read_protocol: 2, write_protocol: 1
+  } })
+  assert.equal(status, 200, JSON.stringify(reply))
+  const { command } = reply
+  assert.equal(command.kind, 'verify')
+  assert.equal(command.write_attempt, undefined)
+  const { payload } = command
+  assert.deepEqual(payload.comment_baseline.ids, ['old'])
+  const other = comments()
+  const guest = { getURL: () => location.href, isLoadingMainFrame: () => false }
+  const execution = new BrowserExecution(command, guest)
+  try {
+    const note = location.pathname
+    document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${note}">原帖</a></section>`)
+    document.querySelector('.note-item a').addEventListener('click', event => {
+      event.preventDefault()
+      document.defaultView.history.pushState({}, '', note)
+      const old = document.querySelector('[data-comment-id="old"]').cloneNode(true)
+      old.dataset.commentId = 'also-old'
+      document.querySelector('.comments-container').append(old)
+    })
+    const result = await verifyInteraction(payload, {
+      locations: { comment: 'https://www.xiaohongshu.com/search_result' },
+      navigate: async url => document.defaultView.history.pushState({}, '', url),
+      ready: async phase => assert.equal(phase, 'inventory'),
+      page: async operation => {
+        assert.ok(['open-note', 'interaction-result'].includes(operation))
+        return xhsPage({ operation, payload })
+      }
+    }, execution)
+    assert.equal(result.state, 'unknown')
+    assert.equal(result.comment_candidate.comment_id, 'also-old')
+    const body = withAttempt(command, '/worker/ack', { worker, id: command.id, result })
+    assert.equal((await send({ path: '/worker/ack', body }))[0], 200)
+    const detail = await send({ detail: true })
+    assert.match(detail.issue.help, /also-old/)
+    assert.equal(detail.tracking.state, 'needs_attention')
+    assert.deepEqual(await send({ inspect: true }), expected)
+    assert.deepEqual(other.events, [])
+  } finally {
+    execution.finish()
+    other.close()
+  }
+}
+
+async function commentRace({ command, execution, worker, guest, send, receiver, loss, account }) {
   assert.equal(command.comment_protocol, 1)
   let permit
   const api = async (path, raw) => {
@@ -250,6 +303,7 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
     await ack(lost)
     await ack(lost)
     assert.deepEqual(await send({ inspect: true }), expected)
+    if (loss === 'before-click') await readBack(send, account, worker, expected)
     if (loss === 'after-click') {
       const proof = page('interaction-result')
       assert.equal(proof.comment_id, 'received')
