@@ -27,7 +27,7 @@ interface Props {
   profile: string
 }
 
-const states = { device: '可连接', unauthorized: '请在手机上允许 USB 调试', offline: '设备离线', occupied: '其他窗口正在使用' }
+const states = { device: '可连接', unauthorized: '请在手机上允许 USB 调试', offline: '设备离线', occupied: '已连接或被占用' }
 
 const controls = {
   held: '已接管。当前手机停止采样和传图，同账号的自动操作已暂停。请直接在手机上操作。',
@@ -48,15 +48,66 @@ export function AndroidUsb(props: Props) {
       {open && <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Android · 预览、接管与图片导出</DialogTitle>
-          <DialogDescription>仅连接你授权的手机。退出此面板会结束本次连接，不会撤销手机对这台电脑的系统调试授权。</DialogDescription>
+          <DialogDescription>每部手机单独确认。关闭面板将断开本窗口的全部手机，已接管的账号仍保持暂停。系统调试授权需在手机上撤销。</DialogDescription>
         </DialogHeader>
-        <UsbPanel {...props} />
+        <PhoneConnections {...props} />
       </DialogContent>}
     </Dialog>
   </>
 }
 
-function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
+interface Panel {
+  id: number
+  name?: string
+}
+
+interface PanelProps extends Props {
+  panel: Panel
+  changed: (id: number, name?: string, notice?: string) => void
+}
+
+function PhoneConnections(props: Props) {
+  const next = useRef(1)
+  const [group, setGroup] = useState<{ panels: Panel[]; notice?: string }>({ panels: [{ id: 0 }] })
+  const picking = group.panels.find(panel => !panel.name)
+
+  const changed = useCallback((id: number, name?: string, notice?: string) => {
+    setGroup(current => {
+      const panel = current.panels.find(item => item.id === id)
+
+      if (!panel || panel.name === name) { return current }
+
+      if (name || current.panels.length === 1) {
+        return { panels: current.panels.map(item => item.id === id ? { id, name } : item) }
+      }
+
+      return { panels: current.panels.filter(item => item.id !== id),
+        notice: notice ? panel.name + ' · ' + notice : current.notice }
+    })
+  }, [])
+
+  const add = () => {
+    const id = next.current++
+
+    setGroup(current => current.panels.some(item => !item.name) ? current : { panels: [...current.panels, { id }] })
+  }
+
+  return (
+    <div className="space-y-4">
+      {group.notice && <p role="status">{group.notice}</p>}
+      {group.panels.map(panel => <UsbPanel {...props} changed={changed} key={panel.id} panel={panel} />)}
+      {!picking && <Button onClick={add} size="sm" variant="outline">再连接一部手机</Button>}
+      {picking && group.panels.length > 1 && (
+        <Button onClick={() => setGroup(current => current.panels.length === 1 ? current : {
+          panels: current.panels.filter(item => item.id !== picking.id || item.name)
+        })}
+          size="sm" variant="ghost">取消添加</Button>
+      )}
+    </div>
+  )
+}
+
+function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, changed }: PanelProps) {
   const [lesson, setLesson] = useState<LessonResult>()
   const [pending, setPending] = useState<Recoveries>()
   const [history, setHistory] = useState<CopyHistory>()
@@ -225,8 +276,16 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
   const ticket = phone?.ticket
 
   useEffect(() => {
+    if (phone?.name !== panel.name) { changed(panel.id, phone?.name, error || message) }
+  }, [changed, panel.id, panel.name, phone?.name, error, message])
+
+  useEffect(() => {
     if (!ticket) { return }
-    const timer = setInterval(() => void perform('check', ticket), 5000)
+
+    const timer = setInterval(() => {
+      // A native confirmation for another phone can temporarily take window focus.
+      if (document.hasFocus()) { void perform('check', ticket) }
+    }, 5000)
 
     return () => clearInterval(timer)
   }, [ticket, perform])
@@ -238,7 +297,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages }: Props) {
     return () => clearTimeout(timer)
   }, [snapshot])
 
-  return <section aria-label="手机连接" className="space-y-3 text-sm">
+  return <section aria-label={phone ? '手机连接 · ' + phone.name : '手机连接'} className="space-y-3 text-sm [&:not(:first-child)]:border-t [&:not(:first-child)]:pt-3">
     {!phone && <PhonePicker busy={busy} devices={devices} perform={perform} select={wireless => {
       disconnect()
       setWifi(wireless)

@@ -19,6 +19,9 @@ interface Selection {
 }
 
 interface Session {
+  owner: number
+  history: boolean
+  lastCheck?: number
   invalidatedDuringScan?: Set<string>
   trust?: { digest?: string }
   profile: string
@@ -149,21 +152,41 @@ export function usbRequest(value: unknown): UsbRequest | null {
 }
 
 export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, registry?: AndroidBindings) {
-  const sessions = new Map<number, Session>()
+  // Discovery is replaceable. A confirmed selection lives until its own ticket ends.
+  const sessions = new Set<Session>()
   const recent = new Map<number, number[]>()
 
-  function revoke(id: number, notify = false) {
-    const prior = sessions.get(id)
-    sessions.delete(id)
-    prior?.pending?.abort()
-    const ticket = prior?.selected?.choice.ticket
+  function release(session: Session, notify = false) {
+    if (!sessions.delete(session)) { return }
+    session.pending?.abort()
+    const ticket = session.selected?.choice.ticket
 
-    if (notify && ticket) { prior?.notify?.(ticket) }
+    if (notify && ticket) { session.notify?.(ticket) }
+  }
+
+  function revoke(id: number, notify = false) {
+    for (const session of sessions) {
+      if (session.owner === id) { release(session, notify) }
+    }
+  }
+
+  function lookup(id: number, request: UsbRequest) {
+    const starting = startsSession(request)
+    const ticket = request.ticket
+
+    for (const session of sessions) {
+      if (session.owner !== id || session.profile !== request.profile) { continue }
+
+      if (starting) {
+        if (!session.selected && session.history === libraryHistory(request)) { return session }
+      } else if (ticket && (session.selected?.choice.ticket === ticket || session.operationTicket === ticket ||
+        session.choices.some(item => item.choice.ticket === ticket))) { return session }
+    }
   }
 
   function retire(profile: string, renamed?: string | null) {
-    for (const [id, session] of sessions) {
-      if (session.profile === profile) { revoke(id, true) }
+    for (const session of sessions) {
+      if (session.profile === profile) { release(session, true) }
     }
 
     return registry?.retire(profile, renamed)
@@ -172,8 +195,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
   function expire() {
     const time = now()
 
-    for (const [id, session] of sessions) {
-      if (time >= session.expires) { revoke(id, true) }
+    for (const session of sessions) {
+      if (time >= session.expires) { release(session, true) }
     }
 
     for (const [id, calls] of recent) {
@@ -181,9 +204,9 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     }
   }
 
-  function busy(hardware: string, id: number) {
-    for (const [other, session] of sessions) {
-      if (other !== id && session.selected?.hardware === hardware) { return true }
+  function busy(hardware: string) {
+    for (const session of sessions) {
+      if (session.selected?.hardware === hardware) { return true }
     }
 
     return false
@@ -192,7 +215,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
   function check(caller: UsbCaller, session: Session) {
     if (session.selected?.binding && !registry?.current(session.selected.binding)) { throw new UsbError(invalid) }
 
-    if (sessions.get(caller.id) !== session || now() >= session.expires || !caller.current()) {
+    if (session.owner !== caller.id || !sessions.has(session) || now() >= session.expires || !caller.current()) {
       throw new UsbError(invalid)
     }
   }
@@ -207,7 +230,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       const hardware = registry?.hardware(device.serial) ?? device.serial
 
       if (invalidated.has(hardware)) { throw new UsbError(invalid) }
-      const occupied = busy(hardware, caller.id) || registry?.owned(session.profile, device.serial) === false
+      const occupied = busy(hardware) || registry?.owned(session.profile, device.serial) === false
 
       const choice: UsbChoice = {
         ticket: randomUUID(),
@@ -221,12 +244,12 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { kind: 'devices', devices: session.choices.map(item => item.choice) }
   }
 
-  function invalidate(hardware: string, except: number) {
-    for (const [id, session] of sessions) {
+  function invalidate(hardware: string, except: Session) {
+    for (const session of sessions) {
       session.invalidatedDuringScan?.add(hardware)
 
-      if (id !== except && (session.selected?.hardware === hardware || session.choices.some(item => item.hardware === hardware))) {
-        revoke(id, true)
+      if (session !== except && (session.selected?.hardware === hardware || session.choices.some(item => item.hardware === hardware))) {
+        release(session, true)
       }
     }
   }
@@ -244,12 +267,12 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       const paired = await adb.wifi.pair(request.address!, request.code!, signal)
       check(caller, session)
 
-      if (busy(registry.hardware(paired.serial), caller.id)) {
+      if (busy(registry.hardware(paired.serial))) {
         throw new UsbError('该手机正在使用，请先核对手机的系统配对记录。')
       }
 
       const bound = registry.bind(profile, paired.serial, paired.guid, revision)
-      invalidate(bound.hardware, caller.id)
+      invalidate(bound.hardware, session)
     }
 
     if (request.action === 'forget') {
@@ -260,14 +283,14 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       if (!await caller.authorize('forget', choice.choice.name, signal)) { return { kind: 'closed' } }
       check(caller, session)
       registry.remove(profile, choice.binding)
-      invalidate(choice.hardware, caller.id)
+      invalidate(choice.hardware, session)
     }
 
     const cleanup = request.action === 'pair' ? undefined : registry.lastCleanup(profile)
     session.choices = registry.list(profile).map(binding => ({
       binding, hardware: binding.hardware,
       choice: { ticket: randomUUID(), name: 'Wi-Fi 手机 · ' + binding.id.slice(0, 8), wireless: true,
-        state: busy(binding.hardware, caller.id) ? 'occupied' : 'device' }
+        state: busy(binding.hardware) ? 'occupied' : 'device' }
     }))
 
     return { kind: 'devices', devices: session.choices.map(item => item.choice), ...(cleanup ? { cleanup } : {}) }
@@ -276,7 +299,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
   async function connect(caller: UsbCaller, session: Session, ticket: string, signal: AbortSignal): Promise<UsbReply> {
     const selected = session.choices.find(row => row.choice.ticket === ticket)
 
-    if (!selected || selected.choice.state !== 'device' || busy(selected.hardware, caller.id) ||
+    if (!selected || selected.choice.state !== 'device' || busy(selected.hardware) ||
       (selected.binding && !registry?.current(selected.binding)) ||
       (selected.device && registry?.owned(session.profile, selected.device.serial) === false)) {
       throw new UsbError('所选设备不可用，请刷新。')
@@ -288,7 +311,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     session.choices = []
 
     if (!await caller.confirm(selected.choice.name, signal)) {
-      if (sessions.get(caller.id) === session) { revoke(caller.id) }
+      release(session)
 
       return { kind: 'closed' }
     }
@@ -330,7 +353,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     if (request.action === 'resume' && phone.control) {
       const result = await resumePhone(ctx)
 
-      if (result.kind === 'closed' && sessions.get(caller.id) === session) { revoke(caller.id) }
+      if (result.kind === 'closed') { release(session) }
 
       return result
     }
@@ -433,13 +456,30 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { kind: 'connected', phone }
   }
 
-  function interrupt(caller: UsbCaller, request: UsbRequest, old?: Session) {
+  function interrupt(request: UsbRequest, old?: Session) {
     if (request.action !== 'pause' || !old?.phone || old.phone.control || old.phone.ticket !== request.ticket ||
       old.profile !== request.profile || !request.scope) { return false }
 
     // Replace the session before awaiting anything. A late result or timer can only retire its own session.
-    old.pending?.abort()
-    sessions.set(caller.id, { ...old, phone: { ...old.phone }, pending: undefined, expires: now() + 30000 })
+    release(old)
+
+    return { ...old, phone: { ...old.phone }, pending: undefined, expires: now() + 30000 }
+  }
+
+  function allowed(id: number, request: UsbRequest, session?: Session) {
+    const time = now()
+
+    // A routine heartbeat on one phone must not spend another phone's user-action budget.
+    if (request.action === 'check' && session?.phone && time - (session.lastCheck ?? -Infinity) >= 4500) {
+      session.lastCheck = time
+
+      return true
+    }
+
+    const calls = (recent.get(id) ?? []).filter(stamp => stamp > time - 10000)
+
+    if (calls.length >= 10) { return false }
+    recent.set(id, [...calls, time])
 
     return true
   }
@@ -448,11 +488,12 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     expire()
 
     if (!caller.current()) { return { kind: 'error', message: denied } }
-    const interrupted = interrupt(caller, request, sessions.get(caller.id))
-    const old = sessions.get(caller.id)
+    const existing = lookup(caller.id, request)
+    const interrupted = interrupt(request, existing)
+    const old = interrupted || existing
 
     if (request.action === 'close') {
-      if (old?.profile === request.profile && (old.selected?.choice.ticket === request.ticket || old.operationTicket === request.ticket)) { revoke(caller.id) }
+      if (old) { release(old) }
 
       return { kind: 'closed' }
     }
@@ -461,23 +502,22 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return { kind: 'error', message: '手机正在使用中，请先断开当前连接。' }
     }
 
-    const calls = (recent.get(caller.id) ?? []).filter(time => time > now() - 10000)
-
-    if (!interrupted && calls.length >= 10) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
-    recent.set(caller.id, [...calls, now()])
+    if (!interrupted && !allowed(caller.id, request, old)) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
 
     const session: Session | undefined = startsSession(request)
-      ? { profile: request.profile, expires: now() + 60000, choices: [] }
+      ? { owner: caller.id, profile: request.profile, history: libraryHistory(request), expires: now() + 60000, choices: [] }
       : old
 
     if (!session || session.profile !== request.profile) { return { kind: 'error', message: invalid } }
     const pending = new AbortController()
     session.pending = pending
     session.operationTicket = request.ticket
-    sessions.set(caller.id, session)
+
+    if (old && old !== session) { release(old) }
+    sessions.add(session)
 
     const timer = setTimeout(() => {
-      if (sessions.get(caller.id) === session && session.pending === pending) { revoke(caller.id) }
+      if (session.pending === pending) { release(session) }
     }, 45000)
 
     try {
@@ -488,15 +528,17 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
       return result
     } catch (error) {
-      if (sessions.get(caller.id) === session) { revoke(caller.id) }
+      release(session)
 
       return { kind: 'error', message: error instanceof UsbError ? error.message : invalid }
     } finally {
       clearTimeout(timer)
       session.pending = undefined
       session.operationTicket = undefined
+
+      if (session.history) { release(session) }
     }
   }
 
-  return { invoke, revoke, retire, expire, reset: () => { for (const id of sessions.keys()) { revoke(id, true) } } }
+  return { invoke, revoke, retire, expire, reset: () => { for (const session of sessions) { release(session, true) } } }
 }

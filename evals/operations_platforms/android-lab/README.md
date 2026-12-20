@@ -58,6 +58,34 @@ adb -P 17431 kill-server
 - 桌面生产代码不列出模拟器。验收脚本模拟 USB 枚举和确认回复，将传输路由到指定模拟器，实际运行主进程会话、ADB 读取、安装包与前台识别、教学场应用、私有路由和隔离工作区数据库。使用 FastAPI TestClient，不启动 Gateway。它没有验证物理连接、实际 Mac 确认弹窗、桌面窗口焦点或第三方 App 兼容性。
 - [教学接口](LessonProvider.java)只对 Android shell 提供固定投影、一次性试跑和经确认的本地练习卡保存，校验调用方及前台状态。试跑的操作名和一次性编号受限。产品代码不使用测试脚本里的控件树转储或点击坐标。参考 Android 的 [ContentProvider 权限说明](https://developer.android.com/guide/topics/providers/content-provider-creating)、[包清单输出](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)、[content 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)和[模拟器命令行参数](https://developer.android.com/studio/run/emulator-commandline)。
 
+## 同一窗口连接两台模拟器
+
+先按上文启动 OPLessonATD 和专用 ADB，保留端口 5678、5679 给第二台。部分镜像的默认硬件序列号相同，第二台要用模拟器参数指定独立身份。产品侧仍按实际设备标识排他，脚本发现相同标识时拒绝继续。
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n OPLessonPeer \
+  -k 'system-images;android-30;aosp_atd;arm64-v8a' --device pixel_6 \
+  --path "$ANDROID_AVD_HOME/OPLessonPeer.avd" < /dev/null
+"$ANDROID_HOME/emulator/emulator" @OPLessonPeer -android-serialno OPLessonPeer02 \
+  -port 5678 -no-window -no-metrics -no-boot-anim -no-audio -no-snapshot -no-sim \
+  -gpu off -feature -Vulkan -cores 1 -memory 2048 -skin 480x800 \
+  -dns-server 127.0.0.1 -http-proxy http://127.0.0.1:9 > "$lab/peer-boot.log" 2>&1 &
+adb -P 17431 -s emulator-5678 emu avd name
+adb -P 17431 -s emulator-5678 shell getprop sys.boot_completed
+```
+
+确认两台名称分别为 `OPLessonATD`、`OPLessonPeer`，开机状态均为 1。将 `INBOX` 设为同一个第 3 版[收件 APK](../../../apps/android-share/README.md)的绝对路径。以下步骤要求本机已安装 Chrome，仅由本地夹具提供页面。
+
+```sh
+for port in 5676 5678; do
+  adb -P 17431 -s "emulator-$port" install -t "$INBOX" || break
+done
+node evals/operations_platforms/write-attempts.mjs --chrome-metrics --phone-metrics \
+  "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone
+```
+
+两台模拟器在同一桌面会话管理器中独立连接，第二次扫描时第一台应显示占用。并发读取同一作品的两份分享并重放，期望两条独立记录（31 和 19）和一条网页采样（27）。撤回第一条并断开该设备，第二台仍能核对。USB 列表、窗口焦点与用户确认由脚本提供，应用安装、系统分享、前台核验、ADB 读取和本地业务记录实际运行。结束后先执行 `adb -P 17431 -s emulator-5678 emu kill`，再按上文停止第一台和专用 ADB 服务。
+
 ## 练习板回执
 
 版本号 2 只在用户另行点击「允许存卡一次或展示原回执」后开放当前卡片。手机只保存演示账号和素材对应的填稿方式、随机编号与回执编号。每个账号每组素材限一次，最多六条。切出应用不会删除已存回执。重新选择原账号和素材即可再次展示。请在电脑核对完毕后再卸载教学场，卸载后手机回执无法恢复。

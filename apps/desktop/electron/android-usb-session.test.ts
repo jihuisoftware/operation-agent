@@ -24,6 +24,10 @@ function fixture() {
 
       case '-t 7 exec-out getprop ro.serialno': return Buffer.from(state.serial)
 
+      case '-t 8 exec-out getprop ro.serialno': return Buffer.from('second456')
+
+      case '-t 8 exec-out getprop ro.build.version.sdk': return Buffer.from('31\n')
+
       case '-t 7 exec-out getprop ro.build.version.sdk': return Buffer.from('35\n')
 
       case '-t 7 exec-out dumpsys power': return Buffer.from(state.power)
@@ -62,6 +66,80 @@ function fixture() {
 
   return { manager, state, run, invoke, confirm, capture, list, connect, frame }
 }
+
+const second = 'second456 device usb:1-5 product:blue model:Other_Phone transport_id:8'
+
+async function connectedPair() {
+  const env = fixture()
+  env.state.listing += '\n' + second
+  const first = await env.connect()
+  const [occupied, free] = await env.list()
+  expect(occupied).toMatchObject({ state: 'occupied', name: '设备不可用' })
+  expect((await env.invoke('open', free.ticket))).toMatchObject({ kind: 'connected', phone: { apiLevel: 31 } })
+
+  return { ...env, first, other: free.ticket }
+}
+
+it('routes two phones in one window and releases only the disconnected transport', async () => {
+  const { first, other, state, invoke, list } = await connectedPair()
+  expect((await list(2, 'different')).map(row => row.state)).toEqual(['occupied', 'occupied'])
+  expect((await invoke('check', other, 2)).kind).toBe('error')
+  expect((await invoke('check', first))).toMatchObject({ kind: 'connected', phone: { ticket: first, apiLevel: 35 } })
+  state.listing = second
+  expect((await invoke('check', first)).kind).toBe('error')
+  await invoke('close', first)
+  expect((await invoke('check', other))).toMatchObject({ kind: 'connected', phone: { ticket: other } })
+  state.listing = listed + '\n' + second
+  expect((await list(2)).map(row => row.state)).toEqual(['device', 'occupied'])
+})
+
+it('allows the other device to renew during a capture and ignores a late failed frame', async () => {
+  const { first, other, invoke, capture, frame } = await connectedPair()
+  let finish!: () => void
+  capture.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(frame) }))
+  const pending = invoke('frame', first)
+  await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce())
+  expect((await invoke('check', other)).kind).toBe('connected')
+  await invoke('close', first)
+  finish()
+  expect((await pending).kind).toBe('error')
+  expect(frame.every(byte => byte === 0)).toBe(true)
+  expect((await invoke('check', other)).kind).toBe('connected')
+})
+
+it('renews each phone without starving user actions and keeps the window-wide rate limit', async () => {
+  const { invoke, other, first, state } = await connectedPair()
+
+  for (const ticket of [other, first]) {
+    expect((await invoke('check', ticket)).kind).toBe('connected')
+  }
+  state.now += 5000
+
+  for (const ticket of [first, other]) {
+    expect((await invoke('check', ticket)).kind).toBe('connected')
+  }
+
+  for (let n = 0; n < 6; n++) { expect((await invoke('list')).kind).toBe('devices') }
+  expect(await invoke('check', first)).toMatchObject({ kind: 'error', message: expect.stringContaining('频繁') })
+  state.now += 5000
+  expect((await invoke('check', first)).kind).toBe('connected')
+})
+
+it('expires idle tickets independently and clears all tickets on owner change', async () => {
+  const { manager, state, other, first, invoke, list } = await connectedPair()
+  state.now += 20000
+  expect((await invoke('check', other)).kind).toBe('connected')
+  state.now += 11000
+  manager.expire()
+  expect((await invoke('check', first)).kind).toBe('error')
+  expect((await invoke('check', other)).kind).toBe('connected')
+  const [newFirst] = await list()
+  expect((await invoke('open', newFirst.ticket)).kind).toBe('connected')
+  manager.revoke(1)
+  expect((await invoke('check', newFirst.ticket)).kind).toBe('error')
+  expect((await invoke('check', other)).kind).toBe('error')
+  expect((await list(2)).map(row => row.state)).toEqual(['device', 'device'])
+})
 
 it('only enumerates USB transports, binding a short lived opaque ticket to a window and profile', async () => {
   const { list, invoke, state, run } = fixture()

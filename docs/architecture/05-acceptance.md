@@ -44,6 +44,10 @@
 
 ## 本机打包与升级
 
+### 构建后追加的双手机验证
+
+开发分支运行[同一窗口双模拟器联测](../../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)。两个独立 Android 11 ATD 实例使用同一份收件 0.3 测试 APK。离线 Chrome 记录 27 条评论，两个系统分享文本分别为 31 条和 19 条，并发重放不累加。第一台撤回并断开后第二台仍可读取。[隔离窗口联测](../../evals/operations_platforms/android-ipc.mjs)另验模拟 USB 和 Wi-Fi 双连接、单独接管和锁屏全部撤销。收件来源未经第三方平台认证。下方 `e6591a7b5d` 桌面包尚不含多连接界面。
+
 ### 作品计数对照配套测试包
 
 本机忽略目录 `apps/desktop/release/validation-e6591a7b5d/` 保留了同一提交的 Mac 轻量开发包和「营运收件」0.3。进入此目录执行 `shasum -a 256 -c SHA256SUMS` 可复核三个文件。Mac 包仍用预览版标识和 0.3.0 版本号，临时签名、未经 Apple 公证。配套 APK 使用一次性测试密钥。本次没有安装到用户应用目录、推送或更新公开下载。

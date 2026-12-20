@@ -1,5 +1,5 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { WritableAtom } from 'nanostores'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -586,6 +586,51 @@ it('does not inspect Android before the user asks and removes the preview and le
   expect(invoke).toHaveBeenLastCalledWith({ action: 'close', ticket: 'choice', profile: 'one', connectionId: 'local' })
   expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
   expect(screen.queryByRole('button', { name: '连接手机' })).toBeNull()
+})
+
+it('keeps independent phone panels in one window and closes remaining tickets on profile switch', async () => {
+  const phones = [{ name: 'USB 1', ticket: 'first', apiLevel: 35 }, { name: 'Wi-Fi 2', ticket: 'second', apiLevel: 34 }]
+  let revoke!: (ticket: string) => void
+  const listeners = new Set<(ticket: string) => void>()
+
+  const onRevoked = (fn: (ticket: string) => void) => {
+    listeners.add(fn)
+    revoke = ticket => listeners.forEach(listener => listener(ticket))
+
+    return () => { listeners.delete(fn) }
+  }
+
+  const invoke = vi.fn(async ({ action, ticket }: { action: string; ticket?: string }) => {
+    if (action === 'list' || action === 'wifi') {
+      return { kind: 'devices', devices: [{ ...phones[action === 'list' ? 0 : 1], state: 'device' }] }
+    }
+
+    const phone = phones.find(item => item.ticket === ticket)
+
+    if (action === 'frame') { return { kind: 'frame', phone, packageName: 'org.example', image: 'data:image/png;base64,AA==' } }
+
+    return action === 'close' ? { kind: 'closed' } : { kind: 'connected', phone }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke, onRevoked } })
+  setup()
+
+  for (const text of ['连接手机', '检查 USB 设备', '只读连接', '再连接一部手机', 'Wi-Fi', '已配对手机', '只读连接']) {
+    fireEvent.click(await screen.findByRole('button', { name: text }))
+  }
+
+  const left = within(await screen.findByRole('region', { name: '手机连接 · USB 1' }))
+  const right = within(await screen.findByRole('region', { name: '手机连接 · Wi-Fi 2' }))
+  fireEvent.click(right.getByRole('button', { name: '查看一帧画面' }))
+  await right.findByRole('img', { name: '手机当前画面' })
+  expect(left.queryByRole('img')).toBeNull()
+  expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'frame', ticket: 'second' }))
+  act(() => revoke('first'))
+  await waitFor(() => expect(screen.queryByRole('region', { name: '手机连接 · USB 1' })).toBeNull())
+  expect(right.getByRole('img')).toBeTruthy()
+  act(() => owner.set({ connectionId: 'remote', profile: 'other' }))
+  expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ action: 'close', ticket: 'second', profile: 'one' }))
+  expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
 })
 
 it('disconnects immediately and drops a late phone frame', async () => {

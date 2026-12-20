@@ -4,6 +4,7 @@
 
 | 功能或问题 | 首先定位 | 需要跨层时再查 | 验证入口 |
 | --- | --- | --- | --- |
+| 同窗口多手机会话及换线互斥 | [设备票据与窗口撤销](../apps/desktop/electron/android-usb-session.ts)、[硬件身份](../apps/desktop/electron/android-bindings.ts) | [按设备独立显示与断开](../apps/desktop/src/plugins/operations/android-usb.tsx) | [双模拟器联测](../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)、[窗口与锁屏](../evals/operations_platforms/android-ipc.mjs) |
 | 手机分享与网页原帖计数对照 | [Android 文本提取](../apps/android-share/SharedCounts.java)、[电脑复核](../apps/desktop/electron/android-metrics.ts) | [原帖关联与撤回](../plugins/operations/execution/phone_metrics.py)、[两端显示](../apps/desktop/src/plugins/operations/publication-samples.tsx) | [账号与时钟](../tests/plugins/test_operations_phone_metrics.py)、[模拟器联测](../evals/operations_platforms/android-lab/metrics.mjs) |
 | 小红书原帖公开计数 | [请求、账号、采样](../plugins/operations/execution/publication_metrics.py)、[只读终端](../plugins/operations/execution/endpoints.py) | [页面识别](../apps/desktop/src/plugins/operations/publication-metrics.ts)、[原稿入口](../apps/desktop/src/plugins/operations/publication-samples.tsx) | [读取回执与分析](../tests/plugins/test_operations_publication_metrics.py)、[离线页面](../evals/operations_platforms/write-attempts.mjs) |
 | 到期未入队与跨日发布结果 | [到期排期与历史归因](../plugins/operations/execution/publication_due.py)、[排期变更](../plugins/operations/content_release.py) | [最近执行](../apps/desktop/src/plugins/operations/execution-quality.tsx)、[撤权](../plugins/operations/asset_consent.py) | [跨日、离线、改期、撤权](../tests/plugins/test_operations_publication_due.py)、[新旧插件交替回读](../evals/operations_platforms/upgrade_probe.py) |

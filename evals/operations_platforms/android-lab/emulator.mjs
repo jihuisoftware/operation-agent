@@ -18,14 +18,16 @@ export async function desktopBridge() {
   return import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 }
 
-export async function emulator(sdk, localApk, active, temp, loseReceipt = false) {
+export async function emulator(sdk, localApk, active, temp, loseReceipt = false, peer = false) {
   assert.ok(['org.operations.lessonlab', 'org.operations.inbox'].includes(active))
+  if (peer) assert.equal(active, 'org.operations.inbox')
+  const target = peer ? 'emulator-5678' : 'emulator-5676'
   let trials = 0
   const sha = createHash('sha256').update(await readFile(localApk)).digest('hex')
-  const adb = async (...args) => (await run(sdk, ['-P', '17431', '-s', 'emulator-5676', ...args], {
+  const adb = async (...args) => (await run(sdk, ['-P', '17431', '-s', target, ...args], {
     timeout: 10000, maxBuffer: 4 * 1024 * 1024
   })).stdout.trim()
-  assert.equal((await adb('emu', 'avd', 'name')).split(/\r?\n/)[0], 'OPLessonATD')
+  assert.equal((await adb('emu', 'avd', 'name')).split(/\r?\n/)[0], peer ? 'OPLessonPeer' : 'OPLessonATD')
   assert.equal(await adb('shell', 'getprop', 'ro.kernel.qemu'), '1')
   assert.equal(await adb('shell', 'getprop', 'sys.boot_completed'), '1')
   const serial = await adb('shell', 'getprop', 'ro.serialno')
@@ -69,12 +71,27 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false)
       assert.equal(active, 'org.operations.lessonlab')
       trials++
     }
-    const out = (await run(sdk, ['-P', '17431', '-s', 'emulator-5676', ...args.slice(2)], {
+    const out = (await run(sdk, ['-P', '17431', '-s', target, ...args.slice(2)], {
       signal, timeout: 6000, maxBuffer, encoding: 'buffer'
     })).stdout
     if (args[3] === 'content' && args[4] === 'call' && loseReceipt) throw new Error('Injected response loss')
     return out
   }
   const session = createUsbSession(usbAdb(runner), Date.now, androidBindings(() => path.join(temp, 'phones.json')))
-  return { session, usbRequest, sha, adb, controls, tap, focus, serial, trialCount: () => trials }
+  return { session, usbRequest, sha, adb, controls, tap, focus, serial, runner, trialCount: () => trials }
+}
+
+export async function dualSession(first, peer, temp) {
+  assert.ok(first.serial && peer.serial && first.serial !== peer.serial, 'The two test devices need distinct boot serials')
+  const { createUsbSession, usbAdb, androidBindings } = await desktopBridge()
+  const runner = async (args, signal, maxBuffer) => {
+    if (args.join(' ') === 'devices -l') {
+      return Buffer.from(first.serial + ' device usb:1 transport_id:7\n' + peer.serial + ' device usb:2 transport_id:8')
+    }
+    assert.equal(args[0], '-t')
+    assert.ok(['7', '8'].includes(args[1]))
+    const phone = args[1] === '7' ? first : peer
+    return phone.runner(['-t', '7', ...args.slice(2)], signal, maxBuffer)
+  }
+  return createUsbSession(usbAdb(runner), Date.now, androidBindings(() => path.join(temp, 'dual-phones.json')))
 }

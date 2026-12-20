@@ -251,6 +251,21 @@ it('does not pair when the native prompt is cancelled or an interface changes', 
   expect(commands).toEqual([])
 })
 
+it('keeps a cable connection exclusive when its owner scans and forgets the wireless alias', async () => {
+  const { call, commands } = fixture()
+  await call('pair', randomUUID())
+  const [device] = choices(await call('list'))
+  expect((await call('open', device.ticket)).kind).toBe('connected')
+  const [alias] = choices(await call('wifi'))
+  expect(alias.state).toBe('occupied')
+  expect((await call('open', alias.ticket)).kind).toBe('error')
+  expect(commands.some(args => args[0] === 'connect')).toBe(false)
+  expect((await call('check', device.ticket)).kind).toBe('connected')
+  const [current] = choices(await call('wifi'))
+  expect(choices(await call('forget', current.ticket))).toEqual([])
+  expect((await call('check', device.ticket)).kind).toBe('error')
+})
+
 it('serializes USB and Wi-Fi for one phone and revokes other windows immediately', async () => {
   const { call, commands } = fixture()
   const [wifi] = choices(await call('pair', randomUUID()))

@@ -29,7 +29,10 @@ try {
       api.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
         export class UsbError extends Error {}
         export const usbAdb = () => ({
-          devices: async () => [{ model: 'Test', serial: 'PRIVATE', state: 'device', transport: '7', port: 'usb' }],
+          devices: async () => [
+            { model: 'Test', serial: 'PRIVATE', state: 'device', transport: '7', port: 'usb' },
+            { model: 'Second', serial: 'PRIVATE2', state: 'device', transport: '9', port: 'usb2' }
+          ],
           wifi: {
             checkAddress: () => {},
             pair: async () => ({ serial: 'PRIVATE', guid: 'adb-PRIVATE-TnSdi9' }),
@@ -38,7 +41,7 @@ try {
               return { serial: 'PRIVATE', wifi: 'fixture', transport: '8' }
             }
           },
-          inspect: async () => 35,
+          inspect: async device => device.transport === '9' ? 31 : 35,
           screen: async () => ({ packageName: 'org.example.demo', windowId: '01' }),
           files: {
             write: async (device, signal, copy, bytes) => {
@@ -153,16 +156,25 @@ try {
   const transfer = await call('export', { ticket: wifi, asset })
   assert.equal(transfer.status, 'saved', JSON.stringify(transfer))
   assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
+  const mixed = await call('list')
+  assert.equal(mixed.devices[0].state, 'occupied')
+  const other = mixed.devices[1].ticket
+  assert.equal((await call('open', { ticket: other })).phone.apiLevel, 31)
+  const connected = await Promise.all([wifi, other].map(ticket => call('check', { ticket })))
+  assert.deepEqual(connected.map(result => result.phone.ticket), [wifi, other])
   const scope = { business: asset.business, topic: asset.topic, account: '3'.repeat(32), epoch: 1 }
   const paused = await call('pause', { ticket: wifi, scope })
   assert.equal(paused.phone.control, 'held')
   assert.ok(!JSON.stringify(paused).includes(await desktop.evaluate(() => globalThis.hold)))
   await page.evaluate(() => {
-    window.hermesDesktop.androidUsb.onRevoked(ticket => { globalThis.revoked = ticket })
+    globalThis.revoked = []
+    window.hermesDesktop.androidUsb.onRevoked(ticket => { globalThis.revoked.push(ticket) })
   })
   await desktop.evaluate(({ powerMonitor }) => { powerMonitor.emit('lock-screen') })
-  await page.waitForFunction(ticket => globalThis.revoked === ticket, wifi, { timeout: 3000 })
+  await page.waitForFunction(() => globalThis.revoked.length === 2, null, { timeout: 3000 })
+  assert.deepEqual((await page.evaluate(() => globalThis.revoked)).sort(), [other, wifi].sort())
   assert.equal((await call('frame', { ticket: wifi })).kind, 'error')
+  assert.equal((await call('frame', { ticket: other })).kind, 'error')
   // Give the same window a fresh rate-limit interval for the explicit revalidation.
   await new Promise(resolve => setTimeout(resolve, 10100))
   const cable = (await call('list')).devices[0].ticket
@@ -178,10 +190,10 @@ try {
   assert.deepEqual((await call('wifi')).cleanup, removed.cleanup)
   assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
   assert.deepEqual(await desktop.evaluate(() => globalThis.prompts.slice(2)),
-    ['无线调试配对', '连接 Android 手机', '核对手机原图', '连接 Android 手机', '结束手机接管', '解除手机绑定'])
+    ['无线调试配对', '连接 Android 手机', '核对手机原图', '连接 Android 手机', '连接 Android 手机', '结束手机接管', '解除手机绑定'])
   await desktop.evaluate(() => globalThis.dial('remote'))
   assert.equal((await call('list')).kind, 'error')
-  console.log('Electron Android: sandboxed preload, owner checks, USB, Wi-Fi, scoped image export, lock notification, unbind and remote denial passed')
+  console.log('Electron Android: two tickets in one sandboxed window, USB and Wi-Fi, scoped export, lock revocation, unbind and remote denial passed')
 } finally {
   if (desktop) await desktop.close()
   await rm(temp, { recursive: true, force: true })
