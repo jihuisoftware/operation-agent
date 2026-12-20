@@ -145,6 +145,20 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 检查输出中的 `runtime` 与 `legacy_runtime` 均为 `packaged`，`gateway_starts` 为 4。演练不启动 Electron 主窗口，不更改系统安装、登录项或用户现有配置。系统更新器、签名信任、真实密钥和登录状态需要单独验收。含迁移防重记录的新格式仍需下方的拒绝回退检查。
 
+要验证完整应用，请在 Apple Silicon 图形会话中使用以下命令。需要 Node 22 和已安装的工作区 Playwright。只传入本机已核对的两份测试应用。[窗口检查](package-window.mjs)会短暂显示应用，在隔离的首次启动页面选择「稍后再选择提供方」，并通过侧栏打开工作计划。该模式自行管理网关，与 `--restart-gateways` 分开运行。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
+  --legacy-app "$OLD_APP" --app "$NEW_APP" \
+  --built-from a1f97b9bb3910ebd890c29c0227a9af07ab11497 \
+  --comment-conflict --due-publications --publication-samples --lesson-board \
+  --notification-handover --localized-articles --desktop-node "$(node -p 'process.execPath')"
+codesign --verify --deep --strict "$OLD_APP"
+codesign --verify --deep --strict "$NEW_APP"
+```
+
+旧版先创建合成主题。之后每次切换都先启动目标包，退出窗口后再用同一版本的独立进程核对记录。渲染器和后台均在临时目录中使用独立用户数据，关闭系统协议注册，使用测试钥匙串和仅放行本地连接的代理设置。每次启动前和退出后均停止该临时配置的网关。演练检查可执行文件、用户目录、包内后台启动记录、原主题和实际加载后的计划内容。四轮通过时 `desktop_windows` 和 `gateway_starts` 均为 4。此项不验证覆盖安装、系统重启或登录凭据迁移。
+
 ## 业务备份中断与旧版读取
 
 从仓库根目录，使用项目测试环境执行以下命令。需要本地 Git 历史包含 v0.3.0 的提交 `1992246c0c`，不会切换工作树、下载依赖或连接真实平台。

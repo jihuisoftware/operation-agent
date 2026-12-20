@@ -52,9 +52,24 @@ def archived_plugin(root, current):
     return python, legacy, env
 
 
+def read_stage(root, stage, runtime_info, options, desktop_node, bundle, commit, environment):
+    python, source, env = runtime_info
+    probe = [*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(source), *options]
+    commands = [(probe, env, 90)]
+    if desktop_node:
+        renderer = [desktop_node.resolve(strict=True), Path(__file__).with_name("package-window.mjs").resolve(),
+                    bundle.resolve(strict=True), commit, stage]
+        # Seed creates the topic once. On every switch let the actual application
+        # open the previous version's database before the independent reader.
+        commands.insert(1 if stage == "seed" else 0, (renderer, environment, 310))
+    for command, variables, timeout in commands:
+        subprocess.run(command, env=variables, cwd=root, timeout=timeout, check=True)
+
+
 def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False,
-        handover=False, localized=False, legacy_app=None, restart_gateways=False):
-    enforce(not restart_gateways or (legacy_app and app), "网关重启演练需要新旧两个应用包")
+        handover=False, localized=False, legacy_app=None, restart_gateways=False, desktop_node=None):
+    enforce(not (restart_gateways or desktop_node) or (legacy_app and app), "后台和窗口演练需要新旧两个应用包")
+    enforce(not (restart_gateways and desktop_node), "窗口演练已启动网关，请勿另选后台启动演练")
     if built_from is not None:
         enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
     commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
@@ -86,16 +101,16 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
         options.append("--localized-articles")
     for stage in ("seed", "upgrade", "rollback", "return"):
         old = stage in ("seed", "rollback")
-        python, source, environment = legacy if old else current
+        bundle = legacy_app if old else app
         if restart_gateways:
             # The packaged smoke check stops this profile's gateway before
             # starting it and always shuts it down before the next reader.
-            smoke(legacy_app if old else app, home)
-        subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(source), *options],
-                       env=environment, cwd=root, timeout=90, check=True)
+            smoke(bundle, home)
+        read_stage(root, stage, legacy if old else current, options, desktop_node, bundle, BASE if old else commit, env)
     print(json.dumps({"base": BASE, "commit": commit, "runtime": "packaged" if app else "checkout",
                       "legacy_runtime": "packaged" if legacy_app else "plugin_archive",
-                      "gateway_starts": 4 if restart_gateways else 0,
+                      "gateway_starts": 4 if restart_gateways or desktop_node else 0,
+                      "desktop_windows": 4 if desktop_node else 0,
                       "upgrades": 2, "rollback_reads": 1, "original_comment_commands": 1}, sort_keys=True))
 
 
@@ -104,6 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("--app", type=Path, help="Local compact .app to exercise")
     parser.add_argument("--legacy-app", type=Path, help="Use the original v0.3.0 .app runtime for seed and rollback")
     parser.add_argument("--restart-gateways", action="store_true", help="Start and stop each package in the same test profile")
+    parser.add_argument("--desktop-node", type=Path, help="Node 22 binary for the real packaged window rehearsal")
     parser.add_argument("--comment-conflict", action="store_true", help="Also preserve two contradictory comment receipts")
     parser.add_argument("--due-publications", action="store_true", help="Check overdue schedules cancelled on rollback")
     parser.add_argument("--publication-samples", action="store_true", help="Check web measurements and phone share withdrawal")
@@ -116,4 +132,4 @@ if __name__ == "__main__":
         run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict,
             due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board,
             handover=args.notification_handover, localized=args.localized_articles,
-            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways)
+            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways, desktop_node=args.desktop_node)
