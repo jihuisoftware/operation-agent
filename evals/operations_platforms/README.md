@@ -188,16 +188,23 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 在 Mac 安装包内完成网站教学
 
-需要 Apple Silicon、Node 22、工作区 Playwright 和本地轻量包。将 `NEW_APP` 指向已验证的应用副本，`BUILD` 设为对应提交的 40 位编号。在仓库根目录执行。
+需要 Apple Silicon、带 `node:sqlite` 的 Node 22、工作区 Playwright 和本地轻量包。实测使用 Node 22.23.2。将 `NEW_APP` 指向[对应的解压应用](../../docs/architecture/05-acceptance.md#首次连接与包内网页教学)。在仓库根目录执行。
 
 ```sh
+BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
   --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')"
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')" --drift
 ```
 
 [驱动](package_website.py)用包内运行时创建临时主题并开启资料采集，复用窗口测试的隔离用户目录、仅放行本地连接的代理和网关启停流程。[窗口操作](package-website.mjs)只在临时应用新建的运营网页分区提供 `classroom.invalid` 的固定页面。添加平台、学习搜索、确认规则、四次试跑和入库都通过真实桌面控件操作。文章链接由演练程序在合成网页上模拟用户选择。没有连接第三方平台。
 
 首次「学习搜索」只点一次，等待连接由产品处理。广告变化、明确空结果分别不能完成第二次试跑。核对四条公开结果，分别打开示范文章、两篇试跑文章和待收录文章。丢弃一次预览后重新预览并确认。检查 14 次访问的完整顺序。退出后独立进程检查规则、反馈、唯一来源、一次扣次和零写入许可。旧包 `13a94da0bf` 在首次心跳到达前可能出现窗口尚未就绪提示。
+
+夹具在首轮教学开始时不等待登录观察。单次搜索前会只读检查临时目录中的首次登录观察是否已完成，以免无关的首次账号变化在文章教学期间撤销旧许可。不会写入或伪造登录状态。若搜索后登录状态发生变化，需要重新搜索。
+
+第二条以独立配置重复以上流程，再将搜索列表改为文章卡片。界面应冻结旧规则，允许重新示范并回退。独立检查进程核对历史统计、回退来源以及原文和扣次。共 16 次访问，没有为了回退再访问网站。
 
 ## 手机评论线索的编号迁移
 
@@ -209,11 +216,11 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 四个隔离进程先后使用旧插件、当前插件、旧插件和当前插件。旧插件登记两台设备摘要前八位相同的线索，另有一条已撤回和一条缺少评论编号。升级后核对编号和回执。再用旧插件撤回线索 3 并登记新评论，返回新版后新评论应取得线索 4，前两条线索和已撤回状态保持不变。检查外键、命令和动作表。双机回执见[模拟器演练](android-lab/README.md#评论和计数的登记响应中断)。
 
-也可使用两份轻量包的真实运行时。把 `PRIOR_APP` 指向已核对的 `9441363579` ZIP 解压副本，`NEW_APP` 指向 [`13a94da0bf` 解压副本](../../docs/architecture/05-acceptance.md#评论线索编号与试跑反馈)。需使用 Apple Silicon、Node 22 和工作区 Playwright。这里的旧包要能写入未编号的线索，原版 `1992246c0c` 不具备此功能。
+也可使用两份轻量包的真实运行时。把 `PRIOR_APP` 指向已核对的 `9441363579` ZIP 解压副本，`NEW_APP` 指向 [`62a9439f58` 解压副本](../../docs/architecture/05-acceptance.md#首次连接与包内网页教学)。需使用 Apple Silicon、Node 22 和工作区 Playwright。这里的旧包要能写入未编号的线索，原版 `1992246c0c` 不具备此功能。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/comment-upgrade.py \
-  --legacy-app "$PRIOR_APP" --app "$NEW_APP" --built-from 13a94da0bf1c2f8a17ea7dc2efa845974bc84c64 \
+  --legacy-app "$PRIOR_APP" --app "$NEW_APP" --built-from 62a9439f58149e36be16be2ab40c9036b4901db3 \
   --desktop-node "$(node -p 'process.execPath')"
 ```
 
@@ -304,7 +311,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 13a94da0bf1c2f8a17ea7dc2efa845974bc84c64 \
+  --built-from 62a9439f58149e36be16be2ab40c9036b4901db3 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \

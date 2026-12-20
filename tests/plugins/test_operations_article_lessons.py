@@ -190,6 +190,25 @@ def test_forgetting_an_article_revokes_its_inflight_read_and_keeps_search(lesson
     assert search(call)
 
 
+def test_first_login_observation_invalidates_prior_search_but_an_unchanged_heartbeat_does_not(lesson):
+    from plugins.operations import login_status
+
+    call, store, link = verified(lesson)
+    old = inspect_page(call, link, PATH, "read")
+    observation = {"worker": lesson[2]["worker"], "platform": "xiaohongshu", "state": "unknown", "account_id": ""}
+    login_status.observe(store, observation)
+    call("article_save", code=400, **link, path=PATH, preview=old["preview"], title=TITLE, text=TEXT)
+    call("article_begin", code=400, **link, path=PATH, mode="read")
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='source'").fetchone()
+    assert not store.objects("source")
+    current = search(call)
+    preview = inspect_page(call, current, PATH, "read")
+    login_status.observe(store, observation)
+    saved = call("article_save", **current, path=PATH, preview=preview["preview"], title=TITLE, text=TEXT)
+    assert [row["id"] for row in store.objects("source")] == [saved["source_id"]]
+
+
 def test_confirming_after_policy_restore_discards_the_preview(lesson):
     call, store, link = verified(lesson)
     preview = inspect_page(call, link, PATH, "read")["preview"]

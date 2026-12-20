@@ -1,5 +1,8 @@
 /** A local HTTPS fixture in a fresh guest partition. No web or model credentials. */
 import assert from 'node:assert/strict'
+import { readFile, realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@playwright/test'
 
 const origin = 'https://classroom.invalid'
@@ -9,7 +12,8 @@ const detail = '/ja/post/'
 function pages() {
   const keywords = { demo: ['sample'], tea: ['a'], coffee: ['a'], none: [], fruit: ['b'], book: ['demo', 'a', 'b', 'public'] }
   const files = {
-    '/': '<form action="/ja/find"><input type="search" name="q"><button>搜索</button></form>'
+    '/': '<form action="/ja/find"><input type="search" name="q"><button>搜索</button></form>',
+    [search + 'drift']: '<section aria-label="搜索结果"><article><a href="/ja/post/new">改版</a></article></section>'
   }
   for (const [word, items] of Object.entries(keywords)) {
     const cards = items.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
@@ -84,6 +88,21 @@ async function follow(guest, from, to) {
   await ready(guest, to)
 }
 
+async function initialObservation() {
+  // A first login observation can arrive while the user is still teaching.
+  // It must invalidate any prior article permission, even on the offline site.
+  const root = await realpath(process.cwd())
+  const file = await realpath(await readFile(path.join(root, 'lesson-directory'), 'utf8'))
+  assert.ok(file.startsWith(root + path.sep) && path.basename(file) === 'workspaces.db')
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const probe = db.prepare("SELECT count(*) AS n FROM account_logins WHERE platform='xiaohongshu'")
+    await expect.poll(() => probe.get().n, { timeout: 30000 }).toBe(1)
+  } finally {
+    db.close()
+  }
+}
+
 async function teachSearch(area) {
   // The entry itself must wait for the account heartbeat. A second click
   // would hide a race between the first poll and the guest loading.
@@ -102,6 +121,7 @@ async function teachSearch(area) {
     await button(area, '允许本次试跑').click()
     await expect(area).toContainText(result, { timeout: 10000 })
   }
+  await initialObservation()
   await input.fill('book')
   await button(area, '仅搜索一次').click()
   await expect(area).toContainText('已核对 4 条结果')
@@ -133,6 +153,25 @@ async function teachArticle(area, guest) {
   await expect(area).toContainText('已保存到当前主题的资料库')
 }
 
+async function restore(area, guest) {
+  await follow(guest, detail + 'public', search + 'book')
+  await area.getByLabel('搜索关键词').fill('drift')
+  await button(area, '仅搜索一次').click()
+  await expect(area).toContainText('已暂停 · 结果布局变化')
+  await expect(button(area, '仅搜索一次')).toHaveCount(0)
+  await button(area, '重新识别当前页').click()
+  await expect(area).toContainText('「搜索结果」区的文章卡片')
+  await button(area, '保存为新版本并重新验证').click()
+  await button(area, '历史版本').click()
+  await expect(area).toContainText('试跑 · 成功 2/4 次（50%）')
+  await expect(area).toContainText('失败中有 1 次没有结果，1 次结果与第一次相同')
+  await button(area, '回退到版本 1 并重新验证').click()
+  await expect(area).toContainText('版本 3 · 试跑已通过 0/2 次')
+  await expect(button(area, '仅搜索一次')).toHaveCount(0)
+  await expect(button(area, '仅预览当前正文')).toHaveCount(0)
+  console.log('packaged webview: layout frozen, version 2 confirmed, version 1 restored as unverified version 3')
+}
+
 export async function exercise(instance, window) {
   const log = await install(instance)
   const area = await open(window)
@@ -141,12 +180,15 @@ export async function exercise(instance, window) {
     await ready(guest, '/')
     await teachSearch(area)
     await teachArticle(area, guest)
+    const drift = process.argv.includes('--drift')
+    if (drift) await restore(area, guest)
     const result = await log.jsonValue()
     assert.equal(result.rejected, 0)
     const list = search + 'book'
     assert.deepEqual(result.served, ['/', ...['demo', 'tea', 'coffee', 'none', 'fruit', 'book'].map(term => search + term),
-      detail + 'demo', list, detail + 'a', list, detail + 'b', list, detail + 'public'])
-    console.log('packaged webview: article demo, two trials, discarded preview, confirmed preview, 14 requests')
+      detail + 'demo', list, detail + 'a', list, detail + 'b', list, detail + 'public',
+      ...(drift ? [list, search + 'drift'] : [])])
+    console.log('packaged webview: article demo, two trials, discarded preview, confirmed preview,', result.served.length, 'requests')
   } catch (error) {
     console.error('synthetic site', await log.jsonValue())
     if (await area.isVisible()) console.error('teaching controls:', (await area.innerText()).slice(-420))
