@@ -633,6 +633,29 @@ it('keeps independent phone panels in one window and closes remaining tickets on
   expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
 })
 
+it('retains a throttled connection without replaying the requested operation', async () => {
+  const phone = { name: 'USB 1', ticket: 'owned', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'frame') { return { kind: 'error', retryAfterMs: 300, message: '操作过于频繁' } }
+
+    return { kind: 'connected', phone }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup()
+
+  for (const name of ['连接手机', '检查 USB 设备', '只读连接', '查看一帧画面']) {
+    fireEvent.click(await screen.findByRole('button', { name }))
+  }
+
+  await screen.findByText('操作过于频繁')
+  expect(screen.getByRole('button', { name: '断开手机' })).toBeTruthy()
+  expect(invoke.mock.calls.map(([req]) => req.action)).toEqual(['list', 'open', 'frame'])
+})
+
 it('disconnects immediately and drops a late phone frame', async () => {
   const phone = { name: 'USB 1', ticket: 'choice', apiLevel: 35 }
   let deliver!: (value: unknown) => void

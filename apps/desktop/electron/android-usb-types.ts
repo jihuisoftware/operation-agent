@@ -105,7 +105,7 @@ export type UsbReply =
   | { kind: 'connected'; phone: UsbPhone }
   | { kind: 'frame'; phone: UsbPhone; image: string; packageName: string }
   | { kind: 'closed' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; retryAfterMs?: number }
 
 export interface AndroidUsbApi {
   onRevoked: (callback: (ticket: string) => void) => () => void

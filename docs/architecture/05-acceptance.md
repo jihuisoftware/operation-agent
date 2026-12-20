@@ -8,7 +8,7 @@
 
 | 编号 | 可复核的结果 | 尚待验证或实现 |
 | --- | --- | --- |
-| T01 | [练习板](../../tests/plugins/test_operations_phone_lessons.py)在三个竞争者间只保存一次。[写许可](../../tests/plugins/test_operations_write_attempts.py)限制一份有效许可并返回占用原因。 | 同一稿件在真实网页与两部手机间的提交互斥。练习板没有向第三方发布。 |
+| T01 | [三方并发](../../tests/plugins/test_operations_phone_lessons.py)仅一方成功。[两台 Android 11 模拟器与本地网页练习板](../../evals/operations_platforms/android-lab/dual-board.mjs)分别验证网页与手机先领取。两轮各有一份许可、一份回执，Android 新增卡片分别为零张和一张。丢失存卡响应后重启原应用，重复核对不新增卡片。 | 两台真机与真实网页平台的提交互斥。练习板使用合成账号和素材，网页侧为本地接口请求，没有对外发布。 |
 | T02 | [断线演练](../../evals/operations_platforms/write-attempts.mjs)两客户端发布、三客户端主动评论，各领取、许可、扣次一次。点击前后断线分别收到 0 和 1 次提交，没有自动重试。[发布](../../tests/plugins/test_operations_write_attempts.py)和[评论](../../tests/plugins/test_operations_comment_receipts.py)核对原尝试。评论最终回执丢失时，重开后可由已验证的步骤确认原评论。 | 合成页面与桌面协议，真实平台的结果查询与弱网下迟到时序待验。 |
 | T03 | [素材跨通道核对](../../apps/desktop/electron/android-export.test.ts)忽略过期 USB 响应。练习板和主动评论旧回执不能释放新租约。[换客户端核对](../../evals/operations_platforms/write-attempts.mjs)只记录重新载入后才出现的同文候选，未确认成功或重发。 | 真机换线、切换业务和手机应用重启同时发生。 |
 | T04 | [实际账号台账](../../tests/plugins/test_operations_principal_ledger.py)覆盖槽位切换、原账号恢复、额度、身份不明与旧客户端。 | 多个真实账号、不同平台的稳定标识及并行隔离。 |

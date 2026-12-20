@@ -208,7 +208,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
         break
 
       case 'error':
-        disconnect()
+        if (!result.retryAfterMs) { disconnect() }
         setError(result.message)
 
         break

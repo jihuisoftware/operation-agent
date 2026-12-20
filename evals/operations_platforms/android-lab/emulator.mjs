@@ -20,7 +20,6 @@ export async function desktopBridge() {
 
 export async function emulator(sdk, localApk, active, temp, loseReceipt = false, peer = false) {
   assert.ok(['org.operations.lessonlab', 'org.operations.inbox'].includes(active))
-  if (peer) assert.equal(active, 'org.operations.inbox')
   const target = peer ? 'emulator-5678' : 'emulator-5676'
   let trials = 0
   const sha = createHash('sha256').update(await readFile(localApk)).digest('hex')
@@ -74,7 +73,10 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false,
     const out = (await run(sdk, ['-P', '17431', '-s', target, ...args.slice(2)], {
       signal, timeout: 6000, maxBuffer, encoding: 'buffer'
     })).stdout
-    if (args[3] === 'content' && args[4] === 'call' && loseReceipt) throw new Error('Injected response loss')
+    if (args[3] === 'content' && args[4] === 'call' &&
+        (loseReceipt === true || (loseReceipt === 'saveCard' && args.includes('saveCard')))) {
+      throw new Error('Injected response loss')
+    }
     return out
   }
   const session = createUsbSession(usbAdb(runner), Date.now, androidBindings(() => path.join(temp, 'phones.json')))

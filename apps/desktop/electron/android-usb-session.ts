@@ -466,22 +466,22 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
     return { ...old, phone: { ...old.phone }, pending: undefined, expires: now() + 30000 }
   }
 
-  function allowed(id: number, request: UsbRequest, session?: Session) {
+  function retryDelay(id: number, request: UsbRequest, session?: Session) {
     const time = now()
 
     // A routine heartbeat on one phone must not spend another phone's user-action budget.
     if (request.action === 'check' && session?.phone && time - (session.lastCheck ?? -Infinity) >= 4500) {
       session.lastCheck = time
 
-      return true
+      return 0
     }
 
     const calls = (recent.get(id) ?? []).filter(stamp => stamp > time - 10000)
 
-    if (calls.length >= 10) { return false }
+    if (calls.length >= 10) { return calls[0] + 10000 - time }
     recent.set(id, [...calls, time])
 
-    return true
+    return 0
   }
 
   async function invoke(caller: UsbCaller, request: UsbRequest): Promise<UsbReply> {
@@ -502,7 +502,11 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return { kind: 'error', message: '手机正在使用中，请先断开当前连接。' }
     }
 
-    if (!interrupted && !allowed(caller.id, request, old)) { return { kind: 'error', message: '操作过于频繁，请稍后重试。' } }
+    const retryAfterMs = interrupted ? 0 : retryDelay(caller.id, request, old)
+
+    if (retryAfterMs) {
+      return { kind: 'error', retryAfterMs, message: `操作过于频繁，本次未执行。请在 ${Math.ceil(retryAfterMs / 1000)} 秒后重试。` }
+    }
 
     const session: Session | undefined = startsSession(request)
       ? { owner: caller.id, profile: request.profile, history: libraryHistory(request), expires: now() + 60000, choices: [] }

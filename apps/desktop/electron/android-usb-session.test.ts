@@ -113,6 +113,7 @@ it('renews each phone without starving user actions and keeps the window-wide ra
   for (const ticket of [other, first]) {
     expect((await invoke('check', ticket)).kind).toBe('connected')
   }
+
   state.now += 5000
 
   for (const ticket of [first, other]) {
@@ -120,7 +121,7 @@ it('renews each phone without starving user actions and keeps the window-wide ra
   }
 
   for (let n = 0; n < 6; n++) { expect((await invoke('list')).kind).toBe('devices') }
-  expect(await invoke('check', first)).toMatchObject({ kind: 'error', message: expect.stringContaining('频繁') })
+  expect(await invoke('check', first)).toMatchObject({ kind: 'error', retryAfterMs: 5000, message: expect.stringContaining('频繁') })
   state.now += 5000
   expect((await invoke('check', first)).kind).toBe('connected')
 })

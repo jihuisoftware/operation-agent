@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { emulator } from './emulator.mjs'
+import { dualSession, emulator } from './emulator.mjs'
+import { exercisePair } from './dual-board.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const [sdk, localApk, mode = 'title', board] = process.argv.slice(2)
-if (board) assert.ok(['phone', 'web', 'before'].includes(board) && mode !== 'search')
+if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone'].includes(board) && mode !== 'search')
+const dual = board?.startsWith('duo-')
+if (dual) assert.equal(mode, 'title')
 const plan = {
   title: { fill: ['填标题'], allow: '搜索并填标题', expected: '书店一日' },
   summary: { fill: ['填摘要'], allow: '搜索并填摘要', expected: '在窗边读一本书' },
@@ -19,9 +22,15 @@ const plan = {
 assert.ok(plan)
 const active = 'org.operations.lessonlab'
 const temp = await mkdtemp(path.join(tmpdir(), 'lesson-lab-'))
-const { session, usbRequest, sha, adb, controls, tap, serial, trialCount } = await emulator(sdk, localApk, active, temp, mode === 'summary')
+const loss = board === 'duo-phone' ? 'saveCard' : mode === 'summary'
+const first = await emulator(sdk, localApk, active, temp, loss)
+const peer = dual ? await emulator(sdk, localApk, active, temp, loss, true) : null
+const session = peer ? await dualSession(first, peer, temp) : first.session
+const { usbRequest, sha, adb, controls, tap, serial, trialCount } = first
 const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', `
 import json, sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard.workspace_api import router, scope_dependency
@@ -36,16 +45,53 @@ page = change(directory, dict(action="add_platform", business_id=scope["business
 print(json.dumps(dict(site=page["id"],scope=dict(business=scope["business_id"],topic=scope["id"],
                                                 account=scope["account"],epoch=scope["run_epoch"]))))
 with TestClient(app) as client:
+    def submit(req):
+        response=client.post(req["path"],json=req["body"])
+        return [response.status_code,response.json()]
     for line in sys.stdin:
         req=json.loads(line)
-        reply=client.post(req["path"],json=req["body"])
-        print(json.dumps([reply.status_code,reply.json()]))
+        if "race" in req:
+            barrier=Barrier(2)
+            def contender(request):
+                barrier.wait(timeout=10)
+                return submit(request)
+            web={**req["race"][0],"body":{**req["race"][0]["body"],"action":"boardWeb"}}
+            if req["webFirst"]:
+                web_response=submit(web)
+            with ThreadPoolExecutor(2) as pool:
+                phones=list(pool.map(contender,req["race"]))
+            if not req["webFirst"]:
+                web_response=submit(web)
+            print(json.dumps([*phones, web_response]))
+        elif "inspect" in req:
+            with directory.store().connection() as db:
+                def count(table):
+                    return db.execute("SELECT count(*) FROM "+table).fetchone()[0]
+                print(json.dumps([count(table) for table in ("directory.lesson_board","write_permits",
+                                 "write_receipts","commands","actions","directory.principal_leases","operator.submissions")]))
+        else:
+            print(json.dumps(submit(req)))
 `], { cwd: root, env: { PATH: process.env.PATH, HOME: temp, HERMES_HOME: temp, HERMES_RUNTIME_DIR: temp, PYTHONDONTWRITEBYTECODE: '1' },
   stdio: ['pipe', 'pipe', 'inherit'] })
 const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]()
 const receive = async () => JSON.parse((await lines.next()).value)
 try {
   const { scope, site } = await receive()
+  if (peer) {
+    await exercisePair({ first, peer, session, scope, site, webFirst: board === 'duo-web', card: process.argv[6],
+      send: data => { python.stdin.write(JSON.stringify(data) + '\n'); return receive() } })
+  } else {
+    await exerciseOne(scope, site)
+  }
+} finally {
+  python.stdin.end()
+  await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
+  await adb('shell', 'wm', 'density', 'reset')
+  if (peer) await peer.adb('shell', 'wm', 'density', 'reset')
+  await rm(temp, { recursive: true, force: true })
+}
+
+async function exerciseOne(scope, site) {
   let permits = 0
   const caller = {
     id: 42, current: () => true, confirm: async () => true,
@@ -148,9 +194,4 @@ try {
   }
   assert.equal((await invoke('close', { ticket })).kind, 'closed')
   console.log('Offline Android exercise passed with one trial and no publish action:', mode)
-} finally {
-  python.stdin.end()
-  await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
-  await adb('shell', 'wm', 'density', 'reset')
-  await rm(temp, { recursive: true, force: true })
 }

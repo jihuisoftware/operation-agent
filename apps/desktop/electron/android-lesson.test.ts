@@ -189,6 +189,71 @@ it('permits no commands, samples, file paths, lesson identities or account obser
   }
 })
 
+it.each(['already', 'concurrent', 'lost', 'web'])('reads the same card on %s without another device call or disconnect', async mode => {
+  const { state, connect, dispatch, confirmLesson } = fixture()
+  state.version = '2'
+  state.stage = 'verified'
+  state.phase = 'ready'
+
+  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+    app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
+
+  const board = { state: mode === 'web' ? 'saved' : 'pending', card: 'q2', owner: mode === 'lost',
+    surface: mode === 'web' ? 'web' : 'phone' }
+
+  let claimed = mode === 'already'
+  dispatch.mockImplementation(async ({ body }) => {
+    if (body?.action === 'status') {
+      return { ...initial, board: claimed ? board : { state: 'ready', card: 'q2' } }
+    }
+
+    claimed = true
+    throw new Error('response unavailable')
+  })
+  const invoke = await connect()
+  const operation = mode === 'web' ? 'boardWeb' : 'boardPhone'
+  expect(await invoke(operation)).toMatchObject({ kind: 'lesson', state: { board } })
+  expect(await invoke(operation)).toMatchObject({ kind: 'lesson', state: { board } })
+  expect(confirmLesson).toHaveBeenCalledTimes(mode === 'already' ? 0 : 1)
+  expect(dispatch.mock.calls.filter(([req]) => req.body?.action !== 'status')).toHaveLength(mode === 'already' ? 0 : 1)
+  expect(state.calls).toBe(0)
+})
+
+it('shows an already reconciled phone receipt without touching the phone again', async () => {
+  const { state, connect, dispatch, confirmLesson } = fixture()
+
+  const latest = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+    app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title',
+    board: { state: 'saved', card: 'q2', owner: true, surface: 'phone' } }
+
+  dispatch.mockResolvedValue(latest)
+  const invoke = await connect()
+  expect(await invoke('boardReceipt')).toMatchObject({ kind: 'lesson', state: { board: latest.board } })
+  expect(confirmLesson).not.toHaveBeenCalled()
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['status'])
+  expect(state.calls).toBe(0)
+})
+
+it.each(['login', 'origin', 'revision', 'card', 'app', 'blocked', 'ready'])('refuses a mismatched %s after an interrupted claim', async change => {
+  const { state, connect, dispatch } = fixture()
+  state.version = '2'
+  state.phase = 'ready'
+
+  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+    app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
+
+  const board = { state: 'saved', card: 'q2', owner: false, surface: 'phone' }
+
+  const changes = { login: { login: 'beta' }, origin: { origin: 'https://other.example' }, revision: { revision: 4 },
+    app: { app }, card: { board: { ...board, card: 'q1' } }, blocked: { blocked: true }, ready: { board: { state: 'ready', card: 'q2' } } }
+
+  dispatch.mockResolvedValueOnce({ ...initial, board: { state: 'ready', card: 'q2' } })
+    .mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce({ ...initial, board, ...changes[change as keyof typeof changes] })
+  const invoke = await connect()
+  expect((await invoke('boardPhone')).kind).toBe('error')
+  expect(state.calls).toBe(0)
+})
+
 it.each(['mismatch', 'expired', 'cancel', 'takeover'])('keeps the board closed on %s before a device write', async fault => {
   const { state, connect, confirmLesson, dispatch } = fixture()
   state.version = '2'

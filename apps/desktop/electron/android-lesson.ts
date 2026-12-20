@@ -72,6 +72,31 @@ function reply(site: string, state: State, message = ''): UsbReply {
   return { kind: 'lesson', site, message, state: { stage, revision, origin, login, mode, queries, board: state.board, packageName: app?.package, version: app?.version } }
 }
 
+function alreadyClaimed(lesson: PhoneLesson, state: State) {
+  const { board } = state
+
+  if (!board || state.revision !== lesson.revision || board.state === 'ready') { return false }
+
+  if (lesson.operation === 'boardReceipt') {
+    return board.state === 'saved' && board.owner && board.surface === 'phone'
+  }
+
+  return lesson.operation === 'boardPhone' || lesson.operation === 'boardWeb'
+}
+
+function boardUpdate(site: string, state: State) {
+  const board = state.board
+
+  if (!board || !Object.hasOwn(cards, board.card) || state.stage !== 'verified' || state.blocked ||
+    typeof board.owner !== 'boolean' || (board.surface !== 'phone' && board.surface !== 'web') ||
+    (board.state !== 'saved' && !(board.state === 'pending' && board.surface === 'phone'))) {
+    throw new UsbError(unsupported)
+  }
+
+  return reply(site, state, board.state === 'saved' ? '这张练习卡已保存，本次没有重复操作。'
+    : '这张练习卡已领取，请在原手机核对回执。')
+}
+
 function allowed(operation: PhoneLesson['operation'], { stage, board }: State) {
   if (stage === 'verified' && board && cards[board.card]) {
     if (operation === 'boardPhone' || operation === 'boardWeb') { return board.state === 'ready' }
@@ -91,6 +116,8 @@ async function reviewLesson(ctx: Context, request: ReturnType<typeof service>, s
   if (operation === 'status') { return reply(site, state) }
 
   if (state.blocked && operation !== 'discard') { throw new UsbError('账号正在接管或等待核对，已停止教学。') }
+
+  if (alreadyClaimed(lesson, state)) { return boardUpdate(site, state) }
 
   if (!allowed(operation, state) || state.revision !== revision || !caller.confirmLesson) { throw new UsbError(unsupported) }
   const initial = operation === 'discard' ? null : await foreground(ctx)
@@ -157,6 +184,18 @@ function phoneClaim(result: State, sample: Sample, revision: number) {
   return result.claim
 }
 
+async function reconcileClaim(ctx: Context, request: ReturnType<typeof service>, prior: State) {
+  // A competing terminal or a lost claim response can both leave the card reserved.
+  // Re-read only the local ledger. Never infer a grant from that response.
+  const latest = await request('status')
+
+  if (!prior.app || !same(prior.app, latest.app) || latest.revision !== prior.revision ||
+      latest.origin !== prior.origin || latest.login !== prior.login || latest.mode !== prior.mode ||
+      latest.board?.card !== prior.board?.card) { throw new UsbError(unsupported) }
+
+  return boardUpdate(ctx.lesson.site, latest)
+}
+
 async function practice(ctx: Context, request: ReturnType<typeof service>, initial: Awaited<ReturnType<typeof foreground>>,
   state: State, sample: Sample): Promise<UsbReply> {
   const { adb, device, signal, lesson: { site, operation, revision } } = ctx
@@ -168,7 +207,16 @@ async function practice(ctx: Context, request: ReturnType<typeof service>, initi
   }
 
   const started = performance.now()
-  const result = await request(operation, revision, app, sample)
+  let result: State
+
+  try {
+    result = await request(operation, revision, app, sample)
+  } catch (error) {
+    if (operation !== 'boardPhone' && operation !== 'boardWeb') { throw error }
+    ctx.check()
+
+    return reconcileClaim(ctx, request, state)
+  }
 
   if (operation !== 'boardPhone') { return reply(site, result) }
 
