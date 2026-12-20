@@ -29,14 +29,26 @@ def preview(store, data):
     if len(content['asset_ids']) > 18:
         issues.append('当前发布通道最多使用 18 张图片')
     with store.connection() as db:
+        try:
+            content["source_ids"], required = writing_origin.source_selection(db, data)
+        except ValueError as exc:
+            # Older copies without a recoverable parent must remain readable.
+            issues.append(str(exc))
+            required = []
         sources = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='source' AND id IN (SELECT value FROM json_each(?))", (encoded(content['source_ids']),))]
         assets = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='asset' AND json_extract(data,'$.authorized')=1 "
                     "AND COALESCE(json_extract(data,'$.revoked'),0)=0 AND id IN (SELECT value FROM json_each(?))", (encoded(content['asset_ids']),))]
-    try:
-        validate_content(content, sources, assets)
-    except ValueError as exc:
-        issues.append(str(exc))
-    if not data['source_ids'] and not (data['origin']['kind'] == 'original' and data['original']):
+    missing = set(content['source_ids']) - {row['id'] for row in sources}
+    if missing.intersection(required):
+        issues.append('原稿来源已不可用，请在回收站恢复后重新核对')
+    if missing.difference(required):
+        issues.append('所选来源已不可用，请在「原创与来源」移除失效引用或恢复资料')
+    if not missing:
+        try:
+            validate_content(content, sources, assets)
+        except ValueError as exc:
+            issues.append(str(exc))
+    if not content['source_ids'] and not (data['origin']['kind'] == 'original' and data['original']):
         issues.append('请选择引用来源；全新手稿也可明确声明原创')
     return {**projection, 'title': content['title'], 'title_characters': len(content['title']), 'revision': data['revision'],
             'issues': list(dict.fromkeys(issues)), 'limits': {'title': 20, 'body': 900, 'images': 18},

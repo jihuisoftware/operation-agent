@@ -1,13 +1,13 @@
 import { Button, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { AssetImage } from '../asset-image'
 import { DesignerSlot } from '../designer-slot'
 import { ImageStudio } from '../image-studio'
-import type { RecordRow } from '../types'
 
 import type { Writer } from './controller'
 import { projection } from './projection'
+import { WritingSources } from './sources'
 import { base, type Preview } from './types'
 
 interface Props {
@@ -20,30 +20,9 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
   const { draft, dirty } = useValue(controller.state)
   const current = projection(draft.document, draft.cover_asset_id)
 
-  const [sources, setSources] = useState<RecordRow[]>([]),
-    [preview, setPreview] = useState<Preview | null>(null),
+  const [preview, setPreview] = useState<Preview | null>(null),
     [error, setError] = useState(''),
     [coverOpen, setCoverOpen] = useState(initialCover)
-
-  useEffect(() => {
-    let live = true
-    void ctx
-      .rest<{ sources: RecordRow[] }>('/content/editor-options')
-      .then(value => {
-        if (live) {
-          setSources(value.sources)
-        }
-      })
-      .catch(reason => {
-        if (live) {
-          setError(String(reason))
-        }
-      })
-
-    return () => {
-      live = false
-    }
-  }, [ctx])
 
   const check = async () => {
     try {
@@ -88,37 +67,7 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
           }}
         />
       </details>}
-      <details>
-        <summary>原创与来源</summary>
-        <label className="my-3 block text-sm">
-          <input
-            checked={draft.original}
-            disabled={draft.origin.kind !== 'original'}
-            onChange={event => controller.edit({ original: event.target.checked })}
-            type="checkbox"
-          />{' '}
-          我确认这是一篇本人原创手稿
-        </label>
-        {draft.origin.kind !== 'original' && <p className="text-xs">此稿派生自已有内容，保留原稿依据及权限约束。</p>}
-        <div className="max-h-60 overflow-auto">
-          {sources.map(source => (
-            <label className="block text-sm" key={source.id}>
-              <input
-                checked={draft.source_ids.includes(source.id)}
-                onChange={event =>
-                  controller.edit({
-                    source_ids: event.target.checked
-                      ? [...draft.source_ids, source.id]
-                      : draft.source_ids.filter(id => id !== source.id)
-                  })
-                }
-                type="checkbox"
-              />
-              {String(source.title || source.id)}
-            </label>
-          ))}
-        </div>
-      </details>
+      <WritingSources controller={controller} ctx={ctx} preview={preview} />
       <details>
         <summary>正文图片与封面选择</summary>
         {current.asset_ids.map(id => (

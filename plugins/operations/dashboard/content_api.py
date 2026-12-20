@@ -8,10 +8,10 @@ router = APIRouter(prefix='/content')
 
 
 @router.get('/editor-options')
-def options():
-    from ..content_library import editor_options
-    with Store().connection() as db:
-        return editor_options(db, {})
+def options(draft_id: str = "", from_content: str = "", from_revision: str = ""):
+    from ..writing_drafts import editor_choices
+    from .request_errors import checked_resource
+    return checked_resource(lambda: editor_choices(Store(), draft_id, from_content, from_revision))
 
 
 @router.post('/{identity}/generate-cover')

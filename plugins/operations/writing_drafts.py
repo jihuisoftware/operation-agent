@@ -186,6 +186,25 @@ def archive(store, identity, body):
         return remember(db, receipt, digest, acknowledgment(data))
 
 
+def editor_choices(store, draft_id, from_content, from_revision):
+    from .content_library import editor_options
+    from .writing_origin import initial, source_selection
+
+    with store.connection() as db:
+        db.execute("BEGIN")
+        if draft_id:
+            draft = read(db, draft_id)
+        elif from_content:
+            draft = initial(db, {"from_content": from_content, "from_revision": from_revision})
+        else:
+            return editor_options(db, {})
+        selected, required = source_selection(db, draft)
+        choices = editor_options(db, {"source_ids": selected})
+        available = {row["id"] for row in choices["sources"]}
+        return {**choices, "required_source_ids": required,
+                "missing_source_ids": [key for key in selected if key not in available]}
+
+
 def start(store, content_id):
     from .writing_origin import initial
     with store.connection() as db:
@@ -228,6 +247,7 @@ def detail(store, identity):
     with store.connection() as db:
         data = read(db, identity)
         destination = target(db, data)
+    checked = preview(store, data)
     data.pop('source_evidence', None)
-    return {**data, 'policy_version': store.policy()[0], 'preview': preview(store, data),
+    return {**data, 'policy_version': store.policy()[0], 'preview': checked,
             'submission_target': destination}

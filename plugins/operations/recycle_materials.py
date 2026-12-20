@@ -146,13 +146,17 @@ def references(db, kind, keys):
     draft_matches = 0
     if kind in ("source", "asset"):
         # Working drafts keep images inside the editor document, plus a separate cover.
-        condition = (
-            matches("c.data")
-            if kind == "source"
-            else """EXISTS(
+        if kind == "source":
+            # A working copy can uncheck an inherited source, but submission
+            # still depends on it. Count the draft just once if both match.
+            inherited = matches("json_extract(c.data,'$.source_evidence')")
+            condition = f"""({matches('c.data')} OR
+                (json_extract(c.data,'$.origin.kind')='derived' AND {inherited}))"""
+            param = param * 2
+        else:
+            condition = """EXISTS(
             SELECT 1 FROM json_tree(c.data) x WHERE x.key IN ('assetId','cover_asset_id')
             AND x.value IN (SELECT value FROM json_each(?)))"""
-        )
         draft_matches = db.execute(
             """SELECT count(*) FROM objects c WHERE c.kind='writing_draft'
              AND coalesce(json_extract(c.data,'$.archived'),0)=0 AND """

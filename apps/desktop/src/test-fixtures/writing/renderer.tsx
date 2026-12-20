@@ -22,7 +22,7 @@ const initial: Draft = {
   title: '我的 Agent 开发笔记',
   document: { type: 'doc', content: [{ type: 'paragraph' }] },
   document_version: 1,
-  source_ids: [],
+  source_ids: ['active', 'retired'],
   original: true,
   cover_asset_id: '',
   revision: 1,
@@ -89,8 +89,9 @@ const ctx = {
       }
     }
 
-    if (path === '/content/editor-options') {
-      return { sources: [] }
+    if (path === '/content/editor-options?draft_id=fixture') {
+      return { sources: [{ id: 'active', title: '已核实的资料' }],
+        missing_source_ids: state.draft.source_ids.filter(id => id === 'retired') }
     }
 
     if (path.endsWith('/preview')) {

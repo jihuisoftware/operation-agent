@@ -48,6 +48,17 @@ def source_evidence(db, data):
     return evidence(parent or {})
 
 
+def required_sources(db, data):
+    if data["origin"]["kind"] != "derived":
+        return []
+    return source_evidence(db, data).get("source_ids", [])
+
+
+def source_selection(db, data):
+    required = required_sources(db, data)
+    return list(dict.fromkeys([*required, *data["source_ids"]])), required
+
+
 def initial(db, body):
     from .writing_drafts import read, fields
     if body.get('copy_from'):
@@ -93,6 +104,9 @@ def prepare(db, data, body):
     mode = body.get('mode')
     if mode not in (None, 'new', 'update'):
         raise ValueError('提交方式无效')
+    # An explicit update can point at a newer parent with different citations.
+    # Retain the evidence of the version this draft was actually based on too.
+    data["source_ids"], _ = source_selection(db, data)
     if mode == 'new' or destination['state'] == 'new':
         if mode == 'update':
             raise DraftConflict('此草稿只能作为新文章提交')

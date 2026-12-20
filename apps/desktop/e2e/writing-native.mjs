@@ -58,6 +58,14 @@ try {
   console.log('composition text retained')
   await page.getByRole('button', { name: '保存草稿 ⌘S' }).click()
   await expect(page.locator('main > header [role=status]')).toHaveText('已保存')
+  const references = page.getByText('原创与来源', { exact: true })
+  await references.click()
+  await expect(page.getByRole('checkbox', { name: '已核实的资料' })).toBeChecked()
+  await page.getByRole('button', { name: '移除 1 条失效引用' }).click()
+  await page.getByRole('button', { name: '保存草稿 ⌘S' }).click()
+  await expect.poll(() => page.evaluate(() => globalThis.writingFixture.draft.source_ids)).toEqual(['active'])
+  await references.click()
+  await editor.click()
   await page.getByRole('button', { name: '加粗', exact: true }).click()
   await page.keyboard.insertText('加粗内容')
   await expect(editor.locator('strong')).toContainText('加粗内容')
@@ -84,15 +92,15 @@ try {
   await page.getByRole('button', { name: '保存草稿 ⌘S' }).click()
   await editor.locator('p').last().click()
   await editor.evaluate(element => {
-    const transfer = new DataTransfer()
+    const transfer = new globalThis.DataTransfer()
     transfer.setData('text/html', '<p>粘贴内容<img src="https://example.invalid/external.png"></p>')
-    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    element.dispatchEvent(new globalThis.ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
   })
   await expect(editor).toContainText('粘贴图片待导入')
   expect(externalRequests).toEqual([])
   await editor.getByRole('button', { name: '移除', exact: true }).click()
   await page.evaluate(() => {
-    window.writingFixture.offline = true
+    globalThis.writingFixture.offline = true
   })
   await page.getByLabel('稿件标题').fill('离线恢复稿件')
   await page.getByRole('button', { name: '保存草稿 ⌘S' }).click()
@@ -101,11 +109,12 @@ try {
   await page.reload()
   console.log('reloaded')
   await expect(page.getByLabel('稿件标题')).toHaveValue('离线恢复稿件')
+  await expect.poll(() => page.evaluate(() => globalThis.writingFixture.draft.source_ids)).toEqual(['active'])
   await expect(page.locator('main > header [role=status]')).toHaveText('已保存')
   await expect(editor.locator('table')).toBeVisible()
   await expect(editor).toContainText('中文输入测试')
   console.log('composition text retained')
-  await page.evaluate(() => window.recoveryProbe())
+  await page.evaluate(() => globalThis.recoveryProbe())
   await page.getByText('生成杂志组图 · AI 主视觉与信息图', { exact: true }).click()
   await page.getByRole('button', { name: '生成整套图文', exact: true }).click()
   await expect(page.getByText('1. 可靠的 Agent', { exact: true })).toBeVisible()
@@ -114,18 +123,18 @@ try {
   await expect(editor).toContainText('中文输入测试')
   expect(
     await page.evaluate(() =>
-      window.writingFixture.calls.some(path => path.endsWith('/submit') || path.endsWith('/approve'))
+      globalThis.writingFixture.calls.some(path => path.endsWith('/submit') || path.endsWith('/approve'))
     )
   ).toBe(false)
   await page.screenshot({ path: tmp + '/writing.png', fullPage: true })
   await page.evaluate(() => {
-    window.writingFixture.draft.submission_target = { state: 'changed', title: '初稿', revision: 'v2' }
+    globalThis.writingFixture.draft.submission_target = { state: 'changed', title: '初稿', revision: 'v2' }
   })
   await page.getByRole('button', { name: '提交审核', exact: true }).click()
   await expect(page.getByRole('button', { name: '确认更新原文章' })).toBeVisible()
   await page.getByRole('button', { name: '继续编辑' }).click()
   await page.evaluate(() => {
-    window.writingFixture.draft.submission_target = { state: 'missing' }
+    globalThis.writingFixture.draft.submission_target = { state: 'missing' }
   })
   await page.getByRole('button', { name: '提交审核', exact: true }).click()
   await expect(page.getByText(/原文章已删除/)).toBeVisible()
@@ -138,7 +147,7 @@ try {
   await page.keyboard.insertText('长文'.repeat(50000))
   await page.getByRole('button', { name: '保存草稿 ⌘S' }).click()
   await expect(page.locator('main > header [role=status]')).toHaveText('已保存')
-  const longText = await page.evaluate(() => window.writingFixture.draft.document.content[0].content[0].text.length)
+  const longText = await page.evaluate(() => globalThis.writingFixture.draft.document.content[0].content[0].text.length)
   expect(longText).toBe(100000)
   console.log('100000 characters edit/save ms:', Date.now() - started)
   console.log(
@@ -148,6 +157,7 @@ try {
         '格式与表格',
         '保存',
         '离线恢复',
+        '移除失效引用，重载后保留有效来源',
         '关闭页面重载',
         '多窗口及 Profile 恢复隔离',
         '图片上传、拖动与外链粘贴占位',
