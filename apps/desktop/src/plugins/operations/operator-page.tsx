@@ -22,6 +22,7 @@ interface Overview extends BusinessCard {
     day: string
     topic: string
     judgment: string
+    superseded?: boolean
     next_action: string
     reconsider_if: string
     evidence: { name: string; value: number; unit?: string }[]
@@ -46,9 +47,14 @@ function WeeklySummary({ data }: { data: Overview }) {
               <h3>
                 {week.day} · {week.topic}
               </h3>
-              <p>{week.judgment}</p>
-              <p>下一步 {week.next_action}</p>
-              <p>调整条件 {week.reconsider_if}</p>
+              {week.superseded && <p className="font-medium">指标已更新，本周判断已停用</p>}
+              <p>{week.superseded && '原判断 · '}{week.judgment}</p>
+              {!week.superseded && (
+                <>
+                  <p>下一步 {week.next_action}</p>
+                  <p>调整条件 {week.reconsider_if}</p>
+                </>
+              )}
               <p className="text-muted-foreground">
                 依据 {week.evidence.map(e => e.name + ' ' + e.value + (e.unit || '')).join('、')}
               </p>

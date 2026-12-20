@@ -193,7 +193,7 @@ def test_pilot_quota_and_notification_delivery(shop):
 
 
 @pytest.mark.parametrize("overlap", [False, True])
-def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_path, overlap):
+def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_path, overlap, monkeypatch):
     from plugins.operations.operator_experiments import lessons
     from plugins.operations.planning.readings import Decision
 
@@ -238,7 +238,7 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
     def after(n):
         return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
-    for n in (7, 14):
+    def review(n):
         for key, value in (("base", 8), ("new", 2)):
             shop.put(
                 "metric",
@@ -261,6 +261,10 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
         assert len(due) == 1
         response = {"reviews": [{"id": item["id"], "conclusion": "相反的模型判断", "metric_ids": ["未提供"]}]}
         operator_planning.apply(shop, after(n), [], [], {}, decision=Decision(metrics, due, response))
+        return due
+
+    review(7)
+    due = review(14)
     if overlap:
         assert not lessons(shop, after(15))
         assert due[0]["comparisons"] == []
@@ -278,6 +282,40 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
         )
     assert "避免重复" in reviewed["conclusion"]
     assert set(reviewed["metric_ids"]) == {"new14", "base14"}
+
+    from plugins.operations import service
+
+    correction = {
+        "day": after(14), "name": "咨询", "value": 12, "definition": "一周咨询",
+        "account_id": "me", "window_hours": 168, "content_id": "new", "platform": "xiaohongshu",
+        "id": "corrected", "source": "手动核对", "surface": "app", "unit": "次",
+        "observed_at": after(14) + "T15:00:00Z",
+    }
+
+    def fail_save(*args):
+        raise RuntimeError("无法更新复盘")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(operator_memory, "save", fail_save)
+        with pytest.raises(RuntimeError, match="无法更新复盘"):
+            service.add_record(shop, "metric", correction)
+    assert lesson in lessons(shop, after(15))
+    assert "metric:corrected" not in {r["id"] for r in shop.objects("metric")}
+    service.add_record(shop, "metric", correction)
+    assert not lessons(shop, after(15))
+    with shop.workspace.connection() as db:
+        revised, = operator_memory.records(db, shop.scope["business_id"], "experience")
+        assert revised["status"] == "adopted" and revised["trial_task_id"] == task
+        assert revised["observations"][-1]["superseded"] and revised["guidance"] == "observe"
+        assert revised["observations"][0] == reviewed["observations"][0]
+        assert reviewed in operator_memory.records(db, shop.scope["business_id"], "experience_version")
+
+    review(21)
+    assert not lessons(shop, after(22))
+    review(28)
+    resumed, = lessons(shop, after(29))
+    assert resumed["guidance"] == "avoid"
+    assert [s["day"] for s in resumed["observations"]] == [after(21), after(28)]
 
 
 def test_failed_tasks_trigger_review_even_when_model_requests_auto(shop):
@@ -502,7 +540,16 @@ def test_manual_platform_receipt_binds_domain_revision_and_campaign(shop, monkey
         platform_trials.record(shop, draft["id"], {**timed, "revision": saved["revision"],
                                                   "observed_at": day + "T09:00:00+08:00"})
     app = {**timed, "revision": saved["revision"], "surface": "app", "observed_at": day + "T09:10:00+08:00", "value": 5}
+    from plugins.operations.planning.readings import Decision
+
+    weekly = {"judgment": "收藏", "next_action": "跟踪", "reconsider_if": "变化",
+              "metric_ids": [saved["measurements"][-1]["id"]]}
+    metrics = operator_planning.inputs(shop, day)[2]
+    operator_planning.apply(shop, day, [], [], {}, decision=Decision(metrics, [], {"weekly": weekly}))
     saved = platform_trials.record(shop, draft["id"], app)
+    with shop.workspace.connection() as db:
+        week, = operator_memory.records(db, shop.scope["business_id"], "weekly")
+        assert week["superseded"] and week["evidence"][0]["value"] == 3
     assert saved["measurements"][-1]["observed_at"] == day + "T01:10:00Z"
     assert saved["measurements"][-1]["surface"] == "app"
     from plugins.operations import business_strategy

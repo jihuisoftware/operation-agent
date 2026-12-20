@@ -1,0 +1,81 @@
+"""Retire advice when an import changes a cited reading. Keep the original comparisons."""
+
+import json
+
+from .metric_basis import basis
+from .metric_samples import instant
+
+
+def _replaces(original, incoming, key):
+    if basis(original) != key or original.get("day") != incoming["day"]:
+        return False
+    post = incoming.get("publication_key")
+    if original["content_id"] != incoming["content_id"] and not (post and post == original.get("publication_key")):
+        return False
+    prior, latest = instant(original.get("observed_at")), instant(incoming.get("observed_at"))
+    if prior == latest:
+        return original.get("value") != incoming.get("value")
+    return bool(latest and (not prior or latest > prior))
+
+
+def _candidates(db, scope, day):
+    rows = db.execute(
+        """SELECT kind,data FROM directory.resources
+           WHERE business_id=? AND kind IN ('experience','weekly')
+             AND json_extract(data,'$.topic_id')=?
+             AND ((kind='weekly' AND json_extract(data,'$.day')>=?
+                   AND json_extract(data,'$.superseded') IS NULL)
+               OR (kind='experience' AND json_extract(data,'$.last_review')>=?
+                   AND json_array_length(data,'$.observations')>0))""",
+        (scope["business_id"], scope["id"], day, day),
+    )
+    for kind, raw in rows:
+        item = json.loads(raw)
+        if kind == "weekly":
+            ids = set(item.get("metric_ids", [])) or {
+                r["id"] for r in item["evidence"] if r.get("day") == day and r.get("id")
+            }
+        else:
+            ids = {key for sample in item["observations"] if not sample.get("superseded")
+                   for key in sample.get("metric_ids", [])}
+        if ids:
+            yield kind, item, ids
+
+
+def _retire_trial(db, business, item, replaced):
+    from .operator_memory import save
+
+    samples = item["observations"]
+    for sample in samples:
+        if replaced.intersection(sample.get("metric_ids", [])):
+            sample["superseded"] = True
+    if any(s.get("superseded") for s in samples[-2:]):
+        item.update(guidance="observe", outcome="指标已更新，待重新验证")
+    item["revision"] += 1
+    save(db, business, "experience", item)
+
+
+def retire_advice(store, db, incoming):
+    """Run inside the successful metric insert, including operator-reported trials."""
+    key = basis(incoming)
+    if not key or not incoming.get("day") or not store.workspace:
+        return
+    rows = list(_candidates(db, store.scope, incoming["day"]))
+    if not rows:
+        return
+    cited = {ref for _, _, ids in rows for ref in ids}
+    originals = db.execute(
+        "SELECT id,data FROM objects WHERE kind='metric' AND id IN (SELECT value FROM json_each(?))",
+        (json.dumps(list(cited)),),
+    )
+    replaced = {ref for ref, raw in originals if _replaces(json.loads(raw), incoming, key)}
+    business = store.scope["business_id"]
+    for kind, item, ids in rows:
+        if not replaced.intersection(ids):
+            continue
+        if kind == "experience":
+            _retire_trial(db, business, item, replaced)
+        else:
+            # Preserve the issue date and sort order. An older week must not become the latest.
+            db.execute("""UPDATE directory.resources SET data=json_set(data,'$.superseded',json('true'))
+                          WHERE business_id=? AND kind='weekly' AND id=?""", (business, item["id"]))

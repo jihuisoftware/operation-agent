@@ -68,11 +68,13 @@ def decision_pass(store, policy, day, *, initial):
         prior = [
             json.loads(r[0])
             for r in db.execute(
-                "SELECT data FROM resources WHERE business_id=? AND kind='weekly' AND json_extract(data,'$.topic_id')=? "
+                "SELECT json_remove(data,'$.metric_ids') FROM resources WHERE business_id=? AND kind='weekly' AND json_extract(data,'$.topic_id')=? "
                 "AND json_extract(data,'$.day')<=? ORDER BY created DESC LIMIT 1",
                 (store.scope["business_id"], store.scope["id"], day),
             )
         ]
+    if prior and prior[0].get("superseded"):
+        prior = []
     if prior:
         data["weekly_direction"] = prior[0]
     from .login_status import catalog

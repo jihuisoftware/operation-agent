@@ -58,6 +58,8 @@ def _consistent(observations):
     if len(observations) < 2:
         return False
     first, second = observations[-2:]
+    if first.get("superseded") or second.get("superseded"):
+        return False
     hours = first.get("window_hours")
     if type(hours) is not int or not 1 <= hours <= date.max.toordinal() * 24:
         return False

@@ -17,10 +17,10 @@ it('distinguishes historical, date-only and timed trial evidence from the review
   const last = '2026-12-10T16:00:01Z'
 
   const row = { ...draft, created: draft.trial_started, category: '内容实验', statement: '换成问句标题',
-    status: 'observing', assets: [], evidence: [], observations: [
+    status: 'observing', assets: [], evidence: [], conclusion: '避免重复', observations: [
       { ...base, day: '2026-11-27' },
       { ...base, day: '2026-12-04', sample_times: null },
-      { ...base, day: '2026-12-11', sample_times: { first, last } },
+      { ...base, day: '2026-12-11', sample_times: { first, last }, superseded: true },
       { ...base, day: '2026-12-18', sample_times: { first: '2026-12-17T14:00:00Z', last: '2026-12-17T14:00:00Z' } }
     ] }
 
@@ -29,6 +29,8 @@ it('distinguishes historical, date-only and timed trial evidence from the review
   expect(screen.getByText('仅按经营日期核对')).toBeTruthy()
   expect(Array.from(container.querySelectorAll('time'), el => el.dateTime)).toEqual([first, last, '2026-12-17T14:00:00Z'])
   expect(screen.getByText(/复盘于 2026-12-11/)).toBeTruthy()
+  expect(screen.getByText(/本期不再用于改排/)).toBeTruthy()
+  expect(screen.getByText('原复盘（指标已更新） · 避免重复')).toBeTruthy()
 })
 
 it('binds the publication to an account and collects the observation length independently of its definition', () => {

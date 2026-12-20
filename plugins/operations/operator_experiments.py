@@ -173,6 +173,7 @@ def weekly(store, db, day, metrics, proposal):
     week = date.fromisoformat(day).isocalendar()[:2]
     business = store.scope["business_id"]
     key = identity("weekly", week, store.scope["id"])
+    citations = list(dict.fromkeys(refs))
     if db.execute(
         "SELECT 1 FROM directory.resources WHERE business_id=? AND kind='weekly' AND id=?",
         (business, key),
@@ -188,8 +189,9 @@ def weekly(store, db, day, metrics, proposal):
             "topic_id": store.scope["id"],
             "topic": store.scope["name"],
             **{k: proposal[k][:500] for k in fields},
+            "metric_ids": citations,
             "evidence": [{field: value for field, value in material[k].items() if field != "publication_key"}
-                         for k in dict.fromkeys(refs[:6])],
+                         for k in citations[:6]],
         },
     )
 
@@ -230,6 +232,9 @@ def report_lines(store, day):
                 for s in topic["signals"] if s.get("window_hours") and s.get("value") is not None
             )
     for item in decisions:
+        if item.get("superseded"):
+            lines.append("本周判断的指标已更新，原建议已停用")
+            continue
         lines.extend(
             [
                 f"本周判断　{item['judgment']}",
@@ -238,7 +243,9 @@ def report_lines(store, day):
             ]
         )
     for item in observations[:6]:
-        lines.append(f"复盘　{item['statement']} · {item['conclusion']}")
+        changed = any(s.get("superseded") for s in item.get("observations", [])[-2:])
+        conclusion = "指标已更新，待重新验证" if changed else item["conclusion"]
+        lines.append(f"复盘　{item['statement']} · {conclusion}")
     return lines
 
 

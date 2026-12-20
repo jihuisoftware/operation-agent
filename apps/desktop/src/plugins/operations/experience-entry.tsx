@@ -17,6 +17,7 @@ interface TrialObservation {
   account_id?: string
   platform?: string
   sample_times?: SampleRange | null
+  superseded?: boolean
 }
 
 export interface Experience {
@@ -147,6 +148,8 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
 }
 
 function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
+  const revised = row.observations?.slice(-2).some(sample => sample.superseded)
+
   return (
     <>
       {row.observations?.map(sample => (
@@ -156,6 +159,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
           {sample.unit}
           {sample.samples && ` · 试验 / 对照 ${sample.samples.join(' / ')} 篇`}
           {sample.missing !== undefined && ` · 缺失 ${sample.missing} 篇`}
+          {sample.superseded && <strong> · 已有补录，本期不再用于改排</strong>}
           <span className="block text-xs text-muted-foreground"><TrialTimes times={sample.sample_times} /></span>
         </p>
       ))}
@@ -186,7 +190,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
         </p>
       ))}
       {row.review_on && <p>复盘日期 {row.review_on}</p>}
-      {row.conclusion && <p>本轮复盘 · {row.conclusion}</p>}
+      {row.conclusion && <p>{revised ? '原复盘（指标已更新）' : '本轮复盘'} · {row.conclusion}</p>}
     </>
   )
 }

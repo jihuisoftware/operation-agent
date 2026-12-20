@@ -358,6 +358,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
         weekly = {}
         for w in weeks:
             if not day or w["day"] <= day:
+                w.pop("metric_ids", None)
                 weekly.setdefault(w["topic_id"], w)
 
     return {

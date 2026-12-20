@@ -96,3 +96,57 @@ def test_debug_future_and_duplicate_imports_do_not_evict_or_invalidate_evidence(
     operator_research.study(store, store.policy()[1], day)
     assert [r["id"] for r in operator_planning.inputs(store, day)[2]] == ["metric:browser"]
     assert cards(store)["topics"]["instruction"] == "写门店时间"
+
+
+@pytest.mark.parametrize(("changes", "stale"), [
+    ({"value": 0}, True),
+    ({"value": None, "observed_at": "04:00:00Z"}, True),
+    ({"value": 6, "observed_at": "04:00:00Z"}, True),
+    ({"value": 1, "observed_at": "02:59:59Z"}, False),
+    ({"value": 6}, False),
+    ({"account_id": "another", "value": 9}, False),
+    ({"window_hours": 12, "value": 9}, False),
+    ({"publication_id": "another", "value": 9}, False),
+    ({"debug_id": "debug", "value": 9}, False),
+    ({"visibility": "private", "value": 9}, False),
+])
+def test_late_import_only_retires_weekly_advice_based_on_the_changed_reading(plan, monkeypatch, changes, stale):
+    from plugins.operations import operator_experiments, operator_plan
+
+    store, day, _ = plan
+    service.add_record(store, "metric", reading(day))
+    task = cards(store)["topics"]
+    monkeypatch.setattr(model, "generate", lambda *_: {"weekly": proposal(task)["weekly"]})
+    operator_research.study(store, store.policy()[1], day)
+    original, = saved(store, "weekly")
+    args = {"observed_at": "11:00:00+08:00", **changes}
+    args["observed_at"] = day + "T" + args["observed_at"]
+    service.add_record(store, "metric", reading(day, id="phone", content_id="phone-copy", surface="app", **args))
+    week, = operator_plan.snapshot(store.workspace, store.scope["business_id"], day)["weekly"]
+    assert week["evidence"] == original["evidence"] and week["judgment"] == original["judgment"]
+    assert bool(week.get("superseded")) == stale
+    assert ("咨询增加" in str(operator_experiments.report_lines(store, day))) != stale
+    prompts = []
+
+    def decide(_store, _policy, _day, _instruction, data):
+        prompts.append(data)
+        return {}
+
+    monkeypatch.setattr(model, "generate", decide)
+    operator_research.replan(store, store.policy()[1], day)
+    assert ("weekly_direction" in prompts[0]) != stale
+    assert cards(store)["topics"]["revision"] == task["revision"]
+
+
+def test_weekly_rechecks_citations_beyond_the_six_values_shown_on_screen(plan, monkeypatch):
+    store, day, _ = plan
+    for index in range(7):
+        service.add_record(store, "metric", reading(day, id=str(index), content_id=str(index), publication_id=str(index)))
+    week = proposal(cards(store)["topics"])["weekly"]
+    week["metric_ids"] = [f"metric:{i}" for i in range(7)]
+    monkeypatch.setattr(model, "generate", lambda *_: {"weekly": week})
+    operator_research.study(store, store.policy()[1], day)
+    row, = saved(store, "weekly")
+    assert [r["id"] for r in row["evidence"]] == week["metric_ids"][:6]
+    service.add_record(store, "metric", reading(day, value=0, id="changed", surface="app", publication_id="6"))
+    assert saved(store, "weekly")[0].get("superseded")

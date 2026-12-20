@@ -42,6 +42,18 @@ it('approves only the displayed task revision in the owning topic', async () => 
     })
   )
 })
+it('keeps superseded weekly evidence visible without recommending the old next step', async () => {
+  const rest = vi.fn().mockResolvedValue({ ...card, weekly: [{
+    id: 'old', day: '2026-12-01', topic: '咖啡店', superseded: true, judgment: '咖啡咨询增加',
+    next_action: '增加内容', reconsider_if: '咨询减少', evidence: [{ name: '咨询', value: 6, unit: '次' }]
+  }] })
+
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  expect(await screen.findByText(/指标已更新，本周判断已停用/)).toBeTruthy()
+  expect(screen.getByText(/咖啡咨询增加/)).toBeTruthy()
+  expect(screen.getByText(/咨询 6次/)).toBeTruthy()
+  expect(screen.queryByText(/下一步 增加内容/)).toBeNull()
+})
 it('a stopped business can inspect its plan without authorizing work', async () => {
   const rest = vi.fn().mockResolvedValue({ ...card, active: false })
   render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)

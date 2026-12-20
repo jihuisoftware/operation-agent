@@ -208,11 +208,14 @@ class Store:
         identity = identity or uuid.uuid4().hex
         with self.connection() as db:
             from .folder_files import KINDS, image_record_key, queue
-            if self.workspace and kind in KINDS and kind != 'asset':
-                # Reserve both databases before queue() reads the shared folder binding.
+            if self.workspace and (kind == "metric" or (kind in KINDS and kind != 'asset')):
+                # Reserve both databases before checking advice or the shared folder binding.
                 db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            if changed and kind == "metric":
+                from .metric_corrections import retire_advice
+                retire_advice(self, db, data)
             if changed and kind == "report" and self.workspace and not data.get("debug_id"):
                 from .operator_notices import enqueue
                 enqueue(self, db, "report", [self.scope["id"], identity],
