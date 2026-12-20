@@ -79,6 +79,13 @@ with TestClient(app) as api:
         if 'detail' in request:
             from plugins.operations.action_details import detail
             print(json.dumps(detail(Workspaces().store(),action)))
+        elif 'fresh_comment' in request and comment:
+            store=Workspaces().store()
+            action=store.reserve_action(dict(proposal,target='note:'+'b'*24),1)
+            reply=api.post('/workspaces/worker/poll',json=dict(worker=request['fresh_comment'],
+                 account_id=scope['account'],read_protocol=2,write_protocol=1))
+            assert reply.status_code==200 and action
+            print(json.dumps(dict(action=action,**reply.json())))
         elif 'inspect' in request:
             if 'expire' in request:
                 with store.connection() as db:
@@ -162,6 +169,21 @@ async function race(loss, kind = 'publish') {
     const owner = { connectionId: 'local', profile: 'test', account_id: account, ...command.scope }
     const entry = journal.begin({ ...owner, command_id: command.id, worker, expires: command.expires, guest_id: 1 }, journal.state().epoch)
     receiver = kind === 'comment' ? comments() : platform(command.payload.content)
+    if (loss.startsWith('layout-')) {
+      await chromeCommentDrift(command, worker, send, action, loss, journal, entry)
+      journal.finish(command.id, entry.epoch)
+      if (loss === 'layout-before') {
+        const fresh = await send({ fresh_comment: worker })
+        assert.ok(currentWrite(fresh.command, fresh.read_endpoint))
+        assert.notEqual(fresh.command.id, command.id)
+        assert.notEqual(fresh.command.write_attempt.id, command.write_attempt.id)
+        const next = journal.begin({ ...owner, command_id: fresh.command.id, worker,
+          expires: fresh.command.expires, guest_id: 2 }, journal.state().epoch)
+        await chromeCommentDrift(fresh.command, worker, send, fresh.action, 'layout-recovered', journal, next)
+        journal.finish(fresh.command.id, next.epoch)
+      }
+      return
+    }
     const guest = { getURL: () => location.href, isLoadingMainFrame: () => false }
     const execution = new BrowserExecution(command, guest)
     execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
@@ -264,6 +286,95 @@ async function measurePublished(send, account, worker, action, proof, home) {
   } finally {
     execution.finish()
     window.close()
+  }
+}
+
+async function chromeCommentDrift(command, worker, send, identity, loss, journal, entry) {
+  const { chromium } = await import('@playwright/test')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const after = loss === 'layout-after'
+  const recovered = loss === 'layout-recovered'
+  const requests = []
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', offline: true })
+    const account = '<nav><a href="/user/profile/fixture">我</a></nav>'
+    const search = `<section class="note-item"><a href="/explore/${(recovered ? 'b' : 'a').repeat(24)}">目标笔记</a></section>
+      <script>document.querySelector('.note-item a').onclick = event => {
+        event.preventDefault()
+        history.pushState({}, '', event.currentTarget.href)
+        document.querySelector('section').innerHTML = '<div class="note-detail"><div id="detail-desc">正文</div>' +
+          '<div class="interaction-container"><div class="comments-container"></div><div class="undertake-comment">' +
+          '<textarea class="comment-input"></textarea><button aria-label="${after || recovered ? '发送' : '私信'}">发送</button></div></div></div>'
+        window.received = 0
+        document.querySelector('button').onclick = () => {
+          window.received++
+          document.querySelector('.comments-container').innerHTML =
+            '<div data-comment-id="received"><a href="/user/profile/fixture">作者</a><div class="content"></div></div>'
+          document.querySelector('.content').textContent = document.querySelector('textarea').value
+        }
+      }</script>`
+    await context.route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (request.method() !== 'GET' || url.origin !== 'https://www.xiaohongshu.com' ||
+          !['/explore', '/search_result'].includes(url.pathname)) return route.abort()
+      requests.push(url.pathname)
+      await route.fulfill({ contentType: 'text/html;charset=utf-8', body: account + (url.pathname === '/explore' ? '' : search) })
+    })
+    const page = await context.newPage()
+    const events = new document.defaultView.EventTarget()
+    const guest = {
+      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+      getURL: () => page.url(), isLoadingMainFrame: () => false,
+      executeJavaScript: source => page.evaluate(source),
+      loadURL: async url => {
+        await page.goto(url)
+        events.dispatchEvent(new document.defaultView.Event('did-stop-loading'))
+      }
+    }
+    const api = async (path, body) => {
+      if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
+        policy: { enabled: true, account_id: 'fixture', topic: '练习' } }
+      const [status, reply] = await send({ path, body: withAttempt(command, path, body) })
+      assert.equal(status, 200, JSON.stringify(reply))
+      if (path === '/worker/submit-permit' && !recovered) {
+        assert.equal(after, true)
+        await page.evaluate(() => document.querySelector('button').setAttribute('role', 'button'))
+      }
+      return reply
+    }
+    const execution = new BrowserExecution(command, guest)
+    execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
+    const trace = createBrowserTrace(command, guest, api, worker, execution)
+    const result = await executeBrowser(command, guest, api, undefined, trace, worker, execution)
+    execution.finish()
+    assert.deepEqual(requests, ['/explore', '/search_result'])
+    if (recovered) {
+      assert.equal(result.state, 'confirmed', JSON.stringify(result))
+      assert.equal(result.comment_id, 'received')
+      assert.equal(await page.evaluate(() => window.received), 1)
+      await api('/worker/ack', { id: command.id, worker, result })
+      assert.deepEqual(await send({ inspect: true }),
+        { state: 'confirmed', permits: 1, receipts: 2, charges: 2, active: 0, writes: 2 })
+      console.log('layout-recovered: new target, fresh attempt and permit, one local click and one matching receipt')
+      return
+    }
+    assert.equal(result.error_code, 'COMMENT_LAYOUT_CHANGED', JSON.stringify(result))
+    assert.equal(result.submitted, after)
+    assert.equal(await page.evaluate(() => window.received), 0)
+    await api('/worker/ack', { id: command.id, worker, result })
+    const expected = { state: after ? 'unknown' : 'blocked', permits: Number(after), receipts: 1, charges: 1, active: 0, writes: 1 }
+    assert.deepEqual(await send({ inspect: true }), expected)
+    const { comment_hold } = await send({ detail: true })
+    assert.equal(comment_hold.pending, after)
+    const resume = { path: '/actions/' + identity + '/resume-comments', body: { review: comment_hold.review } }
+    assert.equal((await send(resume))[0], after ? 400 : 200)
+    assert.equal((await send(resume))[0], 400)
+    assert.deepEqual(await send({ inspect: true }), expected)
+    console.log(loss + ': offline Chrome, 2 local GETs, ' + expected.permits + ' permit(s), zero clicks, ' +
+      (after ? 'only reconciliation allowed' : 'reviewed hold released once'))
+  } finally {
+    await browser.close()
   }
 }
 
@@ -428,3 +539,6 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
 
 for (const loss of ['before-click', 'after-click']) await race(loss)
 for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict']) await race(loss, 'comment')
+if (process.argv.includes('--chrome-comment-drift')) {
+  for (const loss of ['layout-before', 'layout-after']) await race(loss, 'comment')
+}

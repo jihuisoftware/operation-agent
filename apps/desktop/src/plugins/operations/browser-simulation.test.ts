@@ -116,6 +116,7 @@ it.each([true, false])('waits for a transient login button before publishing; co
   const test = fixture('success')
   await test.guest.loadURL('https://www.xiaohongshu.com/explore')
   document.querySelector('nav')!.insertAdjacentHTML('beforeend', '<button id="login">登录</button>')
+
   if (restored) { setTimeout(() => document.querySelector('#login')?.remove(), 4000) }
   const pending = executeBrowser(test.command, test.guest, test.api)
   await vi.advanceTimersByTimeAsync(3900)
@@ -133,12 +134,14 @@ it.each([true, false])('reloads an empty reused account page once before publica
   const load = vi.mocked(test.guest.loadURL)
   const navigate = load.getMockImplementation()!
   load.mockClear()
+
   if (!recovered) {
     load.mockImplementation(async url => {
       await navigate(url)
       document.body.replaceChildren()
     })
   }
+
   const pending = executeBrowser(test.command, test.guest, test.api)
   await vi.runAllTimersAsync()
   expect(await pending).toMatchObject(recovered ? { state: 'submitted' } :
@@ -194,9 +197,10 @@ it.each([false, true])('acts on screenshot coordinates and rejects premature sub
   if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) } else { Reflect.deleteProperty(document, 'elementFromPoint') }
 })
 
-it.each([true, false])('submits only once after delayed editor and send readiness; receipt=%s', async receipt => {
+it.each(['confirmed', 'unknown', 'before', 'after'] as const)('checks comment controls on both sides of permission %s', async mode => {
   let url = 'about:blank'
   let sent = 0
+  let permits = 0
   const events = new EventTarget()
 
   const guest = {
@@ -217,12 +221,15 @@ it.each([true, false])('submits only once after delayed editor and send readines
           setTimeout(() => {
             document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><div class="submit" aria-disabled="true">发送</div></div>')
             const submit = document.querySelector<HTMLElement>('.submit')!
+
+            if (mode === 'before') {submit.setAttribute('aria-label', '私信')}
             document.querySelector('textarea')!.addEventListener('input', () => {
               setTimeout(() => submit.removeAttribute('aria-disabled'), 500)
             })
             submit.addEventListener('click', () => {
               sent += 1
-              if (receipt) {
+
+              if (mode === 'confirmed') {
                 document.querySelector('.comments-container')!.insertAdjacentHTML('beforeend', '<div class="comment-item" data-comment-id="new"><a href="https://www.xiaohongshu.com/user/profile/me">我</a><div class="content">有依据的回复</div></div>')
               }
             })
@@ -235,15 +242,38 @@ it.each([true, false])('submits only once after delayed editor and send readines
     executeJavaScript: vi.fn(async (code: string) => (0, eval)(code))
   } as unknown as Guest
 
-  const api = (async () => ({ version: 1, policy: { enabled: true, paused: false, account_id: 'me', topic: '测试' } })) as Api
+  const attempt = { id: 'a'.repeat(32), endpoint_id: 'b'.repeat(32), fence: 1, generation: 1 }
+
+  const api = (async (path: string) => {
+    if (path === '/worker/submit-permit') {
+      permits++
+
+      if (mode === 'after') {document.querySelector('.submit')!.setAttribute('role', 'button')}
+
+      return { ok: true, permit: { id: 'c'.repeat(32), attempt_id: attempt.id, fence: 1, operation: 'comment.create',
+        comment_bound: true, expires: Date.now() / 1000 + 5 } }
+    }
+
+    return { version: 1, policy: { enabled: true, paused: false, account_id: 'me', topic: '测试' } }
+  }) as Api
 
   const result = executeBrowser({ id: 'comment', kind: 'interact', expires: Date.now() / 1000 + 120,
-    payload: { kind: 'comment', policy_version: 1, account_id: 'me', target: 'note:target', text: '有依据的回复',
-      inventory_url: 'https://www.xiaohongshu.com/search_result?keyword=test', item: { url: 'https://www.xiaohongshu.com/explore/target' } } }, guest, api)
+    write_attempt: attempt, comment_protocol: 1, intent: 'comment.create',
+    payload: { kind: 'comment', run_epoch: 1, policy_version: 1, account_id: 'me', target: 'note:target', text: '有依据的回复',
+      inventory_url: 'https://www.xiaohongshu.com/search_result?keyword=test', item: { url: 'https://www.xiaohongshu.com/explore/target' } } }, guest, api, undefined, undefined, 'web')
 
   await vi.runAllTimersAsync()
-  expect(await result).toMatchObject({ state: receipt ? 'confirmed' : 'unknown' })
-  expect(sent).toBe(1)
+
+  if (mode === 'before' || mode === 'after') {
+    expect(await result).toMatchObject({ state: mode === 'after' ? 'unknown' : 'blocked',
+      submitted: mode === 'after', error_code: 'COMMENT_LAYOUT_CHANGED' })
+    expect(sent).toBe(0)
+  } else {
+    expect(await result).toMatchObject({ state: mode })
+    expect(sent).toBe(1)
+  }
+
+  expect(permits).toBe(mode === 'before' ? 0 : 1)
   expect(guest.loadURL).not.toHaveBeenCalledWith('https://www.xiaohongshu.com/explore/target')
 })
 
@@ -255,6 +285,7 @@ it.each(['normal', 'reload', 'stuck', 'switch', 'logout'] as const)('reads three
   let visits = 0
   load.mockImplementation(async url => {
     await navigate(url)
+
     if (!url.endsWith('/notification')) { return }
     visits++
     document.body.innerHTML = `
@@ -264,36 +295,45 @@ it.each(['normal', 'reload', 'stuck', 'switch', 'logout'] as const)('reads three
         <div class="reds-tab-item" id="reaction"><span>赞和收藏</span></div>
         <div class="reds-tab-item" id="follow"><span>新增关注</span></div>
       </div><div class="tabs-content-container">暂无评论</div>`
+
     for (const tab of document.querySelectorAll<HTMLElement>('.reds-tab-item[id]')) {
       tab.onclick = () => {
         if (tab.id === 'reaction' && (mode === 'stuck' || (mode === 'reload' && visits === 1))) { return }
         document.querySelector('.active')!.classList.remove('active')
         tab.classList.add('active')
+
         if (mode === 'switch') { document.querySelector('nav a')!.setAttribute('href', '/user/profile/other') }
+
         if (mode === 'logout') { document.body.insertAdjacentHTML('beforeend', '<div role="dialog">扫码登录</div>') }
         document.querySelector('.tabs-content-container')!.textContent = tab.id === 'reaction' ? '暂无点赞' : '暂无关注'
       }
     }
   })
+
   const api = (async (path: string, body: { source: string }) => {
     if (path !== '/worker/notification-items') { return test.api(path, body) }
     saved.push(body.source)
+
     return { count: 0 }
   }) as Api
+
   const payload = { policy_version: 1, account_id: 'me', kind: 'reply', notification_source: 'reply',
     notification_sources: ['reply', 'reaction', 'follow'] }
+
   const pending = executeBrowser({ ...test.command, kind: 'inbox', payload }, test.guest, api, undefined, undefined, 'desktop')
   await vi.runAllTimersAsync()
   const receipt = await pending
   expect(visits).toBe(mode === 'reload' || mode === 'stuck' ? 2 : 1)
   expect(load.mock.calls.filter(([url]) => url.endsWith('/explore'))).toHaveLength(1)
   expect(test.submissions()).toBe(0)
+
   if (mode === 'switch' || mode === 'logout') {
     expect(receipt).toMatchObject({ state: 'blocked', error_code: mode === 'switch' ? 'ACCOUNT_CHANGED' : 'AUTH_REQUIRED' })
     expect(saved).toEqual(['reply'])
   } else {
     expect(saved).toEqual(mode === 'stuck' ? ['reply', 'follow'] : payload.notification_sources)
     expect(receipt.notification_counts).toEqual(Object.fromEntries(saved.map(source => [source, 0])))
+
     if (mode === 'stuck') { expect(receipt.failures.reaction).toContain('赞和收藏') }
   }
 })
@@ -305,6 +345,7 @@ it.each(['inbox', 'account'] as const)('recovers a missed notification tab click
   let clicks = 0
   load.mockImplementation(async url => {
     await navigate(url)
+
     if (!url.endsWith('/notification')) { return }
     document.body.innerHTML = `
       <nav class="reds-tabs-list">
@@ -316,16 +357,20 @@ it.each(['inbox', 'account'] as const)('recovers a missed notification tab click
         <div class="interaction-hint"><span>回复了你的评论</span></div>
       </div></div>`
     const likes = document.querySelector<HTMLElement>('#likes')!
+
     likes.onclick = () => {
       clicks++
+
       if (clicks === 1) { return }
       document.querySelector('.active')!.classList.remove('active')
       likes.classList.add('active')
       setTimeout(() => { document.querySelector('.interaction-hint span')!.textContent = '赞了你的笔记' }, 2500)
     }
   })
+
   const payload = { policy_version: 1, account_id: 'me', kind: 'reaction', notification_source: 'reaction',
     ...(kind === 'account' ? { resume_probe: true, readonly_inventory: 'notifications' } : {}) }
+
   const pending = executeBrowser({ ...test.command, kind, payload }, test.guest, test.api)
   await vi.runAllTimersAsync()
   const receipt = await pending
@@ -341,6 +386,7 @@ it('stops retrying an unresponsive notification tab without importing the previo
   const attempts: number[] = []
   load.mockImplementation(async url => {
     await navigate(url)
+
     if (!url.endsWith('/notification')) { return }
     document.body.innerHTML = `
       <nav class="reds-tabs-list">
@@ -348,6 +394,7 @@ it('stops retrying an unresponsive notification tab without importing the previo
         <div class="reds-tab-item" id="likes"><span>赞和收藏</span></div>
       </nav>
       <div class="tabs-content-container">暂无评论</div>`
+
     document.querySelector<HTMLElement>('#likes')!.onclick = () => { attempts.push(Date.now()) }
   })
   const payload = { policy_version: 1, account_id: 'me', kind: 'reaction', notification_source: 'reaction' }
@@ -368,19 +415,23 @@ it('reads notifications after an old login pause without resuming publication', 
   const navigate = load.getMockImplementation()!
   load.mockImplementation(async url => {
     await navigate(url)
+
     if (url.endsWith('/explore')) {
       document.body.innerHTML = '<nav><a href="/user/profile/me">我 小明</a></nav><div role="dialog">帮助：登录后可以查看消息</div>'
     } else if (url.endsWith('/notification')) {
       document.body.innerHTML = '<nav class="reds-tabs-list"><div class="reds-tab-item active"><span>评论和 @</span></div></nav><div class="tabs-content-container">暂无评论</div>'
     }
   })
+
   const api = (async () => ({
     version: 1, policy: { enabled: true, paused: false, account_id: 'me' },
     execution_block: { error_code: 'AUTH_REQUIRED', error: '历史发布暂停' }
   })) as Api
+
   const pending = executeBrowser({ ...test.command, kind: 'account', payload: {
     policy_version: 1, account_id: 'me', resume_probe: true, readonly_inventory: 'notifications', notification_source: 'reply'
   } }, test.guest, api)
+
   await vi.runAllTimersAsync()
   expect(await pending).toMatchObject({ state: 'logged_in', account_id: 'me', notification_source: 'reply', items: [] })
   expect(test.submissions()).toBe(0)
@@ -462,6 +513,7 @@ it.each(['search', 'read', 'changed-account'] as const)('collects only in the bo
   const path = '/explore/abc123abc123abc123abc123'
   const events = new EventTarget()
   let url = ''
+
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -471,24 +523,31 @@ it.each(['search', 'read', 'changed-account'] as const)('collects only in the bo
       vi.stubGlobal('location', new URL(url))
       const account = mode === 'changed-account' && next.includes(path) ? 'other' : 'me'
       document.body.innerHTML = `<nav><a href="${home}/user/profile/${account}">我</a></nav>`
+
       if (next.includes('keyword=')) {
         document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${path}?xsec_token=example">笔记</a></section>`)
       } else if (next.includes(path)) {
         document.body.insertAdjacentHTML('beforeend', '<h1 id="detail-title">游戏推荐</h1><div id="detail-desc">笔记正文</div>')
       }
+
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
+
   const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection',
     operation: mode === 'search' ? 'search' : 'read', keyword: '游戏', url: home + path }
+
   const pending = executeBrowser({ id: 'collection', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
   await vi.runAllTimersAsync()
   const result = await pending
 
   if (mode === 'search') { expect(result.urls).toEqual([home + path + '?xsec_token=example']) }
+
   if (mode === 'read') { expect(result).toMatchObject({ title: '游戏推荐', text: '笔记正文', account_id: 'me', url: home + path }) }
+
   if (mode === 'changed-account') { expect(result).toMatchObject({ state: 'blocked', error_code: 'ACCOUNT_CHANGED' }) }
 })
 
@@ -497,6 +556,7 @@ it('opens search cards through the signed search_result link instead of the bare
   const id = 'abc123abc123abc123abc123'
   const events = new EventTarget()
   let url = ''
+
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -505,13 +565,16 @@ it('opens search cards through the signed search_result link instead of the bare
       url = next
       vi.stubGlobal('location', new URL(url))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+
       if (next.includes('keyword=')) {
         document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/explore/${id}">封面</a><a href="${home}/search_result/${id}?xsec_token=signed&xsec_source=">笔记</a></section>`)
       }
+
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
+
   const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
   const pending = executeBrowser({ id: 'collection-search', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
@@ -527,6 +590,7 @@ it('reports one restricted note and returns to the search page instead of parkin
   const search = `${home}/search_result?keyword=%E6%B8%B8%E6%88%8F`
   const events = new EventTarget()
   let url = ''
+
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -535,6 +599,7 @@ it('reports one restricted note and returns to the search page instead of parkin
       url = next
       vi.stubGlobal('location', new URL(url))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+
       if (next.includes(`/search_result/${id}`)) {
         url = `${home}/404?source=/404/sec_x?redirectPath=${encodeURIComponent(`${home}/explore/${id}`)}&error_code=300031&error_msg=${encodeURIComponent('当前笔记暂时无法浏览')}`
         vi.stubGlobal('location', new URL(url))
@@ -542,13 +607,17 @@ it('reports one restricted note and returns to the search page instead of parkin
       } else if (next.includes('keyword=')) {
         document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/search_result/${id}?xsec_token=signed">笔记</a></section>`)
       }
+
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
+
   const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
+
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'read',
     url: `${home}/search_result/${id}?xsec_token=signed`, fallback_url: search }
+
   const pending = executeBrowser({ id: 'collection-read', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
   await vi.runAllTimersAsync()
   const result = await pending
@@ -562,6 +631,7 @@ it('treats a search page that lands on the platform 404 as a retrieval outage, n
   const home = 'https://www.xiaohongshu.com'
   const events = new EventTarget()
   let url = ''
+
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -570,15 +640,18 @@ it('treats a search page that lands on the platform 404 as a retrieval outage, n
       url = next
       vi.stubGlobal('location', new URL(url))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+
       if (next.includes('keyword=')) {
         url = `${home}/404?source=/404/sec_search&error_code=300031`
         vi.stubGlobal('location', new URL(url))
         document.body.innerHTML += '<div class="error-page">当前内容暂时无法浏览</div>'
       }
+
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
+
   const api = (async () => ({ version: 1, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
   const pending = executeBrowser({ id: 'collection-search-404', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
@@ -596,6 +669,7 @@ it.each(['unsigned', 'delayed', 'loading', 'logout', 'paused'] as const)('handle
   const events = new EventTarget()
   let url = ''
   let held = false
+
   const guest = {
     getURL: () => url,
     addEventListener: events.addEventListener.bind(events),
@@ -604,20 +678,26 @@ it.each(['unsigned', 'delayed', 'loading', 'logout', 'paused'] as const)('handle
       url = next
       vi.stubGlobal('location', new URL(url))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
+
       if (mode !== 'loading' && next.includes('keyword=')) {
         document.body.insertAdjacentHTML('beforeend', `<section class="note-item"><a href="${home}/explore/${id}">封面</a></section>`)
       }
+
       events.dispatchEvent(new Event('did-stop-loading'))
     },
     executeJavaScript: async (code: string) => (0, eval)(code)
   } as Guest
+
   const api = (async () => ({ version: 1, web_held: held, policy: { enabled: true, account_id: 'me', modules: { research: true } } })) as Api
   const payload = { policy_version: 1, account_id: 'me', readonly_inventory: 'xiaohongshu_collection', operation: 'search', keyword: '游戏' }
   const pending = executeBrowser({ id: 'collection-bare-links', kind: 'account', expires: Date.now() / 1000 + 120, payload }, guest, api)
   await vi.advanceTimersByTimeAsync(1000)
   expect(url).toContain('/search_result?keyword=')
+
   if (mode === 'delayed') { document.querySelector('.note-item')!.insertAdjacentHTML('beforeend', `<a href="${signed}">笔记</a>`) }
+
   if (mode === 'logout') { document.body.innerHTML = '<div class="login-container">手机登录 获取验证码</div>' }
+
   if (mode === 'paused') { held = true }
   await vi.runAllTimersAsync()
   const result = await pending

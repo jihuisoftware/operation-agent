@@ -53,24 +53,68 @@ export function xhsCommentDom(payload: Record<string, any>) {
   const value = (editor: HTMLElement) => editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement
     ? editor.value : editor.innerText
 
+  const sendLabel = (label: string) => /^(发送|发布评论|发表评论)$/.test(label)
+
+  const displayed = (element: HTMLElement) => {
+    for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {return false}
+    }
+
+    return true
+  }
+
+  const controlsIn = (area: HTMLElement) => {
+    const selector = '.submit,button,[role="button"],a'
+
+    const candidates = all(selector + ',span', area)
+      .filter(element => sendLabel(text(element)) || sendLabel(element.getAttribute('aria-label')?.trim() || ''))
+
+    // A nested label and its button are one control. A second link or a bare
+    // caption next to a button is not evidence of a single send action.
+    return [...new Set(candidates.map(element => {
+      const owner = element.closest<HTMLElement>(selector)
+
+      if (owner && area.contains(owner)) {return owner}
+      const children = all(selector, element)
+
+      return children.length === 1 ? children[0] : element
+    }))]
+  }
+
+  const controlShape = (editor: HTMLElement, area: HTMLElement, button: HTMLElement) => {
+    const caption = text(button)
+    const label = button.getAttribute('aria-label')?.trim() || ''
+    const role = button.getAttribute('role') || ''
+
+    if (!displayed(button) || !displayed(editor) || !button.matches('.submit,button,[role="button"]') || (role && role !== 'button') ||
+      button.closest('a,form,[form],[formaction],.comment-item,[data-comment-id]') ||
+      button.matches('[type]:not([type="button"])') ||
+      button.querySelector('button,a,[role="button"],.submit') ||
+      (!sendLabel(caption) && !sendLabel(label)) || (caption && !sendLabel(caption)) || (label && !sendLabel(label))) {
+      return ''
+    }
+
+    return [editor.tagName, area.classList.contains('undertake-comment'), button.tagName,
+      button.classList.contains('submit'), role, caption, label].join('|')
+  }
+
   const submission = () => {
     const located = locate()
 
-    if (located.reason) { return { ...located, submit: undefined } }
+    if (located.reason) { return { ...located, submit: undefined, layout: '', drift: false } }
 
-    const candidates = all('.submit,button,[role="button"],a,span', located.area)
-      .filter(element => /^(发送|发布评论|发表评论)$/.test(text(element)) || element.getAttribute('aria-label') === '发送')
-
-    // Prefer the actionable wrapper over its text span; never discard two separate controls.
-    const actionable = candidates.filter(element => element.matches('.submit,button,[role="button"]'))
-    const pool = actionable.length ? actionable : candidates
-    const controls = pool.filter(element => !pool.some(other => other !== element && other.contains(element)))
+    const controls = controlsIn(located.area!)
     const submit = controls[0]
+    const layout = controls.length === 1 ? controlShape(located.editor!, located.area!, submit) : ''
+    const drift = controls.length > 0 && !layout
 
     const reason = value(located.editor!) !== payload.text ? '主动评论发送前文本核对不一致'
-      : oneReason(controls, '主动评论发送控件') || (unavailable(submit) ? '主动评论发送控件暂不可用' : '')
+      : oneReason(controls, '主动评论发送控件') || (drift ? '主动评论发送控件已变化' :
+        unavailable(submit) ? '主动评论发送控件暂不可用' : '')
 
-    return { ...located, reason, submit }
+    return { ...located, reason, submit, layout, drift }
   }
 
   const comments = (root: HTMLElement) => {
@@ -104,7 +148,13 @@ export function xhsCommentDom(payload: Record<string, any>) {
   }
 
   const ready = (submit = false) => {
-    const result = submit ? submission() : locate()
+    if (submit) {
+      const result = submission()
+
+      return { ready: !result.reason, reason: result.reason, comment_drift: result.drift, comment_layout: result.layout }
+    }
+
+    const result = locate()
 
     return { ready: !result.reason, reason: result.reason }
   }
@@ -124,6 +174,10 @@ export function xhsCommentDom(payload: Record<string, any>) {
 
   const commit = () => {
     const found = submission()
+
+    if (payload.comment_layout && payload.comment_layout !== found.layout) {
+      return { comment_drift: true }
+    }
 
     if (found.reason) { throw new Error(found.reason) }
     const current = identifiers(comments(found.root!))

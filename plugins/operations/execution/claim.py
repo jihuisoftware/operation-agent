@@ -63,6 +63,7 @@ def _handover_interlock(store, db, row, payload, intent):
 
 def _admit(store, db, row, payload, intent, version, cfg):
     from ..assistant_settings import compatible
+    from ..browser_failures import COMMENT_DRIFT, COMMENT_PAUSED, comment_hold
     from ..batch_cancellation import cancel_commands, payload_cancelled
     from ..debug_authorization import may_dispatch
     from ..publication_dispatch import admit
@@ -94,6 +95,9 @@ def _admit(store, db, row, payload, intent, version, cfg):
             return False
         if action["kind"] != payload.get("kind"):
             _refuse(store, db, row)
+            return False
+        if comment_hold(db, action["kind"]):
+            _refuse(store, db, row, error=COMMENT_PAUSED, code=COMMENT_DRIFT)
             return False
         if not may_dispatch(store, db, row, action, version, cfg):
             return False

@@ -104,6 +104,25 @@ it('ignores reply and hidden editors, refuses ambiguous send controls and unavai
   expect(xhsReady({ phase: 'interaction', payload })).toMatchObject({ ready: false, unavailable: true })
 })
 
+it.each([
+  '<button aria-label="删除">发送</button>',
+  '<button aria-label="发送">私信</button>',
+  '<div style="opacity:0"><button>发送</button></div>',
+  '<button style="visibility:hidden">发送</button>',
+  '<a href="/messages">发送</a>',
+  '<span>发送</span>',
+  '<button><span>发送</span>并关注</button>',
+  '<button>发送</button><a href="/share">发送</a>',
+  '<div class="submit"><button>发送</button></div>',
+  '<button formaction="/other">发布评论</button>'
+])('rejects unexpected or conflicting send controls before asking for permission %s', html => {
+  document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer)
+  document.querySelector('.submit')!.outerHTML = html
+  const request = { ...payload, ...xhsPage({ operation: 'prepare-interaction', payload }) as object }
+  expect(xhsReady({ phase: 'comment-submit', payload: request })).toMatchObject({ ready: false, comment_drift: true })
+  expect(() => xhsPage({ operation: 'commit-interaction', payload: request })).toThrow()
+})
+
 it('does not bypass a disabled button via its surrounding label and requires stable receipt identity', () => {
   document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><span><button disabled>发送</button></span></div>')
   const request = { ...payload, ...(xhsPage({ operation: 'prepare-interaction', payload }) as Record<string, unknown>) }

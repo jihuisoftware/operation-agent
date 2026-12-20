@@ -50,6 +50,83 @@ def test_unarmed_comment_cannot_report_confirmation(claimed):
     assert store.command(command["id"])["state"] == "running"
 
 
+@pytest.mark.parametrize("armed", [False, True])
+def test_layout_drift_holds_only_comments_across_restart_and_requires_separate_recovery(claimed, armed):
+    from hermes_cli import web_server
+    from starlette.testclient import TestClient
+
+    store, identity, command = claimed
+    if armed:
+        grant(store, command, comment_baseline=BASELINE)
+    ack(store, command, {"state": "unknown" if armed else "blocked",
+                         "error_code": "COMMENT_LAYOUT_CHANGED", "error": "评论入口已变化",
+                         "dispatch_state": "submission_started" if armed else "read_only", "submitted": armed})
+    store = Workspaces().store()
+    assert store.blocked("comment", 1) and not store.blocked("publish", 1)
+    with pytest.raises(ValueError, match="暂停"):
+        store.reserve_action(action(target="note:" + "c" * 24), 1)
+    with store.connection() as db:
+        state = dict(db.execute("SELECT id,state FROM actions"))
+        assert state[identity] == ("unknown" if armed else "blocked")
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == int(armed)
+    url = f"/api/plugins/operations/actions/{identity}"
+    params = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]}
+    with TestClient(web_server.app) as client:
+        resume = url + "/resume-comments"
+        assert client.post(resume, params=params, json={}).status_code in (401, 403)
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+
+        def hold():
+            return client.get(url + "/detail", params=params).json()["comment_hold"]
+
+        if armed:
+            assert hold() == {"pending": True, "review": None}
+            assert client.post(resume, params=params, json={"review": None}).status_code == 400
+            check = client.post(url + "/check", params=params).json()
+            assert store.command(check["command_id"])["kind"] == "verify"
+            assert hold()["pending"]
+            service.resolve_action(store, identity, "confirmed", "原帖确认已有评论")
+        old = hold()
+        assert old["review"] and not old["pending"]
+        policy = store.policy()[1]
+        policy["limits"]["comment"] += 1
+        version = store.configure(policy, 1)
+        assert store.blocked("comment", version)
+        assert client.post(resume, params=params, json={"review": old["review"]}).status_code == 400
+        body = {"review": hold()["review"]}
+        assert client.post(resume, params=params, json=body).status_code == 200
+        assert client.post(resume, params=params, json=body).status_code == 400
+        assert not hold()
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='interact'").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == int(armed)
+        assert db.execute("SELECT count(*) FROM events WHERE kind='capability_recovered'").fetchone()[0] == 1
+    with pytest.raises(ValueError):
+        grant(store, command, comment_baseline=BASELINE)
+    assert store.reserve_action(action(target="note:" + "d" * 24), version)
+    fresh = poll(store)["command"]
+    assert fresh["id"] != command["id"] and fresh["intent"] == "comment.create"
+    grant(store, fresh, comment_baseline={"target": fresh["payload"]["target"], "ids": []})
+
+
+def test_queued_comment_does_not_dispatch_under_a_layout_hold(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = setup(Workspaces())
+    queued = store.reserve_action(action(target=BASELINE["target"]), 1)
+    store.put("block", {"kind": "comment", "version": 1, "error_code": "COMMENT_LAYOUT_CHANGED"})
+    assert not poll(store)["command"]
+    assert action_details.detail(store, queued)["state"] == "blocked"
+
+
+def test_layout_hold_also_blocks_a_comment_already_claimed_before_the_hold(claimed):
+    store, _, command = claimed
+    store.put("block", {"kind": "comment", "version": 1, "error_code": "COMMENT_LAYOUT_CHANGED"})
+    with pytest.raises(ValueError, match="暂停"):
+        grant(store, command, comment_baseline=BASELINE)
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM write_permits").fetchone()
+
+
 @pytest.mark.parametrize("changes", [
     {"target": "note:other"}, {"ids": ["old", "old"]}, {"ids": [""]}, {"ids": [True]},
     {"ids": [str(i) for i in range(201)]}, {"text": "not an identifier"},

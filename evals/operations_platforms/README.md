@@ -357,12 +357,15 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 ```sh
 node evals/operations_platforms/write-attempts.mjs
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics
+node evals/operations_platforms/write-attempts.mjs --chrome-comment-drift
 node evals/operations_platforms/notification-handover.mjs
 node evals/operations_platforms/notification-handover.mjs --web
 scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
 [联测脚本](write-attempts.mjs)在临时工作区创建已审批的测试稿。两个模拟客户端并发调用实际账号轮询，服务端只交付一个写入尝试，另一个客户端能看到占用原因。运行生产版桌面许可校验、主进程持久日志和发布页面脚本。记录 JSDOM 合成发布控件接收的事件数量，不访问外部平台。
+
+`--chrome-comment-drift` 另启本地离线 Chrome，使用合成账号、搜索列表和原帖。每次只响应两个本地 GET 请求。先让发送控件的文字与用途冲突，要求零许可、零点击。原动作独立确认恢复后，换一个目标和写入尝试，核对新许可、一次本地点击和唯一回执。再在返回许可前改变控件角色，要求不点击、只允许核对原结果。每次向实际私有接口提交回执后，用独立的数据库查询核对许可、扣次、动作与租约数量。
 
 在迟到发布回执核对成功后，脚本还会重复请求一次作品读数、重放读取回执，检查只有一条样本，原发布许可及扣次未增加。默认通过 JSDOM 读取。加 `--chrome-metrics` 需要本机已安装 Chrome，使用隔离的离线上下文、合成登录与作品页面和测试策略，运行桌面浏览器执行入口，仅接收两个本地响应的 GET 请求。期望点赞为 0、评论为 27，「1.5万」收藏不入库。真实页面、平台授权和手机原生读数均须独立验证。
 

@@ -37,7 +37,13 @@ interface FinalSnapshot {
   assets: { id: string; name?: string; missing?: boolean }[]
   sources: { id: string; title?: string; url?: string }[]
 }
+interface CommentHold {
+  pending: boolean
+  review: string | null
+}
+
 interface Detail {
+  comment_hold?: CommentHold | null
   web_metrics?: WebMetrics | null
   write_attempts?: WriteHistoryItem[]
   state?: string
@@ -67,6 +73,38 @@ function canRequestCheck(row: RecordRow, detail: Detail) {
 
   return ['unknown', 'submitted'].includes(String(row.state)) ||
     (row.kind === 'publish' && row.state === 'confirmed_not_published')
+}
+
+interface CommentRecoveryProps {
+  hold: CommentHold
+  busy: boolean
+  resume: (review: string) => Promise<void>
+}
+
+function CommentRecovery({ hold, busy, resume }: CommentRecoveryProps) {
+  const [checked, setChecked] = useState(false)
+  const token = hold.review
+
+  return (
+    <div className="space-y-2 rounded border p-3 text-sm">
+      <p className="font-medium">主动评论已暂停</p>
+      {hold.pending && <p>发送控件发生变化。请先核对原评论的结果，未确认前不能恢复。</p>}
+      {!hold.pending && !token && <p>请切回正在运行的原业务后再核对。</p>}
+      {token && (
+        <>
+          <p>如页面仍有异常，请保持暂停。恢复只影响后续任务，原评论不会重发。新任务仍需按计划取得单次许可。</p>
+          <label className="flex items-center gap-2">
+            <input checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} type="checkbox" />
+            已核对原帖的评论输入框和发送控件，确认页面可用
+          </label>
+          <Button disabled={!checked || busy} onClick={() => {
+            setChecked(false)
+            void resume(token)
+          }}>恢复后续主动评论</Button>
+        </>
+      )}
+    </div>
+  )
 }
 
 function IssueSummary({ detail, queueLabel }: { detail: Detail; queueLabel?: string }) {
@@ -125,12 +163,17 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     return () => { active = false; clearInterval(timer) }
   }, [ctx, owner, row.id, row.state, row.result, revision, checking, sampling])
 
-  const check = async () => {
+  const reviewAction = async (review?: string) => {
     setBusy(true)
     setError('')
 
     try {
-      await ctx.rest(`/actions/${row.id}/check`, { method: 'POST', owner })
+      if (review) {
+        await ctx.rest(`/actions/${row.id}/resume-comments`, { method: 'POST', owner, body: { review } })
+      } else {
+        await ctx.rest(`/actions/${row.id}/check`, { method: 'POST', owner })
+      }
+
       setRevision(value => value + 1)
       await refresh()
     } catch (reason) { setError(String(reason)) }
@@ -166,11 +209,15 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
+      {detail.comment_hold && (
+        <CommentRecovery busy={busy || !!loadError} hold={detail.comment_hold}
+          key={detail.comment_hold.review} resume={reviewAction} />
+      )}
       {detail.web_metrics && <PublicationSamples ctx={ctx} identity={row.id} metrics={detail.web_metrics} owner={owner}
         reload={() => setRevision(value => value + 1)} />}
       <WriteHistory items={detail.write_attempts} />
       <div className="flex flex-wrap gap-2">
-        {!publicationQueueLabel && canRequestCheck(row, detail) && <Button disabled={busy || checking} onClick={() => void check()}>立即核对（不重发）</Button>}
+        {!publicationQueueLabel && canRequestCheck(row, detail) && <Button disabled={busy || checking} onClick={() => void reviewAction()}>立即核对（不重发）</Button>}
         {!listOwnsRetry && canRepublish(row, detail) && <Button disabled={busy} onClick={() => void retry()}>重新发布</Button>}
         {detail.issue.kind === 'login' && <Button onClick={() => host.navigate('/accounts')}>处理登录</Button>}
         <Button disabled={busy} onClick={() => void diagnostic()}>导出诊断包</Button>

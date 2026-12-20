@@ -217,3 +217,30 @@ it('separates visual matches from historical references and keeps the manuscript
   expect(screen.getByText(/图片 3 · 仅作人工参考.*局部亮度或颜色差异过大/)).toBeTruthy()
   expect(screen.getByText(/仅作人工参考.*解码像素相同/)).toBeTruthy()
 })
+it('requires a separate review to resume future comments and never repeats the held action', async () => {
+  const rest = vi.fn(async (path: string) => path.endsWith('/resume-comments')
+    ? { result: true }
+    : { ...detail, state: 'blocked', comment_hold: { pending: false, review: 'first' } })
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'old', state: 'blocked', kind: 'comment' }} />)
+  const button = await screen.findByRole('button', { name: '恢复后续主动评论' })
+  expect((button as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox', { name: /已核对原帖的评论输入框和发送控件/ }))
+  fireEvent.click(button)
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/old/resume-comments', expect.objectContaining({
+    method: 'POST', body: { review: 'first' }
+  })))
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/retry'))).toBe(false)
+})
+
+it('only shows reconciliation while the old comment outcome is unknown', async () => {
+  const rest = vi.fn(async () => ({ ...detail, state: 'unknown', can_check_comment: true,
+    comment_hold: { pending: true, review: null } }))
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'old', state: 'unknown', kind: 'comment' }} />)
+  expect(await screen.findByText(/主动评论已暂停/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '恢复后续主动评论' })).toBeNull()
+  expect(screen.getByRole('button', { name: '立即核对（不重发）' })).toBeTruthy()
+})

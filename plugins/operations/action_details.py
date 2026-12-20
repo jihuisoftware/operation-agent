@@ -86,6 +86,7 @@ def comment_issue(tracking, available):
 
 
 def detail(store, identity):
+    from .execution.comment_layout import review
     from .execution.publication_metrics import view as web_metrics
     from .execution.comment_receipts import baseline
     from .execution.writes import history as write_history
@@ -103,6 +104,7 @@ def detail(store, identity):
         pending_comment = row["kind"] == "comment" and row["state"] in {"unknown", "submitted"}
         can_check_comment = pending_comment and baseline(db, row) is not None
         attempts = write_history(db, identity)
+        hold = review(store, db, row) if row["kind"] == "comment" else None
         samples = web_metrics(store, db, identity) if row["kind"] == "publish" else None
         from .publication_attempts import retryable
         can_retry = row['kind'] == 'publish' and row['state'] != 'confirmed_not_published' and retryable(db, dict(row), operator=True)
@@ -126,6 +128,6 @@ def detail(store, identity):
             elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
     return {'state': row['state'], 'can_retry': can_retry, 'can_check_comment': can_check_comment,
-            'issue': explanation, 'tracking': tracking, 'web_metrics': samples,
+            'issue': explanation, 'tracking': tracking, 'web_metrics': samples, 'comment_hold': hold,
             'write_attempts': attempts, 'snapshot': read(store, identity) if row["kind"] == "publish" else None,
             'manual_history': history}

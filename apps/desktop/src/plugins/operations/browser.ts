@@ -188,6 +188,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
           const result = await page('ready', { phase, payload: data })
           reason = result.reason || ''
 
+          if (phase === 'comment-submit' && result.comment_drift) {
+            throw new BrowserExecutionError('主动评论发送控件已变化，已暂停。请在原动作中核对页面和结果后恢复。', 'COMMENT_LAYOUT_CHANGED')
+          }
+
           if (result.unavailable) { throw new BrowserReadinessError(reason, 'PAGE_UNAVAILABLE') }
 
           return result
@@ -347,13 +351,19 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (payload.kind === 'comment') {
       payload.comment_baseline = prepared.comment_baseline
-      await ready('comment-submit')
+      payload.comment_layout = commentLayout(await ready('comment-submit'))
     }
 
     await trace.step('submit_interaction', async () => {
       await check()
 
-      return page('commit-interaction')
+      const result = await page('commit-interaction')
+
+      if (payload.kind === 'comment' && result.comment_drift) {
+        throw new BrowserExecutionError('许可发出后主动评论控件已变化，已暂停。请先核对原结果。', 'COMMENT_LAYOUT_CHANGED')
+      }
+
+      return result
     })
 
     return await trace.step('verify_interaction', () =>
@@ -369,6 +379,14 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
   } catch (error) {
     return failureReceipt(execution, error, receipt, baseline)
   }
+}
+
+function commentLayout(checked: { comment_layout?: string }) {
+  if (!checked.comment_layout) {
+    throw new BrowserExecutionError('无法确认主动评论发送控件，已暂停。', 'COMMENT_LAYOUT_CHANGED')
+  }
+
+  return checked.comment_layout
 }
 
 function failureReceipt(execution: BrowserExecution, error: unknown, receipt: Record<string, any>, baseline: unknown) {

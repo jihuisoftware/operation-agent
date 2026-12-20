@@ -343,7 +343,7 @@ class Store:
                 raise ValueError(error or "运营规则已变更")
             from .browser_failures import active_block
             if active_block(self, db, action['kind'], version):
-                raise ValueError("该能力已暂停，请处理异常并重新保存规则后恢复")
+                raise ValueError("该能力已暂停，请查看原动作记录并按提示恢复")
             day = day or local_day(policy)
             from .analysis_publication import check
             check(db, action, policy, day)
@@ -426,7 +426,7 @@ class Store:
         if payload.get("intake_version",version)!=version:
             raise ValueError("接收范围已变化，请刷新")
         if self.blocked(payload.get("kind", kind), version):
-            raise ValueError("该能力已暂停，请处理异常并重新保存规则后恢复")
+            raise ValueError("该能力已暂停，请查看原动作记录并按提示恢复")
         payload = {**command_context(self), **payload, "policy_version": version}
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -526,12 +526,17 @@ class Store:
             release_account(self, db, identity, worker)
             if self.workspace:
                 db.execute("DELETE FROM operator.submissions WHERE command=?", (identity,))
-            from .browser_failures import should_pause
+            from .browser_failures import should_pause, COMMENT_DRIFT
             if live and should_pause(db, row, result):
                 payload = json.loads(row["payload"])
-                block = {"kind": payload.get("kind", row["kind"]), "version": payload["policy_version"], "error": result.get("error"), "day": local_day(self.policy()[1])}
+                block = {"kind": payload.get("kind", row["kind"]), "version": payload["policy_version"],
+                         "error": result.get("error"), "error_code": result.get("error_code"), "day": local_day(self.policy()[1])}
+                key = f"block:{block['version']}:{block['kind']}"
+                if block["error_code"] == COMMENT_DRIFT:
+                    key = "comment-layout:" + identity
+                    block.update(action_id=row["action_id"], command_id=identity)
                 db.execute("INSERT INTO objects VALUES (?, 'block', ?, ?) ON CONFLICT(id) DO UPDATE SET kind='block',data=excluded.data,created=excluded.created",
-                           (f"block:{block['version']}:{block['kind']}", encoded(block), now_iso()))
+                           (key, encoded(block), now_iso()))
             if row['kind'] == 'verify':
                 from .review_queue import accept
                 accept(db, row, result)
