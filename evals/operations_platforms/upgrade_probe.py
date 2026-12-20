@@ -199,6 +199,9 @@ def exercise(stage, base):
         conflict_checks(stage, workspaces.Workspaces)
     if "--due-publications" in sys.argv[3:]:
         due_checks(stage, workspaces.Workspaces)
+    if "--layout-holds" in sys.argv[3:]:
+        from upgrade_layout import exercise as layout_holds
+        layout_holds(stage, workspaces.Workspaces, enforce)
     receipts = "--share-receipts" in sys.argv[3:]
     if receipts:
         from upgrade_inbox import exercise as inbox

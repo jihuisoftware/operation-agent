@@ -12,6 +12,40 @@ LABELS = {"comment": "主动评论", "publish": "图文发布"}
 SETTLED = ("blocked", "confirmed", "published", "confirmed_not_published", "failed")
 
 
+def _command_guard(name, event):
+    # Older writers do not call require_available. Keep the final check in the
+    # topic database so a rollback cannot turn a policy edit into permission.
+    return f"""
+    CREATE TRIGGER IF NOT EXISTS {name} BEFORE {event} ON commands
+    WHEN NEW.state IN ('queued','running') AND NEW.kind IN ('publish','interact')
+      AND EXISTS (
+        SELECT 1 FROM objects WHERE kind='block' AND (
+          (NEW.kind='publish' AND json_extract(data,'$.kind')='publish'
+             AND json_extract(data,'$.error_code')='{DRIFT["publish"]}')
+          OR (NEW.kind='interact' AND json_extract(NEW.payload,'$.kind')='comment'
+             AND json_extract(data,'$.kind')='comment'
+             AND json_extract(data,'$.error_code')='{DRIFT["comment"]}')))
+    BEGIN
+      SELECT RAISE(ABORT,'页面已变化，该操作已暂停，请回到新版核对原动作');
+    END;
+    """
+
+
+SCHEMA = (
+    _command_guard("layout_hold_queue", "INSERT")
+    + _command_guard("layout_hold_claim", "UPDATE OF state")
+    + f"""
+    CREATE TRIGGER IF NOT EXISTS layout_hold_review BEFORE UPDATE OF kind ON objects
+    WHEN OLD.kind='block' AND NEW.kind='block_recovered'
+      AND json_extract(OLD.data,'$.error_code') IN ('{DRIFT["publish"]}','{DRIFT["comment"]}')
+      AND json_type(NEW.data,'$.layout_reviewed') IS NOT 'true'
+    BEGIN
+      SELECT RAISE(ABORT,'页面已变化，该操作已暂停，不能自动恢复');
+    END;
+    """
+)
+
+
 def summary(db, kind):
     """Find the original action independently of filters, paging and receipt settlement."""
     row = db.execute(
@@ -78,7 +112,8 @@ def resume(store, identity, kind, body):
         if not current["review"] or body != {"review": current["review"]}:
             raise ValueError("请先核对原结果，刷新后重新确认当前主题、账号和页面")
         block = json.loads(hold["data"])
-        block.update(recovered_at=now_iso(), recovery_reason=f"操作员已核对{LABELS[kind]}控件，仅恢复后续任务")
+        block.update(layout_reviewed=True, recovered_at=now_iso(),
+                     recovery_reason=f"操作员已核对{LABELS[kind]}控件，仅恢复后续任务")
         db.execute("UPDATE objects SET kind='block_recovered',data=? WHERE id=?",
                    (json.dumps(block, ensure_ascii=False), hold["id"]))
         store.write_event(db, "capability_recovered", {
