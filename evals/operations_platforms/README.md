@@ -122,6 +122,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --share-receipts
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --draft-sources
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --lesson-board --cancel-reservation
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --teaching-retention
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -150,6 +151,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 第十二条用旧插件创建一份[含失效引用的工作草稿](upgrade_draft.py)，把两份来源中的一份移入回收站。升级后只移除失效引用并保存，回退和再次升级时逐项核对标题、原文、修订号、有效来源和回收站状态。没有创建正式稿件或排期。传入 `--desktop-node` 时从「内容作品 → 草稿」打开实际编辑器，独立进程只核对结果。此场景需要含「移除失效引用」功能的新版。
 
 第十三条用两个独立主题库对照[发放许可前后中断](upgrade_lesson.py)。一个保留已授权未核对的原卡，另一个由原设备明确取消尚未取得许可的领取。切回 v0.3.0 后核对登记和许可数量，再次升级时确认旧编号已失效。重新确认后可以用新编号保存一次。仅在包含取消功能的开发版使用 `--cancel-reservation`，下方留存的早期测试包不支持此项。
+
+第十四条验证[教学记录的回收和彻底删除](upgrade_teaching.py)。新版在独立临时主题中创建搜索、正文、手机分享及练习卡领取记录，移入回收站后核对教学数据仍在。旧版在回退时彻底删除该测试主题。立即检查，重开新版后再次检查。网页规则、手机关联和文章索引应当已被清理，重复分享和同卡重复保存仍受限制。仅在包含本次清理功能的新版上运行。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 

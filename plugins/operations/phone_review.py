@@ -11,7 +11,8 @@ def stamp(store, db, kind, *target):
     selection = db.execute("SELECT data FROM directory.preferences WHERE id='lesson-selection'").fetchone()
     fields = [kind, str(store.workspace.root), scope["business_id"], scope["id"], scope["run_epoch"], scope["account"],
               revision(db, "binding", scope["business_id"]), revision(db, "login", scope["account"]),
-              phone_control.revision(store, db), selection[0] if selection else None, *target]
+              revision(db, "topic_review", scope["id"]), phone_control.revision(store, db),
+              selection[0] if selection else None, *target]
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 

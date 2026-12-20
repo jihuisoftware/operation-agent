@@ -5,7 +5,7 @@ import json
 import sqlite3
 import re
 
-from . import business_run
+from . import business_run, recycle_teaching
 from .recycle_works import guard
 from .revision_lineage import CURRENT
 from .publication_status import PLATFORM_PUBLISHED_SQL
@@ -71,7 +71,8 @@ def inspect(directory, db, kind, business, topic):
     if kind == "topic" and not rows:
         raise ValueError("主题不属于当前业务")
     counts = dict(
-        topics=len(rows), works=0, drafts=0, tasks=0, published=0, scheduled=0
+        topics=len(rows), works=0, drafts=0, tasks=0, published=0, scheduled=0,
+        **recycle_teaching.impact(db, rows),
     )
     for row in rows:
         row["receipts"] = summary(directory, row, counts)
@@ -253,7 +254,6 @@ def purge_topic(directory, db, topic):
             child.execute("DELETE FROM actions WHERE kind!='publish'")
             child.execute("DELETE FROM settings")
     key = topic["id"]
-    db.execute("DELETE FROM phone_metric_shares WHERE topic=?", (key,))
     db.execute("DELETE FROM topic_chats WHERE topic_id=?", (key,))
     db.execute("DELETE FROM assistant_aliases WHERE topic_id=?", (key,))
     db.execute("DELETE FROM business_files WHERE topic=?", (key,))

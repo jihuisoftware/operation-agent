@@ -19,11 +19,14 @@ INTERACTIVE = {"begin", "probe", "save", "replace", "restore"}
 
 def session(store, db, body, window, lesson):
     """Bind a displayed confirmation to this profile, topic selection and window generation."""
+    from .session_authority import revision
+
     if not window:
         return {}
     selected = db.execute("SELECT data FROM directory.preferences WHERE id='lesson-selection'").fetchone()
     fields = [str(store.workspace.root), store.scope["id"], body["account"], body["epoch"], body["site"],
-              window["id"], window["generation"], selected[0] if selected else None]
+              window["id"], window["generation"], selected[0] if selected else None,
+              revision(db, "topic_review", store.scope["id"])]
     stamp = hashlib.sha256(json.dumps(fields).encode()).hexdigest()
     if body["action"] in INTERACTIVE and body["session"] != stamp:
         raise ValueError("学习窗口或主题已切换，请重新打开学习搜索")

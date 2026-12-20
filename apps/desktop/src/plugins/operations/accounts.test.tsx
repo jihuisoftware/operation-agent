@@ -159,6 +159,17 @@ it('asks the host to read an article only for a selected site without sending a 
     site: 'manual-1', scope: { business: 'b', topic: 't', account: 'a', epoch: 7 }, ticket: 'current' })
 })
 
+it('explains that removing a website also removes its phone links without cancelling saved cards', async () => {
+  const rest = setup('https://example.org', true)
+  fireEvent.click(await screen.findByRole('button', { name: '移除示范站' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toContain('手机示范')
+  expect(dialog.textContent).toContain('手机文章线索')
+  expect(dialog.textContent).toContain('存卡')
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  expect(rest.mock.calls.some(([path]) => path === '/workspaces')).toBe(false)
+})
+
 it.each(['card', 'reservation'])('finds a pending %s and offers only its safe action', async kind => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
 

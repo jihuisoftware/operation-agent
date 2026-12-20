@@ -204,6 +204,9 @@ def exercise(stage, base):
     if "--cancel-reservation" in sys.argv[3:]:
         from upgrade_lesson import cancellation
         cancellation(stage, workspaces.Workspaces, enforce)
+    if "--teaching-retention" in sys.argv[3:]:
+        from upgrade_teaching import exercise as retention
+        retention(stage, workspaces.Workspaces, enforce)
     if "--lesson-board" in sys.argv[3:]:
         from upgrade_lesson import exercise as lesson
         lesson(stage, workspaces.Workspaces, enforce)

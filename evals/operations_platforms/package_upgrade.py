@@ -116,6 +116,7 @@ if __name__ == "__main__":
         "--publication-samples": "Check web measurements and phone share withdrawal",
         "--lesson-board": "Check cross-device recovery of a pending offline card",
         "--cancel-reservation": "Check an explicitly cancelled offline reservation and a new approval",
+        "--teaching-retention": "Purge a recycled test topic during rollback and verify teaching data retention",
         "--notification-handover": "Check the legacy scheduler after hand-back",
         "--web-handover": "Check old approvals after a sibling topic takes control",
         "--localized-articles": "Retain a localized lesson and matched phone URL",

@@ -2,19 +2,20 @@ import {
   Button,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   host,
   type PluginContext,
   useValue
 } from '@hermes/plugin-sdk'
-import { DeleteIcon } from './delete-icon'
 import { useRef, useState } from 'react'
-import { $workspaces, scopeKey, ownerKey, loadWorkspaces, type OperationScope } from './workspace-state'
+
+import { DeleteIcon } from './delete-icon'
 import { guardWorkspaceChange } from './workspace-navigation'
+import { $workspaces, loadWorkspaces, type OperationScope, ownerKey, scopeKey } from './workspace-state'
 import { localBin } from './writing/journal'
-import { draftListRevision, retireOffline, lastEditor } from './writing/workspace'
+import { draftListRevision, lastEditor, retireOffline } from './writing/workspace'
 
 export const recyclePath = '/operations/preferences?view=trash'
 export const endpoint = '/workspaces/trash'
@@ -42,12 +43,17 @@ interface Props {
   disabled?: boolean
   overlay?: boolean
 }
+
 const labels: Record<string, string> = {
   topics: '个主题',
   works: '件作品',
   drafts: '篇写作草稿',
   tasks: '个待处理任务',
   experience: '条运营经验',
+  web_lessons: '条网页教学记录',
+  phone_lessons: '条手机教学记录',
+  phone_shares: '条手机分享记录',
+  pending_phone: '项手机试跑或存卡待核对',
   scheduled: '项排期或待发布任务',
   published: '条已发布记录将保留'
 }
@@ -61,25 +67,32 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
   const workspace = target.kind !== 'works'
   const singleDraft = target.items?.length === 1 && target.items[0].kind === 'draft'
   const current = () => ownerKey(owner) === ownerKey(host.state.requestOwner.get())
+
   async function perform() {
-    if (lock.current || !current()) return
+    if (lock.current || !current()) {return}
     lock.current = true
     setBusy(true)
     setError('')
+
     try {
       const value =
         preview ??
         (await ctx.rest<Preview>(endpoint, { method: 'POST', owner, body: { ...target, action: 'preview' } }))
-      if (!current()) return
+
+      if (!current()) {return}
+
       if (!preview && !singleDraft) {
         setPreview(value)
+
         return
       }
+
       const result = await ctx.rest<{ id: string }>(endpoint, {
         method: 'POST',
         owner,
         body: { ...target, action: 'delete', ticket: value.ticket }
       })
+
       if (current()) {
         setPreview(undefined)
         after(result.id)
@@ -92,14 +105,15 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
       setBusy(false)
     }
   }
+
   return (
     <>
       <DeleteIcon
-        label={label}
         busy={busy}
         disabled={disabled}
-        overlay={overlay}
+        label={label}
         onClick={() => guardWorkspaceChange(owner, () => void perform())}
+        overlay={overlay}
       />
       {error && (
         <p className="text-sm text-destructive" role="alert">
@@ -108,10 +122,10 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
       )}
       {preview && (
         <Dialog
-          open
           onOpenChange={value => {
-            if (!value && !busy) setPreview(undefined)
+            if (!value && !busy) {setPreview(undefined)}
           }}
+          open
         >
           <DialogContent>
             <DialogHeader>
@@ -127,16 +141,21 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
                 ) : null
               )}
             </ul>
+            {workspace && preview.counts.pending_phone > 0 && (
+              <p className="text-sm text-destructive" role="alert">
+                建议先用原手机核对教学进度。彻底删除后将无法继续核对，已领取的练习卡也不会因此开放重存。
+              </p>
+            )}
             <p className="text-sm">
               {workspace
                 ? '将停止相关任务并取消排期。平台账号、已发布原文和工作文件夹保持不变。'
                 : '删除作品会取消其审核和排期，保留其他草稿、平台原文和发布回执。'}
             </p>
             <div className="flex justify-end gap-2">
-              <Button disabled={busy} variant="outline" onClick={() => setPreview(undefined)}>
+              <Button disabled={busy} onClick={() => setPreview(undefined)} variant="outline">
                 取消
               </Button>
-              <Button disabled={busy} variant="destructive" onClick={() => void perform()}>
+              <Button disabled={busy} onClick={() => void perform()} variant="destructive">
                 确认删除
               </Button>
             </div>
@@ -150,13 +169,18 @@ export function RecycleButton({ ctx, target, label, after, disabled, overlay }: 
 export function RemoveScope({ ctx, business, topic }: { ctx: PluginContext; business: string; topic?: string }) {
   const owner = useValue(host.state.requestOwner)
   const catalog = useValue($workspaces)[ownerKey(owner)]?.catalog
+
   const after = async () => {
     await loadWorkspaces(ctx, owner)
-    if (ownerKey(owner) !== ownerKey(host.state.requestOwner.get())) return
-    if (!topic && catalog?.current_business_id === business) host.navigate('/assistant-home')
+
+    if (ownerKey(owner) !== ownerKey(host.state.requestOwner.get())) {return}
+
+    if (!topic && catalog?.current_business_id === business) {host.navigate('/assistant-home')}
   }
+
   return (
     <RecycleButton
+      after={after}
       ctx={ctx}
       label={
         topic
@@ -164,7 +188,6 @@ export function RemoveScope({ ctx, business, topic }: { ctx: PluginContext; busi
           : '删除业务：' + (catalog?.businesses.find(b => b.id === business)?.name || '当前业务')
       }
       target={{ business_id: business, topic_id: topic, kind: topic ? 'topic' : 'business' }}
-      after={after}
     />
   )
 }
@@ -174,18 +197,21 @@ export function useWorkRemoval(ctx: PluginContext, scope: OperationScope | undef
   const [id, setId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
   const changed = (key: string) => {
     setId(key)
     setError('')
     draftListRevision.set(draftListRevision.get() + 1)
     refresh()
   }
+
   async function removeLocal(draft: string) {
-    if (!scope || busy) return
+    if (!scope || busy) {return}
     const session = scopeKey(owner, scope)
     const key = JSON.stringify([session, draft])
     setBusy(true)
     setError('')
+
     try {
       await retireOffline(key)
       await localBin(ownerKey(owner), 'delete', key)
@@ -197,20 +223,24 @@ export function useWorkRemoval(ctx: PluginContext, scope: OperationScope | undef
       setBusy(false)
     }
   }
+
   const localButton = (draft: string, name: string, overlay = false) => (
     <DeleteIcon
-      label={'删除本机草稿：' + (name || '未命名草稿')}
-      overlay={overlay}
       disabled={busy}
+      label={'删除本机草稿：' + (name || '未命名草稿')}
       onClick={() => void removeLocal(draft)}
+      overlay={overlay}
     />
   )
+
   async function undo() {
-    if (!scope || busy) return
+    if (!scope || busy) {return}
     setBusy(true)
+
     try {
-      if (id.startsWith('local:')) await localBin(ownerKey(owner), 'restore', id.slice(6))
-      else await ctx.rest(endpoint, { method: 'POST', owner, body: { action: 'restore', id, ...scope } })
+      if (id.startsWith('local:')) {await localBin(ownerKey(owner), 'restore', id.slice(6))}
+      else {await ctx.rest(endpoint, { method: 'POST', owner, body: { action: 'restore', id, ...scope } })}
+
       changed('')
     } catch (e) {
       setError(String(e))
@@ -218,30 +248,33 @@ export function useWorkRemoval(ctx: PluginContext, scope: OperationScope | undef
       setBusy(false)
     }
   }
+
   const button = (items: WorkTarget[], label: string, disabled = false, overlay = false) =>
     scope &&
     items.length > 0 && (
       <RecycleButton
-        key={JSON.stringify(items)}
-        ctx={ctx}
-        target={{ ...scope, kind: 'works', items }}
         after={changed}
-        overlay={overlay}
-        label={label}
+        ctx={ctx}
         disabled={disabled}
+        key={JSON.stringify(items)}
+        label={label}
+        overlay={overlay}
+        target={{ ...scope, kind: 'works', items }}
       />
     )
+
   const notice = id && (
     <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
       已移入回收站{' '}
-      <Button variant="link" size="sm" disabled={busy} onClick={() => void undo()}>
+      <Button disabled={busy} onClick={() => void undo()} size="sm" variant="link">
         撤销删除
       </Button>
-      <Button variant="link" size="sm" onClick={() => host.navigate(recyclePath)}>
+      <Button onClick={() => host.navigate(recyclePath)} size="sm" variant="link">
         查看回收站
       </Button>
       {error && <span role="alert">{error}</span>}
     </div>
   )
+
   return { button, localButton, notice: notice || (error && <p role="alert">{error}</p>) }
 }
