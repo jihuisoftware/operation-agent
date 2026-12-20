@@ -120,7 +120,7 @@ export function SourceLibrary({
     <section aria-label="来源素材库" className="space-y-5">
       <WorkspaceReferences ctx={ctx} />
       {data?.phone_articles && <PhoneArticleLinks ctx={ctx} info={data.phone_articles}
-        key={data.phone_articles.account + ':' + data.phone_articles.epoch}
+        key={[data.phone_articles.topic, data.phone_articles.account, data.phone_articles.epoch].join(':')}
         refresh={reload} select={setSelected} />}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">

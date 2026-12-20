@@ -75,10 +75,10 @@ def test_phone_and_web_share_one_public_address_in_either_order(lesson, phone_fi
         assert not store.objects("source")
     key = save(call, link)
     result = api(lesson, "receive", **body)
-    assert result == {"state": "linked"}
+    assert result == {"state": "linked", "phone": 1, "sequence": 1}
     assert api(lesson, "receive", **body) == result
     second = record(lesson, device="c" * 64)
-    assert api(lesson, "receive", **second) == result
+    assert api(lesson, "receive", **second) == {"state": "linked", "phone": 2, "sequence": 2}
     for item in api(lesson)["items"]:
         assert item["state"] == "linked" and item["source_id"] == key
     details = source_library.detail(store, key)
@@ -139,9 +139,111 @@ def test_recycled_article_hides_links_and_purge_withdraws_them(lesson):
     recycled = remove(store, "source", [key])
     row, = api(lesson)["items"]
     assert row["state"] == "unavailable" and "source_id" not in row
+    assert api(lesson, "receive", **body)["state"] == "unavailable"
     change(store.workspace, {"action": "purge", "confirmed": True, "id": recycled})
     assert not api(lesson)["items"]
     assert api(lesson, "receive", **body)["state"] == "withdrawn"
+
+
+def test_device_and_share_numbers_stay_stable_across_replay_restart_and_selective_withdrawal(lesson):
+    from plugins.operations.workspaces import Workspaces
+
+    call, store, link = articles.verified(lesson)
+    first = record(lesson)
+    second = record(lesson, device="c" * 64)
+    again = record(lesson)
+    replies = [api(lesson, "receive", **body) for body in (first, second, again)]
+    assert [(item["phone"], item["sequence"]) for item in replies] == [(1, 1), (2, 2), (1, 3)]
+    assert api(lesson, "receive", **second) == replies[1]
+    source = save(call, link)
+    assert source_library.detail(store, source)["phone_links"]["devices"] == 2
+    Workspaces(store.workspace.root)
+    rows = api(lesson)["items"]
+    assert [(row["phone"], row["sequence"], row["route"]) for row in rows] == [
+        (1, 3, "post"), (2, 2, "post"), (1, 1, "post")]
+    api(lesson, "withdraw", id=rows[-1]["id"])
+    assert api(lesson, "receive", **first) == {"state": "withdrawn"}
+    assert [(row["phone"], row["sequence"]) for row in api(lesson)["items"]] == [(1, 3), (2, 2)]
+    api(lesson, "withdraw", id=rows[0]["id"])
+    assert source_library.detail(store, source)["phone_links"]["devices"] == 1
+    assert api(lesson, "receive", **second)["phone"] == 2
+    fresh = api(lesson, "receive", **record(lesson))
+    assert (fresh["phone"], fresh["sequence"]) == (3, 4)
+    for secret in (first["device"], first["event"], first["binding"], second["address"]):
+        assert secret not in json.dumps([rows, replies])
+
+
+def test_withdrawn_event_cannot_return_after_forgetting_and_reteaching(lesson):
+    call, store, link = articles.verified(lesson)
+    old = record(lesson)
+    api(lesson, "receive", **old)
+    row, = api(lesson)["items"]
+    api(lesson, "withdraw", id=row["id"])
+    call("article_forget", session=link["session"], revision=link["revision"])
+    new = articles.search(call)
+    articles.teach(call, new)
+    for path in ("/post/book", "/post/tea"):
+        articles.inspect_page(call, new, path, "trial")
+    replay = record(lesson, event=old["event"])
+    assert replay["binding"] != old["binding"]
+    assert api(lesson, "receive", **replay) == {"state": "withdrawn"}
+    assert not api(lesson)["items"]
+    assert api(lesson, "receive", **record(lesson))["state"] == "waiting"
+    assert not store.objects("source")
+
+
+def test_login_round_trip_expires_prior_consent_without_reviving_it(lesson):
+    from tests.plugins.test_operations_principal_ledger import login
+
+    call, store, _ = articles.verified(lesson)
+    login(store, "first")
+    body = record(lesson)
+    api(lesson, "receive", **body)
+    login(store, "other")
+    login(store, "first")
+    api(lesson, "receive", code=400, **body)
+    assert api(lesson)["items"][0]["state"] == "expired"
+    key = save(call, articles.search(call))
+    assert "phone_links" not in source_library.detail(store, key)
+    assert api(lesson, "receive", **record(lesson))["state"] == "linked"
+
+
+def test_upgrading_an_unnumbered_directory_preserves_replays_without_guessing_historical_routes(lesson):
+    from plugins.operations.workspaces import Workspaces
+
+    _, store, _ = articles.verified(lesson)
+    first, other, repeat = record(lesson), record(lesson, device="e" * 64), record(lesson)
+    for body in (first, other, repeat):
+        api(lesson, "receive", **body)
+    # The previous directory format had the same reference rows but no label table.
+    with store.workspace.connection() as db:
+        db.execute("DROP TABLE phone_article_labels")
+    Workspaces(store.workspace.root)
+    original = api(lesson)["items"]
+    assert [(row["phone"], row["sequence"], row["route"]) for row in original] == [
+        (1, 3, None), (2, 2, None), (1, 1, None)]
+    assert api(lesson, "receive", **other) == {"state": "waiting", "phone": 2, "sequence": 2}
+    assert api(lesson, "receive", **record(lesson)) == {"state": "waiting", "phone": 1, "sequence": 4}
+    Workspaces(store.workspace.root)
+    assert api(lesson)["items"][1:] == original
+
+
+def test_withdrawal_erases_route_time_and_device_and_preserves_the_original_web_document(lesson):
+    call, store, link = articles.verified(lesson)
+    source = save(call, link)
+    body = record(lesson)
+    api(lesson, "receive", **body)
+    entry, = api(lesson)["items"]
+    api(lesson, "withdraw", id=entry["id"])
+    assert not api(lesson)["items"]
+    assert "phone_links" not in source_library.detail(store, source)
+    with store.workspace.connection() as db:
+        row = db.execute("""SELECT device,received,address,source_id,binding,expires,route
+                            FROM phone_article_refs JOIN phone_article_labels USING(id) WHERE id=?""",
+                         (entry["id"],)).fetchone()
+        assert not any(row)
+    assert api(lesson, "receive", **body) == {"state": "withdrawn"}
+    assert store.objects("source")[0]["text"] == articles.TEXT
 
 
 def test_only_a_scoped_confirmation_can_link_existing_text_even_if_a_source_claims_same_url(lesson):

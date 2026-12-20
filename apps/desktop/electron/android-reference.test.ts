@@ -94,7 +94,7 @@ async function fixture(article = false) {
 
     if (request.body?.action === 'prepare') { return { principal: 'owner', version: 3 } }
 
-    return { state: 'linked' }
+    return article && state.version === '4' ? { state: 'linked', phone: 2, sequence: 8 } : { state: 'linked' }
   })
 
   const confirmReference = vi.fn<NonNullable<UsbCaller['confirmReference']>>(async () => true)
@@ -188,7 +188,7 @@ it('binds a localized article receipt to its exact language and retains version 
   const { state, share, dispatch } = await fixture(true)
   Object.assign(state, { version: '4', route: 'ja/post', expectedRoute: 'ja/post', articleProtocol: 'a2',
     address: hash(origin + '/ja/post/demo') })
-  expect((await share()).kind).toBe('reference')
+  expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('手机 2 · 线索 8') })
   expect(dispatch.mock.calls[1][0].body).toMatchObject({ route: 'ja/post', address: state.address })
   const old = await fixture()
   old.state.version = '4'

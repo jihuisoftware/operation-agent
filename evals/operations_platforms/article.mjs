@@ -7,6 +7,8 @@ import { lessonService } from './search-service.mjs'
 import { phoneArticle } from './android-lab/article.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
+const paired = process.argv.includes('--dual-phone')
+if (paired) assert.ok(sdk && apk, 'Two emulators require adb and the installed APK')
 
 const bundle = await build({
   stdin: {
@@ -85,7 +87,7 @@ async function exercise(browser, layout, prefix) {
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
         if (sdk) {
-          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix)
+          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix, paired)
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)
@@ -129,7 +131,8 @@ async function exercise(browser, layout, prefix) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
+  if (paired) await exercise(browser, 'main', '/ja')
+  else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     for (const layout of ['article', 'main']) await exercise(browser, layout, prefix)
   }
 } finally {

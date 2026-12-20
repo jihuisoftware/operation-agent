@@ -23,7 +23,23 @@ interface Binding {
 const results = {
   linked: '已在资料库关联同一网址的公开文章。未核对手机上的正文。',
   waiting: '已保留手机网址摘要。请在 24 小时内从同一网站确认保存对应文章。',
+  unavailable: '线索已登记，关联的网页资料暂不可用。请在资料库核对。',
   withdrawn: '该线索已撤回，不再登记。'
+}
+
+interface Receipt {
+  state: keyof typeof results
+  phone?: number
+  sequence?: number
+}
+
+function receiptMessage(result: Receipt) {
+  const { state, phone, sequence } = result
+
+  const numbered = phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
+    phone > 0 && sequence > 0
+
+  return numbered ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
 }
 
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
@@ -97,11 +113,11 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   const alias = ctx.registry.deviceAlias(profile, device.serial, 'article:' + site)
 
   const result = await post({ ...base, ...first, action: 'receive', binding: binding.binding, device: alias })
-    .catch(() => null) as { state: keyof typeof results } | null
+    .catch(() => null) as Receipt | null
 
   if (!result || !Object.hasOwn(results, result.state)) {
     throw new UsbError('无法确认是否已登记，请先在来源素材库核对手机文章线索。')
   }
 
-  return { kind: 'reference', message: results[result.state] }
+  return { kind: 'reference', message: receiptMessage(result) }
 }

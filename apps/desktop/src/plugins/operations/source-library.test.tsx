@@ -2,10 +2,37 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PhoneArticleLinks } from './phone-article-links'
 import { SourceDetail } from './source-detail'
 import { SourceLibrary } from './source-library'
 
 afterEach(cleanup)
+
+it('keeps simultaneous shares distinguishable and withdraws only the numbered phone selected', async () => {
+  const items = [2, 1].map(phone => ({ phone, sequence: phone + 6, id: 'event-' + phone, name: '书库',
+    received: '2026-12-20T04:00:00Z', state: 'linked', source_id: 'public', route: 'ja/post' }))
+
+  const rest = vi.fn(async (_path: string, options: { body: { action: string } }) =>
+    options.body.action === 'list' ? { items } : { state: 'withdrawn' })
+
+  const refresh = vi.fn()
+  render(<PhoneArticleLinks ctx={{ rest } as unknown as PluginContext} info={{ account: 'a', epoch: 1, count: 2 }}
+    refresh={refresh} select={vi.fn()} />)
+  fireEvent.click(screen.getByText('手机文章线索 · 2 条'))
+  const chosen = await screen.findByRole('button', { name: /撤回.*手机 2 · 线索 8/ })
+  expect(screen.getByRole('button', { name: /撤回.*手机 1 · 线索 7/ })).toBeTruthy()
+  fireEvent.click(chosen)
+  const dialog = await screen.findByRole('dialog', { name: '撤回手机文章线索？' })
+  expect(dialog.textContent).toContain('手机 2 · 线索 8')
+  expect(dialog.textContent).toContain('/ja/post/')
+  expect(dialog.textContent).not.toContain('手机 1')
+  expect(rest).toHaveBeenCalledOnce()
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认撤回' }))
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  expect(rest).toHaveBeenCalledWith('/workspaces/phone-articles', {
+    method: 'POST', body: { action: 'withdraw', id: 'event-2', account: 'a', epoch: 1 }
+  })
+})
 
 it('shows mobile references separately and withdraws only the confirmed record', async () => {
   const rest = vi.fn(async (path: string, options?: { body?: { action: string } }) => {

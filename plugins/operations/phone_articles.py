@@ -17,6 +17,40 @@ CREATE TABLE IF NOT EXISTS phone_article_refs(
  expires REAL NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0,
  FOREIGN KEY(topic,account,site) REFERENCES search_lessons(topic,account,site) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS phone_article_topic ON phone_article_refs(topic,account,source_id,withdrawn);
+CREATE TABLE IF NOT EXISTS phone_article_labels(
+ id TEXT PRIMARY KEY REFERENCES phone_article_refs(id) ON DELETE CASCADE,
+ phone INTEGER NOT NULL, sequence INTEGER NOT NULL, route TEXT);
+CREATE TABLE IF NOT EXISTS retired_article_events(event TEXT PRIMARY KEY);
+-- Keep the legacy INSERT shape. Older clients can still add shares during rollback.
+CREATE TRIGGER IF NOT EXISTS article_number AFTER INSERT ON phone_article_refs BEGIN
+ INSERT INTO phone_article_labels(id,phone,sequence)
+ SELECT NEW.id,coalesce(max(CASE WHEN r.device=NEW.device AND r.withdrawn=0 THEN l.phone END),
+                       coalesce(max(l.phone),0)+1),coalesce(max(l.sequence),0)+1
+ FROM phone_article_refs r JOIN phone_article_labels l ON l.id=r.id
+ WHERE r.topic=NEW.topic AND r.account=NEW.account AND r.site=NEW.site;
+END;
+CREATE TRIGGER IF NOT EXISTS article_label_withdraw AFTER UPDATE OF withdrawn ON phone_article_refs
+WHEN NEW.withdrawn=1 BEGIN
+ UPDATE phone_article_labels SET route=NULL WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS article_event_retire AFTER DELETE ON phone_article_refs BEGIN
+ INSERT OR IGNORE INTO retired_article_events VALUES(OLD.event);
+ DELETE FROM phone_article_labels WHERE id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS article_event_guard BEFORE INSERT ON phone_article_refs
+WHEN EXISTS(SELECT 1 FROM retired_article_events WHERE event=NEW.event) BEGIN
+ SELECT RAISE(ABORT,'手机文章线索已撤回');
+END;
+-- Existing shares have no reliable route snapshot. Never infer it from today's rule.
+WITH original AS (
+ SELECT id,topic,account,site,rowid AS n,withdrawn,
+        min(rowid) OVER (PARTITION BY topic,account,site,device) AS first_seen
+ FROM phone_article_refs WHERE NOT EXISTS(SELECT 1 FROM phone_article_labels)
+)
+INSERT INTO phone_article_labels(id,phone,sequence)
+ SELECT id,dense_rank() OVER (PARTITION BY topic,account,site ORDER BY withdrawn,first_seen),
+           row_number() OVER (PARTITION BY topic,account,site ORDER BY n)
+ FROM original;
 CREATE TABLE IF NOT EXISTS approved_web_articles(
  topic TEXT NOT NULL, account TEXT NOT NULL, site TEXT NOT NULL, address TEXT NOT NULL, source_id TEXT NOT NULL,
  PRIMARY KEY(topic,account,site,address),
@@ -31,7 +65,7 @@ BASE = {"action", "account", "epoch"}
 EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"},
          "receive": {"site", "event", "binding", "device", "origin", "route", "address"}}
 STALE = "业务、账号或正文规则已变化，请重新核对"
-ERASE = " SET withdrawn=1,device='',address='',binding='',source_id=NULL "
+ERASE = " SET withdrawn=1,device='',address='',binding='',received='',expires=0,source_id=NULL "
 
 
 def _digest(text):
@@ -85,6 +119,15 @@ def _match(store, db, body, ready):
     return None
 
 
+def _receipt(db, identity):
+    row = db.execute("""SELECT l.phone,l.sequence,r.source_id,o.id AS present
+        FROM directory.phone_article_refs r JOIN directory.phone_article_labels l USING(id)
+        LEFT JOIN objects o ON o.id=r.source_id AND o.kind='source'
+        WHERE r.id=? AND r.withdrawn=0""", (identity,)).fetchone()
+    state = "linked" if row["present"] else "unavailable" if row["source_id"] else "waiting"
+    return {"state": state, "phone": row["phone"], "sequence": row["sequence"]}
+
+
 def _receive(store, db, body):
     if (any(not re.fullmatch("[a-f0-9]{64}", body[k]) for k in ("origin", "address", "device", "binding"))
             or str(UUID(body["event"], version=4)) != body["event"]):
@@ -95,6 +138,8 @@ def _receive(store, db, body):
         raise ValueError(STALE)
     topic, account = _owner(store, db)
     event = _digest(body["event"])
+    if db.execute("SELECT 1 FROM directory.retired_article_events WHERE event=?", (event,)).fetchone():
+        return {"state": "withdrawn"}
     old = db.execute("SELECT * FROM directory.phone_article_refs WHERE event=?", (event,)).fetchone()
     if old:
         if (old["topic"], old["account"], old["site"]) != (topic, account, body["site"]):
@@ -105,16 +150,18 @@ def _receive(store, db, body):
             raise ValueError(STALE)
         if not old["source_id"] and old["expires"] <= time.time():
             raise ValueError("线索已过期，请重新分享")
-        return {"state": "linked" if old["source_id"] else "waiting"}
+        return _receipt(db, old["id"])
     count = db.execute("""SELECT count(*) FROM directory.phone_article_refs
         WHERE topic=? AND account=? AND withdrawn=0""", (topic, account)).fetchone()[0]
     if count >= 100:
         raise ValueError("已保留 100 条手机文章线索，请在资料库清理后再接收")
     source = _match(store, db, body, ready)
+    identity = uuid4().hex
     db.execute("""INSERT INTO directory.phone_article_refs VALUES(?,?,?,?,?,?,?,?,?,?,?,0)""",
-               (uuid4().hex, event, topic, account, body["site"], body["binding"], body["device"],
+               (identity, event, topic, account, body["site"], body["binding"], body["device"],
                 body["address"], source, now_iso(), time.time() + 86400))
-    return {"state": "linked" if source else "waiting"}
+    db.execute("UPDATE directory.phone_article_labels SET route=? WHERE id=?", (ready["route"], identity))
+    return _receipt(db, identity)
 
 
 def link(store, db, site, revision, url, identity):
@@ -139,7 +186,7 @@ def catalog(store, db):
         return {}
     count = db.execute("""SELECT count(*) FROM directory.phone_article_refs
                          WHERE topic=? AND account=? AND withdrawn=0""", _owner(store, db)).fetchone()[0]
-    return {"phone_articles": {"count": count, "account": store.scope["account"],
+    return {"phone_articles": {"count": count, "account": store.scope["account"], "topic": store.scope["id"],
                                "epoch": store.scope["run_epoch"]}} if count else {}
 
 
@@ -150,14 +197,16 @@ def _list(store, db):
     names = {site["id"]: site["name"] for site in pages(db, store.scope["account"])}
     bindings = {}
     for row in db.execute("""SELECT r.id,r.site,r.received,r.binding,r.expires,r.source_id,
-             l.revision,o.id AS present FROM directory.phone_article_refs r
+             l.revision,o.id AS present,n.phone,n.sequence,n.route FROM directory.phone_article_refs r
              JOIN directory.search_lessons l USING(topic,account,site)
+             JOIN directory.phone_article_labels n ON n.id=r.id
              LEFT JOIN objects o ON o.id=r.source_id AND o.kind='source'
              WHERE r.topic=? AND r.account=? AND r.withdrawn=0 ORDER BY r.rowid DESC""", _owner(store, db)):
         key = row["site"]
         if key not in bindings:
             bindings[key] = _binding(store, db, key, row["revision"])
-        item = {"id": row["id"], "name": names.get(key, "已移除的平台"), "received": row["received"]}
+        item = {"id": row["id"], "name": names.get(key, "已移除的平台"), "received": row["received"],
+                "phone": row["phone"], "sequence": row["sequence"], "route": row["route"]}
         if row["present"]:
             item.update(state="linked", source_id=row["source_id"])
         elif row["source_id"]:

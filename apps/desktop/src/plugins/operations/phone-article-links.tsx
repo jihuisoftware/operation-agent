@@ -36,6 +36,7 @@ export function ArticlePicker({ busy, pages, receive }: PickerProps) {
 
 export interface ArticleSummary {
   account: string
+  topic?: string
   epoch: number
   count: number
 }
@@ -50,9 +51,19 @@ const labels = {
 interface Entry {
   id: string
   name: string
+  phone?: number
+  sequence?: number
+  route?: string | null
   state: keyof typeof labels
   received: string
   source_id?: string
+}
+
+function shareLabel(item: Entry) {
+  const number = item.phone && item.sequence ? `手机 ${item.phone} · 线索 ${item.sequence}` : ''
+  const route = item.route ? '/' + item.route + '/' : ''
+
+  return [item.name, number, route].filter(Boolean).join(' · ')
 }
 
 interface Props {
@@ -103,21 +114,22 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
   return (
     <details className="space-y-2 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer">手机文章线索 · {count} 条</summary>
-      <p>网址相同只能说明手机分享过这个链接。正文来自已确认的网页资料。过期或不再使用的线索可单独撤回。</p>
+      <p>手机和线索按当前主题、账号和网站分别编号，可对照接收时的提示。网址相同只表示分享过这个链接，正文来自已确认的网页资料。</p>
       <Button disabled={busy} onClick={() => setRevision(n => n + 1)} size="sm" variant="outline">刷新线索</Button>
       {error && <p role="alert">{error}</p>}
       {!items && !error && <p role="status">正在核对手机线索…</p>}
       {items?.map(item => (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2" key={item.id}>
-          <span>{item.name} · {formatTimestamp(item.received)} · {labels[item.state]}</span>
+          <span>{shareLabel(item)} · {formatTimestamp(item.received)} · {labels[item.state]}</span>
           {item.state === 'linked' && item.source_id && (
             <Button disabled={busy} onClick={() => select(item.source_id!)} size="sm" variant="link">查看匹配资料</Button>
           )}
-          <Button disabled={busy} onClick={() => setConfirm(item)} size="sm" variant="ghost">撤回线索</Button>
+          <Button aria-label={item.sequence ? '撤回线索 · ' + shareLabel(item) : undefined}
+            disabled={busy} onClick={() => setConfirm(item)} size="sm" variant="ghost">撤回线索</Button>
         </div>
       ))}
       {confirm && <ConfirmDialog confirmLabel="确认撤回"
-        description={`撤回「${confirm.name}」在 ${formatTimestamp(confirm.received)} 的手机分享记录，保留已保存的网页资料。`}
+        description={`撤回「${shareLabel(confirm)}」在 ${formatTimestamp(confirm.received)} 的分享记录，保留网页资料和其他线索。`}
         dismissOnConfirm onClose={() => setConfirm(undefined)} onConfirm={() => void withdraw(confirm)}
         open title="撤回手机文章线索？" />}
     </details>
