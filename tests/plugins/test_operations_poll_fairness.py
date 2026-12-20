@@ -153,6 +153,34 @@ def test_old_writer_without_signals_is_found_by_the_next_sweep(tmp_path):
     assert poll(directory, a)["command"]["id"] == "old"
 
 
+def test_expired_sweep_rechecks_every_topic_with_bounded_connections(tmp_path, monkeypatch):
+    directory, pair = account_topics(tmp_path)
+    stores = list(pair)
+    for i in range(6):
+        scope = directory.create(f"复查{i}", business=pair[0].scope["business_id"])
+        stores.append(directory.store(scope["business_id"], scope["topic_id"]))
+    poll(directory, pair[0])
+    with directory.connection() as db:
+        db.execute("UPDATE broker_topics SET checked=0")
+    # Idle sweeps still have to refresh the old per-topic worker projection.
+    connect = sqlite3.connect
+    opened = []
+
+    def observe(path, *args, **kwargs):
+        opened.append(path)
+        return connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", observe)
+        reply = poll(directory, stores[0], "next")
+    assert len(reply["heartbeat_topics"]) == len(stores) and not reply["command"]
+    for store in stores:
+        with store.connection() as db:
+            assert db.execute("SELECT 1 FROM workers WHERE id='next'").fetchone()
+    # Budget per topic includes scope resolution, schema, recovery and heartbeat.
+    assert len(opened) <= 2 + 4 * len(stores)
+
+
 def test_second_idle_terminal_and_hot_claim_do_not_wait_for_a_locked_idle_topic(tmp_path):
     directory, (a, b) = account_topics(tmp_path)
     poll(directory, a, "warm")

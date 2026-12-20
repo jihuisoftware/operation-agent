@@ -1,6 +1,7 @@
 """Read-heavy recovery and account guards cooperate with active SQLite transactions."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import sqlite3
 import threading
 
@@ -117,6 +118,28 @@ def test_opening_initialized_storage_does_not_wait_for_unrelated_writer(tmp_path
             assert result
         finally:
             db.rollback()
+
+
+def test_failed_topic_startup_cannot_roll_back_a_preceding_business_stop(tmp_path, monkeypatch):
+    from plugins.operations import workspace_resources
+
+    directory = Workspaces(tmp_path)
+    store = directory.store()
+    store.put("content_release", {"state": "scheduled", "revision": 1}, "content-release:original")
+    directory.create("新业务")
+
+    def interrupted(*args):
+        raise sqlite3.OperationalError("interrupted mirror")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workspace_resources, "synchronize", interrupted)
+        with pytest.raises(sqlite3.OperationalError, match="interrupted mirror"):
+            directory.store(store.scope["business_id"], store.scope["id"])
+    # Inspect before reopening a Store could itself complete the cleanup.
+    with closing(sqlite3.connect(store.path, timeout=1)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        status = db.execute("SELECT json_extract(data,'$.state') FROM objects WHERE id='content-release:original'")
+        assert status.fetchone() == ("cancelled",)
 
 
 def test_unchanged_shared_asset_mirror_does_not_acquire_write_lock(tmp_path, monkeypatch):

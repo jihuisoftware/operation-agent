@@ -39,13 +39,13 @@ def known_tokens(usage):
     return total if type(total) is int and total >= 0 else None
 
 
-def initialize(store):
+def initialize(store, db):
     from hermes_constants import get_hermes_home
     # A late callback may run under another active Profile. Pin this Store's ledger now.
     if store.usage_db_path is None:
         store.usage_db_path = get_hermes_home() / "state.db"
     name = prefix(store)
-    with store.connection() as db:
+    with db:
         from .storage_schema import ready
         from .model_budget_recovery import OWNER_SCHEMA
         from .model_budget_receipts import SCHEMA as RECEIPT_SCHEMA
@@ -62,12 +62,12 @@ def initialize(store):
         if identity in imported or not path or not path.exists():
             continue
         rows = legacy_rows(path, identity, timezone)
-        with store.connection() as db:
+        with db:
             db.executemany(f'INSERT OR IGNORE INTO {name}model_budget_usage VALUES (?,?,?,?,?,?,?)', rows)
             db.execute(f'INSERT OR IGNORE INTO {name}model_budget_imports VALUES (?)', (identity,))
 
     from .model_budget_recovery import recover
-    recover(store)
+    recover(store, connection=db)
 
 
 def legacy_rows(path, identity, timezone):

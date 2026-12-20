@@ -194,11 +194,11 @@ def validate_epoch(store, recorded):
         raise ValueError("业务已切换，请在当前业务重新确认")
 
 
-def cleanup(store):
+def cleanup(store, db):
     """Apply the durable stop to each topic exactly once, including after a restart."""
     if not store.workspace:
         return
-    with store.connection() as db:
+    with db:
         params = (str(store.workspace.root), store.scope["business_id"])
 
         def pending():

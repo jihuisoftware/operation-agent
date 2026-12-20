@@ -5,10 +5,10 @@ from .asset_consent import withdraw_schedules
 from .policy import now_iso
 
 
-def synchronize(store):
+def synchronize(store, db):
     if not store.workspace or store.scope['archived'] or store.scope['business_archived']:
         return False
-    with store.connection() as db:
+    with db:
         imports, mirrors, current, policy = changes(db, store.scope)
         if not imports and not mirrors and policy == json.loads(current['data']):
             return False

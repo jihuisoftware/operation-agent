@@ -85,13 +85,16 @@ class Store:
         from .storage_schema import initialize_topic
         initialize_topic(self)
         from .business_run import cleanup
-        cleanup(self)
         from .operator_targets import synchronize as sync_login
-        sync_login(self)
         from .workspace_resources import synchronize
-        changed_policy = synchronize(self)
         from .model_budget_ledger import initialize
-        initialize(self)
+        # Open after schema creation, so ownership triggers are installed even
+        # on the first load. Each phase still has its own commit boundary.
+        with self.connection() as db:
+            cleanup(self, db)
+            sync_login(self, db)
+            changed_policy = synchronize(self, db)
+            initialize(self, db)
         if changed_policy:
             from .progress import sync_plan
             sync_plan(self)

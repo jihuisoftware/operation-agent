@@ -1,4 +1,5 @@
 """Reconcile abandoned reservations without treating missing receipts as free usage."""
+from contextlib import nullcontext
 import json
 import os
 import time
@@ -56,13 +57,13 @@ def alive(row):
         return True
 
 
-def _entries(store, now, identity):
+def _entries(store, now, identity, connection):
     name = prefix(store)
     source = f"""SELECT u.id,u.topic_id,u.state,u.tokens,o.pid,o.process_started,o.context,o.after_row,
                 c.deadline,c.reason,c.attempts FROM {name}model_budget_usage u
                 LEFT JOIN {name}model_budget_owners o ON o.id=u.id
                 LEFT JOIN {name}model_budget_checks c ON c.id=u.id"""
-    with store.connection() as db:
+    with store.connection() if connection is None else nullcontext(connection) as db:
         if identity is not None:
             row = db.execute(source + " WHERE u.id=? AND u.topic_id=? AND u.exempt=0",
                              (identity, topic_id(store))).fetchone()
@@ -107,7 +108,7 @@ def _reconcile(store, row, now):
           now=now, revisit=now + 60 if waiting else None)
 
 
-def recover(store, *, now=None, identity=None):
+def recover(store, *, now=None, identity=None, connection=None):
     stamp = time.time() if now is None else now
-    for row in _entries(store, stamp, identity):
+    for row in _entries(store, stamp, identity, connection):
         _reconcile(store, row, stamp)

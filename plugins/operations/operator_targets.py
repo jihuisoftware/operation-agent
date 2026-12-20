@@ -184,10 +184,10 @@ def invalidate_account(store, db, platform, new_account):
             )
 
 
-def synchronize(store):
+def synchronize(store, db):
     if not store.workspace:
         return
-    with store.connection() as db:
+    with db:
         if not active(store, db):
             return
         prefix = "account-change:" + store.scope["account"] + ":"

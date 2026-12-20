@@ -19,8 +19,10 @@ def _current_store(directory, topic, stores, epoch):
         return None
     if topic["id"] in stores:
         # Another topic may have changed login evidence or shared resources during its tick.
-        synchronize_login(store)
-        if synchronize_resources(store):
+        with store.connection() as db:
+            synchronize_login(store, db)
+            changed = synchronize_resources(store, db)
+        if changed:
             from .progress import sync_plan
 
             sync_plan(store)
