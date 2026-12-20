@@ -44,6 +44,17 @@
 
 ## 本机打包与升级
 
+### 手机交还与通知回退测试包
+
+本轮从 `ad5508d77f72e07018d32efd3d7f8ba63beafd6f` 的干净本地克隆离线构建，保存在本机忽略目录 `apps/desktop/release/validation-ad5508d77f/`。Apple Silicon 轻量版仍沿用 0.3.0 预览版身份，临时签名，未经 Apple 公证。目录内两个 APK 沿用下方同窗口多手机测试包的原件及相同摘要。四个文件可在目录里用 `shasum -a 256 -c SHA256SUMS` 复核。没有公开发布。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.3.0-ad5508d77f-local-arm64.dmg | 473031036 | `361bbe50c1dc27d51ad25b7799683baa864dcc91e4aaaff98a3101074e132306` |
+| Operations-Agent-0.3.0-ad5508d77f-local-arm64.zip | 479608150 | `e0816f306e55195ac02e14af3dd6d303dbfc42ac40bc92346534ace69ef802fb` |
+
+DMG 校验通过。构建目录和 ZIP 解压应用均通过清单、严格签名和[四进程回读](../../evals/operations_platforms/README.md#运营数据升级与旧版回读)。在上次四个选项基础上加入 `--notification-handover`，并指定 `--app` 和上面的完整提交号作为 `--built-from`。交还手机后，v0.3.0 调度器不会重复派发通知。旧核验不能开启重试，旧队列申请提交许可被拒绝。ZIP 解压应用另经隔离配置验证后台启动、就绪、停止和签名。测试切换了真实插件版本，完整旧应用覆盖安装与系统回滚仍待验证。
+
 ### 同窗口多手机配套测试包
 
 ZIP 解压后的应用使用临时配置先停止该配置的 Gateway，再执行离线依赖、就绪与停止检查。启动前后严格签名校验通过。独立模拟器与桌面侧测试的范围如下。
