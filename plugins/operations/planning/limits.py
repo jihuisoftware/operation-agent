@@ -56,8 +56,9 @@ def _account(db, slot, prefix="directory."):
 
 
 def _changes(db, slot, business, prefix="directory."):
-    phone = db.execute(f"SELECT max(revision) FROM {prefix}phone_controls WHERE account=?", (slot,)).fetchone()
-    return revision(db, "binding", business, prefix), revision(db, "login", slot, prefix), phone[0]
+    from ..execution.phone_scope import last_revision
+    phone = last_revision(db, slot, prefix)
+    return revision(db, "binding", business, prefix), revision(db, "login", slot, prefix), phone or None
 
 
 def stamp(db, business):

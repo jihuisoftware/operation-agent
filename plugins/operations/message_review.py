@@ -246,7 +246,7 @@ def command_for(store, db, row, proposal, verify):
     from .phone_control import stamp
     db.execute(
         "INSERT INTO commands VALUES (?,NULL,'message_review',?,'queued',NULL,?,'{}')",
-        (command, encoded(stamp(store, db, payload)), time.time() + 120),
+        (command, encoded(stamp(store, db, payload, writing=not verify)), time.time() + 120),
     )
     return command
 

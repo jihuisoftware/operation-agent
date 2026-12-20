@@ -158,6 +158,9 @@ def observe_account(store, body, db=None):
     previous = db.execute('SELECT evidence FROM directory.account_logins WHERE account_id=? AND platform=?', (account, body['platform'])).fetchone()
     evidence = record if body['state'] in {'logged_in', 'logged_out'} else previous[0] if previous else None
     db.execute('INSERT OR REPLACE INTO directory.account_logins VALUES (?,?,?,?)', (account, body['platform'], record, evidence))
+    if body["state"] == "logged_in" and body.get("account_id"):
+        from .execution.phone_scope import refresh
+        refresh(db)
     if body['platform'] != 'xiaohongshu' or body['state'] != 'logged_in' or not body.get('account_id'):
         return
     # The browser partition persists across businesses. Previously approved actions retain their

@@ -392,7 +392,7 @@ class Store:
                     raise messages.Conflict("私信状态已变化，请刷新")
                 kind = "publish" if action["kind"] == "publish" else "interact"
                 from .phone_control import stamp
-                payload = stamp(self, db, {**action, "policy_version": version})
+                payload = stamp(self, db, {**action, "policy_version": version}, writing=True)
                 db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",
                            (uuid.uuid4().hex, identity, kind, encoded(payload), time.time() + 120))
             return identity if changed else None

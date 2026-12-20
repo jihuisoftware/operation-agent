@@ -56,7 +56,7 @@ def _continue_action(store, row, data, policy, day, version):
         data = capture(db, {**data, 'resume_key': identity(store)}, version, effective)
         from .browser_evidence import command_context
         from .phone_control import stamp
-        payload = stamp(store, db, {**data, **command_context(store), 'policy_version': version})
+        payload = stamp(store, db, {**data, **command_context(store), 'policy_version': version}, writing=True)
         kind = 'publish' if row['kind'] == 'publish' else 'interact'
         db.execute("UPDATE actions SET state='queued',data=? WHERE id=?", (encoded(data), row['id']))
         db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",

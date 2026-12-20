@@ -77,6 +77,8 @@ class Workspaces:
                 # Publish the schema, version and initial account together. A concurrent
                 # opener must never see a new topics table as an unversioned legacy DB.
                 db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
+                from .execution.phone_scope import refresh
+                refresh(db, prefix="")
                 if db.execute("PRAGMA main.user_version").fetchone()[0] != 2:
                     db.execute('PRAGMA user_version=1')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
