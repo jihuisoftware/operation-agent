@@ -1,0 +1,67 @@
+"""Only the original action can clear its own layout hold. Never issue a command here."""
+
+import json
+
+from ..business_run import active
+from ..phone_review import stamp
+from ..policy import now_iso
+
+
+DRIFT = {"comment": "COMMENT_LAYOUT_CHANGED", "publish": "PUBLISH_LAYOUT_CHANGED"}
+LABELS = {"comment": "主动评论", "publish": "图文发布"}
+
+
+def warning(db, kind):
+    if kind in DRIFT and db.execute(
+        """SELECT 1 FROM objects WHERE kind='block'
+           AND json_extract(data,'$.kind')=? AND json_extract(data,'$.error_code')=? LIMIT 1""",
+        (kind, DRIFT[kind]),
+    ).fetchone():
+        return LABELS[kind] + "入口已变化，该能力已暂停。请在原动作中核对页面和结果后恢复。"
+    return None
+
+
+def require_available(db, kind):
+    if reason := warning(db, kind):
+        raise ValueError(reason)
+
+
+def _block(db, identity, kind):
+    return db.execute("""SELECT id,data FROM objects WHERE kind='block'
+        AND json_extract(data,'$.kind')=? AND json_extract(data,'$.error_code')=?
+        AND json_extract(data,'$.action_id')=?""", (kind, DRIFT[kind], identity)).fetchone()
+
+
+def _status(store, db, action, hold):
+    pending = action["state"] not in ("blocked", "confirmed", "published", "confirmed_not_published", "failed")
+    review = None
+    if not pending and store.workspace and active(store, db):
+        version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
+        review = stamp(store, db, action["kind"] + "-layout", hold["id"], version,
+                       action["id"], action["state"], action["result"])
+    return {"pending": pending, "review": review}
+
+
+def review(store, db, action):
+    hold = _block(db, action["id"], action["kind"]) if action["kind"] in DRIFT else None
+    return _status(store, db, action, hold) if hold else None
+
+
+def resume(store, identity, kind, body):
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        action = db.execute("SELECT * FROM actions WHERE kind=? AND id=?", (kind, identity)).fetchone()
+        hold = _block(db, identity, kind)
+        if not action or not hold:
+            raise ValueError("该动作没有待恢复的页面检查，请刷新")
+        current = _status(store, db, action, hold)
+        if not current["review"] or body != {"review": current["review"]}:
+            raise ValueError("请先核对原结果，刷新后重新确认当前主题、账号和页面")
+        block = json.loads(hold["data"])
+        block.update(recovered_at=now_iso(), recovery_reason=f"操作员已核对{LABELS[kind]}控件，仅恢复后续任务")
+        db.execute("UPDATE objects SET kind='block_recovered',data=? WHERE id=?",
+                   (json.dumps(block, ensure_ascii=False), hold["id"]))
+        store.write_event(db, "capability_recovered", {
+            "kind": kind, "action_id": identity, "block_id": hold["id"], "reason": block["recovery_reason"],
+        })
+    return True

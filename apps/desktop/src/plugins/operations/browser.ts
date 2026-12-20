@@ -16,6 +16,7 @@ import { xhsReady } from './page-ready'
 import { publicationBaseline, resolvePublication, submissionReceipt } from './publication'
 import { publicationPage } from './publication-page'
 import { xhsImagesReady, xhsPublishControl } from './publish-control'
+import { checkPublishResult } from './publish-layout'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import { boundInventory } from './read-session'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
@@ -187,6 +188,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         async () => {
           const result = await page('ready', { phase, payload: data })
           reason = result.reason || ''
+          checkPublishResult(result)
 
           if (phase === 'comment-submit' && result.comment_drift) {
             throw new BrowserExecutionError('主动评论发送控件已变化，已暂停。请在原动作中核对页面和结果后恢复。', 'COMMENT_LAYOUT_CHANGED')

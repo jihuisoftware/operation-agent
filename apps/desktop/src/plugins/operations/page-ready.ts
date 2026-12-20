@@ -36,9 +36,16 @@ export function xhsReady(request: { phase: string; payload: Record<string, any> 
   }
 
   const assetsReady = (ids: string[]) => !/上传中|上传失败|正在上传/.test(body) && imagesReady(ids.length)
+
+  if (phase === 'publish') {
+    const control = publishControl(false, payload.title)
+
+    return { ready: control.ready && assetsReady(payload.asset_ids || []),
+      publish_layout: control.layout, publish_drift: control.drift }
+  }
+
   const handlers: Record<string, () => boolean> = {
     'assets-settled': () => assetsReady(payload.asset_ids),
-    publish: () => publishControl(false, payload.title).ready && assetsReady(payload.asset_ids || []),
     label: () => all('button,[role="button"],a,span').some(element => element.textContent?.trim() === payload.label),
     upload: () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input => /image|\.(png|jpe?g|webp)/i.test(input.accept)),
     post: () => {

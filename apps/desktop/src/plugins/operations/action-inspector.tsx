@@ -37,13 +37,15 @@ interface FinalSnapshot {
   assets: { id: string; name?: string; missing?: boolean }[]
   sources: { id: string; title?: string; url?: string }[]
 }
-interface CommentHold {
+interface LayoutHold {
   pending: boolean
   review: string | null
 }
 
 interface Detail {
-  comment_hold?: CommentHold | null
+  comment_hold?: LayoutHold | null
+  publish_hold?: LayoutHold | null
+  publish_pause?: string | null
   web_metrics?: WebMetrics | null
   write_attempts?: WriteHistoryItem[]
   state?: string
@@ -65,7 +67,8 @@ export function ActionInspector(props: Props) {
 }
 
 function canRepublish(row: RecordRow, detail: Detail) {
-  return row.kind === 'publish' && (detail.can_retry || (detail.state ?? row.state) === 'confirmed_not_published')
+  return row.kind === 'publish' && !detail.publish_hold && !detail.publish_pause &&
+    (detail.can_retry || (detail.state ?? row.state) === 'confirmed_not_published')
 }
 
 function canRequestCheck(row: RecordRow, detail: Detail) {
@@ -75,32 +78,47 @@ function canRequestCheck(row: RecordRow, detail: Detail) {
     (row.kind === 'publish' && row.state === 'confirmed_not_published')
 }
 
-interface CommentRecoveryProps {
-  hold: CommentHold
+interface LayoutRecoveryProps {
+  detail: Detail
   busy: boolean
-  resume: (review: string) => Promise<void>
+  resume: (review: string, operation: string) => Promise<void>
 }
 
-function CommentRecovery({ hold, busy, resume }: CommentRecoveryProps) {
+function LayoutRecovery({ detail, busy, resume }: LayoutRecoveryProps) {
+  const hold = detail.publish_hold ?? detail.comment_hold
+
+  if (!hold) {return detail.publish_pause ? <p role="status">{detail.publish_pause}</p> : null}
+
+  return <ReviewControl busy={busy} hold={hold} key={hold.review} publication={!!detail.publish_hold} resume={resume} />
+}
+
+interface ReviewControlProps extends Omit<LayoutRecoveryProps, 'detail'> {
+  hold: LayoutHold
+  publication: boolean
+}
+
+function ReviewControl({ hold, busy, publication, resume }: ReviewControlProps) {
   const [checked, setChecked] = useState(false)
   const token = hold.review
+  const name = publication ? '图文发布' : '主动评论'
+  const original = publication ? '原稿件' : '原评论'
 
   return (
     <div className="space-y-2 rounded border p-3 text-sm">
-      <p className="font-medium">主动评论已暂停</p>
-      {hold.pending && <p>发送控件发生变化。请先核对原评论的结果，未确认前不能恢复。</p>}
+      <p className="font-medium">{name}已暂停</p>
+      {hold.pending && <p>页面控件发生变化。请先核对{original}的结果，未确认前不能恢复。</p>}
       {!hold.pending && !token && <p>请切回正在运行的原业务后再核对。</p>}
       {token && (
         <>
-          <p>如页面仍有异常，请保持暂停。恢复只影响后续任务，原评论不会重发。新任务仍需按计划取得单次许可。</p>
+          <p>如页面仍有异常，请保持暂停。恢复只影响后续任务，{original}不会重发。新任务仍需按计划取得单次许可。</p>
           <label className="flex items-center gap-2">
             <input checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} type="checkbox" />
-            已核对原帖的评论输入框和发送控件，确认页面可用
+            {publication ? '已核对图文编辑页的发布控件和稿件预览' : '已核对原帖的评论输入框和发送控件'}，确认页面可用
           </label>
           <Button disabled={!checked || busy} onClick={() => {
             setChecked(false)
-            void resume(token)
-          }}>恢复后续主动评论</Button>
+            void resume(token, publication ? 'resume-publishing' : 'resume-comments')
+          }}>恢复后续{name}</Button>
         </>
       )}
     </div>
@@ -163,13 +181,13 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     return () => { active = false; clearInterval(timer) }
   }, [ctx, owner, row.id, row.state, row.result, revision, checking, sampling])
 
-  const reviewAction = async (review?: string) => {
+  const reviewAction = async (review?: string, operation = 'check') => {
     setBusy(true)
     setError('')
 
     try {
       if (review) {
-        await ctx.rest(`/actions/${row.id}/resume-comments`, { method: 'POST', owner, body: { review } })
+        await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', owner, body: { review } })
       } else {
         await ctx.rest(`/actions/${row.id}/check`, { method: 'POST', owner })
       }
@@ -209,10 +227,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
-      {detail.comment_hold && (
-        <CommentRecovery busy={busy || !!loadError} hold={detail.comment_hold}
-          key={detail.comment_hold.review} resume={reviewAction} />
-      )}
+      <LayoutRecovery busy={busy || !!loadError} detail={detail} resume={reviewAction} />
       {detail.web_metrics && <PublicationSamples ctx={ctx} identity={row.id} metrics={detail.web_metrics} owner={owner}
         reload={() => setRevision(value => value + 1)} />}
       <WriteHistory items={detail.write_attempts} />

@@ -283,6 +283,17 @@ it('publishes only the selected scheduled card on an explicit click', async () =
   })))
 })
 
+it('does not prompt for a new publication while the editor needs a separate review', async () => {
+  const rest = vi.fn(async () => ({
+    compact: true, actions: [{ ...content, publication_state: 'blocked', can_retry: false,
+      publish_pause: '图文发布入口已变化，请核对原记录' }], counts
+  }))
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="failed" tab="published" />)
+  expect(await screen.findByText(/图文发布入口已变化/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '重新发布' })).toBeNull()
+})
+
 it('retries a manually confirmed failure directly from its collapsed publication card', async () => {
   const rest = vi.fn(async (path: string) => path.startsWith('/library/')
     ? { compact: true, actions: [{ ...content, publication_state: 'confirmed_not_published', can_retry: true }], counts }

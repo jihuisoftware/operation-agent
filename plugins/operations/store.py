@@ -526,14 +526,15 @@ class Store:
             release_account(self, db, identity, worker)
             if self.workspace:
                 db.execute("DELETE FROM operator.submissions WHERE command=?", (identity,))
-            from .browser_failures import should_pause, COMMENT_DRIFT
+            from .browser_failures import should_pause
+            from .execution.layout_holds import DRIFT
             if live and should_pause(db, row, result):
                 payload = json.loads(row["payload"])
                 block = {"kind": payload.get("kind", row["kind"]), "version": payload["policy_version"],
                          "error": result.get("error"), "error_code": result.get("error_code"), "day": local_day(self.policy()[1])}
                 key = f"block:{block['version']}:{block['kind']}"
-                if block["error_code"] == COMMENT_DRIFT:
-                    key = "comment-layout:" + identity
+                if block["error_code"] in DRIFT.values():
+                    key = block["kind"] + "-layout:" + identity
                     block.update(action_id=row["action_id"], command_id=identity)
                 db.execute("INSERT INTO objects VALUES (?, 'block', ?, ?) ON CONFLICT(id) DO UPDATE SET kind='block',data=excluded.data,created=excluded.created",
                            (key, encoded(block), now_iso()))

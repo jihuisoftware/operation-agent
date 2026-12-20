@@ -45,6 +45,8 @@ function fixture(account = 'me', configured = 'me') {
 
       if (request.operation === 'notes') { return { ready: true, notes: [] } }
 
+      if (request.phase === 'publish') { return { ready: true, publish_layout: 'BUTTON|||' } }
+
       if (request.operation === 'post-result') {
         throw new Error('连接中断')
       }
@@ -250,6 +252,8 @@ it('keeps a hung submission unknown and never dispatches its click twice', async
     if (request === 'xiaohongshu') { return { state: 'logged_in', account_id: 'me' } }
 
     if (request.operation === 'notes') { return { ready: true, notes: [] } }
+
+    if (request.phase === 'publish') { return { ready: true, publish_layout: 'BUTTON|||' } }
 
     if (request.operation === 'commit-post') { return new Promise(() => {}) }
 

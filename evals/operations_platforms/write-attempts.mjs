@@ -10,6 +10,7 @@ import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const HostEvent = globalThis.Event
 const desktop = path.join(root, 'apps/desktop')
 const bundle = await build({
   stdin: { contents: [
@@ -54,6 +55,10 @@ store.configure(policy,version)
 store.claim('web',busy=True)
 login_status.observe(store,dict(platform='xiaohongshu',state='logged_in',worker='web',account_id='fixture'))
 content=dict(id='post',title='离线数据',body='练习正文',asset_ids=[])
+if sys.argv[2].startswith('editor-'):
+    import base64
+    png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    content['asset_ids']=[store.add_asset('cover.png',base64.b64decode(png),True)]
 store.put('content',content,'post')
 store.put('content_release',dict(content_id='post',content_revision=fingerprint(content),version=1,revision=1,
           state='scheduled',reviewer='human',account_id='fixture',account_scope=scope['account'],
@@ -76,7 +81,10 @@ with TestClient(app) as api:
     print(json.dumps(dict(results=results,account=scope['account'],action=action)))
     for line in sys.stdin:
         request=json.loads(line)
-        if 'detail' in request:
+        if 'asset' in request:
+            assert request['asset']==content['asset_ids'][0]
+            print(json.dumps(dict(name='cover.png',data=png)))
+        elif 'detail' in request:
             from plugins.operations.action_details import detail
             print(json.dumps(detail(Workspaces().store(),action)))
         elif 'fresh_comment' in request and comment:
@@ -147,7 +155,7 @@ function comments() {
 
 async function race(loss, kind = 'publish') {
   const home = await mkdtemp(path.join(tmpdir(), 'operations-permit-'))
-  const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup, kind], {
+  const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup, kind, loss], {
     cwd: root, env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
     stdio: ['pipe', 'pipe', 'inherit']
   })
@@ -168,6 +176,11 @@ async function race(loss, kind = 'publish') {
     const journal = createBrowserPowerJournal(file, () => {}, () => {})
     const owner = { connectionId: 'local', profile: 'test', account_id: account, ...command.scope }
     const entry = journal.begin({ ...owner, command_id: command.id, worker, expires: command.expires, guest_id: 1 }, journal.state().epoch)
+    if (loss.startsWith('editor-')) {
+      await chromeEditor(command, worker, send, action, loss, journal, entry)
+      journal.finish(command.id, entry.epoch)
+      return
+    }
     receiver = kind === 'comment' ? comments() : platform(command.payload.content)
     if (loss.startsWith('layout-')) {
       await chromeCommentDrift(command, worker, send, action, loss, journal, entry)
@@ -289,6 +302,89 @@ async function measurePublished(send, account, worker, action, proof, home) {
   }
 }
 
+function chromeGuest(page) {
+  const events = new EventTarget()
+  return {
+    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+    getURL: () => page.url(), isLoadingMainFrame: () => false,
+    executeJavaScript: source => page.evaluate(source),
+    loadURL: async url => {
+      await page.goto(url)
+      events.dispatchEvent(new HostEvent('did-stop-loading'))
+    }
+  }
+}
+
+async function chromeEditor(command, worker, send, identity, loss, journal, entry) {
+  const { chromium } = await import('@playwright/test')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const after = loss === 'editor-after'
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', offline: true })
+    const editor = `<button>上传图文</button><input type="file" accept="image/png">
+      <div class="img-preview-area"><div class="img-container"><img></div></div>
+      <input placeholder="标题"><textarea placeholder="正文"></textarea>
+      <button id="go" aria-label="${after ? '发布' : '保存草稿'}"><span>发布</span></button>
+      <script>
+        window.submissions = 0
+        document.querySelector('#go').onclick = () => window.submissions++
+        document.querySelector('input[type=file]').onchange = e => {
+          document.querySelector('img').src = URL.createObjectURL(e.target.files[0])
+        }
+      </script>`
+    const pages = new Map([
+      ['https://www.xiaohongshu.com/explore', '<nav><a href="/user/profile/fixture">我</a></nav>'],
+      ['https://www.xiaohongshu.com/user/profile/fixture', '<p>你还没有发布任何内容哦</p>'],
+      ['https://creator.xiaohongshu.com/publish/publish?source=official', editor]
+    ])
+    const requests = []
+    await context.route('**/*', async route => {
+      const request = route.request()
+      if (request.method() !== 'GET' || !pages.has(request.url())) return route.abort()
+      requests.push(request.url())
+      await route.fulfill({ contentType: 'text/html;charset=utf-8', body: pages.get(request.url()) })
+    })
+    const page = await context.newPage()
+    const guest = chromeGuest(page)
+    const api = async (path, body) => {
+      if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
+        policy: { enabled: true, account_id: 'fixture', topic: '练习', publish_method: 'normal' } }
+      if (path.startsWith('/assets/')) return send({ asset: decodeURIComponent(path.slice(8)) })
+      const [status, reply] = await send({ path, body: withAttempt(command, path, body) })
+      assert.equal(status, 200, JSON.stringify(reply))
+      if (path === '/worker/submit-permit') {
+        assert.equal(after, true)
+        await page.evaluate(() => document.querySelector('#go').setAttribute('role', 'button'))
+      }
+      return reply
+    }
+    const execution = new BrowserExecution(command, guest)
+    execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
+    const trace = createBrowserTrace(command, guest, api, worker, execution)
+    const result = await executeBrowser(command, guest, api, undefined, trace, worker, execution)
+    execution.finish()
+    assert.equal(result.error_code, 'PUBLISH_LAYOUT_CHANGED', JSON.stringify(result))
+    assert.equal(result.submitted, after)
+    assert.deepEqual(requests, [...pages.keys()])
+    assert.deepEqual(await page.evaluate(() => [window.submissions, document.querySelector('img').naturalWidth,
+      document.querySelector('textarea').value]), [0, 1, '练习正文'])
+    await api('/worker/ack', { id: command.id, worker, result })
+    const expected = { state: after ? 'unknown' : 'blocked', permits: Number(after), receipts: 1, charges: 1, active: 0, writes: 1 }
+    assert.deepEqual(await send({ inspect: true }), expected)
+    const { publish_hold, can_retry } = await send({ detail: true })
+    assert.equal(publish_hold.pending, after)
+    assert.equal(can_retry, false)
+    const request = { path: '/actions/' + identity + '/resume-publishing', body: { review: publish_hold.review } }
+    assert.equal((await send(request))[0], after ? 400 : 200)
+    assert.equal((await send(request))[0], 400)
+    assert.deepEqual(await send({ inspect: true }), expected)
+    console.log(loss + ': offline Chrome, three local GETs, one image, ' + expected.permits +
+      ' permit(s), zero clicks, ' + (after ? 'only reconciliation allowed' : 'reviewed hold released once'))
+  } finally {
+    await browser.close()
+  }
+}
+
 async function chromeCommentDrift(command, worker, send, identity, loss, journal, entry) {
   const { chromium } = await import('@playwright/test')
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -322,16 +418,7 @@ async function chromeCommentDrift(command, worker, send, identity, loss, journal
       await route.fulfill({ contentType: 'text/html;charset=utf-8', body: account + (url.pathname === '/explore' ? '' : search) })
     })
     const page = await context.newPage()
-    const events = new document.defaultView.EventTarget()
-    const guest = {
-      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
-      getURL: () => page.url(), isLoadingMainFrame: () => false,
-      executeJavaScript: source => page.evaluate(source),
-      loadURL: async url => {
-        await page.goto(url)
-        events.dispatchEvent(new document.defaultView.Event('did-stop-loading'))
-      }
-    }
+    const guest = chromeGuest(page)
     const api = async (path, body) => {
       if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
         policy: { enabled: true, account_id: 'fixture', topic: '练习' } }
@@ -393,16 +480,7 @@ async function chromeMetrics(command, note, markup, send, worker) {
       await route.fulfill({ contentType: 'text/html;charset=utf-8', body: html })
     })
     const page = await context.newPage()
-    const events = new document.defaultView.EventTarget()
-    const guest = {
-      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
-      getURL: () => page.url(), isLoadingMainFrame: () => false,
-      executeJavaScript: source => page.evaluate(source),
-      loadURL: async url => {
-        await page.goto(url)
-        events.dispatchEvent(new document.defaultView.Event('did-stop-loading'))
-      }
-    }
+    const guest = chromeGuest(page)
     const api = async (path, body) => {
       if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
         policy: { enabled: true, account_id: 'fixture', topic: '离线作品', modules: { analytics: true } } }
@@ -541,4 +619,7 @@ for (const loss of ['before-click', 'after-click']) await race(loss)
 for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict']) await race(loss, 'comment')
 if (process.argv.includes('--chrome-comment-drift')) {
   for (const loss of ['layout-before', 'layout-after']) await race(loss, 'comment')
+}
+if (process.argv.includes('--chrome-publish-drift')) {
+  for (const loss of ['editor-before', 'editor-after']) await race(loss)
 }

@@ -173,6 +173,58 @@ it.each([
   expect(test.submissions()).toBe(submissions)
 })
 
+it.each([
+  ['before', false], ['after', false], ['removed', false], ['before', true], ['after', true],
+  ['removed', true], ['stable', false], ['stable', true]
+] as const)('rechecks the publish control at the permit boundary %s, visual=%s', async (phase, visual) => {
+  const test = fixture('success', visual)
+  const selectors = ['button', 'input[type=file]', 'input[placeholder="标题"]', 'textarea', '#submit']
+  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  const attempt = { id: 'a'.repeat(32), endpoint_id: 'b'.repeat(32), fence: 1, generation: 1 }
+
+  const command = { ...test.command, write_attempt: attempt, intent: 'publish.post',
+    payload: { ...test.command.payload, run_epoch: 1 } }
+
+  let permits = 0
+
+  if (visual) {
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x: number) =>
+      document.querySelector(selectors[Math.round(x / innerWidth * 10) - 1] ?? 'body') })
+  }
+
+  const api: Api = async (path, body, method) => {
+    if (phase === 'before') {document.querySelector('#submit')?.setAttribute('aria-label', '存为草稿')}
+
+    if (path !== '/worker/submit-permit') {return test.api(path, body, method)}
+    permits++
+
+    if (phase === 'after') {document.querySelector('#submit')!.setAttribute('role', 'button')}
+
+    if (phase === 'removed') {document.querySelector('#submit')!.remove()}
+
+    return { ok: true, permit: { id: 'c'.repeat(32), attempt_id: attempt.id, fence: 1, operation: 'publish.post',
+      expires: Date.now() / 1000 + 5 } } as never
+  }
+
+  try {
+    const pending = executeBrowser(command, test.guest, api, undefined, undefined, 'worker')
+    await vi.runAllTimersAsync()
+    const result = await pending
+
+    if (phase === 'stable') {expect(result.state).toBe('submitted')}
+    else {
+      expect(result).toMatchObject({ state: phase === 'before' ? 'blocked' : 'unknown',
+        submitted: phase !== 'before', error_code: 'PUBLISH_LAYOUT_CHANGED' })
+    }
+
+    expect(test.submissions()).toBe(phase === 'stable' ? 1 : 0)
+    expect(permits).toBe(phase === 'before' ? 0 : 1)
+  } finally {
+    if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) }
+    else { Reflect.deleteProperty(document, 'elementFromPoint') }
+  }
+})
+
 it.each([false, true])('acts on screenshot coordinates and rejects premature submission: %s', async stop => {
   const test = fixture('success', true)
 

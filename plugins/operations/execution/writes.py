@@ -159,7 +159,7 @@ def require_current(store, db, worker, attempt):
 
 def _admission(store, db, command, payload):
     from ..assistant_settings import compatible
-    from ..browser_failures import COMMENT_PAUSED, comment_hold
+    from .layout_holds import require_available
     from ..batch_cancellation import payload_cancelled
     from ..execution_pause import dispatch_block
     from ..web_control import block_reason
@@ -172,8 +172,7 @@ def _admission(store, db, command, payload):
         raise ValueError("计划、授权或账号状态已变化，不能继续提交")
     if command["action_id"]:
         from ..debug_authorization import dispatch_problem
-        if comment_hold(db, payload.get("kind")):
-            raise ValueError(COMMENT_PAUSED)
+        require_available(db, payload.get("kind", command["kind"]))
         action = db.execute("SELECT state FROM actions WHERE id=?", (command["action_id"],)).fetchone()
         if not action or action["state"] != "executing":
             raise ValueError("原动作已变更，不能继续提交")

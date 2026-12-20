@@ -1,5 +1,5 @@
 /** Serialized with the page adapter; uses the creator component's public event contract. */
-export function xhsPublishControl(submit = false, expectedTitle?: string) {
+export function xhsPublishControl(submit = false, expectedTitle?: string, expectedLayout?: string, pointTarget?: HTMLElement) {
   const visible = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect()
 
@@ -36,16 +36,55 @@ export function xhsPublishControl(submit = false, expectedTitle?: string) {
              rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)] }
   }
 
-  const selector = 'button,[role="button"],a,span'
+  const selector = 'button,[role="button"],a,xhs-publish-btn'
 
-  const ordinary = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(element =>
-    visible(element) && element.textContent?.trim() === '发布' &&
-    !Array.from(element.querySelectorAll<HTMLElement>(selector)).some(child => visible(child) && child.textContent?.trim() === '发布')
-  )
+  const findControls = () => {
+    const controls = new Set<HTMLElement>()
 
-  const custom = Array.from(document.querySelectorAll<HTMLElement>('xhs-publish-btn')).filter(visible)
-  const controls = [...ordinary, ...custom]
+    for (const candidate of document.querySelectorAll<HTMLElement>(selector + ',span')) {
+      if (!candidate.matches('xhs-publish-btn') && candidate.textContent?.trim() !== '发布') { continue }
+
+      if (!visible(candidate)) { continue }
+      // A caption never overrides its owner's disabled state or its complete accessible label.
+      controls.add(candidate.closest<HTMLElement>(selector) ?? candidate)
+    }
+
+    return [...controls]
+  }
+
+  const displayed = (control: HTMLElement) => {
+    for (let node: HTMLElement | null = control; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {return false}
+    }
+
+    return true
+  }
+
+  const shape = (control: HTMLElement) => {
+    const custom = control.matches('xhs-publish-btn')
+    const label = control.getAttribute('aria-label')?.trim() || ''
+    const role = control.getAttribute('role') || ''
+    const type = control.getAttribute('type') || ''
+
+    if (!displayed(control) || control.closest('a,form,[form],[formaction]') || control.querySelector(selector) ||
+      (role && role !== 'button') || (label && label !== '发布') || (type && type !== 'button')) {return ''}
+
+    if (custom) {
+      if (control.getAttribute('is-publish') !== 'true' || control.getAttribute('submit-text') !== '发布') {return ''}
+    } else if (!control.matches('button,[role="button"]') || control.textContent?.trim() !== '发布') { return '' }
+
+    return [control.tagName, role, type, label].join('|')
+  }
+
+  const controls = findControls()
   const element = controls[0]
+  const custom = element?.matches('xhs-publish-btn')
+  const layout = controls.length === 1 ? shape(element) : ''
+  const drift = (controls.length > 0 && !layout) || (expectedLayout !== undefined && expectedLayout !== layout)
+
+  if (expectedLayout !== undefined && drift) {return { ready: false, drift, layout }}
 
   let cover = element ? coverOf(element) : ''
 
@@ -55,30 +94,37 @@ export function xhsPublishControl(submit = false, expectedTitle?: string) {
   }
 
   const previewMatches = () => {
-    if (!custom.length || expectedTitle === undefined) { return true }
+    if (!custom || expectedTitle === undefined) { return true }
     const titles = document.querySelectorAll('.image-preview .scroll-container > .title')
 
     return titles.length === 1 && titles[0].textContent?.trim() === expectedTitle
   }
 
-  const enabled = previewMatches() && controls.length === 1 && !cover && (custom.length === 1
-    ? element.getAttribute('is-publish') === 'true' && element.getAttribute('submit-text') === '发布' &&
-      element.getAttribute('submit-disabled') === 'false' && element.getAttribute('submit-loading') === 'false'
-    : !element.matches(':disabled,[disabled],[aria-disabled="true"]'))
+  const actionable = () => {
+    if (!layout || cover || !previewMatches() || (pointTarget && pointTarget !== element)) {return false}
+
+    if (element.closest('[inert],[aria-disabled="true"],[aria-busy="true"]') || element.matches(':disabled,[disabled]')) {
+      return false
+    }
+
+    return !custom || (element.getAttribute('submit-disabled') === 'false' && element.getAttribute('submit-loading') === 'false')
+  }
+
+  const enabled = actionable()
 
   if (submit) {
     if (!enabled) {
       throw new Error(cover ? `发布控件被遮挡：${cover}` : '发布控件未就绪、不可用或不唯一')
     }
 
-    if (custom.length) {
+    if (custom) {
       element.dispatchEvent(new CustomEvent('publish', { bubbles: true, composed: true }))
     } else {
       element.click()
     }
   }
 
-  return submit ? { ready: enabled, target: describe(element) } : { ready: enabled }
+  return { ready: enabled, layout, drift, target: submit ? describe(element) : undefined }
 }
 
 /** Serialized into the guest for both readiness polling and the final pre-submit check. */

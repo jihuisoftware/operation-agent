@@ -1,6 +1,7 @@
 import type { BrowserExecution } from './browser-execution'
 import { SCRIPT_MS } from './browser-timeouts'
 import type { BrowserTrace } from './browser-trace'
+import { checkPublishResult, requirePublishLayout } from './publish-layout'
 import type { Api, BrowserCommand, Guest } from './types'
 
 interface Decision {
@@ -41,6 +42,7 @@ async function capturePublishPage({ page, guest, execution }: VisualIO) {
   if (view.url !== afterCapture.url || view.width !== afterCapture.width || view.height !== afterCapture.height) {
     return null
   }
+
   return { view, screenshot }
 }
 
@@ -59,11 +61,15 @@ export async function computerPublish(command: BrowserCommand, io: VisualIO) {
 
   for (let turn = 1; turn <= 20; turn++) {
     const capture = await capturePublishPage(io)
+
     if (!capture) {
       feedback = '截图期间窗口发生变化，已重新观察'
+
       continue
     }
+
     const { view, screenshot } = capture
+
     const decision = await api<Decision>('/worker/publish-decision', {
       command_id: command.id, worker, turn, screenshot, completed: [...completed], feedback
     })
@@ -88,8 +94,9 @@ export async function computerPublish(command: BrowserCommand, io: VisualIO) {
     }
 
     if (action === 'submit') {
-      await ready('publish', content)
+      data.publish_layout = requirePublishLayout(await ready('publish', content))
       const target = await page('visual-check-submit', data)
+      checkPublishResult(target)
 
       if (!target.done) {
         feedback = '请重新定位红色发布按钮'
@@ -98,8 +105,13 @@ export async function computerPublish(command: BrowserCommand, io: VisualIO) {
       }
     }
 
-    const result = await trace.step(action === 'submit' ? 'submit' : 'visual_' + action, () =>
-      page(action === 'submit' ? 'visual-submit' : 'visual-act', data))
+    const result = await trace.step(action === 'submit' ? 'submit' : 'visual_' + action, async () => {
+      const response = await page(action === 'submit' ? 'visual-submit' : 'visual-act', data)
+
+      checkPublishResult(response)
+
+      return response
+    })
 
     feedback = result.feedback
 

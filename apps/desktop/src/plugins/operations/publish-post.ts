@@ -2,6 +2,7 @@ import { type BrowserExecution } from './browser-execution'
 import type { BrowserTrace } from './browser-trace'
 import { BrowserReadinessError } from './browser-wait'
 import { computerPublish } from './computer-publish'
+import { checkPublishResult, requirePublishLayout } from './publish-layout'
 import type { Api, BrowserCommand, Guest, Policy } from './types'
 
 export class UploadNotReadyError extends Error {}
@@ -58,14 +59,17 @@ export async function publishPost(command: BrowserCommand, method: Policy['publi
       await page('dismiss-image-tip', {})
       await waitForImages()
 
-      try { await ready('publish', content) }
+      let layout: string
+
+      try { layout = requirePublishLayout(await ready('publish', content)) }
       catch (error) {
         if (error instanceof BrowserReadinessError && attempt > 0) {throw new UploadNotReadyError('图片仍在处理，本次未点击发布')}
         throw error
       }
 
       // Only the non-clicking validation may repeat under the single-consumption protocol.
-      const result = await commitReady()
+      const result = await commitReady(layout)
+      checkPublishResult(result)
 
       if (result.state !== 'upload_pending' || result.submitted !== false) {return result}
       await (sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))))(500)
@@ -74,11 +78,12 @@ export async function publishPost(command: BrowserCommand, method: Policy['publi
     throw new UploadNotReadyError('图片仍在处理，本次未点击发布')
   }
 
-  async function commitReady() {
-    const data = { ...content, report_upload_pending: true }
+  async function commitReady(layout: string) {
+    const data = { ...content, report_upload_pending: true, publish_layout: layout }
 
     if (!command.write_attempt) { return page('commit-post', data) }
     const check = await page('validate-post', data)
+    checkPublishResult(check)
 
     if (check.state === 'upload_pending' && check.submitted === false) { return check }
     const result = await page('commit-post', data)

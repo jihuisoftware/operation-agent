@@ -23,6 +23,7 @@ export interface Summary extends RecordRow {
   created: string
   asset_ids: string[]
   can_retry?: boolean
+  publish_pause?: string | null
   platform_published?: number
   queue_phase?: string
   queue_position?: number
@@ -227,7 +228,9 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
     {hold && <PublicationConflict ctx={ctx} hold={hold} images={row.asset_ids.length} key={hold.revision} title={row.title || '未命名图文'} />}
     <div className="flex items-start justify-end gap-2 px-4 pb-3">
       {remove}
-      {tab === 'published' && !progress && (row.can_retry || failed) && <RetryPublication ctx={ctx} id={row.id} refresh={refresh} needsConfirmation={!row.can_retry} />}
+      {tab === 'published' && !progress && (row.can_retry || failed) && (
+        <RetryPublication ctx={ctx} id={row.id} needsConfirmation={!row.can_retry} pause={row.publish_pause} refresh={refresh} />
+      )}
       {tab === 'pending' && editable && scheduled && <PublishNow ctx={ctx} row={row} refresh={refresh} />}
       {approve ? <ApproveContent ctx={ctx} onHold={onHold} refresh={refresh} row={row} /> :
         <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggle}>
@@ -264,7 +267,15 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
 }
 
 
-function RetryPublication({ ctx, id, refresh, needsConfirmation }: { ctx: PluginContext; id: string; needsConfirmation: boolean; refresh: () => Promise<unknown> }) {
+interface RetryProps {
+  ctx: PluginContext
+  id: string
+  needsConfirmation: boolean
+  pause?: string | null
+  refresh: () => Promise<unknown>
+}
+
+function RetryPublication({ ctx, id, refresh, needsConfirmation, pause }: RetryProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -273,6 +284,9 @@ function RetryPublication({ ctx, id, refresh, needsConfirmation }: { ctx: Plugin
     const timer = setTimeout(() => void refresh(), 400)
     return () => clearTimeout(timer)
   }, [busy, refresh])
+
+  if (pause) { return <p className="text-sm text-muted-foreground" role="status">{pause}</p> }
+
   async function retry() {
     if (needsConfirmation && !window.confirm('当前回执无法确认原帖是否已发布。已在平台确认未发布，并重新发布这篇稿件？')) return
     setBusy(true)

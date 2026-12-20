@@ -1,25 +1,16 @@
 """Isolate pre-submit failures from subsequent tasks and retain uncertain action guards."""
 import json
+from .execution import layout_holds
 
 from .policy import now_iso
 from .run_scope import annotate
 
 CODES = {'PAGE_NOT_READY', 'PAGE_UNAVAILABLE', 'CAPABILITY_UNAVAILABLE', 'CONTROL_PAUSED'}
 LEGACY_TIMEOUT = '等待网页就绪超时，未执行后续提交'
-COMMENT_DRIFT = "COMMENT_LAYOUT_CHANGED"
-COMMENT_PAUSED = "主动评论入口已变化，该能力已暂停。请在原动作中核对页面和结果后恢复。"
-
-
-def comment_hold(db, kind):
-    return kind == "comment" and db.execute(
-        """SELECT 1 FROM objects WHERE kind='block'
-           AND json_extract(data,'$.kind')='comment' AND json_extract(data,'$.error_code')=? LIMIT 1""",
-        (COMMENT_DRIFT,),
-    ).fetchone() is not None
 
 
 def retryable(db, command, result):
-    if result.get('state') != 'blocked' or result.get("error_code") == COMMENT_DRIFT:
+    if result.get('state') != 'blocked' or result.get("error_code") in layout_holds.DRIFT.values():
         return False
     structured = result.get('submitted') is False and result.get('dispatch_state') != 'submission_started' and (
         result.get('error_code') in CODES or result.get('dispatch_state') in {'not_started', 'read_only'})
@@ -40,8 +31,10 @@ def retryable(db, command, result):
 
 def should_pause(db, command, result):
     from .execution_pause import CODES
-    if result.get("error_code") == COMMENT_DRIFT:
-        return (command["kind"] == "interact" and json.loads(command["payload"]).get("kind") == "comment"
+    if result.get("error_code") in layout_holds.DRIFT.values():
+        kind = json.loads(command["payload"]).get("kind", command["kind"])
+        return (command["kind"] in ("interact", "publish") and command["action_id"]
+                and result["error_code"] == layout_holds.DRIFT.get(kind)
                 and result.get("state") in ("blocked", "unknown"))
     if result.get('error_code') in CODES:
         return False
@@ -51,7 +44,7 @@ def should_pause(db, command, result):
 def active_block(store, db, kind, version):
     if not db.in_transaction:
         db.execute('BEGIN IMMEDIATE')
-    if comment_hold(db, kind):
+    if layout_holds.warning(db, kind):
         return True
     rows = db.execute("SELECT id,data FROM objects WHERE kind='block' AND json_extract(data,'$.kind')=? AND json_extract(data,'$.version')=?", (kind, version)).fetchall()
     blocked = False

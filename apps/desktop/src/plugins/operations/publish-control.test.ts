@@ -30,6 +30,33 @@ function control() {
   return element
 }
 
+it.each([
+  '<button disabled><span>发布</span></button>',
+  '<button aria-disabled="true"><span>发布</span></button>',
+  '<button aria-label="存为草稿">发布</button>',
+  '<button><span>发布</span>并推广</button>',
+  '<span>发布</span>',
+  '<a href="/other">发布</a>',
+  '<button formaction="/other">发布</button>',
+  '<div style="opacity:0"><button>发布</button></div>',
+  '<button><span role="button">发布</span></button>'
+])('never submits through a nested label or an unverified publication control %s', html => {
+  document.body.insertAdjacentHTML('beforeend', html)
+  const click = vi.fn((event: Event) => event.preventDefault())
+  document.body.lastElementChild!.addEventListener('click', click)
+  expect(xhsReady({ phase: 'publish', payload }).ready).toBe(false)
+  expect(() => xhsPage({ operation: 'commit-post', payload })).toThrow()
+  expect(click).not.toHaveBeenCalled()
+})
+
+it('clicks a single enabled publication button through its nested caption', () => {
+  document.body.insertAdjacentHTML('beforeend', '<button><span>发布</span></button>')
+  const click = vi.fn()
+  document.querySelector('button')!.addEventListener('click', click)
+  expect(xhsPage({ operation: 'commit-post', payload })).toMatchObject({ state: 'submitted', target: { tag: 'button' } })
+  expect(click).toHaveBeenCalledOnce()
+})
+
 it('uses the publish event of the closed-shadow control after validating the exact draft', () => {
   const element = control()
   const published = vi.fn()
@@ -37,10 +64,27 @@ it('uses the publish event of the closed-shadow control after validating the exa
   element.addEventListener('publish', published)
   element.addEventListener('save', saved)
   expect(element.shadowRoot).toBeNull()
-  expect(xhsReady({ phase: 'publish', payload })).toEqual({ ready: true })
+  expect(xhsReady({ phase: 'publish', payload })).toMatchObject({ ready: true, publish_drift: false })
   expect(xhsPage({ operation: 'commit-post', payload })).toMatchObject({ state: 'submitted', target: { tag: 'xhs-publish-btn' } })
   expect(published).toHaveBeenCalledOnce()
   expect(saved).not.toHaveBeenCalled()
+})
+
+it('rejects a switch from the creator component to a button before consuming the permit', () => {
+  const original = control()
+  const checked = xhsReady({ phase: 'publish', payload })
+  const button = document.createElement('button')
+
+  button.textContent = '发布'
+  original.replaceWith(button)
+  const click = vi.fn()
+
+  button.addEventListener('click', click)
+  const data = { ...payload, ...checked }
+
+  expect(xhsPage({ operation: 'validate-post', payload: data })).toMatchObject({ publish_drift: true })
+  expect(xhsPage({ operation: 'commit-post', payload: data })).toMatchObject({ publish_drift: true })
+  expect(click).not.toHaveBeenCalled()
 })
 
 it('waits for the form preview to reflect a debounced title before submitting', () => {
@@ -49,11 +93,11 @@ it('waits for the form preview to reflect a debounced title before submitting', 
   element.addEventListener('publish', published)
   const preview = document.querySelector('.image-preview .title')!
   preview.textContent = ''
-  expect(xhsReady({ phase: 'publish', payload })).toEqual({ ready: false })
+  expect(xhsReady({ phase: 'publish', payload })).toMatchObject({ ready: false, publish_drift: false })
   expect(() => xhsPage({ operation: 'commit-post', payload })).toThrow()
   expect(published).not.toHaveBeenCalled()
   preview.textContent = payload.title
-  expect(xhsReady({ phase: 'publish', payload })).toEqual({ ready: true })
+  expect(xhsReady({ phase: 'publish', payload })).toMatchObject({ ready: true, publish_drift: false })
 })
 
 it.each(['disabled', 'loading', 'duplicate', 'changed'] as const)('refuses a custom submit when %s', condition => {
@@ -69,7 +113,9 @@ it.each(['disabled', 'loading', 'duplicate', 'changed'] as const)('refuses a cus
 
   if (condition === 'changed') { document.querySelector('textarea')!.value = '被修改的正文' }
 
-  if (condition !== 'changed') { expect(xhsReady({ phase: 'publish', payload })).toEqual({ ready: false }) }
+  if (condition !== 'changed') {
+    expect(xhsReady({ phase: 'publish', payload })).toMatchObject({ ready: false, publish_drift: condition === 'duplicate' })
+  }
 
   expect(() => xhsPage({ operation: 'commit-post', payload })).toThrow()
   expect(published).not.toHaveBeenCalled()
@@ -98,6 +144,7 @@ it('requires exactly the approved image cards, independent of decorative thumbna
   const content = { ...payload, asset_ids: ['first', 'second'], report_upload_pending: true }
   document.body.insertAdjacentHTML('beforeend', '<div class="upload-help"><img></div><div class="img-preview-area"></div>')
   const area = document.querySelector('.img-preview-area')!
+
   for (const ready of [false, true, false]) {
     area.insertAdjacentHTML('beforeend', '<div class="img-container"><img></div>')
     expect(xhsReady({ phase: 'assets-settled', payload: content }).ready).toBe(ready)
@@ -145,6 +192,7 @@ it('records which element it submitted so a no-op click is diagnosable', () => {
 
 it('dismisses only the image-editing tip, leaving unrelated confirmations alone', () => {
   vi.stubGlobal('location',new URL('https://creator.xiaohongshu.com/publish/publish'))
+
   try {
     document.body.insertAdjacentHTML('beforeend','<div><strong>图片可以编辑啦，快来试试吧</strong><button>我知道了</button></div><button>我知道了</button>')
     const [tip,other] = document.querySelectorAll('button')

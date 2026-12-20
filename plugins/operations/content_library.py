@@ -115,11 +115,15 @@ def publications(db, before, record, status, size, compact, counts):
     page = rows[:size]
     actions = summaries(page) if compact else [dict(r) for r in page]
     if compact:
+        from .execution.layout_holds import warning
+
+        pause = warning(db, 'publish')
         for item in actions:
             item['publish_step'] = json.loads(item['publish_step']) if item['publish_step'] else None
             receipt = item.pop('retry_result')
             state = item['publication_state']
-            item['can_retry'] = not item['queue_phase'] and (bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
+            item['publish_pause'] = pause
+            item['can_retry'] = not pause and not item['queue_phase'] and (bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
                 db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}, operator=True)))
     in_queue = db.execute(progress.QUEUE + 'SELECT count(*) FROM queue').fetchone()[0]
     return {'actions': actions, 'counts': counts, 'compact': compact, 'queue_count': in_queue,

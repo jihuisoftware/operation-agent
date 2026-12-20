@@ -217,6 +217,24 @@ it('separates visual matches from historical references and keeps the manuscript
   expect(screen.getByText(/图片 3 · 仅作人工参考.*局部亮度或颜色差异过大/)).toBeTruthy()
   expect(screen.getByText(/仅作人工参考.*解码像素相同/)).toBeTruthy()
 })
+it('resumes only future publications after reviewing the button without retrying the draft', async () => {
+  const rest = vi.fn(async (path: string) => path.endsWith('/resume-publishing')
+    ? { result: true }
+    : { ...detail, state: 'blocked', can_retry: true, publish_hold: { pending: false, review: 'post' } })
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'post', state: 'blocked', kind: 'publish' }} />)
+  const button = await screen.findByRole('button', { name: '恢复后续图文发布' })
+  expect((button as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: '重新发布' })).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: /已核对图文编辑页的发布控件和稿件预览/ }))
+  fireEvent.click(button)
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/post/resume-publishing', expect.objectContaining({
+    method: 'POST', body: { review: 'post' }
+  })))
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/retry'))).toBe(false)
+})
+
 it('requires a separate review to resume future comments and never repeats the held action', async () => {
   const rest = vi.fn(async (path: string) => path.endsWith('/resume-comments')
     ? { result: true }

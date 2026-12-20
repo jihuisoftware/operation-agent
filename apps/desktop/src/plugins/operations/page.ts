@@ -62,16 +62,22 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
   }
 
   const inventory = () => interactionDom(payload.kind)
+
   const checkFollow = (root: Element) => {
     const relation = inventory()
+
     if (!relation.followsMe(root)) {throw new Error('对方关注状态发生变化')}
+
     if (relation.alreadyFollowing(root)) {return true}
     const terms: unknown = payload.follow_terms
+
     if (!Array.isArray(terms) || !terms.some(t => typeof t === 'string' && t.trim() && text(root).toLowerCase().includes(t.trim().toLowerCase()))) {
       throw new Error('当前目标资料不再匹配回关条件')
     }
+
     return false
   }
+
   const items = () => inventory().rows
   const identifier = (element: HTMLElement) => inventory().identifier(element)
   const noteLink = (element: HTMLElement) => inventory().noteLink(element)
@@ -84,15 +90,19 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
   const conversation = (root:HTMLElement) => {
     const panel = root.closest<HTMLElement>('[data-conversation-id]')
+
     if (!panel || !payload.item?.thread_id || panel.dataset.conversationId !== payload.item.thread_id ||
         root.dataset.direction !== 'incoming' || text(root) !== payload.item.text) {
       throw new Error('无法核对私信会话和原消息，请人工处理')
     }
+
     if (all('[data-message-id]',panel).filter(row=>row.dataset.messageId===payload.target).length!==1) {
       throw new Error('私信标识不唯一')
     }
+
     return panel
   }
+
   const outgoingCount = (root:HTMLElement) =>
     all('[data-message-id][data-direction="outgoing"]',conversation(root)).filter(row=>text(row)===payload.text).length
 
@@ -120,6 +130,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
         ['图片尚未完成上传', '图片尚未完成上传或处理', '尚未核对全部图片缩略图'].includes(error.message)) {
         return {ready:false, state:'upload_pending', submitted:false}
       }
+
       throw error
     }
   }
@@ -149,13 +160,22 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
     if (location.origin !== 'https://creator.xiaohongshu.com' || location.pathname !== '/publish/publish') {
       throw new Error('请在国内图文发布页执行视觉操作')
     }
+
     return { width: innerWidth, height: innerHeight, url: location.href }
   }
+
   if (['visual-act', 'visual-check-submit', 'visual-submit'].includes(operation)) {
     if (!visualAction || (operation === 'visual-act') === (payload.action === 'submit')) { throw new Error('发布动作类型不匹配') }
-    return visualAction(payload, setText, attachImages, () => {
+
+    return visualAction(payload, setText, attachImages, target => {
       validatePost()
-      if (!publishControl(false, payload.title).ready) { throw new Error('发布控件或稿件预览尚未就绪') }
+      const control = publishControl(false, payload.title, payload.publish_layout, target)
+
+      if (control.drift) {return false}
+
+      if (!control.ready) { throw new Error('发布控件或稿件预览尚未就绪') }
+
+      return true
     }, operation === 'visual-check-submit')
   }
 
@@ -232,15 +252,20 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       if (location.hostname !== 'creator.xiaohongshu.com' || location.pathname !== '/publish/publish') {return {dismissed:false}}
       const title = '图片可以编辑啦，快来试试吧'
       const heading = all('p,span,div,strong,h3,h4').find(e => text(e) === title && !e.children.length)
+
       if (!heading) {return {dismissed:false}}
+
       for (let panel = heading.parentElement; panel && panel !== document.body; panel = panel.parentElement) {
         if (panel.querySelector('input,textarea,[contenteditable="true"],xhs-publish-btn') || text(panel).length > 200) {break}
         const buttons = all('button,[role="button"],span,div', panel).filter(e => text(e) === '我知道了' && !e.children.length)
+
         if (buttons.length === 1) {
           buttons[0].click()
+
           return {dismissed:true}
         }
       }
+
       return {dismissed:false}
     },
     upload: () => {
@@ -249,6 +274,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
       )
 
       const input = unique(inputs, '图片上传框') as HTMLInputElement
+
       return attachImages(input)
     },
     'fill-post': () => {
@@ -259,11 +285,21 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
 
       return { ok: true }
     },
-    'validate-post': checkedPost,
+    'validate-post': () => {
+      if (payload.publish_layout && publishControl(false, payload.title, payload.publish_layout).drift) {
+        return { publish_drift: true }
+      }
+
+      return checkedPost()
+    },
     'commit-post': () => {
       const check = checkedPost()
+
       if (!check.ready) {return check}
-      const control = publishControl(true, payload.title)
+      const control = publishControl(true, payload.title, payload.publish_layout)
+
+      if (control.drift) {return { publish_drift: true }}
+
       return { state: 'submitted', target: control?.target }
     },
     'post-result': () => {
@@ -306,9 +342,11 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
     },
     'verify-direct-reply': () => {
       const panel = conversation(findItem())
+
       const matches = all('[data-message-id][data-direction="outgoing"]', panel).filter(row =>
         row.closest('[data-conversation-id]') === panel && row.dataset.messageId && row.dataset.replyTo === payload.target &&
         text(row) === payload.text)
+
       return matches.length === 1
         ? { state: 'confirmed', evidence: '原会话中发现唯一引用此来信且答复一致的发出记录' }
         : { state: 'unknown', evidence: '未找到唯一对应的答复，请人工核对原会话' }
@@ -368,6 +406,7 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
         return outgoingCount(root)>payload.before_count ? {state:'confirmed',evidence:'原会话已出现对应的发出消息'} :
           {state:'unknown',evidence:'尚未核对到原会话发送回执'}
       }
+
       const sent =
         payload.kind === 'follow'
           ? inventory().alreadyFollowing(root)

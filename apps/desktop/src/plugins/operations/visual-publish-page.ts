@@ -3,11 +3,11 @@ export function visualPublishAction(
   payload: Record<string, any>,
   setText: (field: HTMLElement, value: string) => void,
   upload: (input: HTMLInputElement) => unknown,
-  checkPost: () => unknown,
+  checkPost: (target: HTMLElement) => boolean,
   checkOnly: boolean
 ) {
   const { view, action, x, y } = payload
-  const retry = (feedback: string) => ({ done: false, feedback })
+  const retry = (feedback: string) => ({ done: false, feedback, publish_drift: action === 'submit' && !checkOnly })
 
   if (location.origin !== 'https://creator.xiaohongshu.com' || location.pathname !== '/publish/publish') {
     throw new Error('视觉操作已离开国内图文发布页')
@@ -90,7 +90,6 @@ export function visualPublishAction(
   }
 
   const submit = () => {
-    checkPost()
     const host = hit.closest<HTMLElement & { _sr?: ShadowRoot }>('xhs-publish-btn')
     const root = host?.shadowRoot ?? host?._sr
     const target = host ? (root?.host === host ? root.elementFromPoint(px, py) : null) : hit
@@ -98,6 +97,11 @@ export function visualPublishAction(
 
     if (!button || button.textContent?.trim() !== '发布' || button.matches(':disabled,[disabled],[aria-disabled="true"],[aria-busy="true"]')) {
       return retry('提交坐标没有命中可用的「发布」按钮，已停止')
+    }
+
+    if (!checkPost(host ?? button) || button.closest('a,form,[form],[formaction]') ||
+        (button.hasAttribute('aria-label') && button.getAttribute('aria-label')?.trim() !== '发布')) {
+      return { done: false, publish_drift: true }
     }
 
     if (checkOnly) { return done }
@@ -108,12 +112,19 @@ export function visualPublishAction(
 
   switch (action) {
     case 'scroll_up':
+
     case 'scroll_down': return scroll()
+
     case 'click': return click()
+
     case 'upload': return attach()
+
     case 'title':
+
     case 'body': return fill()
+
     case 'submit': return submit()
+
     default: throw new Error('未知的视觉操作')
   }
 }

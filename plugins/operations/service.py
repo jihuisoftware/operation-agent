@@ -57,9 +57,8 @@ def _queue_retry(store, identity, expected, *, checked_probe=None):
             if cfg['version'] != checked_probe.version or web_block_reason(db):
                 raise ValueError('账号核对期间规则或网页接管状态已变化，请刷新后重试')
         policy, action = json.loads(cfg["data"]), json.loads(row["data"])
-        from .browser_failures import COMMENT_PAUSED, comment_hold
-        if comment_hold(db, row["kind"]):
-            raise ValueError(COMMENT_PAUSED)
+        from .execution.layout_holds import require_available
+        require_available(db, row["kind"])
         if row["kind"]=="dm":
             raise ValueError("私信不会重复投递，请在原会话核对处理")
         if not messages.can_reserve(store, db, action, retry_id=identity):
