@@ -57,8 +57,9 @@ def read_stage(root, stage, runtime_info, options, desktop_node, bundle, commit,
     probe = [*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(source), *options]
     commands = [(probe, env, 90)]
     if desktop_node:
+        probe.append("--desktop-window")
         renderer = [desktop_node.resolve(strict=True), Path(__file__).with_name("package-window.mjs").resolve(),
-                    bundle.resolve(strict=True), commit, stage]
+                    bundle.resolve(strict=True), commit, stage, *options]
         # Seed creates the topic once. On every switch let the actual application
         # open the previous version's database before the independent reader.
         commands.insert(1 if stage == "seed" else 0, (renderer, environment, 310))
@@ -66,8 +67,7 @@ def read_stage(root, stage, runtime_info, options, desktop_node, bundle, commit,
         subprocess.run(command, env=variables, cwd=root, timeout=timeout, check=True)
 
 
-def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False,
-        handover=False, localized=False, legacy_app=None, restart_gateways=False, desktop_node=None, web_handover=False):
+def run(root, app=None, built_from=None, *, options=(), legacy_app=None, restart_gateways=False, desktop_node=None):
     enforce(not (restart_gateways or desktop_node) or (legacy_app and app), "后台和窗口演练需要新旧两个应用包")
     enforce(not (restart_gateways and desktop_node), "窗口演练已启动网关，请勿另选后台启动演练")
     if built_from is not None:
@@ -88,19 +88,6 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
     if restart_gateways:
         sys.path.insert(0, str(ROOT))
         from scripts.bundles.mac_compact_smoke import smoke
-    options = ["--comment-conflict"] if conflict else []
-    if due:
-        options.append("--due-publications")
-    if samples:
-        options.append("--publication-samples")
-    if lesson:
-        options.append("--lesson-board")
-    if handover:
-        options.append("--notification-handover")
-    if web_handover:
-        options.append("--web-handover")
-    if localized:
-        options.append("--localized-articles")
     for stage in ("seed", "upgrade", "rollback", "return"):
         old = stage in ("seed", "rollback")
         bundle = legacy_app if old else app
@@ -113,6 +100,7 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
                       "legacy_runtime": "packaged" if legacy_app else "plugin_archive",
                       "gateway_starts": 4 if restart_gateways or desktop_node else 0,
                       "desktop_windows": 4 if desktop_node else 0,
+                      "scenarios": options,
                       "upgrades": 2, "rollback_reads": 1, "original_comment_commands": 1}, sort_keys=True))
 
 
@@ -122,18 +110,20 @@ if __name__ == "__main__":
     parser.add_argument("--legacy-app", type=Path, help="Use the original v0.3.0 .app runtime for seed and rollback")
     parser.add_argument("--restart-gateways", action="store_true", help="Start and stop each package in the same test profile")
     parser.add_argument("--desktop-node", type=Path, help="Node 22 binary for the real packaged window rehearsal")
-    parser.add_argument("--comment-conflict", action="store_true", help="Also preserve two contradictory comment receipts")
-    parser.add_argument("--due-publications", action="store_true", help="Check overdue schedules cancelled on rollback")
-    parser.add_argument("--publication-samples", action="store_true", help="Check web measurements and phone share withdrawal")
-    parser.add_argument("--lesson-board", action="store_true", help="Check cross-device recovery of a pending offline card")
-    parser.add_argument("--notification-handover", action="store_true", help="Check the legacy scheduler after hand-back")
-    parser.add_argument("--web-handover", action="store_true", help="Check old approvals after a sibling topic takes control")
-    parser.add_argument("--localized-articles", action="store_true", help="Retain a localized lesson and matched phone URL")
+    scenarios = {
+        "--comment-conflict": "Also preserve two contradictory comment receipts",
+        "--due-publications": "Check overdue schedules cancelled on rollback",
+        "--publication-samples": "Check web measurements and phone share withdrawal",
+        "--lesson-board": "Check cross-device recovery of a pending offline card",
+        "--notification-handover": "Check the legacy scheduler after hand-back",
+        "--web-handover": "Check old approvals after a sibling topic takes control",
+        "--localized-articles": "Retain a localized lesson and matched phone URL",
+        "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
+    }
+    for flag, description in scenarios.items():
+        parser.add_argument(flag, dest="options", action="append_const", const=flag, help=description)
     parser.add_argument("--built-from", help="Expected full build commit for a retained package, defaults to HEAD")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="operations-upgrade-") as folder:
-        run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict,
-            due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board,
-            handover=args.notification_handover, localized=args.localized_articles,
-            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways, desktop_node=args.desktop_node,
-            web_handover=args.web_handover)
+        run(Path(folder).resolve(), args.app, args.built_from, options=args.options or (),
+            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways, desktop_node=args.desktop_node)

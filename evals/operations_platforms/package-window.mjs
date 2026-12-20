@@ -54,6 +54,46 @@ async function bootLog() {
   }
 }
 
+async function checkShortcut(window) {
+  const button = name => window.getByRole('button', { name, exact: true })
+  const open = button('旧入口演练打开／登录')
+  const repair = button('旧入口演练改用首页')
+  const dialog = window.getByRole('dialog')
+  const assertPrivate = async () => {
+    assert(!(await window.content()).includes('FixtureOnlyValue'), '旧入口凭据进入了页面')
+    await expect(window.locator('webview[src*="reader.invalid"]')).toHaveCount(0)
+  }
+  await window.locator('[data-tour="sidebar-nav-operations:accounts-nav"]').click({ timeout: 10000 })
+  await expect(window.getByText('https://reader.invalid/', { exact: true })).toBeVisible({ timeout: 30000 })
+  await assertPrivate()
+  if (stage === 'upgrade') {
+    await expect(open).toHaveCount(0)
+    await repair.click()
+    await expect(dialog).toContainText('https://reader.invalid/')
+    await assertPrivate()
+    await button('取消').click()
+    await expect(dialog).toBeHidden()
+    await expect(repair).toBeVisible()
+    await expect(open).toHaveCount(0)
+    await repair.click()
+    await button('确认改用首页').click()
+    await expect(dialog).toBeHidden()
+  }
+  await expect(open).toBeVisible()
+  await expect(repair).toHaveCount(0)
+  await expect(window.getByText('https://other.invalid/forum?lang=zh#notes', { exact: true })).toBeVisible()
+  if (stage === 'return') {
+    await button('添加平台').click()
+    await dialog.getByLabel('平台名称或网址').fill('https://new.invalid/?code=DemoLoginOnly')
+    await expect(dialog.getByRole('alert')).toContainText('网站首页')
+    await expect(button('确认添加')).toBeDisabled()
+    await button('取消').click()
+    await expect(dialog).toBeHidden()
+  }
+  await assertPrivate()
+  console.log(stage, 'packaged platform shortcuts verified')
+}
+
 async function inspect(instance, previous) {
   const paths = await instance.evaluate(({ app }) => ({
     packaged: app.isPackaged, exe: app.getPath('exe'), data: app.getPath('userData')
@@ -79,6 +119,7 @@ async function inspect(instance, previous) {
     await expect(window.locator('header').getByText('我的业务 / 升级前的演练主题', { exact:true }).first())
       .toBeVisible({ timeout: 30000 })
     await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })
+    if (stage !== 'seed' && process.argv.includes('--shortcut-privacy')) await checkShortcut(window)
   } catch (error) {
     console.error(stage, 'packaged operations screen unavailable')
     throw error
@@ -101,5 +142,9 @@ try {
     if (instance) await instance.close()
   } finally {
     stop()
+    if (process.argv.includes('--shortcut-privacy')) {
+      const log = await bootLog()
+      assert(!log.includes('FixtureOnlyValue') && !log.includes('DemoLoginOnly'), '合成凭据进入了桌面日志')
+    }
   }
 }

@@ -174,6 +174,9 @@ def exercise(stage, base):
         seed(store)
     expected = json.loads(Path("expected.json").read_text())
     unchanged(store, expected)
+    if "--shortcut-privacy" in sys.argv[3:]:
+        from upgrade_shortcut import exercise as shortcut
+        shortcut(stage, directory, store.scope, enforce, window="--desktop-window" in sys.argv[3:])
     if not legacy:
         current_checks(store, expected, stage)
     if stage != "seed":

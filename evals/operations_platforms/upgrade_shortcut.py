@@ -1,0 +1,38 @@
+"""Repair a legacy shortcut using either the packaged UI or the current plugin."""
+import json
+from pathlib import Path
+
+HOME = "https://reader.invalid/"
+OLD = HOME + "return#access_token=FixtureOnlyValue"
+OTHER = "https://other.invalid/forum?lang=zh#notes"
+
+
+def exercise(stage, directory, scope, enforce, *, window):
+    from plugins.operations import manual_platforms
+
+    account = scope["account"]
+    owner = {"account_id": account, "business_id": scope["business_id"]}
+    ids = Path("shortcut-ids.json")
+    if stage == "seed":
+        for name, url in (("旧入口演练", OLD), ("普通入口演练", OTHER)):
+            manual_platforms.change(directory, dict(owner, action="add_platform", name=name, url=url))
+        with directory.connection() as db:
+            original = manual_platforms.pages(db, account)
+        ids.write_text(json.dumps([page["id"] for page in original]))
+    site, other = json.loads(ids.read_text())
+    safe = {"name": "旧入口演练", "url": HOME, "id": site}
+    sibling = {"name": "普通入口演练", "url": OTHER, "id": other}
+    if stage == "upgrade" and not window:
+        with directory.connection() as db:
+            masked = manual_platforms.pages(db, account)
+        enforce(masked == [dict(safe, needs_home_confirmation=True), sibling], "未隔离旧链接")
+        manual_platforms.change(directory, dict(owner, action="use_platform_home", id=site, url=HOME))
+    # Never repair from this probe during a window run. Read the actual persisted
+    # values independently so masking alone cannot pass a rollback rehearsal.
+    with directory.connection() as db:
+        pages = manual_platforms.pages(db, account)
+        raw, = db.execute("SELECT data FROM preferences WHERE id=?", ("manual-platforms:" + account,)).fetchone()
+    expected = [dict(safe, url=OLD) if stage == "seed" else safe, sibling]
+    enforce(json.loads(raw) == pages == expected, "旧入口、站点身份或其他网址与预期不符")
+    if stage == "return":
+        print("shortcut repair retained with original IDs and ordinary URL intact")
