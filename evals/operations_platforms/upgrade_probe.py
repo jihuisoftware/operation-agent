@@ -121,6 +121,39 @@ def conflict_checks(stage, workspace):
         print("comment conflict retained, one permit, one charge, no redispatch")
 
 
+def due_checks(stage, workspace):
+    from plugins.operations import content_release
+    store = workspace(Path.cwd() / "publication-schedules").store()
+    if stage == "seed":
+        version, policy = store.policy()
+        policy.update(enabled=True, topic="离线排期", goal="核对到期记录", account_id="fixture")
+        policy["modules"]["publish"] = True
+        version = store.configure(policy, version)
+        for key, year in (("late", 2020), ("future", 2099)):
+            content = dict(id=key, title="隔离稿件", body="仅供本机迁移验证", asset_ids=[])
+            store.put("content", content, key)
+            store.put("content_release", dict(content_id=key, revision=1, reviewer="human", version=version,
+                      account_id="fixture", account_scope=store.scope["account"], state="scheduled",
+                      content_revision=content_release.fingerprint(content), publish_at=f"{year}-01-01T16:05:00Z"),
+                      "content-release:" + key)
+    elif stage == "rollback":
+        for key in ("late", "future"):
+            content_release.cancel(store, key, 1)
+    else:
+        from plugins.operations.execution.quality import report
+        stats = report(store, "2020-01-02")["scheduled_publications"]
+        reason = "offline" if stage == "upgrade" else "cancelled"
+        enforce(stats["total"] == stats["not_admitted"] == stats[reason] == 1, "到期未入队排期统计错误")
+        enforce(stats["admitted_ratio"] is None and stats["all_ratio"] == 0, "未入队稿件计入了执行成功")
+        enforce(not report(store, "2099-01-02")["scheduled_publications"]["total"], "提前取消的排期被计入")
+        if stage == "return":
+            print("overdue cancellation retained, no future miss, no publication enqueued")
+    with store.connection() as db:
+        enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "升级回退后的排期库损坏")
+        enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands").fetchone(),
+                "查询排期意外触发发布")
+
+
 def exercise(stage, current):
     import plugins
 
@@ -148,6 +181,8 @@ def exercise(stage, current):
     articles(stage, workspaces.Workspaces)
     if stage != "seed" and "--comment-conflict" in sys.argv[3:]:
         conflict_checks(stage, workspaces.Workspaces)
+    if "--due-publications" in sys.argv[3:]:
+        due_checks(stage, workspaces.Workspaces)
     print(stage, "ok", flush=True)
 
 

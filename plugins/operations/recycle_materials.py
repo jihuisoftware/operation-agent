@@ -283,15 +283,18 @@ def hide_source(db, key, info, receipt):
 
 def revoke(db, key, business, receipt):
     revision = uuid.uuid4().hex
+    withdrawn = now_iso()
     db.execute(
-        """UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?)
+        """UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?,
+                   '$.consent_withdrawn_at',?)
                    WHERE kind='asset' AND id=?""",
-        (receipt, revision, key),
+        (receipt, revision, withdrawn, key),
     )
     db.execute(
-        """UPDATE directory.resources SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?)
+        """UPDATE directory.resources SET data=json_set(data,'$.revoked',json('true'),'$.recycle_id',?,'$.consent_revision',?,
+                   '$.consent_withdrawn_at',?)
                    WHERE business_id=? AND kind='asset' AND id=?""",
-        (receipt, revision, business, key),
+        (receipt, revision, withdrawn, business, key),
     )
     db.execute(
         "DELETE FROM directory.business_files WHERE business_id=? AND kind='asset' AND record=? AND state='pending'",

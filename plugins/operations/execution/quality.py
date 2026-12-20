@@ -6,9 +6,10 @@ from statistics import median
 
 from ..policy import local_day
 from ..publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, complete
+from . import publication_due
 
 # Only a real transition starts a clock. Opening an old topic must not fabricate one.
-SCHEMA = """
+SCHEMA = publication_due.SCHEMA + """
 CREATE TABLE IF NOT EXISTS action_waits(
     action_id TEXT PRIMARY KEY, started TEXT NOT NULL, first_check TEXT);
 CREATE TRIGGER IF NOT EXISTS action_wait_start AFTER UPDATE OF state ON actions
@@ -78,9 +79,9 @@ def _pending(db, now, predicate):
     return {"total": total, "oldest": oldest, "untimed": untimed}
 
 
-def _rows(db, day, predicate):
+def action_rows(db, predicate, where, parameters):
     # Do not project the payload, message text, proof, account or command identifiers.
-    return db.execute(f"""SELECT a.kind,a.state,w.started,w.first_check,
+    return db.execute(f"""SELECT a.id,a.kind,a.state,w.started,w.first_check,
         coalesce(json_extract(a.data,'$.platform'),'xiaohongshu') AS platform,
         EXISTS(SELECT 1 FROM commands c WHERE c.action_id=a.id AND c.worker IS NOT NULL
                AND c.kind IN ('publish','interact')) AS claimed,
@@ -93,10 +94,10 @@ def _rows(db, day, predicate):
         json_extract(a.result,'$.late_receipt') AS late,
         json_extract(a.result,'$.verified_by') AS verified_by,
         json_extract(a.result,'$.error_code') AS code
-        FROM actions a LEFT JOIN action_waits w ON w.action_id=a.id WHERE a.day=?""", (day,))
+        FROM actions a LEFT JOIN action_waits w ON w.action_id=a.id WHERE {where}""", parameters)
 
 
-def _outcome(row):
+def outcome_of(row):
     state = row["state"]
     if row["unresolved"]:
         return "unresolved"
@@ -122,7 +123,7 @@ def _source(row):
 
 
 def _observe(counts, delays, row):
-    outcome = _outcome(row)
+    outcome = outcome_of(row)
     counts["total"] += 1
     counts["claimed"] += row["claimed"]
     counts[outcome] += 1
@@ -162,11 +163,13 @@ def report(store, day=""):
         day = day or local_day(policy, now)
         pending = _pending(db, now, predicate)
         notifications = notification_quality.report(store, db, day, now)
-        for row in _rows(db, day, predicate):
+        scheduled = publication_due.report(store, db, policy, day, now, predicate)
+        for row in action_rows(db, predicate, "a.day=?", (day,)):
             platform = row["platform"] if row["platform"] in PLATFORMS else "other"
             counts, delays = groups.setdefault((platform, row["kind"]), (Counter(), []))
             _observe(counts, delays, row)
     scope = store.scope or {}
     return {"day": day, "as_of": now.isoformat(), "pending": pending, "notifications": notifications,
+            "scheduled_publications": scheduled,
             "business_id": scope.get("business_id"), "topic_id": scope.get("id"),
             "groups": [_summary(key, *groups[key]) for key in sorted(groups)]}

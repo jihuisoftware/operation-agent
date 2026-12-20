@@ -124,7 +124,10 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         value['source_signatures'] = source_signatures
         if not sources_unchanged(db, value, policy):
             raise ValueError('审核期间来源已变化，请刷新后重新核对')
-        db.execute("INSERT OR REPLACE INTO objects VALUES (?, 'content_release', ?, ?)", ('content-release:' + identity, encoded(value), now_iso()))
+        # An upsert lets the due-history trigger see the outgoing approval on re-review.
+        db.execute("INSERT INTO objects VALUES (?, 'content_release', ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                   "kind=excluded.kind,data=excluded.data,created=excluded.created",
+                   ('content-release:' + identity, encoded(value), now_iso()))
     store.event('content_approved', value)
     return value
 

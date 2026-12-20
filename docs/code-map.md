@@ -4,6 +4,7 @@
 
 | 功能或问题 | 首先定位 | 需要跨层时再查 | 验证入口 |
 | --- | --- | --- | --- |
+| 到期未入队与跨日发布结果 | [到期排期与历史归因](../plugins/operations/execution/publication_due.py)、[排期变更](../plugins/operations/content_release.py) | [最近执行](../apps/desktop/src/plugins/operations/execution-quality.tsx)、[撤权](../plugins/operations/asset_consent.py) | [跨日、离线、改期、撤权](../tests/plugins/test_operations_publication_due.py)、[新旧插件交替回读](../evals/operations_platforms/upgrade_probe.py) |
 | 主动评论许可、迟到回执和只读核对 | [原尝试与候选编号](../plugins/operations/execution/comment_receipts.py)、[核对队列](../plugins/operations/review_queue.py) | [页面编号与正文](../apps/desktop/src/plugins/operations/comment-dom.ts)、[独立核对](../apps/desktop/src/plugins/operations/browser-inventory.ts) | [证据与权限](../tests/plugins/test_operations_comment_receipts.py)、[多客户端断线](../evals/operations_platforms/write-attempts.mjs) |
 | 运营连续运行验收 | [隔离启动](../evals/operations_platforms/soak.py)、[调度和回执演练](../evals/operations_platforms/soak_workload.py) | [运行日志与独立对账](../evals/operations_platforms/soak_evidence.py) | [运行方法](../evals/operations_platforms/README.md#连续运行与中断对账)、[验收测试](../tests/evals/test_operations_soak.py) |
 | 动作结果与首次核对时延 | [主题统计及计时](../plugins/operations/execution/quality.py)、[待核对条件](../plugins/operations/attention.py) | [只读接口](../plugins/operations/dashboard/records_api.py)、[最近执行](../apps/desktop/src/plugins/operations/execution-quality.tsx) | [状态与归因测试](../tests/plugins/test_operations_execution_quality.py)、[桌面跳转测试](../apps/desktop/src/plugins/operations/recent-runs-page.test.tsx) |

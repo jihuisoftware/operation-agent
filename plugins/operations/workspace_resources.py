@@ -69,8 +69,9 @@ def save_policy(store, db, policy):
 def withdraw_asset(store, identity):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        updated = db.execute("""UPDATE objects SET data=json_set(data,'$.revoked',json('true'),'$.consent_revision',?)
-                              WHERE kind='asset' AND id=?""", (uuid.uuid4().hex, identity))
+        updated = db.execute("""UPDATE objects SET data=json_set(data,'$.revoked',json('true'),
+                              '$.consent_revision',?,'$.consent_withdrawn_at',?)
+                              WHERE kind='asset' AND id=?""", (uuid.uuid4().hex, now_iso(), identity))
         if not updated.rowcount:
             raise ValueError("素材不存在")
         withdraw_schedules(db, [identity])
@@ -92,9 +93,9 @@ def _preserve_revision(store, db, identity, *, upload=False):
     if upload and data.get("revoked") and not revision:
         revision = uuid.uuid4().hex
     if revision and revision != json.loads(local[0]).get("consent_revision"):
+        db.execute("UPDATE objects SET data=json_set(data,'$.consent_revision',?,'$.consent_withdrawn_at',?) "
+                   "WHERE kind='asset' AND id=?", (revision, data.get("consent_withdrawn_at"), identity))
         withdraw_schedules(db, [identity])
-        db.execute("UPDATE objects SET data=json_set(data,'$.consent_revision',?) WHERE kind='asset' AND id=?",
-                   (revision, identity))
 
 
 def save_generated_cover(store, identity, metadata):

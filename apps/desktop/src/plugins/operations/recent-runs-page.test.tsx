@@ -8,6 +8,39 @@ import { scopedContext } from './workspace-state'
 
 afterEach(cleanup)
 
+it('shows due slots before any claim and opens only the oldest waiting manuscript in its topic', async () => {
+  const { host } = await import('@hermes/plugin-sdk')
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const rest = vi.fn(async (path: string) => path.startsWith('/execution-quality') ? {
+    ...scope, day: '2026-12-20', as_of: '2026-12-20T04:00:00Z', groups: [],
+    pending: { total: 0, untimed: 0, oldest: null },
+    scheduled_publications: {
+      total: 3, admitted: 0, not_admitted: 3, confirmed: 0, all_ratio: 0, admitted_ratio: null,
+      offline: 1, blocked: 1, cancelled: 1, rescheduled: 1, waiting: 0, queued: 0, executing: 0,
+      takeover: 0, safety: 0, capacity: 0, failed: 0, submitted: 0, unknown: 0, missing: 0,
+      content_pending: 0, not_found: 0, oldest: { id: 'draft/a&b', at: '2026-12-20T01:00:00Z', reason: 'offline' }
+    }
+  } : { runs: [] })
+
+  const ctx = scopedContext({ rest } as unknown as PluginContext, { connectionId: 'local', profile: 'work' }, scope)
+
+  try {
+    render(<MemoryRouter><RecentRunsPage ctx={ctx} /></MemoryRouter>)
+    fireEvent.click(screen.getByText('动作结果与核对时延'))
+    expect(await screen.findByText(/到期 3 项 · 未入队 3 项/)).toBeTruthy()
+    expect(screen.getByText(/全部到期确认率 0%/)).toBeTruthy()
+    expect(screen.getByText(/入队后确认率 暂无样本/)).toBeTruthy()
+    expect(screen.getByText(/执行器离线/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看原稿' }))
+    expect(navigate).toHaveBeenCalledWith('/content?tab=drafts&record=draft%2Fa%26b&business_id=b&topic_id=t')
+    expect(rest.mock.calls.every(([path]) => path.startsWith('/execution-quality') || path.startsWith('/library/'))).toBe(true)
+  } finally {
+    navigate.mockRestore()
+  }
+})
+
 it('separates notification steps from publications and opens the original message for review', async () => {
   const { host } = await import('@hermes/plugin-sdk')
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})

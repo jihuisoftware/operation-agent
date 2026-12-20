@@ -56,11 +56,38 @@ interface Pending {
   oldest: { id: string; seconds: number } | null
 }
 
+interface PublicationDay {
+  total: number
+  admitted: number
+  not_admitted: number
+  confirmed: number
+  admitted_ratio: number | null
+  all_ratio: number | null
+  offline: number
+  waiting: number
+  rescheduled: number
+  cancelled: number
+  capacity: number
+  blocked: number
+  safety: number
+  takeover: number
+  queued: number
+  executing: number
+  submitted: number
+  unknown: number
+  failed: number
+  missing: number
+  content_pending: number
+  not_found: number
+  oldest: { id: string; at: string; reason: string } | null
+}
+
 interface Report extends OperationScope {
   day: string
   as_of: string
   pending: Pending
   groups: Group[]
+  scheduled_publications?: PublicationDay
   notifications?: { pending: Pending; groups: NotificationStep[] }
 }
 
@@ -168,6 +195,46 @@ function NotificationCounts({ report }: { report: Report }) {
   )
 }
 
+const waitingReasons: Record<string, string> = {
+  offline: '执行器离线', takeover: '人工接管', safety: '安全拦截', blocked: '发布受阻', waiting: '等待调度'
+}
+
+function PublicationCounts({ report }: { report: Report }) {
+  const data = report.scheduled_publications
+
+  if (!data?.total) { return null }
+
+  const { oldest } = data
+  const rate = (value: number | null) => value === null ? '暂无样本' : percent.format(value)
+  const share = (count: number) => `${count}（${rate(count / data.total)}）`
+
+  return (
+    <section aria-label="到期发布排期" className="space-y-2">
+      <h3 className="font-medium">小红书图文 · 到期 {data.total} 项 · 未入队 {data.not_admitted} 项</h3>
+      <p>全部到期确认率 {rate(data.all_ratio)}（{data.confirmed} / {data.total}） · 入队后确认率 {rate(data.admitted_ratio)}（{data.confirmed} / {data.admitted}）</p>
+      {oldest && (
+        <p className="flex flex-wrap items-center gap-2">
+          最早未入队 · {formatTimestamp(oldest.at)} · {waitingReasons[oldest.reason] || '请核对排期'}
+          <Button onClick={() => host.navigate(scopePath('/content?tab=drafts&record=' + encodeURIComponent(oldest.id), report))} size="sm" variant="link">
+            查看原稿
+          </Button>
+        </p>
+      )}
+      <details className="space-y-1">
+        <summary className="cursor-pointer">到期排期明细</summary>
+        <p>等待调度 {data.waiting} · 离线 {data.offline} · 到期后改期 {data.rescheduled} · 等待额度 {data.capacity}</p>
+        <p>受阻 {share(data.blocked)} · 安全拦截 {data.safety} · 收到接管或暂停信号 {share(data.takeover)}</p>
+        <p>排队 {data.queued} · 执行中 {data.executing} · 取消 {share(data.cancelled)} · 失败 {data.failed}</p>
+        <p>已提交待核对 {data.submitted} · 结果未知 {share(data.unknown)} · 平台已发布但内容待核 {data.content_pending} · 未找到作品 {data.not_found}</p>
+        {data.missing > 0 && <p>缺少关联动作 {data.missing} 项</p>}
+        <p className="text-xs text-muted-foreground">
+          按主题时区的预定发布日期统计。到期后改期保留原时段，新时段到期后另计。同一时段重试只计一次。受阻包括离线和安全拦截，接管信号可与其他状态重叠。旧版已覆盖的排期可能缺失。
+        </p>
+      </details>
+    </section>
+  )
+}
+
 function Results({ report }: { report: Report }) {
   const { total, untimed, oldest } = report.pending
 
@@ -186,6 +253,7 @@ function Results({ report }: { report: Report }) {
         )}
       </div>
       <p>动作日期 {report.day} · 统计于 {formatTimestamp(report.as_of)}</p>
+      <PublicationCounts report={report} />
       {report.groups.length ? (
         <div className="overflow-x-auto">
           <table className="w-full text-left">
@@ -203,7 +271,7 @@ function Results({ report }: { report: Report }) {
         </div>
       ) : <p>该日暂无已登记的动作。</p>}
       <p className="text-xs text-muted-foreground">
-        按动作登记日期统计当前结果。一次动作多次尝试只计一条。确认率只计算执行器已领取的动作。首次核对从进入待核对开始，到首次领取核对任务或人工确认结束。上表不含单独审批的通知和未入队计划。
+        动作表按登记日期统计当前结果。一次动作多次尝试只计一条。表中确认率只计算执行器已领取的动作。首次核对从进入待核对开始，到首次领取核对任务或人工确认结束。单独审批的通知和未入队排期另计。
       </p>
       <NotificationCounts report={report} />
     </>

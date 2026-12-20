@@ -74,14 +74,22 @@ def withdraw_schedules(db, identities):
     """Move only unexecuted schedules out of the calendar, preserving submitted evidence."""
     if not identities:
         return
-    db.execute("""UPDATE objects AS r SET data=json_set(r.data,'$.state','needs_attention','$.detail',?)
+    # A sibling topic may first synchronize after the deadline or a fresh upload.
+    # Attribute the stop to the originating withdrawal, not to the next dashboard read.
+    db.execute("""WITH withdrawn AS (
+                  SELECT c.id AS content_id,min(json_extract(image.data,'$.consent_withdrawn_at')) AS stamp
+                  FROM objects c JOIN json_each(c.data,'$.asset_ids') a
+                  LEFT JOIN objects image ON image.id=a.value AND image.kind='asset'
+                  WHERE c.kind='content' AND a.value IN (SELECT value FROM json_each(?))
+                  GROUP BY c.id)
+               UPDATE objects AS r SET data=json_set(r.data,'$.state','needs_attention','$.detail',?,
+                   '$.consent_withdrawn_at',coalesce((SELECT stamp FROM withdrawn
+                      WHERE content_id=json_extract(r.data,'$.content_id')),strftime('%Y-%m-%dT%H:%M:%fZ','now')))
                WHERE r.kind='content_release' AND json_extract(r.data,'$.state') IN ('scheduled','waiting_slot','paused')
-               AND EXISTS (SELECT 1 FROM objects c, json_each(c.data,'$.asset_ids') a
-                           WHERE c.kind='content' AND c.id=json_extract(r.data,'$.content_id')
-                           AND a.value IN (SELECT value FROM json_each(?)))
+               AND json_extract(r.data,'$.content_id') IN (SELECT content_id FROM withdrawn)
                AND NOT EXISTS (SELECT 1 FROM actions WHERE kind='publish'
                                AND json_extract(data,'$.content.id')=json_extract(r.data,'$.content_id'))""",
-               (CHANGED, json.dumps(identities)))
+               (json.dumps(identities), CHANGED))
 
 
 def check_snapshot(store, db, payload):
