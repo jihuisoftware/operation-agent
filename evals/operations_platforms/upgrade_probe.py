@@ -77,6 +77,50 @@ def current_checks(store, expected, stage):
             "observed_at": expected["day"] + "T09:00:00+08:00"})
 
 
+def seed_conflict(store):
+    from plugins.operations import login_status, workspace_broker
+    from plugins.operations.business_run import permit_submit
+    version, policy = store.policy()
+    policy.update(enabled=True, topic="回执冲突", goal="禁止重复发送", account_id="synthetic")
+    policy["modules"]["comments"] = True
+    version = store.configure(policy, version)
+    worker = "isolated-comment"
+    store.claim(worker, busy=True)
+    login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", account_id="synthetic", worker=worker))
+    enforce(store.reserve_action(comment(), version), "未建立测试评论")
+    command = workspace_broker.poll(store.workspace, store.scope["account"], worker, False,
+                                    read_protocol=2, write_protocol=1)["command"]
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(store, db, command["id"], worker, store.scope["run_epoch"], write_attempt=command["write_attempt"],
+                      comment_baseline={"target": comment()["target"], "ids": ["old"]})
+    for identifier in ("first", "second"):
+        proof = dict(state="confirmed", note_id="offline", account_id="synthetic", comment_id=identifier,
+                     url="https://www.xiaohongshu.com/explore/offline")
+        store.acknowledge(command["id"], worker, proof, write_attempt=command["write_attempt"])
+
+
+def conflict_checks(stage, workspace):
+    store = workspace(Path.cwd() / "conflicting-comments").store()
+    if stage == "upgrade":
+        seed_conflict(store)
+    enforce(not store.reserve_action(comment(), store.policy()[0]), "恢复后允许重复登记冲突评论")
+    with store.connection() as db:
+        row, = db.execute("SELECT id,state,result FROM actions")
+        enforce(row["state"] == "unknown" and json.loads(row["result"])["evidence_conflict"] == ["first", "second"],
+                "评论冲突或防重状态丢失")
+        enforce(list(map(tuple, db.execute("SELECT kind,state FROM commands"))) == [("interact", "done")],
+                "评论冲突被重新派发")
+        enforce(db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1, "评论许可变化")
+        enforce(db.execute("SELECT count(*) FROM directory.charges WHERE kind='comment'").fetchone()[0] == 1,
+                "冲突评论重复扣费")
+    if stage == "return":
+        from plugins.operations.action_details import detail
+        info = detail(store, row["id"])
+        enforce(not info["can_check_comment"] and info["tracking"]["reason"] == "evidence_conflict", "冲突隔离未恢复")
+        print("comment conflict retained, one permit, one charge, no redispatch")
+
+
 def exercise(stage, current):
     import plugins
 
@@ -102,6 +146,8 @@ def exercise(stage, current):
                 and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
     from upgrade_articles import exercise as articles
     articles(stage, workspaces.Workspaces)
+    if stage != "seed" and "--comment-conflict" in sys.argv[3:]:
+        conflict_checks(stage, workspaces.Workspaces)
     print(stage, "ok", flush=True)
 
 

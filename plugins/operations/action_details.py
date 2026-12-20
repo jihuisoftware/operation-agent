@@ -70,6 +70,10 @@ def publication_conclusion(state, result):
 
 
 def comment_issue(tracking, available):
+    if tracking.get("evidence_conflict"):
+        first, second = tracking["evidence_conflict"]
+        return {"kind": "mismatch", "title": "评论回执冲突",
+                "help": f"同一次发送收到评论编号 {first} 和 {second}。请人工核对原帖，系统已停止自动核对和发送。"}
     if not available:
         return {"kind": "pending", "title": "请人工核对原帖", "help": "缺少提交前的评论编号，无法判断是否新增。请勿重复发送。"}
     candidate = tracking.get("comment_candidate")

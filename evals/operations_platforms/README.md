@@ -84,14 +84,17 @@ scripts/run_tests.sh tests/plugins/test_operations_budget_receipts.py tests/plug
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。第一条使用本地测试环境。第二条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。前两条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
 四次独立启动[检查进程](upgrade_probe.py)。先从本地 Git 归档载入 v0.3.0 的运营插件，准备一个已领取、结果未知的合成评论。新插件打开后读取未决统计并保存一条带采样时间的手机指标。旧插件回读，再由新插件打开。每次核对主题和账号归属、运营规则、来源、未知结果、命令和扣费。跨端指标应保留，同一评论不能再次入队。每个进程只操作本轮临时目录，限制网络和子进程。
+
+第二条命令另开一个隔离业务，用同一许可传回两个不同评论编号。回退后和重新升级后检查两个编号、结果未知、仅一次许可和扣次、无再次派发。返回新版时要求冲突只能人工核对。测试已包含冲突处理的应用包时也可给最后一条命令加上 `--comment-conflict`。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
@@ -125,6 +128,7 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 |---|---|---|
 | 服务端登记许可后丢失响应 | 0 | 保持未知，重放请求不能取得第二次许可 |
 | 合成控件收到发布事件后丢失响应 | 1 | 先未知，再接受原动作的迟到证据，不再点击 |
+| 一次评论许可下两个相互矛盾的编号，重复投递两份回执 | 1 | 两个编号保留，原动作进入待人工核对，不重发 |
 
 发布演练还核对原日志重开后未完成状态。主动评论演练增加第三个并发客户端。许可请求绑定原帖和已有评论编号，页面加入一个当前账号的同文新评论后，分别让迟到回执到达、让网页核对完成但丢失最终回执。后一种情况强制到期，重新打开工作区，只用已保存的核对证据确认结果。许可响应丢失时页面收到零次评论，保持未知。
 

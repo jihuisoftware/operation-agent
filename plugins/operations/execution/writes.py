@@ -217,7 +217,7 @@ def _publication(result):
     return result
 
 
-def guarded_result(db, command, worker, supplied, result, interruption):
+def guarded_result(store, db, command, worker, supplied, result, interruption):
     """Endpoint expiry denies new clicks, but must not discard original delivery evidence."""
     attempt = db.execute("""SELECT a.*,c.worker,c.kind,json_extract(c.payload,'$.kind') AS subject FROM write_attempts a
                           JOIN commands c ON c.id=a.command_id WHERE a.command_id=?""", (command,)).fetchone()
@@ -238,7 +238,9 @@ def guarded_result(db, command, worker, supplied, result, interruption):
         result = _publication(result)
     reported_state = result["state"]
     if attempt["kind"] == "interact" and attempt["subject"] == "comment":
-        result = comment_receipts.guard(db, attempt, armed, result)
+        result = comment_receipts.guard(store, db, attempt, armed, result)
+        if result is None:
+            return None
     if armed and result.get("state") in ("cancelled", "blocked", "failed", "unknown"):
         result = {**result, "state": "unknown", "submitted": True, "dispatch_state": "submission_started"}
     if not record_receipt(db, attempt["id"], result):

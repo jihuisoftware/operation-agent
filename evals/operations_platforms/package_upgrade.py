@@ -31,7 +31,7 @@ def runtime(app, commit):
     return paths
 
 
-def run(root, app=None, built_from=None):
+def run(root, app=None, built_from=None, *, conflict=False):
     if built_from is not None:
         enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
     commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
@@ -59,8 +59,9 @@ def run(root, app=None, built_from=None):
         python = [sys.executable]
         current = ROOT
         env["PYTHONPATH"] = str(ROOT)
+    options = ["--comment-conflict"] if conflict else []
     for stage in ("seed", "upgrade", "rollback", "return"):
-        subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(current)],
+        subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(current), *options],
                        env=env, cwd=root, timeout=90, check=True)
     print(json.dumps({"base": BASE, "commit": commit, "runtime": "packaged" if app else "checkout",
                       "upgrades": 2, "rollback_reads": 1, "original_comment_commands": 1}, sort_keys=True))
@@ -69,7 +70,8 @@ def run(root, app=None, built_from=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Local compact .app to exercise")
+    parser.add_argument("--comment-conflict", action="store_true", help="Also preserve two contradictory comment receipts")
     parser.add_argument("--built-from", help="Expected full build commit for a retained package, defaults to HEAD")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="operations-upgrade-") as folder:
-        run(Path(folder).resolve(), args.app, args.built_from)
+        run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict)

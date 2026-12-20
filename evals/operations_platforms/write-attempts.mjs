@@ -298,6 +298,18 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
     expected.state = 'confirmed'
     assert.deepEqual(await send({ inspect: true, expire: command.id }), expected)
     await ack(proof)
+  } else if (loss === 'conflict') {
+    const proof = await trace.step('verify_interaction', async () => page('interaction-result'))
+    const second = { ...proof, comment_id: 'another-reference' }
+    await ack(proof)
+    await ack(second)
+    await ack(second)
+    await ack(proof)
+    expected.receipts = 2
+    const detail = await send({ detail: true })
+    assert.equal(detail.can_check_comment, false)
+    assert.equal(detail.tracking.reason, 'evidence_conflict')
+    assert.deepEqual(detail.tracking.evidence_conflict, ['received', 'another-reference'])
   } else {
     const lost = execution.failure(new Error('结果未知'))
     await ack(lost)
@@ -318,4 +330,4 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
 }
 
 for (const loss of ['before-click', 'after-click']) await race(loss)
-for (const loss of ['before-click', 'after-click', 'final-ack']) await race(loss, 'comment')
+for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict']) await race(loss, 'comment')

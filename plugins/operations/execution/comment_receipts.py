@@ -4,7 +4,9 @@ import re
 import time
 from urllib.parse import urlsplit
 
-SCHEMA = """
+from . import comment_conflicts
+
+SCHEMA = comment_conflicts.SCHEMA + """
 CREATE TABLE IF NOT EXISTS comment_checks(
  command_id TEXT PRIMARY KEY, attempt TEXT UNIQUE NOT NULL, note TEXT NOT NULL, seen TEXT NOT NULL,
  checking INTEGER, proof TEXT);
@@ -53,28 +55,31 @@ def _confirmed(row, result):
             or parsed.path not in {f"/{kind}/{row['note']}{suffix}"
                                    for kind in ("search_result", "explore") for suffix in ("", "/")}):
         raise ValueError(INVALID)
-    if row["proof"] and json.loads(row["proof"])["comment_id"] != comment:
-        raise ValueError("同一次提交出现不同的评论编号，请人工核对")
     return {"state": "confirmed", "note_id": row["note"], "comment_id": comment, "account_id": row["principal"],
             "url": "https://www.xiaohongshu.com/explore/" + row["note"],
             "evidence": "已核对目标笔记下当前账号的新评论：" + comment}
 
 
 def _check(db, command):
-    return db.execute("""SELECT c.*,a.principal FROM comment_checks c
+    return db.execute("""SELECT c.*,a.principal,m.action_id,m.worker,m.result,d.command_id IS NOT NULL AS disputed
+        FROM comment_checks c JOIN commands m ON m.id=c.command_id
+        LEFT JOIN comment_conflicts d ON d.command_id=c.command_id
         JOIN write_attempts a ON a.id=c.attempt AND a.command_id=c.command_id
         JOIN write_permits p ON p.attempt=a.id AND p.operation='comment.create'
         WHERE c.command_id=?""", (command,)).fetchone()
 
 
-def guard(db, attempt, armed, result):
+def guard(store, db, attempt, armed, result):
     if not armed and result["state"] in ("confirmed", "published", "submitted"):
         raise ValueError("尚未取得评论许可，不能登记成功")
     row = _check(db, attempt["command_id"])
     if not row:
         return result
     if result["state"] in ("confirmed", "published"):
-        return _confirmed(row, result)
+        proof = _confirmed(row, result)
+        return None if comment_conflicts.quarantine(store, db, row, proof) else proof
+    if row["disputed"]:
+        return None
     if row["proof"]:
         return json.loads(row["proof"])
     return result
@@ -84,7 +89,7 @@ def _bound(db, action):
     latest = db.execute("SELECT id FROM commands WHERE action_id=? ORDER BY rowid DESC LIMIT 1",
                         (action["id"],)).fetchone()
     row = latest and _check(db, latest[0])
-    if not row:
+    if not row or row["disputed"]:
         return None
     data = json.loads(action["data"])
     if data.get("account_id") == row["principal"] and data.get("target") == "note:" + row["note"]:
@@ -158,7 +163,7 @@ def settle(store, db, command):
     if command["kind"] != "interact":
         return False
     row = _check(db, command["id"])
-    if not row or not row["proof"]:
+    if not row or row["disputed"] or not row["proof"]:
         return False
     expired = command["state"] == "running" and command["expires"] <= time.time()
     if not expired and command["state"] not in ("unknown", "done"):
@@ -200,5 +205,7 @@ def observe(store, db, command, data, body):
             raise ValueError(STALE)
         proof = _confirmed(row, body["result"])
         data["result"] = proof
+        if comment_conflicts.quarantine(store, db, row, proof):
+            return
         db.execute("UPDATE comment_checks SET proof=? WHERE attempt=?", (json.dumps(proof), row["attempt"]))
         settle(store, db, command)

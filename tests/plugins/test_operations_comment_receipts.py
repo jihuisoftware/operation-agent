@@ -208,3 +208,72 @@ def test_independent_review_cannot_supply_a_write_receipt(claimed, bad):
     new = review_queue.request_check(store, identity)["command_id"]
     assert new != check["id"]
     assert store.command(new)["kind"] == "verify"
+
+
+@pytest.mark.parametrize("delivery", ["two_acks", "step_then_ack", "ack_then_step", "two_steps", "late_acks"])
+def test_different_receipts_for_one_comment_require_a_human(claimed, delivery):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    other = {**PROOF, "comment_id": "new-2"}
+    if "step" in delivery:
+        record(store, command, "started")
+    if delivery == "late_acks":
+        ack(store, command, {"state": "unknown"})
+    if delivery in ("step_then_ack", "two_steps"):
+        record(store, command, "completed", result=PROOF)
+    else:
+        ack(store, command, PROOF)
+    if delivery in ("ack_then_step", "two_steps"):
+        record(store, command, "completed", result=other)
+    else:
+        ack(store, command, other)
+    fresh = Workspaces().store()
+    for result in (PROOF, other, {"state": "unknown"}):
+        ack(fresh, command, result)
+    detail = action_details.detail(fresh, identity)
+    assert not detail["can_check_comment"] and detail["state"] == "unknown"
+    assert detail["tracking"]["state"] == "needs_attention"
+    assert all(text in detail["issue"]["help"] for text in ("new-1", "new-2"))
+    assert "冲突" in detail["issue"]["title"]
+    with pytest.raises(ValueError, match="人工核对"):
+        review_queue.request_check(fresh, identity)
+    with pytest.raises(ValueError, match="未知结果先核对"):
+        service.retry_action(fresh, identity)
+    with fresh.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM directory.principal_leases").fetchone()
+        assert not db.execute("SELECT 1 FROM commands WHERE state IN ('running','queued')").fetchone()
+        assert db.execute("SELECT state FROM directory.account_actions WHERE action_id=?", (identity,)).fetchone()[0] == "unknown"
+    service.resolve_action(fresh, identity, "confirmed", "原帖核对为 new-1")
+    ack(fresh, command, other)
+    resolved = action_details.detail(fresh, identity)
+    assert resolved["state"] == "confirmed" and resolved["tracking"]["state"] == "manual"
+    previous = resolved["manual_history"][0]["previous_result"]
+    assert previous["evidence_conflict"] == ["new-1", "new-2"] and "private" not in str(previous)
+
+
+def test_unrelated_or_unauthenticated_comment_cannot_dispute_a_valid_result(claimed):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    ack(store, command, PROOF)
+    with pytest.raises(ValueError):
+        ack(store, command, {**PROOF, "comment_id": "old"})
+    with pytest.raises(ValueError):
+        ack(store, {**command, "write_attempt": {}}, {**PROOF, "comment_id": "other"})
+    assert action_details.detail(store, identity)["state"] == "confirmed"
+
+
+def test_dispute_does_not_clear_a_different_lease_or_duplicate_receipt_history(claimed):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    ack(store, command, PROOF)
+    with store.workspace.connection() as db:
+        db.execute("INSERT INTO account_leases VALUES (?,?,?,?,?)",
+                   (store.scope["account"], store.scope["id"], "other", "newer", time.time() + 30))
+    for _ in range(2):
+        ack(store, command, {**PROOF, "comment_id": "second"})
+    with store.connection() as db:
+        assert db.execute("SELECT command_id FROM directory.account_leases").fetchone()[0] == "newer"
+        assert db.execute("SELECT count(*) FROM comment_conflicts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM write_receipts WHERE outcome='unknown'").fetchone()[0] == 1
+    assert not action_details.detail(store, identity)["can_retry"]

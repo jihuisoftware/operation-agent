@@ -53,6 +53,21 @@ def schedule(db, identity, result, *, initial=False, now=None):
     return data
 
 
+def _comment_baseline(db, row, current, force):
+    if current.get("reason") == "evidence_conflict":
+        if force:
+            raise ValueError("评论编号冲突，请人工核对原帖")
+        return None
+    comment = comment_receipts.baseline(db, row)
+    if comment:
+        return comment
+    if force:
+        raise ValueError("缺少提交前的评论编号，请人工核对原帖")
+    save(db, row["id"], {**current, "action_id": row["id"], "state": "needs_attention",
+                         "reason": "missing_baseline", "next_check_at": None})
+    return None
+
+
 def queue(db, row, version, *, now=None, force=False, store=None):
     now = now or datetime.now(UTC)
     identity = row['id']
@@ -92,12 +107,8 @@ def queue(db, row, version, *, now=None, force=False, store=None):
         raise ValueError('只有待核对的提交可发起只读检查')
     comment = None
     if row["kind"] == "comment":
-        comment = comment_receipts.baseline(db, row)
+        comment = _comment_baseline(db, row, current, force)
         if not comment:
-            if force:
-                raise ValueError("缺少提交前的评论编号，请人工核对原帖")
-            save(db, identity, {**current, "action_id": identity, "state": "needs_attention",
-                                "reason": "missing_baseline", "next_check_at": None})
             return None
     result = json.loads(row['result'])
     baseline = result.get('baseline')

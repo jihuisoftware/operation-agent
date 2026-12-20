@@ -63,6 +63,14 @@ def check_publish_step(store, db, command, payload):
             raise ValueError('人工审核授权已失效，不能继续提交')
 
 
+def _existing_step(store, db, command, data, body, existing):
+    # A replay of the same sequence can disagree with the saved receipt.
+    if 'write_attempt' in body and body['phase'] == 'completed':
+        from .execution.comment_receipts import observe
+        observe(store, db, command, data, body)
+    return json.loads(existing[0])
+
+
 def record_step(store, command_id, worker, body):
     sequence, phase = body.get('sequence'), body.get('phase')
     if type(sequence) is not int or not 1 <= sequence <= 100 or phase not in {'started', 'completed', 'failed'}:
@@ -89,7 +97,7 @@ def record_step(store, command_id, worker, body):
         key = f'browser-step:{command_id}:{sequence}:{phase}'
         existing = db.execute('SELECT data FROM objects WHERE id=?', (key,)).fetchone()
         if existing:
-            return json.loads(existing[0])
+            return _existing_step(store, db, command, data, body, existing)
         if command['state'] != 'running' or command['expires'] < time.time():
             started = db.execute('SELECT data FROM objects WHERE id=?', (f'browser-step:{command_id}:{sequence}:started',)).fetchone()
             if phase == 'started' or not started or json.loads(started[0])['name'] != name:

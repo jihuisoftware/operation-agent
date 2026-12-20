@@ -478,7 +478,7 @@ class Store:
             from .execution.endpoints import check_receipt
             check_receipt(self, db, identity, worker, read_attempt, result, interruption=interruption)
             from .execution.writes import guarded_result
-            result = guarded_result(db, identity, worker, write_attempt, result, interruption)
+            result = guarded_result(self, db, identity, worker, write_attempt, result, interruption)
             if result is None:
                 return
             row = db.execute("SELECT * FROM commands WHERE id=? AND worker=? AND state='running'", (identity, worker)).fetchone()
