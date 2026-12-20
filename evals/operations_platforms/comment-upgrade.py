@@ -1,4 +1,5 @@
 """Open one inbox with the last unnumbered plugin, upgrade, roll back, then re-open."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -7,33 +8,38 @@ import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from package_upgrade import ROOT, archived_plugin, enforce, interpreter
+from package_upgrade import archived_plugin, build_commit, enforce, interpreter, isolated_profile
 from upgrade_inbox import register
 from upgrade_probe import offline
 
 PRIOR = "4a1e0842b8d7efb24bc72b044bdb06ae5d64fdf1"
+PRIOR_PACKAGE = "9441363579c3906a55edb7267cec3247ef39cebe"
 
 
-def run(root):
-    home = root / "home"
-    home.mkdir()
-    current = interpreter(None, None, {
-        "PATH": os.defpath, "HOME": str(home), "HERMES_HOME": str(home / "profile"),
-        "HERMES_RUNTIME_DIR": str(home / "runtime"), "HERMES_DISABLE_LAZY_INSTALLS": "1",
-        "UV_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-    })
-    previous = archived_plugin(root, current, PRIOR)
-    for stage in ("before", "upgrade", "rollback", "return"):
-        python, _, env = previous if stage in ("before", "rollback") else current
-        subprocess.run([*python, "-B", Path(__file__).resolve(), stage], env=env, cwd=root, check=True, timeout=60)
+def run(root, args):
+    env = isolated_profile(root)
+    commit = build_commit(args.app, args.built_from)
+    current = interpreter(args.app, commit, env)
+    previous = (interpreter(args.legacy_app, PRIOR_PACKAGE, env) if args.legacy_app
+                else archived_plugin(root, current, PRIOR))
+    stages = ["before", "upgrade", "rollback", "return"]
+    if args.desktop_node:
+        stages.append("after-window")
+    for stage in stages:
+        python, repo, variables = previous if stage in ("before", "rollback") else current
+        if stage == "after-window":
+            window = Path(__file__).with_name("package-window.mjs").resolve()
+            subprocess.run([args.desktop_node.resolve(strict=True), window, args.app.resolve(strict=True),
+                            commit, "return", "--comment-inbox"], cwd=root, env=env, check=True, timeout=310)
+        subprocess.run([*python, "-B", Path(__file__).resolve(), "--probe", stage, str(repo)],
+                       env=variables, cwd=root, check=True, timeout=60)
 
 
-def exercise(stage):
+def exercise(stage, base):
     import plugins
 
-    legacy = stage in ("before", "rollback")
-    base = Path.cwd() / "legacy" if legacy else ROOT
-    if legacy:
+    if base == Path.cwd() / "legacy":
+        enforce(stage in ("before", "rollback"), "不得在升级后使用旧插件")
         plugins.__path__.insert(0, str(base / "plugins"))
     from plugins.operations import shared_inbox, workspaces
 
@@ -62,10 +68,14 @@ def exercise(stage):
         shared_inbox.handle(store, {"action": "withdraw", "id": rows[0]["id"]})
         send(other, event=str(uuid4()), comment="another")
         return
-    expected = [(1, 3), (2, 2), (1, 1)] if stage == "upgrade" else [(2, 4), (2, 2), (1, 1)]
+    expected = {"upgrade": [(1, 3), (2, 2), (1, 1)], "return": [(2, 4), (2, 2), (1, 1)],
+                "after-window": [(2, 4), (1, 1)]}[stage]
     enforce([(row["phone"], row["sequence"]) for row in rows] == expected, "历史线索编号被复用或改变")
     for device, event in enumerate((original, other), start=1):
-        enforce(send(event, "receipt") == dict(state="linked", phone=device, sequence=device), "找回了其他来源")
+        receipt = dict(state="linked", phone=device, sequence=device)
+        if stage == "after-window" and device == 2:
+            receipt = {"state": "withdrawn"}
+        enforce(send(event, "receipt") == receipt, "找回了其他来源")
     enforce(send(retired, "receipt") == {"state": "withdrawn"}, "撤回被撤销")
     with store.connection() as db:
         enforce(not db.execute("PRAGMA directory.foreign_key_check").fetchone(), "编号引用损坏")
@@ -74,11 +84,19 @@ def exercise(stage):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
-        with TemporaryDirectory(prefix="comment-upgrade-") as folder:
-            run(Path(folder).resolve())
-    else:
-        enforce(Path.cwd().name.startswith("comment-upgrade-") and Path(os.environ["HOME"]) == Path.cwd() / "home"
+    if sys.argv[1:2] == ["--probe"]:
+        enforce(Path.cwd().name.startswith("operations-upgrade-") and Path(os.environ["HOME"]) == Path.cwd() / "home"
                 and Path(os.environ["HERMES_HOME"]) == Path.cwd() / "home/profile", "仅可使用临时演练配置")
         sys.addaudithook(offline)
-        exercise(sys.argv[1])
+        exercise(sys.argv[2], Path(sys.argv[3]))
+    else:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--app", type=Path)
+        parser.add_argument("--built-from")
+        parser.add_argument("--legacy-app", type=Path, help="Unnumbered Mac build 9441363579")
+        parser.add_argument("--desktop-node", type=Path, help="Run the final withdrawal through the packaged renderer")
+        options = parser.parse_args()
+        enforce(bool(options.app) == bool(options.legacy_app), "双包演练需要两个提交的应用")
+        enforce(not options.desktop_node or options.app, "窗口演练需要打包应用")
+        with TemporaryDirectory(prefix="operations-upgrade-") as folder:
+            run(Path(folder).resolve(), options)

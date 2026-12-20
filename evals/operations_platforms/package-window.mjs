@@ -100,6 +100,10 @@ async function checkRegionSkill(window) {
   await open.click({ timeout: 15000 })
   await expect(dialog).toContainText('/ja/find · 参数 q · 「搜索结果」区的列表', { timeout: 15000 })
   await expect(dialog).toContainText('公开正文 · 版本 1 · 已验证，逐次确认')
+  if (process.argv.includes('--trial-feedback')) {
+    await expect(dialog).toContainText('试跑 · 成功 2/4 次（50%）')
+    await expect(dialog).toContainText('失败中有 1 次没有结果，1 次结果与第一次相同')
+  }
   await dialog.getByRole('button', { name: '停用此技能' }).click()
   await expect(dialog).toContainText('公开正文 · 版本 1 · 随搜索技能暂停')
   await window.keyboard.press('Escape')
@@ -164,6 +168,38 @@ async function checkPendingTopic(window) {
   console.log(stage, 'packaged pending lesson warning, cancel, recycle and restore verified')
 }
 
+async function checkCommentInbox(window) {
+  await window.locator('[data-tour="sidebar-nav-operations:interactions-nav"]').click({ timeout: 15000 })
+  const inbox = window.getByRole('region', { name: '消息处理', exact: true })
+  await inbox.getByText('手机线索 · 小红书公开评论', { exact: true }).click({ timeout: 20000 })
+  const withdraw = (phone, n) => inbox.getByRole('button', { name: `撤回线索 · 手机 ${phone} · 线索 ${n}`, exact: true })
+  await expect(withdraw(1, 1)).toBeVisible({ timeout: 15000 })
+  await expect(withdraw(2, 2)).toBeVisible()
+  await expect(withdraw(2, 4)).toBeVisible()
+  await expect(inbox.getByText(/手机 cccccccc/)).toHaveCount(0)
+  await inbox.getByRole('button', { name: '查看原消息' }).first().click()
+  const detail = inbox.getByRole('article', { name: '消息详情' })
+  await expect(detail).toContainText('来源记录 · 3 个来源')
+  await expect(detail).toContainText('手机 1 · 线索 1')
+  await expect(detail).toContainText('手机 2 · 线索 2')
+  const confirm = window.getByRole('dialog', { name: '撤回手机评论线索？' })
+  await withdraw(1, 1).click()
+  await expect(confirm).toContainText('手机 1 · 线索 1')
+  await confirm.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(confirm).toBeHidden()
+  await expect(withdraw(1, 1)).toBeVisible()
+  await withdraw(2, 2).click()
+  await expect(confirm).toContainText('手机 2 · 线索 2 · 笔记 fixturepost · 评论 fixturecomment')
+  await confirm.getByRole('button', { name: '确认撤回', exact: true }).click()
+  await expect(detail).toContainText('来源记录 · 2 个来源', { timeout: 15000 })
+  await expect(detail).toContainText('手机 1 · 线索 1')
+  await expect(detail).not.toContainText('手机 2 · 线索 2')
+  await expect(withdraw(1, 1)).toBeVisible()
+  await expect(withdraw(2, 4)).toBeVisible()
+  await expect(withdraw(2, 2)).toHaveCount(0)
+  console.log('packaged comment labels matched, cancelled first withdrawal, removed only phone 2 lead 2')
+}
+
 async function inspect(instance, previous) {
   const paths = await instance.evaluate(({ app }) => ({
     packaged: app.isPackaged, exe: app.getPath('exe'), data: app.getPath('userData')
@@ -186,6 +222,10 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (process.argv.includes('--comment-inbox')) {
+      await checkCommentInbox(window)
+      return
+    }
     await expect(window.locator('header').getByText('我的业务 / 升级前的演练主题', { exact:true }).first())
       .toBeVisible({ timeout: 30000 })
     await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })

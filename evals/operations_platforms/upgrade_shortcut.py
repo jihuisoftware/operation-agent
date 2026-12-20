@@ -38,18 +38,24 @@ def exercise(stage, directory, scope, enforce, *, window):
         print("shortcut repair retained with original IDs and ordinary URL intact")
 
 
-def region_catalog(stage, store, enforce, *, window):
+def region_catalog(stage, store, enforce, *, window, feedback):
     from plugins.operations import search_lessons
     from upgrade_articles import demonstrate
 
     site, _ = json.loads(Path("shortcut-ids.json").read_text())
     if stage == "upgrade":
-        demonstrate(store, site, "/ja", region=True)
+        demonstrate(store, site, "/ja", region=True, feedback=feedback)
     item, = search_lessons.catalog(store)["items"]
     enforce(item["site"] == site and item["template"]["rule"] ==
             {"layout": "region-list", "path": "/ja/find", "parameter": "q"}, "修复入口的搜索结果区丢失")
     enforce(item["passes"] == item["article"]["passes"] == 2 and item["version"] == 1,
             "回退后搜索或正文验证状态发生变化")
     enforce(bool(item.get("paused")) == (window and stage == "return"), "窗口停用状态与数据库不一致")
+    if feedback:
+        trial = item["quality"]["trial"]
+        enforce([trial[name] for name in ("started", "success", "failed", "no_results", "same_results")] ==
+                [4, 2, 2, 1, 1], "试跑反馈有遗漏或重复计数")
+        enforce(not item["quality"]["search"]["empty"], "把失败的空试跑计入了单次搜索")
+        print(stage, "trial feedback 2/4, 1 empty, 1 repeated")
     if stage == "return":
         print("repaired shortcut retained scoped search and article trials, paused:", bool(item.get("paused")))

@@ -67,22 +67,33 @@ def read_stage(root, stage, runtime_info, options, desktop_node, bundle, commit,
         subprocess.run(command, env=variables, cwd=root, timeout=timeout, check=True)
 
 
-def run(root, app=None, built_from=None, *, options=(), legacy_app=None, restart_gateways=False, desktop_node=None):
-    enforce(not (restart_gateways or desktop_node) or (legacy_app and app), "后台和窗口演练需要新旧两个应用包")
-    enforce(not (restart_gateways and desktop_node), "窗口演练已启动网关，请勿另选后台启动演练")
+def build_commit(app, built_from):
     if built_from is not None:
         enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
-    commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
+    return subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
                                      text=True, cwd=ROOT, timeout=10).strip()
+
+
+def isolated_profile(root):
     home = root / "home"
     home.mkdir()
     profile = home / "profile"
     profile.mkdir()
     (profile / "config.yaml").write_text("{}")
-    env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.defpath,
+    return {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.defpath,
            "HERMES_HOME": str(profile), "HERMES_RUNTIME_DIR": str(root / "runtime"),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
            "UV_OFFLINE": "1", "npm_config_offline": "true", "HERMES_DISABLE_LAZY_INSTALLS": "1"}
+
+
+def run(root, app=None, built_from=None, *, options=(), legacy_app=None, restart_gateways=False, desktop_node=None):
+    enforce("--trial-feedback" not in options or {"--region-articles", "--shortcut-privacy"}.issubset(options),
+            "试跑反馈需要 --region-articles 和 --shortcut-privacy")
+    enforce(not (restart_gateways or desktop_node) or (legacy_app and app), "后台和窗口演练需要新旧两个应用包")
+    enforce(not (restart_gateways and desktop_node), "窗口演练已启动网关，请勿另选后台启动演练")
+    commit = build_commit(app, built_from)
+    env = isolated_profile(root)
+    home = root / "home"
     current = interpreter(app, commit, env)
     legacy = interpreter(legacy_app, BASE, env) if legacy_app else archived_plugin(root, current)
     if restart_gateways:
@@ -121,6 +132,7 @@ if __name__ == "__main__":
         "--web-handover": "Check old approvals after a sibling topic takes control",
         "--localized-articles": "Retain a localized lesson and matched phone URL",
         "--region-articles": "Keep named search results, a marked article body and a matched phone URL",
+        "--trial-feedback": "Verify empty and duplicate trial counts on the repaired platform",
         "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
         "--article-capacity": "Verify phone share capacity, cleanup and receipt recovery across rollback",
         "--share-receipts": "Check phone counters and comment receipts and v0.3.0 route rejection",

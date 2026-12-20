@@ -26,7 +26,26 @@ def learn(store, prefix, *, region=False):
     return demonstrate(store, page["id"], prefix, region=region)
 
 
-def demonstrate(store, site, prefix, *, region):
+def rejected_trials(call, first):
+    for keyword, ids, reason in (("empty", [], "没有找到结果"), ("again", first, "与第一次相同")):
+        key = call("begin", mode="trial", keyword=keyword, guard_version=1)["attempt"]
+        for phase in ("navigate", "observe"):
+            call("gate", attempt=key, phase=phase)
+        try:
+            call("finish", attempt=key, ids=ids)
+        except ValueError as exc:
+            if reason not in str(exc):
+                raise
+        else:
+            raise RuntimeError("无效的试跑通过了验证")
+        if call("cancel", attempt=key)["passes"] != 1:
+            raise RuntimeError("旧窗口清理改变了验证进度")
+        # Cancellation is valid even without a live window. Get a fresh
+        # foreground binding before attempting the next independent trial.
+        call("status")
+
+
+def demonstrate(store, site, prefix, *, region, feedback=False):
     from plugins.operations import search_lessons, workspace_broker
 
     scope = store.scope
@@ -36,7 +55,9 @@ def demonstrate(store, site, prefix, *, region):
 
     def call(action, **fields):
         nonlocal status
-        body = {**context, "action": action, "revision": status["revision"], **fields}
+        body = {**context, "action": action, **fields}
+        if action != "status":
+            body["revision"] = status["revision"]
         if action in ("save", "begin") or action.startswith("article_"):
             body["session"] = status["session"]
         status = search_lessons.request(store, body)
@@ -51,6 +72,8 @@ def demonstrate(store, site, prefix, *, region):
             call("gate", attempt=key, phase=phase)
         tag = prefix[1:] + "-" if prefix else ""
         call("finish", attempt=key, ids=[tag + item for item in items])
+        if feedback and word == "first":
+            rejected_trials(call, [tag + item for item in items])
     for mode, path in (("teach", PATH), ("trial", "/post/middle"), ("trial", "/post/last")):
         path = prefix + path
         token = call("article_begin", mode=mode, search=key, path=path)["attempt"]

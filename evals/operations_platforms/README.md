@@ -196,6 +196,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 四个隔离进程先后使用旧插件、当前插件、旧插件和当前插件。旧插件登记两台设备摘要前八位相同的线索，另有一条已撤回和一条缺少评论编号。升级后核对编号和回执。再用旧插件撤回线索 3 并登记新评论，返回新版后新评论应取得线索 4，前两条线索和已撤回状态保持不变。检查外键、命令和动作表。双机回执见[模拟器演练](android-lab/README.md#评论和计数的登记响应中断)。
 
+也可使用两份轻量包的真实运行时。把 `PRIOR_APP` 指向已核对的 `9441363579` ZIP 解压副本，`NEW_APP` 指向 [`13a94da0bf` 解压副本](../../docs/architecture/05-acceptance.md#评论线索编号与试跑反馈)。需使用 Apple Silicon、Node 22 和工作区 Playwright。这里的旧包要能写入未编号的线索，原版 `1992246c0c` 不具备此功能。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/comment-upgrade.py \
+  --legacy-app "$PRIOR_APP" --app "$NEW_APP" --built-from 13a94da0bf1c2f8a17ea7dc2efa845974bc84c64 \
+  --desktop-node "$(node -p 'process.execPath')"
+```
+
+省略 `--desktop-node` 只测四进程回读。保留时还会启动一次新版窗口，在「用户互动 → 消息处理」打开原通知，核对两个手机来源。先取消撤回线索 1，再确认撤回线索 2。关闭应用后由独立进程检查线索 1、4 留存，2 已撤回。模拟数据只在临时目录内有效。
+
 ## 运营数据升级与旧版回读
 
 从仓库根目录运行[升级演练](package_upgrade.py)。除最后一条外，以下命令使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
@@ -216,6 +226,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --lesson-board --cancel-reservation
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --teaching-retention
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --region-articles
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --shortcut-privacy --region-articles --trial-feedback
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -251,6 +262,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 第十五条 `--region-articles` 在独立业务中组合验证 `/ja/find` 的搜索结果区、`/ja/post/` 的分区正文和手机分享。返回新版后，另一个窗口需要读到两次验证记录、原搜索范围和正文协议 2。仅适用于支持这两种分区的开发版，`cfcb77a33f` 包不含此功能。
 
+第十六条 `--trial-feedback` 在修复后的入口上增加一次空试跑和一次重复试跑。回退前后分别核对四次试跑的成功数和失败原因。每次失败后先处理取消回执，再重新取得窗口会话。窗口模式另检查「搜索技能」中显示的两类失败次数。验证 `9441363579` 时省略该选项，验证更早的 `cfcb77a33f` 时还要省略 `--region-articles`。
+
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
 应用模式核对包内架构、提交号、运行时路径和模块实际加载位置。默认要求包内提交号等于当前 HEAD。工作区更新后，要回测已留存的测试包，追加 `--built-from` 和预期构建提交的 40 位完整编号。脚本确认仓库里存在该提交，并与包内清单逐字核对。只对自行构建或已经核实来源的应用执行此检查。
@@ -278,11 +291,11 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 9441363579c3906a55edb7267cec3247ef39cebe \
+  --built-from 13a94da0bf1c2f8a17ea7dc2efa845974bc84c64 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \
-  --cancel-reservation --teaching-retention --region-articles \
+  --cancel-reservation --teaching-retention --region-articles --trial-feedback \
   --desktop-node "$(node -p 'process.execPath')"
 codesign --verify --deep --strict "$OLD_APP"
 codesign --verify --deep --strict "$NEW_APP"
@@ -290,7 +303,7 @@ codesign --verify --deep --strict "$NEW_APP"
 
 旧版先创建合成主题。之后每次切换都先启动目标包，退出窗口后再用同一版本的独立进程核对记录。渲染器和后台均在临时目录中使用独立用户数据，关闭系统协议注册，使用测试钥匙串和仅放行本地连接的代理设置。每次启动前和退出后均停止该临时配置的网关。演练检查可执行文件、用户目录、包内后台启动记录、原主题和实际加载后的计划内容。四轮通过时 `desktop_windows` 和 `gateway_starts` 均为 4。此项不验证覆盖安装、系统重启或登录凭据迁移。
 
-同时选择 `--shortcut-privacy` 和 `--region-articles` 时，首次升级会用包内接口在修复后的入口上登记一组分区规则。回退原版再升级后，窗口进入「搜索技能」，核对日语搜索路径、结果范围和正文状态，停用该技能并重新打开目录。必须看到「恢复此技能」，正文随搜索暂停，独立进程核对原站点编号、停用状态与两次验证记录。未启动窗口时，程序只核对已保存的规则，不主动停用。验证 `cfcb77a33f` 时请使用该构建的完整提交号，并省略 `--region-articles`。
+同时选择 `--shortcut-privacy` 和 `--region-articles` 时，首次升级会用包内接口在修复后的入口上登记一组分区规则。回退原版再升级后，窗口进入「搜索技能」，核对日语搜索路径、结果范围和正文状态，停用该技能并重新打开目录。必须看到「恢复此技能」，正文随搜索暂停，独立进程核对原站点编号、停用状态与两次验证记录。未启动窗口时，程序只核对已保存的规则，不主动停用。
 
 ## 业务备份中断与旧版读取
 
