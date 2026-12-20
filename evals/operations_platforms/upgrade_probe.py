@@ -154,13 +154,16 @@ def due_checks(stage, workspace):
                 "查询排期意外触发发布")
 
 
-def exercise(stage, current):
+def exercise(stage, base):
     import plugins
 
     legacy = stage in ("seed", "rollback")
-    base = Path.cwd() / "legacy" if legacy else current
-    if legacy:
+    if base == Path.cwd() / "legacy":
+        enforce(legacy, "新版不得使用旧插件归档")
         plugins.__path__.insert(0, str(base / "plugins"))
+    else:
+        import hermes_constants
+        enforce(Path(hermes_constants.__file__).resolve().is_relative_to(base.resolve()), "共享运行时来源错误")
     from plugins.operations import workspaces
 
     enforce(Path(workspaces.__file__).resolve().is_relative_to(base.resolve()), "代码来源错误")

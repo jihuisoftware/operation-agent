@@ -98,7 +98,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。前七条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。下面前七条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
@@ -129,7 +129,21 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 应用模式核对包内架构、提交号、运行时路径和模块实际加载位置。默认要求包内提交号等于当前 HEAD。工作区更新后，要回测已留存的测试包，追加 `--built-from` 和预期构建提交的 40 位完整编号。脚本确认仓库里存在该提交，并与包内清单逐字核对。只对自行构建或已经核实来源的应用执行此检查。
 
-四步共用新包提供的 Python 与共享运行时，仅切换运营插件。没有验证整套旧版应用、系统更新器、真实密钥、登录状态或系统签名。含迁移防重记录的新格式仍需下方的拒绝回退检查。
+### 两个轻量包交替启动
+
+单独指定 `--app` 时，四步共用新包提供的 Python 与共享运行时，仅切换运营插件。另给 `--legacy-app` 时，准备数据和回退读取两步均使用本机从原始提交 `1992246c0c` 构建的旧应用内的 Python、依赖、工具与源代码。升级和重新打开数据时切到新应用。程序先核对两个包的提交和路径，再由各进程检查实际导入的共享运行时和运营插件。
+
+把各自的 ZIP 解压到不同的空目录，分别设置 `OLD_APP` 和 `NEW_APP` 指向两份「营运智能体.app」。两份包的版本号都可能是 0.3.0，请用提交号核对。以下例子针对多语言正文测试包。加上 `--restart-gateways` 会在每一步读取前运行[轻量包后台检查](../../scripts/bundles/mac_compact_smoke.py)。四次均使用同一个临时 Profile，先停止对应网关，启动并确认就绪，再停止，最后由该版本的独立进程回读数据库。运行结束删除临时业务数据。所有操作都在包外的临时配置中执行，不需要系统安装。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
+  --legacy-app "$OLD_APP" --app "$NEW_APP" \
+  --built-from a1f97b9bb3910ebd890c29c0227a9af07ab11497 \
+  --comment-conflict --due-publications --publication-samples --lesson-board \
+  --notification-handover --localized-articles --restart-gateways
+```
+
+检查输出中的 `runtime` 与 `legacy_runtime` 均为 `packaged`，`gateway_starts` 为 4。演练不启动 Electron 主窗口，不更改系统安装、登录项或用户现有配置。系统更新器、签名信任、真实密钥和登录状态需要单独验收。含迁移防重记录的新格式仍需下方的拒绝回退检查。
 
 ## 业务备份中断与旧版读取
 

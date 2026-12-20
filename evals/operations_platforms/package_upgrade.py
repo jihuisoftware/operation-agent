@@ -21,6 +21,7 @@ def enforce(condition, reason):
 
 def runtime(app, commit):
     payload = app.resolve() / "Contents/Resources/agent-payload"
+    enforce(payload.resolve(strict=True) == payload, "轻量包资源目录不能重定向")
     manifest = json.loads((payload / "manifest.json").read_bytes())
     enforce(manifest["target"] == "darwin-arm64" and manifest["ref"] == commit, "包的目标架构或提交不符")
     paths = {}
@@ -28,19 +29,36 @@ def runtime(app, commit):
         path = (payload / manifest["runtime"][field]).resolve(strict=True)
         enforce(path.is_relative_to(payload), "轻量包运行时指向包外")
         paths[field] = path
+    gateway = (payload / manifest["runtime"]["commands"]["hermes"]).resolve(strict=True)
+    enforce(gateway.is_relative_to(payload), "轻量包网关入口指向包外")
     return paths
 
 
-def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False,
-        handover=False, localized=False):
-    if built_from is not None:
-        enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
-    commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
-                                     text=True, cwd=ROOT, timeout=10).strip()
+def interpreter(app, commit, env):
+    if not app:
+        return [sys.executable], ROOT, {**env, "PYTHONPATH": str(ROOT)}
+    paths = runtime(app, commit)
+    search_path = os.pathsep.join(str(paths[k]) for k in ("repoDir", "sitePackages"))
+    return [str(paths["storePython"]), "-S"], paths["repoDir"], {
+        **env, "PYTHONPATH": search_path, "HERMES_RUNTIME_DIR": str(paths["toolsDir"])}
+
+
+def archived_plugin(root, current):
+    python, _, env = current
     code = subprocess.check_output(["git", "archive", BASE, "plugins/operations"], cwd=ROOT, timeout=30)
     legacy = root / "legacy"
     with tarfile.open(fileobj=io.BytesIO(code), mode="r:") as bundle:
         bundle.extractall(legacy, filter="data")
+    return python, legacy, env
+
+
+def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False,
+        handover=False, localized=False, legacy_app=None, restart_gateways=False):
+    enforce(not restart_gateways or (legacy_app and app), "网关重启演练需要新旧两个应用包")
+    if built_from is not None:
+        enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
+    commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
+                                     text=True, cwd=ROOT, timeout=10).strip()
     home = root / "home"
     home.mkdir()
     profile = home / "profile"
@@ -50,16 +68,11 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
            "HERMES_HOME": str(profile), "HERMES_RUNTIME_DIR": str(root / "runtime"),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
            "UV_OFFLINE": "1", "npm_config_offline": "true", "HERMES_DISABLE_LAZY_INSTALLS": "1"}
-    if app:
-        paths = runtime(app, commit)
-        python = [str(paths["storePython"]), "-S"]
-        env["PYTHONPATH"] = os.pathsep.join(str(paths[k]) for k in ("repoDir", "sitePackages"))
-        env["HERMES_RUNTIME_DIR"] = str(paths["toolsDir"])
-        current = paths["repoDir"]
-    else:
-        python = [sys.executable]
-        current = ROOT
-        env["PYTHONPATH"] = str(ROOT)
+    current = interpreter(app, commit, env)
+    legacy = interpreter(legacy_app, BASE, env) if legacy_app else archived_plugin(root, current)
+    if restart_gateways:
+        sys.path.insert(0, str(ROOT))
+        from scripts.bundles.mac_compact_smoke import smoke
     options = ["--comment-conflict"] if conflict else []
     if due:
         options.append("--due-publications")
@@ -72,15 +85,25 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
     if localized:
         options.append("--localized-articles")
     for stage in ("seed", "upgrade", "rollback", "return"):
-        subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(current), *options],
-                       env=env, cwd=root, timeout=90, check=True)
+        old = stage in ("seed", "rollback")
+        python, source, environment = legacy if old else current
+        if restart_gateways:
+            # The packaged smoke check stops this profile's gateway before
+            # starting it and always shuts it down before the next reader.
+            smoke(legacy_app if old else app, home)
+        subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(source), *options],
+                       env=environment, cwd=root, timeout=90, check=True)
     print(json.dumps({"base": BASE, "commit": commit, "runtime": "packaged" if app else "checkout",
+                      "legacy_runtime": "packaged" if legacy_app else "plugin_archive",
+                      "gateway_starts": 4 if restart_gateways else 0,
                       "upgrades": 2, "rollback_reads": 1, "original_comment_commands": 1}, sort_keys=True))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Local compact .app to exercise")
+    parser.add_argument("--legacy-app", type=Path, help="Use the original v0.3.0 .app runtime for seed and rollback")
+    parser.add_argument("--restart-gateways", action="store_true", help="Start and stop each package in the same test profile")
     parser.add_argument("--comment-conflict", action="store_true", help="Also preserve two contradictory comment receipts")
     parser.add_argument("--due-publications", action="store_true", help="Check overdue schedules cancelled on rollback")
     parser.add_argument("--publication-samples", action="store_true", help="Check web measurements and phone share withdrawal")
@@ -92,4 +115,5 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="operations-upgrade-") as folder:
         run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict,
             due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board,
-            handover=args.notification_handover, localized=args.localized_articles)
+            handover=args.notification_handover, localized=args.localized_articles,
+            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways)

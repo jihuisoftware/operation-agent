@@ -22,7 +22,7 @@
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [四组交叉演练](../../evals/operations_platforms/worker-versions.mjs)分别挂载 v0.3.0 和当前的桌面执行组件，连接两个版本的私有路由。登录和只读搜索均完成。新版专属计数不交给旧端，未知指令在新端进入页面步骤前停止。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主、系统授权与跨版本写入。演练用离线 Chrome 承载合成页面。 |
 | T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
-| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[普通库回读](../../evals/operations_platforms/package_upgrade.py)另测同一许可的两个评论编号均未丢失、未再次派发。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 真实旧安装包到新安装包、重启和系统级回滚。回退前先交还手机。 |
+| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[双包回读](../../evals/operations_platforms/README.md#两个轻量包交替启动)在同一临时配置中交替启动两个版本的包内后台，验证升级、回退、重新升级。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 完整 Electron 启动、覆盖安装、系统重启、正式发行包及系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
@@ -47,6 +47,23 @@
 已验证的只是公开网址关联，不能推断手机看到的正文版本、第三方应用登录身份或真实提交结果。多部实体手机、不同厂商系统、USB 与无线网络切换及真实平台仍待验。下方 `66642a3264` 安装包不包含这次新增的文章入口。
 
 ## 本机打包与升级
+
+### 多语言正文与双包回读
+
+在两个独立克隆中从本地缓存构建 Apple Silicon 轻量包。两份 Mac 应用均显示 0.3.0，均为临时签名、未经 Apple 公证。请按目录名和摘要区分。旧包从原提交重新构建，未比对曾公开下载的原始安装文件。两组产物仅留存在本机 `apps/desktop/release/` 下的忽略目录，各自在目录内运行 `shasum -a 256 -c SHA256SUMS` 可复核。第 4 版收件 APK 与本次模拟器验收使用的安装文件相同。教学场 APK 沿用前一批，两个 APK 都使用临时测试签名。
+
+| 子目录 | 文件 | 字节 | SHA-256 |
+| --- | --- | ---: | --- |
+| validation-a1f97b9bb3 | Operations-Agent-0.3.0-a1f97b9bb3-local-arm64.dmg | 473047192 | `df035e9f5ce8eeee03333de9ea7c880b0a1b1d95827465d8653e75c93b674f1d` |
+| validation-a1f97b9bb3 | Operations-Agent-0.3.0-a1f97b9bb3-local-arm64.zip | 479620216 | `99a18a79a5d59cc8425ef934dac60b17b0340cb5ae49f351a56169ecf28a30c4` |
+| validation-a1f97b9bb3 | share.apk | 16801 | `7fbc5bac6205c8385b7224721fdeb7be1c127ed0330d37176bb243fbc1d35461` |
+| validation-a1f97b9bb3 | lesson.apk | 16801 | `7b4b2db472b394973106eba12930208a1f9922dc3b99526a120ace7dba48b32e` |
+| validation-1992246c0c | Operations-Agent-0.3.0-1992246c0c-local-arm64.dmg | 472532719 | `647f714d1c87d3cb12eff75d03d0ddd8536ce514ae1c6c7a633a98400097c108` |
+| validation-1992246c0c | Operations-Agent-0.3.0-1992246c0c-local-arm64.zip | 479041140 | `cc1e5c927752d5cd91cbcb1c4045bf240eb89ea8ed5bf2cb144eb43f5b264b96` |
+
+两份 DMG 的镜像校验通过。两个构建目录和两个 ZIP 解压应用均通过清单与严格签名校验。[复现命令](../../evals/operations_platforms/README.md#两个轻量包交替启动)在两份解压应用间运行，比较同一临时配置中的四轮数据。旧包建立数据，新包升级，旧包回读，新包再次打开。每轮都用对应包内的解释器、依赖和网关。网关启动就绪并停止共四次，运行后两份应用再次通过严格签名校验。误传新包作为旧包时，在启动前拒绝。
+
+核对通过的记录包括普通及 `/zh-Hant/` 两种搜索和文章路径、手机分享、评论冲突、排期取消、跨端计数和撤回、设备独占的未决练习卡、人工交还后的通知。旧队列未取得新写入许可。未连接真实平台，未运行系统安装程序或 Electron 主窗口，未更改公开下载。
 
 ### 手机交还与通知回退测试包
 
