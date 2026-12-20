@@ -15,6 +15,7 @@ CREATE INDEX IF NOT EXISTS phone_control_revision ON phone_controls(account,revi
 """ + phone_scope.SCHEMA
 BLOCKED = "手机正在人工接管，账号自动操作已暂停"
 CHANGED = "手机接管后原写入许可已失效，请重新核对"
+READ_CHANGED = "手机接管后原读取请求已失效，请重新发起读取"
 
 
 def held(db, account, prefix="directory."):
@@ -31,7 +32,7 @@ def revision(store, db):
 
 
 def stamp(store, db, payload, *, writing=False):
-    """Fence pre-takeover writes even if no worker poll occurs until after release."""
+    """Fence queued work even if no worker poll occurs until after release."""
     version = revision(store, db)
     if version:
         from .web_control import scope_account

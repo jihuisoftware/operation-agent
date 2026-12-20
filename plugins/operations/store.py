@@ -442,6 +442,10 @@ class Store:
             if kind not in {'account', 'verify'} or intent.name == "content.collect":
                 from .execution_pause import guard
                 guard(self, web=True, db=db)
+            if not intent.account_probe:
+                from .phone_control import stamp
+                payload.pop("phone_revision", None)
+                payload = stamp(self, db, payload)
             db.execute("INSERT INTO commands VALUES (?,?,?,?,'queued',NULL,?,'{}')",
                        (identity, action_id, kind, encoded(payload), time.time() + 120))
         return identity
@@ -456,11 +460,13 @@ class Store:
         # Expiry writes both topic and account ledgers. Acquire their locks together before reading/modifying either.
         if not db.in_transaction:
             db.execute('BEGIN IMMEDIATE')
-        from .review_queue import accept
+        from .review_queue import accept, retire_stale
         expired = db.execute("SELECT * FROM commands WHERE kind='verify' AND state IN ('queued','running') AND expires<?", (time.time(),)).fetchall()
         from .review_recovery import TIMEOUT
         from .workspace_execution import release_account
         for command in expired:
+            if retire_stale(self, db, command):
+                continue
             db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(TIMEOUT), command['id']))
             accept(db, command, TIMEOUT)
             release_account(self, db, command['id'], command['worker'])
@@ -534,7 +540,7 @@ class Store:
                     schedule(db, row['action_id'], result, initial=True)
                     action = db.execute('SELECT * FROM actions WHERE id=?', (row['action_id'],)).fetchone()
                     version = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
-                    queue(db, action, version)
+                    queue(db, action, version, store=self, from_receipt=True)
             from .daily_receipts import record
             record(db,row)
             from .workspace_execution import sync_actions

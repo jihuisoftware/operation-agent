@@ -11,6 +11,10 @@ class CommandIntent:
     def bound_read(self):
         return self.name in {"content.collect", "publication.metrics"}
 
+    @property
+    def account_probe(self):
+        return self.name in {"account.check", "account.revalidate"}
+
 
 _ACCOUNT = {
     None: CommandIntent("account.check"),

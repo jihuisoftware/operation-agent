@@ -68,7 +68,45 @@ def _comment_baseline(db, row, current, force):
     return None
 
 
-def queue(db, row, version, *, now=None, force=False, store=None):
+def retire_stale(store, db, command):
+    """A verification never opened in the browser cannot prove even a timeout."""
+    from .phone_control import READ_CHANGED, stale
+
+    if command["state"] != "queued":
+        return False
+    payload = json.loads(command["payload"])
+    if not stale(store, db, payload):
+        return False
+    result = {"state": "blocked", "error_code": "PHONE_TAKEOVER", "error": READ_CHANGED,
+              "submitted": False, "dispatch_state": "not_started"}
+    db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), command["id"]))
+    identity = payload.get("verification_action_id")
+    if identity:
+        tracking = load(db, identity)
+        if tracking.get("command_id") == command["id"] and tracking.get("state") == "queued":
+            save(db, identity, {**tracking, "state": "needs_attention", "next_check_at": None})
+    return True
+
+
+def _existing(store, db, identity, manual, revision, force):
+    from .web_control import release_for_task
+
+    command = db.execute("SELECT * FROM commands WHERE kind='verify' AND state IN ('queued','running') "
+                         "AND json_extract(payload,'$.verification_action_id')=? "
+                         "AND (?=0 OR (json_extract(payload,'$.after_manual_decision')=1 "
+                         "AND json_extract(payload,'$.verification_revision')=?))",
+                         (identity, manual, revision)).fetchone()
+    if not command or retire_stale(store, db, command):
+        return None
+    if force:
+        release_for_task(store, db)
+    return command["id"]
+
+
+def queue(db, row, version, *, store, now=None, force=False, from_receipt=False):
+    from . import phone_control
+    from .web_control import scope_account
+
     now = now or datetime.now(UTC)
     identity = row['id']
     if row["kind"]=="dm" and not force:
@@ -77,28 +115,25 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     from .review_recovery import reconcile
     if reconcile(db, identity):
         row = db.execute('SELECT * FROM actions WHERE id=?', (identity,)).fetchone()
-    current = load(db, identity)
+    if store.workspace and phone_control.held(db, scope_account(store, db)):
+        if force:
+            raise ValueError(phone_control.BLOCKED)
+        return None
     manual = row['kind'] == 'publish' and row['state'] == 'confirmed_not_published'
     if manual and not force:
         return None
     revision = fingerprint(json.loads(row['result']))
-    existing = db.execute("SELECT id FROM commands WHERE kind='verify' AND state IN ('queued','running') "
-                          "AND json_extract(payload,'$.verification_action_id')=? "
-                          "AND (?=0 OR (json_extract(payload,'$.after_manual_decision')=1 "
-                          "AND json_extract(payload,'$.verification_revision')=?))", (identity, manual, revision)).fetchone()
+    existing = _existing(store, db, identity, manual, revision, force)
     if existing:
-        if force and store is not None:
-            from .web_control import release_for_task
-            release_for_task(store, db)
-        return existing[0]
+        return existing
+    current = load(db, identity)
     from .publication_status import unlocated_publication
     if not force and unlocated_publication(db, identity):
         return None
     from .publication_precheck import conclude
     if conclude(db, row):
-        if store is not None:
-            from .workspace_execution import sync_actions
-            sync_actions(store, db)
+        from .workspace_execution import sync_actions
+        sync_actions(store, db)
         return None
     if not force and current:
         if current['state'] != 'active' or datetime.fromisoformat(current['next_check_at']) > now:
@@ -116,7 +151,7 @@ def queue(db, row, version, *, now=None, force=False, store=None):
         event = db.execute("SELECT data FROM events WHERE kind='browser_step' AND json_extract(data,'$.action_id')=? "
                            "AND json_extract(data,'$.name')='baseline' AND json_extract(data,'$.phase')='completed' ORDER BY id DESC LIMIT 1", (identity,)).fetchone()
         baseline = json.loads(event[0]).get('result') if event else None
-    if store is not None:
+    if not from_receipt:
         from .web_control import release_for_task
         release_for_task(store, db)
     command = uuid.uuid4().hex
@@ -132,7 +167,7 @@ def queue(db, row, version, *, now=None, force=False, store=None):
     if manual:
         payload['after_manual_decision'] = True
     db.execute("INSERT INTO commands VALUES (?,NULL,'verify',?,'queued',NULL,?,'{}')",
-               (command, encoded(payload), time.time() + 180))
+               (command, encoded(phone_control.stamp(store, db, payload)), time.time() + 180))
     save(db, identity, {**current, 'action_id': identity, 'state': 'queued', 'command_id': command,
                        'attempts': current.get('attempts', 0), 'started_at': current.get('started_at', now.isoformat()),
                        'next_check_at': now.isoformat(), 'reason': current.get('reason', 'unconfirmed')})
