@@ -98,7 +98,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。前六条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。前七条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
@@ -107,6 +107,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications --publication-samples
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications --publication-samples --lesson-board
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --notification-handover
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --localized-articles
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -121,6 +122,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 第五条命令增加[离线练习卡未决状态](upgrade_lesson.py)。同一教学站点下，两部合成设备各完成示范与独立试跑。第一部领取一次存卡许可，回执保存在单独的测试文件中。回退时卡片仍待核对。重新升级后拒绝其他设备代领、代核对和重复保存。只有原设备回执生效，回放两次仍只有一份许可和一份回执，释放原租约，不产生平台动作。这里验证插件持久化和回退，Android 应用的实际存卡及重启由[双机演练](android-lab/README.md#两部手机竞争同一张练习卡)另验。
 
 第六条命令验证[手机交还后的旧版调度](upgrade_handover.py)。新插件建立已批准、核验未生效、已经排队三条通知，模拟接管并明确交还。切回 v0.3.0，旧调度器不得再次入队，旧核验不得开放重试。旧执行器仍可领取原队列中的命令，但必须在申请提交许可时被拒绝。重新升级后再核对三份审批、三条原命令和两笔原扣次。可与前面的开关和 `--app` 组合。此项不涵盖接管期间强行启动旧版本。
+
+第七条在普通路径之外独立演练 `/zh-Hant/find` 与 `/zh-Hant/post/first`。要求旧插件回读仍保留完整网址，再次升级后搜索模板保留语言目录、来源只有一份、手机线索关联一次、没有新增扣次和执行命令。只对包含多语言正文教学的版本使用 `--localized-articles`。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
@@ -154,7 +157,7 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 
 在迟到发布回执核对成功后，脚本还会重复请求一次作品读数、重放读取回执，检查只有一条样本，原发布许可及扣次未增加。默认通过 JSDOM 读取。加 `--chrome-metrics` 需要本机已安装 Chrome，使用隔离的离线上下文、合成登录与作品页面和测试策略，运行桌面浏览器执行入口，仅接收两个本地响应的 GET 请求。期望点赞为 0、评论为 27，「1.5万」收藏不入库。真实页面、平台授权和手机原生读数均须独立验证。
 
-第 3 版[收件应用联测](../../apps/android-share/README.md#离线联测)可追加 `--phone-metrics` 和 ADB、APK 的绝对路径。在专用模拟器用系统分享传递合成文本，核对手机与网页的不同计数、旧接口隔离、失焦、重复读取和撤回。模拟 USB 枚举与确认框答复，实际调用前台应用、内容提供程序、桌面会话及私有接口。
+第 3 或第 4 版[收件应用联测](../../apps/android-share/README.md#离线联测)可追加 `--phone-metrics` 和 ADB、APK 的绝对路径。在专用模拟器用系统分享传递合成文本，核对手机与网页的不同计数、旧接口隔离、失焦、重复读取和撤回。模拟 USB 枚举与确认框答复，实际调用前台应用、内容提供程序、桌面会话及私有接口。
 
 [手机交还后的通知核验](notification-handover.mjs)需要本机 Chrome。脚本先用合成通知走私有接口生成、批准并排队一条回复。领取前通过手机接管接口暂停账号，在离线页面加入人工回复，再交还账号并重新打开主题。定时任务、直接执行和旧重试都不能发出写入。桌面只读核验应找到原回复，检查输入、点击、提交、许可均为零，额度记录只有最初排队的一次。接管请求与人工回复为测试输入，不依赖实体设备，不连接第三方平台。
 
@@ -170,7 +173,9 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 
 ## Android USB、Wi-Fi、手动接管和原图导出的离线验证
 
-使用第 2 版[营运收件 APK](../../apps/android-share/README.md#离线联测)和专用模拟器时，给 `article.mjs` 追加 ADB 与本地测试 APK 两个绝对路径。它会把 Chrome 的正文教学连接到 Android 的系统分享入口。手机先分享时在桌面保存后核对，网页先保存时在手机接收后核对。对同一事件读取两次只产生一条记录。带查询参数的链接和未同意读取的页面不能提供摘要。模拟器操作若超过窗口心跳有效期，先检查旧授权失效，再重新搜索。测试只使用拦截的合成网站和临时业务库。
+使用第 2 至 4 版[营运收件 APK](../../apps/android-share/README.md#离线联测)和专用模拟器时，给 `article.mjs` 追加 ADB 与本地测试 APK 两个绝对路径。它会把 Chrome 的正文教学连接到 Android 的系统分享入口。手机先分享时在桌面保存后核对，网页先保存时在手机接收后核对。对同一事件读取两次只产生一条记录。带查询参数的链接和未同意读取的页面不能提供摘要。模拟器操作若超过窗口心跳有效期，先检查旧授权失效，再重新搜索。测试只使用拦截的合成网站和临时业务库。
+
+第 4 版请在两个路径后加 `--localized`，同时验证 `/post/` 与 `/ja/post/` 的正文示范和登记。目录和文章类型均须匹配。测试会尝试读取同编号的 `/ko/post/`，确认网页未提取内容、手机没有登记。无设备时省略所有参数，四种网页组合都会执行。
 
 T20 在 [合成 ADB 服务](android-usb.mjs)中验证解绑清理。导出一次图片，换线接管并恢复后解除绑定，重新读取本机登记，检查原配置可以查看清理摘要，其他配置看不到，已核对的副本记录清空且没有第二次写入。[跨窗口测试](../../apps/desktop/electron/android-wifi.test.ts)另覆盖解绑时仍在扫描、撤销后续租、取消解绑、未决传输、人工接管和配置删除。此处只验证应用内撤销。系统级调试授权和手机端原文件仍由用户管理。
 

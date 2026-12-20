@@ -1,3 +1,4 @@
+import { articleKey, articleRoutes, routeOfArticle } from './article-route'
 import { type LessonPage, publicContext, SearchInterrupted } from './search-lesson-reader'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
@@ -53,10 +54,10 @@ const stale = '页面或授权已变化，请重新确认'
 export function articlePath(page: LessonPage, recent: SearchResults) {
   page.assertCurrent()
   const url = new URL(page.guest.getURL())
-  const match = url.pathname.match(/^\/(article|post|item|note|story|docs|p)\/([a-zA-Z0-9_-]{1,80})\/?$/)
+  const key = articleKey(articleRoutes, url.pathname)
 
-  if (!match || url.protocol !== 'https:' || url.href !== page.origin + url.pathname ||
-    !recent.ids.includes(match[1] + '_' + match[2]) || page.guest.isLoadingMainFrame?.()) {
+  if (!key || url.protocol !== 'https:' || url.href !== page.origin + url.pathname ||
+    !recent.ids.includes(key) || page.guest.isLoadingMainFrame?.()) {
     throw new SearchInterrupted(invalid)
   }
 
@@ -136,6 +137,20 @@ function checkPermit(permit: ArticleResponse, mode: ArticleMode, current: Articl
   }
 }
 
+function approvedLayout(mode: ArticleMode, path: string, current: ArticleResponse, permit: ArticleResponse) {
+  if (mode === 'teach') { return '' }
+  const rule = current.article?.rule
+
+  if (!rule || rule.route !== routeOfArticle(path) || permit.article?.rule?.route !== rule.route ||
+    permit.article.rule.layout !== rule.layout) { throw new SearchInterrupted(stale) }
+
+  if (mode === 'trial') { return '' }
+
+  if (current.article?.passes !== 2 || permit.article.passes !== 2 || !rule.layout) { throw new SearchInterrupted(stale) }
+
+  return rule.layout
+}
+
 function validateSample(mode: ArticleMode, layout: string, value: { title?: unknown; text?: unknown }) {
   if (mode !== 'read' || layout === 'changed') {return}
 
@@ -177,11 +192,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     active = permit.attempt
     checkPermit(permit, mode, current, started)
     check()
-    const approved = mode === 'read' ? current.article?.rule?.layout : ''
-
-    if (mode === 'read' && (!approved || permit.article?.passes !== 2 || approved !== permit.article.rule?.layout)) {
-      throw new SearchInterrupted(stale)
-    }
+    const approved = approvedLayout(mode, path, current, permit)
 
     const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContext.toString(),
       visibleBlocks.toString(), excerpt.toString()]

@@ -29,7 +29,8 @@ public final class ShareActivity extends Activity {
         "(?:^|\\s)https://www\\.xiaohongshu\\.com/(?:explore|discovery/item)/([A-Za-z0-9_-]{1,80})(?=[?#\\s]|$)");
     private static final Pattern ARTICLE = Pattern.compile(
         "(https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})"
-        + "/(article|post|item|note|story|docs|p)/[A-Za-z0-9_-]{1,80}/?");
+        + "/((?:(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)/)?"
+        + "(?:article|post|item|note|story|docs|p))/[A-Za-z0-9_-]{1,80}/?");
     static ShareActivity current;
     private LinearLayout form;
     private EditText account, post, comment;
@@ -180,8 +181,9 @@ public final class ShareActivity extends Activity {
         if (article != null) {
             Matcher match = ARTICLE.matcher(article);
             if (!match.matches()) return;
-            display(String.join(".", "a1", UUID.randomUUID().toString(),
-                digest(match.group(1)), match.group(2), digest(article)));
+            String route = match.group(2);
+            display(String.join(".", route.contains("/") ? "a2" : "a1", UUID.randomUUID().toString(),
+                digest(match.group(1)), route, digest(article)));
             return;
         }
         String owner = account.getText().toString().trim();

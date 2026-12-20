@@ -1,3 +1,4 @@
+import { articleKey, articleRoutes, sitePrefixes } from './article-route'
 import { runReadSearch } from './read-search'
 import type { Guest } from './types'
 
@@ -78,13 +79,8 @@ export function authorizedPage(reader: LessonPage, permit: SearchPermit,
   } }
 }
 
-const languages = ['zh', 'zh-CN', 'zh-TW', 'zh-Hans', 'zh-Hant', 'ja', 'ja-JP', 'ko', 'ko-KR',
-  'en', 'en-US', 'en-GB', 'fr', 'de', 'es', 'pt', 'pt-BR', 'it']
-
-const prefixes = ['', ...languages.map(language => '/' + language)]
-
-export const homes = prefixes.flatMap(prefix => [prefix + '/', prefix + '/home'])
-export const paths = prefixes.flatMap(prefix =>
+export const homes = sitePrefixes.flatMap(prefix => [prefix + '/', prefix + '/home'])
+export const paths = sitePrefixes.flatMap(prefix =>
   ['/search', '/search/', '/find', '/results', '/s', '/search/results'].map(path => prefix + path))
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
@@ -132,13 +128,12 @@ function visibleResult(node: Element) {
   return true
 }
 
-function visibleLink(link: Element, origin: string) {
+function visibleLink(link: Element, origin: string, identify: (path: string) => string | undefined) {
   const target = new URL(link.getAttribute('href')!, location.href)
-  const match = target.pathname.match(/^\/(article|post|item|note|story|docs|p)\/([a-zA-Z0-9_-]{1,80})\/?$/)
 
-  if (target.origin !== origin || target.search || target.hash || target.username || target.password || !match) { return }
+  if (target.origin !== origin || target.search || target.hash || target.username || target.password) { return }
 
-  return match[1] + '_' + match[2]
+  return identify(target.pathname)
 }
 
 export function publicContext(expectedOrigin: string, path: string, checkForms = true) {
@@ -181,7 +176,8 @@ function formRisk(expectedOrigin: string, path: string, route: string) {
 }
 
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
-  allowed: typeof publicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult) {
+  allowed: typeof publicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
+  identify: (path: string) => string | undefined) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
@@ -212,7 +208,7 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
 
   for (const link of Array.from(links).slice(0, 50)) {
     if (!visible(link)) { continue }
-    const identifier = publicLink(link, expectedOrigin)
+    const identifier = publicLink(link, expectedOrigin, identify)
 
     if (identifier) { ids.add(identifier) }
 
@@ -226,7 +222,8 @@ async function observe(page: LessonPage, inspect: boolean, route = '') {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
-    publicContext.toString(), JSON.stringify(route), formRisk.toString(), visibleResult.toString()]
+    publicContext.toString(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
+    `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')

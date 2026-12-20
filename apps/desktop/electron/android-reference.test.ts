@@ -28,6 +28,7 @@ async function fixture(article = false) {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
     counters: '0.x.14', shared: Date.now(),
+    route: 'post', expectedRoute: 'post', articleProtocol: 'a1',
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
   }
 
@@ -65,7 +66,7 @@ async function fixture(article = false) {
 
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/article') {
       state.queries++
-      const result = Buffer.from('Row: 0 reference=a1.' + state.event + '.' + hash(origin) + '.post.' + state.address)
+      const result = Buffer.from(['Row: 0 reference=' + state.articleProtocol, state.event, hash(origin), state.route, state.address].join('.'))
       buffers.push(result)
 
       return result
@@ -89,7 +90,7 @@ async function fixture(article = false) {
         : { state: 'saved' }
     }
 
-    if (article && request.body?.action === 'prepare') { return { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' } }
+    if (article && request.body?.action === 'prepare') { return { binding: 'e'.repeat(64), origin, route: state.expectedRoute, topic: '读书' } }
 
     if (request.body?.action === 'prepare') { return { principal: 'owner', version: 3 } }
 
@@ -115,9 +116,9 @@ async function fixture(article = false) {
   return { state, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
 
-it('rechecks phone counters after native confirmation and only sends the reviewed values locally', async () => {
+it.each(['3', '4'])('rechecks phone counters from version %s after native confirmation', async version => {
   const { state, metrics, confirmMetrics, dispatch, buffers } = await fixture()
-  state.version = '3'
+  state.version = version
   expect((await metrics()).kind).toBe('reference')
   expect(confirmMetrics).toHaveBeenCalledTimes(2)
   expect(state.queries).toBe(2)
@@ -181,6 +182,26 @@ it('rejects replacement of the phone article during desktop confirmation', async
   })
   expect((await share()).kind).toBe('error')
   expect(dispatch).toHaveBeenCalledOnce()
+})
+
+it('binds a localized article receipt to its exact language and retains version 4 comment support', async () => {
+  const { state, share, dispatch } = await fixture(true)
+  Object.assign(state, { version: '4', route: 'ja/post', expectedRoute: 'ja/post', articleProtocol: 'a2',
+    address: hash(origin + '/ja/post/demo') })
+  expect((await share()).kind).toBe('reference')
+  expect(dispatch.mock.calls[1][0].body).toMatchObject({ route: 'ja/post', address: state.address })
+  const old = await fixture()
+  old.state.version = '4'
+  expect((await old.receive()).kind).toBe('reference')
+})
+
+it.each([
+  ['4', 'a2', 'ko/post'], ['4', 'a1', 'ja/post'], ['3', 'a2', 'ja/post'], ['4', 'a2', 'dm/post']
+])('rejects incompatible localized article %s %s %s', async (version, articleProtocol, route) => {
+  const { state, share, dispatch } = await fixture(true)
+  Object.assign(state, { version, articleProtocol, route, expectedRoute: route === 'dm/post' ? route : 'ja/post' })
+  expect((await share()).kind).toBe('error')
+  expect(dispatch.mock.calls.some(([call]) => call.body?.action === 'receive')).toBe(false)
 })
 
 it('requires the second app version for articles and still accepts comment handoff from it', async () => {

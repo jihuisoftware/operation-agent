@@ -17,7 +17,7 @@
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
-| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在三个合成站点、两种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖跨语言改版、重音等价和重新验证。 | 语言目录下的详情路径、更多真实平台、恶意页面以及需要登录的流程。 |
+| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在三个合成站点、两种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 更多真实平台、恶意页面以及需要登录的流程。 |
 | T11 | 读取器对密码、一次性验证码及支付字段停止导航。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 真实敏感页面从采样到模型、日志、截图、诊断、导出的全路径取证。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [四组交叉演练](../../evals/operations_platforms/worker-versions.mjs)分别挂载 v0.3.0 和当前的桌面执行组件，连接两个版本的私有路由。登录和只读搜索均完成。新版专属计数不交给旧端，未知指令在新端进入页面步骤前停止。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主、系统授权与跨版本写入。演练用离线 Chrome 承载合成页面。 |
@@ -37,6 +37,10 @@
 - [窗口测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)验证演示和试跑不取正文，切页、敏感表单和取消会中断。[后端测试](../../tests/plugins/test_operations_article_lessons.py)验证来源归属、确认后入库、摘要不匹配、规则撤销、额度和版本回退。当前只处理选定路径及纯文字文章，真实站点与更多敏感场景待验。
 
 ## 手机网址与网页来源的协同验收
+
+第 4 版在 Android 11 ATD 模拟器和离线 Chrome 实测普通文章、带语言目录的文章及两种正文布局。每组均用一篇示范、两篇独立试跑和第四篇确认入库。电脑仅登记用户确认的完整路径类型和网址摘要，手机先分享与网页先保存都只关联一次。网页同时出现 `/ja/post/public` 和 `/ko/post/public` 时，后者不能使用前者的正文许可，尚未提取文字就被拒绝。手机分享同号韩语地址时也不能登记到日语规则。带查询参数或 `/dm/` 前缀的地址不开放共享。
+
+[收件应用联测](../../apps/android-share/README.md#离线联测)另核对第 4 版评论线索先后两种顺序、缺编号时转人工、网页 27 条与手机 31 条各自保留、失焦关闭及撤回。平台、评论动作和确认框均为本机测试输入，使用真实 Activity、内容提供程序、应用校验、桌面设备会话及私有接口。旧桌面测试包 `ad5508d77f` 未包含第 4 版的支持。
 
 第 2 版「营运收件」在 Android 11 AOSP ATD arm64 专用模拟器上与 Chrome、实际桌面设备会话及隔离私有路由完成[双向顺序联测](../../evals/operations_platforms/android-lab/article.mjs)。同一分享事件重复接收只保留一条，同一网址只关联本机明确确认过的资料。手机先分享时，未入库前保持等待。网址带查询参数时不能共享。演练使用合成 USB 枚举、人工确认和站点，APK 摘要、前台窗口、系统分享、内容提供程序及 SQLite 记录均实际核对。评论线索的两种顺序和弱匹配回归也通过。完整运营及验收 157 文件 1,276 项，桌面相关 110 文件 978 项。
 

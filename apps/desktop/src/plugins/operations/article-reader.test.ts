@@ -57,6 +57,15 @@ it('sends only a digest until explicit approval of the preview', async () => {
   expect(JSON.stringify(api.mock.calls)).not.toContain('浸泡时间')
 })
 
+it('never samples an identical layout authorized for a different language', async () => {
+  const { inspect, api, executeJavaScript } = setup()
+  api.mockResolvedValueOnce({ ...current, mode: 'read', attempt: 'mismatch', expires: Date.now() / 1000 + 5,
+    article: { ...current.article!, rule: { route: 'ja/post', layout: 'article' } } })
+  await expect(inspect()).rejects.toThrow(/授权已变化/)
+  expect(executeJavaScript).not.toHaveBeenCalled()
+  expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'mismatch' })
+})
+
 it.each(['<input type="password">', '<input autocomplete="one-time-code">', '<input autocomplete="cc-number">',
   '<section data-private>私信</section>', '<iframe></iframe>', '<textarea></textarea>', '<form method="post"></form>'])(
   'cancels before reading any text near %s', async markup => {

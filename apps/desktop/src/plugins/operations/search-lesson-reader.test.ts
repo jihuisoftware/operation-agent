@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { articlePath } from './article-reader'
 import { authorizedPage, demonstrateSearch, replaySearch } from './search-lesson-reader'
 import type { Guest } from './types'
 
@@ -48,6 +49,25 @@ it.each(sites)('learns $origin from a manual result page and replays two terms a
   }
 
   expect(page.loadURL).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the language and article type bound to each visible link even when the identifier is identical', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    const paths = ['/ja/post/coffee', '/ko/post/coffee', '/dm/post/coffee', '/ja/post/coffee?secret=1', '/post/coffee']
+    document.querySelector('article')!.innerHTML = paths.map(path => `<a href="${path}">内容</a>`).join('')
+  })
+  const { ids } = await replaySearch(page, rule, '咖啡')
+  expect(ids).toEqual(['ja-post_coffee', 'ko-post_coffee', 'post_coffee'])
+  const recent = { search: 'token', ids: [...ids] }
+  page.open(page.origin + '/ja/post/coffee')
+  expect(articlePath(page, recent)).toBe('/ja/post/coffee')
+  page.open(page.origin + '/ja/note/coffee')
+  expect(() => articlePath(page, recent)).toThrow()
+  page.open(page.origin + '/fr/post/coffee')
+  expect(() => articlePath(page, recent)).toThrow()
 })
 
 it.each(['https://outside.example/search?q=abc', 'https://library.example/messages?q=abc',

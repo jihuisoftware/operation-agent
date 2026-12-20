@@ -40,7 +40,7 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
 
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['1', '2', '3'].includes(initial.app.version)) {
+  if (initial.app.package !== 'org.operations.inbox' || !['1', '2', '3', '4'].includes(initial.app.version)) {
     throw new UsbError('请在手机前台打开兼容的「营运收件」，再选择读取本条线索。')
   }
 

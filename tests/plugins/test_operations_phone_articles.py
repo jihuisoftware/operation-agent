@@ -36,6 +36,34 @@ def record(lesson, **values):
             "origin": digest(ORIGIN), "route": "post", "address": digest(ORIGIN + articles.PATH), **values}
 
 
+def test_same_article_number_in_another_language_never_confirms_or_links(lesson):
+    call, store, _ = articles.setup(lesson)
+    link = articles.search(call, ids=["ja-post_demo", "ja-post_book", "ja-post_tea", "ko-post_book", "post_tea"])
+    path = "/ja/post/demo"
+    for invalid in ("/ko/post/demo", "/post/demo", "/dm/post/demo", "/ja/post/demo?q=token", "/ja/../post/demo"):
+        call("article_begin", **link, mode="teach", path=invalid, code=400)
+    candidate = articles.inspect_page(call, link, path)
+    saved = call("article_adopt", **link, candidate=candidate["candidate"], path=path, layout="article")
+    link["revision"] = saved["revision"]
+    assert saved["article"]["rule"]["route"] == "ja/post"
+    for other in ("/ko/post/book", "/post/tea"):
+        call("article_begin", **link, mode="trial", path=other, code=400)
+    for item in ("book", "tea"):
+        articles.inspect_page(call, link, "/ja/post/" + item, mode="trial")
+    grant = api(lesson, "prepare")
+    assert grant["route"] == "ja/post"
+    body = {"event": str(uuid4()), "binding": grant["binding"], "origin": digest(ORIGIN),
+            "address": digest(ORIGIN + path), "device": "c" * 64, "route": grant["route"]}
+    api(lesson, "receive", code=400, **{**body, "route": "ko/post"})
+    assert api(lesson, "receive", **body)["state"] == "waiting"
+    preview = articles.inspect_page(call, link, path, mode="read")
+    result = call("article_save", **link, path=path, preview=preview["preview"], title=articles.TITLE, text=articles.TEXT)
+    assert api(lesson, "receive", **body)["state"] == "linked"
+    item = source_library.detail(store, result["source_id"])
+    assert item["phone_links"]["shares"] == 1
+    assert store.objects("source")[0]["url"] == ORIGIN + path
+
+
 @pytest.mark.parametrize("phone_first", [False, True])
 def test_phone_and_web_share_one_public_address_in_either_order(lesson, phone_first):
     call, store, link = articles.verified(lesson)

@@ -96,7 +96,7 @@ export async function confirmArticle(win: BrowserWindow, profile: string, review
     message: review.saving ? '将这条手机线索关联到当前主题？' : '核对手机主动分享的公开文章？',
     detail: [
       review.phone + ' · 配置 ' + profile + ' · ' + review.topic,
-      review.origin,
+      review.origin + '/' + review.route + '/作品编号',
       review.saving ? '请在手机确认网址。电脑只保存摘要，优先关联已保存的同址资料。未匹配时可在 24 小时内关联后续确认入库的原文。不会打开链接或代你发布。'
         : '只向「营运收件」读取本条网址摘要、路径类型和本次编号，不读取文章正文。',
       ...(review.pin ? ['请在下一步选择可信的本地「营运收件」APK，以核对安装包。'] : [])

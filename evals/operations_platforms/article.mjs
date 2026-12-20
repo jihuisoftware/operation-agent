@@ -19,8 +19,10 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
 
-async function exercise(browser, layout) {
+async function exercise(browser, layout, prefix) {
   const origin = 'https://' + layout + '.example'
+  const searchPath = prefix + '/find'
+  const detail = prefix + '/post/'
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const seen = []
   const requests = []
@@ -39,10 +41,11 @@ async function exercise(browser, layout) {
     if (request.method() !== 'GET' || url.origin !== origin) return route.abort()
     requests.push(url.pathname)
     let html
-    if (url.pathname === '/find') {
+    if (url.pathname === searchPath) {
       const values = url.searchParams.get('q') === '选集' ? ['demo', 'a', 'b', 'public'] : [url.searchParams.get('q')]
-      html = values.map(id => '<li><a href="/post/' + id + '">' + id + '</a></li>').join('')
-    } else if (['/post/demo', '/post/a', '/post/b', '/post/public'].includes(url.pathname)) {
+      html = values.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
+      if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
+    } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
       html = layout === 'main' ? body : '<article>' + body + '</article>'
     } else return route.abort()
@@ -51,7 +54,7 @@ async function exercise(browser, layout) {
   const service = await lessonService(reader, session)
   const { api } = service
   try {
-    await page.goto(origin + '/find?q=demo')
+    await page.goto(origin + searchPath + '?q=demo')
     await api('status')
     const { rule } = await reader.demonstrateSearch(session)
     await service.save(rule)
@@ -59,8 +62,16 @@ async function exercise(browser, layout) {
     let recent = service.results()
     const run = async mode => reader.inspectArticle(session, recent, mode, await api('status'), api)
     for (const id of ['demo', 'a', 'b', 'public']) {
+      if (prefix && id === 'public') {
+        assert.deepEqual(recent.ids.slice(-2), ['ja-post_public', 'ko-post_public'])
+        await page.getByRole('link', { name: '另一语言' }).click()
+        const count = seen.length
+        await assert.rejects(run('read'), /正文路径/)
+        assert.equal(seen.length, count)
+        await page.goBack()
+      }
       if (sdk && id === 'public' && layout === 'article') {
-        await phoneArticle(sdk, apk, service, origin, true)
+        await phoneArticle(sdk, apk, service, origin, true, prefix)
         await service.search(rule, '选集')
         recent = service.results()
       }
@@ -70,10 +81,11 @@ async function exercise(browser, layout) {
         let sample = await run('read')
         assert.deepEqual(sample.preview.text, text)
         assert.equal(sample.preview.title, title)
+        assert.equal(sample.preview.path, detail + 'public')
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
         if (sdk) {
-          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false)
+          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix)
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)
@@ -108,7 +120,7 @@ async function exercise(browser, layout) {
       if (id !== 'public') await page.goBack()
     }
     assert.equal(seen.filter(sample => sample?.text).length, 1)
-    console.log(layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')
+    console.log(detail, layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')
   } finally {
     await service.close()
     await page.close()
@@ -117,7 +129,9 @@ async function exercise(browser, layout) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  for (const layout of ['article', 'main']) await exercise(browser, layout)
+  for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
+    for (const layout of ['article', 'main']) await exercise(browser, layout, prefix)
+  }
 } finally {
   await browser.close()
 }

@@ -2,6 +2,7 @@ import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults } from './article-reader'
+import { routeOfArticle } from './article-route'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
 
@@ -112,7 +113,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
         </div>
         {candidate && (
           <div className="space-y-1">
-            <p>识别到 {layouts[candidate.layout]}，路径 /{candidate.path.split('/')[1]}/作品编号。确认后要用另外两篇文章验证。</p>
+            <p>识别到 {layouts[candidate.layout]}，路径 /{routeOfArticle(candidate.path)}/作品编号。确认后要用另外两篇文章验证。</p>
             <Button disabled={busy} onClick={() => accept(candidate)} size="sm">确认正文步骤</Button>
             <Button disabled={busy} onClick={() => setCandidate(undefined)} size="sm" variant="ghost">放弃</Button>
           </div>

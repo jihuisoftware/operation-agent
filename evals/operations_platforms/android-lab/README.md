@@ -74,7 +74,7 @@ adb -P 17431 -s emulator-5678 emu avd name
 adb -P 17431 -s emulator-5678 shell getprop sys.boot_completed
 ```
 
-确认两台名称分别为 `OPLessonATD`、`OPLessonPeer`，开机状态均为 1。将 `INBOX` 设为同一个第 3 版[收件 APK](../../../apps/android-share/README.md)的绝对路径。以下步骤要求本机已安装 Chrome，仅由本地夹具提供页面。
+确认两台名称分别为 `OPLessonATD`、`OPLessonPeer`，开机状态均为 1。将 `INBOX` 设为同一个第 3 或第 4 版[收件 APK](../../../apps/android-share/README.md)的绝对路径。以下步骤要求本机已安装 Chrome，仅由本地夹具提供页面。
 
 ```sh
 for port in 5676 5678; do

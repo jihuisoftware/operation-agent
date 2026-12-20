@@ -6,6 +6,7 @@ import { UsbError, type UsbReply } from './android-usb-types'
 export interface ArticleReview {
   phone: string
   origin: string
+  route: string
   topic: string
   digest: string
   pin: boolean
@@ -28,10 +29,16 @@ const results = {
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
 const unavailable = '请先选中当前主题并验证网站的搜索与正文规则，确认资料采集已开启。'
 
+// Validate both the backend's binding and the independent phone receipt.
+export function articleRoute(value: unknown) {
+  return typeof value === 'string' &&
+    /^(?:(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)\/)?(?:article|post|item|note|story|docs|p)$/.test(value)
+}
+
 function valid(value: Binding | null): value is Binding {
   return Boolean(value && typeof value.topic === 'string' && value.topic.length <= 160 &&
     !/[\r\n]/.test(value.topic) && /^https:\/\/[a-z0-9.-]+$/.test(value.origin) &&
-    /^(article|post|item|note|story|docs|p)$/.test(value.route) && /^[0-9a-f]{64}$/.test(value.binding))
+    articleRoute(value.route) && /^[0-9a-f]{64}$/.test(value.binding))
 }
 
 export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<UsbReply> {
@@ -41,8 +48,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['2', '3'].includes(initial.app.version)) {
-    throw new UsbError('请把单个公开文章网址分享给第 2 或第 3 版「营运收件」，并保持该应用在前台。')
+  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4'].includes(initial.app.version)) {
+    throw new UsbError('请把单个公开文章网址分享给第 2 至 4 版「营运收件」，并保持该应用在前台。')
   }
 
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
@@ -61,7 +68,11 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   if (!valid(binding)) {throw new UsbError(unavailable)}
 
-  const review = { phone: phone.name, origin: binding.origin, topic: binding.topic, digest: initial.app.digest,
+  if (binding.route.includes('/') && initial.app.version !== '4') {
+    throw new UsbError('带语言目录的文章需要第 4 版「营运收件」。')
+  }
+
+  const review = { phone: phone.name, origin: binding.origin, route: binding.route, topic: binding.topic, digest: initial.app.digest,
     pin: ctx.trust.digest !== initial.app.digest, saving: false }
 
   if (!await confirmArticle(review, signal)) {return cancelled}

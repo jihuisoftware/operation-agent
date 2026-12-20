@@ -1018,7 +1018,7 @@ it('teaches only the selected topic, validates twice and revokes without closing
   expect(executeBrowser).not.toHaveBeenCalled()
 })
 
-it('keeps an article preview local and imports the exact displayed content only after confirmation', async () => {
+it.each(['post', 'zh-Hant/article'])('keeps a preview local until confirmation for the exact %s path', async route => {
   const origin = 'https://public.example'
   const page = { id: 'manual-reading', name: '公共文库', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1027,7 +1027,8 @@ it('keeps an article preview local and imports the exact displayed content only 
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
   const rule = { path: '/find', parameter: 'q', layout: 'list' }
-  const article = { protocol: 1, version: 1, passes: 2, rule: { route: 'post', layout: 'article' } }
+  const article = { protocol: 1, version: 1, passes: 2, rule: { route, layout: 'article' } }
+  const articlePath = '/' + route + '/demo'
   const saved = { origin, rule, passes: 2, revision: 6, session: 'b'.repeat(64), article }
   const events: Record<string, unknown>[] = []
 
@@ -1061,14 +1062,14 @@ it('keeps an article preview local and imports the exact displayed content only 
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
-    .mockResolvedValueOnce({ layout: 'list', ids: ['post_demo'] })
+    .mockResolvedValueOnce({ layout: 'list', ids: [route.replace('/', '-') + '_demo'] })
     .mockResolvedValue({ layout: 'article', title: '公开文章', text })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
   fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: '咖啡' } })
   fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
   await panel.findByRole('button', { name: '仅预览当前正文' })
-  url = origin + '/post/demo'
+  url = origin + articlePath
   fireEvent(guest, new Event('did-start-navigation'))
   fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
   await panel.findByText(text)
@@ -1079,7 +1080,7 @@ it('keeps an article preview local and imports the exact displayed content only 
   fireEvent.click(await panel.findByRole('button', { name: '确认公开并加入资料库' }))
   await panel.findByText(/已保存到当前主题的资料库/)
   expect(events.filter(event => event.text)).toEqual([expect.objectContaining({
-    action: 'article_save', session: saved.session, preview: 'review-this', path: '/post/demo', text, search: 'one-search'
+    action: 'article_save', session: saved.session, preview: 'review-this', path: articlePath, text, search: 'one-search'
   })])
   expect(guest.loadURL).toHaveBeenCalledOnce()
   expect(executeBrowser).not.toHaveBeenCalled()

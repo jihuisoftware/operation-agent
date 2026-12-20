@@ -179,6 +179,8 @@ def exercise(stage, current):
                 and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
     from upgrade_articles import exercise as articles
     articles(stage, workspaces.Workspaces)
+    if "--localized-articles" in sys.argv[3:]:
+        articles(stage, workspaces.Workspaces, "/zh-Hant")
     if stage != "seed" and "--comment-conflict" in sys.argv[3:]:
         conflict_checks(stage, workspaces.Workspaces)
     if "--due-publications" in sys.argv[3:]:

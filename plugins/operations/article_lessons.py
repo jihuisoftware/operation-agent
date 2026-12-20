@@ -8,6 +8,7 @@ import uuid
 from . import article_sources, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
+from .search_lesson_versions import LOCALES
 from .session_authority import revision
 from .web_control import block_reason
 from .workspace_execution import claim_account, release_account
@@ -19,7 +20,8 @@ FIELDS = {
     "article_save": {"revision", "search", "path", "title", "text", "preview"},
     "article_restore": {"revision"}, "article_forget": {"revision"},
 }
-PATH = re.compile(r"/(article|post|item|note|story|docs|p)/([a-zA-Z0-9_-]{1,80})/?")
+PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
+                  r"(?:article|post|item|note|story|docs|p))/([a-zA-Z0-9_-]{1,80})/?")
 STALE = "结果、页面或许可已变化，请重新搜索后再确认"
 
 
@@ -60,7 +62,9 @@ def _target(lesson, recent, path):
     if not match:
         raise ValueError(STALE)
     route, item = match.groups()
-    digest = _hash(lesson, route + "_" + item)
+    # Search IDs cannot contain slashes. The fixed article types contain no
+    # hyphens, so a language prefix stays distinct from an unprefixed type.
+    digest = _hash(lesson, route.replace("/", "-") + "_" + item)
     if digest not in recent["items"]:
         raise ValueError("仅可选择最近一次搜索返回的公开结果")
     return route, digest
