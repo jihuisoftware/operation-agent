@@ -1,4 +1,4 @@
-"""Single-consumption grants for negotiated Desktop writes, under the claim transaction."""
+"""Bind Desktop submissions to their original lease, including older clients."""
 import json
 import time
 import uuid
@@ -13,10 +13,31 @@ CREATE TABLE IF NOT EXISTS principal_leases(
  account TEXT NOT NULL, topic TEXT NOT NULL, worker TEXT NOT NULL, command_id TEXT NOT NULL,
  expires REAL NOT NULL, UNIQUE(platform,principal));
 CREATE INDEX IF NOT EXISTS principal_command ON principal_leases(topic,worker,command_id);
+-- Retire authority without releasing the lease: a previous submit may still be draining.
+CREATE TABLE IF NOT EXISTS invalid_write_leases(fence INTEGER PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS invalidate_writer_login AFTER INSERT ON account_logins
+WHEN json_extract(NEW.record,'$.state') IN ('logged_in','logged_out','verification') BEGIN
+ INSERT OR IGNORE INTO invalid_write_leases
+ SELECT fence FROM principal_leases WHERE account=NEW.account_id AND platform=NEW.platform
+ AND (json_extract(NEW.record,'$.state')!='logged_in'
+      OR principal IS NOT json_extract(NEW.record,'$.account_id'));
+END;
+CREATE TRIGGER IF NOT EXISTS invalidate_writer_takeover AFTER UPDATE OF held,conflict ON accounts
+WHEN NEW.held=1 OR NEW.conflict!='' BEGIN
+ INSERT OR IGNORE INTO invalid_write_leases SELECT fence FROM principal_leases WHERE account=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_invalid_writer AFTER DELETE ON principal_leases BEGIN
+ DELETE FROM invalid_write_leases WHERE fence=OLD.fence;
+END;
 CREATE TABLE IF NOT EXISTS write_clients(endpoint TEXT PRIMARY KEY REFERENCES read_endpoints(id) ON DELETE CASCADE);
 """
 
 TOPIC_SCHEMA = comment_receipts.SCHEMA + """
+CREATE TABLE IF NOT EXISTS legacy_write_claims(
+ command_id TEXT PRIMARY KEY, fence INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
+CREATE TRIGGER IF NOT EXISTS legacy_write_remove AFTER DELETE ON commands BEGIN
+ DELETE FROM legacy_write_claims WHERE command_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS write_attempts(
  command_id TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, endpoint_id TEXT NOT NULL,
  generation INTEGER NOT NULL, fence INTEGER NOT NULL, epoch INTEGER NOT NULL,
@@ -84,6 +105,7 @@ def issue(store, db, worker, command, endpoint):
         return
     fence = reserve(store, db, worker, command, platform, principal)
     if not negotiated:
+        db.execute("INSERT INTO legacy_write_claims(command_id,fence) VALUES (?,?)", (command["id"], fence))
         return
     window = current_window(store, db, worker)
     if window["id"] != endpoint["id"] or window["generation"] != endpoint["generation"]:
@@ -118,15 +140,21 @@ def _matches(attempt, supplied):
             and type(supplied.get("fence")) is int and supplied == _proof(attempt))
 
 
+def _require_principal(store, db, worker, fence, command, platform, principal):
+    if not db.execute("""SELECT 1 FROM directory.principal_leases WHERE fence=? AND topic=? AND worker=?
+                       AND account=? AND command_id=? AND platform=? AND principal=? AND expires>?
+                       AND fence NOT IN (SELECT fence FROM directory.invalid_write_leases)""",
+                      (fence, store.scope["id"], worker, store.scope["account"], command,
+                       platform, principal, time.time())).fetchone():
+        raise ValueError(STALE)
+
+
 def require_current(store, db, worker, attempt):
     from .endpoints import owns_attempt
     if attempt["epoch"] != store.scope["run_epoch"] or not owns_attempt(store, db, attempt, worker):
         raise ValueError(STALE)
-    if not db.execute("""SELECT 1 FROM directory.principal_leases WHERE fence=? AND topic=? AND worker=?
-                       AND account=? AND command_id=? AND platform=? AND principal=? AND expires>?""",
-                      (attempt["fence"], store.scope["id"], worker, attempt["account"], attempt["command_id"],
-                       attempt["platform"], attempt["principal"], time.time())).fetchone():
-        raise ValueError(STALE)
+    _require_principal(store, db, worker, attempt["fence"], attempt["command_id"],
+                       attempt["platform"], attempt["principal"])
 
 
 def _admission(store, db, command, payload):
@@ -165,13 +193,31 @@ def _operation(command, payload, intent, step):
     return step
 
 
+def _legacy_submit(store, db, command, worker, payload):
+    claim = db.execute("SELECT fence FROM legacy_write_claims WHERE command_id=?", (command["id"],)).fetchone()
+    if not claim or not db.execute("""SELECT 1 FROM directory.account_leases
+        WHERE account_id=? AND topic_id=? AND worker=? AND command_id=? AND expires>?""",
+        (store.scope["account"], store.scope["id"], worker, command["id"], time.time())).fetchone():
+        raise ValueError(STALE)
+    _require_principal(store, db, worker, claim["fence"], command["id"],
+                       payload.get("platform", "xiaohongshu"), payload["account_id"])
+    _admission(store, db, command, payload)
+    # v0.3.0 checks before each remaining notification step but sends no step name.
+    # Keep that wire contract, bounded by the original set of approved operations.
+    remaining = 1
+    if command["kind"] == "message_review":
+        remaining = len(set(payload["proposal"]["actions"]) - set(payload.get("previously_verified", {})))
+    if not db.execute("UPDATE legacy_write_claims SET consumed=consumed+1 WHERE command_id=? AND consumed<?",
+                      (command["id"], remaining)).rowcount:
+        raise ValueError(REPLAY)
+
+
 def consume(store, db, command, worker, intent, payload, supplied, step, *, comment_baseline=None):
     attempt = db.execute("SELECT * FROM write_attempts WHERE command_id=?", (command["id"],)).fetchone()
     if not attempt:
-        if supplied is not None or comment_baseline is not None:
+        if supplied is not None or comment_baseline is not None or step is not None:
             raise ValueError(STALE)
-        if command["kind"] == "publish" and command["action_id"]:
-            _admission(store, db, command, payload)
+        _legacy_submit(store, db, command, worker, payload)
         return None
     if (not _matches(attempt, supplied) or attempt["platform"] != payload.get("platform", "xiaohongshu")
             or attempt["principal"] != payload.get("account_id")):
@@ -217,6 +263,12 @@ def _publication(result):
     return result
 
 
+def _uncertain_if_armed(armed, result):
+    if armed and result.get("state") in ("cancelled", "blocked", "failed", "unknown"):
+        return {**result, "state": "unknown", "submitted": True, "dispatch_state": "submission_started"}
+    return result
+
+
 def guarded_result(store, db, command, worker, supplied, result, interruption):
     """Endpoint expiry denies new clicks, but must not discard original delivery evidence."""
     attempt = db.execute("""SELECT a.*,c.worker,c.kind,json_extract(c.payload,'$.kind') AS subject FROM write_attempts a
@@ -224,7 +276,8 @@ def guarded_result(store, db, command, worker, supplied, result, interruption):
     if not attempt:
         if supplied is not None:
             raise ValueError(STALE)
-        return result
+        armed = db.execute("SELECT 1 FROM legacy_write_claims WHERE command_id=? AND consumed>0", (command,)).fetchone()
+        return _uncertain_if_armed(armed, result)
     if worker != attempt["worker"] or (not interruption and not _matches(attempt, supplied)):
         raise ValueError(STALE)
     if result.get("state") not in ("cancelled", "blocked", "failed", "unknown", "submitted", "confirmed", "published"):
@@ -241,8 +294,7 @@ def guarded_result(store, db, command, worker, supplied, result, interruption):
         result = comment_receipts.guard(store, db, attempt, armed, result)
         if result is None:
             return None
-    if armed and result.get("state") in ("cancelled", "blocked", "failed", "unknown"):
-        result = {**result, "state": "unknown", "submitted": True, "dispatch_state": "submission_started"}
+    result = _uncertain_if_armed(armed, result)
     if not record_receipt(db, attempt["id"], result):
         return None
     if reported_state != "confirmed" and result["state"] == "confirmed":

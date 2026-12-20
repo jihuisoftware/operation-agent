@@ -12,16 +12,36 @@ def offline(event, _args):
         raise PermissionError("执行端兼容演练禁止联网或外部进程")
 
 
+def notification(store):
+    from plugins.operations import messages, message_review, workflow
+    from plugins.operations.notification_intake import _normalize
+    from plugins.operations.policy import local_day
+
+    workflow.generate = lambda *_a, **_k: dict(actions=["reply"], reply="离线答复", reason="合成通知")
+    items = _normalize("reply", [dict(id="c1", comment_id="c1", note_id="post1", sender_id="user",
+                                      text="可以介绍一下吗", content="可以介绍一下吗")])
+    messages.read_items(store, "reply", "fixture", items, auto=False, day=local_day(store.policy()[1]))
+    row, = messages.listing(store)["items"]
+    for operation in ("generate", "approve", "execute"):
+        revision = messages.detail(store, row["id"])["revision"]
+        message_review.decide(store, row["id"], {"operation": operation, "revision": revision})
+    return {"notification": messages.detail(store, row["id"])["history"][-1]["command"]}
+
+
 def seed(store, scenario):
     from plugins.operations import login_status
 
     version, policy = store.policy()
     policy.update(enabled=True, topic="离线兼容演练", goal="只读采集", account_id="fixture")
     policy["modules"]["research"] = True
+    if scenario.startswith("notice-"):
+        policy["modules"]["dm"] = True
     store.configure(policy, version)
     store.claim("bootstrap", busy=True)
     login_status.observe(store, dict(worker="bootstrap", state="logged_in", platform="xiaohongshu",
                                     account_id="fixture"))
+    if scenario.startswith("notice-"):
+        return notification(store)
     # A restored queue may contain records written by a different version.
     extra = None
     if scenario == "legacy-worker":
@@ -39,6 +59,12 @@ def seed(store, scenario):
 
 def summary(store, keys):
     result = {}
+    if "notification" in keys:
+        from plugins.operations import message_review, messages
+        from plugins.operations.policy import local_day
+        version, policy = store.policy()
+        result["tick"] = message_review.execute_approved_notifications(store, policy, local_day(policy), version)
+        result["flow"] = messages.listing(store)["items"][0]["flow_state"]
     for label, key in keys.items():
         if key:
             command = store.command(key)
@@ -46,6 +72,9 @@ def summary(store, keys):
     with store.connection() as db:
         result["actions"] = db.execute("SELECT count(*) FROM actions").fetchone()[0]
         result["charges"] = db.execute("SELECT count(*) FROM directory.charges").fetchone()[0]
+        if "notification" in keys:
+            result["permits"] = db.execute("SELECT consumed FROM legacy_write_claims WHERE command_id=?",
+                                           (keys["notification"],)).fetchone()[0]
     return result
 
 
@@ -72,6 +101,11 @@ def run(source, scenario):
             if request.get("summary"):
                 print(json.dumps(summary(store, keys)), flush=True)
                 continue
+            if (scenario == "notice-takeover" and request["path"].startswith("/worker/message-review-check?")
+                    and request["body"].get("submitting")):
+                from plugins.operations import readiness
+                readiness.takeover(store, "operator", True)
+                readiness.takeover(store, "operator", False)
             response = client.request(request["method"], request["path"], json=request.get("body"))
             print(json.dumps([response.status_code, response.json()]), flush=True)
 

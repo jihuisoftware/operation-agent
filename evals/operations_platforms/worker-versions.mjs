@@ -19,6 +19,25 @@ const note = 'a'.repeat(24)
 const resultUrl = platform + '/search_result/' + note + '?xsec_token=fixture'
 const home = platform + '/explore'
 const search = platform + '/search_result?keyword=coffee'
+const notice = platform + '/notification'
+const notificationPage = `
+  <div class="reds-tabs-list"><div class="reds-tab-item active"><span>评论和@</span></div></div>
+  <div class="tabs-content-container"><div class="container" note-id="post1" data-comment-id="c1">
+    <div class="user-info"><a href="/user/profile/user">访客</a></div>
+    <div class="interaction-hint"><span>评论了你的笔记</span></div>
+    <div class="interaction-content">可以介绍一下吗</div>
+    <button>回复</button><textarea></textarea><button class="send-btn">发送</button>
+  </div></div>
+  <script>
+    window.sent = []
+    document.querySelector('.send-btn').onclick = () => {
+      const editor = document.querySelector('textarea')
+      window.sent.push(editor.value)
+      editor.value = ''
+      document.querySelector('.container').insertAdjacentHTML('beforeend',
+        '<div class="my-reply">离线答复</div><span role="status">回复成功</span>')
+    }
+  </script>`
 
 function mount() {
   const create = document.createElement.bind(document)
@@ -98,8 +117,9 @@ function peer(folder, source, scenario) {
   } }
 }
 
-async function install(context, bundle, visits) {
+async function install(context, bundle, visits, notification) {
   const html = '<nav><a href="/user/profile/fixture">我</a></nav>'
+  const pages = notification ? [home, notice] : [home, search]
   await context.route('**/*', route => {
     const url = route.request().url()
     if (route.request().method() !== 'GET') return route.abort()
@@ -108,8 +128,9 @@ async function install(context, bundle, visits) {
     if (url === origin + '/') return page('<div id="root"></div><script type="module" src="/worker.js"></script>')
     if (url === origin + '/worker.js') return script(bundle.app)
     if (url === origin + '/execution-clock.worker.ts') return script(bundle.clock)
-    if (![home, search].includes(url)) return route.abort()
+    if (!pages.includes(url)) return route.abort()
     visits.push(url)
+    if (url === notice) return page(html + notificationPage)
     return page(html + (url === search ? '<section class="note-item"><a href="' + resultUrl + '">咖啡</a></section>' : ''))
   })
   const guest = await context.newPage()
@@ -117,11 +138,25 @@ async function install(context, bundle, visits) {
   const host = await context.newPage()
   await host.exposeFunction('evaluateGuest', script => guest.evaluate(script))
   await host.exposeFunction('navigateGuest', async url => {
-    assert([home, search].includes(url))
+    assert(pages.includes(url))
     await guest.goto(url)
     return guest.url()
   })
-  return host
+  return { host, guest }
+}
+
+async function verifyNotification(scenario, guest, calls, result) {
+  const revoked = scenario === 'notice-takeover'
+  const attempts = calls.filter(call => call.path.startsWith('/worker/message-review-check?') && call.body.submitting)
+  assert.deepEqual(attempts.map(call => call.status), [revoked ? 400 : 200])
+  assert.equal(result.notification.state, 'done')
+  assert.equal(result.charges, 1)
+  assert.equal(result.permits, revoked ? 0 : 1)
+  assert.equal(result.tick, '没有可执行的已通过通知')
+  assert.equal(result.flow, revoked ? 'verify' : 'done')
+  assert.deepEqual(await guest.evaluate(() => window.sent), revoked ? [] : ['离线答复'])
+  assert.equal(result.notification.result.state === 'confirmed', !revoked)
+  console.log(scenario, result.permits, 'legacy permits and matching offline sends')
 }
 
 function verify(scenario, keys, calls, result, visits) {
@@ -185,18 +220,25 @@ async function exercise(browser, directory, source, bundle, scenario) {
   let timer
   try {
     const keys = await server.receive()
-    const host = await install(context, bundle, visits)
+    const { host, guest } = await install(context, bundle, visits, Boolean(keys.notification))
     host.on('pageerror', fail)
     await host.exposeFunction('privateRequest', async request => {
       const [status, response] = await server.send(request)
-      calls.push({ ...request, response })
+      calls.push({ ...request, status, response })
+      if (scenario === 'notice-takeover' && request.path.startsWith('/worker/message-review-check?') &&
+          request.body.submitting && status === 400) throw new Error(response.detail)
       if (status !== 200) fail(new Error(request.path + ' ' + status + ' ' + JSON.stringify(response)))
-      if (request.path.startsWith('/worker/ack') && request.body.id === keys.read) finish()
+      if (request.path.startsWith('/worker/ack') && request.body.id === (keys.notification || keys.read)) finish()
       return response
     })
     timer = setTimeout(() => fail(new Error('Worker timeout')), 35000)
     await Promise.all([host.goto(origin), complete])
-    verify(scenario, keys, calls, await server.send({ summary:true }), visits)
+    const summary = await server.send({ summary:true })
+    if (keys.notification) {
+      await verifyNotification(scenario, guest, calls, summary)
+      return
+    }
+    verify(scenario, keys, calls, summary, visits)
     console.log(scenario, 'account and collection receipts matched, protocol verified, zero writes')
   } catch (error) {
     console.error(scenario, calls.slice(-8).map(call => call.path.split('?')[0]), visits, error.message)
@@ -223,6 +265,8 @@ try {
   await exercise(browser, directory, root, previous, 'legacy-worker')
   await exercise(browser, directory, legacy, current, 'legacy-server')
   await exercise(browser, directory, root, current, 'current')
+  await exercise(browser, directory, root, previous, 'notice-granted')
+  await exercise(browser, directory, root, previous, 'notice-takeover')
 } finally {
   await browser?.close()
   await rm(directory, { recursive:true, force:true })

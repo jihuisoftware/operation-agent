@@ -66,7 +66,14 @@ def test_return_to_old_slot_cannot_reuse_pre_takeover_login_or_queued_write(tmp_
             permit_submit(store, db, "new", "web", scope["run_epoch"])
         assert not db.execute("SELECT 1 FROM operator.submissions").fetchone()
         observe_account(store, {"worker": "web", "platform": "xiaohongshu", "state": "logged_in", "account_id": "me"}, db)
-        permit_submit(store, db, "new", "web", scope["run_epoch"])
+        with pytest.raises(ValueError, match="终端"):
+            permit_submit(store, db, "new", "web", scope["run_epoch"])
+        db.execute("UPDATE commands SET state='cancelled' WHERE id='new'")
+    assert store.reserve_action(action(), store.policy()[0])
+    fresh = store.claim("web")["id"]
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(store, db, fresh, "web", store.scope["run_epoch"])
 
 
 def test_switching_accounts_during_hold_does_not_unprotect_the_original_identity(tmp_path):

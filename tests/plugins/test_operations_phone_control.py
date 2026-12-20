@@ -11,6 +11,7 @@ from plugins.operations import readiness, web_control
 from plugins.operations.business_run import permit_submit
 from plugins.operations.workspace_broker import poll
 from plugins.operations.workspaces import Workspaces
+from tests.plugins.test_operations import action
 
 
 @pytest.fixture
@@ -63,32 +64,30 @@ def test_http_ownership_survives_restart_web_task_and_stale_release(owner):
 
 def test_drains_claim_and_existing_submit_before_release(owner):
     from plugins.operations.phone_control import control
-    from plugins.operations.workspace_execution import observe_account
+    from plugins.operations.workspace_execution import observe_account, release_account
 
     directory, store = owner
     observe_account(store, dict(worker="viewer", platform="xiaohongshu", state="logged_in", account_id="me"))
     body = request(store)
-    expires = time.time() + 90
+    assert store.reserve_action(action(), 1)
+    sent = store.claim("viewer")["id"]
     with store.connection() as db:
-        db.execute("INSERT INTO directory.account_leases VALUES (?,?,?,?,?)",
-                   (body["account"], store.scope["id"], "viewer", "sent", expires))
-        db.execute("INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?,'account_id','me'),'running','viewer',?,'{}')",
-                   (body["epoch"], expires))
-        permit_submit(store, db, "sent", "viewer", body["epoch"])
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(store, db, sent, "viewer", body["epoch"])
     assert control(directory, body)["state"] == "waiting"
     release = {"action": "release", "id": body["id"]}
     assert control(directory, release)["state"] == "waiting"
     with store.connection() as db:
         with pytest.raises(ValueError, match="手机"):
-            permit_submit(store, db, "sent", "viewer", body["epoch"])
-        db.execute("DELETE FROM directory.account_leases")
+            permit_submit(store, db, sent, "viewer", body["epoch"])
+        release_account(store, db, sent, "viewer")
     assert control(directory, release)["state"] == "waiting"
     with directory.connection() as db:
         db.execute("DELETE FROM operator.submissions")
     assert control(directory, release)["state"] == "released"
     with store.connection() as db:
         with pytest.raises(ValueError, match="手机"):
-            permit_submit(store, db, "sent", "viewer", body["epoch"])
+            permit_submit(store, db, sent, "viewer", body["epoch"])
 
 
 def test_release_can_fence_a_delayed_pause_without_affecting_other_accounts(owner):
@@ -152,8 +151,15 @@ def test_new_submit_needs_matching_account_observed_after_release(owner):
         with pytest.raises(ValueError, match="账号"):
             permit_submit(store, db, "later", "viewer", body["epoch"])
         observe_account(store, login, db)
-        permit_submit(store, db, "later", "viewer", body["epoch"])
-        assert db.execute("SELECT command FROM operator.submissions").fetchone()[0] == "later"
+        with pytest.raises(ValueError, match="终端"):
+            permit_submit(store, db, "later", "viewer", body["epoch"])
+        db.execute("UPDATE commands SET state='cancelled' WHERE id='later'")
+    assert store.reserve_action(action(), 1)
+    fresh = store.claim("viewer")["id"]
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(store, db, fresh, "viewer", body["epoch"])
+        assert db.execute("SELECT command FROM operator.submissions").fetchone()[0] == fresh
 
 
 def test_two_phones_on_sibling_topics_cannot_both_claim_or_relink(owner):

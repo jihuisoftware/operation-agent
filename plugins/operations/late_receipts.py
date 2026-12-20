@@ -10,8 +10,10 @@ def recover(db, identity, worker, result):
         return None
     row = db.execute("""SELECT * FROM commands WHERE id=? AND worker=? AND kind='publish'
                      AND (state='unknown' OR (state='done' AND json_extract(result,'$.state')='unknown'
-                     AND EXISTS(SELECT 1 FROM write_attempts a JOIN write_permits p ON p.attempt=a.id
-                                WHERE a.command_id=commands.id)))""", (identity, worker)).fetchone()
+                     AND (EXISTS(SELECT 1 FROM write_attempts a JOIN write_permits p ON p.attempt=a.id
+                                 WHERE a.command_id=commands.id)
+                          OR EXISTS(SELECT 1 FROM legacy_write_claims l
+                                    WHERE l.command_id=commands.id AND l.consumed>0))))""", (identity, worker)).fetchone()
     if not row or not row['action_id']:
         return None
     action = db.execute("SELECT * FROM actions WHERE id=? AND state='unknown'", (row['action_id'],)).fetchone()

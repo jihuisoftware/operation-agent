@@ -27,20 +27,18 @@ def test_create_switches_business_and_old_run_cannot_resume(tmp_path):
 def test_profiles_wait_for_old_submission_before_new_business_can_work(
     tmp_path, monkeypatch
 ):
-    import time
     from plugins.operations.business_run import permit_submit
+    from tests.plugins.test_operations_principal_ledger import setup
+    from tests.plugins.test_operations_write_attempts import queue
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     primary = Workspaces()
-    source = primary.store()
-    from plugins.operations.workspace_execution import observe_account
-    observe_account(source, dict(worker="worker", platform="xiaohongshu", state="logged_in", account_id="me"))
+    source = setup(primary)
+    assert queue(source)
+    sent = source.claim("worker")["id"]
     with source.connection() as db:
-        db.execute(
-            "INSERT INTO commands VALUES ('sent',NULL,'publish',json_object('run_epoch',?,'account_id','me'),'running','worker',?,'{}')",
-            (source.scope["run_epoch"], time.time() + 60),
-        )
-        permit_submit(source, db, "sent", "worker", source.scope["run_epoch"])
+        db.execute("BEGIN IMMEDIATE")
+        permit_submit(source, db, sent, "worker", source.scope["run_epoch"])
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "two"))
     other = Workspaces()
     other.update_state("businesses", other.store().scope["business_id"], "resume")
@@ -48,7 +46,7 @@ def test_profiles_wait_for_old_submission_before_new_business_can_work(
         check_running(other.store())
     with pytest.raises(ValueError):
         check_running(source)
-    source.acknowledge("sent", "worker", {"state": "published", "evidence": "已发送"})
+    source.acknowledge(sent, "worker", {"state": "published", "evidence": "已发送"})
     check_running(other.store())
     with pytest.raises(ValueError):
         check_running(source)

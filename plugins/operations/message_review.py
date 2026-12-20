@@ -411,6 +411,15 @@ def verified_since_approval(row):
     return evidence
 
 
+def _lost_control(store, db, command):
+    if not store.workspace:
+        return False
+    return db.execute("""SELECT 1 FROM directory.principal_leases l
+                       JOIN directory.invalid_write_leases v ON l.fence=v.fence
+                       WHERE l.topic=? AND l.command_id=? AND l.worker=?""",
+                      (store.scope["id"], command["id"], command["worker"])).fetchone() is not None
+
+
 def accept_receipt(store, db, command, result):
     payload = json.loads(command["payload"])
     row = db.execute(
@@ -447,9 +456,11 @@ def accept_receipt(store, db, command, result):
         if follow_up:
             status,reason="follow_up",follow_up
         db.execute(f"UPDATE {table(store)} SET reply=? WHERE id=?", (payload["proposal"]["reply"],row["id"]))
-    if (
-        not done
-        and not payload["verify_only"]
+    lost = not done and _lost_control(store, db, command)
+    if lost:
+        reason = "登录或网页控制权已变化，请只读核对原通知"
+    elif (
+        not done and not payload["verify_only"]
         and row["status"] == "review_queued"
         and result.get("submitted") is False
     ):
@@ -464,7 +475,7 @@ def accept_receipt(store, db, command, result):
         db,
         row,
         status,
-        {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry,
+        {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry and not lost,
          "phone_revision": payload.get("phone_revision", 0)},
         reason,
     )
