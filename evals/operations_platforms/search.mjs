@@ -19,23 +19,30 @@ const fixtures = [
   { origin: 'https://board.example', path: '/find', parameter: 'keyword', layout: 'list' },
   { origin: 'https://catalog.example', home: '/ja/', path: '/ja/search', parameter: 'q', layout: 'article' },
   { origin: 'https://news.example', path: '/results', parameter: 'q', layout: 'region-list' },
-  { origin: 'https://reading.example', path: '/s', parameter: 'kw', layout: 'region-article' }
+  { origin: 'https://reading.example', path: '/s', parameter: 'kw', layout: 'region-article' },
+  { origin: 'https://press.example', path: '/ja/find', home: '/ja/', parameter: 'q', layout: 'region-list', heading: true }
 ]
 
 function html(fixture, keyword) {
-  const key = { '手冲': 'coffee', '清茶': 'tea', '示范': 'example', 'コーヒー': 'coffee', '緑茶': 'tea' }[keyword]
+  const key = { '手冲': 'coffee', '咖啡': 'coffee', '清茶': 'tea', '示范': 'example', 'コーヒー': 'coffee', '緑茶': 'tea' }[keyword]
   const form = `<form action="${fixture.path}"><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
   const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>
     <span style="opacity:0"><a href="/post/transparent">不可见内容</a></span>`
   const card = fixture.layout.endsWith('article')
-  const results = card ? `<article>${link}</article>` : `<ol><li>${link}</li></ol>`
+  const promoted = `<a href="/post/promo${keyword === '咖啡' ? 2 : 1}">推广</a>`
+  const results = card ? `<article data-promoted>${promoted}</article><article>${link}</article>` :
+    `<ol><li>${promoted}<a rel="nofollow sponsored" href="/post/paid">推广来源</a></li><li>${link}</li></ol>`
   const empty = '<p role="status" data-search-empty>没有结果</p>'
   let content = key ? results : empty
   if (fixture.layout.startsWith('region-')) {
     const related = '<a href="/post/recommended">推荐阅读</a>'
     const sidebar = card ? `<article>${related}</article>` : `<ul><li>${related}</li></ul>`
-    const region = card ? `<div role="region" aria-label="Search results">${content}</div>` :
+    let region = card ? `<div role="region" aria-label="Search results">${content}</div>` :
       `<section aria-label="搜索结果">${content}</section>`
+    if (fixture.heading) {
+      const id = 'results-' + (key || 'none')
+      region = `<section aria-labelledby="${id}"><h2 id="${id}">検索結果</h2>${content}</section>`
+    }
     content = key === 'tea' ? region + sidebar : sidebar + region
   }
   return `<!doctype html><meta charset="utf-8">${form}<main>${content}</main>`
@@ -123,7 +130,11 @@ try {
     assert.equal(count, 1)
     await service.save(rule)
     const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
-    for (const [word, ids] of [[coffee, ['post_coffee']], [tea, ['post_tea']], ['没有', []]]) {
+    assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])
+    // A different ad beside the same organic result cannot earn a second pass.
+    await assert.rejects(service.search(rule, '咖啡'), /试跑需要非空且有变化的结果/)
+    assert.equal((await service.api('status')).passes, 1)
+    for (const [word, ids] of [[tea, ['post_tea']], ['没有', []]]) {
       const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
     }
@@ -155,7 +166,7 @@ try {
     })
     await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
     await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
-    assert.deepEqual(requests, [home, path, home, ...Array(8).fill(path)])
+    assert.deepEqual(requests, [home, path, home, ...Array(9).fill(path)])
     await service.close()
     service = undefined
     console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')

@@ -1,4 +1,5 @@
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
+import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { type LessonPage, SearchInterrupted } from './search-lesson-reader'
 
@@ -69,7 +70,8 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 // This function is serialized into the guest. No form values, URLs, markup or raw
 // strings leave it on demonstration, trial, structural drift or a sensitive page.
 function publicArticle(origin: string, path: string, approved: string, allowed: PublicContext,
-  blocks: typeof articleBlocks, visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText) {
+  blocks: typeof articleBlocks, visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText,
+  placed: typeof markedPlacement) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
     'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
@@ -80,12 +82,13 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
   const match = blocks(roots[0], approved)
 
   if (!match) { return { layout: 'changed' } }
-  if (!visible(match.nodes)) { return null }
+
+  if (placed(match.root) || !visible(match.nodes)) { return null }
 
   return approved ? extract(match.nodes, match.layout, privateText) : { layout: match.layout }
 }
 
-function articleBlocks(main: Element, approved: string): { layout: Layout; nodes: HTMLElement[] } | null {
+function articleBlocks(main: Element, approved: string): { root: Element; layout: Layout; nodes: HTMLElement[] } | null {
   const articles = main.querySelectorAll('article')
 
   if (articles.length > 1) { return null }
@@ -108,7 +111,7 @@ function articleBlocks(main: Element, approved: string): { layout: Layout; nodes
     return null
   }
 
-  return { layout, nodes: [titles[0], ...paragraphs] as HTMLElement[] }
+  return { root, layout, nodes: [titles[0], ...paragraphs] as HTMLElement[] }
 }
 
 function visibleBlocks(nodes: HTMLElement[]) {
@@ -218,7 +221,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     const approved = approvedLayout(mode, path, current, permit)
 
     const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
-      articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString()]
+      articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString(), markedPlacement.toString()]
 
     const value = await page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')')
       .catch(() => null)

@@ -66,6 +66,16 @@ const structured: ArticleResponse = {
   ...current, article: { protocol: 2, rule: { route: 'post', layout: 'article-body' }, passes: 2 }
 }
 
+it.each(['teach', 'trial', 'read'] as const)('stops before %s when the selected article now carries a promotion', async mode => {
+  const { inspect, sample, api, executeJavaScript } = setup(mode, structured)
+  const article = wrapArticle()
+  article.querySelector('header')!.insertAdjacentHTML('afterbegin', '<span aria-label="广告"></span>')
+  await expect(inspect()).rejects.toThrow()
+  expect(sample).not.toHaveBeenCalled()
+  expect(await executeJavaScript.mock.results[0].value).toBeNull()
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_begin', 'cancel'])
+})
+
 it('keeps an existing plain article grant separate from a marked article body', async () => {
   const { inspect, sample, api } = setup()
   wrapArticle()

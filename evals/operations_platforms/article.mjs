@@ -50,6 +50,7 @@ async function exercise(browser, layout, prefix) {
     if (url.pathname === searchPath) {
       const values = url.searchParams.get('q') === '选集' ? ['demo', 'a', 'b', 'public'] : [url.searchParams.get('q')]
       html = values.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
+      html = '<li data-sponsored><a href="' + detail + 'promo">推广</a></li>' + html
       if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
       if (layout === 'article-body') {
         html = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>' +
@@ -74,6 +75,9 @@ async function exercise(browser, layout, prefix) {
     await service.save(rule)
     for (const keyword of ['abc', 'def', '选集']) await service.search(rule, keyword)
     let recent = service.results()
+    assert.ok(!recent.ids.some(id => id.endsWith('_promo')))
+    await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'promo', mode: 'teach' }),
+      /仅可选择最近一次搜索返回的公开结果/)
     if (layout === 'article-body') {
       assert.equal(rule.layout, 'region-list')
       assert.equal(recent.ids.some(id => id.endsWith('_extra')), false)
@@ -98,6 +102,10 @@ async function exercise(browser, layout, prefix) {
       await page.getByRole('link', { name: id, exact: true }).click()
       let before = requests.length
       if (id === 'public') {
+        await page.evaluate(() => document.querySelector('main').setAttribute('data-promoted', 'true'))
+        await assert.rejects(run('read'), /未找到安全的公开正文/)
+        assert.equal(seen.at(-1), null)
+        await page.evaluate(() => document.querySelector('main').removeAttribute('data-promoted'))
         let sample = await run('read')
         assert.deepEqual(sample.preview.text, text)
         assert.equal(sample.preview.title, title)

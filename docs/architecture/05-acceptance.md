@@ -17,7 +17,7 @@
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。[提交前复核](../../tests/plugins/test_operations_submission_authority.py)覆盖新旧执行器中切回原账号、网页交还、旧许可重放与断线后回执。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。[授权复核](../../tests/plugins/test_operations_phone_export.py)覆盖账号、主题、接管和共享素材撤回。[Android 11 模拟器](../../evals/operations_platforms/android-lab/README.md#素材传输与换线)在确认期间切换账号或主题再切回，均未开始写入。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
-| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在五个合成站点、四种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖结果区变化、跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 更多真实平台、恶意页面以及需要登录的流程。 |
+| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在六个合成站点、四种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。明确标记的推广卡片、透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖结果区变化、跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 更多真实平台、恶意页面以及需要登录的流程。 |
 | T11 | [字段检查](../../apps/desktop/src/plugins/operations/search-discovery.test.ts)与[离线 Chrome](../../evals/operations_platforms/search.mjs)发现伪装成搜索的验证码框时没有读取输入值。多语言敏感正文不离开嵌入页，[桌面复核](../../apps/desktop/src/plugins/operations/article-reader.test.ts)未调用截图。[隔离接口测试](../../tests/plugins/test_operations_lesson_privacy.py)用合成标记检查主题、目录、日志、业务备份与动作诊断，并阻止模型调用。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 更多语言、无标签敏感内容、真实设备及系统日志和缓存仍待验。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [交叉演练](../../evals/operations_platforms/worker-versions.mjs)在四组新旧执行组件和后端上验证登录与采集。旧组件连接新后端另跑两组通知回复，确认正常只提交一次、接管后零发送和零重复调度。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主跨版本写入和真实系统授权。v0.3.0 的多步骤通知只能按剩余次数复核。 |
@@ -41,13 +41,15 @@ T10–T12 已延伸到手动打开的公开详情页。[`9441363579` 测试包](
 
 ### 搜索结果区、推荐内容与手机分享
 
-开发分支使用[网页读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.ts)识别唯一的搜索结果区。本次在[五个离线站点](../../evals/operations_platforms/search.mjs)上运行真实 Chrome，新增两站都把同类推荐内容放在结果区外。推荐内容前后移动不影响试跑，结果区显式为空时也不会取区外编号。分区变成普通页面后，助手在提取编号前停止，重新示范和验证后才可继续。后台接受固定的布局名，不保存区域标题、选择器或网页脚本。
+开发分支使用[网页读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.ts)识别唯一的搜索结果区。本次在[六个离线站点](../../evals/operations_platforms/search.mjs)上运行真实 Chrome，三个分区站点都把同类推荐内容放在结果区外。推荐内容前后移动不影响试跑，结果区显式为空时也不会取区外编号。分区变成普通页面后，助手在提取编号前停止，重新示范和验证后才可继续。后台接受固定的布局名，不保存区域标题、选择器或网页脚本。
 
 [正文演练](../../evals/operations_platforms/article.mjs)核对区外文章没有进入最近结果，也无法直接取得后台的正文示范许可。使用两个隔离的 Android 11 模拟器、收件 0.4 和日语路径，按[双机步骤](../../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)运行普通分享和争用最后一个名额两轮。核对同址关联、分别编号、单条撤回和另一台重放。第二轮预置 99 条，丢失一次回执后核对原编号，清理后下一份为 101。USB 枚举和确认由测试程序提供，未使用真实设备。
 
 [四进程回读](../../evals/operations_platforms/upgrade_articles.py)在源码模式新增 `--region-articles`。用 v0.3.0 回读正文后重新升级，搜索结果范围、分区正文协议、手机关联、一次扣费和网页观察记录均保留。旧版不执行新规则。已在打包版进程中复核。较早的开发版不认识两个新增布局名，回退到这些开发版时技能目录可能无法显示。
 
-结果区识别目前只接受固定的中、英、日、韩文区域标签。一个主区域内最多检查 16 个带标签的候选区域，目标区超过 256 个候选链接时停止，最多查看前 50 个链接并返回 5 个不同的公开作品编号。无法判断同一列表内混排的广告和推荐内容。
+结果区识别目前只接受固定的中、英、日、韩文区域标签。一个主区域内最多检查 16 个带标签的候选区域，目标区超过 256 个候选链接时停止，最多查看前 50 个链接并返回 5 个不同的公开作品编号。新版本支持直接标记和引用当前区域内唯一可见的纯文字标题。引用失效、标题重复或引用区外节点时停止。
+
+[推广标记检查](../../apps/desktop/src/plugins/operations/lesson-placement.ts)在读取链接前排除显式标记的广告、赞助或推荐卡片，含同一卡片上未单独标记的其他链接。六站各换词一次，只改变推广链接，后台均拒绝将其算作第二次成功。六组正文演练另检查推广编号不能取得示范许可，详情页临时标出推广时不生成预览。未标记的推荐仍可能混入，未知标记和真实网站待验证。标题引用与推广识别为 `9441363579` 构建后的新增能力。
 
 ## 三个客户端与八个主题的轮询
 

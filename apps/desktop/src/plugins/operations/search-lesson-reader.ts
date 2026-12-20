@@ -1,6 +1,8 @@
 import { articleKey, articleRoutes, sitePrefixes } from './article-route'
+import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { runReadSearch } from './read-search'
+import { resultRegionSource } from './search-result-region'
 import type { Guest } from './types'
 
 export interface SearchEntry {
@@ -173,29 +175,7 @@ function formRisk(expectedOrigin: string, path: string, route: string) {
   return document.querySelector('form[method="post" i],[formmethod="post" i]') ? 'blocked' : 'safe'
 }
 
-// Serialize only fixed interpretations. No accessible name, selector or page
-// text leaves the guest. Never substitute a nearby list for a missing region.
-function resultRegion(main: Element, visible: typeof visibleResult) {
-  const regions = main.querySelectorAll('section[aria-label],[role="region"][aria-label]')
-
-  if (regions.length > 16) { return null }
-  const matches = Array.from(regions).filter(node => {
-    const label = node.getAttribute('aria-label')!
-
-    return label.length <= 48 && ['搜索结果', '搜尋結果', '搜索結果', '検索結果', '검색 결과', 'search results']
-      .includes(label.trim().toLowerCase())
-  })
-
-  if (!matches.length) { return main }
-  const [region] = matches
-
-  if (matches.length !== 1 || region.closest('aside,nav,[role="navigation"],[role="complementary"]') ||
-    region.hasAttribute('aria-labelledby') || !visible(region)) { return null }
-
-  return region
-}
-
-function resultGroup(root: Element) {
+function resultGroup(placed: typeof markedPlacement, root: Element) {
   const articles = root.querySelectorAll(':scope article a[href]')
   const items = root.querySelectorAll(':scope li a[href],:scope [role="listitem"] a[href]')
   const empty = root.querySelectorAll('[role="status"][data-search-empty]')
@@ -204,11 +184,12 @@ function resultGroup(root: Element) {
   const excluded = 'aside,nav,[role="navigation"],[role="complementary"]'
 
   if (empty.length) {
-    return empty.length === 1 && !empty[0].closest(excluded) ? { layout: 'empty', links: empty } : null
+    return empty.length === 1 && !empty[0].closest(excluded) && !placed(empty[0]) ? { layout: 'empty', links: empty } : null
   }
 
   // Distinguish sibling lists even when their links share the same post route.
   const links = articles.length ? articles : items
+
   if (links.length > 256) { return null }
   const selector = articles.length ? 'article' : 'li,[role="listitem"]'
   const owner = links[0].closest(selector)?.parentElement
@@ -217,14 +198,24 @@ function resultGroup(root: Element) {
     if (link.closest(selector)?.parentElement !== owner || link.closest(excluded)) { return null }
   }
 
-  return { layout: articles.length ? 'article' : 'list', links }
+  const placements = new Map<Element, boolean>()
+
+  const eligible = Array.from(links).slice(0, 50).filter(link => {
+    const card = link.closest(selector)!
+
+    if (!placements.has(card)) { placements.set(card, placed(card)) }
+
+    return !placements.get(card)
+  })
+
+  return { layout: articles.length ? 'article' : 'list', links: eligible }
 }
 
-function readLinks(links: NodeListOf<Element>, visible: typeof visibleResult, publicLink: typeof visibleLink,
+function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publicLink: typeof visibleLink,
   origin: string, identify: (path: string) => string | undefined) {
   const ids = new Set<string>()
 
-  for (const link of Array.from(links).slice(0, 50)) {
+  for (const link of links) {
     if (!visible(link)) { continue }
     const identifier = publicLink(link, origin, identify)
 
@@ -238,7 +229,8 @@ function readLinks(links: NodeListOf<Element>, visible: typeof visibleResult, pu
 
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
-  identify: (path: string) => string | undefined, locate: typeof resultRegion, group: typeof resultGroup,
+  identify: (path: string) => string | undefined, locate: (main: Element, visible: typeof visibleResult) => Element | null,
+  group: (root: Element) => ReturnType<typeof resultGroup>,
   read: typeof readLinks, expected: string) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
@@ -281,7 +273,8 @@ async function observe(page: LessonPage, inspect: boolean, route = '', expected 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
     publicContextSource(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
-    resultRegion.toString(), resultGroup.toString(), readLinks.toString(), JSON.stringify(expected)]
+    resultRegionSource(), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
+    readLinks.toString(), JSON.stringify(expected)]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')

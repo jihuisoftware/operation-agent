@@ -54,6 +54,76 @@ it.each(sites)('learns $origin from a manual result page and replays two terms a
 const related = '<ol><li><a href="/post/other">推荐</a></li></ol>'
 const hits = '<ul><li><a href="/post/target">结果</a></li></ul>'
 const region = '<section aria-label="搜索结果">' + hits + '</section>'
+const headingRegion = '<section aria-labelledby="hits"><h2 id="hits">検索結果</h2>' + hits + '</section>'
+
+it('recognizes an explicit local heading and discards its text and generated ID before leaving the guest', async () => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = related + headingRegion
+  const { rule } = await demonstrateSearch(page)
+  expect(rule.layout).toBe('region-list')
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ layout: 'region-list', ids: ['post_target'] })
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = headingRegion.replaceAll('"hits"', '"hits-89"') + related
+  })
+  expect((await replaySearch(page, rule, '茶')).ids).toEqual(['post_target'])
+})
+
+it.each([
+  headingRegion.replace('<h2', '<h2 hidden'),
+  headingRegion.replace('検索結果', '<span>検索結果</span>'),
+  headingRegion.replace('aria-labelledby', 'aria-label="搜索结果" aria-labelledby'),
+  headingRegion.replace('labelledby="hits"', 'labelledby="hits extra"'),
+  headingRegion + '<h3 id="hits">重复引用</h3>',
+  headingRegion.replace('検索結果', '猜你喜欢'),
+  region.replace('搜索结果', '猜你想看'),
+  region.replace(hits, headingRegion.replace('検索結果', '相关推荐')),
+  '<h2 id="hits">搜索结果</h2><section aria-labelledby="hits">' + hits + '</section>',
+  '<section aria-labelledby="hits">' + hits + '</section>',
+  '<section aria-labelledby="x,body">' + hits + '</section>'
+])('never treats a broken or conflicting heading as a page-wide result list %#', async markup => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = markup
+  await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'ambiguous' })
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ ambiguous: true })
+})
+
+it.each(sites)('filters sponsored cards before reading their addresses on $layout pages', async site => {
+  const page = fixture(site)
+  const tag = site.layout === 'list' ? 'li' : 'article'
+
+  const insert = () => {
+    const first = document.querySelector(tag)!
+    const paid = '<a href="/post/paid">标题</a><a href="/post/paid" rel="nofollow SpOnSoReD">更多</a>'
+
+    first.insertAdjacentHTML('beforebegin', [
+      '<' + tag + '>' + paid + '</' + tag + '>',
+      '<' + tag + ' data-promoted><a href="/post/ad">广告</a></' + tag + '>',
+      '<' + tag + '><span aria-label="推荐阅读"></span><a href="/post/other">推荐</a></' + tag + '>'
+    ].join(''))
+    const link = document.querySelector('a[href="/post/paid"]')!
+
+    return vi.spyOn(link, 'getAttribute')
+  }
+
+  const reads = insert()
+  const { rule, count } = await demonstrateSearch(page)
+  expect(count).toBe(1)
+  expect(reads).not.toHaveBeenCalledWith('href')
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    insert()
+  })
+  expect((await replaySearch(page, rule, '咖啡')).ids).toEqual(['post_coffee'])
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ layout: site.layout, ids: ['post_coffee'] })
+})
+
+it.each(['data-recommended', 'data-sponsored', 'aria-label="Sponsored"', 'aria-label="おすすめ"'])(
+  'does not learn from a list containing only a marked placement %s', async attribute => {
+    const page = fixture()
+    document.querySelector('main')!.innerHTML = hits.replace('<li', '<li ' + attribute)
+    await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'ambiguous' })
+  })
 
 it('binds the result region and never returns a recommendation to the renderer', async () => {
   const page = fixture()
