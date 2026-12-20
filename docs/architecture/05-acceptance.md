@@ -38,6 +38,12 @@
 - [两种页面布局的 Chrome 演练](../../evals/operations_platforms/article.mjs)逐站验证搜索、一次结构示范、两篇独立试跑、第四篇预览与确认入库。正文检查自身没有新增站点请求。敏感内容未返回预览，版式变化冻结正文。
 - [窗口测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)验证演示和试跑不取正文，切页、敏感表单和取消会中断。[后端测试](../../tests/plugins/test_operations_article_lessons.py)验证来源归属、确认后入库、摘要不匹配、规则撤销、额度和版本回退。当前只处理选定路径及纯文字文章，真实站点与更多敏感场景待验。
 
+## 练习卡领取中断与取消
+
+T01–T03 增加[取消与发放许可并发](../../tests/plugins/test_operations_phone_lessons.py)及[跨版本恢复](../../evals/operations_platforms/upgrade_lesson.py)。仅当原设备的未发许可记录与执行尝试一致，且不存在许可、回执及在途提交时，才可以显式取消。旧记录缺少证据时保持待核对。取消后不能再使用原样例编号，其他设备已经打开的确认也会失效。
+
+[两台 Android 11 模拟器与本地网页练习板](../../evals/operations_platforms/android-lab/README.md#练习板回执)实测许可发放后中断，只保留核对入口。另一次丢弃领取响应，重新连接原手机后确认取消，未发放许可、未存卡。用户重新选择素材并确认后取得一份许可、一张卡和一份回执。双机加网页争用另跑两轮，网页先领取时手机保存零次，手机先领取时只保存一次。确认由测试脚本提供，使用离线教学场，未验证真实平台。
+
 ## 手机分享与教学的跨窗口确认
 
 T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/phone_review.py)。主题切走再返回，旧确认不能登记评论、计数或文章，先前已关联的原文与回执仍可用。教学场存卡时，领取记录和最终许可须属于同一次确认。授权后切换主题可以重新核对原回执，不会生成第二份许可。见[教学与回执测试](../../tests/plugins/test_operations_phone_lessons.py)。

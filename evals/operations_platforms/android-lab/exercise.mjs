@@ -11,7 +11,8 @@ import { exercisePair } from './dual-board.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const [sdk, localApk, mode = 'title', board] = process.argv.slice(2)
-if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone', 'switch'].includes(board) && mode !== 'search')
+if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone', 'switch', 'cancel'].includes(board) && mode !== 'search')
+if (board === 'cancel') assert.equal(mode, 'title')
 const dual = board?.startsWith('duo-')
 if (dual) assert.equal(mode, 'title')
 const plan = {
@@ -98,6 +99,7 @@ try {
 
 async function exerciseOne(scope, site) {
   let permits = 0
+  let lostReservation = false
   const caller = {
     id: 42, current: () => true, confirm: async () => true,
     confirmLesson: async review => review.app.digest === sha && review.origin === 'https://lesson.example.org',
@@ -117,6 +119,10 @@ async function exerciseOne(scope, site) {
         if (board === 'before') throw new Error('Injected disconnect before the Android call')
       }
       if (req.body.action === 'boardPhone') {
+        if (board === 'cancel' && !lostReservation) {
+          lostReservation = true
+          throw new Error('Injected loss of the unissued reservation')
+        }
         // Another local board client acts on its stale preview after the phone claim, before the device write.
         python.stdin.write(JSON.stringify({ ...req, body: { ...req.body, action: 'boardWeb' } }) + '\n')
         const [conflict, reason] = await receive()
@@ -129,7 +135,12 @@ async function exerciseOne(scope, site) {
   const invoke = async (action, fields = {}) => {
     const request = usbRequest({ connectionId: 'local', profile: 'lab', action, ...fields })
     assert.ok(request)
-    const result = await session.invoke(caller, request)
+    let result = await session.invoke(caller, request)
+    if (board === 'cancel' && result.kind === 'error' && result.retryAfterMs) {
+      assert.match(result.message, /本次未执行/)
+      await new Promise(resolve => setTimeout(resolve, result.retryAfterMs + 100))
+      result = await session.invoke(caller, request)
+    }
     assert.notEqual(result.kind, 'error', JSON.stringify(result))
     return result
   }
@@ -176,13 +187,43 @@ async function exerciseOne(scope, site) {
   const visible = await controls()
   assert.match(visible, /搜索结果\s+书店一日/)
   assert.match(visible, new RegExp('本地草稿\\s+' + plan.expected))
+  if (board === 'cancel') {
+    await tap('允许存卡一次或展示原回执')
+    const claim = await lesson('boardPhone', 4, 'verified')
+    assert.ok(lostReservation && claim.can_cancel && claim.owner)
+    assert.equal(trialCount(), 1)
+    assert.equal(permits, 0)
+    await invoke('close', { ticket })
+    ticket = (await invoke('list')).devices[0].ticket
+    assert.equal((await invoke('open', { ticket })).kind, 'connected')
+    await pending('reservation')
+    assert.equal((await lesson('status', 4, 'verified')).can_cancel, true)
+    assert.equal((await lesson('boardCancel', 4, 'verified')).state, 'ready')
+    python.stdin.write(JSON.stringify({ inspect: true }) + '\n')
+    assert.deepEqual(await receive(), [0, 0, 0, 0, 0, 0, 0])
+    assert.match(await controls(), /手机已存 0 张/)
+    assert.equal(trialCount(), 1)
+    await tap('书店', '搜索', '填标题', '允许存卡一次或展示原回执')
+    assert.equal((await lesson('boardPhone', 5, 'verified')).state, 'saved')
+    assert.equal(permits, 1)
+    assert.equal(trialCount(), 2)
+    assert.match(await controls(), /手机已存 1 张/)
+    python.stdin.write(JSON.stringify({ inspect: true }) + '\n')
+    assert.deepEqual(await receive(), [1, 1, 1, 0, 0, 0, 0])
+    await invoke('close', { ticket })
+    console.log('Lost reservation cancelled after reconnect with no permit. Fresh review: one permit, one save and one receipt')
+    return
+  }
   if (board) {
     await tap('允许存卡一次或展示原回执')
     const claimed = await lesson(board === 'web' ? 'boardWeb' : 'boardPhone', 4, 'verified')
     assert.equal(claimed.surface, board === 'web' ? 'web' : 'phone')
     if (board === 'before') {
       assert.equal(claimed.state, 'pending')
-      assert.equal((await lesson('status', 4, 'verified')).state, 'pending')
+      const current = await lesson('status', 4, 'verified')
+      assert.equal(current.state, 'pending')
+      assert.ok(!current.can_cancel)
+      await pending('card')
       assert.equal(permits, 1)
       assert.equal(trialCount(), 1)
       assert.match(await controls(), /手机已存 0 张/)

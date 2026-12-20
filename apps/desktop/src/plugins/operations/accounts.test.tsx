@@ -159,7 +159,7 @@ it('asks the host to read an article only for a selected site without sending a 
     site: 'manual-1', scope: { business: 'b', topic: 't', account: 'a', epoch: 7 }, ticket: 'current' })
 })
 
-it('finds a pending phone receipt and opens the matching site without repeating the action', async () => {
+it.each(['card', 'reservation'])('finds a pending %s and offers only its safe action', async kind => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
 
   const invoke = vi.fn(async ({ action }: { action: string }) => {
@@ -168,12 +168,13 @@ it('finds a pending phone receipt and opens the matching site without repeating 
     if (action === 'open') { return { kind: 'connected', phone } }
 
     if (action === 'recoveries') {
-      return { kind: 'recoveries', pending: [{ site: 'manual-1', kind: 'card', card: 'q2', login: 'beta' }] }
+      return { kind: 'recoveries', pending: [{ site: 'manual-1', kind, card: 'q2', login: 'beta' }] }
     }
 
     if (action === 'lesson') {
       return { kind: 'lesson', site: 'manual-1', message: '', state: { stage: 'verified', mode: 'title', revision: 4,
-        board: { state: 'pending', surface: 'phone', owner: true, card: 'q2' }, origin: 'https://example.org' } }
+        board: { state: 'pending', surface: 'phone', owner: true, card: 'q2', can_cancel: kind === 'reservation' },
+        origin: 'https://example.org' } }
     }
 
     return { kind: 'closed' }
@@ -186,12 +187,21 @@ it('finds a pending phone receipt and opens the matching site without repeating 
     fireEvent.click(await screen.findByText(label))
   }
 
-  fireEvent.click(await screen.findByText(/示范站 · 演示账号乙 · 书店 · 存卡/))
-  await screen.findByText('仅核对存卡回执')
+  const reserved = kind === 'reservation'
+  fireEvent.click(await screen.findByText('示范站 · 演示账号乙 · 书店 · ' + (reserved ? '尚未授权' : '存卡')))
+  const button = await screen.findByText(reserved ? '取消本次领取' : '仅核对存卡回执')
+  expect(screen.queryByText(reserved ? '仅核对存卡回执' : '取消本次领取')).toBeNull()
   expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({
     action: 'lesson', lesson: { site: 'manual-1', operation: 'status', revision: 0 }
   }))
   expect(screen.queryByText('存到手机练习板')).toBeNull()
+
+  if (reserved) {
+    fireEvent.click(button)
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'lesson', lesson: { site: 'manual-1', operation: 'boardCancel', revision: 4 }
+    })))
+  }
 })
 
 it('offers a separate offline choice and limits lost phone saves to reconciliation', async () => {

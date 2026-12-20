@@ -201,6 +201,9 @@ def exercise(stage, base):
     if receipts or "--publication-samples" in sys.argv[3:]:
         from upgrade_samples import exercise as samples
         samples(stage, workspaces.Workspaces, enforce, receipts=receipts)
+    if "--cancel-reservation" in sys.argv[3:]:
+        from upgrade_lesson import cancellation
+        cancellation(stage, workspaces.Workspaces, enforce)
     if "--lesson-board" in sys.argv[3:]:
         from upgrade_lesson import exercise as lesson
         lesson(stage, workspaces.Workspaces, enforce)

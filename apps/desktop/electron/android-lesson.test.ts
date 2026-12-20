@@ -189,6 +189,32 @@ it('permits no commands, samples, file paths, lesson identities or account obser
   }
 })
 
+it.each(['owner', 'other', 'unconfirmed', 'refused'])('checks %s before retiring an unissued claim, with no phone content call', async mode => {
+  const { state, connect, dispatch, run, confirmLesson } = fixture()
+  state.version = '2'
+
+  const current = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
+    app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
+
+  const board = { state: 'pending', card: 'q2', surface: 'phone', owner: mode !== 'other', can_cancel: mode !== 'unconfirmed' }
+  dispatch.mockResolvedValueOnce({ ...current, board }).mockResolvedValueOnce({
+    ...current, revision: 3, board: { state: 'ready', card: 'q2' }
+  })
+
+  if (mode === 'refused') { confirmLesson.mockResolvedValue(false) }
+  const reply = await (await connect())('boardCancel')
+  expect(run.mock.calls.some(([args]) => args[3] === 'content')).toBe(false)
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(mode === 'owner' ? ['status', 'boardCancel'] : ['status'])
+
+  if (mode === 'owner') {
+    expect(reply).toMatchObject({ kind: 'lesson', state: { revision: 3, board: { state: 'ready' } } })
+    expect(confirmLesson).toHaveBeenCalledOnce()
+    expect(dispatch.mock.calls[1][0].body).not.toHaveProperty('sample')
+  } else if (mode === 'refused') {
+    expect(reply).toMatchObject({ kind: 'lesson', state: { board } })
+  } else { expect(confirmLesson).not.toHaveBeenCalled() }
+})
+
 it.each(['already', 'concurrent', 'lost', 'web'])('reads the same card on %s without another device call or disconnect', async mode => {
   const { state, connect, dispatch, confirmLesson } = fixture()
   state.version = '2'

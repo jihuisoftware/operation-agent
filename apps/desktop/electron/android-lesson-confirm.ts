@@ -11,7 +11,7 @@ import type { ReferenceReview } from './android-reference'
 import { UsbError } from './android-usb-types'
 
 const labels = { status: '查看教学进度', bind: '关联当前应用', sample: '采集第二次示范',
-  boardPhone: '存入手机练习板', boardWeb: '存入网页练习板', boardReceipt: '核对手机存卡回执',
+  boardPhone: '存入手机练习板', boardWeb: '存入网页练习板', boardReceipt: '核对手机存卡回执', boardCancel: '取消本次领取',
   begin: '试跑一次', finish: '仅核对回执', discard: '移除关联和示范' }
 
 const modes = { search: '只搜索', title: '搜索并填入标题', summary: '搜索并填入摘要' }
@@ -34,6 +34,10 @@ async function matchesApk(file: string, digest: string) {
 }
 
 function purpose(review: LessonReview) {
+  if (review.operation === 'boardCancel') {
+    return review.card + '\n本机尚未发放存卡许可。取消后，原领取失效，网页和手机可以重新选择保存位置。此次不会读写手机上的练习卡。'
+  }
+
   if (review.operation === 'boardReceipt') { return '仅读取手机已保存的练习卡回执，不会再次存卡。' }
 
   if (review.card) {
@@ -42,7 +46,9 @@ function purpose(review: LessonReview) {
 
   if (review.operation === 'recheck') { return '只核对前台应用的基础安装包、版本和来源，不读取应用内容。' }
 
-  if (review.operation === 'discard') { return '仅移除当前手机、平台和主题下的记录。未核对的试跑将无法再核对。' }
+  if (review.operation === 'discard') {
+    return '仅移除当前手机、平台和主题下的教学记录。未核对的试跑将无法再核对。存卡记录会保留，请先处理未完成的领取或回执。'
+  }
 
   if (review.app?.package !== lab) { return '只记录关联。尚未核验手机登录账号，不读取应用内容或执行操作。' }
 
@@ -66,7 +72,7 @@ export async function confirmLesson(win: BrowserWindow, profile: string, review:
       purpose(review),
       ...(review.pin ? ['本次连接需选择可信的本地教学 APK，与手机安装包逐字节摘要比对。'] : [])
     ].join('\n'),
-    buttons: ['取消', label], defaultId: 0, cancelId: 0, noLink: true
+    buttons: [review.operation === 'boardCancel' ? '保留领取' : '取消', label], defaultId: 0, cancelId: 0, noLink: true
   })
 
   if (response.response !== 1 || signal.aborted) { return false }

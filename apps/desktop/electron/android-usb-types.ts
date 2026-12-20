@@ -50,13 +50,13 @@ export interface PhoneScope {
 export interface PhoneLesson {
   site: string
   operation: 'status' | 'bind' | 'sample' | 'begin' | 'finish' | 'discard' | 'recheck'
-    | 'boardPhone' | 'boardWeb' | 'boardReceipt'
+    | 'boardPhone' | 'boardWeb' | 'boardReceipt' | 'boardCancel'
   revision: number
 }
 
 export interface PhoneRecovery {
   site: string
-  kind: 'card' | 'trial'
+  kind: 'card' | 'trial' | 'reservation'
   card: 'q0' | 'q1' | 'q2'
   login: 'alpha' | 'beta'
 }
@@ -67,6 +67,7 @@ export interface PhoneLessonState {
     state: 'ready' | 'pending' | 'saved'
     surface?: 'web' | 'phone'
     owner?: boolean
+    can_cancel?: boolean
   }
   stage: 'none' | 'linked' | 'one' | 'candidate' | 'pending' | 'verified' | 'drift'
   revision: number

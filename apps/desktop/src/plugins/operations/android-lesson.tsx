@@ -21,6 +21,7 @@ const labels = { none: '尚未关联', linked: '仅关联应用', one: '已收�
 
 const modes = { search: '搜索', title: '搜索并把标题填入草稿', summary: '搜索并把摘要填入草稿' }
 const topics = ['山野', '海岸', '书店']
+const pendingLabels = { trial: '试跑', card: '存卡', reservation: '尚未授权' }
 const cards = { q0: '山野漫步 · 沿小径寻找春色', q1: '海岸观潮 · 从栈桥眺望浪花', q2: '书店一日 · 在窗边读一本书' }
 
 function LessonBoard({ board, busy, send }: {
@@ -37,10 +38,15 @@ function LessonBoard({ board, busy, send }: {
         <Button disabled={busy} onClick={() => send('boardPhone')} size="sm" variant="outline">存到手机练习板</Button>
       </div>
     </>}
-    {board.state === 'pending' && (board.owner ? <>
+    {board.state === 'pending' && board.owner && board.can_cancel === true && <>
+      <p>本机已领取这张卡，尚未发放存卡许可。取消领取后可重新选择保存位置，不会自动存卡。</p>
+      <Button disabled={busy} onClick={() => send('boardCancel')} size="sm" variant="outline">取消本次领取</Button>
+    </>}
+    {board.state === 'pending' && board.owner && !board.can_cancel && <>
       <p>结果待核对。在原手机选择同一素材，点「允许存卡一次或展示原回执」。没有回执时请人工核对，不会重发。</p>
       <Button disabled={busy} onClick={() => send('boardReceipt')} size="sm">仅核对存卡回执</Button>
-    </> : <p>其他终端已领取，由原手机核对结果。</p>)}
+    </>}
+    {board.state === 'pending' && !board.owner && <p>其他终端已领取，由原手机核对结果。</p>}
     {board.state === 'saved' && <p role="status">已存到{board.surface === 'web' ? '网页' : '手机'}练习板，无需再存。</p>}
   </section>
 }
@@ -70,7 +76,7 @@ export function AndroidLesson({ pages, result, busy, send, pending, findPending 
             setSite(row.site)
             send({ site: row.site, operation: 'status', revision: 0 })
           }} size="sm" variant="link">
-            {available.find(page => page.id === row.site)?.name} · 演示账号{row.login === 'alpha' ? '甲' : '乙'} · {topics[Number(row.card[1])]} · {row.kind === 'card' ? '存卡' : '试跑'}
+            {available.find(page => page.id === row.site)?.name} · 演示账号{row.login === 'alpha' ? '甲' : '乙'} · {topics[Number(row.card[1])]} · {pendingLabels[row.kind]}
           </Button>
         </div>)}
       </div>}

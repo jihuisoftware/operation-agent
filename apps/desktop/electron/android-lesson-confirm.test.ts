@@ -11,6 +11,18 @@ vi.mock('electron', () => ({ dialog: prompts }))
 import { lab } from './android-lesson-adb'
 import { confirmLesson } from './android-lesson-confirm'
 
+it('defaults to keeping an unissued reservation and names the specific card', async () => {
+  const info = { operation: 'boardCancel' as const, phone: '演练手机', origin: 'https://lesson.example.org',
+    card: '演示账号甲 · 书店一日', pin: false }
+
+  prompts.showMessageBox.mockResolvedValueOnce({ response: 0 })
+  expect(await confirmLesson({} as Electron.BrowserWindow, 'shop', info, new AbortController().signal)).toBe(false)
+  expect(prompts.showMessageBox.mock.calls.at(-1)?.[1]).toMatchObject({
+    buttons: ['保留领取', '取消本次领取'], defaultId: 0, cancelId: 0,
+    detail: expect.stringContaining('演示账号甲 · 书店一日')
+  })
+})
+
 it('requires explicit review and a matching local APK before opening the teaching provider', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'lesson-apk-'))
 

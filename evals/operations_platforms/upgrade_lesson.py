@@ -19,7 +19,9 @@ def call(store, base, operation, revision=None, data=None):
         status = handle(store, {**base, "action": "status"})
         if "review" in status:
             body["review"] = status["review"]
-        body.update(revision=revision, app=APP, sample=data)
+        body.update(revision=revision, app=APP)
+        if data is not None:
+            body["sample"] = data
     return handle(store, body)
 
 
@@ -34,11 +36,16 @@ def teach(store, site, device, enforce):
     return base
 
 
-def prepare(store, enforce):
+def practice_site(store):
     from plugins.operations.manual_platforms import change
     page = change(store.workspace, dict(action="add_platform", business_id=store.scope["business_id"],
                   account_id=store.scope["account"], name="本机练习", url="https://practice.example/"))["manual_platforms"][0]
-    owner, peer = (teach(store, page["id"], device * 64, enforce) for device in ("a", "b"))
+    return page["id"]
+
+
+def prepare(store, enforce):
+    site = practice_site(store)
+    owner, peer = (teach(store, site, device * 64, enforce) for device in ("a", "b"))
     ready = sample(2, "ready")
     claimed = call(store, owner, "boardPhone", 4, ready)
     guard = call(store, owner, "boardGuard", 4, {**ready, "claim": claimed["claim"]})
@@ -64,6 +71,40 @@ def reconcile(store, enforce):
         enforce(call(store, owner, "boardReceipt", 4, dict(receipt))["board"]["state"] == "saved",
                 "无法重复核对原设备存卡回执")
     enforce(call(store, peer, "status")["board"]["state"] == "saved", "另一端没有看到保存结果")
+
+
+def cancellation(stage, workspace, enforce):
+    if stage == "seed":
+        return
+    store = workspace(Path.cwd() / "lesson-reservation").store()
+    fixture = Path("cancelled-card.json")
+    if stage == "upgrade":
+        owner = teach(store, practice_site(store), "a" * 64, enforce)
+        old = sample(2, "ready")
+        call(store, owner, "boardPhone", 4, old)
+        enforce(call(store, owner, "status")["board"]["can_cancel"], "未识别未发许可的领取")
+        cancelled = call(store, owner, "boardCancel", 4)
+        enforce(cancelled["revision"] == 5 and cancelled["board"]["state"] == "ready", "取消未生效")
+        fixture.write_text(json.dumps([owner, old]))
+    if stage == "return":
+        owner, old = json.loads(fixture.read_text())
+        try:
+            call(store, owner, "boardWeb", 5, old)
+        except ValueError as error:
+            enforce("已取消" in str(error), "未核对原领取编号")
+        else:
+            raise RuntimeError("已取消的领取可重复存卡")
+        saved = call(store, owner, "boardWeb", 5, sample(2, "ready"))
+        enforce(saved["board"]["state"] == "saved", "用户重新确认后不能存卡")
+    with store.connection() as db:
+        expected = int(stage == "return")
+        counts = db.execute("""SELECT (SELECT count(*) FROM directory.cancelled_lesson_cards),
+            (SELECT count(*) FROM directory.lesson_board), (SELECT count(*) FROM write_permits),
+            (SELECT count(*) FROM write_receipts), (SELECT count(*) FROM commands),
+            (SELECT count(*) FROM actions), (SELECT count(*) FROM directory.principal_leases)""").fetchone()
+        enforce(tuple(counts) == (1, expected, expected, expected, 0, 0, 0), "取消记录、许可或回执数量不符")
+    if stage == "return":
+        print("cancelled reservation held across rollback, new confirmation saved one local card")
 
 
 def exercise(stage, workspace, enforce):

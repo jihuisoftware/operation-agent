@@ -21,6 +21,7 @@ LAB = lesson_board.LAB
 _BASE = {"action", "account", "site", "epoch", "device"}
 _FIELDS = {
     **lesson_board.ACTIONS,
+    "boardCancel": {"revision", "app"},
     "status": set(), "bind": {"revision", "app"}, "discard": {"revision"},
     **{key: {"revision", "app", "sample"} for key in ("sample", "begin", "finish")},
 }
@@ -132,6 +133,9 @@ def _recoveries(store, db, body):
             continue
         learning_origin(db, row["site"], body["account"])
         stage = "trial" if lesson["stage"] == "pending" else "card"
+        key = store.scope["id"], body["account"], row["site"], devices[row["site"]]
+        if stage == "card" and lesson_board.unissued(db, key, lesson):
+            stage = "reservation"
         pending.append({"site": row["site"], "kind": stage, "card": lesson["test"], "login": lesson["login"]})
     return {"pending": pending}
 
@@ -165,7 +169,8 @@ def handle(store, body):
         row = db.execute("""SELECT revision,data FROM directory.phone_lessons
                          WHERE topic=? AND account=? AND site=? AND device=?""", key).fetchone()
         lesson, revision = (json.loads(row["data"]), row["revision"]) if row else ({}, 0)
-        review = phone_review.stamp(store, db, "lesson", body["site"], body["device"], origin)
+        review = phone_review.stamp(store, db, "lesson", body["site"], body["device"], origin,
+                                    lesson_board.generation(db, lesson))
         extra = {}
         if body["action"] == "status":
             extra["review"] = review
@@ -176,11 +181,12 @@ def handle(store, body):
         if body["action"] in lesson_board.ACTIONS:
             extra = lesson_board.apply(store, db, key, lesson, body)
         elif body["action"] != "status":
-            lesson = _next(body, lesson)
+            lesson = (lesson_board.cancel(store, db, key, lesson, body["app"])
+                      if body["action"] == "boardCancel" else _next(body, lesson))
             revision += 1
             db.execute("""INSERT INTO directory.phone_lessons VALUES (?,?,?,?,?,?)
                 ON CONFLICT(topic,account,site,device) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                        (*key, revision, json.dumps(lesson)))
         return {"stage": lesson.get("stage", "none"), "revision": revision, "origin": origin, "blocked": blocked,
-                "permission": "none", **lesson_board.view(db, key, lesson), **extra,
+                "permission": "none", **lesson_board.view(db, key, lesson, inspect=body["action"] == "status"), **extra,
                 **{k: lesson[k] for k in ("app", "mode", "login", "queries") if k in lesson}}

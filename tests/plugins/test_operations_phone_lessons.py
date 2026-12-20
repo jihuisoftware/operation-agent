@@ -80,6 +80,82 @@ def test_board_one_local_delivery_three_contenders(lesson):
         call("boardPhone", 400, **params)
 
 
+def test_unissued_claim_can_only_be_cancelled_by_its_owner_and_cannot_be_replayed(lesson):
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    own = _practice(call)
+    peer = _practice(call, "b" * 64)
+    peer_review = call("status", device=peer["device"])["review"]
+    claim = call("boardPhone", **own)["claim"]
+    status = call("status")
+    assert status["board"]["can_cancel"] is True
+    assert claim not in str(status) and own["sample"]["nonce"] not in str(status)
+    assert not call("status", device=peer["device"])["board"].get("can_cancel")
+    cancel = dict(revision=4, app=own["app"])
+    call("boardCancel", 400, device=peer["device"], **cancel)
+    call("boardCancel", 400, **dict(cancel, app=APP))
+    result = call("boardCancel", **cancel)
+    assert result["board"] == {"state": "ready", "card": "q2"}
+    assert result["revision"] == 5 and result["permission"] == "none"
+    assert call("recoveries")["pending"] == []
+    with Workspaces().store().connection() as db:
+        for table in ("directory.principal_leases", "directory.account_leases", "operator.submissions",
+                      "write_permits", "write_receipts", "commands", "actions"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchone()
+    call("boardWeb", 400, review=peer_review, **peer)
+    call("boardPhone", 400, **dict(own, revision=5))
+    renewed = dict(own, revision=5, sample=sample(2, phase="ready"))
+    next_claim = call("boardPhone", **renewed)["claim"]
+    call("boardCancel", 400, **cancel)
+    guard = dict(renewed, sample={**renewed["sample"], "claim": claim})
+    call("boardGuard", 400, **guard)
+    guard["sample"]["claim"] = next_claim
+    assert call("boardGuard", **guard)["permit"]["attempt_id"] == next_claim
+
+
+@pytest.mark.parametrize("lost", ["marker", "attempt"])
+def test_incomplete_claim_evidence_is_never_a_cancellation_permission(lesson, lost):
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    params = _practice(call)
+    claimed = call("boardPhone", **params)
+    with Workspaces().store().connection() as db:
+        if lost == "marker":
+            # Old reservations did not persist affirmative evidence of non-issuance.
+            db.execute("UPDATE directory.phone_lessons SET data=json_remove(data,'$.unissued')")
+        else:
+            db.execute("DELETE FROM write_attempts WHERE id=?", (claimed["claim"],))
+    assert not call("status")["board"].get("can_cancel")
+    assert call("recoveries")["pending"][0]["kind"] == "card"
+    call("boardCancel", 400, app=params["app"], revision=4)
+    assert call("status")["board"]["state"] == "pending"
+
+
+def test_grant_and_cancel_are_exclusive_and_expiry_never_reopens_a_permitted_card(lesson):
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    params = _practice(call)
+    claim = call("boardPhone", **params)["claim"]
+    cancel = dict(revision=4, app=params["app"])
+    guard = dict(params, sample={**params["sample"], "claim": claim})
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(call, action, None, **body) for action, body in
+                [("boardGuard", guard), ("boardCancel", cancel)]]
+        granted, cancelled = [job.result()[0] for job in jobs]
+    assert sorted([granted, cancelled]) == [200, 400]
+    with Workspaces().store().connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == int(granted == 200)
+        db.execute("UPDATE write_permits SET expires=0")
+        db.execute("DELETE FROM operator.submissions")
+    call("boardCancel", 400, **cancel)
+    board = call("status")["board"]
+    assert board["state"] == ("pending" if granted == 200 else "ready")
+    assert not board.get("can_cancel")
+
+
 def test_board_lost_reply_reconciles_only_with_original_device_and_grant(lesson):
     call, _ = lesson
     params = _practice(call)
@@ -89,10 +165,13 @@ def test_board_lost_reply_reconciles_only_with_original_device_and_grant(lesson)
         call("boardPhone", 400, **{**params, **mismatch})
     claim = call("boardPhone", **params)
     recovery = call("recoveries")["pending"]
-    assert len(recovery) == 1 and recovery[0] == dict(site=recovery[0]["site"], kind="card", card="q2", login="alpha")
+    assert len(recovery) == 1 and recovery[0] == dict(site=recovery[0]["site"], kind="reservation", card="q2", login="alpha")
     assert call("recoveries", devices={recovery[0]["site"]: other["device"]})["pending"] == []
     guard = {**params, "sample": {**params["sample"], "claim": claim["claim"]}}
     pending = call("boardGuard", **guard)
+    assert call("recoveries")["pending"][0]["kind"] == "card"
+    assert not call("status")["board"].get("can_cancel")
+    call("boardCancel", 400, app=params["app"], revision=4)
     call("boardGuard", 400, **guard)
     assert pending["board"]["state"] == "pending" and pending["permit"]["operation"] == "lesson_card"
     call("boardWeb", 400, **other)

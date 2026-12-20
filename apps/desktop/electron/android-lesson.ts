@@ -28,7 +28,7 @@ interface State extends PhoneLessonState {
 const unsupported = '教学记录或运营范围已变化，请刷新并核对当前平台。'
 const uncertain = '试跑结果待核对。请保留手机上的结果，仅核对原回执，切勿重复试跑。'
 const cards = { q0: '山野漫步 · 沿小径寻找春色', q1: '海岸观潮 · 从栈桥眺望浪花', q2: '书店一日 · 在窗边读一本书' }
-const operations = new Set(['status', 'bind', 'sample', 'begin', 'finish', 'discard', 'recheck', 'boardWeb', 'boardPhone', 'boardReceipt'])
+const operations = new Set(['status', 'bind', 'sample', 'begin', 'finish', 'discard', 'recheck', 'boardWeb', 'boardPhone', 'boardReceipt', 'boardCancel'])
 
 export function lessonInput(value: unknown): PhoneLesson | null {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) { return null }
@@ -105,20 +105,31 @@ function boardUpdate(site: string, state: State) {
     throw new UsbError(unsupported)
   }
 
+  if (board.owner && board.can_cancel === true && board.state === 'pending') {
+    return reply(site, state, '已领取，尚未发放存卡许可。')
+  }
+
   return reply(site, state, board.state === 'saved' ? '这张练习卡已保存，本次没有重复操作。'
     : '这张练习卡已领取，请在原手机核对回执。')
 }
 
+const requiredStage: Partial<Record<PhoneLesson['operation'], State['stage']>> = {
+  bind: 'none', sample: 'one', begin: 'candidate', finish: 'pending'
+}
+
 function allowed(operation: PhoneLesson['operation'], { stage, board }: State) {
-  if (stage === 'verified' && board && cards[board.card]) {
+  if (stage === 'verified' && board && Object.hasOwn(cards, board.card)) {
     if (operation === 'boardPhone' || operation === 'boardWeb') { return board.state === 'ready' }
 
-    if (operation === 'boardReceipt') { return board.state === 'pending' && board.owner && board.surface === 'phone' }
+    if (operation === 'boardCancel' || operation === 'boardReceipt') {
+      return board.state === 'pending' && board.owner === true && board.surface === 'phone' &&
+        (operation === 'boardCancel' ? board.can_cancel === true : !board.can_cancel)
+    }
   }
 
-  return operation === 'bind' && stage === 'none' || operation === 'sample' && stage === 'one' ||
-    operation === 'begin' && stage === 'candidate' || operation === 'finish' && stage === 'pending' ||
-    (operation === 'discard' || operation === 'recheck') && stage !== 'none'
+  if (operation === 'discard' || operation === 'recheck') { return stage !== 'none' }
+
+  return requiredStage[operation] === stage
 }
 
 async function reviewLesson(ctx: Context, request: ReturnType<typeof service>, state: State): Promise<UsbReply> {
@@ -171,6 +182,15 @@ async function applyReviewed(ctx: Context, request: ReturnType<typeof service>,
     if (operation !== 'bind') { throw new UsbError(changed) }
 
     return reply(site, await request('bind', revision, app))
+  }
+
+  if (operation === 'boardCancel') {
+    const updated = await request(operation, revision, app)
+
+    if (updated.revision !== revision + 1 || updated.stage !== 'verified' ||
+      updated.board?.state !== 'ready' || updated.board.card !== state.board?.card) { throw new UsbError(unsupported) }
+
+    return reply(site, updated, '已取消领取。需要存卡时，请在教学场重新选择同一素材，搜索、按原方式填稿，再允许存卡。')
   }
 
   const sample = await adb.lessons.observe(device, signal)
@@ -255,7 +275,7 @@ async function practice(ctx: Context, request: ReturnType<typeof service>, initi
   } catch {
     ctx.check()
 
-    return reply(site, result, '存卡结果待核对。请展示原回执，切勿再次保存。')
+    return reply(site, result, '存卡结果未确认。请点「查看关联记录」核对领取状态，切勿再次保存。')
   }
 }
 

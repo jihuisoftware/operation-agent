@@ -18,7 +18,7 @@ function items(reply: unknown, sites: string[]): PhoneRecovery[] {
   const remaining = new Set(sites)
 
   return pending.map(row => {
-    if (!row || !remaining.delete(row.site) || !['card', 'trial'].includes(row.kind) ||
+    if (!row || !remaining.delete(row.site) || !['card', 'trial', 'reservation'].includes(row.kind) ||
       !['q0', 'q1', 'q2'].includes(row.card) || !['alpha', 'beta'].includes(row.login)) { throw new UsbError(changed) }
 
     return { site: row.site, kind: row.kind, login: row.login, card: row.card }
