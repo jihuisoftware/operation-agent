@@ -107,6 +107,8 @@ def apply(store, db, key, lesson, body):
                 or sample["nonce"] != row["nonce"]):
             raise ValueError("请在原设备上核对原练习卡")
         if guard:
+            if lesson.get("claim_review") != body["review"]:
+                raise ValueError(writes.STALE)
             return _guard(store, db, row, claim)
         if not isinstance(permit, str):
             raise ValueError("缺少原练习回执")
@@ -114,4 +116,9 @@ def apply(store, db, key, lesson, body):
         return {}
     if row or db.execute("SELECT 1 FROM directory.lesson_board WHERE nonce=?", (sample["nonce"],)).fetchone():
         raise ValueError(BUSY)
-    return _claim(store, db, key, lesson, sample, "web" if body["action"] == "boardWeb" else "phone")
+    if body["action"] == "boardWeb":
+        return _claim(store, db, key, lesson, sample, "web")
+    # A new status read after switching back must not refresh an outstanding claim.
+    db.execute("""UPDATE directory.phone_lessons SET data=json_set(data,'$.claim_review',?)
+                  WHERE topic=? AND account=? AND site=? AND device=?""", (body["review"], *key))
+    return _claim(store, db, key, lesson, sample, "phone")

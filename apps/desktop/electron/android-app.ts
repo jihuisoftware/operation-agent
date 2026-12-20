@@ -19,6 +19,14 @@ export interface PhoneAppContext {
 
 export const changed = '前台应用、版本或安装来源已变化。已停止操作，请在手机上核对。'
 
+export function phoneReview(value: unknown) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new UsbError('无法核对本次手机操作，请更新本机服务后重新确认。')
+  }
+
+  return value
+}
+
 export function same(a: PhoneApp, b?: PhoneApp) {
   return a.package === b?.package && a.version === b.version && a.digest === b.digest && a.installer === b.installer
 }

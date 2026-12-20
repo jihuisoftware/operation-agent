@@ -5,6 +5,7 @@ import re
 import time
 from uuid import UUID, uuid4
 
+from . import phone_review
 from .business_run import active
 from .manual_platforms import learning_origin, selected_topic
 from .policy import now_iso, stored_policy
@@ -62,7 +63,7 @@ WHEN json_type(OLD.data,'$.article') IS NOT NULL AND json_type(NEW.data,'$.artic
 END;
 """
 BASE = {"action", "account", "epoch"}
-SHARE = {"site", "event", "binding", "device", "origin", "route", "address"}
+SHARE = {"site", "event", "binding", "device", "origin", "route", "address", "review"}
 EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"}, "withdraw_expired": {"snapshot"},
          "receive": SHARE, "receipt": SHARE}
 STALE = "业务、账号或正文规则已变化，请重新核对"
@@ -102,7 +103,9 @@ def _prepare(store, db, site):
     if (not lesson.get("rule") or lesson.get("passes") != 2 or lesson.get("paused") or lesson.get("blocked")
             or article.get("passes") != 2 or article.get("blocked")):
         raise ValueError("请先在运营画面验证该网站的搜索和正文规则")
+    # The confirmation expires on navigation, unlike an already accepted share.
     return {"origin": origin, "topic": store.scope["name"], "route": article["rule"]["route"],
+            "review": phone_review.stamp(store, db, "article", site),
             "binding": _binding(store, db, site, row["revision"])}
 
 
@@ -134,6 +137,7 @@ def _share(store, db, body):
             or str(UUID(body["event"], version=4)) != body["event"]):
         raise ValueError("手机文章线索格式错误")
     ready = _prepare(store, db, body["site"])
+    phone_review.require(body, ready["review"])
     if (ready["binding"] != body["binding"] or ready["route"] != body["route"]
             or _digest(ready["origin"]) != body["origin"]):
         raise ValueError(STALE)

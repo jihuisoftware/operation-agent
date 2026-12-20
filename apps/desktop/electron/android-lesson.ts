@@ -1,4 +1,4 @@
-import { changed, ensure, foreground, type PhoneAppContext, same } from './android-app'
+import { changed, ensure, foreground, type PhoneAppContext, phoneReview, same } from './android-app'
 import { lab, type PhoneApp } from './android-lesson-adb'
 import { type PhoneLesson, type PhoneLessonState, UsbError, type UsbReply } from './android-usb-types'
 
@@ -17,6 +17,7 @@ export interface LessonReview {
 }
 
 interface State extends PhoneLessonState {
+  review?: string
   claim?: string
   permit?: { id: string; attempt_id: string; operation: string; expires: number }
   app?: PhoneApp
@@ -44,6 +45,7 @@ function service(ctx: Context) {
   const token = registry.deviceAlias(profile, device.serial, lesson.site)
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
   const path = '/api/plugins/operations/workspaces/phone-lesson?' + query
+  let review: string | undefined
 
   return async (action: PhoneLesson['operation'] | 'boardGuard', revision?: number, app?: PhoneApp, sample?: object) => {
     ctx.check()
@@ -51,6 +53,7 @@ function service(ctx: Context) {
     if (!caller.dispatch) { throw new UsbError(unsupported) }
 
     const body = { action, account: scope.account, epoch: scope.epoch, site: lesson.site, device: token,
+      ...(action === 'status' ? {} : { review: phoneReview(review) }),
       ...(revision === undefined ? {} : { revision }), ...(app ? { app } : {}), ...(sample ? { sample } : {}) }
 
     const state = await caller.dispatch({ path, method: 'POST', profile, body, timeoutMs: 5000 }, 'local') as State
@@ -60,6 +63,15 @@ function service(ctx: Context) {
       typeof state.origin !== 'string' || !state.origin.startsWith('https://') || new URL(state.origin).origin !== state.origin ||
       !['none', 'linked', 'one', 'candidate', 'pending', 'verified', 'drift'].includes(state.stage)) {
       throw new UsbError(unsupported)
+    }
+
+    if (action === 'status') {
+      // A second status check before a device operation may reject the
+      // original review. It must never silently replace it.
+      const current = phoneReview(state.review)
+
+      if (review && current !== review) { throw new UsbError(unsupported) }
+      review = current
     }
 
     return state

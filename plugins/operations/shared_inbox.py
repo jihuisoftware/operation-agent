@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 
+from . import phone_review
 from .policy import now_iso
 
 SCHEMA = """
@@ -163,12 +164,14 @@ def handle(store, body):
             db.execute("""DELETE FROM directory.phone_comment_refs
                        WHERE topic=? AND slot=? AND principal=? AND id=?""", (*keys, body["id"]))
             return {"state": "withdrawn"}
-        fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE
+        fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE | {"review"}
         if action not in ("prepare", "receive", "receipt") or set(body) != fields:
             raise ValueError("分享操作或字段无效")
         topic, slot, principal, version = _authorize(store, db, body)
+        review = phone_review.stamp(store, db, "comment", principal, version)
         if action == "prepare":
-            return {"principal": principal, "version": version}
+            return {"principal": principal, "version": version, "review": review}
+        phone_review.require(body, review)
         _validate(body)
         if body["principal"] != principal or type(body["version"]) is not int or body["version"] != version:
             raise ValueError("收件账号或运营计划已变化")

@@ -11,6 +11,7 @@ import { createUsbSession, type UsbCaller, usbRequest } from './android-usb-sess
 
 const scope = { business: 'a'.repeat(32), topic: 'b'.repeat(32), account: 'c'.repeat(32), epoch: 5 }
 const base = { profile: 'work', connectionId: 'local' as const }
+const reviewKey = 'b'.repeat(64)
 const dirs: string[] = []
 const site = 'manual-' + 'd'.repeat(32)
 const origin = 'https://books.example'
@@ -86,13 +87,13 @@ async function fixture(article = false) {
   const dispatch = vi.fn<NonNullable<UsbCaller['dispatch']>>(async request => {
     if (request.path.includes('/phone-metrics?')) {
       return request.body?.action === 'prepare'
-        ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
+        ? { review: reviewKey, binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
         : { state: 'saved' }
     }
 
-    if (article && request.body?.action === 'prepare') { return { binding: 'e'.repeat(64), origin, route: state.expectedRoute, topic: '读书' } }
+    if (article && request.body?.action === 'prepare') { return { review: reviewKey, binding: 'e'.repeat(64), origin, route: state.expectedRoute, topic: '读书' } }
 
-    if (request.body?.action === 'prepare') { return { principal: 'owner', version: 3 } }
+    if (request.body?.action === 'prepare') { return { review: reviewKey, principal: 'owner', version: 3 } }
 
     return article && state.version === '4' ? { state: 'linked', phone: 2, sequence: 8 } : { state: 'linked' }
   })
@@ -150,7 +151,7 @@ it.each(['metrics', 'receive'] as const)('recovers %s only by querying the confi
   const { dispatch, state } = phone
   state.version = '4'
   const counts = action === 'metrics'
-  const ready = counts ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { principal: 'owner', version: 3 }
+  const ready = counts ? { review: reviewKey, binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { review: reviewKey, principal: 'owner', version: 3 }
   dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('reply lost'))
     .mockResolvedValueOnce({ state: counts ? 'saved' : 'linked' })
   expect(await phone[action]()).toMatchObject({ kind: 'reference', message: expect.stringContaining(counts ? '已保存' : '已关联') })
@@ -167,7 +168,7 @@ it.each(['metrics', 'receive'] as const)('leaves %s pending when the old service
   state.version = '4'
 
   const ready = action === 'metrics'
-    ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { principal: 'owner', version: 3 }
+    ? { review: reviewKey, binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { review: reviewKey, principal: 'owner', version: 3 }
 
   dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unsupported'))
   expect((await phone[action]()).kind).toBe('error')
@@ -178,7 +179,7 @@ it.each(['metrics', 'receive'] as const)('leaves %s pending when the old service
 it('reports the phone counter limit only on a direct refusal', async () => {
   const { state, dispatch, metrics } = await fixture()
   state.version = '4'
-  const ready = { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
+  const ready = { review: reviewKey, binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
   dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce({ state: 'full' })
   expect(await metrics()).toMatchObject({ kind: 'reference', message: expect.stringContaining('20 条') })
   expect(dispatch).toHaveBeenCalledTimes(2)
@@ -216,7 +217,7 @@ it('takes the article digest only from a verified provider, never from renderer 
 
 it('checks a lost receipt once without another share or phone read', async () => {
   const { share, dispatch, state, confirmArticle } = await fixture(true)
-  const ready = { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
+  const ready = { review: reviewKey, binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
   dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('lost response'))
     .mockResolvedValueOnce({ state: 'linked', phone: 3, sequence: 100 })
   expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('手机 3 · 线索 100') })
@@ -231,7 +232,7 @@ it('checks a lost receipt once without another share or phone read', async () =>
 it.each([{ state: 'full' }, { state: 'linked' }, { state: 'waiting', phone: 1, sequence: 0 }])(
   'keeps a lost reply unresolved without a matching numbered receipt (%j)', async reply => {
     const { share, dispatch } = await fixture(true)
-    dispatch.mockResolvedValueOnce({ binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
+    dispatch.mockResolvedValueOnce({ review: reviewKey, binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
       .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(reply)
     expect(await share()).toMatchObject({ kind: 'error', message: expect.stringContaining('无法确认') })
     expect(dispatch.mock.calls.map(([request]) => request.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
@@ -240,7 +241,7 @@ it.each([{ state: 'full' }, { state: 'linked' }, { state: 'waiting', phone: 1, s
 
 it('does not send a receipt lookup after the window has lost ownership', async () => {
   const { share, dispatch, state } = await fixture(true)
-  dispatch.mockResolvedValueOnce({ binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
+  dispatch.mockResolvedValueOnce({ review: reviewKey, binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
     .mockImplementationOnce(async () => {
       state.active = false
       throw new Error('window closed')
@@ -251,7 +252,7 @@ it('does not send a receipt lookup after the window has lost ownership', async (
 
 it('distinguishes a full article list from a lost receipt without resending', async () => {
   const { share, dispatch } = await fixture(true)
-  const ready = { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
+  const ready = { review: reviewKey, binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
   dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce({ state: 'full' })
   expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('未登记') })
   expect(dispatch).toHaveBeenCalledTimes(2)
@@ -302,6 +303,15 @@ it('requires the second app version for articles and still accepts comment hando
   expect((await compatible.receive()).kind).toBe('reference')
 })
 
+it('stops on an older comment service before opening a native confirmation or reading a share', async () => {
+  const { receive, dispatch, state, confirmReference } = await fixture()
+  dispatch.mockResolvedValueOnce({ principal: 'owner', version: 3 })
+  expect((await receive()).kind).toBe('error')
+  expect(state.queries).toBe(0)
+  expect(confirmReference).not.toHaveBeenCalled()
+  expect(dispatch).toHaveBeenCalledOnce()
+})
+
 it('does not accept identifiers, endpoints or reference text over the USB renderer bridge', () => {
   const request = { ...base, ticket: randomUUID(), action: 'reference', scope }
   expect(usbRequest(request)).toEqual(request)
@@ -324,7 +334,7 @@ it('verifies the app before reading, prompts before recording and sends only typ
   expect(request.profile).toBe('work')
   expect(request.path).toBe('/api/plugins/operations/messages/phone-observations?business_id=' + scope.business + '&topic_id=' + scope.topic)
   expect(request.body).toEqual({ action: 'receive', principal: 'owner', post: 'post', comment: 'original',
-    account: scope.account, epoch: 5, version: 3, event: state.event, device: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    account: scope.account, epoch: 5, version: 3, review: reviewKey, event: state.event, device: expect.stringMatching(/^[a-f0-9]{64}$/) })
   expect(JSON.stringify(dispatch.mock.calls)).not.toContain(state.serial)
   expect(JSON.stringify(reply)).not.toContain(state.event)
 })

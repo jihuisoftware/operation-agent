@@ -59,6 +59,8 @@ def seed(store, enforce, receipts):
         ready = phone_metrics.handle(store, {**base, "action": "prepare"})
         share = dict(**base, action="receive", binding=ready["binding"], counts={"comments": count},
                      observed_ms=None, shared_ms=int(time.time() * 1000), age_ms=0)
+        if "review" in ready:
+            share["review"] = ready["review"]
         for _ in range(2):
             enforce(phone_metrics.handle(store, share)["state"] == "saved", "分享回放错误")
         if count == 99:

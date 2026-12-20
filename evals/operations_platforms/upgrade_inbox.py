@@ -36,6 +36,9 @@ def register(store, enforce):
     login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", worker="web", account_id="fixture"))
     event = dict(account=store.scope["account"], epoch=store.scope["run_epoch"], version=version,
                  device="c" * 64, principal="fixture", event=str(uuid4()), post="fixturepost", comment="fixturecomment")
+    ready = shared_inbox.handle(store, dict(account=event["account"], epoch=event["epoch"], action="prepare"))
+    if "review" in ready:
+        event["review"] = ready["review"]
     other = dict(event, event=str(uuid4()), device="d" * 64)
     for share in (event, other):
         enforce(shared_inbox.handle(store, dict(share, action="receipt")) == {"state": "unknown"}, "未登记就返回成功")

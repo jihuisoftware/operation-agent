@@ -17,6 +17,8 @@ def fill(store, scope, count):
     ready = phone_articles.handle(store, {**scope, "action": "prepare"})
     share = {**scope, "binding": ready["binding"], "route": ready["route"],
              "device": digest("capacity-fixture"), "origin": digest(ready["origin"])}
+    if "review" in ready:
+        share["review"] = ready["review"]
     if not 0 < count < 100:
         raise ValueError("需要为手机留出容量")
     prefix = f"{ready['origin']}/{ready['route']}/waiting-"

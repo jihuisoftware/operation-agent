@@ -28,7 +28,8 @@ def prepare(store, **changes):
 def record(store, **changes):
     body = prepare(store, **changes)
     target = send(store, body)
-    return {**body, "action": "receive", "binding": target["binding"], "counts": {"comments": 14, "likes": 0},
+    return {**body, "action": "receive", "binding": target["binding"], "review": target["review"],
+            "counts": {"comments": 14, "likes": 0},
             "shared_ms": int(time.time() * 1000) - 1000, "age_ms": 1000, "observed_ms": None}
 
 
@@ -90,6 +91,20 @@ def test_invalid_counter_clock_or_changed_context_is_rejected(topic, changes):
     with pytest.raises(ValueError):
         send(topic, {**record(topic), **changes})
     assert samples(topic, identity)["phone_shares"] == []
+
+
+def test_returning_to_the_same_topic_does_not_resurrect_the_counter_review(topic):
+    from plugins.operations.dashboard.workspace_api import selection
+
+    identity = web.publish(topic)
+    original = record(topic)
+    business = topic.scope["business_id"]
+    selection(topic.workspace.create("另一个主题", business=business))
+    selection({"business_id": business, "topic_id": topic.scope["id"]})
+    with pytest.raises(ValueError):
+        send(topic, original)
+    assert not samples(topic, identity)["phone_shares"]
+    assert send(topic, record(topic)) == {"state": "saved"}
 
 
 def test_capacity_is_not_proof_of_a_previous_save_and_reads_never_use_a_slot(topic):

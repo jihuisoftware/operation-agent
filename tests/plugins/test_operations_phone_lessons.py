@@ -37,6 +37,8 @@ def lesson(tmp_path, monkeypatch):
             fields = {**context, "site": page["id"], "action": action}
             if action == "recoveries":
                 fields["devices"] = {fields.pop("site"): fields.pop("device")}
+            elif action != "status" and "review" not in data:
+                fields["review"] = call("status", device=data.get("device", DEVICE), site=data.get("site", page["id"]))["review"]
             reply = client.post(base + "/phone-lesson", params=scope, json={**fields, **data})
             if code is None:
                 return reply.status_code, reply.json()
@@ -158,6 +160,57 @@ def test_web_board_card_is_atomic_and_independent_of_other_login(lesson):
     call("boardPhone", 400, **params)
     beta = _practice(call, "d" * 64, login="beta")
     assert call("boardWeb", **beta)["board"]["state"] == "saved"
+
+
+def test_old_practice_confirmation_and_claim_fail_after_another_window_changes_topic(lesson):
+    from plugins.operations.dashboard.workspace_api import selection
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    params = _practice(call)
+    directory = Workspaces()
+    store = directory.store()
+    business = store.scope["business_id"]
+    peer = directory.create("另一主题", business=business)
+
+    def switch_back():
+        selection(peer)
+        selection({"business_id": business, "topic_id": store.scope["id"]})
+
+    initial = call("status")
+    switch_back()
+    call("boardWeb", 400, **params, review=initial["review"])
+    claim = call("boardPhone", **params)
+    switch_back()
+    guard = {**params, "sample": {**params["sample"], "claim": claim["claim"]}}
+    call("boardGuard", 400, **guard)
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM write_permits").fetchone()
+
+
+def test_after_grant_switching_requires_fresh_review_of_the_original_receipt(lesson):
+    from plugins.operations.dashboard.workspace_api import selection
+    from plugins.operations.workspaces import Workspaces
+
+    call, _ = lesson
+    params = _practice(call)
+    review = call("status")["review"]
+    claim = call("boardPhone", **params)["claim"]
+    guard = {**params, "sample": {**params["sample"], "claim": claim}}
+    permit = call("boardGuard", **guard)["permit"]["id"]
+    receipt = {**params, "sample": {**params["sample"], "phase": "saved", "permit": permit}}
+    directory = Workspaces()
+    store = directory.store()
+    business = store.scope["business_id"]
+    selection(directory.create("另一主题", business=business))
+    selection({"business_id": business, "topic_id": store.scope["id"]})
+    call("boardReceipt", 400, review=review, **receipt)
+    assert call("status")["board"]["state"] == "pending"
+    call("boardGuard", 400, **guard)
+    assert call("boardReceipt", **receipt)["board"]["state"] == "saved"
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM write_receipts").fetchone()[0] == 1
 
 
 def test_phone_takeover_between_board_claim_and_guard_stops_delivery(lesson):

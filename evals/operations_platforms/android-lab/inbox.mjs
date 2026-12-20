@@ -27,13 +27,14 @@ const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', `
 import json, sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
-from plugins.operations.dashboard.workspace_api import scope_dependency
+from plugins.operations.dashboard.workspace_api import scope_dependency, router as workspace
 from plugins.operations.dashboard.message_api import router
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import login_status, messages, message_review, workflow
 from plugins.operations.notification_intake import _normalize
 app = FastAPI()
 app.include_router(router, prefix='/api/plugins/operations', dependencies=[Depends(scope_dependency)])
+app.include_router(workspace, prefix='/api/plugins/operations', dependencies=[Depends(scope_dependency)])
 store=Workspaces().store()
 scope=store.scope
 version,policy=store.policy()
@@ -47,7 +48,17 @@ print(json.dumps(dict(business=scope["business_id"],topic=scope["id"],account=sc
 with TestClient(app) as client:
     for line in sys.stdin:
         req=json.loads(line)
-        if "web" in req:
+        if "switch" in req:
+            other=store.workspace.create("窗口切换",business=scope["business_id"])
+            for selected in (other,dict(business_id=scope["business_id"],topic_id=scope["id"])):
+                client.put("/api/plugins/operations/workspaces/selection",json=selected).raise_for_status()
+            print(json.dumps([200,True]))
+        elif "checkEmpty" in req:
+            with store.connection() as db:
+                for table in ("directory.phone_comment_events","directory.phone_comment_refs","commands","actions"):
+                    assert not db.execute("SELECT 1 FROM "+table).fetchone()
+            print(json.dumps([200,True]))
+        elif "web" in req:
             items=_normalize("reply",[req["web"]])
             messages.read_items(store,"reply","fixture",items,auto=False,day="2026-12-19")
             print(json.dumps([200,True]))
@@ -84,13 +95,26 @@ async function request(data) {
   return result
 }
 const receipts = lostReceipts()
+let switching = process.argv.includes('--switch-review')
+const rejected = []
 const caller = {
   id: 42, current: () => true, confirm: async () => true,
-  confirmReference: async review => review.digest === sha && review.principal === 'fixture',
+  confirmReference: async review => {
+    if (switching && review.post) await request({ switch: true })
+    return review.digest === sha && review.principal === 'fixture'
+  },
   dispatch: async (req, connection) => {
     assert.equal(connection, 'local')
     assert.ok(!JSON.stringify(req).includes(serial))
     assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
+    if (switching && req.body.action !== 'prepare') {
+      python.stdin.write(JSON.stringify(req) + '\n')
+      const [code, result] = await receive()
+      assert.equal(code, 400)
+      assert.match(result.detail, /重新核对手机操作/)
+      rejected.push(req.body.action)
+      throw new Error('Stale review')
+    }
     return receipts.deliver(req, await request(req))
   }
 }
@@ -121,6 +145,19 @@ try {
   const scope = await receive()
   const sourcePages = new Map()
   await adb('shell', 'wm', 'density', '160')
+  if (switching) {
+    await share('post0', 'comment0')
+    const ticket = (await invoke('list')).devices[0].ticket
+    await invoke('open', { ticket })
+    const input = usbRequest({ connectionId: 'local', profile: 'lab', action: 'reference', scope, ticket })
+    const reply = await session.invoke(caller, input)
+    assert.equal(reply.kind, 'error')
+    assert.deepEqual(rejected, ['receive', 'receipt'])
+    assert.equal(await request({ checkEmpty: true }), true)
+    switching = false
+    await tap('停止并清空')
+    console.log('Topic switched during confirmation: no new phone reference, event, command or reply')
+  }
   for (const [post, comment, order] of [['post1', 'comment1', 'phone'], ['post2', 'comment2', 'web'], ['post3', '', 'manual']]) {
     const dom = new JSDOM('<div class="tabs-content-container"><div class="container" note-id="' + post + '" data-comment-id="' + comment + '">' +
       '<div class="user-info"><a href="/user/profile/user">访客</a></div><div class="interaction-hint"><span>评论了你的笔记</span></div>' +

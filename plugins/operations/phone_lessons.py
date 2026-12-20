@@ -3,6 +3,7 @@ import json
 import re
 import uuid
 
+from . import phone_review
 from .business_run import active
 from .execution import lesson_board
 from .manual_platforms import learning_origin, selected_topic
@@ -140,6 +141,8 @@ def _validate(db, body):
     if not isinstance(action, str) or action not in _FIELDS:
         raise ValueError("未知教学操作")
     fields = _BASE | _FIELDS[action]
+    if action != "status":
+        fields.add("review")
     if action == "bind" and _application(body.get("app"))["package"] == LAB:
         fields.add("sample")
     if (set(body) != fields or not _matches(_DIGEST, body.get("device"))
@@ -162,7 +165,12 @@ def handle(store, body):
         row = db.execute("""SELECT revision,data FROM directory.phone_lessons
                          WHERE topic=? AND account=? AND site=? AND device=?""", key).fetchone()
         lesson, revision = (json.loads(row["data"]), row["revision"]) if row else ({}, 0)
+        review = phone_review.stamp(store, db, "lesson", body["site"], body["device"], origin)
         extra = {}
+        if body["action"] == "status":
+            extra["review"] = review
+        else:
+            phone_review.require(body, review)
         if body["action"] != "status" and (type(body["revision"]) is not int or body["revision"] != revision):
             raise ValueError("已有更新的教学记录，请刷新")
         if body["action"] in lesson_board.ACTIONS:

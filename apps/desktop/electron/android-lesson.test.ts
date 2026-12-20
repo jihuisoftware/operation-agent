@@ -114,7 +114,7 @@ function fixture() {
 
     if (body?.action === 'bind') { state.stage = 'linked'; state.revision++; state.app = body.app as PhoneApp }
 
-    return { origin: 'https://coast.example.org', permission: 'none',
+    return { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64),
       blocked: state.takeover && body?.action === 'status' && state.stage === 'pending', app: state.stage === 'none' ? undefined : state.app,
       login: 'alpha', stage: state.stage, revision: state.revision, mode: 'title' }
   })
@@ -195,7 +195,7 @@ it.each(['already', 'concurrent', 'lost', 'web'])('reads the same card on %s wit
   state.stage = 'verified'
   state.phase = 'ready'
 
-  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+  const initial = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
     app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
 
   const board = { state: mode === 'web' ? 'saved' : 'pending', card: 'q2', owner: mode === 'lost',
@@ -222,7 +222,7 @@ it.each(['already', 'concurrent', 'lost', 'web'])('reads the same card on %s wit
 it('shows an already reconciled phone receipt without touching the phone again', async () => {
   const { state, connect, dispatch, confirmLesson } = fixture()
 
-  const latest = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+  const latest = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
     app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title',
     board: { state: 'saved', card: 'q2', owner: true, surface: 'phone' } }
 
@@ -239,7 +239,7 @@ it.each(['login', 'origin', 'revision', 'card', 'app', 'blocked', 'ready'])('ref
   state.version = '2'
   state.phase = 'ready'
 
-  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+  const initial = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
     app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
 
   const board = { state: 'saved', card: 'q2', owner: false, surface: 'phone' }
@@ -261,7 +261,7 @@ it.each(['mismatch', 'expired', 'cancel', 'takeover'])('keeps the board closed o
   state.phase = 'ready'
   const claim = 'c'.repeat(32)
 
-  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false,
+  const initial = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
     app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
 
   if (fault === 'cancel') { confirmLesson.mockResolvedValue(false) }
@@ -321,6 +321,22 @@ it('never invokes a provider for an ordinary foreground package', async () => {
   state.digest = 'e'.repeat(64)
   expect((await invoke('recheck')).kind).toBe('error')
   expect(run.mock.calls.some(([args]) => args[3] === 'content')).toBe(false)
+})
+
+it('keeps a trial pending if topic selection changed after reserving it', async () => {
+  const { state, connect, dispatch } = fixture()
+
+  const initial = { origin: 'https://coast.example.org', permission: 'none', blocked: false, app,
+    mode: 'title', login: 'alpha', stage: 'candidate', revision: 2, review: 'a'.repeat(64) }
+
+  const pending = { ...initial, stage: 'pending', revision: 3 }
+  dispatch.mockResolvedValueOnce(initial).mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...pending, review: 'b'.repeat(64) })
+  const result = await (await connect())('begin')
+  expect(state.calls).toBe(0)
+  expect(result).toMatchObject({ kind: 'lesson', state: { stage: 'pending' } })
+  expect(dispatch.mock.calls[1][0].body?.review).toBe(initial.review)
+  expect(JSON.stringify(result)).not.toContain(initial.review)
 })
 
 it('stops before a trial if the account changes hands after the reservation', async () => {

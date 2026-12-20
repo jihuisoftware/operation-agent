@@ -16,6 +16,9 @@ def call(store, base, operation, revision=None, data=None):
     from plugins.operations.phone_lessons import handle
     body = {**base, "action": operation}
     if revision is not None:
+        status = handle(store, {**base, "action": "status"})
+        if "review" in status:
+            body["review"] = status["review"]
         body.update(revision=revision, app=APP, sample=data)
     return handle(store, body)
 

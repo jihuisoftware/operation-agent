@@ -11,7 +11,7 @@ import { exercisePair } from './dual-board.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const [sdk, localApk, mode = 'title', board] = process.argv.slice(2)
-if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone'].includes(board) && mode !== 'search')
+if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone', 'switch'].includes(board) && mode !== 'search')
 const dual = board?.startsWith('duo-')
 if (dual) assert.equal(mode, 'title')
 const plan = {
@@ -63,8 +63,13 @@ with TestClient(app) as client:
             if not req["webFirst"]:
                 web_response=submit(web)
             print(json.dumps([*phones, web_response]))
+        elif "reselect" in req:
+            other = directory.create("演练切换", business=scope["business_id"])
+            for selected in (other,dict(business_id=scope["business_id"],topic_id=scope["id"])):
+                client.put("/api/plugins/operations/workspaces/selection",json=selected).raise_for_status()
+            print(json.dumps(True))
         elif "inspect" in req:
-            with directory.store().connection() as db:
+            with directory.store(scope["business_id"],scope["id"]).connection() as db:
                 def count(table):
                     return db.execute("SELECT count(*) FROM "+table).fetchone()[0]
                 print(json.dumps([count(table) for table in ("directory.lesson_board","write_permits",
@@ -102,6 +107,10 @@ async function exerciseOne(scope, site) {
       python.stdin.write(JSON.stringify(req) + '\n')
       const [status, data] = await receive()
       assert.equal(status, 200, JSON.stringify(data))
+      if (req.body.action === 'begin' && board === 'switch') {
+        python.stdin.write(JSON.stringify({ reselect: true }) + '\n')
+        assert.equal(await receive(), true)
+      }
       if (req.body.action === 'boardGuard') {
         assert.equal(data.permit.attempt_id, req.body.sample.claim)
         permits++
@@ -133,7 +142,7 @@ async function exerciseOne(scope, site) {
     const result = await invoke('lesson', { ticket, scope, lesson: { site, revision, operation } })
     assert.equal(result.state?.stage, stage, JSON.stringify(result))
     console.log(operation, stage, result.state.mode || '')
-    assert.doesNotMatch(JSON.stringify(result), /"permit"|"nonce"|"digest"|"attempt_id"|"claim"/)
+    assert.doesNotMatch(JSON.stringify(result), /"permit"|"nonce"|"digest"|"attempt_id"|"claim"|"review"/)
     return result.state.board
   }
   const pending = async kind => {
@@ -146,6 +155,16 @@ async function exerciseOne(scope, site) {
   await tap('海岸', '搜索', ...plan.fill, '向电脑展示这次示范')
   await lesson('sample', 1, 'candidate')
   await tap('书店', plan.allow)
+  if (board === 'switch') {
+    await lesson('begin', 2, 'pending')
+    await pending('trial')
+    assert.equal(trialCount(), 0)
+    python.stdin.write(JSON.stringify({ inspect: true }) + '\n')
+    assert.deepEqual(await receive(), [0, 0, 0, 0, 0, 0, 0])
+    assert.equal((await invoke('close', { ticket })).kind, 'closed')
+    console.log('Topic switched away and back after reservation: no Android trial, permit or delivery')
+    return
+  }
   if (mode === 'summary') {
     await lesson('begin', 2, 'pending')
     await pending('trial')

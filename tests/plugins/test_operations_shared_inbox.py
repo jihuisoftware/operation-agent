@@ -39,6 +39,8 @@ def inbox(tmp_path, monkeypatch):
         body = {"epoch": store.scope["run_epoch"], "account": store.scope["account"], "action": "receive",
                 "version": store.policy()[0], "principal": ACCOUNT, "device": DEVICE, "event": str(uuid.uuid4()),
                 "post": POST, "comment": COMMENT}
+        prepare = dict(account=body["account"], epoch=body["epoch"], action="prepare")
+        body["review"] = client.post(route, params=scope, json=prepare).json()["review"]
 
         def send(code=200, **extra):
             response = client.post(route, params=scope, json={**body, **extra})
@@ -180,11 +182,23 @@ def test_an_untyped_row_cannot_move_a_verified_comment_to_another_post(inbox):
     assert messages.detail(store, row["id"])["revision"] == row["revision"]
 
 
+def test_returning_to_the_same_topic_does_not_resurrect_a_comment_confirmation(inbox):
+    store, send, listing, client, route, scope, body = inbox
+    other = store.workspace.create("切换目标", business=scope["business_id"])
+    for selected in (other, scope):
+        assert client.put("/api/plugins/operations/workspaces/selection", json=selected).status_code == 200
+    send(code=400)
+    send(action="receipt", code=400)
+    assert not listing()
+    fresh = client.post(route, params=scope, json=dict(action="prepare", account=body["account"], epoch=body["epoch"])).json()
+    assert send(review=fresh["review"])["state"] == "waiting"
+
+
 def test_scope_and_approval_are_rechecked_before_receipt(inbox):
     store, send, listing, client, route, scope, body = inbox
     prepare = {key: body[key] for key in ("account", "epoch")}
     assert client.post(route, params=scope, json={**prepare, "action": "prepare"}).json() == {
-        "version": body["version"], "principal": ACCOUNT}
+        "version": body["version"], "principal": ACCOUNT, "review": body["review"]}
     from plugins.operations.readiness import takeover
     takeover(store, "viewer", True)
     send(code=400)

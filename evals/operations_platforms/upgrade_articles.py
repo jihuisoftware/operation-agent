@@ -56,10 +56,12 @@ def create(store, prefix):
     from plugins.operations import phone_articles
     call, key, scope = learn(store, prefix)
     path = prefix + PATH
-    binding = phone_articles.handle(store, {**scope, "action": "prepare"})["binding"]
-    share = {**scope, "action": "receive", "binding": binding, "device": digest("test-device"),
+    ready = phone_articles.handle(store, {**scope, "action": "prepare"})
+    share = {**scope, "action": "receive", "binding": ready["binding"], "device": digest("test-device"),
              "event": str(uuid4()), "origin": digest(ORIGIN), "address": digest(ORIGIN + path),
              "route": (prefix + "/post").lstrip("/")}
+    if "review" in ready:
+        share["review"] = ready["review"]
     if phone_articles.handle(store, share)["state"] != "waiting":
         raise RuntimeError("未保存正文前线索状态异常")
     token = call("article_begin", mode="read", path=path, search=key)["attempt"]

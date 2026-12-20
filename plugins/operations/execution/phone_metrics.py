@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 
+from .. import phone_review
 from ..policy import now_iso
 from . import publication_metrics
 
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS phone_metric_shares(
 CREATE INDEX IF NOT EXISTS phone_metrics_by_publication ON phone_metric_shares(topic,account,publication,note);
 """
 BASE = {"action", "account", "epoch", "note", "device", "event"}
-SAMPLE = {"binding", "shared_ms", "age_ms", "observed_ms", "counts"}
+SAMPLE = {"binding", "shared_ms", "age_ms", "observed_ms", "counts", "review"}
 INVALID = "请核对原帖、当前账号和主题，再重新分享"
 CLOCK = "手机时间偏差较大或分享已过期，请核对两端时间后重新分享"
 
@@ -59,6 +60,7 @@ def _prepare(store, db, body):
     stamp = [str(store.workspace.root), identity, payload, body["device"], body["event"],
              revision(db, "binding", store.scope["business_id"]), revision(db, "login", body["account"])]
     return identity, {"binding": _digest(json.dumps(stamp, sort_keys=True)),
+                      "review": phone_review.stamp(store, db, "metrics", identity, body["device"], body["event"]),
                       "topic": store.scope["name"], "principal": payload["account_id"]}
 
 
@@ -104,6 +106,7 @@ def handle(store, body):
         identity, review = _prepare(store, db, body)
         if body["action"] == "prepare":
             return review
+        phone_review.require(body, review["review"])
         return _share(store, db, body, identity, review["binding"])
 
 

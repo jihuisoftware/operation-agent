@@ -58,6 +58,17 @@ adb -P 17431 kill-server
 - 桌面生产代码不列出模拟器。验收脚本模拟 USB 枚举和确认回复，将传输路由到指定模拟器，实际运行主进程会话、ADB 读取、安装包与前台识别、教学场应用、私有路由和隔离工作区数据库。使用 FastAPI TestClient，不启动 Gateway。它没有验证物理连接、实际 Mac 确认弹窗、桌面窗口焦点或第三方 App 兼容性。
 - [教学接口](LessonProvider.java)只对 Android shell 提供固定投影、一次性试跑和经确认的本地练习卡保存，校验调用方及前台状态。试跑的操作名和一次性编号受限。产品代码不使用测试脚本里的控件树转储或点击坐标。参考 Android 的 [ContentProvider 权限说明](https://developer.android.com/guide/topics/providers/content-provider-creating)、[包清单输出](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)、[content 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/content/src/com/android/commands/content/Content.java)和[模拟器命令行参数](https://developer.android.com/studio/run/emulator-commandline)。
 
+## 确认期间切换主题
+
+使用上文已核对的专用模拟器。分别装好教学场和收件应用，把 `APK` 和 `INBOX` 设为各自的本机路径。以下两条命令只需要第一台模拟器。
+
+```sh
+node evals/operations_platforms/android-lab/exercise.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" title switch
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --switch-review --lose-receipts
+```
+
+第一条在试跑预约后、调用手机前，用私有接口切换主题再切回。预期手机试跑调用、存卡、写入许可和外部命令均为零，原预约保留待核对。第二条在最终评论确认期间执行同样的切换。旧请求和它的自动回执查询都应被拒绝，数据库中没有新分享、动作或命令。之后三条独立的新分享另做丢包验证。窗口切换和点击确认由夹具模拟。
+
 ## 同一窗口连接两台模拟器
 
 先按上文启动 OPLessonATD 和专用 ADB，保留端口 5678、5679 给第二台。部分镜像的默认硬件序列号相同，第二台要用模拟器参数指定独立身份。产品侧仍按实际设备标识排他，脚本发现相同标识时拒绝继续。

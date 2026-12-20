@@ -32,7 +32,7 @@ def api(lesson, action="list", code=200, **values):
 def record(lesson, **values):
     grant = api(lesson, "prepare")
     assert grant["origin"] == ORIGIN and grant["route"] == "post"
-    return {"binding": grant["binding"], "event": str(uuid4()), "device": "b" * 64,
+    return {"binding": grant["binding"], "review": grant["review"], "event": str(uuid4()), "device": "b" * 64,
             "origin": digest(ORIGIN), "route": "post", "address": digest(ORIGIN + articles.PATH), **values}
 
 
@@ -52,7 +52,7 @@ def test_same_article_number_in_another_language_never_confirms_or_links(lesson)
         articles.inspect_page(call, link, "/ja/post/" + item, mode="trial")
     grant = api(lesson, "prepare")
     assert grant["route"] == "ja/post"
-    body = {"event": str(uuid4()), "binding": grant["binding"], "origin": digest(ORIGIN),
+    body = {"event": str(uuid4()), "binding": grant["binding"], "review": grant["review"], "origin": digest(ORIGIN),
             "address": digest(ORIGIN + path), "device": "c" * 64, "route": grant["route"]}
     api(lesson, "receive", code=400, **{**body, "route": "ko/post"})
     assert api(lesson, "receive", **body)["state"] == "waiting"
@@ -260,6 +260,22 @@ def test_withdrawn_event_cannot_return_after_forgetting_and_reteaching(lesson):
     assert not api(lesson)["items"]
     assert api(lesson, "receive", **record(lesson))["state"] == "waiting"
     assert not store.objects("source")
+
+
+def test_switch_invalidates_an_open_review_but_keeps_previously_accepted_article_links(lesson):
+    call, store, link = articles.verified(lesson)
+    first, pending = record(lesson), record(lesson)
+    assert api(lesson, "receive", **first)["state"] == "waiting"
+    key = save(call, link)
+    _, _, _, client, base, scope = lesson
+    peer = store.workspace.create("其他主题", business=scope["business_id"])
+    for selected in (peer, scope):
+        assert client.put(base + "/selection", json=selected).status_code == 200
+    api(lesson, "receive", code=400, **pending)
+    api(lesson, "receipt", code=400, **first)
+    assert source_library.detail(store, key)["phone_links"]["shares"] == 1
+    assert api(lesson, "receive", **record(lesson, event=first["event"]))["sequence"] == 1
+    assert api(lesson, "receive", **record(lesson))["sequence"] == 2
 
 
 def test_login_round_trip_expires_prior_consent_without_reviving_it(lesson):
