@@ -8,6 +8,32 @@ interface Props {
   latest?: boolean
 }
 
+export interface SampleRange {
+  first: string
+  last: string
+}
+
+function localTime(iso: string) {
+  const instant = new Date(iso)
+
+  return <time dateTime={iso}>{instant.toLocaleString('zh-CN', { timeZoneName: 'short' })}</time>
+}
+
+export function TrialTimes({ times }: { times?: SampleRange | null }) {
+  if (times === null) {return <span>仅按经营日期核对</span>}
+
+  if (!times || !(Date.parse(times.first) <= Date.parse(times.last))) {
+    return <span>历史记录未保留采样时刻</span>
+  }
+
+  return (
+    <span>
+      采样时刻 · {localTime(times.first)}
+      {times.first !== times.last && <> 至 {localTime(times.last)}</>}
+    </span>
+  )
+}
+
 export function SampleTime({ sample, latest }: Props) {
   if (!sample?.observed_at) {return null}
   const instant = new Date(sample.observed_at)
@@ -18,7 +44,7 @@ export function SampleTime({ sample, latest }: Props) {
 
   return (
     <span className="block text-xs text-muted-foreground">
-      {latest ? '最近采样' : '采样'} · {source} <time dateTime={sample.observed_at}>{instant.toLocaleString('zh-CN', { timeZoneName: 'short' })}</time>
+      {latest ? '最近采样' : '采样'} · {source} {localTime(sample.observed_at)}
     </span>
   )
 }

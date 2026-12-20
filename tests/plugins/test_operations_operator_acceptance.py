@@ -192,7 +192,8 @@ def test_pilot_quota_and_notification_delivery(shop):
     assert trials.choose(shop, later, trials_list)["id"] == "b"
 
 
-def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_path):
+@pytest.mark.parametrize("overlap", [False, True])
+def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_path, overlap):
     from plugins.operations.operator_experiments import lessons
 
     version, policy = shop.policy()
@@ -247,6 +248,8 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
                     "definition": "一周咨询",
                     "account_id": "me",
                     "window_hours": 168,
+                    **({"observed_at": after(n) + ("T15:00:00Z" if n == 7 else "T14:59:59Z")}
+                       if overlap else {}),
                     "content_id": key,
                     "platform": "xiaohongshu",
                     "unit": "次",
@@ -268,6 +271,14 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
                 }
             ],
         )
+    if overlap:
+        assert not lessons(shop, after(15))
+        assert due[0]["comparisons"] == []
+        with shop.workspace.connection() as db:
+            reviewed, = operator_memory.records(db, shop.scope["business_id"], "experience")
+        assert reviewed["guidance"] == "observe" and len(reviewed["observations"]) == 1
+        assert "重叠" in reviewed["conclusion"] and not reviewed["metric_ids"]
+        return
     (lesson,) = lessons(shop, after(15))
     assert lesson["guidance"] == "avoid"
     assert all(r["window_hours"] == 168 and r["samples"] == [1, 1] for r in lesson["observations"])

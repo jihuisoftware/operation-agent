@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .collection_validation import canonical_url
 from .metric_samples import Sample, fields, instant
+from .trial_periods import Period, period
 
 
 class Basis(NamedTuple):
@@ -131,41 +132,20 @@ def daily(rows):
     return [s.row for group in groups.values() for s in group.subjects() if not s.conflict]
 
 
-def independent(days, previous, hours):
-    """Only whole operating dates are known. Never compare overlapping rolling periods."""
-    if not previous:
-        return True
-    gap = date.fromisoformat(min(days)) - date.fromisoformat(previous[-1]["day"])
-    return gap.days > 0 and gap.days * 24 >= hours
-
-
-def comparable_sample(group, measures, trial, previous, day):
+def comparable_sample(group, measures, trial, previous, day) -> Period | None:
     ids = group["observed"] + group["controls"]
     if not group["observed"] or not group["controls"] or any(k not in measures for k in ids):
-        return False
+        return None
     current = [measures[k] for k in ids]
     key = basis(current[0])
     if not key or key.name != trial["metric"] or any(group.get(k) != value for k, value in key._asdict().items()
                                                      if k != "name"):
-        return False
+        return None
     readings = Readings()
     for row in current:
         if basis(row) != key or not trial["start"] <= (row.get("day") or "") <= day:
-            return False
+            return None
         readings.add(row)
-    days = [r["day"] for r in current]
-    available = (date.fromisoformat(min(days)) - date.fromisoformat(trial["start"])).days + 1
-    return (len(readings.valid) == len(ids) and available * 24 >= key.window_hours
-            and independent(days, previous, key.window_hours))
-
-
-def consistent(observations):
-    if len(observations) < 2:
-        return False
-    first, second = observations[-2:]
-    hours = first.get("window_hours")
-    if type(hours) is not int or hours <= 0 or not first.get("account_id") or not first.get("platform"):
-        return False
-    dimensions = ("result", "unit", "definition", "platform", "account_id", "window_hours")
-    return (all(first.get(k) == second.get(k) for k in dimensions)
-            and independent([second["day"]], [first], hours))
+    if len(readings.valid) != len(ids):
+        return None
+    return period(current, previous, key.window_hours, trial["start"])

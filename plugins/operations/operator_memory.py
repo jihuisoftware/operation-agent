@@ -85,6 +85,7 @@ def retrieve(store, day, query, *, platform=""):
     if not store.workspace or store.workspace.blocked(store.scope):
         return []
     from .learning.index import candidates
+    from .trial_periods import verified
 
     keywords = terms(query)
     for group in (("配色","色彩","颜色"),("排版","版式","布局"),("回访","复访"),("用户提问","顾客咨询","客户问题"),("口吻","语气","表达风格")):
@@ -123,7 +124,7 @@ def retrieve(store, day, query, *, platform=""):
             or row.get("trial_day") == day
         ):
             source = provenance(row, day)
-            if row.get("guidance") == "avoid" and row["category"] != "长期偏好":
+            if row.get("guidance") == "avoid" and row["category"] != "长期偏好" and verified(row):
                 continue
             matches.append(
                 (score * source["weight"] + source["weight"], {**row, **source})

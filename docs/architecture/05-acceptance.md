@@ -26,7 +26,7 @@
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [账号轮询矩阵](../../evals/operations_platforms/poll-results.json)覆盖 1、4、8 主题及 1、2、3 客户端。[轻量包 HTTP 验证](../../evals/operations_platforms/README.md#轻量包内的-http-轮询)中，三客户端轮询八主题，1,120 轮负载下其余七个主题各完成 70 条命令，最长等待八轮。 | 三台物理终端、跨主机网络、后台任务同时运行及长时间写锁争用。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。搜索试跑的新反馈在生成期间到达时，过时的改排也不会写入。 | 实际业务中的建议有效性与纠正次数。 |
-| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
+| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。[试验复盘](../../tests/plugins/test_operations_operator_acceptance.py)验证两个 168 小时观察期只重叠一秒也不能产生改排建议。[跨时区与重启验证](../../tests/plugins/test_operations_metric_windows.py)覆盖恰好满期、时刻不全、旧记录缺字段和保留人工选择。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
 
 ## 公开正文教学验收

@@ -114,6 +114,7 @@ def decision_pass(store, policy, day, *, initial):
                     "review_on",
                     "experiment",
                     "comparisons",
+                    "timing_note",
                     "trial_subjects",
                     "platform",
                 )

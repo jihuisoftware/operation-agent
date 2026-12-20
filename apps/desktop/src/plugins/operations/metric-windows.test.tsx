@@ -1,13 +1,35 @@
+import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { BusinessDirection } from './business-direction'
+import { ExperienceEntry } from './experience-entry'
 import { TrialRecord } from './trial-record'
 
 afterEach(cleanup)
 
 const draft = { id: 'draft', topic_id: 'topic', day: '2026-12-10', title: '活动指南', platform: '论坛',
   account: '人工发布', revision: 0, body: '正文', trial_started: '2026-12-10T08:00:00Z' }
+
+it('distinguishes historical, date-only and timed trial evidence from the review date', () => {
+  const base = { definition: '有效咨询', unit: '次', value: 2, baseline: 1, window_hours: 24 }
+  const first = '2026-12-10T15:00:00Z'
+  const last = '2026-12-10T16:00:01Z'
+
+  const row = { ...draft, created: draft.trial_started, category: '内容实验', statement: '换成问句标题',
+    status: 'observing', assets: [], evidence: [], observations: [
+      { ...base, day: '2026-11-27' },
+      { ...base, day: '2026-12-04', sample_times: null },
+      { ...base, day: '2026-12-11', sample_times: { first, last } },
+      { ...base, day: '2026-12-18', sample_times: { first: '2026-12-17T14:00:00Z', last: '2026-12-17T14:00:00Z' } }
+    ] }
+
+  const { container } = render(<ExperienceEntry change={vi.fn()} ctx={{} as PluginContext} row={row} />)
+  expect(screen.getByText('历史记录未保留采样时刻')).toBeTruthy()
+  expect(screen.getByText('仅按经营日期核对')).toBeTruthy()
+  expect(Array.from(container.querySelectorAll('time'), el => el.dateTime)).toEqual([first, last, '2026-12-17T14:00:00Z'])
+  expect(screen.getByText(/复盘于 2026-12-11/)).toBeTruthy()
+})
 
 it('binds the publication to an account and collects the observation length independently of its definition', () => {
   const change = vi.fn(async () => {})

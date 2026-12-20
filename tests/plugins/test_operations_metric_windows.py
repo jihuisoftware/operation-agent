@@ -107,6 +107,39 @@ def test_experiment_requires_disjoint_periods_and_consistent_durations_before_gu
     assert row["observations"][-1]["samples"] == [1, 1]
 
 
+def timed_comparison(row, day, clocks, *, hours=24):
+    points = {}
+    for key, clock in zip(("observed", "control"), clocks, strict=True):
+        reading = metric(key, 7 if key == "observed" else 0, id=f"{day}-{key}", day=day,
+                         window_hours=hours, observed_at=clock)
+        points[reading["id"]] = reading
+    group = {"observed": [f"{day}-observed"], "controls": [f"{day}-control"], "platform": "forum",
+             "unit": "次", "account_id": "store", "definition": "有效新客咨询", "window_hours": hours}
+    trial = {"start": "2026-11-01", "metric": "有效咨询", **row.get("experiment", {})}
+    return operator_experiments.record_outcome(row, {"experiment": trial, "comparisons": [group]}, points, day)
+
+
+def test_trial_window_uses_latest_previous_and_earliest_current_end_across_timezones():
+    row = {"observations": []}
+    assert timed_comparison(row, "2026-12-11", ["2026-12-11T10:00:00Z", "2026-12-11T23:00:00+08:00"])
+    assert not timed_comparison(row, "2026-12-12", ["2026-12-12T14:59:59Z", "2026-12-12T16:00:00Z"])
+    assert len(row["observations"]) == 1 and row["guidance"] == "observe"
+    assert timed_comparison(row, "2026-12-12", ["2026-12-12T23:00:00+08:00", "2026-12-12T16:00:00Z"])
+    assert row["guidance"] == "prefer"
+    assert row["observations"][-1]["sample_times"] == {
+        "first": "2026-12-12T15:00:00Z", "last": "2026-12-12T16:00:00Z"}
+
+
+def test_partial_sample_times_and_mixed_precision_cannot_turn_one_result_into_advice():
+    row = {"observations": []}
+    assert timed_comparison(row, "2026-12-10", [None, None])
+    assert not timed_comparison(row, "2026-12-11", [None, "2026-12-11T11:00:00Z"])
+    assert timed_comparison(row, "2026-12-12", ["2026-12-12T11:00:00Z"] * 2)
+    assert row["guidance"] == "observe"
+    assert timed_comparison(row, "2026-12-13", ["2026-12-13T11:00:00Z"] * 2)
+    assert row["guidance"] == "prefer"
+
+
 def test_two_public_links_to_the_same_post_are_one_subject():
     store = Store()
     post = "a" * 24
@@ -149,6 +182,41 @@ def test_legacy_advice_missing_verifiable_duration_is_not_reactivated():
     with store.workspace.connection() as db:
         save(db, store.scope["business_id"], "experience", old)
     assert operator_experiments.lessons(store, DAY) == []
+
+
+@pytest.mark.parametrize(("times", "valid"), [
+    pytest.param(None, False, id="legacy"),
+    pytest.param({"first": "2026-12-11T10:00:00Z", "last": "2026-12-11T22:00:01Z"}, False, id="overlap"),
+    pytest.param({"first": "2026-12-11T15:00:00Z", "last": "2026-12-11T11:00:00Z"}, False, id="reversed"),
+    pytest.param({"first": "2026-12-11T10:00:00Z"}, False, id="incomplete"),
+    pytest.param({"first": "2026-12-11T10:00:00Z", "last": "2026-12-11T22:00:00Z"}, True, id="exact"),
+])
+def test_reopen_verifies_saved_trial_dates_before_planning_without_changing_user_choice(times, valid):
+    from plugins.operations import operator_memory, operator_plan
+
+    store = Store()
+    business = store.scope["business_id"]
+    row = {"id": "saved", "topic_id": store.scope["id"], "status": "adopted", "category": "内容实验",
+           "platform": "forum", "statement": "标题改成问句", "evidence": [], "assets": [], "revision": 1,
+           "last_review": "2026-12-12", "experiment": {"variable": "标题", "metric": "有效咨询", "direction": "lower"}}
+    for day in ("2026-12-11", "2026-12-12"):
+        assert timed_comparison(row, day, [day + "T10:00:00Z", day + "T11:00:00Z"], hours=12)
+    assert row["guidance"] == "avoid"
+    samples = row["observations"]
+    if times is None:
+        for sample in samples:
+            del sample["sample_times"]
+    else:
+        samples[0]["sample_times"] = times
+    with store.workspace.connection() as db:
+        operator_memory.save(db, business, "experience", row)
+    assert bool(operator_experiments.lessons(store, DAY)) == valid
+    visible, = operator_plan.snapshot(store.workspace, business, DAY)["experiences"]
+    assert visible["guidance"] == ("avoid" if valid else "observe")
+    assert visible["status"] == "adopted"
+    assert bool(operator_memory.retrieve(store, DAY, "标题", platform="forum")) != valid
+    with store.workspace.connection() as db:
+        assert operator_memory.records(db, business, "experience") == [row]
 
 
 def test_manually_reported_candidate_refs_must_have_one_account_and_basis():

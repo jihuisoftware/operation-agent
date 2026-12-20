@@ -3,7 +3,8 @@
 from datetime import date, timedelta
 import json
 
-from .metric_basis import Readings, basis, comparable_sample, consistent, numeric
+from .metric_basis import Readings, basis, comparable_sample, numeric
+from .trial_periods import advice, period, verified
 
 
 def specification(row, body, day):
@@ -39,7 +40,7 @@ def specification(row, body, day):
 def evidence_for_review(store, row, metrics):
     trial = row.get("experiment")
     if not trial:
-        return []
+        return [], ""
     with store.connection() as db:
         outputs = db.execute(
             """SELECT c.id FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
@@ -73,10 +74,16 @@ def evidence_for_review(store, row, metrics):
         groups.setdefault(key, Readings()).add(observation)
 
     comparisons = []
+    note = ""
     for key, readings in groups.items():
-        observed = [r["id"] for k, r in readings.valid.items() if k in subjects]
-        controls = [r["id"] for k, r in readings.valid.items() if k not in subjects]
+        valid = readings.valid
+        observed = [r["id"] for k, r in valid.items() if k in subjects]
+        controls = [r["id"] for k, r in valid.items() if k not in subjects]
         if observed and controls:
+            window = period(valid.values(), row.get("observations"), key.window_hours, trial["start"])
+            if window.note:
+                note = window.note
+                continue
             comparisons.append({
                 **key._asdict(),
                 "sample_size": len(observed) + len(controls),
@@ -84,7 +91,7 @@ def evidence_for_review(store, row, metrics):
                 "observed": observed,
                 "controls": controls,
             })
-    return comparisons
+    return comparisons, "" if comparisons else note
 
 
 def comparable_refs(prior, refs, measure):
@@ -255,7 +262,8 @@ def record_outcome(row, prior, measures, day):
         sample_ids = comparison["observed"] + comparison["controls"]
         if used.intersection(sample_ids):
             continue
-        if not comparable_sample(comparison, measures, trial, previous, day):
+        window = comparable_sample(comparison, measures, trial, previous, day)
+        if not window or window.note:
             continue
         outcome = mean(measures[k]["value"] for k in comparison["observed"])
         baseline = mean(measures[k]["value"] for k in comparison["controls"])
@@ -270,6 +278,7 @@ def record_outcome(row, prior, measures, day):
             {
                 "day": day,
                 "metric_ids": sample_ids,
+                "sample_times": window.times,
                 "window_hours": comparison["window_hours"],
                 "samples": [len(comparison["observed"]), len(comparison["controls"])],
                 "missing": comparison.get("missing", 0),
@@ -283,17 +292,7 @@ def record_outcome(row, prior, measures, day):
             }
         )
         row["observations"] = previous[-8:]
-        if consistent(previous):
-            positive = trial.get("direction", "higher")
-            row["guidance"] = (
-                "observe"
-                if label == "equal"
-                else "prefer"
-                if positive == label
-                else "avoid"
-            )
-        else:
-            row["guidance"] = "observe"
+        row["guidance"] = advice(previous, trial)
         return sample_ids
     return []
 
@@ -303,7 +302,9 @@ def lessons(store, day):
     if not store.workspace:
         return []
     with store.workspace.connection() as db:
-        rows = [
+        from itertools import islice
+
+        candidates = (
             json.loads(r[0])
             for r in db.execute(
                 """SELECT data FROM resources
@@ -311,10 +312,11 @@ def lessons(store, day):
               AND json_extract(data,'$.status') IN ('observing','adopted')
               AND json_extract(data,'$.guidance') IN ('prefer','avoid')
               AND json_extract(data,'$.last_review')<? AND coalesce(nullif(json_extract(data,'$.valid_until'),''),?)>=?
-              ORDER BY created DESC LIMIT 6""",
+              ORDER BY created DESC""",
                 (store.scope["business_id"], store.scope["id"], day, day, day),
             )
-        ]
+        )
+        rows = list(islice(filter(verified, candidates), 6))
     return [
         {
             "id": r["id"],
@@ -323,5 +325,5 @@ def lessons(store, day):
             "guidance": r["guidance"],
             "observations": r["observations"][-2:],
         }
-        for r in rows if consistent(r.get("observations", []))
+        for r in rows
     ]

@@ -336,10 +336,13 @@ def snapshot(directory, business, day=None, *, card_only=False):
             if row["status"] != "removed"
         ]
         from .learning.evidence import provenance, conflicts
+        from .trial_periods import verified
 
         today = min(operating_days, default=day or now_iso()[:10])
         disputed = conflicts(experiences, today)
         for row in experiences:
+            if row.get("guidance") in ("avoid", "prefer") and not verified(row):
+                row.update(guidance="observe", outcome="历史试验待重新验证")
             row.update(
                 **provenance(row, today), conflicts=disputed.get(row["id"], [])[:4]
             )

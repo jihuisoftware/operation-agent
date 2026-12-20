@@ -3,6 +3,21 @@ import { useState } from 'react'
 
 import { AssetImage } from './asset-image'
 import { DeleteIcon } from './delete-icon'
+import { type SampleRange, TrialTimes } from './metric-samples'
+
+interface TrialObservation {
+  day: string
+  value: number
+  baseline: number
+  unit: string
+  definition: string
+  window_hours?: number
+  samples?: number[]
+  missing?: number
+  account_id?: string
+  platform?: string
+  sample_times?: SampleRange | null
+}
 
 export interface Experience {
   id: string
@@ -30,7 +45,7 @@ export interface Experience {
   counterexample?: string
   suggested_experiment?: string
   guidance?: 'prefer' | 'avoid' | 'observe'
-  observations?: { day: string; value: number; baseline: number; unit: string; definition: string; window_hours?: number; samples?: number[]; missing?: number; account_id?: string; platform?: string }[]
+  observations?: TrialObservation[]
   experiment?: { metric: string; variable: string; control: string; start: string }
   comparisons?: { definition: string; unit?: string; sample_size: number }[]
   history?: {
@@ -136,11 +151,12 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
     <>
       {row.observations?.map(sample => (
         <p key={sample.day}>
-          {sample.day} · {sample.platform} {sample.account_id} · {sample.definition} · {sample.window_hours ? `观察 ${sample.window_hours} 小时` : '观察时长未记录'} · 试验组 {sample.value}
+          复盘于 {sample.day} · {sample.platform} {sample.account_id} · {sample.definition} · {sample.window_hours ? `观察 ${sample.window_hours} 小时` : '观察时长未记录'} · 试验组 {sample.value}
           {sample.unit}，对照组 {sample.baseline}
           {sample.unit}
           {sample.samples && ` · 试验 / 对照 ${sample.samples.join(' / ')} 篇`}
           {sample.missing !== undefined && ` · 缺失 ${sample.missing} 篇`}
+          <span className="block text-xs text-muted-foreground"><TrialTimes times={sample.sample_times} /></span>
         </p>
       ))}
       {row.outcome && <p>试验归类 · {row.outcome}</p>}

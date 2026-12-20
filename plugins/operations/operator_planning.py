@@ -198,7 +198,7 @@ def inputs(store, day):
             item["trial_accounts"] = subject_accounts(store, item)
             item["trial_subjects"] = list(item["trial_accounts"])
         if item.get("experiment"):
-            item["comparisons"] = evidence_for_review(store, item, metrics)
+            item["comparisons"], item["timing_note"] = evidence_for_review(store, item, metrics)
     return tasks, messages, metrics, due
 
 
@@ -374,7 +374,7 @@ def retrospective(store, day, due, metrics, result):
                 else (date.fromisoformat(day) + timedelta(days=7)).isoformat(),
                 conclusion=str(item.get("conclusion", ""))[:500]
                 if refs
-                else "可比指标不足，继续观察",
+                else prior.get("timing_note") or "可比指标不足，继续观察",
                 metric_ids=refs,
                 revision=row["revision"] + 1,
             )
