@@ -3,7 +3,7 @@ import { type PublicContext, publicContextSource, sensitiveLessonText } from './
 import { type LessonPage, SearchInterrupted } from './search-lesson-reader'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
-export type Layout = 'article' | 'main'
+export type Layout = 'article' | 'main' | 'article-body'
 export interface ArticleRule {
   route: string
   layout: Layout
@@ -11,6 +11,7 @@ export interface ArticleRule {
 
 export interface ArticleLesson {
   protocol: number
+  layouts?: Layout[]
   version?: number
   rule?: ArticleRule
   previous?: ArticleRule
@@ -68,7 +69,7 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 // This function is serialized into the guest. No form values, URLs, markup or raw
 // strings leave it on demonstration, trial, structural drift or a sensitive page.
 function publicArticle(origin: string, path: string, approved: string, allowed: PublicContext,
-  visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText) {
+  blocks: typeof articleBlocks, visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
     'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
@@ -76,26 +77,38 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
   const roots = document.querySelectorAll('main,[role="main"]')
 
   if (roots.length !== 1 || roots[0].querySelector('form,button,input,[role="textbox"]')) { return null }
-  const articles = roots[0].querySelectorAll('article')
+  const match = blocks(roots[0], approved)
 
-  if (articles.length > 1) { return { layout: 'changed' } }
-  const layout = articles.length ? 'article' : 'main'
-  const root = articles[0] ?? roots[0]
+  if (!match) { return { layout: 'changed' } }
+  if (!visible(match.nodes)) { return null }
 
-  if (approved && approved !== layout) { return { layout: 'changed' } }
-  const titles = root.querySelectorAll(':scope > h1')
-  const paragraphs = root.querySelectorAll(':scope > p')
+  return approved ? extract(match.nodes, match.layout, privateText) : { layout: match.layout }
+}
+
+function articleBlocks(main: Element, approved: string): { layout: Layout; nodes: HTMLElement[] } | null {
+  const articles = main.querySelectorAll('article')
+
+  if (articles.length > 1) { return null }
+  const root = articles[0] ?? main
+  const marked = main.querySelectorAll('[itemprop~="articleBody"]')
+  const body = root.querySelector(':scope > :is(div,section)[itemprop~="articleBody"]')
+  const layout = body ? 'article-body' : articles.length ? 'article' : 'main'
+
+  if (approved && approved !== layout) { return null }
+
+  if (body && (marked.length !== 1 || !articles.length || root.querySelectorAll('header').length !== 1)) {
+    return null
+  }
+
+  const titles = root.querySelectorAll(body ? ':scope > header > h1' : ':scope > h1')
+  const paragraphs = (body ?? root).querySelectorAll(':scope > p')
 
   if (titles.length !== 1 || root.querySelectorAll('h1').length !== 1 ||
     !paragraphs.length || paragraphs.length > 30 || root.querySelectorAll('p').length !== paragraphs.length) {
-    return { layout: 'changed' }
+    return null
   }
 
-  const nodes = [titles[0], ...paragraphs] as HTMLElement[]
-
-  if (!visible(nodes)) { return null }
-
-  return approved ? extract(nodes, layout, privateText) : { layout }
+  return { layout, nodes: [titles[0], ...paragraphs] as HTMLElement[] }
 }
 
 function visibleBlocks(nodes: HTMLElement[]) {
@@ -129,9 +142,15 @@ async function fingerprint(path: string, title: string, text: string) {
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
 }
 
+export function supportedArticle(article?: ArticleLesson): article is ArticleLesson {
+  if (article?.rule?.layout === 'article-body') {return article.protocol === 2}
+
+  return article?.protocol === 1 && (!article.rule || ['article', 'main'].includes(article.rule.layout))
+}
+
 function checkPermit(permit: ArticleResponse, mode: ArticleMode, current: ArticleResponse, started: number) {
   if (!permit.attempt || permit.mode !== mode || permit.revision !== current.revision || !permit.session ||
-      permit.session !== current.session || permit.article?.protocol !== 1 || permit.article.blocked && mode !== 'teach' ||
+      permit.session !== current.session || !supportedArticle(permit.article) || permit.article.blocked && mode !== 'teach' ||
       !Number.isFinite(permit.expires) || permit.expires! * 1000 <= Date.now() || performance.now() - started >= 5000) {
     throw new SearchInterrupted(stale)
   }
@@ -199,15 +218,19 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     const approved = approvedLayout(mode, path, current, permit)
 
     const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
-      visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString()]
+      articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString()]
 
     const value = await page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')')
       .catch(() => null)
 
     check()
 
-    if (!value || !['main', 'article', 'changed'].includes(value.layout)) {
+    if (!value || !['main', 'article', 'article-body', 'changed'].includes(value.layout)) {
       throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
+    }
+
+    if (mode === 'teach' && value.layout === 'article-body' && !permit.article?.layouts?.includes(value.layout)) {
+      throw new SearchInterrupted('当前后台不支持分区正文，请更新后再示范')
     }
 
     validateSample(mode, value.layout, value)
@@ -218,7 +241,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     active = undefined
     check()
 
-    if (result.session !== current.session || result.article?.protocol !== 1) { throw new SearchInterrupted(stale) }
+    if (result.session !== current.session || !supportedArticle(result.article)) { throw new SearchInterrupted(stale) }
 
     const candidate: Candidate | undefined = mode === 'teach' && result.candidate
       ? { candidate: result.candidate, path, layout: value.layout } : undefined

@@ -16,7 +16,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 
 ## 搜索结果与公开正文
 
-隐私回归使用合成数据。搜索演练在真实输入框关联的说明中放入「認証コード」，检查入口识别被拒、值读取次数为零且没有结果页请求。正文演练对两种布局和两种路径插入不同语言的密码、验证、支付和私信标记，要求嵌入页只返回空结果。移除标记后还要能识别版式变化。
+隐私回归使用合成数据。搜索演练在真实输入框关联的说明中放入「認証コード」，检查入口识别被拒、值读取次数为零且没有结果页请求。正文演练对三种布局和两种路径插入不同语言的密码、验证、支付和私信标记，要求嵌入页只返回空结果。移除标记后还要能识别版式变化。
 
 运行 `scripts/run_tests.sh tests/plugins/test_operations_lesson_privacy.py` 执行独立的后台检查。测试给出与合成敏感内容完全匹配的预览摘要，私有接口仍须拒绝入库。之后保存一篇正常原文，核实被拒的标记未出现在两份 SQLite 库的逻辑记录、测试日志、业务备份清单和同一主题的动作诊断中。测试不涉及第三方浏览器历史、系统截图或已删除的磁盘内容。
 
@@ -26,7 +26,9 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs
 ```
 
-[正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库，在 Chrome 中分别打开主区域和文章布局。每站从搜索开始，使用一篇文章示范、两篇文章试跑、第四篇文章预览并确认入库。检查示范和试跑只返回结构、保存前请求体不含标题或正文、读取没有产生网页请求。敏感内容返回空结果，版式变化冻结正文且保留搜索。所有站点请求在本地拦截。更多换页、撤权及额度用例见[桌面读取测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)和[私有接口测试](../../tests/plugins/test_operations_article_lessons.py)。
+[正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库。在 Chrome 中验证主区域、普通文章、页头与正文分区三种布局，分别走 `/post/` 和 `/ja/post/`。分区样本的标题在 `article > header > h1`，段落在同一文章中唯一的 `section[itemprop="articleBody"]`，桌面测试另覆盖 `div`。手机联测仍使用前两种布局。
+
+每站从搜索开始，使用一篇文章示范、两篇文章试跑、第四篇文章预览并确认入库。检查示范和试跑只返回结构、保存前请求体不含标题或正文、读取没有产生网页请求。敏感内容返回空结果，版式变化冻结正文且保留搜索。所有站点请求在本地拦截。更多换页、撤权及额度用例见[桌面读取测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)和[私有接口测试](../../tests/plugins/test_operations_article_lessons.py)。
 
 ## 连续运行与中断对账
 

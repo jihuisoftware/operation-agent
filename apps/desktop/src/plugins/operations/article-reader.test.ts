@@ -18,7 +18,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function setup(mode: ArticleMode = 'read') {
+function setup(mode: ArticleMode = 'read', state = current) {
   vi.stubGlobal('location', new URL(origin + path))
   vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 30 }] as unknown as DOMRectList)
   document.body.innerHTML = '<main><article><h1>茶</h1><p>用温水冲泡茶叶，依次记录用水比例、浸泡时间和最后的颜色。</p></article></main>'
@@ -33,12 +33,12 @@ function setup(mode: ArticleMode = 'read') {
   const assertCurrent = vi.fn()
 
   const api = vi.fn(async (action: string, _fields: Record<string, unknown>): Promise<ArticleResponse> => {
-    if (action === 'article_begin') {return { ...current, mode, attempt: 'token', expires: Date.now() / 1000 + 5 }}
+    if (action === 'article_begin') {return { ...state, mode, attempt: 'token', expires: Date.now() / 1000 + 5 }}
 
-    return { ...current, preview: 'saved' }
+    return { ...state, preview: 'saved' }
   })
 
-  const inspect = () => inspectArticle({ guest, origin, site: 'news', assertCurrent }, recent, mode, current, api)
+  const inspect = () => inspectArticle({ guest, origin, site: 'news', assertCurrent }, recent, mode, state, api)
 
   return { inspect, sample, guest, api, executeJavaScript, assertCurrent }
 }
@@ -49,6 +49,60 @@ it.each(['teach', 'trial'] as const)('never reads strings during %s', async mode
   expect(sample).not.toHaveBeenCalled()
   expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ layout: 'article', digest: '' }))
 })
+
+function wrapArticle() {
+  const article = document.querySelector('article')!
+  const header = document.createElement('header')
+  const body = document.createElement('div')
+  body.setAttribute('itemprop', 'articleBody')
+  header.append(article.querySelector('h1')!)
+  body.append(article.querySelector('p')!)
+  article.replaceChildren(header, body)
+
+  return article
+}
+
+const structured: ArticleResponse = {
+  ...current, article: { protocol: 2, rule: { route: 'post', layout: 'article-body' }, passes: 2 }
+}
+
+it('keeps an existing plain article grant separate from a marked article body', async () => {
+  const { inspect, sample, api } = setup()
+  wrapArticle()
+  await inspect()
+  expect(sample).not.toHaveBeenCalled()
+  expect(api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout: 'changed', digest: '' }))
+})
+
+it('does not send a marked body candidate to an older service', async () => {
+  const { inspect, sample, api } = setup('teach')
+  wrapArticle()
+  await expect(inspect()).rejects.toThrow(/不支持分区正文/)
+  expect(sample).not.toHaveBeenCalled()
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_begin', 'cancel'])
+})
+
+it('keeps a direct paragraph with articleBody metadata on its original layout', async () => {
+  const { inspect } = setup()
+  document.querySelector('p')!.setAttribute('itemprop', 'articleBody')
+  expect((await inspect()).preview?.text).toContain('浸泡时间')
+})
+
+it('only previews the title and paragraphs of a verified marked body', async () => {
+  const { inspect, sample } = setup('read', structured)
+  wrapArticle()
+  expect((await inspect()).preview?.text).toContain('浸泡时间')
+  expect(sample).toHaveBeenCalledTimes(2)
+})
+
+it.each(['<p>旁注</p>', '<section itemprop="articleBody"></section>', '<header><h1>第二个标题</h1></header>'])(
+  'stops before sampling an ambiguous marked body with %s', async extra => {
+    const { inspect, sample, api } = setup('read', structured)
+    wrapArticle().insertAdjacentHTML('beforeend', extra)
+    expect((await inspect()).preview).toBeUndefined()
+    expect(sample).not.toHaveBeenCalled()
+    expect(api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout: 'changed', digest: '' }))
+  })
 
 it('sends only a digest until explicit approval of the preview', async () => {
   const { inspect, api } = setup()

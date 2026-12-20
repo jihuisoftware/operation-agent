@@ -52,6 +52,10 @@ async function exercise(browser, layout, prefix) {
     } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
       html = layout === 'main' ? body : '<article>' + body + '</article>'
+      if (layout === 'article-body') {
+        html = '<article><header><h1>' + title + '</h1></header><section itemprop="articleBody"><p>' +
+          text + '</p></section></article>'
+      }
     } else return route.abort()
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><main>' + html + '</main>' })
   })
@@ -137,7 +141,8 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   if (paired) await exercise(browser, 'main', '/ja')
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
-    for (const layout of ['article', 'main']) await exercise(browser, layout, prefix)
+    const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
+    for (const layout of layouts) await exercise(browser, layout, prefix)
   }
 } finally {
   await browser.close()

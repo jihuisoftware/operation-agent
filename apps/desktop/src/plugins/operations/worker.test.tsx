@@ -1052,7 +1052,11 @@ it('teaches only the selected topic, validates twice and revokes without closing
   expect(executeBrowser).not.toHaveBeenCalled()
 })
 
-it.each(['post', 'zh-Hant/article'])('keeps a preview local until confirmation for the exact %s path', async route => {
+it.each([
+  ['post', 'article', 1],
+  ['zh-Hant/article', 'article', 1],
+  ['ja/post', 'article-body', 2]
+] as const)('keeps a preview local until confirmation for the exact %s path', async (route, layout, protocol) => {
   const origin = 'https://public.example'
   const page = { id: 'manual-reading', name: '公共文库', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1061,7 +1065,7 @@ it.each(['post', 'zh-Hant/article'])('keeps a preview local until confirmation f
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
   const rule = { path: '/find', parameter: 'q', layout: 'list' }
-  const article = { protocol: 1, version: 1, passes: 2, rule: { route, layout: 'article' } }
+  const article = { protocol, version: 1, passes: 2, rule: { route, layout } }
   const articlePath = '/' + route + '/demo'
   const saved = { origin, rule, passes: 2, revision: 6, session: 'b'.repeat(64), article }
   const events: Record<string, unknown>[] = []
@@ -1097,12 +1101,13 @@ it.each(['post', 'zh-Hant/article'])('keeps a preview local until confirmation f
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
     .mockResolvedValueOnce({ layout: 'list', ids: [route.replace('/', '-') + '_demo'] })
-    .mockResolvedValue({ layout: 'article', title: '公开文章', text })
+    .mockResolvedValue({ layout, title: '公开文章', text })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
   fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: '咖啡' } })
   fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
   await panel.findByRole('button', { name: '仅预览当前正文' })
+  if (protocol === 2) { expect(panel.getByText(/文章页头和单独标记的正文区/)).toBeTruthy() }
   url = origin + articlePath
   fireEvent(guest, new Event('did-start-navigation'))
   fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))

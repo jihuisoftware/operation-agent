@@ -1,7 +1,7 @@
 import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults } from './article-reader'
+import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
 import { routeOfArticle } from './article-route'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
@@ -17,7 +17,7 @@ interface Props {
   update: (result: ArticleResponse, message: string, clear?: boolean) => void
 }
 
-const layouts = { article: '主区域内的唯一文章', main: '页面主区域' }
+const layouts = { article: '主区域内的唯一文章', main: '页面主区域', 'article-body': '文章页头和单独标记的正文区' }
 
 export function ArticleLessonPanel({ busy, current, recent, api, guest, task, topic, update }: Props) {
   const [candidate, setCandidate] = useState<Candidate>()
@@ -47,7 +47,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
     return () => clearTimeout(timeout)
   }, [preview, candidate])
 
-  if (state?.protocol !== 1) {return null}
+  if (!supportedArticle(state)) {return null}
 
   function inspect(mode: ArticleMode) {
     if (!recent) {return}

@@ -63,6 +63,26 @@ def verified(lesson):
     return call, store, link
 
 
+def test_structured_body_must_be_relearned_and_rollback_requires_new_trials(lesson):
+    call, store, link = verified(lesson)
+    frozen = inspect_page(call, link, mode="read", layout="changed", checksum="")
+    assert frozen["article"]["blocked"] and "preview" not in frozen
+    link = search(call)
+    adopted = teach(call, link, "article-body")
+    assert adopted["article"]["protocol"] == 2
+    assert adopted["article"]["passes"] == 0
+    call("article_begin", code=400, **link, mode="read", path=PATH)
+    for path in ("/post/book", "/post/tea"):
+        inspect_page(call, link, path, "trial", "article-body")
+    preview = inspect_page(call, link, mode="read", layout="article-body")
+    assert preview["preview"] and not store.objects("source")
+    restored = call("article_restore", session=link["session"], revision=link["revision"])
+    assert restored["article"]["rule"]["layout"] == "article"
+    assert restored["article"]["protocol"] == 1 and restored["article"]["passes"] == 0
+    call("article_save", code=400, **link, path=PATH, title=TITLE, text=TEXT, preview=preview["preview"])
+    assert not store.objects("source")
+
+
 def test_new_site_needs_distinct_manual_demonstration_and_trials_before_reading(lesson):
     call, store, link = setup(lesson)
     call("article_begin", code=400, **link, mode="read", path=PATH)

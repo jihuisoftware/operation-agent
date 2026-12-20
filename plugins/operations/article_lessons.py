@@ -23,6 +23,7 @@ FIELDS = {
 PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
                   r"(?:article|post|item|note|story|docs|p))/([a-zA-Z0-9_-]{1,80})/?")
 STALE = "结果、页面或许可已变化，请重新搜索后再确认"
+LAYOUTS = ("article", "main", "article-body")
 
 
 def _hash(lesson, value):
@@ -53,7 +54,9 @@ def view(lesson):
     if not lesson.get("rule") or lesson.get("passes") != 2:
         return {}
     article = lesson.get("article", {})
-    return {"article": {"protocol": 1, **{key: article[key] for key in (
+    # A protocol-1 renderer would misreport a marked body as layout drift.
+    protocol = 2 if article.get("rule", {}).get("layout") == "article-body" else 1
+    return {"article": {"protocol": protocol, "layouts": LAYOUTS, **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous") if key in article}}}
 
 
@@ -106,7 +109,7 @@ def _finish(store, db, lesson, body, window, recent):
             or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
         raise ValueError(STALE)
     mode, layout = pending["detail"], body["layout"]
-    if layout not in ("article", "main", "changed") or (mode != "read" and body["digest"] != ""):
+    if layout not in (*LAYOUTS, "changed") or (mode != "read" and body["digest"] != ""):
         raise ValueError("无法识别文章布局")
     release_account(store, db, pending["id"], body["worker"])
     del lesson["pending"]
