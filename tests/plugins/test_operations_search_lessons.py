@@ -48,6 +48,38 @@ def lesson(tmp_path, monkeypatch):
 RULE = {"path": "/search", "parameter": "q", "layout": "article"}
 
 
+def test_localized_routes_are_exact_and_language_switch_requires_revalidation(lesson):
+    call, *_ = lesson
+    for path in ("/dm/search", "/ja/publish", "/zh-CN/../search", "/ja/%2fsearch", "/ja/search?send=1",
+                 "/ja/search/private", "/ja/ja/search", "//ja/search"):
+        call("save", revision=0, rule={**RULE, "path": path}, code=400)
+    japanese = {**RULE, "path": "/ja/search"}
+    call("save", revision=0, rule=japanese)
+    first = call("begin", revision=1, mode="trial", keyword="コーヒー")
+    call("finish", revision=1, attempt=first["attempt"], ids=["post_a"])
+    second = call("begin", revision=2, mode="trial", keyword="緑茶")
+    verified = call("finish", revision=2, attempt=second["attempt"], ids=["post_b"])
+    assert verified["passes"] == 2
+    korean = {**RULE, "path": "/ko/find"}
+    current = call("replace", revision=verified["revision"], rule=korean)
+    assert current["passes"] == 0 and current["rule"] == korean
+    call("begin", revision=current["revision"], mode="search", keyword="커피", code=400)
+    back = call("restore", revision=current["revision"], version=1)
+    assert back["passes"] == 0 and back["rule"] == japanese
+
+
+def test_accents_use_a_single_trial_identity_without_admitting_url_or_control_syntax(lesson):
+    call, *_ = lesson
+    call("save", revision=0, rule=RULE)
+    for invalid in ("café&post", "a\u202eb", "كتاب?token", "珈琲\u200b", "a\n私信", "咖啡÷测试"):
+        call("begin", revision=1, mode="trial", keyword=invalid, code=400)
+    first = call("begin", revision=1, mode="trial", keyword="Café")
+    call("finish", revision=1, attempt=first["attempt"], ids=["post_a"])
+    call("begin", revision=2, mode="trial", keyword="cafe\u0301", code=400)
+    second = call("begin", revision=2, mode="trial", keyword="차")
+    assert call("finish", revision=2, attempt=second["attempt"], ids=["post_b"])["passes"] == 2
+
+
 def test_user_demonstration_needs_two_independent_trials_before_one_off_search(lesson):
     call, directory, _, _, _, _ = lesson
     status = call("status")

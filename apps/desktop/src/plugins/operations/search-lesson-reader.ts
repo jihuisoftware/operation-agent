@@ -78,11 +78,18 @@ export function authorizedPage(reader: LessonPage, permit: SearchPermit,
   } }
 }
 
-export const paths = ['/search', '/search/', '/find', '/results', '/s', '/search/results']
+const languages = ['zh', 'zh-CN', 'zh-TW', 'zh-Hans', 'zh-Hant', 'ja', 'ja-JP', 'ko', 'ko-KR',
+  'en', 'en-US', 'en-GB', 'fr', 'de', 'es', 'pt', 'pt-BR', 'it']
+
+const prefixes = ['', ...languages.map(language => '/' + language)]
+
+export const homes = prefixes.flatMap(prefix => [prefix + '/', prefix + '/home'])
+export const paths = prefixes.flatMap(prefix =>
+  ['/search', '/search/', '/find', '/results', '/s', '/search/results'].map(path => prefix + path))
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
 export function validKeyword(value: string) {
-  return /^[a-zA-Z0-9一-鿿 ]{1,40}$/.test(value.trim())
+  return /^[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}$/u.test(value.trim().normalize('NFC'))
 }
 
 export function validateRule(rule: SearchRule) {
@@ -100,7 +107,7 @@ export function locationOf(page: LessonPage, home = false) {
     throw new UnexpectedPage('页面已离开授权站点或含有敏感参数，请返回原平台')
   }
 
-  if (home && ['/', '/home'].includes(url.pathname) && !url.search) { return url }
+  if (home && homes.includes(url.pathname) && !url.search) { return url }
   const entries = [...url.searchParams]
 
   if (!paths.includes(url.pathname) || entries.length !== 1 || !parameters.includes(entries[0][0]) || !validKeyword(entries[0][1])) {
@@ -337,7 +344,7 @@ export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, k
 export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word: string) {
   validateRule(rule)
 
-  if (!validKeyword(word)) { throw new Error('请使用不超过 40 字的普通中英文关键词') }
+  if (!validKeyword(word)) { throw new Error('请使用不超过 40 字的公开关键词，仅含中日韩文字、常用拉丁字母、数字或空格') }
 
   return runReadSearch({ keyword: word, limit: 5 }, {
     platform: page.site,

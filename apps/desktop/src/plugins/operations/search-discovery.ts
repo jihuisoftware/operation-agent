@@ -1,5 +1,5 @@
 import {
-  type AuthorizedPage, demonstrateSearch, type LessonPage, locationOf, navigateSearch, parameters, paths,
+  type AuthorizedPage, demonstrateSearch, homes, type LessonPage, locationOf, navigateSearch, parameters, paths,
   publicContext, type SearchEntry, validKeyword
 } from './search-lesson-reader'
 
@@ -93,7 +93,7 @@ export async function discoverEntries(page: LessonPage): Promise<SearchScan> {
   const url = locationOf(page, true)
   const home = url.pathname
 
-  if (!['/', '/home'].includes(home) || url.search || page.guest.isLoadingMainFrame?.()) {
+  if (!homes.includes(home) || url.search || page.guest.isLoadingMainFrame?.()) {
     throw new Error('请返回网站公开首页，等待加载完成再查找入口')
   }
 

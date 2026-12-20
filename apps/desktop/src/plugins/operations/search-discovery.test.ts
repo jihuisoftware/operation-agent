@@ -123,6 +123,27 @@ it('does not select a search box positioned outside the visible window', async (
   await expect(discoverEntries(page)).rejects.toThrow()
 })
 
+it.each([
+  ['/ja/', '/ja/search', 'コーヒー'], ['/ko/home', '/ko/find', '커피'],
+  ['/zh-CN/', '/zh-CN/search/results', '手冲'], ['/fr/', '/fr/search', 'café']
+])('learns the localized route on %s without discarding the language', async (home, path, term) => {
+  const page = fixture(search.replace('/search', path))
+  vi.stubGlobal('location', new URL(origin + home))
+  const scan = await discoverEntries(page)
+  expect(scan.entries).toEqual([{ path, parameter: 'q' }])
+  const result = await probeEntry(page, scan, scan.entries[0], term)
+  expect(result.rule).toEqual({ path, parameter: 'q', layout: 'article' })
+  expect(page.loadURL).toHaveBeenCalledExactlyOnceWith(origin + path + '?q=' + encodeURIComponent(term))
+})
+
+it.each(['/dm/search', '/ja/publish', '/ja/../search', '/ja/%2Fsearch', '/ja/search?send=1', '/ja/ja/search'])(
+  'does not treat a path prefix as evidence of public search %s', async path => {
+    const page = fixture(search.replace('/search', path))
+    await expect(discoverEntries(page)).rejects.toThrow()
+    expect(page.loadURL).not.toHaveBeenCalled()
+  }
+)
+
 it('stops when the chosen form is replaced while waiting on the backend', async () => {
   const page = fixture(search)
   const scan = await discoverEntries(page)

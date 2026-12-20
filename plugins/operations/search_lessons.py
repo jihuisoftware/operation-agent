@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
@@ -55,9 +56,9 @@ def _digest(salt, value):
 
 
 def _input(body, lesson):
-    keyword = SearchRequest(body["keyword"], 5).keyword
-    if not re.fullmatch(r"[a-zA-Z0-9一-鿿 ]{1,40}", keyword):
-        raise ValueError("请使用不超过 40 字的普通中英文关键词")
+    keyword = unicodedata.normalize("NFC", SearchRequest(body["keyword"], 5).keyword)
+    if not re.fullmatch(r"[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}", keyword):
+        raise ValueError("请使用不超过 40 字的公开关键词，仅含中日韩文字、常用拉丁字母、数字或空格")
     if body["action"] == "probe":
         if lesson.get("rule") or lesson.get("suspended"):
             raise ValueError("已有规则，请通过重新示范修改")

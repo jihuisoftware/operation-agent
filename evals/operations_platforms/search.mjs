@@ -16,11 +16,12 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 
 const fixtures = [
   { origin: 'https://library.example', path: '/search', parameter: 'q', layout: 'article' },
-  { origin: 'https://board.example', path: '/find', parameter: 'keyword', layout: 'list' }
+  { origin: 'https://board.example', path: '/find', parameter: 'keyword', layout: 'list' },
+  { origin: 'https://catalog.example', home: '/ja/', path: '/ja/search', parameter: 'q', layout: 'article' }
 ]
 
 function html(fixture, keyword) {
-  const key = { '手冲': 'coffee', '清茶': 'tea', '示范': 'example' }[keyword]
+  const key = { '手冲': 'coffee', '清茶': 'tea', '示范': 'example', 'コーヒー': 'coffee', '緑茶': 'tea' }[keyword]
   const form = `<form action="${fixture.path}"><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
   const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>
     <span style="opacity:0"><a href="/post/transparent">不可见内容</a></span>`
@@ -34,19 +35,19 @@ let service
 try {
   for (const fixture of fixtures) {
     const page = await browser.newPage({ serviceWorkers: 'block' })
-    const { origin, path, layout, parameter } = fixture
+    const { origin, home = '/', path, layout, parameter } = fixture
     const requests = []
     let active = fixture
     await page.route('**/*', route => {
       const request = route.request()
       const url = new URL(request.url())
-      if (request.method() !== 'GET' || url.origin !== origin || !['/', path].includes(url.pathname)) {
+      if (request.method() !== 'GET' || url.origin !== origin || ![home, path].includes(url.pathname)) {
         return route.abort()
       }
       requests.push(url.pathname)
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(active, url.searchParams.get(parameter)) })
     })
-    await page.goto(origin)
+    await page.goto(origin + home)
     let reads = 0
     let interrupt = false
     const guest = Object.assign(new EventTarget(), {
@@ -76,23 +77,24 @@ try {
     assert.deepEqual(scan.entries, choices)
     await page.evaluate(() => { document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden">') })
     await assert.rejects(service.probe(scan, entry, '示范'), layout === 'article' ? /未找到可确认的公开搜索入口/ : /入口已变化/)
-    assert.deepEqual(requests, ['/'])
+    assert.deepEqual(requests, [home])
     await page.evaluate(() => { document.querySelector('input[type="hidden"]').remove() })
     const confirmed = await reader.discoverEntries(session)
     interrupt = true
     await assert.rejects(service.probe(confirmed, entry, '示范'), /未找到可确认的公开搜索入口/)
-    assert.deepEqual(requests, ['/'])
+    assert.deepEqual(requests, [home])
     await page.evaluate(() => document.querySelector('[role=log]').remove())
     const proposed = await service.probe(confirmed, entry, '示范')
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
-    await page.goto(origin)
+    await page.goto(origin + home)
     await page.getByRole('searchbox').fill('示范')
     await Promise.all([page.waitForURL(url => url.pathname === path), page.getByRole('button').click()])
     const { rule, count } = await reader.demonstrateSearch(session)
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
     await service.save(rule)
-    for (const [word, ids] of [['手冲', ['post_coffee']], ['清茶', ['post_tea']], ['没有', []]]) {
+    const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
+    for (const [word, ids] of [[coffee, ['post_coffee']], [tea, ['post_tea']], ['没有', []]]) {
       const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
     }
@@ -124,10 +126,10 @@ try {
     })
     await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
     await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
-    assert.deepEqual(requests, ['/', path, '/', ...Array(8).fill(path)])
+    assert.deepEqual(requests, [home, path, home, ...Array(8).fill(path)])
     await service.close()
     service = undefined
-    console.log(layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')
+    console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')
     await page.close()
   }
 } finally {

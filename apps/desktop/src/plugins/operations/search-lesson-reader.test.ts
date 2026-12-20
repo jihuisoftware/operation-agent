@@ -196,6 +196,23 @@ it('does not flag a transport failure as a new site layout', async () => {
   await expect(replaySearch(page, rule, '搜索')).rejects.toThrow('未能打开')
 })
 
+it('requires a new demonstration after a same-site language redirect', async () => {
+  const page = fixture({ ...sites[0], path: '/ja/search' })
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => page.open(url.replace('/ja/', '/ko/')))
+  await expect(replaySearch(page, rule, '紅茶')).rejects.toMatchObject({ reason: 'target' })
+})
+
+it.each(['café&send', '珈琲\u200b', 'a\u202eb', 'a\n私信', '咖啡÷测试'])(
+  'does not send an invalid localized term %# for navigation', async term => {
+    const page = fixture()
+    const { rule } = await demonstrateSearch(page)
+    await expect(replaySearch(page, rule, term)).rejects.toThrow(/公开关键词/)
+    expect(page.authorize).not.toHaveBeenCalled()
+    expect(page.loadURL).not.toHaveBeenCalled()
+  }
+)
+
 it.each([
   ['<input autocomplete="current-password">', 'blocked'],
   ['<div role="log"></div>', 'blocked'],

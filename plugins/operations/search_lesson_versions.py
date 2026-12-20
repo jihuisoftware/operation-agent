@@ -12,11 +12,20 @@ CREATE TABLE IF NOT EXISTS search_lesson_versions(
     FOREIGN KEY(topic,account,site) REFERENCES search_lessons(topic,account,site) ON DELETE CASCADE);
 """
 REASONS = ("layout", "target", "ambiguous", "method")
+LOCALES = ("zh", "zh-CN", "zh-TW", "zh-Hans", "zh-Hant", "ja", "ja-JP", "ko", "ko-KR",
+           "en", "en-US", "en-GB", "fr", "de", "es", "pt", "pt-BR", "it")
+# Only complete, literal paths are accepted. Never normalize an arbitrary prefix
+# from a page or template into a trusted destination.
+SEARCH_PATHS = {
+    prefix + route
+    for prefix in ("", *("/" + language for language in LOCALES))
+    for route in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
+}
 
 
 def validate_entry(entry):
     if (not isinstance(entry, dict) or entry.keys() != {"path", "parameter"}
-            or entry["path"] not in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
+            or not isinstance(entry["path"], str) or entry["path"] not in SEARCH_PATHS
             or entry["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")):
         raise ValueError("仅支持单参数公开搜索入口")
     return entry
