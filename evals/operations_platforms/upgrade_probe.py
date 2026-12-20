@@ -183,6 +183,9 @@ def exercise(stage, current):
         conflict_checks(stage, workspaces.Workspaces)
     if "--due-publications" in sys.argv[3:]:
         due_checks(stage, workspaces.Workspaces)
+    if "--publication-samples" in sys.argv[3:]:
+        from upgrade_samples import exercise as samples
+        samples(stage, workspaces.Workspaces, enforce)
     print(stage, "ok", flush=True)
 
 
