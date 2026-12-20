@@ -8,14 +8,17 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
-import { emulator } from './emulator.mjs'
+import { dualSession, emulator } from './emulator.mjs'
 import { lostReceipts } from './lost-receipts.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const active = 'org.operations.inbox'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const temp = await mkdtemp(path.join(tmpdir(), 'inbox-emulator-'))
-const { session, usbRequest, sha, adb, controls, tap, serial, focus } = await emulator(sdk, apk, active, temp)
+const first = await emulator(sdk, apk, active, temp)
+const peer = process.argv.includes('--dual-phone') ? await emulator(sdk, apk, active, temp, false, true) : null
+const { usbRequest, sha, adb, tap, serial } = first
+const session = peer ? await dualSession(first, peer, temp) : first.session
 const bundle = await build({
   stdin: { contents: "export * from './notification-row'; export * from './reviewed-notification-page'",
     resolveDir: path.join(root, 'apps/desktop/src/plugins/operations') },
@@ -49,7 +52,7 @@ with TestClient(app) as client:
     for line in sys.stdin:
         req=json.loads(line)
         if "switch" in req:
-            other=store.workspace.create("窗口切换",business=scope["business_id"])
+            other=store.workspace.create("撤回前切换" if req["switch"] == "withdraw" else "窗口切换",business=scope["business_id"])
             for selected in (other,dict(business_id=scope["business_id"],topic_id=scope["id"])):
                 client.put("/api/plugins/operations/workspaces/selection",json=selected).raise_for_status()
             print(json.dumps([200,True]))
@@ -62,6 +65,10 @@ with TestClient(app) as client:
             items=_normalize("reply",[req["web"]])
             messages.read_items(store,"reply","fixture",items,auto=False,day="2026-12-19")
             print(json.dumps([200,True]))
+        elif "leads" in req:
+            reply=client.get("/api/plugins/operations/messages/phone-observations",
+                             params=dict(business_id=scope["business_id"],topic_id=scope["id"]))
+            print(json.dumps([reply.status_code,reply.json()]))
         elif "results" in req:
             rows=messages.listing(store)["items"]
             details=[messages.detail(store,r["id"])["observations"] for r in rows]
@@ -88,10 +95,10 @@ with TestClient(app) as client:
   stdio: ['pipe', 'pipe', 'inherit'] })
 const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]()
 const receive = async () => JSON.parse((await lines.next()).value)
-async function request(data) {
+async function request(data, expected = 200) {
   python.stdin.write(JSON.stringify(data) + '\n')
   const [status, result] = await receive()
-  assert.equal(status, 200, JSON.stringify(result))
+  assert.equal(status, expected, JSON.stringify(result))
   return result
 }
 const receipts = lostReceipts()
@@ -106,6 +113,7 @@ const caller = {
   dispatch: async (req, connection) => {
     assert.equal(connection, 'local')
     assert.ok(!JSON.stringify(req).includes(serial))
+    if (peer) assert.ok(!JSON.stringify(req).includes(peer.serial))
     assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
     if (switching && req.body.action !== 'prepare') {
       python.stdin.write(JSON.stringify(req) + '\n')
@@ -125,7 +133,8 @@ const invoke = async (action, fields = {}) => {
   assert.notEqual(result.kind, 'error', JSON.stringify(result))
   return result
 }
-async function share(post, comment) {
+async function share(post, comment, phone = first) {
+  const { adb, tap, controls, focus } = phone
   const link = 'https://www.xiaohongshu.com/explore/' + post + '?xsec_token=SECRET'
   await adb('shell', 'am', 'start', '-W', '-S', '-n', active + '/.ShareActivity', '-a', 'android.intent.action.SEND',
     '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', link)
@@ -141,10 +150,51 @@ async function share(post, comment) {
   }
   await tap('允许电脑读取本条线索')
 }
+
+function checkLabel(response, row) {
+  assert.ok(response.message.includes('手机 ' + row.phone + ' · 线索 ' + row.sequence))
+}
+
+async function checkPair(scope, ticket, web) {
+  const devices = (await invoke('list')).devices
+  assert.deepEqual(devices.map(item => item.state), ['occupied', 'device'])
+  const other = devices[1].ticket
+  await invoke('open', { ticket: other })
+  const replies = await Promise.all([ticket, other].map(key => invoke('reference', { scope, ticket: key })))
+  for (const reply of replies) assert.match(reply.message, /等待网页/)
+  const { items, review } = await request({ leads: true })
+  assert.match(review, /^[a-f0-9]{64}$/)
+  assert.deepEqual(items.map(row => [row.phone, row.sequence]), [[2, 2], [1, 1]])
+  const [keep, remove] = replies.map(reply => items.find(row => reply.message.includes('手机 ' + row.phone + ' · 线索 ' + row.sequence)))
+  assert.ok(keep && remove && keep.id !== remove.id)
+  await request({ web })
+  const [observations] = await request({ results: true })
+  assert.deepEqual(observations.map(item => item.surface), ['web', 'android', 'android'])
+  assert.deepEqual(observations.slice(1).map(row => [row.phone, row.sequence]), [[1, 1], [2, 2]])
+  const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
+  const path = '/api/plugins/operations/messages/phone-observations?' + query
+  const body = { action: 'withdraw', id: remove.id, review }
+  await request({ switch: 'withdraw' })
+  assert.match((await request({ path, body }, 400)).detail, /重新核对手机操作/)
+  const rechecked = await request({ leads: true })
+  assert.deepEqual(rechecked.items.map(row => row.id), items.map(row => row.id))
+  assert.notEqual(rechecked.review, review)
+  assert.equal((await request({ path, body: { ...body, review: rechecked.review } })).state, 'withdrawn')
+  await invoke('close', { ticket: other })
+  await peer.tap('停止并清空')
+  const remaining = (await request({ leads: true })).items
+  assert.equal(remaining.length, 1)
+  assert.equal(remaining[0].state, 'linked')
+  assert.equal(remaining[0].id, keep.id)
+  checkLabel(replies[0], remaining[0])
+  console.log('Two phones and one web notification, stale withdrawal blocked, rechecked and withdrawn once')
+}
+
 try {
   const scope = await receive()
   const sourcePages = new Map()
   await adb('shell', 'wm', 'density', '160')
+  if (peer) await peer.adb('shell', 'wm', 'density', '160')
   if (switching) {
     await share('post0', 'comment0')
     const ticket = (await invoke('list')).devices[0].ticket
@@ -165,18 +215,24 @@ try {
     const web = readNotificationRow(dom.window.document.querySelector('.container'), 'reply')
     if (comment) sourcePages.set(comment, dom.window)
     if (order === 'web') await request({ web })
-    await share(post, comment)
+    const paired = peer && order === 'phone'
+    if (paired) await Promise.all([first, peer].map(phone => share(post, comment, phone)))
+    else await share(post, comment)
     const ticket = (await invoke('list')).devices[0].ticket
     await invoke('open', { ticket })
-    const response = await invoke('reference', { scope, ticket })
-    assert.match(response.message, order === 'web' ? /已关联/ : order === 'manual' ? /人工核对/ : /等待网页/)
+    if (paired) await checkPair(scope, ticket, web)
+    else {
+      const response = await invoke('reference', { scope, ticket })
+      assert.match(response.message, order === 'web' ? /已关联/ : order === 'manual' ? /人工核对/ : /等待网页/)
+      checkLabel(response, (await request({ leads: true })).items[0])
+      console.log(order, response.message)
+    }
     await invoke('close', { ticket })
-    if (order === 'phone') await request({ web })
+    if (order === 'phone' && !paired) await request({ web })
     await tap('停止并清空')
     assert.equal(await adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'), 'Row: 0 reference=closed')
-    console.log(order, response.message)
   }
-  receipts.verify(3)
+  receipts.verify(peer ? 4 : 3)
   const rows = await request({ results: true })
   assert.equal(rows.length, 2)
   for (const row of rows) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])
@@ -206,7 +262,9 @@ try {
   }
 } finally {
   python.stdin.end()
-  await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
+  const code = await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve(python.exitCode))
   await adb('shell', 'wm', 'density', 'reset')
+  if (peer) await peer.adb('shell', 'wm', 'density', 'reset')
   await rm(temp, { recursive: true, force: true })
+  assert.equal(code, 0)
 }

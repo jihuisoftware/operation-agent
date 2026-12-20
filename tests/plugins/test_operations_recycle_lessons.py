@@ -115,6 +115,8 @@ def test_purge_drops_phone_comment_provenance_but_retains_the_replay_fence(inbox
     change(directory, dict(action="purge", id=receipt, confirmed=True))
     with directory.connection() as db:
         assert not db.execute("SELECT 1 FROM phone_comment_refs").fetchone()
+        assert not db.execute("SELECT 1 FROM phone_comment_labels").fetchone()
+        assert not db.execute("SELECT 1 FROM phone_comment_counters").fetchone()
         assert db.execute("SELECT ref FROM phone_comment_events").fetchone()[0] == share["id"]
 
 

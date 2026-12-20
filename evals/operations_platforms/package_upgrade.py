@@ -43,9 +43,9 @@ def interpreter(app, commit, env):
         **env, "PYTHONPATH": search_path, "HERMES_RUNTIME_DIR": str(paths["toolsDir"])}
 
 
-def archived_plugin(root, current):
+def archived_plugin(root, current, commit=BASE):
     python, _, env = current
-    code = subprocess.check_output(["git", "archive", BASE, "plugins/operations"], cwd=ROOT, timeout=30)
+    code = subprocess.check_output(["git", "archive", commit, "plugins/operations"], cwd=ROOT, timeout=30)
     legacy = root / "legacy"
     with tarfile.open(fileobj=io.BytesIO(code), mode="r:") as bundle:
         bundle.extractall(legacy, filter="data")

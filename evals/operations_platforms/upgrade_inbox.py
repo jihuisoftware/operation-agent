@@ -39,11 +39,16 @@ def register(store, enforce):
     ready = shared_inbox.handle(store, dict(account=event["account"], epoch=event["epoch"], action="prepare"))
     if "review" in ready:
         event["review"] = ready["review"]
+    if ready.get("numbered"):
+        Path("numbered-comments").touch()
     other = dict(event, event=str(uuid4()), device="d" * 64)
     for share in (event, other):
         enforce(shared_inbox.handle(store, dict(share, action="receipt")) == {"state": "unknown"}, "未登记就返回成功")
         result = shared_inbox.handle(store, dict(share, action="receive"))
         enforce(result["state"] == "waiting", "网页通知未到时自动处理了线索")
+        if ready.get("numbered"):
+            number = 2 if share is other else 1
+            enforce(result["phone"] == result["sequence"] == number, "登记编号不一致")
         if share is other:
             shared_inbox.handle(store, {"action": "withdraw", "id": result["id"]})
     row = dict(id=event["comment"], sender_id="reader", note_id=event["post"], comment_id=event["comment"],
@@ -66,7 +71,10 @@ def exercise(stage, workspace, enforce, primary):
         events = json.loads(Path("phone-comment-fixture.json").read_text())
         for event, state in zip(events, ("linked", "withdrawn"), strict=True):
             result = shared_inbox.handle(store, dict(event, action="receipt"))
-            enforce(result == {"state": state}, "手机评论核对结果变化")
+            expected = {"state": state}
+            if state == "linked" and Path("numbered-comments").exists():
+                expected.update(phone=1, sequence=1)
+            enforce(result == expected, "手机评论核对结果变化")
     with store.connection() as db:
         counts = db.execute("""SELECT (SELECT count(*) FROM directory.phone_comment_events),
             (SELECT count(*) FROM directory.phone_comment_refs), (SELECT count(*) FROM directory.inbound_messages),

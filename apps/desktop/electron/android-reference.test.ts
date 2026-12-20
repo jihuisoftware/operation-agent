@@ -162,6 +162,32 @@ it.each(['metrics', 'receive'] as const)('recovers %s only by querying the confi
   expect(JSON.stringify(lookup)).not.toContain(state.serial)
 })
 
+it('does not fall back to legacy comment sharing on a malformed version response', async () => {
+  const { dispatch, receive, state } = await fixture()
+  dispatch.mockResolvedValueOnce({ review: reviewKey, principal: 'owner', version: 3, numbered: 'true' })
+  expect((await receive()).kind).toBe('error')
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(state.queries).toBe(0)
+})
+
+it('recovers the original comment number after losing a write response', async () => {
+  const { dispatch, receive, state } = await fixture()
+  dispatch.mockResolvedValueOnce({ review: reviewKey, principal: 'owner', version: 3, numbered: true })
+    .mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce({ state: 'waiting', phone: 2, sequence: 8 })
+  expect(await receive()).toMatchObject({ kind: 'reference', message: expect.stringContaining('手机 2 · 线索 8') })
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
+  expect(state.queries).toBe(2)
+})
+
+it.each([{ state: 'linked' }, { state: 'manual', phone: 1, sequence: 0 }, { state: 'waiting', phone: '1', sequence: 2 }])(
+  'does not confirm a malformed receipt from a numbered comment service %#', async reply => {
+    const { dispatch, receive } = await fixture()
+    dispatch.mockResolvedValueOnce({ review: reviewKey, principal: 'owner', version: 3, numbered: true })
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(reply)
+    expect(await receive()).toMatchObject({ kind: 'error', message: expect.stringContaining('未确认') })
+    expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
+  })
+
 it.each(['metrics', 'receive'] as const)('leaves %s pending when the old service rejects receipt lookup', async action => {
   const phone = await fixture()
   const { dispatch, state } = phone

@@ -14,7 +14,7 @@
 | T04 | [实际账号台账](../../tests/plugins/test_operations_principal_ledger.py)覆盖槽位切换、原账号恢复、额度、身份不明与旧客户端。[跨位置接管](../../tests/plugins/test_operations_phone_scope.py)核对同平台实际账号、旧租约排空、旧登录不能授权新任务、不同平台同编号隔离及多步骤通知中断。 | 多个真实账号、不同平台的稳定标识及并行隔离。 |
 | T05 | [窗口绑定](../../apps/desktop/electron/android-usb-session.test.ts)、[远程路由](../../apps/desktop/electron/desktop-remote-route.test.ts)及[隔离窗口](../../evals/operations_platforms/android-ipc.mjs)验证归属和拒绝远程操作。 | 原生焦点、确认框与实机连接的组合。Electron 联测使用模拟焦点。 |
 | T06 | [手机接管](../../tests/plugins/test_operations_phone_control.py)、[睡眠与重验](../../tests/plugins/test_operations_sleep.py)和[网页跨主题接管](../../tests/plugins/test_operations_web_handover.py)覆盖接管、窗口过期和迟到回执。[旧读取失效](../../tests/plugins/test_operations_phone_reads.py)验证私信、通知、采集与动作核对不能沿用旧请求，保留登录探测和在途提交回执。[通知交还联测](../../evals/operations_platforms/notification-handover.mjs)在手机与网页两条路径验证定时和直接重试均不能写入，离线 Chrome 只读确认手动回复。 | 真实睡眠、系统验证页、手机触摸、敏感应用和厂商差异。 |
-| T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
+| T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。[双机联测](#手机评论编号与撤回确认)核对同一通知下两部手机各自的回执、撤回和网页处理记录。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。[提交前复核](../../tests/plugins/test_operations_submission_authority.py)覆盖新旧执行器中切回原账号、网页交还、旧许可重放与断线后回执。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。[授权复核](../../tests/plugins/test_operations_phone_export.py)覆盖账号、主题、接管和共享素材撤回。[Android 11 模拟器](../../evals/operations_platforms/android-lab/README.md#素材传输与换线)在确认期间切换账号或主题再切回，均未开始写入。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
 | T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在六个合成站点、四种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。明确标记的推广卡片、透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖结果区变化、跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 更多真实平台、恶意页面以及需要登录的流程。 |
@@ -116,6 +116,16 @@ T10–T12 已延伸到手动打开的公开详情页。[`9441363579` 测试包](
 [私有接口回归](../../tests/plugins/test_operations_worker_http.py)在两个主题预热后对照同一账号的空闲轮询。原 HTTP 路径打开目录与运行状态数据库共 7 次，直接执行一次完整业务目录检查和轮询共 4 次。开发版让同一请求的路由和处理函数共用已检查的目录对象，账号存在性在轮询事务中检查。SQLite 连接不跨线程共享，下一次请求仍重新解析配置。测试覆盖更换配置、错误主题回执、账号不存在和迁移状态不完整。
 
 T17 的[打包版 HTTP 实测](../../evals/operations_platforms/poll-http-results.json)使用本机 `3c5f29ed8c` 的应用代码、解释器与依赖。三组共 4,032 次轮询，另含 1,120 次回执。轮询与回执均拒绝无令牌请求。持续积压时，队列等待 P95 为 1.26 秒，七个低频主题没有遗漏一批任务。两秒节奏下的空闲轮询平均打开 14.05 次 SQLite 连接，包含接口鉴权、作用域解析与周期复查路径。没有启动应用后台定时任务，测量限于同一台电脑和同一账号。口径见[复现步骤](../../evals/operations_platforms/README.md#轻量包内的-http-轮询)。
+
+## 手机评论编号与撤回确认
+
+开发分支在 `9441363579` 测试包之后加入[评论编号](../../plugins/operations/comment_labels.py)。旧界面按设备摘要前八位显示来源。两台手机的前缀相同，用户就无法据此区别。现在按主题、账号槽位和实际收件账号编号。网页通知与两部手机共享一条消息，手机线索保留独立编号。编号不能作为回复许可。
+
+- [双机联测](../../evals/operations_platforms/android-lab/README.md#评论和计数的登记响应中断)使用两台 Android 11 模拟器和收件 0.4。四份手机评论登记各丢弃一次响应，分别查询一次，编号与原回执全部相同。撤回前切换主题再切回，旧确认被拒，刷新后只撤回一条。两条完整网页通知各在合成页面确认一次回复。缺评论编号的一条仅供人工核对。
+- [升级演练](../../evals/operations_platforms/comment-upgrade.py)使用编号前的 `4a1e0842b8` 真实插件写入。历史记录补号后，旧插件可以继续增删。撤回线索 3 后新建线索 4，原来两条及其回执保持不变。另用原版 v0.3.0 验证旧接口拒绝和重新升级后的状态。
+- [回归](../../tests/plugins/test_operations_shared_inbox.py)覆盖登录退出再恢复、主题切换、相同设备摘要前缀、并发重放和撤回。撤回移除该条关联及显示编号，保留事件防重摘要和账号范围内的递增计数。彻底删除主题后计数清除。旧桌面只发送线索 ID，仍按当前账号和主题限制删除，缺少新版的撤回确认复核。
+
+USB 枚举、确认弹窗和网页通知为本地测试输入，未验证真机、真实账号和第三方平台提交。
 
 ## 教学、分享与回收站
 

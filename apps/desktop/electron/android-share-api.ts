@@ -7,6 +7,24 @@ const endpoints = {
   comment: 'messages/phone-observations'
 }
 
+interface ShareReceipt<K extends string> {
+  state: K
+  phone?: number
+  sequence?: number
+}
+
+export function shareMessage<K extends string>({ state, phone, sequence }: ShareReceipt<K>, messages: Record<K, string>,
+  requireNumbers: boolean) {
+  if (state === 'withdrawn' || state === 'full') { return messages[state] }
+
+  if (phone === undefined && sequence === undefined && !requireNumbers) { return messages[state] }
+
+  if (!phone || !sequence || !Number.isSafeInteger(phone) || !Number.isSafeInteger(sequence) ||
+    phone < 1 || sequence < 1) { return null }
+
+  return `手机 ${phone} · 线索 ${sequence}。${messages[state]}`
+}
+
 export function phoneShareApi(ctx: PhoneAppContext, dispatch: DeviceDispatch, kind: keyof typeof endpoints,
   fields: Record<string, unknown> = {}) {
   const { profile, scope } = ctx
@@ -35,7 +53,7 @@ export function phoneShareApi(ctx: PhoneAppContext, dispatch: DeviceDispatch, ki
       return result
     },
     async receive<K extends string>(payload: Record<string, unknown>, messages: Record<K, string>,
-      format?: (response: { state: K }, lookup: boolean) => string | null) {
+      format?: (response: ShareReceipt<K>, lookup: boolean) => string | null) {
       // The write may already have committed. Only the original event can
       // identify it. Do not re-read the phone or issue a second receive.
       for (const action of ['receive', 'receipt'] as const) {
@@ -46,9 +64,11 @@ export function phoneShareApi(ctx: PhoneAppContext, dispatch: DeviceDispatch, ki
 
         if (action === 'receipt' && reply.state === 'full') { return null }
 
-        const result = reply as { state: K }
+        const result = reply as ShareReceipt<K>
 
-        return format ? format(result, action === 'receipt') : messages[result.state]
+        const message = format ? format(result, action === 'receipt') : messages[result.state]
+
+        if (message) { return message }
       }
 
       return null

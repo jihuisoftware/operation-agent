@@ -1,5 +1,5 @@
 import { ensure, foreground, type PhoneAppContext } from './android-app'
-import { phoneShareApi } from './android-share-api'
+import { phoneShareApi, shareMessage } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
 export interface ReferenceReview {
@@ -35,9 +35,10 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
     throw new UsbError('请在手机前台打开兼容的「营运收件」，再选择读取本条线索。')
   }
 
-  const account = await api.prepare() as { principal: string; version: number } | null
+  const account = await api.prepare() as { principal: string; version: number; numbered?: boolean } | null
 
-  if (!account || !Number.isSafeInteger(account.version) || !/^[A-Za-z0-9_-]{1,80}$/.test(account.principal)) {
+  if (!account || !Number.isSafeInteger(account.version) || !/^[A-Za-z0-9_-]{1,80}$/.test(account.principal) ||
+    (account.numbered !== undefined && account.numbered !== true)) {
     throw new UsbError(unavailable)
   }
 
@@ -62,7 +63,9 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
 
   const key = ctx.registry.deviceAlias(profile, device.serial, 'inbox:xhs:reply')
 
-  const message = await api.receive({ ...first, device: key, version: account.version }, results)
+  // Older services only returned a state, including on receipt recovery.
+  const message = await api.receive({ ...first, device: key, version: account.version }, results,
+    reply => shareMessage(reply, results, account.numbered === true))
 
   if (!message) { throw new UsbError('登记结果未确认，请先在消息处理页查看手机线索。') }
 

@@ -107,20 +107,55 @@ def test_reading_a_lost_receipt_never_registers_a_comment_or_consumes_a_later_sh
     assert send(action="receipt") == {"state": "unknown"}
     assert not listing()
     received = send()
-    assert send(action="receipt") == {"state": "waiting"}
+    assert send(action="receipt") == {"state": "waiting", "phone": 1, "sequence": 1}
     send(action="receipt", code=400, post="b" * 24)
     send(action="receipt", code=400, version=body["version"] + 1)
     assert send(action="receipt", device="e" * 64) == {"state": "unknown"}
     # The same target on the same phone is not proof a second share arrived.
     assert send(action="receipt", event=str(uuid.uuid4())) == {"state": "unknown"}
     web(store)
-    assert send(action="receipt") == {"state": "linked"}
+    assert send(action="receipt") == {"state": "linked", "phone": 1, "sequence": 1}
     assert client.post(route, params=scope, json={"action": "withdraw", "id": received["id"]}).status_code == 200
     assert send(action="receipt") == {"state": "withdrawn"}
     assert not listing()
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM directory.phone_comment_events").fetchone()[0] == 1
         assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands").fetchone()
+
+
+def test_comment_numbers_stay_distinct_after_replay_withdrawal_and_reopen(inbox):
+    store, send, listing, client, route, scope, _ = inbox
+    first = send()
+    second_key = {"device": DEVICE[:8] + "b" * 56, "event": str(uuid.uuid4())}
+    second = send(**second_key)
+    assert (first["phone"], first["sequence"]) == (1, 1)
+    assert (second["phone"], second["sequence"]) == (2, 2)
+    assert send(event=str(uuid.uuid4())) == first
+    web(store)
+    reopened = Workspaces().store()
+
+    def number(row):
+        return row["phone"], row["sequence"]
+
+    assert list(map(number, listing())) == [(2, 2), (1, 1)]
+    row, = messages.listing(reopened)["items"]
+    sources = messages.detail(reopened, row["id"])["observations"]
+    assert list(map(number, sources[1:])) == [(1, 1), (2, 2)]
+    assert DEVICE[:8] not in str([listing(), sources, first, second])
+
+    def withdraw(ref):
+        client.post(route, params=scope, json={"action": "withdraw", "id": ref["id"]}).raise_for_status()
+
+    withdraw(second)
+    assert send(action="receipt", **second_key) == {"state": "withdrawn"}
+    assert number(send(action="receipt")) == (1, 1)
+    third = send(comment="", event=str(uuid.uuid4()))
+    assert number(third) == (1, 3)
+    withdraw(first)
+    withdraw(third)
+    assert not listing()
+    assert number(send(event=str(uuid.uuid4()))) == (3, 4)
+    assert send(action="receipt") == {"state": "withdrawn"}
 
 
 def test_weak_missing_or_wrong_parent_never_produce_automation(inbox):
@@ -165,6 +200,7 @@ def test_two_phones_and_web_racing_replays_are_idempotent(inbox):
         for job in jobs:
             job.result()
     assert len(listing()) == 2
+    assert sorted((row["phone"], row["sequence"]) for row in listing()) == [(1, 1), (2, 2)]
     row, = messages.listing(store)["items"]
     assert len(messages.detail(store, row["id"])["observations"]) == 3
 
@@ -194,11 +230,33 @@ def test_returning_to_the_same_topic_does_not_resurrect_a_comment_confirmation(i
     assert send(review=fresh["review"])["state"] == "waiting"
 
 
+@pytest.mark.parametrize("change", ["selection", "login"])
+def test_confirmation_to_withdraw_a_comment_does_not_survive_switching_away_and_back(inbox, change):
+    store, send, listing, client, route, scope, _ = inbox
+    share = send()
+
+    def review():
+        return client.get(route, params=scope).json()["review"]
+
+    withdrawal = {"action": "withdraw", "id": share["id"], "review": review()}
+    if change == "selection":
+        other = store.workspace.create("先不撤回", business=scope["business_id"])
+        for selected in (other, scope):
+            client.put("/api/plugins/operations/workspaces/selection", json=selected).raise_for_status()
+    else:
+        for state, account in (("logged_out", ""), ("logged_in", ACCOUNT)):
+            login_status.observe(store, dict(platform="xiaohongshu", account_id=account, state=state, worker="viewer"))
+    assert client.post(route, params=scope, json=withdrawal).status_code == 400
+    assert listing()[0]["id"] == share["id"]
+    client.post(route, params=scope, json={**withdrawal, "review": review()}).raise_for_status()
+    assert not listing()
+
+
 def test_scope_and_approval_are_rechecked_before_receipt(inbox):
     store, send, listing, client, route, scope, body = inbox
     prepare = {key: body[key] for key in ("account", "epoch")}
     assert client.post(route, params=scope, json={**prepare, "action": "prepare"}).json() == {
-        "version": body["version"], "principal": ACCOUNT, "review": body["review"]}
+        "version": body["version"], "principal": ACCOUNT, "review": body["review"], "numbered": True}
     from plugins.operations.readiness import takeover
     takeover(store, "viewer", True)
     send(code=400)

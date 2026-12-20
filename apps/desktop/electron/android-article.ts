@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { ensure, foreground, type PhoneAppContext } from './android-app'
-import { phoneShareApi } from './android-share-api'
+import { phoneShareApi, shareMessage } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
 export interface ArticleReview {
@@ -27,22 +27,6 @@ const results = {
   waiting: '已保留手机网址摘要。请在 24 小时内从同一网站确认保存对应文章。',
   unavailable: '线索已登记，关联的网页资料暂不可用。请在资料库核对。',
   withdrawn: '该线索已撤回，不再登记。'
-}
-
-interface Receipt {
-  state: keyof typeof results
-  phone?: number
-  sequence?: number
-}
-
-function receiptMessage({ state, phone, sequence }: Receipt, lookup: boolean) {
-  const numbered = phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
-    phone > 0 && sequence > 0
-
-  // A direct response can predate numbering. Lookups must prove the existing record.
-  if (lookup && state !== 'withdrawn' && !numbered) { return null }
-
-  return numbered ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
 }
 
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
@@ -104,7 +88,9 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   const alias = ctx.registry.deviceAlias(profile, device.serial, 'article:' + site)
 
-  const message = await api.receive({ ...first, binding: binding.binding, device: alias }, results, receiptMessage)
+  // Direct responses can predate numbering. Receipt lookup must identify the existing record.
+  const message = await api.receive({ ...first, binding: binding.binding, device: alias }, results,
+    (reply, lookup) => shareMessage(reply, results, lookup))
 
   if (!message) {
     throw new UsbError('无法确认是否已登记，请先在来源素材库核对手机文章线索。')

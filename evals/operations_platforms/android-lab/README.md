@@ -114,11 +114,14 @@ node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "
 
 ```sh
 node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --lose-receipts
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --switch-review --lose-receipts
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics --phone-metrics \
   "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --lose-receipts
 ```
 
-[丢包夹具](lost-receipts.mjs)等待私有接口返回再中断响应。第一条用一台模拟器分别登记手机先到、网页先到、缺少评论编号三条线索。第二条由两台模拟器各分享一份作品读数。每个事件只能有一次登记、一次相同请求范围的回执查询。核对成功后再做独立的重放和撤回测试。移除 `--lose-receipts` 可复测正常响应。
+[丢包夹具](lost-receipts.mjs)等待私有接口返回再中断响应。第一条用一台模拟器分别登记手机先到、网页先到、缺少评论编号三条线索。第三条由两台模拟器各分享一份作品读数。每个事件只能有一次登记、一次相同请求范围的回执查询。核对成功后再做独立的重放和撤回测试。移除 `--lose-receipts` 可复测正常响应。
+
+第二条在同一窗口连接两台模拟器，同时分享同一条完整评论。检查两份登记提示与列表、网页消息内的手机和线索编号一致，网页消息只有一条。撤回时切换主题再切回，旧确认须被拒绝，重新读取后仅撤回第二台的线索。另验证网页先到和缺少评论编号。四次登记分别丢弃一次成功响应，查询必须返回原事件的编号。最后在本机合成网页中分别批准两条完整通知，每条只提交一次，缺少编号的线索不提交。
 
 ### 两台手机共用最后一个名额
 

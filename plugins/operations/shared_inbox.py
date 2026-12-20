@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import phone_review
+from . import comment_labels, phone_review
 from .policy import now_iso
 
 SCHEMA = """
@@ -21,7 +21,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS phone_comment_source
 CREATE INDEX IF NOT EXISTS phone_comment_target ON phone_comment_refs(topic,slot,principal,native);
 CREATE TABLE IF NOT EXISTS phone_comment_events(
  event TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, ref TEXT NOT NULL);
-"""
+""" + comment_labels.SCHEMA
 
 _CONTEXT = {"action", "account", "epoch"}
 _REFERENCE = {"version", "principal", "device", "event", "post", "comment"}
@@ -132,7 +132,7 @@ def _view(db, row):
     from .message_storage import message_id
 
     result = {key: row[key] for key in ("id", "post", "received")}
-    result.update(comment=row["native"], state="manual", source=row["device"][:8])
+    result.update(comment=row["native"], state="manual", **comment_labels.display(row))
     if not row["native"]:
         return result
     identity = message_id(row["slot"], row["principal"], "reply", row["native"])
@@ -150,6 +150,20 @@ def _view(db, row):
     return result
 
 
+def _withdraw(store, db, body):
+    # Pre-numbering desktops send only the reference ID. The current dialog
+    # also binds its confirmation to the selection and login that displayed it.
+    if (set(body) not in ({"action", "id"}, {"action", "id", "review"})
+            or not isinstance(body["id"], str) or not re.fullmatch("[a-f0-9]{32}", body["id"])):
+        raise ValueError("手机线索编号无效")
+    keys, _ = _owner(store, db)
+    if "review" in body:
+        phone_review.require(body, phone_review.stamp(store, db, "withdraw-comment", *keys))
+    db.execute("""DELETE FROM directory.phone_comment_refs
+               WHERE topic=? AND slot=? AND principal=? AND id=?""", (*keys, body["id"]))
+    return {"state": "withdrawn"}
+
+
 def handle(store, body):
     from .message_storage import initialize
     action = body.get("action")
@@ -157,20 +171,15 @@ def handle(store, body):
         initialize(store)
     with store.connection() as db:
         db.execute("BEGIN" if action == "receipt" else "BEGIN IMMEDIATE")
-        if action == "withdraw" and set(body) == {"action", "id"}:
-            if not isinstance(body["id"], str) or not re.fullmatch("[a-f0-9]{32}", body["id"]):
-                raise ValueError("手机线索编号无效")
-            keys, _ = _owner(store, db)
-            db.execute("""DELETE FROM directory.phone_comment_refs
-                       WHERE topic=? AND slot=? AND principal=? AND id=?""", (*keys, body["id"]))
-            return {"state": "withdrawn"}
+        if action == "withdraw":
+            return _withdraw(store, db, body)
         fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE | {"review"}
         if action not in ("prepare", "receive", "receipt") or set(body) != fields:
             raise ValueError("分享操作或字段无效")
         topic, slot, principal, version = _authorize(store, db, body)
         review = phone_review.stamp(store, db, "comment", principal, version)
         if action == "prepare":
-            return {"principal": principal, "version": version, "review": review}
+            return {"principal": principal, "version": version, "review": review, "numbered": True}
         phone_review.require(body, review)
         _validate(body)
         if body["principal"] != principal or type(body["version"]) is not int or body["version"] != version:
@@ -178,11 +187,16 @@ def handle(store, body):
         identity = _reference(db, topic, slot, principal, body)
         if identity is None:
             return {"state": "unknown"}
-        row = db.execute("SELECT * FROM directory.phone_comment_refs WHERE id=?", (identity,)).fetchone()
+        row = db.execute("""SELECT r.*,l.phone,l.sequence FROM directory.phone_comment_refs r
+                          JOIN directory.phone_comment_labels l USING(id)
+                          WHERE r.id=? AND r.topic=? AND r.slot=? AND r.principal=? AND r.device=?""",
+                         (identity, topic, slot, principal, body["device"])).fetchone()
         if not row:
             return {"state": "withdrawn"}
         result = _view(db, row)
-        return {"state": result["state"]} if action == "receipt" else result
+        if action == "receipt":
+            return {key: result[key] for key in ("state", "phone", "sequence")}
+        return result
 
 
 def listing(store, before=0):
@@ -194,18 +208,21 @@ def listing(store, before=0):
     with store.connection() as db:
         db.execute("BEGIN")
         keys, _ = _owner(store, db)
-        rows = db.execute("""SELECT rowid AS cursor,* FROM directory.phone_comment_refs
-                          WHERE topic=? AND slot=? AND principal=? AND (?=0 OR rowid<?)
-                          ORDER BY rowid DESC LIMIT 31""", (*keys, before, before)).fetchall()
-        return {"items": [_view(db, row) for row in rows[:30]], "next": rows[29]["cursor"] if len(rows) > 30 else None}
+        rows = db.execute("""SELECT r.rowid AS cursor,r.*,l.phone,l.sequence FROM directory.phone_comment_refs r
+                          JOIN directory.phone_comment_labels l USING(id)
+                          WHERE topic=? AND slot=? AND principal=? AND (?=0 OR r.rowid<?)
+                          ORDER BY r.rowid DESC LIMIT 31""", (*keys, before, before)).fetchall()
+        return {"items": [_view(db, row) for row in rows[:30]], "next": rows[29]["cursor"] if len(rows) > 30 else None,
+                "review": phone_review.stamp(store, db, "withdraw-comment", *keys)}
 
 
 def sources(db, row):
     evidence = db.execute("SELECT * FROM directory.web_comment_evidence WHERE message=?", (row["id"],)).fetchone()
     if not evidence or not _login(db, row["slot"], row["account"]):
         return []
-    mobile = db.execute("""SELECT device,received FROM directory.phone_comment_refs
-                        WHERE topic=? AND slot=? AND principal=? AND post=? AND native=? ORDER BY rowid""",
+    mobile = db.execute("""SELECT r.received,l.phone,l.sequence FROM directory.phone_comment_refs r
+                        JOIN directory.phone_comment_labels l USING(id)
+                        WHERE topic=? AND slot=? AND principal=? AND post=? AND native=? ORDER BY r.rowid""",
                         (row["topic"], row["slot"], row["account"], evidence["post"], evidence["native"]))
     return [{"surface": "web", "received": evidence["received"]},
-            *({"surface": "android", "received": entry["received"], "source": entry["device"][:8]} for entry in mobile)]
+            *({"surface": "android", "received": entry["received"], **comment_labels.display(entry)} for entry in mobile)]

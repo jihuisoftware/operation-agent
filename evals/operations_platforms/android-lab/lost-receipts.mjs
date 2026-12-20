@@ -14,7 +14,14 @@ export function lostReceipts() {
       if (action === 'receive') {
         writes++
         if (!dropped.has(event)) {
-          dropped.set(event, { request, state: response.state })
+          const expected = { state: response.state }
+          if (request.path.includes('phone-observations')) {
+            for (const key of ['phone', 'sequence']) {
+              assert.ok(Number.isSafeInteger(response[key]) && response[key] > 0)
+              expected[key] = response[key]
+            }
+          }
+          dropped.set(event, { request, expected })
           throw new Error('Lost synthetic receipt')
         }
       }
@@ -23,7 +30,7 @@ export function lostReceipts() {
         const original = dropped.get(event)
         assert.ok(original && !checked.has(event))
         assert.deepEqual(request, { ...original.request, body: { ...original.request.body, action: 'receipt' } })
-        assert.deepEqual(response, { state: original.state })
+        assert.deepEqual(response, original.expected)
         checked.add(event)
       }
       return response
