@@ -93,6 +93,9 @@ def _authorized(store, db, pause, release, policy, automatic):
 
 
 def check(store, db, data, policy, *, automatic, observed_account=None):
+    if data.get("stage") == "publish":
+        from .execution.layout_holds import require_available
+        require_available(db, "publish")
     release = bound_release(db, data)
     if not release:
         if automatic:

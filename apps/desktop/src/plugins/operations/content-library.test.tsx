@@ -1,5 +1,6 @@
 import { host, type PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ContentLibrary } from './content-library'
@@ -281,6 +282,89 @@ it('publishes only the selected scheduled card on an explicit click', async () =
   await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/one/publish-now', expect.objectContaining({
     method:'POST',body:{content_revision:'abc',expected_revision:2}
   })))
+})
+
+it('restores the linked card once without scrolling again on a refresh', async () => {
+  const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  const scroll = vi.fn()
+  const rest = vi.fn(async () => ({ compact: true, counts, actions: [], content: [content] }))
+
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+
+  try {
+    const { container } = render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} focusId="one" tab="drafts" />)
+
+    await waitFor(() => expect(scroll).toHaveBeenCalledOnce())
+    expect(scroll.mock.contexts[0]).toBe(container.querySelector('[data-content="one"]'))
+    fireEvent.click(screen.getByRole('button', { name: '刷新内容' }))
+    await waitFor(() => expect(rest).toHaveBeenCalledTimes(2))
+    expect(scroll).toHaveBeenCalledOnce()
+  } finally {
+    if (previous) {Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous)}
+    else {Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')}
+  }
+})
+
+it.each(['pending', 'published'])('links to the held publication independently of the %s list', async tab => {
+  const rest = vi.fn(async (path: string) => ({
+    compact: true, actions: [], counts, layout_review: { action_id: 'held', day: '2026-12-13', pending: true },
+    content: path.includes('filter=pending') ? [{ ...content, release: { state: 'scheduled', revision: 1, publish_at: '2026-12-14T10:30:00Z' } }] : []
+  }))
+
+  const router = createMemoryRouter([{
+    path: '/content',
+    element: <ContentLibrary ctx={{ rest } as unknown as PluginContext} initialStatus="published" tab={tab} />
+  }], { initialEntries: [`/content?business_id=b&topic_id=t&tab=${tab}&before=22&status=published&focus=old`] })
+
+  render(<RouterProvider router={router} />)
+  const open = await screen.findByRole('button', { name: '查看原发布记录' })
+  expect(screen.getByText(/2026-12-13.*结果待核对/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '立即发布' })).toBeNull()
+  expect(router.state.location.search).toContain('before=22')
+  fireEvent.click(open)
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    business_id: 'b', topic_id: 't', tab: 'published', record: 'held'
+  })
+  expect(rest.mock.calls.every(([path]) => path.startsWith('/library/'))).toBe(true)
+})
+
+it('opens a targeted publication again after collapse and only sends the separate review', async () => {
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const action = { ...content, kind: 'publish', state: 'blocked', publication_state: 'blocked', result: {} }
+  const layout = { day: '2026-12-13', pending: false, action_id: action.id }
+  let held = true
+
+  const rest = vi.fn(async (path: string, options?: { method?: string; body?: unknown }) => {
+    if (path.startsWith('/library/')) {
+      return { compact: true, counts, actions: [action], layout_review: held ? layout : null }
+    }
+
+    if (path.includes('/publications/')) {return { content, action, sources: [], assets: [] }}
+
+    if (path === '/actions/one/resume-publishing' && options?.method === 'POST') {
+      held = false
+
+      return { result: true }
+    }
+
+    return { issue: {}, tracking: {}, manual_history: [], steps: [], state: 'blocked',
+      publish_hold: held ? { pending: false, review: 'reviewed' } : null }
+  })
+
+  try {
+    render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} record="one" tab="published" />)
+    await screen.findByRole('button', { name: '恢复后续图文发布' })
+    fireEvent.click(screen.getAllByRole('button', { name: '收起详情' })[0])
+    fireEvent.click(screen.getByRole('button', { name: '查看原发布记录' }))
+    expect(navigate).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /已核对图文编辑页/ }))
+    fireEvent.click(screen.getByRole('button', { name: '恢复后续图文发布' }))
+    await screen.findByRole('button', { name: '重新发布' })
+    expect(rest.mock.calls.filter(([, options]) => options?.method === 'POST').map(([path, options]) =>
+      [path, options?.body])).toEqual([['/actions/one/resume-publishing', { review: 'reviewed' }]])
+  } finally {
+    navigate.mockRestore()
+  }
 })
 
 it('does not prompt for a new publication while the editor needs a separate review', async () => {

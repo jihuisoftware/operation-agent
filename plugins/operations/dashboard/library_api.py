@@ -104,8 +104,13 @@ def library(section: str, before: int = 0, filter: str = '', record: str = '', c
             data['runs'] = [dict(r) for r in rows]
             data['task'] = objects(db, 'task')
         if section == 'interactions':
+            from ..execution import layout_holds
+
             inbox = db.execute("SELECT * FROM objects WHERE kind='inbox' AND json_extract(data,'$.kind')=? ORDER BY rowid DESC LIMIT 100", (filter,))
-            data.update(inbox=[{**json.loads(r['data']), 'id': r['id']} for r in inbox], block=objects(db, 'block'))
+            data.update(inbox=[{**json.loads(r['data']), 'id': r['id']} for r in inbox],
+                        block=[b for b in objects(db, 'block') if b.get("error_code") not in layout_holds.DRIFT.values()])
+            if filter == 'comment':
+                data['layout_review'] = layout_holds.summary(db, 'comment')
     return data
 
 

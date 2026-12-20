@@ -39,12 +39,12 @@ from threading import Barrier
 import json,sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
-from plugins.operations.dashboard import workspace_api, worker_api, browser_api, records_api
+from plugins.operations.dashboard import workspace_api, worker_api, browser_api, records_api, library_api
 from plugins.operations.content_release import fingerprint
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import login_status
 app=FastAPI()
-for router in (workspace_api.router,worker_api.router,browser_api.router,records_api.router):
+for router in (workspace_api.router,worker_api.router,browser_api.router,records_api.router,library_api.router):
     app.include_router(router,dependencies=[Depends(workspace_api.scope_dependency)])
 store=Workspaces().store()
 scope=store.scope
@@ -84,6 +84,20 @@ with TestClient(app) as api:
         if 'asset' in request:
             assert request['asset']==content['asset_ids'][0]
             print(json.dumps(dict(name='cover.png',data=png)))
+        elif 'layout_review' in request:
+            params=dict(business_id=scope['business_id'],topic_id=scope['id'],compact=True,
+                        filter='comment' if comment else 'published')
+            path='/library/interactions' if comment else '/library/content'
+            hidden=api.get(path,params=dict(params,before=1))
+            assert hidden.status_code==200 and not hidden.json()['actions']
+            notice=hidden.json().get('layout_review')
+            if not comment:
+                pending=api.get(path,params=dict(params,filter='pending'))
+                assert pending.status_code==200 and pending.json().get('layout_review')==notice
+            if notice:
+                original=api.get(path,params=dict(params,record=notice['action_id']))
+                assert original.status_code==200 and [r['id'] for r in original.json()['actions']]==[action]
+            print(json.dumps(notice))
         elif 'detail' in request:
             from plugins.operations.action_details import detail
             print(json.dumps(detail(Workspaces().store(),action)))
@@ -374,9 +388,13 @@ async function chromeEditor(command, worker, send, identity, loss, journal, entr
     const { publish_hold, can_retry } = await send({ detail: true })
     assert.equal(publish_hold.pending, after)
     assert.equal(can_retry, false)
+    const notice = await send({ layout_review: true })
+    assert.equal(notice.action_id, identity)
+    assert.equal(notice.pending, after)
     const request = { path: '/actions/' + identity + '/resume-publishing', body: { review: publish_hold.review } }
     assert.equal((await send(request))[0], after ? 400 : 200)
     assert.equal((await send(request))[0], 400)
+    assert.deepEqual(await send({ layout_review: true }), after ? notice : null)
     assert.deepEqual(await send({ inspect: true }), expected)
     console.log(loss + ': offline Chrome, three local GETs, one image, ' + expected.permits +
       ' permit(s), zero clicks, ' + (after ? 'only reconciliation allowed' : 'reviewed hold released once'))
@@ -454,9 +472,13 @@ async function chromeCommentDrift(command, worker, send, identity, loss, journal
     assert.deepEqual(await send({ inspect: true }), expected)
     const { comment_hold } = await send({ detail: true })
     assert.equal(comment_hold.pending, after)
+    const notice = await send({ layout_review: true })
+    assert.equal(notice.action_id, identity)
+    assert.equal(notice.pending, after)
     const resume = { path: '/actions/' + identity + '/resume-comments', body: { review: comment_hold.review } }
     assert.equal((await send(resume))[0], after ? 400 : 200)
     assert.equal((await send(resume))[0], 400)
+    assert.deepEqual(await send({ layout_review: true }), after ? notice : null)
     assert.deepEqual(await send({ inspect: true }), expected)
     console.log(loss + ': offline Chrome, 2 local GETs, ' + expected.permits + ' permit(s), zero clicks, ' +
       (after ? 'only reconciliation allowed' : 'reviewed hold released once'))

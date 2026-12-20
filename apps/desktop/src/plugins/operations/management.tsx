@@ -43,8 +43,10 @@ export function ActionManager({ rows, ...props }: ManagementProps & { rows: Reco
 }
 
 function actionStateLabel(row: RecordRow) {
-  if (row.kind === 'publish' && row.check_failed) return '未发布：未找到目标笔记'
-  if (row.kind === 'publish' && row.state === 'confirmed_not_published') return '人工确认发布失败'
+  if (row.kind === 'publish' && row.check_failed) {return '未发布：未找到目标笔记'}
+
+  if (row.kind === 'publish' && row.state === 'confirmed_not_published') {return '人工确认发布失败'}
+
   return states[String(row.state)] || String(row.state)
 }
 
@@ -56,6 +58,7 @@ function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueu
   const isPublication = row.kind === 'publish'
   const resolutions: Record<string, string> = isPublication ? publicationResolutions : interactionResolutions
   const note = evidence.trim() || (isPublication ? '人工核对：' + resolutions[resolution] : '')
+
   const execute = async (operation: string) => {
     setPending(true)
 
@@ -63,7 +66,7 @@ function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueu
       await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
       await refresh()
     } catch (error) {
-      if (operation === 'retry') await refresh()
+      if (operation === 'retry') {await refresh()}
       onError(String(error))
     } finally {
       setPending(false)
@@ -78,9 +81,9 @@ function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueu
       <p className="break-all text-xs">
         动作 {row.id} · 规则 v{String(row.version)} · {String(row.day)}
       </p>
-      {isPublication && !publicationQueueLabel && <PublicationStatus state={state} result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} />}
+      {isPublication && !publicationQueueLabel && <PublicationStatus result={typeof row.result === 'string' ? JSON.parse(row.result) : row.result} state={state} />}
       <details><summary className="cursor-pointer">原始执行回执</summary><pre className="whitespace-pre-wrap text-xs">{typeof row.result === 'string' ? row.result : JSON.stringify(row.result, null, 2)}</pre></details>
-      <ActionInspector listOwnsRetry={listOwnsRetry} publicationQueueLabel={publicationQueueLabel} ctx={ctx} refresh={refresh} row={row} />
+      <ActionInspector ctx={ctx} listOwnsRetry={listOwnsRetry} publicationQueueLabel={publicationQueueLabel} refresh={refresh} row={row} />
       <ActionEvidence ctx={ctx} row={row} />
       {!publicationQueueLabel && (['unknown', 'blocked', 'submitted', 'failed'].includes(state) || (row.kind === 'publish' && ['cancelled', 'confirmed_not_published'].includes(state))) && (
         <>
@@ -100,13 +103,13 @@ function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueu
             placeholder={isPublication ? '结果链接或核对说明（选填）' : '结果链接或核对说明'}
             value={evidence}
           />
-          <Button type="button" size="sm" disabled={pending || !note} onClick={() => void execute('resolve')}>
+          <Button disabled={pending || !note} onClick={() => void execute('resolve')} size="sm" type="button">
             保存人工核对
           </Button>
           </details>
         </>
       )}
-      {!isPublication && state === 'confirmed_not_published' && (
+      {!isPublication && !listOwnsRetry && state === 'confirmed_not_published' && (
         <button disabled={pending} onClick={() => void execute('retry')}>
           按当前规则重新执行
         </button>

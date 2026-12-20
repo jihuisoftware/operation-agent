@@ -112,6 +112,27 @@ def assert_still_paused(store, pause, tick):
         assert not db.execute("SELECT 1 FROM objects WHERE kind='execution_resume'").fetchone()
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_layout_hold_preserves_the_single_resume_and_never_probes_the_browser(manuscript, monkeypatch, automatic):
+    store, draft, pause, now = interrupted(manuscript, monkeypatch, during_publish=True)
+    store.put("block", {"kind": "publish", "version": 1, "error_code": "PUBLISH_LAYOUT_CHANGED",
+                        "action_id": "another"}, "publish-layout:another")
+    from plugins.operations.execution_resume import paused_runs
+
+    current, = paused_runs(store)
+    assert not current["can_resume"] and "图文发布入口" in current["resume_reason"]
+    seen = support.desktop(store, monkeypatch)
+    if automatic:
+        assert_still_paused(store, pause, now + timedelta(minutes=1))
+    else:
+        with pytest.raises(ValueError, match="图文发布入口"):
+            runtime_resume.resume(pause['id'], {"request_id": "resume", "expected_revision": pause["revision"]}, store)
+    assert not seen
+    with store.connection() as db:
+        assert content_release.load(db, draft["id"])["state"] == "paused"
+        assert not db.execute("SELECT 1 FROM objects WHERE kind='execution_resume'").fetchone()
+
+
 @pytest.mark.parametrize('cancelled', [True, False], ids=['cancelled', 'revised'])
 def test_no_recovery_without_current_approval(manuscript, monkeypatch, cancelled):
     store, draft, pause, now = interrupted(manuscript, monkeypatch)

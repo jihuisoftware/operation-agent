@@ -18,6 +18,9 @@ def change(store, identity, body, *, now=None):
             raise ValueError('请选择未来的发布时间')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        if immediate:
+            from .execution.layout_holds import require_available
+            require_available(db, "publish")
         release, policy = checked_release(store, identity, db)
         from .content_edits import latest_action
         current = content_release.manuscript(store, identity)

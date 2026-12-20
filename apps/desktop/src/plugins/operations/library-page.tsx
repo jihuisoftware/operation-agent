@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { AssetImage } from './asset-image'
 import { ContentReview, GenerateContent } from './content-review'
 import { EvidenceStorage } from './evidence-storage'
+import { LayoutNotice, type LayoutReview, ReviewLink } from './layout-review'
 import { ActionManager, ContentEditor } from './management'
 import { PausedRuns } from './paused-runs'
 import { ReportCard } from './report-card'
@@ -12,6 +13,7 @@ import { Assets, NewRecord, Records } from './workbench-widgets'
 import { InboxTransfer } from './workspace-inbox'
 
 export interface Library {
+  layout_review?: LayoutReview | null
   task?: RecordRow[]
   asset?: RecordRow[]
   content?: RecordRow[]
@@ -35,6 +37,7 @@ interface LibraryPageProps {
 
 export function LibraryPage(props: LibraryPageProps) {
   const [assetFilter, setAssetFilter] = useState('')
+
   if (props.section !== 'assets') {
     return <LibraryResults {...props} />
   }
@@ -97,7 +100,8 @@ function LibraryResults({ ctx, section, filter = '', record = '', readOnly, chil
     }
 
     void load()
-    const update=()=>{if(!document.hidden)void load()}
+
+    const update=()=>{if(!document.hidden){void load()}}
     const timer = setInterval(update, 5000)
     document.addEventListener('visibilitychange',update)
 
@@ -115,6 +119,12 @@ function LibraryResults({ ctx, section, filter = '', record = '', readOnly, chil
       {!data && !error && <p role="status">正在加载…</p>}
       {data && (
         <>
+          {section === 'interactions' && filter === 'comment' && (
+            <>
+              <LayoutNotice kind="comment" opened={data.actions.find(row => row.id === record)?.id} review={data.layout_review} />
+              {record && <ReviewLink kind="comment" />}
+            </>
+          )}
           {children ? children(data) : <LibraryContents {...props} data={data} filter={filter} section={section} />}
           {data.next && (
             <Button onClick={() => setCursor(data.next!)} variant="outline">
@@ -175,7 +185,7 @@ function LibraryContents({ data, section, filter, ...props }: ContentProps) {
         actions.map(row => <PublicationCard {...props} key={row.id} row={row} />)}
       {section === 'interactions' && (
         <>
-          <ActionManager {...props} rows={actions} />
+          <ActionManager {...props} listOwnsRetry={!!data.layout_review} rows={actions} />
           <details>
             <summary className="cursor-pointer">待处理与上下文</summary>
             <InboxTransfers data={data} filter={filter} {...props} />
@@ -215,11 +225,11 @@ function matchesContent(row: RecordRow, filter: string) {
 
 function InboxTransfers({ data, filter, ctx, refresh, onError }: Omit<ContentProps, 'section'>) {
   return (data.inbox || []).filter(row => (!filter || row.kind === filter) && row.state === 'needs_review').map(row =>
-    <div key={row.id} className="space-y-1 py-2">
+    <div className="space-y-1 py-2" key={row.id}>
       <p>{String(row.text || row.id)}</p>
-      <Button size="sm" variant="outline" onClick={() => void ctx.rest('/attention/inbox/handled', {
+      <Button onClick={() => void ctx.rest('/attention/inbox/handled', {
         method: 'POST', body: { id: row.id }
-      }).then(refresh).catch(e => onError(String(e)))}>标记已处理</Button>
+      }).then(refresh).catch(e => onError(String(e)))} size="sm" variant="outline">标记已处理</Button>
       <InboxTransfer ctx={ctx} failed={onError} row={row} saved={refresh} />
     </div>)
 

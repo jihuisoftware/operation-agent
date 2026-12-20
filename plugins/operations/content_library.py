@@ -7,6 +7,7 @@ from .attention import CONTENT as NEEDS_WORK
 from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
+from .execution import layout_holds
 from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
@@ -65,6 +66,8 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
             result['content'] = summaries(page)
+            if filter == 'pending':
+                result['layout_review'] = layout_holds.summary(db, 'publish')
             from .asset_consent import annotate as annotate_consent
             annotate_consent(db, result["content"])
             from .recycle_materials import annotate_missing
@@ -114,10 +117,9 @@ def publications(db, before, record, status, size, compact, counts):
                       (*params, record, record, before, int(before or 0), size + 1)).fetchall()
     page = rows[:size]
     actions = summaries(page) if compact else [dict(r) for r in page]
+    notice = layout_holds.summary(db, 'publish')
     if compact:
-        from .execution.layout_holds import warning
-
-        pause = warning(db, 'publish')
+        pause = layout_holds.message('publish') if notice else None
         for item in actions:
             item['publish_step'] = json.loads(item['publish_step']) if item['publish_step'] else None
             receipt = item.pop('retry_result')
@@ -126,7 +128,7 @@ def publications(db, before, record, status, size, compact, counts):
             item['can_retry'] = not pause and not item['queue_phase'] and (bool(item['check_failed']) or state == 'confirmed_not_published' or (receipt is not None and retryable(
                 db, {'id': item['id'], 'created': item['created'], 'kind': 'publish', 'state': state, 'result': receipt}, operator=True)))
     in_queue = db.execute(progress.QUEUE + 'SELECT count(*) FROM queue').fetchone()[0]
-    return {'actions': actions, 'counts': counts, 'compact': compact, 'queue_count': in_queue,
+    return {'actions': actions, 'counts': counts, 'compact': compact, 'queue_count': in_queue, 'layout_review': notice,
             'has_active': bool(in_queue) or active(db), 'next': str(page[-1]['page_cursor']) if len(rows) > size else None}
 
 

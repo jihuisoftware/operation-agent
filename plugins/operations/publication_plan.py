@@ -41,6 +41,10 @@ def publish_due(store, now, *, content_id=None):
     due = [(key,release) for key,release in slots if datetime.fromisoformat(release['publish_at'])<=now]
     if not due or not store.online():
         return False
+    from .execution.layout_holds import warning
+    with store.connection() as db:
+        if warning(db, "publish"):
+            return False
     (scheduled_day,stage,slot), release = min(due,key=lambda item:item[1]['publish_at'])
     from .publication_conflict import hold_if_due_conflict
     if hold_if_due_conflict(store, release):

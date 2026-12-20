@@ -247,6 +247,10 @@ class Store:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             from .operator_plan import approve_claim
+            from .execution.layout_holds import warning
+            # A hold can arrive after the due scan. Leave the approved slot unclaimed.
+            if stage == "publish" and warning(db, "publish"):
+                return None
             if not approve_claim(self, db, day, stage, slot, version):
                 return None
             if slot.startswith(('daily:', 'poll:')):

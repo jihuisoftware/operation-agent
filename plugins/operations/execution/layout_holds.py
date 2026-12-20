@@ -9,6 +9,26 @@ from ..policy import now_iso
 
 DRIFT = {"comment": "COMMENT_LAYOUT_CHANGED", "publish": "PUBLISH_LAYOUT_CHANGED"}
 LABELS = {"comment": "主动评论", "publish": "图文发布"}
+SETTLED = ("blocked", "confirmed", "published", "confirmed_not_published", "failed")
+
+
+def summary(db, kind):
+    """Find the original action independently of filters, paging and receipt settlement."""
+    row = db.execute(
+        """SELECT a.id,a.day,a.state FROM objects b
+           LEFT JOIN actions a ON a.id=json_extract(b.data,'$.action_id') AND a.kind=?
+           WHERE b.kind='block' AND json_extract(b.data,'$.kind')=?
+             AND json_extract(b.data,'$.error_code')=?
+           ORDER BY a.id IS NULL, b.rowid LIMIT 1""",
+        (kind, kind, DRIFT[kind]),
+    ).fetchone()
+    if not row:
+        return None
+    return {"action_id": row[0], "day": row[1], "pending": row[2] not in SETTLED}
+
+
+def message(kind):
+    return LABELS[kind] + "入口已变化，该能力已暂停。请在原动作中核对页面和结果后恢复。"
 
 
 def warning(db, kind):
@@ -17,7 +37,7 @@ def warning(db, kind):
            AND json_extract(data,'$.kind')=? AND json_extract(data,'$.error_code')=? LIMIT 1""",
         (kind, DRIFT[kind]),
     ).fetchone():
-        return LABELS[kind] + "入口已变化，该能力已暂停。请在原动作中核对页面和结果后恢复。"
+        return message(kind)
     return None
 
 
@@ -33,7 +53,7 @@ def _block(db, identity, kind):
 
 
 def _status(store, db, action, hold):
-    pending = action["state"] not in ("blocked", "confirmed", "published", "confirmed_not_published", "failed")
+    pending = action["state"] not in SETTLED
     review = None
     if not pending and store.workspace and active(store, db):
         version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
