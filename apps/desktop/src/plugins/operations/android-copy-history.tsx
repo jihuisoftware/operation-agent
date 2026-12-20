@@ -17,12 +17,21 @@ export function AssetPhoneHistory({ row, covers }: Props) {
   const api = window.hermesDesktop?.androidUsb
   const { business_id: business, topic_id: topic } = row
 
-  if (!api || !connected || owner.connectionId !== 'local' || !owner.profile ||
+  if (!api || !connected || owner.connectionId !== 'local' || !owner.profile || row.revoked ||
     typeof business !== 'string' || typeof topic !== 'string' || business !== state?.selected?.business_id ||
     topic !== state.selected.topic_id || business !== state.catalog?.current_business_id) { return null }
 
+  const company = state.catalog.businesses.find(item => item.id === business)
+  const account = state.catalog.accounts.find(item => item.id === company?.account)
+
+  if (!company || company.paused || company.archived || !account ||
+      !state.catalog.topics.some(item => item.id === topic && item.business_id === business && !item.archived)) {
+    return null
+  }
+
   return <HistoryButton api={api} asset={{ business, topic, digest: row.id, covers }}
-    key={JSON.stringify([owner.profile, business, topic, state.catalog.run_epoch, row.id, covers])}
+    key={JSON.stringify([owner.profile, business, topic, state.catalog.run_epoch, account.id, account.identity,
+      account.conflict, account.held, row.id, row.consent_revision, covers])}
     name={String(row.name)} profile={owner.profile} />
 }
 

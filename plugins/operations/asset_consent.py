@@ -1,4 +1,5 @@
 """Bind review and publication to the uninterrupted consent period of each image."""
+import hashlib
 import json
 
 CHANGED = "配图授权已撤回或更新，请重新审核稿件"
@@ -25,6 +26,28 @@ def revisions(db, content, store=None):
                                        for key, row in images.items()):
             return None
     return result
+
+
+def phone_export_binding(store, db, identity):
+    """Bind desktop review to one uninterrupted selection, login and image consent."""
+    from . import business_run, phone_control, web_control
+    from .manual_platforms import selected_topic
+    from .session_authority import revision
+
+    if not store.workspace or not business_run.active(store, db) or not selected_topic(store, db):
+        raise ValueError("请在当前业务和选中的主题核对素材")
+    problem = web_control.block_reason(db)
+    if problem:
+        raise ValueError(problem)
+    consent = revisions(db, {"asset_ids": [identity]}, store)
+    if consent is None:
+        raise ValueError(CHANGED)
+    scope = store.scope
+    selected = db.execute("SELECT data FROM directory.preferences WHERE id='lesson-selection'").fetchone()
+    stamp = [str(store.workspace.root), scope["business_id"], scope["id"], scope["run_epoch"], scope["account"],
+             revision(db, "binding", scope["business_id"]), revision(db, "login", scope["account"]),
+             phone_control.revision(store, db), selected[0] if selected else None, identity, consent]
+    return hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
 
 
 def approved(row):

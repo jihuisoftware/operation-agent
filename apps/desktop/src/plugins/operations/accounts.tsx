@@ -14,7 +14,8 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const account = state?.catalog?.businesses.find(b => b.id === state.selected?.business_id)?.account
   const loginOwner = { ...owner, account_id: account }
   const business = state?.selected?.business_id
-  const saved = (state?.catalog?.accounts.find(item => item.id === account)?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
+  const slot = state?.catalog?.accounts.find(item => item.id === account)
+  const saved = (slot?.manual_platforms ?? []).filter(page => !weiboOrigin(page))
   const pages = saved.filter(page => !page.needs_home_confirmation)
   const topic = state?.catalog?.topics.find(item => item.id === state.selected?.topic_id && !item.archived)
   const platformOwner = account && business ? { ...owner, account_id: account, business_id: business } : null
@@ -27,10 +28,11 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
           {platformOwner && (
             <div className="flex flex-wrap gap-2">
               {owner.connectionId === 'local' && owner.profile && window.hermesDesktop?.androidUsb &&
-                state?.catalog?.current_business_id === business && (
+                state?.catalog?.current_business_id === platformOwner.business_id && (
                   <AndroidUsb account={platformOwner.account_id} api={window.hermesDesktop.androidUsb} ctx={ctx}
                     epoch={state.catalog?.run_epoch}
-                    key={JSON.stringify([platformOwner, state?.selected?.topic_id, state?.catalog?.run_epoch, pages.map(page => page.id)])}
+                    key={JSON.stringify([platformOwner, slot?.identity, state.selected?.topic_id, state.catalog.run_epoch,
+                      pages.map(page => page.id)])}
                     pages={pages}
                     profile={owner.profile} scope={topic ? state.selected : undefined} />
                 )}

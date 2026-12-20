@@ -26,7 +26,9 @@ function fixture() {
   const file = path.join(dir, 'bindings.json')
 
   const state = { row: { ...row }, png, locked: false, serial: 'phone01', result: digest, fail: false, writes: 0, probes: 0,
-    hold: undefined as Promise<void> | undefined }
+    hold: undefined as Promise<void> | undefined, binding: 'e'.repeat(64) as string | undefined,
+    onMetadata: undefined as (() => void) | undefined, onProbe: undefined as (() => void) | undefined,
+    windowId: 'ab', bodies: 0 }
 
   const approve = vi.fn(async (_info: { existing: boolean; location: string }) => true)
 
@@ -43,10 +45,18 @@ function fixture() {
     expect(url.searchParams.get('topic_id')).toBe(asset.topic)
 
     if (url.pathname === '/api/plugins/operations/library/assets' && url.searchParams.get('record') === digest) {
-      return { asset: [state.row] }
+      expect(url.searchParams.get('phone_export')).toBe('true')
+      state.onMetadata?.()
+
+      return { asset: [state.row], phone_export: state.binding }
     }
 
-    if (url.pathname === '/api/plugins/operations/assets/' + digest) { return { name: row.name, data: state.png } }
+    if (url.pathname === '/api/plugins/operations/assets/' + digest) {
+      state.bodies++
+
+      return { name: row.name, data: state.png }
+    }
+
     throw new Error('unexpected path')
   })
 
@@ -68,7 +78,7 @@ function fixture() {
     }
 
     if (cmd === '-t 4 exec-out dumpsys window displays') {
-      return Buffer.from('mCurrentFocus=Window{ab u0 org.demo/.A}\nmFocusedApp=ActivityRecord{aa u0 org.demo/.A t1}')
+      return Buffer.from('mCurrentFocus=Window{' + state.windowId + ' u0 org.demo/.A}\nmFocusedApp=ActivityRecord{aa u0 org.demo/.A t1}')
     }
 
     if (cmd.startsWith('-t 4 shell -T ') && input) {
@@ -87,6 +97,7 @@ function fixture() {
 
     if (cmd.startsWith('-t 4 exec-out sh -c ') && !input) {
       state.probes++
+      state.onProbe?.()
 
       return Buffer.from(state.result)
     }
@@ -323,6 +334,63 @@ it.each(['cancel', 'revoked', 'renewed', 'otherTopic', 'wrongBytes', 'locked', '
   expect(approve).toHaveBeenCalledOnce()
   expect(reply).toMatchObject(reason === 'cancel' ? { kind: 'transfer', status: 'cancelled' } : { kind: 'error' })
   expect(state.writes).toBe(0)
+})
+
+it('does not read the original bytes or open approval with a legacy unbound response', async () => {
+  const { state, connect, approve } = fixture()
+  state.binding = undefined
+  const phone = await connect()
+  expect((await phone.send()).kind).toBe('error')
+  expect(approve).not.toHaveBeenCalled()
+  expect(state.bodies).toBe(0)
+  expect(state.writes).toBe(0)
+})
+
+it.each(['binding', 'lock', 'window', 'replacement'])('stops on %s during the last material check', async reason => {
+  const { state, connect } = fixture()
+  const phone = await connect()
+
+  state.onMetadata = () => {
+    if (state.bodies !== 2) { return }
+
+    if (reason === 'binding') { state.binding = 'a'.repeat(64) }
+
+    if (reason === 'lock') { state.locked = true }
+
+    if (reason === 'window') { state.windowId = 'cd' }
+
+    if (reason === 'replacement') { state.serial = 'other' }
+  }
+
+  expect((await phone.send()).kind).toBe('error')
+  expect(state.writes).toBe(0)
+  expect(state.probes).toBe(0)
+})
+
+it('retains the original pending marker if the account changes after writing and only probes on recovery', async () => {
+  const { state, connect } = fixture()
+  const phone = await connect()
+
+  state.onProbe = () => { state.binding = 'a'.repeat(64) }
+  expect(await phone.send()).toMatchObject({ kind: 'error', message: expect.stringContaining('待核对') })
+  const next = await connect()
+  expect(next.phone.pending).toBeTruthy()
+  expect(await next.verify()).toMatchObject({ kind: 'transfer', status: 'saved' })
+  expect(state.writes).toBe(1)
+  expect(state.probes).toBe(2)
+})
+
+it('does not apply a stale missing result to a previous verified copy', async () => {
+  const { state, connect } = fixture()
+  const phone = await connect()
+  expect(await phone.send()).toMatchObject({ kind: 'transfer', status: 'saved' })
+  state.result = 'missing'
+
+  state.onProbe = () => { state.binding = 'b'.repeat(64) }
+  expect((await phone.check()).kind).toBe('error')
+  const next = await connect()
+  expect(await next.history()).toMatchObject({ copies: [{ status: 'saved' }] })
+  expect(state.writes).toBe(1)
 })
 
 it('requires read-only reconciliation after a lost acknowledgement, even across restart', async () => {

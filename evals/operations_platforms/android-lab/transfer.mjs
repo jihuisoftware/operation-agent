@@ -19,17 +19,20 @@ const temp = await mkdtemp(path.join(tmpdir(), 'operations-copy-'))
 const registryFile = path.join(temp, 'phones.json')
 const { createUsbSession, usbAdb, androidBindings, usbRequest } = await desktopBridge()
 const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', [
-  'import io, json, sys',
+  'import io, json, sys, uuid',
   'from PIL import Image',
   'from fastapi import FastAPI, Depends',
   'from starlette.testclient import TestClient',
   'from plugins.operations.dashboard import asset_api, library_api, workspace_api',
   'from plugins.operations.workspaces import Workspaces',
+  'from plugins.operations.workspace_execution import link_account',
   'from plugins.operations.service import revoke_asset',
   'app=FastAPI()',
   'for module in (asset_api,library_api,workspace_api):',
   '    app.include_router(module.router,prefix="/api/plugins/operations",dependencies=[Depends(workspace_api.scope_dependency)])',
   'store=Workspaces().store()',
+  'directory=store.workspace',
+  'scope=dict(business_id=store.scope["business_id"],topic_id=store.scope["id"])',
   'buf=io.BytesIO()',
   'Image.new("RGB",(72,64),"teal").save(buf,format="PNG")',
   'digest=store.add_asset("本地练习.png",buf.getvalue(),True)',
@@ -37,15 +40,27 @@ const python = spawn(process.env.HERMES_PYTHON, ['-u', '-c', [
   'with TestClient(app) as client:',
   '    for line in sys.stdin:',
   '        url=json.loads(line)',
-  '        if url=="revoke":',
+  '        if url=="rebind":',
+  '            alternate=uuid.uuid4().hex',
+  '            with directory.connection() as db:',
+  '                db.execute("INSERT INTO accounts(id) VALUES (?)",(alternate,))',
+  '            for account in (alternate,store.scope["account"]):',
+  '                link_account(directory,scope["business_id"],account)',
+  '            print("true")',
+  '        elif url=="reselect":',
+  '            peer=directory.create("另一个主题",business=scope["business_id"])',
+  '            for selected in (peer,scope):',
+  '                client.put("/api/plugins/operations/workspaces/selection",json=selected).raise_for_status()',
+  '            print("true")',
+  '        elif url=="revoke":',
   '            revoke_asset(store,digest)',
   '            print("true")',
   '        else:',
   '            response=client.get(url)',
-  '            assert response.status_code==200, response.status_code',
-  '            print(json.dumps(response.json()))'
+  '            print(json.dumps([response.status_code,response.json()]))'
 ].join('\n')], { cwd: root, env: { PATH: process.env.PATH, HOME: temp, HERMES_HOME: temp, HERMES_RUNTIME_DIR: temp, PYTHONDONTWRITEBYTECODE: '1' },
   stdio: ['pipe', 'pipe', 'inherit'] })
+const closed = new Promise(resolve => python.once('close', resolve))
 const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]()
 const receive = async () => JSON.parse((await lines.next()).value)
 const api = async name => {
@@ -111,6 +126,9 @@ try {
     return output
   }
   const approvals = []
+  let change
+  let revoked = false
+  let denied = 0
   const caller = {
     id: 1, current: () => true, confirm: async () => true, authorize: async () => true,
     dispatch: async (req, connection) => {
@@ -118,11 +136,24 @@ try {
       assert.equal(req.profile, profile)
       assert.equal(req.method, 'GET')
       assert.ok(!req.path.includes(serial))
-      return api(req.path)
+      const [status, value] = await api(req.path)
+      if (status !== 200) {
+        assert.equal(status, 400)
+        assert.ok(revoked && req.path.includes('phone_export=true'))
+        denied++
+        throw new Error('Revoked fixture asset')
+      }
+      return value
     },
     confirmExport: async info => {
-      approvals.push(info.existing)
       assert.match(info.location, /^Download\/Operations-[a-f0-9-]{36}\/image\.png$/)
+      if (change) {
+        assert.equal(info.existing, false)
+        assert.equal(await api(change), true)
+        change = undefined
+        return true
+      }
+      approvals.push(info.existing)
       if (savedPath) assert.equal(info.location, savedPath)
       savedPath = info.location
       return true
@@ -143,6 +174,18 @@ try {
     assert.equal(connected.kind, 'connected', connected.message)
     return { phone: connected.phone, request: action => invoke(action, ticket) }
   }
+  for (const operation of ['rebind', 'reselect']) {
+    const initial = await connect()
+    change = operation
+    const result = await initial.request('export')
+    assert.equal(change, undefined)
+    assert.equal(result.kind, 'error')
+    assert.match(result.message, /图片授权/)
+    assert.equal(writes, 0)
+    assert.equal(probes, 0)
+    assert.equal(androidBindings(() => registryFile).pendingCopy(profile, serial), undefined)
+  }
+  console.log('Account and topic round trips during separate approvals: zero writes, probes or pending copies')
   const usb = await connect()
   assert.deepEqual((await usb.request('copies')).copies, [])
   const lost = await usb.request('export')
@@ -165,7 +208,9 @@ try {
   assert.equal(writes, 1)
   assert.equal(probes, 2)
   assert.equal(await api('revoke'), true)
+  revoked = true
   assert.equal((await wireless.request('export')).kind, 'error')
+  assert.equal(denied, 1)
   assert.equal(writes, 1)
   assert.equal(probes, 2)
   const disk = await readFile(registryFile, 'utf8')
@@ -173,6 +218,7 @@ try {
   console.log(avd ? 'Android 11 AVD' : 'Local shell', 'one image saved, 2 probes, one device after simulated transport change, revoked asset blocked')
 } finally {
   python.stdin.end()
-  if (python.exitCode === null) await new Promise(resolve => python.once('exit', resolve))
+  const code = await closed
   await rm(temp, { recursive: true, force: true })
+  assert.equal(code, 0, 'Private asset service exited abnormally')
 }

@@ -16,7 +16,7 @@
 | T06 | [手机接管](../../tests/plugins/test_operations_phone_control.py)、[睡眠与重验](../../tests/plugins/test_operations_sleep.py)和[网页跨主题接管](../../tests/plugins/test_operations_web_handover.py)覆盖接管、窗口过期和迟到回执。[旧读取失效](../../tests/plugins/test_operations_phone_reads.py)验证私信、通知、采集与动作核对不能沿用旧请求，保留登录探测和在途提交回执。[通知交还联测](../../evals/operations_platforms/notification-handover.mjs)在手机与网页两条路径验证定时和直接重试均不能写入，离线 Chrome 只读确认手动回复。 | 真实睡眠、系统验证页、手机触摸、敏感应用和厂商差异。 |
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。[提交前复核](../../tests/plugins/test_operations_submission_authority.py)覆盖新旧执行器中切回原账号、网页交还、旧许可重放与断线后回执。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
-| T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
+| T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。[授权复核](../../tests/plugins/test_operations_phone_export.py)覆盖账号、主题、接管和共享素材撤回。[Android 11 模拟器](../../evals/operations_platforms/android-lab/README.md#素材传输与换线)在确认期间切换账号或主题再切回，均未开始写入。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
 | T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在三个合成站点、两种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 更多真实平台、恶意页面以及需要登录的流程。 |
 | T11 | [字段检查](../../apps/desktop/src/plugins/operations/search-discovery.test.ts)与[离线 Chrome](../../evals/operations_platforms/search.mjs)发现伪装成搜索的验证码框时没有读取输入值。多语言敏感正文不离开嵌入页，[桌面复核](../../apps/desktop/src/plugins/operations/article-reader.test.ts)未调用截图。[隔离接口测试](../../tests/plugins/test_operations_lesson_privacy.py)用合成标记检查主题、目录、日志、业务备份与动作诊断，并阻止模型调用。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 更多语言、无标签敏感内容、真实设备及系统日志和缓存仍待验。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
@@ -37,6 +37,14 @@
 
 - [两种页面布局的 Chrome 演练](../../evals/operations_platforms/article.mjs)逐站验证搜索、一次结构示范、两篇独立试跑、第四篇预览与确认入库。正文检查自身没有新增站点请求。敏感内容未返回预览，版式变化冻结正文。
 - [窗口测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)验证演示和试跑不取正文，切页、敏感表单和取消会中断。[后端测试](../../tests/plugins/test_operations_article_lessons.py)验证来源归属、确认后入库、摘要不匹配、规则撤销、额度和版本回退。当前只处理选定路径及纯文字文章，真实站点与更多敏感场景待验。
+
+## 手机原图导出的授权与换线
+
+[桌面窗口测试](../../apps/desktop/src/plugins/operations/accounts.test.tsx)核对收到登录身份变化后断开原连接、移除截图。账号、授权版本和业务暂停状态变化后，素材库会关闭已打开的手机记录。主进程在最终素材核对后再核验前台和设备身份。写入后的授权发生变化时保留待核对登记，旧副本核对期间发生变化时不覆盖上次结果。
+
+开发分支在 `a77f453456` 构建之后新增导出前的授权核对。桌面只向当前配置、业务和选中主题请求一张素材的授权信息。账号重新绑定、登录身份变化、切换主题、人工接管、素材撤回或恢复会使之前的确认失效。旧后端缺少核对信息时，新桌面拒绝导出。原有待核对传输仍可在同一设备只读核对。
+
+本地临时目录和 Android 11 模拟器均运行[换线演练](../../evals/operations_platforms/android-lab/transfer.mjs)。两次确认分别切换账号绑定与主题后再恢复，每次均为零写入、零文件核对、零待核对任务。之后重新确认，写入一次并丢弃响应。重新连接后核对原文件和复用检查各一次，撤回后拒绝再次导出。ADB 实际写入模拟器，设备枚举、用户确认、断线和 USB 与 Wi-Fi 切换使用夹具。仍需真机验证。手机文件系统和本地数据库没有共同事务，已经开始写入的文件不能保证撤回。
 
 ## 手机网址与网页来源的协同验收
 

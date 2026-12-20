@@ -89,8 +89,8 @@ async function get(ctx: LocalAssets, suffix: string) {
 async function metadata(ctx: LocalAssets, ref: PhoneAsset) {
   const params = new URLSearchParams({ business_id: ref.business, topic_id: ref.topic })
 
-  const result = await get(ctx, 'library/assets?' + params + '&record=' + ref.digest + (ref.covers ? '&filter=covers' : '')) as
-    { asset?: Record<string, unknown>[] }
+  const result = await get(ctx, 'library/assets?' + params + '&phone_export=true&record=' + ref.digest +
+    (ref.covers ? '&filter=covers' : '')) as { asset?: Record<string, unknown>[]; phone_export?: string }
 
   const row = result?.asset?.[0]
 
@@ -106,18 +106,34 @@ async function metadata(ctx: LocalAssets, ref: PhoneAsset) {
     throw new UsbError(unavailable)
   }
 
-  return { name: row.name, params, consent }
+  const binding = result.phone_export
+
+  if (typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding)) {
+    throw new UsbError('无法核对手机导出授权，请更新本机服务后重试。')
+  }
+
+  return { name: row.name, params, consent, binding }
 }
 
 export async function copyHistory(ctx: LocalAssets, asset: PhoneAsset, serial?: string): Promise<UsbReply> {
-  await metadata(ctx, asset)
   await workspace(ctx, asset)
+  await metadata(ctx, asset)
 
   return { kind: 'copies', copies: ctx.registry.history(ctx.profile, serial, asset) }
 }
 
-async function readAsset(ctx: Transfer, ref: PhoneAsset) {
+type Grant = Awaited<ReturnType<typeof metadata>>
+
+function sameGrant(expected: Grant, current: Grant) {
+  if (expected.name !== current.name || expected.binding !== current.binding || expected.consent !== current.consent) {
+    throw new UsbError(unavailable)
+  }
+}
+
+async function readAsset(ctx: Transfer, ref: PhoneAsset, expected?: Grant) {
   const row = await metadata(ctx, ref)
+
+  if (expected) { sameGrant(expected, row) }
   const data = await get(ctx, 'assets/' + ref.digest + '?' + row.params) as { name?: string; data?: string }
 
   if (data?.name !== row.name || typeof data.data !== 'string' || data.data.length > Math.ceil(max / 3) * 4) {
@@ -133,7 +149,7 @@ async function readAsset(ctx: Transfer, ref: PhoneAsset) {
     throw new UsbError(unavailable)
   }
 
-  return { bytes, name: row.name, suffix, consent: row.consent }
+  return { bytes, grant: row, suffix }
 }
 
 function matchesImage(bytes: Buffer, suffix: string) {
@@ -196,25 +212,50 @@ export function phoneFiles(run: Run) {
   }
 }
 
-async function verify(ctx: Transfer, copy: PhoneCopy, allowMissing: boolean, existing?: PhoneAsset): Promise<UsbReply> {
-  const { adb, device, registry, signal, phone, profile } = ctx
-  await adb.screen(device, signal)
-  await adb.inspect(device, signal)
+type Screen = Awaited<ReturnType<Transfer['adb']['screen']>>
+
+interface Review {
+  initial: Screen
+  grant: Grant
+  asset: PhoneAsset
+  existing: boolean
+}
+
+async function checkDevice(ctx: Transfer, initial?: Screen) {
+  const { adb, device, signal, phone } = ctx
+  const current = await adb.screen(device, signal)
+
+  if (initial && (current.windowId !== initial.windowId || current.packageName !== initial.packageName)) {
+    throw new UsbError('手机前台窗口已变化，请重新核对。')
+  }
+
+  if (await adb.inspect(device, signal) !== phone.apiLevel) { throw new UsbError(unavailable) }
   ctx.check()
 
+  return current
+}
+
+async function verify(ctx: Transfer, copy: PhoneCopy, review?: Review): Promise<UsbReply> {
+  const { adb, device, registry, signal, phone, profile } = ctx
+  const current = await checkDevice(ctx, review?.initial)
+
   const status = await adb.files.probe(device, signal, copy).catch(error => {
-    if (existing && error instanceof ChangedFile) { return 'changed' as const }
+    if (review?.existing && error instanceof ChangedFile) { return 'changed' as const }
     throw error
   })
 
-  await adb.inspect(device, signal)
-  ctx.check()
+  await checkDevice(ctx, current)
 
-  if (!allowMissing && status === 'missing') { throw new UsbError(uncertain) }
+  // An interrupted write may be reconciled after revocation, but an in-flight
+  // review must not overwrite the last known receipt after its grant changed.
+  if (review) { sameGrant(review.grant, await metadata(ctx, review.asset)) }
+
+  if (review && !review.existing && status === 'missing') { throw new UsbError(uncertain) }
+  ctx.check()
   const channel = device.wifi ? 'wifi' : 'usb'
 
-  if (existing) {
-    registry.rechecked(profile, device.serial, existing, copy, status, channel)
+  if (review?.existing) {
+    registry.rechecked(profile, device.serial, review.asset, copy, status, channel)
 
     return { kind: 'transfer', phone, status: status === 'saved' ? 'reused' : status, location: locationOf(copy) }
   }
@@ -230,22 +271,20 @@ async function recheck(ctx: Transfer, asset: PhoneAsset, copy: PhoneCopy): Promi
 
   if (!confirmExport || phone.apiLevel < 30) { throw new UsbError(unavailable) }
   const scope = await workspace(ctx, asset)
-  const { name, consent } = await metadata(ctx, asset)
+  const grant = await metadata(ctx, asset)
   const initial = await adb.screen(device, signal)
   const location = locationOf(copy)
   ctx.check()
 
-  if (!await confirmExport({ workspace: scope.label, name, phone: phone.name, location,
+  if (!await confirmExport({ workspace: scope.label, name: grant.name, phone: phone.name, location,
     digest: asset.digest, existing: true }, signal)) { return { kind: 'transfer', phone, status: 'cancelled', location } }
 
   const current = await workspace(ctx, asset)
-  const live = await adb.screen(device, signal)
-  const latest = await metadata(ctx, asset)
 
-  if (scope.epoch !== current.epoch || scope.label !== current.label || initial.windowId !== live.windowId ||
-    initial.packageName !== live.packageName || latest.name !== name || latest.consent !== consent) { throw new UsbError(unavailable) }
+  if (scope.epoch !== current.epoch || scope.label !== current.label) { throw new UsbError(unavailable) }
+  sameGrant(grant, await metadata(ctx, asset))
 
-  return verify(ctx, copy, true, asset)
+  return verify(ctx, copy, { grant, initial, asset, existing: true })
 }
 
 async function send(ctx: Transfer, asset: PhoneAsset): Promise<UsbReply> {
@@ -258,7 +297,7 @@ async function send(ctx: Transfer, asset: PhoneAsset): Promise<UsbReply> {
   const copy = { id: randomUUID(), digest: asset.digest, suffix: preview.suffix }
   const location = locationOf(copy)
 
-  const info = { workspace: scope.label, name: preview.name, phone: phone.name, location,
+  const info = { workspace: scope.label, name: preview.grant.name, phone: phone.name, location,
     size: preview.bytes.length, digest: copy.digest, existing: false }
 
   preview.bytes.fill(0)
@@ -266,29 +305,21 @@ async function send(ctx: Transfer, asset: PhoneAsset): Promise<UsbReply> {
 
   if (!await confirmExport(info, signal)) { return { kind: 'transfer', phone, status: 'cancelled', location } }
   ctx.check()
-  const { bytes, name, consent } = await readAsset(ctx, asset)
+  const { bytes, grant } = await readAsset(ctx, asset, preview.grant)
 
   try {
-    const live = await adb.screen(device, signal)
-
-    if (live.packageName !== initial.packageName || live.windowId !== initial.windowId || name !== info.name || consent !== preview.consent) {
-      throw new UsbError('前台窗口或素材已变化，请重新核对。')
-    }
-
-    await adb.inspect(device, signal)
     const current = await workspace(ctx, asset)
 
-    if (scope.epoch !== current.epoch || scope.label !== current.label || (await metadata(ctx, asset)).consent !== consent) {
-      throw new UsbError(unavailable)
-    }
-
+    if (scope.epoch !== current.epoch || scope.label !== current.label) { throw new UsbError(unavailable) }
+    sameGrant(grant, await metadata(ctx, asset))
+    await checkDevice(ctx, initial)
     ctx.check()
     registry.beginCopy(profile, device.serial, copy, asset, device.wifi ? 'wifi' : 'usb')
     phone.pending = location
     await adb.files.write(device, signal, copy, bytes)
     ctx.check()
 
-    return await verify(ctx, copy, false)
+    return await verify(ctx, copy, { grant, initial, asset, existing: false })
   } finally { bytes.fill(0) }
 }
 
@@ -298,7 +329,7 @@ export async function transferAsset(ctx: Transfer, action: CopyAction | 'verify'
   try {
     if (action === 'copies' && asset) { return await copyHistory(ctx, asset, ctx.device.serial) }
 
-    if (action === 'verify' && pending && !asset) { return await verify(ctx, pending, true) }
+    if (action === 'verify' && pending && !asset) { return await verify(ctx, pending) }
 
     if (asset && !pending) {
       const prior = ctx.registry.existing(ctx.profile, ctx.device.serial, asset)

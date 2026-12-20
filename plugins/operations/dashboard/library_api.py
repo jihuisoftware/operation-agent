@@ -38,14 +38,40 @@ def content_data(db, rows):
     return {'content': content, 'asset': objects(db, 'asset'), 'source': list(sources.values())}
 
 
+def _assets(category):
+    cover = "COALESCE(json_extract(data,'$.generated_typography'),0) OR COALESCE(json_extract(data,'$.designer_cover'),0)"
+    return LIBRARY_ASSETS + f" AND ({cover})=" + ('1' if category == 'covers' else '0')
+
+
+def _phone_export(store, section, record, category, before):
+    from ..asset_consent import phone_export_binding
+    from .request_errors import checked
+
+    if section != 'assets' or not record or before:
+        raise HTTPException(400, '请指定一张已授权的素材')
+    with store.connection() as db:
+        db.execute('BEGIN')
+        row = db.execute(f"SELECT data FROM objects WHERE id=? AND {_assets(category)}", (record,)).fetchone()
+        if not row:
+            raise HTTPException(400, '素材不存在或已撤回')
+        binding = checked(lambda: phone_export_binding(store, db, record))
+        asset = json.loads(row[0])
+        fields = ("name", "sha256", "authorized", "revoked", "business_id", "topic_id", "consent_revision")
+        return {"asset": [{"id": record, **{key: asset[key] for key in fields if key in asset}}],
+                "phone_export": binding}
+
+
 @router.get('/library/{section}')
-def library(section: str, before: int = 0, filter: str = '', record: str = '', compact: bool = False, status: str = 'all'):
+def library(section: str, before: int = 0, filter: str = '', record: str = '', compact: bool = False,
+            status: str = 'all', phone_export: bool = False):
     filters = {'', 'covers'} if section == 'assets' else {'', 'published', 'pending', 'drafts', 'comment', 'reply', 'dm', 'follow'}
     if section == 'content':
         filters.add('needs_work')
     if section not in PRIMARY or before < 0 or filter not in filters:
         raise HTTPException(400, '资料筛选条件无效')
     store = Store()
+    if phone_export:
+        return _phone_export(store, section, record, filter, before)
     if section == 'content':
         from ..content_library import listing
         try:
@@ -54,7 +80,7 @@ def library(section: str, before: int = 0, filter: str = '', record: str = '', c
             raise HTTPException(400, str(exc)) from exc
     table, condition = PRIMARY[section]
     if section == 'assets':
-        condition += " AND (COALESCE(json_extract(data, '$.generated_typography'), 0) OR COALESCE(json_extract(data,'$.designer_cover'),0))=" + ('1' if filter == 'covers' else '0')
+        condition = _assets(filter)
     params = []
     if section == 'interactions' and filter in ('comment', 'follow', 'reply', 'dm'):
         condition += ' AND kind=?'

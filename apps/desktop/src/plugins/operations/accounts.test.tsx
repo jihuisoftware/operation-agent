@@ -357,6 +357,38 @@ it('shows cross-device history for one selected image and reuses a verified copy
   expect(screen.queryByLabelText('各手机传输记录')).toBeNull()
 })
 
+it.each(['account', 'consent', 'pause'])('closes visible phone copy history on a change of %s', async reason => {
+  const invoke = vi.fn(async () => ({ kind: 'copies',
+    copies: [{ current: false, label: 'abcd1234', channel: 'usb', status: 'saved', checked: Date.now() }] }))
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  const rest = setup()
+  const digest = 'a'.repeat(64)
+  const row = { name: '海边.png', authorized: true, business_id: 'b', topic_id: 't', id: digest, sha256: digest }
+
+  const assets = (revision: string) => <Assets content={[]} ctx={{ rest } as unknown as PluginContext}
+    onError={vi.fn()} refresh={vi.fn()} rows={[{ ...row, consent_revision: revision }]} />
+
+  const view = render(assets('a'.repeat(32)))
+  fireEvent.click(await screen.findByRole('button', { name: '查看手机记录 · 海边.png' }))
+  await screen.findByText(/手机 abcd1234/)
+
+  if (reason === 'consent') {
+    view.rerender(assets('b'.repeat(32)))
+  } else {
+    const changed = structuredClone($workspaces.get())
+    const catalog = changed[ownerKey(initial)].catalog!
+
+    if (reason === 'account') { catalog.accounts[0].identity = 'replacement' }
+    else { catalog.businesses[0].paused = 1 }
+
+    act(() => $workspaces.set(changed))
+  }
+
+  await waitFor(() => expect(screen.queryByText(/手机 abcd1234/)).toBeNull())
+  expect(invoke).toHaveBeenCalledOnce()
+})
+
 it('shows library receipts on demand without opening a phone and removes them when leaving the local profile', async () => {
   const invoke = vi.fn(async () => ({ kind: 'copies',
     copies: [{ current: false, label: '1abc2345', channel: 'usb', status: 'changed', checked: Date.now() }] }))
@@ -592,7 +624,7 @@ it('lists only learned shortcuts in the selected topic and never opens a guest t
   expect(container.querySelector('webview')).toBeNull()
 })
 
-it('does not inspect Android before the user asks and removes the preview and lease on a profile change', async () => {
+it.each(['remote', 'login'])('removes the phone preview and lease on a %s change', async change => {
   const phone = { name: 'USB 1 · Android', ticket: 'choice', apiLevel: 35 }
 
   const invoke = vi.fn(async ({ action }: { action: string }) => {
@@ -623,10 +655,20 @@ it('does not inspect Android before the user asks and removes the preview and le
   fireEvent.click(screen.getByRole('button', { name: '查看一帧画面' }))
   await screen.findByRole('img', { name: '手机当前画面' })
   expect(JSON.stringify(rest.mock.calls)).not.toMatch(/org.example.demo|data:image|choice/)
-  act(() => owner.set({ connectionId: 'remote', profile: 'one' }))
+
+  if (change === 'login') {
+    const changed = structuredClone($workspaces.get())
+    changed[ownerKey(initial)].catalog!.accounts[0].identity = 'new-login'
+    act(() => $workspaces.set(changed))
+  } else {
+    act(() => owner.set({ connectionId: 'remote', profile: 'one' }))
+  }
+
   expect(invoke).toHaveBeenLastCalledWith({ action: 'close', ticket: 'choice', profile: 'one', connectionId: 'local' })
   expect(screen.queryByRole('img', { name: '手机当前画面' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '连接手机' })).toBeNull()
+
+  if (change === 'remote') { expect(screen.queryByRole('button', { name: '连接手机' })).toBeNull() }
+  else { expect(screen.getByRole('button', { name: '连接手机' })).toBeTruthy() }
 })
 
 it('keeps independent phone panels in one window and closes remaining tickets on profile switch', async () => {
