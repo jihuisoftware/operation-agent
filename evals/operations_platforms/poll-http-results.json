@@ -1,0 +1,108 @@
+{
+  "measured_local_date": "2026-12-20",
+  "target": "darwin-arm64",
+  "scope": "Three loopback clients using the packaged desktop HTTP app, with concurrent polling and one synthetic account. No service lifespan or live platform.",
+  "artifact_sha256": "85d480956f396aa64f01f6708511ab8f7faa36f13254ae06b938ab1f1d21d316",
+  "idle_before_load": {
+    "topics": 8,
+    "clients": 3,
+    "polls": 336,
+    "rounds": 112,
+    "opens": 2352,
+    "opens_per_poll": 7,
+    "poll_ms": {
+      "p50": 24.196,
+      "p95": 31.899,
+      "max": 102.212
+    },
+    "begin_immediate_ms": {
+      "p50": 1.527,
+      "p95": 11.073,
+      "max": 12.045
+    },
+    "cpu_ms": 4786.4,
+    "wall_ms": 3184.4,
+    "rss_start_mib": 184.22,
+    "rss_peak_mib": 184.81,
+    "transport": "loopback_http",
+    "build": "3c5f29ed8c51105ed1d9f5999cf2abc471289a70",
+    "authenticated": true,
+    "tcp_connections": 3
+  },
+  "loaded": {
+    "topics": 8,
+    "clients": 3,
+    "polls": 3360,
+    "rounds": 1120,
+    "opens": 71820,
+    "opens_per_poll": 21.38,
+    "poll_ms": {
+      "p50": 112.21,
+      "p95": 148.498,
+      "max": 270.236
+    },
+    "begin_immediate_ms": {
+      "p50": 4.583,
+      "p95": 16.609,
+      "max": 51.875
+    },
+    "cpu_ms": 261096,
+    "wall_ms": 156353.1,
+    "rss_start_mib": 184.83,
+    "rss_peak_mib": 187.08,
+    "queue_ms": {
+      "p50": 149.509,
+      "p95": 1259.137,
+      "max": 1469.464
+    },
+    "serviced": [
+      630,
+      70,
+      70,
+      70,
+      70,
+      70,
+      70,
+      70
+    ],
+    "cold_max_turns": 8,
+    "cold_unserved": 0,
+    "transport": "loopback_http",
+    "build": "3c5f29ed8c51105ed1d9f5999cf2abc471289a70",
+    "authenticated": true,
+    "tcp_connections": 3,
+    "ack_ms": {
+      "p50": 16.188,
+      "p95": 18.034,
+      "max": 34.738
+    },
+    "acknowledged": 1120
+  },
+  "paced_idle": {
+    "topics": 8,
+    "clients": 3,
+    "polls": 336,
+    "rounds": 112,
+    "opens": 4720,
+    "opens_per_poll": 14.05,
+    "poll_ms": {
+      "p50": 52.498,
+      "p95": 145.467,
+      "max": 156.837
+    },
+    "begin_immediate_ms": {
+      "p50": 3.154,
+      "p95": 12.113,
+      "max": 12.18
+    },
+    "cpu_ms": 12992.1,
+    "wall_ms": 222156,
+    "rss_start_mib": 184.19,
+    "rss_peak_mib": 185.22,
+    "transport": "loopback_http",
+    "build": "3c5f29ed8c51105ed1d9f5999cf2abc471289a70",
+    "authenticated": true,
+    "tcp_connections": 3,
+    "interval": 2
+  }
+}

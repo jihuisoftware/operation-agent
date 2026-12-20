@@ -1,6 +1,8 @@
 """T17: real SQLite polling, simultaneous desktop clients, and a persistent hot topic."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from dataclasses import dataclass
 import io
 import json
 from math import ceil
@@ -18,26 +20,33 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "22d6c749fa"
-metrics = threading.local()
+metrics = ContextVar("operations_poll", default=None)
+
+
+@dataclass
+class Counters:
+    opens: int = 0
+    lock: float = 0.0
 
 
 class MeasuredConnection(sqlite3.Connection):
     def execute(self, sql, *args, **kwargs):
-        if not sql.lstrip().upper().startswith("BEGIN IMMEDIATE") or not getattr(metrics, "active", False):
+        current = metrics.get()
+        if current is None or not sql.lstrip().upper().startswith("BEGIN IMMEDIATE"):
             return super().execute(sql, *args, **kwargs)
         started = time.perf_counter()
         try:
             return super().execute(sql, *args, **kwargs)
         finally:
-            metrics.lock += time.perf_counter() - started
+            current.lock += time.perf_counter() - started
 
 
 def instrument():
     connect = sqlite3.connect
 
     def measured(*args, **kwargs):
-        if getattr(metrics, "active", False):
-            metrics.opens += 1
+        if current := metrics.get():
+            current.opens += 1
             kwargs.setdefault("factory", MeasuredConnection)
         return connect(*args, **kwargs)
 
@@ -65,10 +74,12 @@ def prepare(root, topics):
     return directory, stores
 
 
-def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
+def measure(workspace, clients, rounds, *, loaded=False, interval=0, http=None):
     from plugins.operations.workspace_broker import poll
-    directory, stores = prepare(root, topics)
+    directory, stores = workspace
+    topics = len(stores)
     account = stores[0].scope["account"]
+    acknowledgments = []
     by_topic = {store.scope["id"]: store for store in stores}
     barrier = threading.Barrier(clients, timeout=60)
     samples, queued, waits, turns = [], {}, [], []
@@ -80,18 +91,21 @@ def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
 
     def tick(i):
         worker = "desktop-" + str(i)
-        metrics.opens, metrics.lock = 0, 0.0
+        counts = Counters()
         barrier.wait()
         start = time.perf_counter()
-        metrics.active = True
-        try:
-            reply = poll(directory, account, worker, False, notify=True, read_protocol=2, write_protocol=1)
-        finally:
-            metrics.active = False
+        if http:
+            reply = http.poll(i, worker, account, counts)
+        else:
+            token = metrics.set(counts)
+            try:
+                reply = poll(directory, account, worker, False, notify=True, read_protocol=2, write_protocol=1)
+            finally:
+                metrics.reset(token)
         returned = time.perf_counter()
         elapsed = returned - start
         assert len(reply["heartbeat_topics"]) == topics
-        return worker, reply["command"], elapsed * 1000, metrics.opens, metrics.lock * 1000, returned
+        return worker, reply["command"], elapsed * 1000, counts.opens, counts.lock * 1000, returned
 
     with ThreadPoolExecutor(max_workers=clients) as pool:
         for i in range(2):
@@ -107,7 +121,8 @@ def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
                 if delay > 0:
                     time.sleep(delay)
             responses = list(pool.map(tick, range(clients)))
-            samples.extend(responses)
+            # Do not retain command bodies while measuring memory growth.
+            samples.extend(row[2:5] for row in responses)
             commands = [(row[0], row[1], row[5]) for row in responses if row[1]]
             assert len(commands) == int(loaded), (turn, len(commands))
             if commands:
@@ -118,23 +133,36 @@ def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
                 served[topic] += 1
                 if topic != stores[0].scope["id"]:
                     turns.append(turn - entered + 1)
-                by_topic[topic].acknowledge(command["id"], worker, {"state": "logged_out"})
-                if topic == stores[0].scope["id"]:
+                if http:
+                    acknowledged = time.perf_counter()
+                    http.ack(worker, command)
+                    acknowledgments.append((time.perf_counter() - acknowledged) * 1000)
+                else:
+                    by_topic[topic].acknowledge(command["id"], worker, {"state": "logged_out"})
+                if topic == stores[0].scope["id"] and (not http or turn + 1 < rounds):
                     issue(stores[0], turn + 1)
-                if (turn + 1) % (2 * topics) == 0:
+                if (turn + 1) % (2 * topics) == 0 and (not http or turn + 1 < rounds):
                     for store in stores[1:]:
                         issue(store, turn + 1)
             peak = max(peak, process.memory_info().rss)
         wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
-    opens = sum(row[3] for row in samples)
+    opens = sum(row[1] for row in samples)
     result = dict(topics=topics, clients=clients, polls=len(samples), rounds=rounds,
                   opens=opens, opens_per_poll=round(opens / len(samples), 2),
-                  poll_ms=quantiles([row[2] for row in samples]), begin_immediate_ms=quantiles([row[4] for row in samples]),
+                  poll_ms=quantiles([row[0] for row in samples]), begin_immediate_ms=quantiles([row[2] for row in samples]),
                   cpu_ms=round(cpu * 1000, 1), wall_ms=round(wall * 1000, 1),
                   rss_start_mib=round(rss_start / 2**20, 2), rss_peak_mib=round(peak / 2**20, 2))
     if loaded:
         result.update(queue_ms=quantiles(waits), serviced=list(served.values()),
                       cold_max_turns=max(turns, default=None), cold_unserved=sum(not n for n in list(served.values())[1:]))
+    if http:
+        result.update(http.evidence())
+        if loaded:
+            if max(turns, default=rounds) > topics or queued:
+                raise RuntimeError("存在超过完整轮转仍未得到服务的主题")
+            result["ack_ms"] = quantiles(acknowledgments)
+            result["acknowledged"] = len(acknowledgments)
+        http.verify(stores, served, rounds if loaded else 0)
     if interval:
         result["interval"] = interval
     print(json.dumps(result), flush=True)
@@ -143,6 +171,9 @@ def measure(root, topics, clients, rounds, *, loaded=False, interval=0):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--http-app", type=Path, help="Use the local compact app runtime and three loopback clients")
+    parser.add_argument("--built-from", help="Full commit of the retained Mac application")
+    parser.add_argument("--http-child", type=Path, help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paced", action="store_true")
     mode.add_argument("--load", action="store_true")
@@ -150,6 +181,22 @@ def main():
     args = parser.parse_args()
     if args.rounds < 100:
         parser.error("At least 100 rounds are needed for this probe")
+    if args.http_app:
+        from poll_http import launch, serve
+        if not args.built_from or args.baseline or args.rounds % 16:
+            parser.error("HTTP requires --built-from and complete 16-round load cycles, without --baseline")
+        if args.http_child:
+            instrument()
+            with serve(args, metrics, Counters) as http:
+                workspace = prepare(None, 8)
+                if args.load:
+                    measure(workspace, 3, min(args.rounds, 112), http=http)
+                measure(workspace, 3, args.rounds, loaded=args.load, interval=2 if args.paced else 0, http=http)
+        else:
+            launch(args)
+        return
+    if args.http_child or args.built_from:
+        parser.error("Provide --http-app for package measurements")
     with TemporaryDirectory(prefix="ops-polls-") as temp:
         root = Path(temp)
         os.environ.update(HOME=temp, HERMES_HOME=str(root / "home"), HERMES_RUNTIME_DIR=str(root / "runtime"),
@@ -163,11 +210,11 @@ def main():
             plugins.__path__.insert(0, str(root / "plugins"))
         instrument()
         if args.paced:
-            measure(root / "paced", 8, 3, args.rounds, interval=2)
+            measure(prepare(root / "paced", 8), 3, args.rounds, interval=2)
             return
         for topics in (1, 4, 8):
             for clients in (1, 2, 3):
-                measure(root / f"case-{topics}-{clients}", topics, clients, args.rounds, loaded=args.load)
+                measure(prepare(root / f"case-{topics}-{clients}", topics), clients, args.rounds, loaded=args.load)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@
 | T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
 | T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[双包窗口回读](../../evals/operations_platforms/README.md#两个轻量包交替启动)在同一临时配置中交替启动两个版本的 Electron 主窗口与包内后台，验证升级、回退、重新升级。[旧稿来源修复](../../evals/operations_platforms/upgrade_draft.py)保存一次，保留正文与有效来源，未产生交审和排期。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 覆盖安装、系统重启、正式发行包及系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
-| T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
+| T17 | [账号轮询矩阵](../../evals/operations_platforms/poll-results.json)覆盖 1、4、8 主题及 1、2、3 客户端。[轻量包 HTTP 验证](../../evals/operations_platforms/README.md#轻量包内的-http-轮询)中，三客户端轮询八主题，1,120 轮负载下其余七个主题各完成 70 条命令，最长等待八轮。 | 三台物理终端、跨主机网络、后台任务同时运行及长时间写锁争用。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
 | T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
@@ -37,6 +37,10 @@
 
 - [两种页面布局的 Chrome 演练](../../evals/operations_platforms/article.mjs)逐站验证搜索、一次结构示范、两篇独立试跑、第四篇预览与确认入库。正文检查自身没有新增站点请求。敏感内容未返回预览，版式变化冻结正文。
 - [窗口测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)验证演示和试跑不取正文，切页、敏感表单和取消会中断。[后端测试](../../tests/plugins/test_operations_article_lessons.py)验证来源归属、确认后入库、摘要不匹配、规则撤销、额度和版本回退。当前只处理选定路径及纯文字文章，真实站点与更多敏感场景待验。
+
+## 三个客户端与八个主题的轮询
+
+T17 的[打包版 HTTP 实测](../../evals/operations_platforms/poll-http-results.json)使用本机 `3c5f29ed8c` 的应用代码、解释器与依赖。三组共 4,032 次轮询，另含 1,120 次回执。轮询与回执均拒绝无令牌请求。持续积压时，队列等待 P95 为 1.26 秒，七个低频主题没有遗漏一批任务。两秒节奏下的空闲轮询平均打开 14.05 次 SQLite 连接，包含接口鉴权、作用域解析与周期复查路径。没有启动应用后台定时任务，测量限于同一台电脑和同一账号。口径见[复现步骤](../../evals/operations_platforms/README.md#轻量包内的-http-轮询)。
 
 ## 教学、分享与回收站
 
