@@ -44,6 +44,25 @@ it('observes the visible search structure without reading values, submitting for
   expect(page.loadURL).not.toHaveBeenCalled()
 })
 
+it('does not confuse a generated input id with a private number', async () => {
+  const page = fixture(search.replace('name="q"', 'name="q" id="search-field-123456789"'))
+  expect((await discoverEntries(page)).entries).toEqual([route])
+})
+
+it.each([
+  '<label>安全验证 · 認証コード<input name="q" type="search"></label>',
+  '<span id="label">付款码</span><input name="q" type="search" aria-labelledby="label">',
+  '<label for="q">One-time password</label><input name="q" id="q" type="search">',
+  '<input name="q" type="search" aria-label="Card number">',
+  '<input name="q" type="search" placeholder="Verification code">'
+])('refuses a form that presents private input as a public search field %#', async markup => {
+  const page = fixture('<form action="/search">' + markup + '</form>')
+  const read = vi.spyOn(HTMLInputElement.prototype, 'value', 'get')
+  await expect(discoverEntries(page)).rejects.toThrow()
+  expect(read).not.toHaveBeenCalled()
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
 it('opens only the selected destination with a fresh keyword and proposes the observed layout', async () => {
   const page = fixture(search + find)
   const scan = await discoverEntries(page)
@@ -122,6 +141,17 @@ it('does not select a search box positioned outside the visible window', async (
   ] as unknown as DOMRectList)
   await expect(discoverEntries(page)).rejects.toThrow()
 })
+
+it.each(['name="otpCode"', 'aria-label="인증번호"', 'id="cardNumber"', 'placeholder="請輸入驗證碼"',
+  'name="security_code"', 'aria-label="パスワード"', 'id="input-cvv"', 'name="private_message"'])(
+  'stops discovery before touching disguised credential or message fields %#', async attributes => {
+    const page = fixture(search + '<input type="text" ' + attributes + '>')
+    const read = vi.spyOn(HTMLInputElement.prototype, 'value', 'get')
+    await expect(discoverEntries(page)).rejects.toThrow()
+    expect(read).not.toHaveBeenCalled()
+    expect(page.loadURL).not.toHaveBeenCalled()
+  }
+)
 
 it.each([
   ['/ja/', '/ja/search', 'コーヒー'], ['/ko/home', '/ko/find', '커피'],

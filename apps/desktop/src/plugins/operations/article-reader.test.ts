@@ -29,7 +29,7 @@ function setup(mode: ArticleMode = 'read') {
   }
 
   const executeJavaScript = vi.fn(async (script: string) => (0, eval)(script))
-  const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href }) as unknown as Guest
+  const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, capturePage: vi.fn() }) as unknown as Guest
   const assertCurrent = vi.fn()
 
   const api = vi.fn(async (action: string, _fields: Record<string, unknown>): Promise<ArticleResponse> => {
@@ -55,6 +55,26 @@ it('sends only a digest until explicit approval of the preview', async () => {
   expect((await inspect()).preview?.text).toContain('浸泡时间')
   expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ digest: expect.stringMatching(/^[a-f0-9]{64}$/) }))
   expect(JSON.stringify(api.mock.calls)).not.toContain('浸泡时间')
+})
+
+it.each(['認証コード：４２７８５１', '비밀번호: LessonFixture', '私訊內容', 'Direct message: lesson fixture',
+  'Security code: 479', 'ＯＴＰ ６５４３２１', 'passcode: sample', '卡号 ４１１１　１１１１　１１１１　１１１１'])(
+  'keeps private multilingual content inside the embedded page %#', async sample => {
+    const { inspect, api, executeJavaScript, guest } = setup()
+    document.querySelector('p')!.textContent += sample
+    await expect(inspect()).rejects.toThrow(/敏感/)
+    expect(guest.capturePage).not.toHaveBeenCalled()
+    expect(await executeJavaScript.mock.results[0].value).toBeNull()
+    expect(api).toHaveBeenLastCalledWith('cancel', { revision: 5, attempt: 'token' })
+    expect(JSON.stringify(api.mock.calls)).not.toContain(sample)
+  }
+)
+
+it('independently rejects a guest result containing a private code before submitting a preview digest', async () => {
+  const { inspect, api, executeJavaScript } = setup()
+  executeJavaScript.mockResolvedValueOnce({ layout: 'article', title: '资料', text: '这是模拟网页返回的一条信息，登录認証コード ４２７８５１。' })
+  await expect(inspect()).rejects.toThrow(/敏感/)
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_begin', 'cancel'])
 })
 
 it('never samples an identical layout authorized for a different language', async () => {

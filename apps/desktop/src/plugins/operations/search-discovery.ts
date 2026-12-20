@@ -1,6 +1,7 @@
+import { type PublicContext, publicContextSource } from './lesson-privacy'
 import {
   type AuthorizedPage, demonstrateSearch, homes, type LessonPage, locationOf, navigateSearch, parameters, paths,
-  publicContext, type SearchEntry, validKeyword
+  type SearchEntry, validKeyword
 } from './search-lesson-reader'
 
 export interface SearchScan {
@@ -47,7 +48,7 @@ function control(form: HTMLFormElement, eligible: typeof inputIsPublic) {
   if (eligible(input, form)) { return input.getAttribute('name') }
 }
 
-function publicForms(origin: string, home: string, allowed: typeof publicContext, field: typeof control,
+function publicForms(origin: string, home: string, allowed: PublicContext, field: typeof control,
   eligible: typeof inputIsPublic, routes: string[], names: string[]) {
   if (!allowed(origin, home) || location.search || document.querySelector('[form]')) { return null }
   const forms = document.querySelectorAll('form')
@@ -97,7 +98,7 @@ export async function discoverEntries(page: LessonPage): Promise<SearchScan> {
     throw new Error('请返回网站公开首页，等待加载完成再查找入口')
   }
 
-  const args = [JSON.stringify(page.origin), JSON.stringify(home), publicContext.toString(), control.toString(),
+  const args = [JSON.stringify(page.origin), JSON.stringify(home), publicContextSource(), control.toString(),
     inputIsPublic.toString(), JSON.stringify(paths), JSON.stringify(parameters)]
 
   const value: unknown = await page.guest.executeJavaScript(`(${publicForms.toString()})(${args.join(',')})`).catch(() => {

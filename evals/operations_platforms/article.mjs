@@ -104,9 +104,11 @@ async function exercise(browser, layout, prefix) {
             before = requests.length
           }
         }
-        await page.evaluate(() => { document.querySelector('p').textContent = '这是演练页的登录验证码 012345，仅用于验证不回传敏感文本。' })
-        await assert.rejects(run('read'), /敏感/)
-        assert.equal(seen.at(-1), null)
+        for (const marker of ['验证码 012345', '認証コード ４２７８５１', '비밀번호', 'Direct message', 'Card number']) {
+          await page.evaluate(value => { document.querySelector('p').textContent = '本地模拟资料仅用于检查读取边界，示例字段 ' + value }, marker)
+          await assert.rejects(run('read'), /敏感/)
+          assert.equal(seen.at(-1), null)
+        }
         await page.evaluate(() => { document.querySelector('main').innerHTML = '<section>页面更新</section>' })
         sample = await run('read')
         assert.equal(sample.result.article.blocked, true)

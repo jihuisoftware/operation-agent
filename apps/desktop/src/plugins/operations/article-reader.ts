@@ -1,5 +1,6 @@
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
-import { type LessonPage, publicContext, SearchInterrupted } from './search-lesson-reader'
+import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
+import { type LessonPage, SearchInterrupted } from './search-lesson-reader'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
 export type Layout = 'article' | 'main'
@@ -66,8 +67,8 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 
 // This function is serialized into the guest. No form values, URLs, markup or raw
 // strings leave it on demonstration, trial, structural drift or a sensitive page.
-function publicArticle(origin: string, path: string, approved: string, allowed: typeof publicContext,
-  visible: typeof visibleBlocks, extract: typeof excerpt) {
+function publicArticle(origin: string, path: string, approved: string, allowed: PublicContext,
+  visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
     'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
@@ -94,7 +95,7 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
 
   if (!visible(nodes)) { return null }
 
-  return approved ? extract(nodes, layout) : { layout }
+  return approved ? extract(nodes, layout, privateText) : { layout }
 }
 
 function visibleBlocks(nodes: HTMLElement[]) {
@@ -111,13 +112,12 @@ function visibleBlocks(nodes: HTMLElement[]) {
   return true
 }
 
-function excerpt(nodes: HTMLElement[], layout: Layout) {
+function excerpt(nodes: HTMLElement[], layout: Layout, privateText: typeof sensitiveLessonText) {
   const [title, ...lines] = nodes.map(node => node.innerText.trim())
   const text = lines.join('\n').trim()
-  const privateText = /https?:\/\/|www\.|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[ -]?){7,}|验证码|私信|密码|信用卡|银行卡|收款码|付款码|password|one.time.code|bearer\s|(?:token|cookie|secret|api.key)\s*[:=]|[<>\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069]/iu
 
   if (!title || title.length > 160 || title.includes('\n') || text.length < 20 || text.length > 6000 ||
-    privateText.test(title + ' ' + text.replaceAll('\n', ' '))) { return null }
+    privateText(title + '\n' + text)) { return null }
 
   return { layout, title, text }
 }
@@ -158,6 +158,10 @@ function validateSample(mode: ArticleMode, layout: string, value: { title?: unkn
       typeof value.text !== 'string' || value.text.length < 20 || value.text.length > 6000) {
     throw new SearchInterrupted('正文格式不符，未生成预览')
   }
+
+  if (sensitiveLessonText(value.title + '\n' + value.text)) {
+    throw new SearchInterrupted('正文可能含敏感信息，未生成预览')
+  }
 }
 
 export async function inspectArticle(page: LessonPage, recent: SearchResults, mode: ArticleMode,
@@ -194,8 +198,8 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     check()
     const approved = approvedLayout(mode, path, current, permit)
 
-    const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContext.toString(),
-      visibleBlocks.toString(), excerpt.toString()]
+    const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
+      visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString()]
 
     const value = await page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')')
       .catch(() => null)

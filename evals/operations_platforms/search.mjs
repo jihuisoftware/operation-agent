@@ -73,6 +73,24 @@ try {
       })
       choices.unshift({ path: '/s', parameter: 'q' })
     }
+    await page.evaluate(() => {
+      const field = document.querySelector('input[type="search"]')
+      field.setAttribute('aria-labelledby', 'security-check')
+      field.insertAdjacentHTML('afterend', '<span id="security-check">認証コード</span>')
+      field.value = 'SyntheticFieldValue'
+      window.fieldReads = 0
+      Object.defineProperty(field, 'value', { configurable: true, get() { window.fieldReads++; return 'SyntheticFieldValue' } })
+    })
+    await assert.rejects(reader.discoverEntries(session), /公开搜索入口/)
+    assert.equal(await page.evaluate(() => window.fieldReads), 0)
+    assert.deepEqual(requests, [home])
+    await page.evaluate(() => {
+      const field = document.querySelector('input[type="search"]')
+      delete field.value
+      field.value = ''
+      field.removeAttribute('aria-labelledby')
+      document.querySelector('#security-check').remove()
+    })
     const scan = await reader.discoverEntries(session)
     assert.deepEqual(scan.entries, choices)
     await page.evaluate(() => { document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden">') })

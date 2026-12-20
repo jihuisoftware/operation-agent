@@ -223,6 +223,15 @@ it('requires a new demonstration after a same-site language redirect', async () 
   await expect(replaySearch(page, rule, '紅茶')).rejects.toMatchObject({ reason: 'target' })
 })
 
+it.each(['427851', '42 78 51', '验证码 5120', '認証コード 5109', '비밀번호 Test', 'PIN 9071',
+  '4111 1111 1111 1111', 'Private message sample'])('does not authorize private search input %#', async value => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  await expect(replaySearch(page, rule, value)).rejects.toThrow(/敏感|公开关键词/)
+  expect(page.authorize).not.toHaveBeenCalled()
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
 it.each(['café&send', '珈琲\u200b', 'a\u202eb', 'a\n私信', '咖啡÷测试'])(
   'does not send an invalid localized term %# for navigation', async term => {
     const page = fixture()

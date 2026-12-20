@@ -1,4 +1,5 @@
 import { articleKey, articleRoutes, sitePrefixes } from './article-route'
+import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { runReadSearch } from './read-search'
 import type { Guest } from './types'
 
@@ -85,7 +86,9 @@ export const paths = sitePrefixes.flatMap(prefix =>
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
 export function validKeyword(value: string) {
-  return /^[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}$/u.test(value.trim().normalize('NFC'))
+  const word = value.trim().normalize('NFC')
+
+  return /^[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}$/u.test(word) && !sensitiveLessonText(word, 'keyword')
 }
 
 export function validateRule(rule: SearchRule) {
@@ -136,16 +139,6 @@ function visibleLink(link: Element, origin: string, identify: (path: string) => 
   return identify(target.pathname)
 }
 
-export function publicContext(expectedOrigin: string, path: string, checkForms = true) {
-  return location.origin === expectedOrigin && location.pathname === path && !location.hash &&
-    (!checkForms || !document.querySelector('form[method="post" i],[formmethod="post" i]')) && !document.querySelector(
-    'base,iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),' +
-    'textarea,[role="log"],[data-private],[data-sensitive],[data-captcha],input[type="password"],' +
-    'input[type="email"],input[type="tel"],input[autocomplete~="username" i],input[autocomplete~="current-password" i],' +
-    'input[autocomplete~="new-password" i],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i]'
-  )
-}
-
 function formRisk(expectedOrigin: string, path: string, route: string) {
   // Only inspect method and destination metadata. Never click a control or read field values.
   if (route) {
@@ -176,7 +169,7 @@ function formRisk(expectedOrigin: string, path: string, route: string) {
 }
 
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
-  allowed: typeof publicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
+  allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
   identify: (path: string) => string | undefined) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
@@ -222,7 +215,7 @@ async function observe(page: LessonPage, inspect: boolean, route = '') {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
-    publicContext.toString(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
+    publicContextSource(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {

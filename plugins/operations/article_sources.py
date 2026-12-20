@@ -1,24 +1,17 @@
 """Save a separately approved, bounded public excerpt without fetching a page."""
 import hashlib
 import json
-import re
 
 from . import collection_ledger
+from .lesson_privacy import sensitive
 from .policy import local_day, now_iso, stored_policy
-
-PRIVATE = re.compile(
-    r"https?://|www\.|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[ -]?){7,}|"
-    r"验证码|私信|密码|信用卡|银行卡|收款码|付款码|password|one.time.code|bearer\s|"
-    r"(?:token|cookie|secret|api.key)\s*[:=]|[<>\x00-\x09\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]",
-    re.IGNORECASE,
-)
 
 
 def fingerprint(body):
     title, text = body["title"], body["text"]
     if (not isinstance(title, str) or not isinstance(text, str) or not 1 <= len(title) <= 160
             or not 20 <= len(text) <= 6000 or title != title.strip() or text != text.strip()
-            or "\n" in title or PRIVATE.search(title + "\n" + text)):
+            or "\n" in title or sensitive(title + "\n" + text)):
         raise ValueError("正文格式不符或含敏感信息，不能加入资料")
     data = json.dumps([body["path"], title, text], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(data.encode()).hexdigest()

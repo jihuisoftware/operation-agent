@@ -11,6 +11,7 @@ from . import article_lessons
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
+from .lesson_privacy import sensitive
 from .manual_platforms import learning_origin, selected_topic
 from .policy import now_iso
 from .execution.endpoints import current_window
@@ -57,6 +58,8 @@ def _digest(salt, value):
 
 def _input(body, lesson):
     keyword = unicodedata.normalize("NFC", SearchRequest(body["keyword"], 5).keyword)
+    if sensitive(keyword, keyword=True):
+        raise ValueError("关键词可能含敏感信息，请换一个公开词语")
     if not re.fullmatch(r"[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}", keyword):
         raise ValueError("请使用不超过 40 字的公开关键词，仅含中日韩文字、常用拉丁字母、数字或空格")
     if body["action"] == "probe":

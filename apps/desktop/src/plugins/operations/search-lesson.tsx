@@ -1,11 +1,11 @@
-import { Button, ConfirmDialog, host, Input, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, ConfirmDialog, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ArticleLessonPanel } from './article-lesson'
 import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
-import { type DiscoveryProps, SearchDiscoveryPanel } from './search-discovery-panel'
+import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
 import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
@@ -226,7 +226,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }
 
   const probe: DiscoveryProps['probe'] = (found, entry, keyword, checkHome) => {
-    if (!lesson || lesson.rule) { return }
+    if (!lesson || lesson.rule || !validKeyword(keyword)) { return }
     const { revision } = lesson
     void task(async (reader, work) => {
       const permit = await api('probe', { revision, entry, keyword, guard_version: 1 })
@@ -334,7 +334,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       {lesson.rule && !sample && !lesson.blocked && !lesson.paused && <>
         <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Input aria-label="搜索关键词" disabled={busy} maxLength={40} onChange={e => setWord(e.target.value)}
+          <LessonKeyword busy={busy} change={setWord} label="搜索关键词"
             placeholder={lesson.passes === 1 ? '换一个公开关键词' : '输入公开关键词'} value={word} />
           <Button disabled={busy || !validKeyword(word)} onClick={run} size="sm">{lesson.passes === 2 ? '仅搜索一次' : '允许本次试跑'}</Button>
         </div>

@@ -20,7 +20,27 @@ interface Options {
 }
 
 function preview(origin: string, entry: SearchEntry, keyword: string) {
-  return origin + entry.path + '?' + entry.parameter + '=' + (keyword.trim() || '关键词')
+  return origin + entry.path + '?' + entry.parameter + '=' + (validKeyword(keyword) ? keyword.trim() : '关键词')
+}
+
+interface KeywordProps {
+  label: string
+  value: string
+  busy: boolean
+  change: (value: string) => void
+  placeholder?: string
+}
+
+export function LessonKeyword({ label, value, busy, change, placeholder = '输入公开关键词' }: KeywordProps) {
+  const invalid = Boolean(value.trim()) && !validKeyword(value)
+
+  return <div className="min-w-0 space-y-1">
+    <Input aria-invalid={invalid} aria-label={label} autoComplete="off" autoCorrect="off" disabled={busy}
+      maxLength={40} onChange={event => change(event.target.value)} placeholder={placeholder} spellCheck={false} value={value} />
+    {invalid && <p className="text-sm text-destructive" role="alert">
+      请换用公开词语。请勿输入验证码、密码、支付信息、私信或网址。
+    </p>}
+  </div>
 }
 
 export function SearchDiscoveryPanel({ busy, guest, origin, scan, probe }: DiscoveryProps) {
@@ -73,8 +93,7 @@ export function SearchDiscoveryPanel({ busy, guest, origin, scan, probe }: Disco
     {selected && <>
       <p className="break-all">{preview(origin, selected, word)}</p>
       <p>只访问上方结果页一次。关键词会发往该网站和运营后端。请使用公开词语。探索不计入验证次数。</p>
-      <Input aria-label="探索关键词" disabled={busy} maxLength={40} onChange={event => setOptions({ ...options, word: event.target.value })}
-        placeholder="输入公开关键词" value={word} />
+      <LessonKeyword busy={busy} change={value => setOptions({ ...options, word: value })} label="探索关键词" value={word} />
       <Button disabled={busy || !validKeyword(word)} onClick={() => {
         setOptions(undefined)
         const approved = generation.current

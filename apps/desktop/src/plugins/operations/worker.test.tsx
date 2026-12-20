@@ -1004,6 +1004,12 @@ it('teaches only the selected topic, validates twice and revokes without closing
 
   for (const [index, word] of ['coffee', 'tea', 'milk'].entries()) {
     const input = await panel.findByLabelText('搜索关键词')
+    const count = actions.length
+    fireEvent.change(input, { target: { value: 'PIN 9071' } })
+    fireEvent.click(panel.getByRole('button', { name: index < 2 ? '允许本次试跑' : '仅搜索一次' }))
+    expect(actions).toHaveLength(count)
+    expect(guest.loadURL).toHaveBeenCalledTimes(index)
+    expect(input.getAttribute('autocomplete')).toBe('off')
     fireEvent.change(input, { target: { value: word } })
     fireEvent.click(panel.getByRole('button', { name: index < 2 ? '允许本次试跑' : '仅搜索一次' }))
     await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(origin + '/find?q=' + word))
@@ -1226,6 +1232,12 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   expect(panel.queryByLabelText('探索关键词')).toBeNull()
   expect(actions.map(item => item.action)).toEqual(['status', 'status'])
   fireEvent.click(second)
+  fireEvent.change(panel.getByLabelText('探索关键词'), { target: { value: '427851' } })
+  expect(panel.getByRole('alert').textContent).toContain('验证码')
+  expect(panel.queryByText(/427851/)).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: '允许本次探索' }))
+  expect(actions.map(item => item.action)).toEqual(['status', 'status'])
+  expect(guest.loadURL).not.toHaveBeenCalled()
   fireEvent.change(panel.getByLabelText('探索关键词'), { target: { value: 'books' } })
   expect(panel.getByText(origin + '/find?keyword=books')).toBeTruthy()
   fireEvent.click(panel.getByRole('button', { name: '允许本次探索' }))
