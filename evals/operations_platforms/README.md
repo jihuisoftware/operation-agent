@@ -206,6 +206,20 @@ BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 
 第二条以独立配置重复以上流程，再将搜索列表改为文章卡片。界面应冻结旧规则，允许重新示范并回退。独立检查进程核对历史统计、回退来源以及原文和扣次。共 16 次访问，没有为了回退再访问网站。
 
+## 手机原图传输记录迁移
+
+在 Apple Silicon 上使用 Node 22.23.2、Playwright 和两个已核对的解压轻量包。`OLD_COPY_APP` 对应 `62a9439f58`，`NEW_APP` 对应[新版 `67c05c64ce`](../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)。在仓库根目录运行。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_transfer.py \
+  --app "$NEW_APP" --built-from 67c05c64ce1903da8740fe08f10e75d8352032a9 \
+  --legacy-app "$OLD_COPY_APP" --desktop-node "$(node -p 'process.execPath')" --simulate-focus
+```
+
+[传输演练](package_transfer.py)在临时用户目录放置[模拟设备程序](package-transfer-device.cjs)。它只识别测试设备、应用、图片写入和只读检查，校验收到的图片摘要，不执行传入的命令，不连接系统 ADB。窗口调用真实手机面板、主进程、包内素材服务及本机登记文件。系统确认回复由夹具提供。`--simulate-focus` 只在本次隔离窗口模拟焦点，省略时要求测试窗口有真实焦点。
+
+四次启动依次验证旧版丢失回执、新版保留三类待核对结果、旧版读取新格式并确认原文件、新版复核同一副本。每次退出后，检查写入和核对次数、目录编号及登记文件。原始设备序列号不得出现在登记文件，核对成功后不应残留待核对的图片摘要。真实文件操作另见[本机与模拟器换线演练](android-lab/README.md#原写入尚未结束时换线)。
+
 ## 手机评论线索的编号迁移
 
 原版 v0.3.0 尚不支持手机评论。要验证已有线索的迁移，请另用[评论编号演练](comment-upgrade.py)，从仓库根目录执行。需要本地 Git 历史中包含编号功能上线前的开发提交 `4a1e0842b8`。
@@ -216,11 +230,11 @@ BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 
 四个隔离进程先后使用旧插件、当前插件、旧插件和当前插件。旧插件登记两台设备摘要前八位相同的线索，另有一条已撤回和一条缺少评论编号。升级后核对编号和回执。再用旧插件撤回线索 3 并登记新评论，返回新版后新评论应取得线索 4，前两条线索和已撤回状态保持不变。检查外键、命令和动作表。双机回执见[模拟器演练](android-lab/README.md#评论和计数的登记响应中断)。
 
-也可使用两份轻量包的真实运行时。把 `PRIOR_APP` 指向已核对的 `9441363579` ZIP 解压副本，`NEW_APP` 指向 [`62a9439f58` 解压副本](../../docs/architecture/05-acceptance.md#首次连接与包内网页教学)。需使用 Apple Silicon、Node 22 和工作区 Playwright。这里的旧包要能写入未编号的线索，原版 `1992246c0c` 不具备此功能。
+也可使用两份轻量包的真实运行时。把 `PRIOR_APP` 指向已核对的 `9441363579` ZIP 解压副本，`NEW_APP` 指向 [`67c05c64ce` 解压副本](../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)。需使用 Apple Silicon、Node 22 和工作区 Playwright。这里的旧包要能写入未编号的线索，原版 `1992246c0c` 不具备此功能。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/comment-upgrade.py \
-  --legacy-app "$PRIOR_APP" --app "$NEW_APP" --built-from 62a9439f58149e36be16be2ab40c9036b4901db3 \
+  --legacy-app "$PRIOR_APP" --app "$NEW_APP" --built-from 67c05c64ce1903da8740fe08f10e75d8352032a9 \
   --desktop-node "$(node -p 'process.execPath')"
 ```
 
@@ -311,7 +325,7 @@ BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 62a9439f58149e36be16be2ab40c9036b4901db3 \
+  --built-from 67c05c64ce1903da8740fe08f10e75d8352032a9 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \

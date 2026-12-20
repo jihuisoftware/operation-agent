@@ -88,7 +88,7 @@ async function follow(guest, from, to) {
   await ready(guest, to)
 }
 
-async function initialObservation() {
+export async function initialObservation() {
   // A first login observation can arrive while the user is still teaching.
   // It must invalidate any prior article permission, even on the offline site.
   const root = await realpath(process.cwd())

@@ -1,0 +1,101 @@
+/** Packaged Android file-flow UI, backed only by the dedicated synthetic transport. */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { expect } from '@playwright/test'
+import { initialObservation } from './package-website.mjs'
+
+async function installPrompts(instance, home, digest) {
+  return instance.evaluateHandle(({ app, dialog, BrowserWindow }, { home, digest, simulateFocus }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    // Match the Node homedir() lookup in the main-process transport. On macOS
+    // Chromium's app.getPath('home') may report the login directory instead.
+    const sdk = home + '/Library/Android/sdk'
+    const adb = sdk + '/platform-tools/adb'
+    if (process.env.HOME !== home || process.getBuiltinModule('node:os').homedir() !== home) {
+      throw new Error('Unexpected transport home')
+    }
+    if (process.env.ANDROID_HOME !== sdk || process.getBuiltinModule('node:fs').realpathSync(adb) !== adb ||
+        app.getPath('userData') !== home + '/desktop-data') throw new Error('Unexpected test transport')
+    const prompts = []
+    win.show()
+    win.focus()
+    if (simulateFocus) win.isFocused = () => true
+    dialog.showMessageBox = async (parent, options) => {
+      const choice = options.buttons?.[1]
+      const asset = options.title === '核对手机原图' && ['保存到手机', '仅核对副本'].includes(choice) &&
+        options.detail.includes(digest.slice(0, 12)) && options.detail.includes('演练原图.png')
+      const connect = options.title === '连接 Android 手机' && choice === '只读连接'
+      if (parent !== win || options.defaultId !== 0 || options.cancelId !== 0 ||
+          !options.detail?.includes('TestPhone') || !(asset || connect)) {
+        prompts.push('denied')
+        return { response: 0 }
+      }
+      prompts.push(choice)
+      return { response: 1 }
+    }
+    return prompts
+  }, { home, digest, simulateFocus: process.argv.includes('--simulate-focus') })
+}
+
+async function act(panel, name) {
+  await panel.getByRole('button', { name, exact: true }).click({ timeout: 15000 })
+}
+
+async function original(panel, digest) {
+  await act(panel, '从素材库导出图片')
+  await panel.getByLabel('选择已授权图片').selectOption(digest, { timeout: 15000 })
+}
+
+async function checkPending(panel, stage) {
+  await expect(panel).toContainText('上次传输结果待核对')
+  const observations = stage === 'upgrade' ? ['只有临时文件', '目录仍在', '内容与素材不符'] : ['已核对原图']
+  for (const message of observations) {
+    await expect(panel.getByText('从素材库导出图片')).toHaveCount(0)
+    await act(panel, '仅核对传输结果')
+    await expect(panel).toContainText(message, { timeout: 15000 })
+  }
+}
+
+export async function exerciseTransfer(instance, window, stage, home) {
+  const digest = await readFile('asset-id', 'utf8')
+  assert.match(digest, /^[a-f0-9]{64}$/)
+  const prompts = await installPrompts(instance, home, digest)
+  if (process.argv.includes('--simulate-focus')) console.log(stage, 'focus simulated in the isolated test window')
+  const expected = ['只读连接']
+  await window.bringToFront()
+  await window.locator('[data-tour="sidebar-nav-operations:accounts-nav"]').click({ timeout: 15000 })
+  await act(window, '连接手机')
+  const panel = window.getByRole('dialog')
+  try {
+    if (stage === 'seed') await initialObservation()
+    await act(panel, '检查 USB 设备')
+    await expect(panel).toContainText('TestPhone', { timeout: 10000 })
+    await act(panel, '只读连接')
+    await expect(panel).toContainText('已只读连接', { timeout: 10000 })
+    if (stage === 'seed') {
+      await original(panel, digest)
+      await act(panel, '核对并导出原图')
+      await expect(panel).toContainText('传输结果待核对', { timeout: 15000 })
+      expected.push('保存到手机')
+    } else if (stage === 'return') {
+      await original(panel, digest)
+      await act(panel, '查看各手机记录')
+      await expect(panel).toContainText('上次核对一致')
+      for (const [message, history] of [['目录仍在', '上次未找到目标图片'], ['原副本核对一致', '上次核对一致']]) {
+        await act(panel, '仅核对原副本')
+        await expect(panel).toContainText(message, { timeout: 15000 })
+        await act(panel, '查看各手机记录')
+        await expect(panel).toContainText(history)
+        expected.push('仅核对副本')
+      }
+    } else {
+      await checkPending(panel, stage)
+    }
+    assert.deepEqual(await prompts.jsonValue(), expected)
+    assert.ok(!(await panel.innerText()).includes('OfflineFixture71'))
+    console.log(stage, 'packaged phone transfer controls and confirmation scope verified')
+  } catch (error) {
+    console.error(stage, await prompts.jsonValue(), (await panel.getByRole('alert').allTextContents()).join(' ').slice(0, 150))
+    throw error
+  }
+}

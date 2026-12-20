@@ -89,8 +89,8 @@ try {
           topics: [{ id: '${asset.topic}', business_id: '${asset.business}', archived: 0, name: '主题' }]
         }
         const query = '?business_id=${asset.business}&topic_id=${asset.topic}'
-        if (request.path === '/api/plugins/operations/library/assets' + query + '&record=${digest}') {
-          return { asset: [{ id: '${digest}', sha256: '${digest}', name: 'demo.png', authorized: true,
+        if (request.path === '/api/plugins/operations/library/assets' + query + '&phone_export=true&record=${digest}') {
+          return { phone_export: 'a'.repeat(64), asset: [{ id: '${digest}', sha256: '${digest}', name: 'demo.png', authorized: true,
             business_id: '${asset.business}', topic_id: '${asset.topic}' }] }
         }
         if (request.path === '/api/plugins/operations/assets/${digest}' + query) return { name: 'demo.png', data: '${image}' }
@@ -155,6 +155,7 @@ try {
   assert.equal((await call('export', { ticket: wifi, asset, path: '/tmp' })).kind, 'error')
   const transfer = await call('export', { ticket: wifi, asset })
   assert.equal(transfer.status, 'saved', JSON.stringify(transfer))
+  assert.ok(!JSON.stringify(transfer).includes('a'.repeat(64)), 'Export binding reached the renderer')
   assert.equal(await desktop.evaluate(() => globalThis.writes), 1)
   const mixed = await call('list')
   assert.equal(mixed.devices[0].state, 'occupied')

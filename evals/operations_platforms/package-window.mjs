@@ -43,6 +43,10 @@ const env = {
   HERMES_DISABLE_LAZY_INSTALLS: '1', UV_OFFLINE: '1', npm_config_offline: 'true',
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1'
 }
+if (process.argv.includes('--phone-transfer')) {
+  env.ANDROID_HOME = path.join(home, 'Library/Android/sdk')
+  assert.equal(await realpath(path.join(env.ANDROID_HOME, 'platform-tools/adb')), path.join(env.ANDROID_HOME, 'platform-tools/adb'))
+}
 const stop = () => execFileSync(gateway, ['gateway', 'stop'], { cwd: home, env, timeout: 60000, stdio: 'pipe' })
 const desktopLog = path.join(profile, 'logs/desktop.log')
 async function bootLog() {
@@ -222,6 +226,11 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (process.argv.includes('--phone-transfer')) {
+      const { exerciseTransfer } = await import('./package-transfer.mjs')
+      await exerciseTransfer(instance, window, stage, home)
+      return
+    }
     if (process.argv.includes('--lesson-site')) {
       const { exercise } = await import('./package-website.mjs')
       await exercise(instance, window)
