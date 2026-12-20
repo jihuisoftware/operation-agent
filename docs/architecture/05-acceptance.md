@@ -20,7 +20,7 @@
 | T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在两种布局检查入口、参数、敏感页、改版和 POST 冻结。 | 更广泛的新平台、语言、恶意页面以及需要登录的流程。 |
 | T11 | 读取器对密码、一次性验证码及支付字段停止导航。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 真实敏感页面从采样到模型、日志、截图、诊断、导出的全路径取证。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
-| T13 | [命令协议](../../tests/plugins/test_operations_execution_contract.py)与[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)覆盖旧命令、未知意图、只读限制及过期结果。 | 两套实装的旧新客户端与后端分别交叉协商。 |
+| T13 | [四组交叉演练](../../evals/operations_platforms/worker-versions.mjs)分别挂载 v0.3.0 和当前的桌面执行组件，连接两个版本的私有路由。登录和只读搜索均完成。新版专属计数不交给旧端，未知指令在新端进入页面步骤前停止。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主、系统授权与跨版本写入。演练用离线 Chrome 承载合成页面。 |
 | T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
 | T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[普通库回读](../../evals/operations_platforms/package_upgrade.py)另测同一许可的两个评论编号均未丢失、未再次派发。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 真实旧安装包到新安装包、重启和系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
