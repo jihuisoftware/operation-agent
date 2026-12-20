@@ -131,6 +131,55 @@ def test_stale_consent_cannot_link_a_future_source_or_leak_to_other_topic(lesson
     assert result.status_code == 200 and result.json() == {"items": []}
 
 
+def test_expired_cleanup_rechecks_the_displayed_set_and_never_removes_saved_or_waiting_shares(lesson):
+    call, store, link = articles.verified(lesson)
+    key = save(call, link)
+    linked = record(lesson)
+    assert api(lesson, "receive", **linked)["state"] == "linked"
+    pending = [record(lesson, address=digest(ORIGIN + f"/post/item{i}")) for i in range(3)]
+    for body in pending:
+        api(lesson, "receive", **body)
+    original = api(lesson)
+    assert "expired_snapshot" not in original
+    with store.workspace.connection() as db:
+        db.execute("UPDATE phone_article_refs SET expires=0 WHERE address IN (?,?)",
+                   (linked["address"], pending[0]["address"]))
+    snapshot = api(lesson)["expired_snapshot"]
+    with store.workspace.connection() as db:
+        db.execute("UPDATE phone_article_refs SET expires=4102444800 WHERE address=?", (pending[0]["address"],))
+        db.execute("UPDATE phone_article_refs SET expires=0 WHERE address=?", (pending[1]["address"],))
+    api(lesson, "withdraw_expired", snapshot=snapshot, code=400)
+    with store.workspace.connection() as db:
+        db.execute("UPDATE phone_article_refs SET expires=0 WHERE address=?", (pending[0]["address"],))
+    review = api(lesson)
+    assert [item["state"] for item in review["items"]] == ["waiting", "expired", "expired", "linked"]
+    assert api(lesson, "withdraw_expired", snapshot=review["expired_snapshot"]) == {"withdrawn": 2}
+    assert api(lesson) == {"items": [original["items"][0], original["items"][-1]]}
+    for body in pending[:2]:
+        assert api(lesson, "receive", **body) == {"state": "withdrawn"}
+    assert source_library.detail(store, key)["phone_links"]["shares"] == 1
+    assert api(lesson, "receive", **pending[2])["state"] == "waiting"
+
+
+def test_at_capacity_replay_keeps_its_receipt_and_cleanup_allows_a_new_share(lesson):
+    from plugins.operations import phone_articles
+
+    _, store, _ = articles.verified(lesson)
+    share = record(lesson)
+    first = api(lesson, "receive", **share)
+    context = {k: lesson[2][k] for k in ("site", "account", "epoch")}
+    for _ in range(99):
+        phone_articles.handle(store, {**context, **share, "action": "receive", "event": str(uuid4())})
+    extra = record(lesson)
+    assert api(lesson, "receive", **extra) == {"state": "full"}
+    assert api(lesson, "receive", **share) == first
+    with store.workspace.connection() as db:
+        db.execute("UPDATE phone_article_refs SET expires=0 WHERE event=?", (digest(share["event"]),))
+    api(lesson, "withdraw_expired", snapshot=api(lesson)["expired_snapshot"])
+    assert api(lesson, "receive", **extra)["sequence"] == 101
+    assert source_library.catalog(store)["phone_articles"]["count"] == 100
+
+
 def test_recycled_article_hides_links_and_purge_withdraws_them(lesson):
     call, store, link = articles.verified(lesson)
     key = save(call, link)

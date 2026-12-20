@@ -8,6 +8,34 @@ import { SourceLibrary } from './source-library'
 
 afterEach(cleanup)
 
+it('keeps expired article cleanup tied to the reviewed list and supports cancellation', async () => {
+  const items = ['expired', 'waiting', 'expired', 'linked'].map((state, i) => ({
+    id: 'share-' + i, state, name: '书库', received: '2026-12-19T01:00:00Z'
+  }))
+
+  const rest = vi.fn().mockResolvedValueOnce({ items, expired_snapshot: 'review-1' })
+    .mockResolvedValueOnce({ withdrawn: 2 }).mockResolvedValue({ items: [items[1], items[3]] })
+
+  const refresh = vi.fn()
+
+  render(<PhoneArticleLinks ctx={{ rest } as unknown as PluginContext} info={{ account: 'a', epoch: 1, count: 4 }}
+    refresh={refresh} select={vi.fn()} />)
+  fireEvent.click(screen.getByText('手机文章线索 · 4 条'))
+  const cleanupButton = await screen.findByRole('button', { name: '清理 2 条过期线索' })
+  fireEvent.click(cleanupButton)
+  fireEvent.click(await screen.findByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(rest).toHaveBeenCalledOnce()
+  fireEvent.click(cleanupButton)
+  fireEvent.click(await screen.findByRole('button', { name: '确认清理' }))
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  expect(rest).toHaveBeenNthCalledWith(2, '/workspaces/phone-articles', {
+    method: 'POST', body: { action: 'withdraw_expired', account: 'a', epoch: 1, snapshot: 'review-1' }
+  })
+  await screen.findByText(/等待从网页确认保存原文/)
+  expect(screen.queryByRole('button', { name: /清理/ })).toBeNull()
+})
+
 it('keeps simultaneous shares distinguishable and withdraws only the numbered phone selected', async () => {
   const items = [2, 1].map(phone => ({ phone, sequence: phone + 6, id: 'event-' + phone, name: '书库',
     received: '2026-12-20T04:00:00Z', state: 'linked', source_id: 'public', route: 'ja/post' }))

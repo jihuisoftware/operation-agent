@@ -173,6 +173,16 @@ it('takes the article digest only from a verified provider, never from renderer 
   }
 })
 
+it('distinguishes a full article list from a lost receipt without resending', async () => {
+  const { share, dispatch } = await fixture(true)
+  const ready = { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
+  dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce({ state: 'full' })
+  expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('未登记') })
+  dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('offline'))
+  expect(await share()).toMatchObject({ kind: 'error', message: expect.stringContaining('无法确认') })
+  expect(dispatch.mock.calls.filter(([request]) => request.body?.action === 'receive')).toHaveLength(2)
+})
+
 it('rejects replacement of the phone article during desktop confirmation', async () => {
   const { share, state, confirmArticle, dispatch } = await fixture(true)
   confirmArticle.mockResolvedValueOnce(true).mockImplementationOnce(async () => {

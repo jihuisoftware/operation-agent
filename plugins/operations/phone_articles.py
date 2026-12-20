@@ -62,7 +62,7 @@ WHEN json_type(OLD.data,'$.article') IS NOT NULL AND json_type(NEW.data,'$.artic
 END;
 """
 BASE = {"action", "account", "epoch"}
-EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"},
+EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"}, "withdraw_expired": {"snapshot"},
          "receive": {"site", "event", "binding", "device", "origin", "route", "address"}}
 STALE = "业务、账号或正文规则已变化，请重新核对"
 ERASE = " SET withdrawn=1,device='',address='',binding='',received='',expires=0,source_id=NULL "
@@ -154,7 +154,7 @@ def _receive(store, db, body):
     count = db.execute("""SELECT count(*) FROM directory.phone_article_refs
         WHERE topic=? AND account=? AND withdrawn=0""", (topic, account)).fetchone()[0]
     if count >= 100:
-        raise ValueError("已保留 100 条手机文章线索，请在资料库清理后再接收")
+        return {"state": "full"}
     source = _match(store, db, body, ready)
     identity = uuid4().hex
     db.execute("""INSERT INTO directory.phone_article_refs VALUES(?,?,?,?,?,?,?,?,?,?,?,0)""",
@@ -190,10 +190,11 @@ def catalog(store, db):
                                "epoch": store.scope["run_epoch"]}} if count else {}
 
 
-def _list(store, db):
+def _entries(store, db):
     from .manual_platforms import pages
 
     items = []
+    now = time.time()
     names = {site["id"]: site["name"] for site in pages(db, store.scope["account"])}
     bindings = {}
     for row in db.execute("""SELECT r.id,r.site,r.received,r.binding,r.expires,r.source_id,
@@ -211,12 +212,31 @@ def _list(store, db):
             item.update(state="linked", source_id=row["source_id"])
         elif row["source_id"]:
             item["state"] = "unavailable"
-        elif row["expires"] <= time.time() or row["binding"] != bindings[key]:
+        elif row["expires"] <= now or row["binding"] != bindings[key]:
             item["state"] = "expired"
         else:
             item["state"] = "waiting"
         items.append(item)
+    expired = [item["id"] for item in items if item["state"] == "expired"]
+    return items, expired
+
+
+def _list(store, db):
+    items, expired = _entries(store, db)
+    if expired:
+        return {"items": items, "expired_snapshot": _digest(json.dumps(expired))}
     return {"items": items}
+
+
+def _withdraw_expired(store, db, snapshot):
+    # Recompute under the write lock. A count alone would allow a different
+    # set of shares to disappear while the confirmation dialog is open.
+    _, expired = _entries(store, db)
+    if not expired or _digest(json.dumps(expired)) != snapshot:
+        raise ValueError("过期线索已变化，请刷新线索后重新确认")
+    db.executemany("UPDATE directory.phone_article_refs" + ERASE + "WHERE id=?",
+                   [(identity,) for identity in expired])
+    return {"withdrawn": len(expired)}
 
 
 def handle(store, body):
@@ -227,13 +247,15 @@ def handle(store, body):
             or body["account"] != store.scope["account"]):
         raise ValueError(STALE)
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE" if action in ("receive", "withdraw") else "BEGIN")
+        db.execute("BEGIN" if action in ("prepare", "list") else "BEGIN IMMEDIATE")
         if action == "prepare":
             return _prepare(store, db, body["site"])
         if action == "receive":
             return _receive(store, db, body)
         if action == "list":
             return _list(store, db)
+        if action == "withdraw_expired":
+            return _withdraw_expired(store, db, body["snapshot"])
         changed = db.execute("UPDATE directory.phone_article_refs" + ERASE + "WHERE topic=? AND account=? AND id=?",
                              (*_owner(store, db), body["id"]))
         if not changed.rowcount:

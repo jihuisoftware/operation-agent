@@ -59,11 +59,35 @@ interface Entry {
   source_id?: string
 }
 
+interface Review {
+  items: Entry[]
+  expired_snapshot?: string
+}
+
+interface ExpiredSelection {
+  snapshot: string
+  count: number
+}
+
 function shareLabel(item: Entry) {
   const number = item.phone && item.sequence ? `手机 ${item.phone} · 线索 ${item.sequence}` : ''
   const route = item.route ? '/' + item.route + '/' : ''
 
   return [item.name, number, route].filter(Boolean).join(' · ')
+}
+
+function withdrawalPrompt(selection: Entry | ExpiredSelection) {
+  if ('snapshot' in selection) {
+    return {
+      title: '清理过期手机文章线索？', confirmLabel: '确认清理',
+      description: `撤回当前主题和账号下各网站的 ${selection.count} 条过期线索。网页资料和其他线索都会保留。清理后无法恢复。`
+    }
+  }
+
+  return {
+    title: '撤回手机文章线索？', confirmLabel: '确认撤回',
+    description: `撤回「${shareLabel(selection)}」在 ${formatTimestamp(selection.received)} 的分享记录，保留网页资料和其他线索。`
+  }
 }
 
 interface Props {
@@ -77,31 +101,39 @@ const path = '/workspaces/phone-articles'
 
 export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<Entry[]>()
+  const [review, setReview] = useState<Review>()
   const [error, setError] = useState('')
-  const [confirm, setConfirm] = useState<Entry>()
+  const [confirm, setConfirm] = useState<Entry | ExpiredSelection>()
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const { account, count, epoch } = info
+
+  const expired = review?.expired_snapshot ? {
+    snapshot: review.expired_snapshot, count: review.items.filter(item => item.state === 'expired').length
+  } : undefined
 
   useEffect(() => {
     if (!open) {return}
     let current = true
 
     setError('')
-    setItems(undefined)
-    void ctx.rest<{ items: Entry[] }>(path, { method: 'POST', body: { account, epoch, action: 'list' } })
-      .then(result => { if (current) {setItems(result.items)} })
+    setReview(undefined)
+    void ctx.rest<Review>(path, { method: 'POST', body: { account, epoch, action: 'list' } })
+      .then(result => { if (current) {setReview(result)} })
       .catch(reason => { if (current) {setError(String(reason))} })
 
     return () => { current = false }
   }, [account, count, ctx, epoch, open, revision])
 
-  async function withdraw(item: Entry) {
+  async function withdraw(selection: Entry | ExpiredSelection) {
     setBusy(true)
 
     try {
-      await ctx.rest(path, { method: 'POST', body: { account, epoch, action: 'withdraw', id: item.id } })
+      const request = 'snapshot' in selection
+        ? { action: 'withdraw_expired', snapshot: selection.snapshot }
+        : { action: 'withdraw', id: selection.id }
+
+      await ctx.rest(path, { method: 'POST', body: { account, epoch, ...request } })
       setRevision(n => n + 1)
       refresh()
     } catch (reason) {
@@ -116,9 +148,12 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
       <summary className="cursor-pointer">手机文章线索 · {count} 条</summary>
       <p>手机和线索按当前主题、账号和网站分别编号，可对照接收时的提示。网址相同只表示分享过这个链接，正文来自已确认的网页资料。</p>
       <Button disabled={busy} onClick={() => setRevision(n => n + 1)} size="sm" variant="outline">刷新线索</Button>
+      {expired && <Button disabled={busy} onClick={() => setConfirm(expired)} size="sm" variant="ghost">
+        清理 {expired.count} 条过期线索
+      </Button>}
       {error && <p role="alert">{error}</p>}
-      {!items && !error && <p role="status">正在核对手机线索…</p>}
-      {items?.map(item => (
+      {!review && !error && <p role="status">正在核对手机线索…</p>}
+      {review?.items.map(item => (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2" key={item.id}>
           <span>{shareLabel(item)} · {formatTimestamp(item.received)} · {labels[item.state]}</span>
           {item.state === 'linked' && item.source_id && (
@@ -128,10 +163,8 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
             disabled={busy} onClick={() => setConfirm(item)} size="sm" variant="ghost">撤回线索</Button>
         </div>
       ))}
-      {confirm && <ConfirmDialog confirmLabel="确认撤回"
-        description={`撤回「${shareLabel(confirm)}」在 ${formatTimestamp(confirm.received)} 的分享记录，保留网页资料和其他线索。`}
-        dismissOnConfirm onClose={() => setConfirm(undefined)} onConfirm={() => void withdraw(confirm)}
-        open title="撤回手机文章线索？" />}
+      {confirm && <ConfirmDialog {...withdrawalPrompt(confirm)} dismissOnConfirm
+        onClose={() => setConfirm(undefined)} onConfirm={() => void withdraw(confirm)} open />}
     </details>
   )
 }
