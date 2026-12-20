@@ -177,6 +177,24 @@ done
 
 两轮均要求一份许可、一份回执，不能遗留持有中的租约或在途提交，不能创建第三方平台命令。受限流影响时只允许查询进度。不要在同一台设备上反复测试已保存的素材。
 
+## 从 Mac 测试包操作离线教学场
+
+先按上文启动两台专用 Android 11 模拟器和 17431 端口的专用 ADB。两台都要安装[本次留存的教学场 APK](../../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)，且未存过练习卡。保留上面的临时 `HOME` 和 `ANDROID_AVD_HOME`，否则无法核验模拟器控制台。把 `APK` 设为该 `lesson.apk` 的绝对路径，`NEW_APP` 指向已核对的轻量包解压副本。使用绑定的项目测试 Python 和带 `node:sqlite` 的 Node 22。仅限专用测试环境，不连接实体手机。
+
+```sh
+run_packaged_lesson() {
+  "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_phone_lesson.py \
+    --app "$NEW_APP" --built-from 67c05c64ce1903da8740fe08f10e75d8352032a9 \
+    --desktop-node "$(node -p 'process.execPath')" --adb "$ANDROID_HOME/platform-tools/adb" \
+    --apk "$APK" --simulate-focus "$@"
+}
+run_packaged_lesson --stop && run_packaged_lesson
+```
+
+[驱动](../package_phone_lesson.py)每轮创建新的临时业务和手动网站。真实 Electron 窗口打开「连接手机」，通过[受限测试连接](../package-lesson.mjs)使用包内主进程、包内后台、实际 Android Activity 和内容提供程序。模拟 USB 枚举、系统确认、文件选择及用户点按。`--simulate-focus` 仅使临时主窗口模拟焦点。模拟器控制台目录只用于检验 AVD 名称，不传给桌面应用。窗口内没有网站发帖或真实账号操作。
+
+两次示范后，用「书店」试跑并核对手机本地草稿。第一轮使用 `OPLessonATD`。在临时主题数据库只读确认存卡许可已经落盘，再在手机上点「停止并清空」。要求存卡调用、实际卡片和回执均为零，桌面只允许核对原回执。第二轮使用 `OPLessonPeer`，检查手机收到的许可属于本轮，实际存卡一次。两轮结束后均由包内新进程核对许可、回执和外部动作表。第二轮使用过的镜像不适合重复做空白练习板测试。
+
 ## 练习板回执
 
 在没有保存过「书店」的独立模拟器中，可以按以下顺序对比许可发放前后两种断线。每条命令建立独立的临时业务库，同一轮的手机和网页始终使用同一个库。

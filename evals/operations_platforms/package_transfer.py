@@ -54,22 +54,26 @@ def verify(root, stage, digest):
     print(stage, "one original write, verified probes:", probes, flush=True)
 
 
+def install_transport(root, node, fixture):
+    enforce(not any(char.isspace() for char in str(node)), "请选择路径不含空格的 Node 22")
+    target = root / "home/Library/Android/sdk/platform-tools/adb"
+    target.parent.mkdir(parents=True)
+    source = Path(__file__).with_name(fixture).read_text()
+    with target.open("x") as script:
+        script.write(f"#!{node}\n{source}")
+    target.chmod(0o700)
+
+
 def run(root, args):
     env = isolated_profile(root)
     node = args.desktop_node.resolve(strict=True)
-    enforce(not any(char.isspace() for char in str(node)), "请选择路径不含空格的 Node 22")
     commit = build_commit(args.app, args.built_from)
     interpreter(args.app, commit, env)
     python, repo, variables = interpreter(args.legacy_app, PREVIOUS, env)
     subprocess.run([*python, "-B", Path(__file__).resolve(), "--seed", repo], cwd=root, env=variables,
                    timeout=90, check=True)
     digest = (root / "asset-id").read_text()
-    target = root / "home/Library/Android/sdk/platform-tools/adb"
-    target.parent.mkdir(parents=True)
-    source = Path(__file__).with_name("package-transfer-device.cjs").read_text()
-    with target.open("x") as script:
-        script.write(f"#!{node}\n{source}")
-    target.chmod(0o700)
+    install_transport(root, node, "package-transfer-device.cjs")
     for stage, probes in PROBES.items():
         old = stage in ("seed", "rollback")
         bundle = args.legacy_app if old else args.app

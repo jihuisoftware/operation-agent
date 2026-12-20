@@ -18,12 +18,13 @@ export async function desktopBridge() {
   return import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 }
 
-export async function emulator(sdk, localApk, active, temp, loseReceipt = false, peer = false) {
+export async function emulator(sdk, localApk, active, temp, loseReceipt = false, peer = false, consoleHome = null) {
   assert.ok(['org.operations.lessonlab', 'org.operations.inbox'].includes(active))
   const target = peer ? 'emulator-5678' : 'emulator-5676'
   let trials = 0
   const sha = createHash('sha256').update(await readFile(localApk)).digest('hex')
   const adb = async (...args) => (await run(sdk, ['-P', '17431', '-s', target, ...args], {
+    ...(consoleHome && args[0] === 'emu' ? { env: { ...process.env, HOME: consoleHome } } : {}),
     timeout: 10000, maxBuffer: 4 * 1024 * 1024
   })).stdout.trim()
   assert.equal((await adb('emu', 'avd', 'name')).split(/\r?\n/)[0], peer ? 'OPLessonPeer' : 'OPLessonATD')

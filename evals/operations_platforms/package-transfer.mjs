@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { initialObservation } from './package-website.mjs'
 
-async function installPrompts(instance, home, digest) {
-  return instance.evaluateHandle(({ app, dialog, BrowserWindow }, { home, digest, simulateFocus }) => {
+export async function installPrompts(instance, home, digest, apk = null) {
+  return instance.evaluateHandle(({ app, dialog, BrowserWindow }, { home, digest, simulateFocus, apk }) => {
     const win = BrowserWindow.getAllWindows()[0]
     // Match the Node homedir() lookup in the main-process transport. On macOS
     // Chromium's app.getPath('home') may report the login directory instead.
@@ -22,22 +22,31 @@ async function installPrompts(instance, home, digest) {
     if (simulateFocus) win.isFocused = () => true
     dialog.showMessageBox = async (parent, options) => {
       const choice = options.buttons?.[1]
-      const asset = options.title === '核对手机原图' && ['保存到手机', '仅核对副本'].includes(choice) &&
+      const asset = !apk && options.title === '核对手机原图' && ['保存到手机', '仅核对副本'].includes(choice) &&
         options.detail.includes(digest.slice(0, 12)) && options.detail.includes('演练原图.png')
+      const lesson = apk && options.title === '手机应用教学' &&
+        ['关联当前应用', '采集第二次示范', '试跑一次', '存入手机练习板'].includes(choice) &&
+        options.detail.includes('https://lesson.invalid') && options.detail.includes(digest.slice(0, 12)) &&
+        options.detail.includes('org.operations.lessonlab')
       const connect = options.title === '连接 Android 手机' && choice === '只读连接'
       if (parent !== win || options.defaultId !== 0 || options.cancelId !== 0 ||
-          !options.detail?.includes('TestPhone') || !(asset || connect)) {
+          !options.detail?.includes('TestPhone') || !(asset || lesson || connect)) {
         prompts.push('denied')
         return { response: 0 }
       }
       prompts.push(choice)
       return { response: 1 }
     }
+    if (apk) dialog.showOpenDialog = async (parent, options) => {
+      if (parent !== win || options.title !== '选择本次自行构建的营运教学场 APK') return { canceled: true, filePaths: [] }
+      prompts.push('选择教学 APK')
+      return { canceled: false, filePaths: [apk] }
+    }
     return prompts
-  }, { home, digest, simulateFocus: process.argv.includes('--simulate-focus') })
+  }, { home, digest, apk, simulateFocus: process.argv.includes('--simulate-focus') })
 }
 
-async function act(panel, name) {
+export async function act(panel, name) {
   await panel.getByRole('button', { name, exact: true }).click({ timeout: 15000 })
 }
 

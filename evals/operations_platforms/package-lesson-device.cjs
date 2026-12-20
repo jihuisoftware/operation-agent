@@ -1,0 +1,13 @@
+/** Transport for a single disposable Electron test process. No shell and no system ADB. */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const net = require('node:net')
+const path = require('node:path')
+const home = fs.realpathSync(process.env.HOME)
+const root = path.dirname(home)
+assert.ok(path.basename(root).startsWith('operations-upgrade-'))
+assert.equal(__dirname, path.join(home, 'Library/Android/sdk/platform-tools'))
+const socket = net.connect(path.join(root, 'phone.sock'))
+socket.on('connect', () => socket.end(JSON.stringify(process.argv.slice(2))))
+socket.pipe(process.stdout)
+socket.setTimeout(5000, () => socket.destroy(new Error('Local fixture timed out')))
