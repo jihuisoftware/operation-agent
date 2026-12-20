@@ -15,7 +15,7 @@ const sites = [
 ]
 
 function fixture(site = sites[0]) {
-  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 30 }] as unknown as DOMRectList)
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 30, height: 18 }] as unknown as DOMRectList)
 
   const open = (url: string) => {
     vi.stubGlobal('location', new URL(url))
@@ -33,7 +33,7 @@ function fixture(site = sites[0]) {
   const loadURL = vi.fn(async (url: string) => { open(url) })
   const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, loadURL }) as unknown as Guest
 
-  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), authorize: vi.fn(async (_phase: 'navigate' | 'observe') => {}),
+  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), authorize: vi.fn(async (_phase: 'navigate' | 'observe') => Date.now() + 5000),
     loadURL, executeJavaScript, open }
 }
 
@@ -92,10 +92,12 @@ it.each(['navigate', 'observe'])('stops at the revoked %s phase without collecti
   page.executeJavaScript.mockClear()
   page.authorize.mockImplementation(async phase => {
     if (phase === denied) { throw new Error('技能已停用') }
+
+    return Date.now() + 5000
   })
   await expect(replaySearch(page, rule, '茶')).rejects.toThrow('技能已停用')
   expect(page.loadURL).toHaveBeenCalledTimes(denied === 'navigate' ? 0 : 1)
-  expect(page.executeJavaScript).toHaveBeenCalledTimes(1)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(denied === 'navigate' ? 1 : 2)
 })
 
 it.each([
@@ -124,10 +126,12 @@ it.each(['navigate', 'observe'])('rejects a same-address reload during the %s ch
   page.executeJavaScript.mockClear()
   page.authorize.mockImplementation(async phase => {
     if (phase === stale) { page.guest.dispatchEvent(new Event('did-start-navigation')) }
+
+    return Date.now() + 5000
   })
   await expect(replaySearch(page, rule, '茶')).rejects.toThrow(/网页已变化/)
   expect(page.loadURL).toHaveBeenCalledTimes(stale === 'navigate' ? 0 : 1)
-  expect(page.executeJavaScript).toHaveBeenCalledTimes(1)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(stale === 'navigate' ? 1 : 2)
 })
 
 it.each([
@@ -159,7 +163,7 @@ it('cancels a pending load and never samples a late result after pause', async (
   finish()
   await expect(pending).rejects.toThrow()
   expect(page.guest.stop).toHaveBeenCalledOnce()
-  expect(page.executeJavaScript).toHaveBeenCalledTimes(2)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(3)
 })
 
 it('stops on a login challenge without inspecting the form or classifying it as permanent drift', async () => {
@@ -190,4 +194,56 @@ it('does not flag a transport failure as a new site layout', async () => {
   const { rule } = await demonstrateSearch(page)
   page.loadURL.mockRejectedValueOnce(new Error('offline'))
   await expect(replaySearch(page, rule, '搜索')).rejects.toThrow('未能打开')
+})
+
+it.each([
+  ['<input autocomplete="current-password">', 'blocked'],
+  ['<div role="log"></div>', 'blocked'],
+  ['<form method="post" action="/search"></form>', 'method'],
+  ['<div data-private></div>', 'blocked'],
+  ['<base href="https://outside.example/">', 'blocked']
+])('checks a same-document change during authorization before sending a keyword %s', async (marker, reason) => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.authorize.mockImplementation(async phase => {
+    if (phase === 'navigate') { document.body.insertAdjacentHTML('beforeend', marker) }
+
+    return Date.now() + 5000
+  })
+  await expect(replaySearch(page, rule, '示范')).rejects.toMatchObject({ reason })
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+it('does not learn a result hidden by its parent or treat a hidden status as an empty result', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.insertAdjacentHTML('afterbegin',
+      '<article style="opacity:0"><a href="/post/private">隐藏链接</a></article>')
+  })
+  expect((await replaySearch(page, rule, '咖啡')).ids).toEqual(['post_coffee'])
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('[role=status]')!.setAttribute('hidden', '')
+  })
+  await expect(replaySearch(page, rule, '没有')).rejects.toMatchObject({ reason: 'ambiguous' })
+})
+
+it('does not spend a permission that expires during the final document check', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const start = Date.now()
+  const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+  page.authorize.mockImplementationOnce(async () => {
+    page.executeJavaScript.mockImplementationOnce(async () => {
+      now.mockReturnValue(start + 2000)
+
+      return { safe: true }
+    })
+
+    return start + 1000
+  })
+  await expect(replaySearch(page, rule, '咖啡')).rejects.toThrow(/许可已失效/)
+  expect(page.loadURL).not.toHaveBeenCalled()
 })

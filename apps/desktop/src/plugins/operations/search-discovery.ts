@@ -49,7 +49,7 @@ function control(form: HTMLFormElement, eligible: typeof inputIsPublic) {
 
 function publicForms(origin: string, home: string, allowed: typeof publicContext, field: typeof control,
   eligible: typeof inputIsPublic, routes: string[], names: string[]) {
-  if (!allowed(origin, home) || location.search || document.querySelector('base,[form]')) { return null }
+  if (!allowed(origin, home) || location.search || document.querySelector('[form]')) { return null }
   const forms = document.querySelectorAll('form')
 
   if (forms.length > 8) { return null }
@@ -114,16 +114,19 @@ export async function probeEntry(page: AuthorizedPage, scan: SearchScan, chosen:
     throw new Error('请先选择已识别的搜索入口并输入公开关键词')
   }
 
-  checkHome?.()
-  const current = await discoverEntries(page)
-  checkHome?.()
+  const check = async () => {
+    checkHome?.()
+    const current = await discoverEntries(page)
+    checkHome?.()
 
-  if (current.home !== scan.home || current.entries.length !== scan.entries.length ||
-    current.entries.some((entry, index) => !sameEntry(entry, scan.entries[index]))) {
-    throw new Error('网页入口已变化，请重新查找')
+    if (current.home !== scan.home || current.entries.length !== scan.entries.length ||
+      current.entries.some((entry, index) => !sameEntry(entry, scan.entries[index]))) {
+      throw new Error('网页入口已变化，请重新查找')
+    }
   }
 
-  await navigateSearch(page, chosen, word)
+  await check()
+  await navigateSearch(page, chosen, word, check)
   const destination = locationOf(page)
 
   if (destination.pathname !== chosen.path || destination.searchParams.get(chosen.parameter) !== word.trim()) {

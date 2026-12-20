@@ -21,7 +21,7 @@ function fixture(markup: string) {
 
   const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, loadURL }) as unknown as Guest
 
-  return { guest, origin, site: 'manual-book', assertCurrent: vi.fn(), authorize: vi.fn(async () => {}), loadURL, executeJavaScript }
+  return { guest, origin, site: 'manual-book', assertCurrent: vi.fn(), authorize: vi.fn(async () => Date.now() + 5000), loadURL, executeJavaScript }
 }
 
 afterEach(() => {
@@ -121,6 +121,18 @@ it('does not select a search box positioned outside the visible window', async (
     { left: -2000, right: -1900, top: 20, bottom: 48, height: 28, width: 100 }
   ] as unknown as DOMRectList)
   await expect(discoverEntries(page)).rejects.toThrow()
+})
+
+it('stops when the chosen form is replaced while waiting on the backend', async () => {
+  const page = fixture(search)
+  const scan = await discoverEntries(page)
+  page.authorize.mockImplementation(async () => {
+    document.body.innerHTML = find
+
+    return Date.now() + 5000
+  })
+  await expect(probeEntry(page, scan, route, '普通关键词')).rejects.toThrow(/入口已变化/)
+  expect(page.loadURL).not.toHaveBeenCalled()
 })
 
 it.each(['<input autocomplete="section-user one-time-code">', '<input autocomplete="billing cc-number">', '<div contenteditable></div>'])(

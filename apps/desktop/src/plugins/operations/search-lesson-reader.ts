@@ -20,7 +20,7 @@ export interface LessonPage {
 
 export type SearchPhase = 'navigate' | 'observe'
 export interface AuthorizedPage extends LessonPage {
-  authorize: (phase: SearchPhase) => Promise<void>
+  authorize: (phase: SearchPhase) => Promise<number>
 }
 
 export interface SearchPermit {
@@ -73,6 +73,8 @@ export function authorizedPage(reader: LessonPage, permit: SearchPermit,
       result.expires * 1000 <= Date.now() || performance.now() - started >= 5000) {
       throw new SearchInterrupted('本次许可已失效，请重新确认搜索')
     }
+
+    return result.expires * 1000
   } }
 }
 
@@ -110,10 +112,20 @@ export function locationOf(page: LessonPage, home = false) {
 
 // Executed only after an explicit foreground request. Never return text, form
 // values, query strings or page-selected scripts to the renderer.
-function visibleLink(link: Element, origin: string) {
-  if (link.closest('[hidden],[aria-hidden="true"],[inert]') || !link.getClientRects().length ||
-    getComputedStyle(link).visibility !== 'visible') { return }
+function visibleResult(node: Element) {
+  if (node.closest('[hidden],[aria-hidden="true" i],[inert]') ||
+    !Array.from(node.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) { return false }
 
+  for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent)
+
+    if (style.visibility !== 'visible' || style.opacity === '0' || style.contentVisibility === 'hidden') { return false }
+  }
+
+  return true
+}
+
+function visibleLink(link: Element, origin: string) {
   const target = new URL(link.getAttribute('href')!, location.href)
   const match = target.pathname.match(/^\/(article|post|item|note|story|docs|p)\/([a-zA-Z0-9_-]{1,80})\/?$/)
 
@@ -125,7 +137,10 @@ function visibleLink(link: Element, origin: string) {
 export function publicContext(expectedOrigin: string, path: string, checkForms = true) {
   return location.origin === expectedOrigin && location.pathname === path && !location.hash &&
     (!checkForms || !document.querySelector('form[method="post" i],[formmethod="post" i]')) && !document.querySelector(
-    'iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),input[type="password"],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i],[data-captcha]'
+    'base,iframe,dialog[open],[role="dialog"],[contenteditable]:not([contenteditable="false" i]),' +
+    'textarea,[role="log"],[data-private],[data-sensitive],[data-captcha],input[type="password"],' +
+    'input[type="email"],input[type="tel"],input[autocomplete~="username" i],input[autocomplete~="current-password" i],' +
+    'input[autocomplete~="new-password" i],input[autocomplete~="one-time-code" i],input[autocomplete*="cc-" i]'
   )
 }
 
@@ -159,7 +174,7 @@ function formRisk(expectedOrigin: string, path: string, route: string) {
 }
 
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
-  allowed: typeof publicContext, route: string, classify: typeof formRisk) {
+  allowed: typeof publicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
@@ -175,15 +190,21 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   const root = roots[0]
   const articles = root.querySelectorAll('article a[href]')
   const items = root.querySelectorAll('li a[href],[role="listitem"] a[href]')
-  const empty = Boolean(root.querySelector('[role="status"][data-search-empty]'))
+  const empty = root.querySelectorAll('[role="status"][data-search-empty]')
 
-  if ((articles.length && items.length) || (empty && (articles.length || items.length))) { return { ambiguous: true } }
+  const layouts = [articles, items, empty].filter(group => group.length)
 
-  if (empty) { return { layout: 'empty', ids: [] } }
+  if (layouts.length !== 1) { return { ambiguous: true } }
+
+  if (empty.length) {
+    return empty.length === 1 && visible(empty[0]) ? { layout: 'empty', ids: [] } : { ambiguous: true }
+  }
+
   const links = articles.length ? articles : items
   const ids = new Set<string>()
 
   for (const link of Array.from(links).slice(0, 50)) {
+    if (!visible(link)) { continue }
     const identifier = publicLink(link, expectedOrigin)
 
     if (identifier) { ids.add(identifier) }
@@ -198,7 +219,7 @@ async function observe(page: LessonPage, inspect: boolean, route = '') {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
-    publicContext.toString(), JSON.stringify(route), formRisk.toString()]
+    publicContext.toString(), JSON.stringify(route), formRisk.toString(), visibleResult.toString()]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
@@ -254,7 +275,7 @@ async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string)
   }
 }
 
-async function checkPhase(page: AuthorizedPage, phase: SearchPhase) {
+async function checkPhase(page: AuthorizedPage, phase: SearchPhase, recheck?: () => Promise<void>) {
   page.assertCurrent()
   const url = page.guest.getURL()
   let changed = false
@@ -264,26 +285,42 @@ async function checkPhase(page: AuthorizedPage, phase: SearchPhase) {
 
   for (const event of events) { page.guest.addEventListener(event, invalidate) }
 
-  try {
-    await page.authorize(phase)
+  const started = performance.now()
+
+  const check = (expires: number) => {
     page.assertCurrent()
 
     if (changed || page.guest.getURL() !== url || page.guest.isLoadingMainFrame?.()) {
       throw new SearchInterrupted('核对期间网页已变化，请重新确认')
+    }
+
+    if (!Number.isFinite(expires) || Date.now() >= expires || performance.now() - started >= 5000) {
+      throw new SearchInterrupted('本次许可已失效，请重新确认搜索')
+    }
+  }
+
+  try {
+    const expires = await page.authorize(phase)
+    check(expires)
+
+    // The site may replace an entry or show a challenge without navigating.
+    if (recheck) {
+      await recheck()
+      check(expires)
     }
   } finally {
     for (const event of events) { page.guest.removeEventListener(event, invalidate) }
   }
 }
 
-export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, keyword: string) {
+export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, keyword: string, recheck: () => Promise<void>) {
   if (!paths.includes(entry.path) || !parameters.includes(entry.parameter) || !validKeyword(keyword)) {
     throw new Error('搜索路径或关键词无效')
   }
 
   const target = new URL(entry.path, page.origin)
   target.searchParams.set(entry.parameter, keyword.trim())
-  await checkPhase(page, 'navigate')
+  await checkPhase(page, 'navigate', recheck)
   page.assertCurrent()
   const stop = () => page.guest.stop?.()
   page.signal?.addEventListener('abort', stop, { once: true })
@@ -306,10 +343,14 @@ export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word:
     platform: page.site,
     assertCurrent: page.assertCurrent,
     search: async ({ keyword }) => {
-      const { result: before } = await observe(page, false, rule.path)
+      const check = async () => {
+        const { result: before } = await observe(page, false, rule.path)
 
-      if (before.safe !== true) { throw new SearchInterrupted('页面状态不明，已停止') }
-      await navigateSearch(page, rule, keyword)
+        if (before.safe !== true) { throw new SearchInterrupted('页面状态不明，已停止') }
+      }
+
+      await check()
+      await navigateSearch(page, rule, keyword, check)
 
       return verifyResult(page, rule, keyword)
     }

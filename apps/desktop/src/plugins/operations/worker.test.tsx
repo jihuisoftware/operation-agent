@@ -988,7 +988,8 @@ it('teaches only the selected topic, validates twice and revokes without closing
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(observation())
 
   for (let trial = 0; trial < 3; trial++) {
-    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({ safe: true }).mockImplementationOnce(async () => observation())
+    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
+      .mockImplementationOnce(async () => observation())
   }
 
   guest.loadURL = vi.fn(async next => { url = next })
@@ -1059,7 +1060,8 @@ it('keeps an article preview local and imports the exact displayed content only 
   let url = origin + '/'
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
-  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ layout: 'list', ids: ['post_demo'] })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
+    .mockResolvedValueOnce({ layout: 'list', ids: ['post_demo'] })
     .mockResolvedValue({ layout: 'article', title: '公开文章', text })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
@@ -1140,7 +1142,8 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   let url = page.url
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
-  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValue({ layout: 'list', ids: ['post_5'] })
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
+    .mockResolvedValue({ layout: 'list', ids: ['post_5'] })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
   fireEvent.change(await panel.findByLabelText('搜索关键词'), { target: { value: 'coffee' } })
@@ -1213,7 +1216,7 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   let url = page.url
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
-  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
+  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
     .mockResolvedValueOnce({ layout: 'article', ids: ['post_test'] })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(panel.getByRole('button', { name: '学习搜索' }))
@@ -1281,6 +1284,7 @@ it.each(['failed', 'paused', 'blocked', 'unknown'])('records a %s search stop wi
   let url = page.url
   guest.getURL = () => url
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(reason === 'blocked' ? null : { safe: true })
+    .mockResolvedValueOnce({ safe: true })
     .mockResolvedValue({ layout: 'list', ids: ['post_private'] })
   guest.loadURL = vi.fn(async next => {
     if (reason === 'failed') { throw new Error('private network error') }

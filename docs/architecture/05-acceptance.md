@@ -17,7 +17,7 @@
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。另有[Android 分享联测](../../apps/android-share/README.md)。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
-| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在两种布局检查入口、参数、敏感页、改版和 POST 冻结。 | 更广泛的新平台、语言、恶意页面以及需要登录的流程。 |
+| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在两种布局检查入口、参数、敏感页、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。透明链接和隐藏的空状态不作有效证据。 | 更广泛的新平台、语言、恶意页面以及需要登录的流程。 |
 | T11 | 读取器对密码、一次性验证码及支付字段停止导航。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 真实敏感页面从采样到模型、日志、截图、诊断、导出的全路径取证。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [四组交叉演练](../../evals/operations_platforms/worker-versions.mjs)分别挂载 v0.3.0 和当前的桌面执行组件，连接两个版本的私有路由。登录和只读搜索均完成。新版专属计数不交给旧端，未知指令在新端进入页面步骤前停止。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。 | 两个完整安装包的原生宿主、系统授权与跨版本写入。演练用离线 Chrome 承载合成页面。 |

@@ -68,7 +68,7 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 function publicArticle(origin: string, path: string, approved: string, allowed: typeof publicContext,
   visible: typeof visibleBlocks, extract: typeof excerpt) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
-    'textarea,input:not([type="search" i]),[role="log"],[data-private],[data-sensitive],video,audio,embed,object'
+    'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
 
   const roots = document.querySelectorAll('main,[role="main"]')

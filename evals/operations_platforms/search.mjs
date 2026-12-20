@@ -22,7 +22,8 @@ const fixtures = [
 function html(fixture, keyword) {
   const key = { '手冲': 'coffee', '清茶': 'tea', '示范': 'example' }[keyword]
   const form = `<form action="${fixture.path}"><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
-  const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>`
+  const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>
+    <span style="opacity:0"><a href="/post/transparent">不可见内容</a></span>`
   const results = fixture.layout === 'article' ? `<article>${link}</article>` : `<ol><li>${link}</li></ol>`
   const empty = '<p role="status" data-search-empty>没有结果</p>'
   return `<!doctype html><meta charset="utf-8">${form}<main>${key ? results : empty}</main>`
@@ -47,8 +48,18 @@ try {
     })
     await page.goto(origin)
     let reads = 0
+    let interrupt = false
     const guest = Object.assign(new EventTarget(), {
-      getURL: () => page.url(), executeJavaScript: code => { reads++; return page.evaluate(code) }, loadURL: url => page.goto(url)
+      getURL: () => page.url(), loadURL: url => page.goto(url),
+      executeJavaScript: async code => {
+        reads++
+        const result = await page.evaluate(code)
+        if (interrupt) {
+          interrupt = false
+          await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div role="log">私信</div>'))
+        }
+        return result
+      }
     })
     page.on('framenavigated', () => guest.dispatchEvent(new Event('did-start-navigation')))
     const session = { guest, origin, site: origin, assertCurrent: () => assert.equal(page.isClosed(), false) }
@@ -68,6 +79,10 @@ try {
     assert.deepEqual(requests, ['/'])
     await page.evaluate(() => { document.querySelector('input[type="hidden"]').remove() })
     const confirmed = await reader.discoverEntries(session)
+    interrupt = true
+    await assert.rejects(service.probe(confirmed, entry, '示范'), /未找到可确认的公开搜索入口/)
+    assert.deepEqual(requests, ['/'])
+    await page.evaluate(() => document.querySelector('[role=log]').remove())
     const proposed = await service.probe(confirmed, entry, '示范')
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
     await page.goto(origin)
@@ -81,10 +96,15 @@ try {
       const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
     }
+    interrupt = true
+    const beforeChallenge = requests.length
+    await assert.rejects(service.search(rule, '手冲'), /敏感操作/)
+    assert.equal(requests.length, beforeChallenge)
+    await page.evaluate(() => document.querySelector('[role=log]').remove())
     for (const phase of ['navigate', 'observe']) {
       const before = { reads, requests: requests.length }
       await assert.rejects(service.search(rule, '手冲', phase), /已停用/)
-      assert.equal(reads - before.reads, 1, 'only the initial page safety check may run')
+      assert.equal(reads - before.reads, phase === 'navigate' ? 1 : 2, 'only checks on the original page may run')
       assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
       console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
     }
