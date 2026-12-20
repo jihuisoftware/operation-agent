@@ -179,7 +179,9 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
         store.acknowledge(identity, 'mock-desktop', result)
         return original(identity)
     monkeypatch.setattr(store, 'command', consume)
-    now = datetime.now(UTC)
+    from plugins.operations.daily_tasks import period
+    local, _ = period(store.policy()[1], datetime.now(UTC))
+    now = local.replace(hour=10, minute=0, second=0, microsecond=0).astimezone(UTC)
     runtime.tick(store, now)
     status = quick_start.status(store)
     assert status['run']['state'] == 'partial', status
@@ -191,8 +193,14 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
     assert store.objects('content')[0]['analysis_context']['industry_id']
     assert '模拟网页回执' in store.objects('report')[0]['markdown']
     assert status['events'] and not status['errors']
-    runtime.tick(Store(store.path), now)
+    # A fresh scheduler can poll the inbox even when the first round is already done.
+    # Keep its simulated Desktop alive and count any second submission in the same ledger.
+    restarted = Store(store.path)
+    monkeypatch.setattr(restarted, 'command', consume)
+    runtime.tick(restarted, now)
     assert submissions == ["comment"]
+    with restarted.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands WHERE state!='done'").fetchone()
 
 
 def test_cancelling_first_run_keeps_records_and_prevents_later_modules(tmp_path, monkeypatch):
