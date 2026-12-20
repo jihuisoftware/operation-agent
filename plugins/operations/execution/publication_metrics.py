@@ -60,9 +60,9 @@ def binding(store, db, identity, version, policy):
     if problem or web_control.block_reason(db) or execution_pause.dispatch_block(store, db) or (
             paused and paused["state"] == "paused"):
         raise ValueError(problem or "网页已暂停或正在接管，无法读取作品")
-    return {"readonly_inventory": INVENTORY, "account_id": account, "note_id": note,
+    return web_control.stamp(store, db, {"readonly_inventory": INVENTORY, "account_id": account, "note_id": note,
             "business_id": scope["business_id"], "topic_id": scope["id"], "account_slot": scope["account"],
-            "run_epoch": scope["run_epoch"], "policy_version": version, "phone_revision": phone_control.revision(store, db)}
+            "run_epoch": scope["run_epoch"], "policy_version": version, "phone_revision": phone_control.revision(store, db)})
 
 
 def _latest(db, identity, note):

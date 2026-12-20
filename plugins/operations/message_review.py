@@ -12,6 +12,7 @@ from .interaction import authorization
 
 SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
 HANDOVER = "手机接管期间可能已人工处理，请先重新核验原通知。不会自动重发。"
+WEB_HANDOVER = "网页接管或登录变化后可能已人工处理，请先只读核对原通知。"
 DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reaction') THEN NULL
  WHEN phone_recheck>0 THEN 'verify'
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
@@ -41,6 +42,34 @@ def hand_back(db, revision):
           AND action_id='' AND kind IN (SELECT value FROM json_each(?))
           AND status IN ('review_approved','review_verify','review_queued')
     """, (HANDOVER, at, at, HANDOVER, revision, json.dumps(SOURCES)))
+
+
+def web_takeover(db, account, prefix):
+    """Fence the whole shared inbox when the hold starts, including eventual lease expiry."""
+    if not db.execute(f"SELECT 1 FROM {prefix}sqlite_master WHERE name='inbound_messages'").fetchone():
+        return
+    # A sibling topic's command file isn't attached here. Detach unclaimed
+    # requests in the inbox, retaining the ID only for a live receipt.
+    at = now_iso()
+    db.execute(f"""
+        UPDATE {prefix}inbound_messages AS m
+        SET status='review_verify', revision=revision+1, reason=?, updated=?,
+            history=json_insert(history,'$[#]',json_object(
+                'event','web_handover','at',?,'text',?,'web_recheck_at',?,
+                'phone_revision',(SELECT coalesce(max(revision),0) FROM {prefix}phone_control_slots WHERE slot=m.slot),
+                'command',(SELECT command_id FROM {prefix}account_leases
+                    WHERE account_id=m.slot AND topic_id=m.topic
+                    AND command_id=json_extract(m.history,'$[#-1].command'))))
+        WHERE slot=? AND action_id='' AND kind IN (SELECT value FROM json_each(?))
+          AND status IN ('review_approved','review_verify','review_queued')
+          AND json_extract(history,'$[#-1].web_recheck_at') IS NULL
+    """, (WEB_HANDOVER, at, at, WEB_HANDOVER, at, account, json.dumps(SOURCES)))
+
+
+def current_request(store, db, command, payload):
+    return db.execute(f"""SELECT 1 FROM {table(store)} WHERE id=? AND topic=? AND status='review_queued'
+                         AND action_id='' AND json_extract(history,'$[#-1].command')=?""",
+                      (payload.get("message_id"), owner(store), command)).fetchone() is not None
 
 
 def display_state(kind, state, action_id):
@@ -94,9 +123,14 @@ def expected(store, db, ident, revision, statuses):
 
 def update(store, db, row, status, event, reason):
     if store.workspace and event["event"] == "approved" and status == "review_approved":
-        from .phone_control import held, revision
-        if not held(db, row["slot"]):
+        from .phone_control import revision
+        from .web_control import account_state
+        control = account_state(db, row["slot"], cleanup=False)
+        if not control.get("phone"):
             event = {**event, "phone_revision": revision(store, db)}
+            if control["held"]:
+                event["web_recheck_at"] = now_iso()
+                status, reason = "review_verify", WEB_HANDOVER
     if status in ("needs_answer","follow_up"):
         from .operator_notices import enqueue
         enqueue(store,db,status,[row["id"],row["revision"]],"有互动需要确认" if status=="needs_answer" else "有已承诺的答复需要跟进")
@@ -456,9 +490,9 @@ def accept_receipt(store, db, command, result):
         if follow_up:
             status,reason="follow_up",follow_up
         db.execute(f"UPDATE {table(store)} SET reply=? WHERE id=?", (payload["proposal"]["reply"],row["id"]))
-    lost = not done and _lost_control(store, db, command)
+    lost = not done and (bool(request.get("web_recheck_at")) or _lost_control(store, db, command))
     if lost:
-        reason = "登录或网页控制权已变化，请只读核对原通知"
+        reason = WEB_HANDOVER
     elif (
         not done and not payload["verify_only"]
         and row["status"] == "review_queued"
@@ -476,6 +510,7 @@ def accept_receipt(store, db, command, result):
         row,
         status,
         {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry and not lost,
+         **({"web_recheck_at": request.get("web_recheck_at") or now_iso()} if lost else {}),
          "phone_revision": payload.get("phone_revision", 0)},
         reason,
     )

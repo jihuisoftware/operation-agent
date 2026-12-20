@@ -42,6 +42,9 @@ def account_takeover(db, account, worker, active, prefix='directory.'):
         raise ValueError(phone_control.BLOCKED)
     if state['held'] and state['worker'] != worker:
         raise ValueError('另一执行窗口正在人工接管，请在该窗口结束接管')
+    if active and not state['held']:
+        from .message_review import web_takeover
+        web_takeover(db, account, prefix)
     db.execute(f'UPDATE {prefix}accounts SET held=? WHERE id=?', (int(active), account))
     if active:
         from .execution.endpoints import suspend
@@ -70,6 +73,28 @@ def legacy_holds(db):
 
 def scope_account(store, db):
     return db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
+
+
+def revision(store, db):
+    from .session_authority import revision as current
+    return current(db, "web_takeover", scope_account(store, db)) if store.workspace else 0
+
+
+def stamp(store, db, payload):
+    generation = revision(store, db)
+    if generation or "web_revision" in payload:
+        return {**payload, "web_revision": generation}
+    return payload
+
+
+def interruption(store, db, payload, *, writing=False):
+    if phone_control.stale(store, db, payload):
+        reason = phone_control.CHANGED if writing else phone_control.READ_CHANGED
+        return reason, "PHONE_TAKEOVER"
+    generation = payload.get("web_revision", 0)
+    if type(generation) is not int or generation != revision(store, db):
+        return "网页曾由用户接管，原任务已失效，请先核对后再继续", "WEB_TAKEOVER"
+    return None
 
 
 def heartbeat(store, db, worker, takeover=None):

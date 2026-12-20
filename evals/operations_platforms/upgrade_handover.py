@@ -1,14 +1,15 @@
 """The original scheduler must see a held notification as verification-only after hand-back."""
+import json
 from pathlib import Path
 import uuid
 
 
-def seed(store, enforce):
+def seed(store, enforce, web):
     from plugins.operations import login_status, messages, message_review, phone_control, workflow
     from plugins.operations.policy import local_day
 
     version, policy = store.policy()
-    policy.update(enabled=True, paused=False, topic="交还手机", goal="保留人工处理", account_id="fixture")
+    policy.update(enabled=True, paused=False, topic="网页交还" if web else "交还手机", goal="保留人工处理", account_id="fixture")
     policy["modules"]["dm"] = True
     store.configure(policy, version)
     store.claim("web", busy=True)
@@ -36,6 +37,15 @@ def seed(store, enforce):
         if target == "retry":
             enforce(messages.detail(store, ident)["can_retry"], "演练未建立接管前的未生效证据")
     scope = store.scope
+    if web:
+        from plugins.operations import readiness
+        peer = store.workspace.create("同账号接管", business=scope["business_id"])
+        sibling = store.workspace.store(peer["business_id"], peer["topic_id"])
+        idle = readiness.takeover(sibling, "operator", True, only_if_idle=True)
+        enforce(idle.get("needs_confirmation"), "未识别同账号的旧队列")
+        readiness.takeover(sibling, "operator", True)
+        readiness.takeover(sibling, "operator", False)
+        return
     token = str(uuid.uuid4())
     pause = dict(action="pause", id=token, business=scope["business_id"], topic=scope["id"],
                  account=scope["account"], epoch=scope["run_epoch"])
@@ -45,15 +55,20 @@ def seed(store, enforce):
     login_status.observe(store, login)
 
 
-def exercise(stage, workspace, enforce):
+def exercise(stage, workspace, enforce, *, web=False):
     from plugins.operations import messages, message_review
     from plugins.operations.policy import local_day
 
     if stage == "seed":
         return
-    store = workspace(Path.cwd() / "notification-handover").store()
+    directory = workspace(Path.cwd() / ("web-handover" if web else "notification-handover"))
+    owner = Path("handover-owner.json")
+    if web and stage == "upgrade":
+        scope = directory.store().scope
+        owner.write_text(json.dumps([scope["business_id"], scope["id"]]))
+    store = directory.store(*json.loads(owner.read_text())) if web else directory.store()
     if stage == "upgrade":
-        seed(store, enforce)
+        seed(store, enforce, web)
     version, policy = store.policy()
     result = message_review.execute_approved_notifications(store, policy, local_day(policy), version)
     enforce(result == "没有可执行的已通过通知", "旧审批再次入队")
@@ -81,4 +96,4 @@ def exercise(stage, workspace, enforce):
         enforce(db.execute("SELECT count(*) FROM directory.charges").fetchone()[0] == 2, "通知重复计费")
         enforce(not db.execute("SELECT 1 FROM operator.submissions").fetchone(), "旧版生成了提交许可")
     if stage == "return":
-        print("notification handover retained, no scheduled dispatch, stale retry or legacy submit")
+        print("web" if web else "phone", "handover retained, no scheduled dispatch, stale retry or legacy submit")

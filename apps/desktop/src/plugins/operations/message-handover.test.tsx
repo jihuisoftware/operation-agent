@@ -7,10 +7,14 @@ import { SectionPage } from './section-page'
 
 afterEach(cleanup)
 
-it.each(['review_approved', 'review_verify'])('offers only readback for %s after a phone handover', async state => {
+it.each([
+  { state: 'review_approved', phone: true }, { state: 'review_verify', phone: true },
+  { state: 'review_verify', phone: false }
+])('offers only readback for $state after a handover (phone=$phone)', async ({ state, phone }) => {
   const row = {
     id: 'handover', kind: 'follow', account: 'me', target: 'fan', state, flow_state: 'verify',
-    phone_recheck: true, can_retry: state === 'review_verify', revision: '3::phone-1', reason: '手机接管后请先核对原通知',
+    phone_recheck: phone, web_recheck: !phone, can_retry: state === 'review_verify',
+    revision: phone ? '3::phone-1' : '4:', reason: '接管后请先核对原通知',
     proposal: { actions: ['follow'], reason: '用户已批准', reply: '' }
   }
 

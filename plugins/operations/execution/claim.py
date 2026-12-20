@@ -38,7 +38,7 @@ def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发
 
 
 def _handover_interlock(store, db, row, payload, intent):
-    from ..phone_control import CHANGED, READ_CHANGED, stale
+    from ..web_control import interruption
     from ..portable_effects import check
 
     if row["kind"] == "verify":
@@ -50,9 +50,10 @@ def _handover_interlock(store, db, row, payload, intent):
     except ValueError as exc:
         reason, code = str(exc), "TRANSFER_PENDING"
     else:
-        if not stale(store, db, payload):
+        stopped = interruption(store, db, payload, writing=intent.may_submit)
+        if not stopped:
             return True
-        reason, code = CHANGED if intent.may_submit else READ_CHANGED, "PHONE_TAKEOVER"
+        reason, code = stopped
     _refuse(store, db, row, error=reason, code=code)
     if row["kind"] == "message_review":
         from ..message_review import accept_receipt
@@ -74,6 +75,11 @@ def _admit(store, db, row, payload, intent, version, cfg):
         return False
     if not intent.account_probe and not _handover_interlock(store, db, row, payload, intent):
         return False
+    if row["kind"] == "message_review":
+        from ..message_review import current_request
+        if not current_request(store, db, row["id"], payload):
+            _refuse(store, db, row, error="原通知审批已变化，请先核对原通知", code="REVIEW_CHANGED")
+            return False
     if intent.bound_read:
         from .endpoints import validate_read
         try:

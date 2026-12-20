@@ -33,6 +33,8 @@ def revision(store, db):
 
 def stamp(store, db, payload, *, writing=False):
     """Fence queued work even if no worker poll occurs until after release."""
+    from .web_control import stamp as web_stamp
+    payload = web_stamp(store, db, payload)
     version = revision(store, db)
     if version:
         from .web_control import scope_account

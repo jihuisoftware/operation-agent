@@ -100,7 +100,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。下面前七条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。下面前八条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
@@ -110,6 +110,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications --publication-samples --lesson-board
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --notification-handover
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --localized-articles
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --web-handover
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -126,6 +127,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 第六条命令验证[手机交还后的旧版调度](upgrade_handover.py)。新插件建立已批准、核验未生效、已经排队三条通知，模拟接管并明确交还。切回 v0.3.0，旧调度器不得再次入队，旧核验不得开放重试。旧执行器仍可领取原队列中的命令，但必须在申请提交许可时被拒绝。重新升级后再核对三份审批、三条原命令和两笔原扣次。可与前面的开关和 `--app` 组合。此项不涵盖接管期间强行启动旧版本。
 
 第七条在普通路径之外独立演练 `/zh-Hant/find` 与 `/zh-Hant/post/first`。要求旧插件回读仍保留完整网址，再次升级后搜索模板保留语言目录、来源只有一份、手机线索关联一次、没有新增扣次和执行命令。只对包含多语言正文教学的版本使用 `--localized-articles`。
+
+第八条使用同一账号的两个主题，在另一个主题接管网页。空闲检查应发现待派发的通知，明确接管并交还后原审批与旧核验均失效。v0.3.0 调度器不能再次排队，旧执行端可读原命令但无法提交。只对已包含网页交还保护的版本使用 `--web-handover`。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 
@@ -180,6 +183,7 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 node evals/operations_platforms/write-attempts.mjs
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics
 node evals/operations_platforms/notification-handover.mjs
+node evals/operations_platforms/notification-handover.mjs --web
 scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
@@ -189,7 +193,7 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 
 第 3 或第 4 版[收件应用联测](../../apps/android-share/README.md#离线联测)可追加 `--phone-metrics` 和 ADB、APK 的绝对路径。在专用模拟器用系统分享传递合成文本，核对手机与网页的不同计数、旧接口隔离、失焦、重复读取和撤回。模拟 USB 枚举与确认框答复，实际调用前台应用、内容提供程序、桌面会话及私有接口。
 
-[手机交还后的通知核验](notification-handover.mjs)需要本机 Chrome。脚本先用合成通知走私有接口生成、批准并排队一条回复。领取前通过手机接管接口暂停账号，在离线页面加入人工回复，再交还账号并重新打开主题。定时任务、直接执行和旧重试都不能发出写入。桌面只读核验应找到原回复，检查输入、点击、提交、许可均为零，额度记录只有最初排队的一次。接管请求与人工回复为测试输入，不依赖实体设备，不连接第三方平台。
+[交还后的通知核验](notification-handover.mjs)需要本机 Chrome。脚本先用合成通知走私有接口生成、批准并排队一条回复。默认通过手机接管接口暂停账号，加 `--web` 则先验证网页接管的空闲检查不会改变原请求，再明确接管。两组均在离线页面加入人工回复，再交还账号并重新打开主题。定时任务、直接执行和旧重试都不能发出写入。桌面只读核验应找到原回复，检查输入、点击、提交、许可均为零，额度记录只有最初排队的一次。接管请求与人工回复为测试输入，不依赖实体设备，不连接第三方平台。
 
 | 故障注入 | 实际接收事件 | 核对期望 |
 |---|---|---|

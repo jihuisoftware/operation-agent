@@ -20,7 +20,7 @@ export interface Proposal {
   reason: string
 }
 interface ReviewProps {
-  phoneRecheck?: boolean
+  handover?: boolean
   canRetry?: boolean
   stage: FlowState
   proposal?: Proposal
@@ -29,7 +29,7 @@ interface ReviewProps {
   change: (operation: string) => Promise<void>
 }
 
-export function MessageReview({ canRetry, stage, proposal, busy, readOnly, phoneRecheck, change }: ReviewProps) {
+export function MessageReview({ canRetry, stage, proposal, busy, readOnly, handover, change }: ReviewProps) {
   return (
     <section className="space-y-2">
       {proposal && (
@@ -74,9 +74,9 @@ export function MessageReview({ canRetry, stage, proposal, busy, readOnly, phone
           {stage === 'verify' && proposal && (
             <>
               <Button disabled={busy} onClick={() => void change('verify_review')} variant="outline">
-                {phoneRecheck ? '只读核对接管结果' : '重新核验'}
+                {handover ? '只读核对接管结果' : '重新核验'}
               </Button>
-              {canRetry && !phoneRecheck && <Button disabled={busy} onClick={() => void change('retry_review')} variant="outline">
+              {canRetry && !handover && <Button disabled={busy} onClick={() => void change('retry_review')} variant="outline">
                 重新执行
               </Button>}
             </>

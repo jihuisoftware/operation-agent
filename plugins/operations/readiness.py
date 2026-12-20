@@ -39,18 +39,40 @@ def takeover(store, worker, active, *, only_if_idle=False):
         if active:
             db.execute("UPDATE commands SET state='cancelled' WHERE state='queued'")
             db.execute("UPDATE actions SET state='cancelled' WHERE state='queued'")
+            from .workspace_execution import sync_actions
+            sync_actions(store, db)
     refresh(store)
     return {'held': active}
 
 
-def browser_work_pending(store, db):
-    import time
-    if store.workspace:
-        account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
-        if db.execute("SELECT 1 FROM directory.account_leases WHERE account_id=? AND expires>?", (account, time.time())).fetchone():
-            return True
+def _topic_pending(db):
     return bool(db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') LIMIT 1").fetchone()
                 or db.execute("SELECT 1 FROM actions WHERE state='queued' LIMIT 1").fetchone())
+
+
+def browser_work_pending(store, db):
+    from contextlib import closing
+    import sqlite3
+    import time
+    if _topic_pending(db):
+        return True
+    if not store.workspace:
+        return False
+    account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
+    if db.execute("SELECT 1 FROM directory.account_leases WHERE account_id=? AND expires>?", (account, time.time())).fetchone():
+        return True
+    # The account lease starts only at claim. The user's idle-only request also
+    # needs to see unclaimed work before interrupting a different topic.
+    for row in db.execute("SELECT file FROM directory.topics WHERE business_id=? AND id!=? AND archived=0",
+                          (store.scope["business_id"], store.scope["id"])):
+        path = store.workspace.root / row["file"]
+        if path.parent != store.workspace.root / "topics" or path.resolve() != path:
+            return True
+        if path.is_file():
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as peer:
+                if peer.execute("SELECT 1 FROM sqlite_master WHERE name='commands'").fetchone() and _topic_pending(peer):
+                    return True
+    return False
 
 
 def login_problems(stage, policy, platforms):

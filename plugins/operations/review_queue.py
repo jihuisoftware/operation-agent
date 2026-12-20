@@ -70,14 +70,16 @@ def _comment_baseline(db, row, current, force):
 
 def retire_stale(store, db, command):
     """A verification never opened in the browser cannot prove even a timeout."""
-    from .phone_control import READ_CHANGED, stale
+    from .web_control import interruption
 
     if command["state"] != "queued":
         return False
     payload = json.loads(command["payload"])
-    if not stale(store, db, payload):
+    stopped = interruption(store, db, payload)
+    if not stopped:
         return False
-    result = {"state": "blocked", "error_code": "PHONE_TAKEOVER", "error": READ_CHANGED,
+    reason, code = stopped
+    result = {"state": "blocked", "error_code": code, "error": reason,
               "submitted": False, "dispatch_state": "not_started"}
     db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), command["id"]))
     identity = payload.get("verification_action_id")

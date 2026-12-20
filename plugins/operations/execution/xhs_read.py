@@ -6,7 +6,7 @@ from .search import SearchRequest
 from .xhs_account import account_problem
 
 HOME = "https://www.xiaohongshu.com"
-_CONTEXT = {"account_id", "readonly_inventory", "operation", "business_id", "topic_id", "phone_revision",
+_CONTEXT = {"account_id", "readonly_inventory", "operation", "business_id", "topic_id", "phone_revision", "web_revision",
             "account_slot", "run_epoch", "policy_version", "run_id", "manual_run_id", "step_id", "resume_key"}
 _FIELDS = {"search": {"keyword", "limit"}, "read": {"url", "fallback_url"}}
 

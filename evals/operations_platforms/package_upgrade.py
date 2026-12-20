@@ -67,7 +67,7 @@ def read_stage(root, stage, runtime_info, options, desktop_node, bundle, commit,
 
 
 def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False,
-        handover=False, localized=False, legacy_app=None, restart_gateways=False, desktop_node=None):
+        handover=False, localized=False, legacy_app=None, restart_gateways=False, desktop_node=None, web_handover=False):
     enforce(not (restart_gateways or desktop_node) or (legacy_app and app), "后台和窗口演练需要新旧两个应用包")
     enforce(not (restart_gateways and desktop_node), "窗口演练已启动网关，请勿另选后台启动演练")
     if built_from is not None:
@@ -97,6 +97,8 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
         options.append("--lesson-board")
     if handover:
         options.append("--notification-handover")
+    if web_handover:
+        options.append("--web-handover")
     if localized:
         options.append("--localized-articles")
     for stage in ("seed", "upgrade", "rollback", "return"):
@@ -125,6 +127,7 @@ if __name__ == "__main__":
     parser.add_argument("--publication-samples", action="store_true", help="Check web measurements and phone share withdrawal")
     parser.add_argument("--lesson-board", action="store_true", help="Check cross-device recovery of a pending offline card")
     parser.add_argument("--notification-handover", action="store_true", help="Check the legacy scheduler after hand-back")
+    parser.add_argument("--web-handover", action="store_true", help="Check old approvals after a sibling topic takes control")
     parser.add_argument("--localized-articles", action="store_true", help="Retain a localized lesson and matched phone URL")
     parser.add_argument("--built-from", help="Expected full build commit for a retained package, defaults to HEAD")
     args = parser.parse_args()
@@ -132,4 +135,5 @@ if __name__ == "__main__":
         run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict,
             due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board,
             handover=args.notification_handover, localized=args.localized_articles,
-            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways, desktop_node=args.desktop_node)
+            legacy_app=args.legacy_app, restart_gateways=args.restart_gateways, desktop_node=args.desktop_node,
+            web_handover=args.web_handover)

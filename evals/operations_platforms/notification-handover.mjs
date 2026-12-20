@@ -122,12 +122,24 @@ try {
   const detail = () => send({ path, get: { source: 'reply' } })
   const act = async operation => send({ path, body: { operation, revision: (await detail()).revision } })
   for (const action of ['generate', 'approve', 'execute']) await act(action)
-  const id = randomUUID()
-  const control = body => send({ path: '/workspaces/phone-control', body })
-  assert.equal((await control({ ...scope, id, action: 'pause' })).state, 'held')
-  manual = true
-  assert.equal((await control({ id, action: 'release' })).state, 'released')
   const worker = 'web'
+  const web = process.argv.includes('--web')
+  if (web) {
+    const before = await detail()
+    const request = await send({ path: '/worker/takeover-if-idle', body: { worker } })
+    assert.equal(request.needs_confirmation, true)
+    assert.equal((await detail()).revision, before.revision)
+    const control = active => send({ path: '/worker/takeover', body: { worker, active } })
+    assert.equal((await control(true)).held, true)
+    manual = true
+    assert.equal((await control(false)).held, false)
+  } else {
+    const id = randomUUID()
+    const control = body => send({ path: '/workspaces/phone-control', body })
+    assert.equal((await control({ ...scope, id, action: 'pause' })).state, 'held')
+    manual = true
+    assert.equal((await control({ id, action: 'release' })).state, 'released')
+  }
   const poll = () => send({ path: '/workspaces/worker/poll', body: {
     worker, account_id: scope.account, read_protocol: 2, write_protocol: 1
   } })
@@ -136,6 +148,7 @@ try {
   assert.equal((await poll()).command, null)
   const pending = await detail()
   assert.equal(pending.flow_state, 'verify')
+  assert.equal(web ? pending.web_recheck : pending.phone_recheck, true)
   assert.equal(pending.can_retry, false)
   for (const operation of ['execute', 'retry_review']) {
     await send({ path, body: { operation, revision: pending.revision } }, 409)
@@ -165,7 +178,7 @@ try {
   await send({ path: '/worker/ack', body: { id: command.id, worker, result } })
   assert.equal((await detail()).state, 'handled')
   assert.deepEqual(await send({ inspect: true }), { permits: 0, charges: 1, checks: 1 })
-  console.log('Phone handover: stale approval fenced after restart, one read, no input or writes, original reply confirmed')
+  console.log(web ? 'Web' : 'Phone', 'handover: stale approval fenced after restart, one read, no input or writes, original reply confirmed')
 } finally {
   child.stdin.end()
   await new Promise(resolve => child.exitCode === null ? child.once('exit', resolve) : resolve())

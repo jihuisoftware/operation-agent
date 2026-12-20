@@ -32,6 +32,11 @@ WHEN OLD.held IS NOT NEW.held OR OLD.conflict IS NOT NEW.conflict BEGIN
     INSERT INTO agent_revisions VALUES ('login', NEW.id, 1)
     ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
 END;
+CREATE TRIGGER IF NOT EXISTS web_takeover_start AFTER UPDATE OF held ON accounts
+WHEN OLD.held=0 AND NEW.held=1 BEGIN
+    INSERT INTO agent_revisions VALUES ('web_takeover', NEW.id, 1)
+    ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
+END;
 """
 
 

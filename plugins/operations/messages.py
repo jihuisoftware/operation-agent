@@ -325,6 +325,8 @@ def present(row, detailed=False):
         result["flow_state"] = "verify"
         result["reason"] = HANDOVER
         result["revision"] += f":phone-{row['phone_recheck']}"
+    elif row["status"] == "review_verify" and json.loads(row["history"])[-1].get("web_recheck_at"):
+        result["web_recheck"] = True
     if detailed and row["status"] in (
         "needs_answer", "follow_up", "review_pending",
         "review_approved",

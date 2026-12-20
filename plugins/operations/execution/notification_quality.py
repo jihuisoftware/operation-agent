@@ -129,11 +129,16 @@ def _pending(summary, step, message, now):
         summary["oldest"] = {"id": message, "seconds": delay}
 
 
-def _reopen(db, revision, step):
-    if revision and step.state in {"absent", "blocked"}:
+def _reopen(db, revision, web_recheck, step):
+    if step.state not in {"absent", "blocked", "queued", "cancelled"}:
+        return
+    if revision:
         row = db.execute("SELECT started FROM directory.phone_controls WHERE revision=?", (revision,)).fetchone()
         step.state = "pending"
         step.since = datetime.fromtimestamp(row[0], UTC).isoformat() if row and row[0] else ""
+    elif web_recheck:
+        step.state = "pending"
+        step.since = web_recheck
 
 
 def report(store, db, day, now):
@@ -143,12 +148,13 @@ def report(store, db, day, now):
         commands = {row["id"]: row for row in rows}
         item = next(iter(commands.values()))
         platform, _ = route(item["kind"])
-        approvals = list(_approvals(commands, json.loads(item["history"])))
+        history = json.loads(item["history"])
+        approvals = list(_approvals(commands, history))
         for index, (requests, receipts) in enumerate(approvals):
             for name, step in _steps(requests, receipts).items():
                 latest = index == len(approvals) - 1
                 if latest:
-                    _reopen(db, item["phone_recheck"], step)
+                    _reopen(db, item["phone_recheck"], history[-1].get("web_recheck_at"), step)
                 if requests[0]["day"] == day:
                     _observe(groups.setdefault((platform, name), Counter()), step)
                 if (latest and step.state == "pending"

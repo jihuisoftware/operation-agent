@@ -197,6 +197,9 @@ def exercise(stage, base):
     if "--notification-handover" in sys.argv[3:]:
         from upgrade_handover import exercise as handover
         handover(stage, workspaces.Workspaces, enforce)
+    if "--web-handover" in sys.argv[3:]:
+        from upgrade_handover import exercise as web_handover
+        web_handover(stage, workspaces.Workspaces, enforce, web=True)
     print(stage, "ok", flush=True)
 
 
