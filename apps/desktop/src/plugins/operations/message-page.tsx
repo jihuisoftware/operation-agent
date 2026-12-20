@@ -72,6 +72,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
 }
 
 interface Message {
+  phone_recheck?: boolean
   observations?: Observation[]
   can_retry?: boolean
   flow_state?: FlowState | null
@@ -338,7 +339,8 @@ function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; chang
     ['manual','auto','review_generate','review_pending','review_approved','working','needs_answer','follow_up'].includes(row.state)
 
   return <>
-    {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
+    {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} phoneRecheck={row.phone_recheck}
+      proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
     {takeover && <Button disabled={busy} onClick={()=>void change(working ? 'handle' : 'take')} variant="outline">
       {working ? '办结跟进' : '人工接手对话'}</Button>}
   </>

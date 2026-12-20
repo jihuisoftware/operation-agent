@@ -1,0 +1,174 @@
+/** Offline notification handover. Actual command admission, approval and Chrome readback. */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
+import { build } from 'esbuild'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const desktop = path.join(root, 'apps/desktop')
+const bundle = await build({
+  stdin: { contents: [
+    "export * from './src/plugins/operations/browser-execution'",
+    "export * from './src/plugins/operations/notification-row'",
+    "export * from './src/plugins/operations/reviewed-notification'"
+  ].join('\n'), resolveDir: desktop },
+  alias: { '@hermes/plugin-sdk': path.join(desktop, 'electron/login-diagnostic-data.ts') },
+  bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
+})
+const { BrowserExecution, executeReviewed, readNotificationRow } =
+  await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+
+const setup = `
+import json,sys
+from fastapi import FastAPI, Depends
+from starlette.testclient import TestClient
+from plugins.operations.dashboard import workspace_api, worker_api, browser_api, message_api
+from plugins.operations.workspaces import Workspaces
+from plugins.operations import login_status, messages, message_review, workflow
+from plugins.operations.notification_intake import _normalize
+from plugins.operations.policy import local_day
+app=FastAPI()
+for router in (workspace_api.router,worker_api.router,browser_api.router,message_api.router):
+    app.include_router(router,dependencies=[Depends(workspace_api.scope_dependency)])
+store=Workspaces().store()
+scope=store.scope
+version,policy=store.policy()
+policy.update(enabled=True,paused=False,topic='通知',goal='跨端核对',account_id='fixture')
+policy['modules']['dm']=True
+version=store.configure(policy,version)
+store.claim('web',busy=True)
+login=dict(platform='xiaohongshu',state='logged_in',account_id='fixture',worker='web')
+login_status.observe(store,login)
+workflow.generate=lambda *a,**k: dict(actions=['reply'],reply='离线答复',reason='合成通知')
+day=local_day(policy)
+print(json.dumps(dict(business=scope['business_id'],topic=scope['id'],account=scope['account'],epoch=scope['run_epoch'])))
+with TestClient(app) as client:
+    for line in sys.stdin:
+        request=json.loads(line)
+        if 'seed' in request:
+            rows=_normalize('reply',[request['seed']])
+            messages.read_items(store,'reply','fixture',rows,auto=False,day=day)
+            item,=messages.listing(store)['items']
+            print(json.dumps([200,item]))
+        elif 'tick' in request:
+            store=Workspaces().store()
+            store.claim('web',busy=True)
+            login_status.observe(store,login)
+            message_review.execute_approved_notifications(store,policy,day,version)
+            print(json.dumps([200,True]))
+        elif 'inspect' in request:
+            with store.connection() as db:
+                print(json.dumps([200,dict(permits=db.execute("SELECT count(*) FROM write_permits").fetchone()[0],
+                    charges=db.execute("SELECT count(*) FROM directory.charges WHERE kind='reply'").fetchone()[0],
+                    checks=db.execute("SELECT count(*) FROM commands WHERE json_extract(payload,'$.verify_only')=1").fetchone()[0])]))
+        else:
+            params=dict(business_id=scope['business_id'],topic_id=scope['id'])
+            if request.get('get'):
+                response=client.get(request['path'],params={**params,**request['get']})
+            else:
+                response=client.post(request['path'],params=params,json=request['body'])
+            print(json.dumps([response.status_code,response.json()]))
+`
+
+const url = 'https://www.xiaohongshu.com/notification'
+const html = `<nav><a href="/user/profile/fixture">我</a></nav>
+  <div class="reds-tabs-list"><div class="reds-tab-item active"><span>评论和@</span></div></div>
+  <div class="tabs-content-container"><div class="container" note-id="post1" data-comment-id="c1">
+    <div class="user-info"><a href="/user/profile/user">访客</a></div>
+    <div class="interaction-hint"><span>评论了你的笔记</span></div>
+    <div class="interaction-content">可以介绍一下吗</div>
+    <button>回复</button><textarea></textarea><button class="send-btn">发送</button>`
+const home = await mkdtemp(path.join(tmpdir(), 'operations-handover-'))
+const child = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup], {
+  cwd: root, env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
+  stdio: ['pipe', 'pipe', 'inherit']
+})
+const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+const receive = async () => JSON.parse((await lines.next()).value)
+const send = async (data, expected = 200) => {
+  child.stdin.write(JSON.stringify(data) + '\n')
+  const [status, result] = await receive()
+  assert.equal(status, expected, JSON.stringify(result))
+  return result
+}
+let browser
+try {
+  const scope = await receive()
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const context = await browser.newContext({ serviceWorkers: 'block', offline: true })
+  let manual = false
+  const requests = []
+  await context.route('**/*', route => {
+    if (route.request().method() !== 'GET' || route.request().url() !== url) return route.abort()
+    requests.push(url)
+    return route.fulfill({ contentType: 'text/html;charset=utf-8',
+      body: html + (manual ? '<div class="my-reply">离线答复</div>' : '') + '</div></div>' })
+  })
+  const page = await context.newPage()
+  await page.addInitScript(() => {
+    window.mutations = 0
+    for (const event of ['click', 'input', 'submit']) document.addEventListener(event, () => window.mutations++)
+  })
+  await page.goto(url)
+  const seed = await page.evaluate('(' + readNotificationRow.toString() + ')(document.querySelector(".container"),"reply")')
+  const item = await send({ seed })
+  const path = '/messages/' + item.id
+  const detail = () => send({ path, get: { source: 'reply' } })
+  const act = async operation => send({ path, body: { operation, revision: (await detail()).revision } })
+  for (const action of ['generate', 'approve', 'execute']) await act(action)
+  const id = randomUUID()
+  const control = body => send({ path: '/workspaces/phone-control', body })
+  assert.equal((await control({ ...scope, id, action: 'pause' })).state, 'held')
+  manual = true
+  assert.equal((await control({ id, action: 'release' })).state, 'released')
+  const worker = 'web'
+  const poll = () => send({ path: '/workspaces/worker/poll', body: {
+    worker, account_id: scope.account, read_protocol: 2, write_protocol: 1
+  } })
+  assert.equal((await poll()).command, null)
+  await send({ tick: true })
+  assert.equal((await poll()).command, null)
+  const pending = await detail()
+  assert.equal(pending.flow_state, 'verify')
+  assert.equal(pending.can_retry, false)
+  for (const operation of ['execute', 'retry_review']) {
+    await send({ path, body: { operation, revision: pending.revision } }, 409)
+  }
+  await act('verify_review')
+  const { command } = await poll()
+  assert.equal(command.payload.verify_only, true)
+  assert.equal(command.write_attempt, undefined)
+  const events = new EventTarget()
+  const guest = {
+    getURL: () => page.url(), isLoadingMainFrame: () => false,
+    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+    loadURL: async href => { await page.goto(href); events.dispatchEvent(new Event('did-stop-loading')) },
+    executeJavaScript: source => page.evaluate(source)
+  }
+  const execution = new BrowserExecution(command, guest)
+  const api = async (path, body) => {
+    assert.equal(path, '/worker/message-review-check')
+    assert.equal(body.submitting, false)
+    return send({ path, body })
+  }
+  const result = await executeReviewed(command, guest, api, worker, execution, ms => new Promise(resolve => setTimeout(resolve, ms)))
+  execution.finish()
+  assert.equal(result.state, 'confirmed', JSON.stringify(result))
+  assert.equal(await page.evaluate(() => window.mutations), 0)
+  assert.deepEqual(requests, [url, url])
+  await send({ path: '/worker/ack', body: { id: command.id, worker, result } })
+  assert.equal((await detail()).state, 'handled')
+  assert.deepEqual(await send({ inspect: true }), { permits: 0, charges: 1, checks: 1 })
+  console.log('Phone handover: stale approval fenced after restart, one read, no input or writes, original reply confirmed')
+} finally {
+  child.stdin.end()
+  await new Promise(resolve => child.exitCode === null ? child.once('exit', resolve) : resolve())
+  await browser?.close()
+  await rm(home, { recursive: true, force: true })
+}

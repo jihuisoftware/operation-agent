@@ -129,6 +129,7 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 ```sh
 node evals/operations_platforms/write-attempts.mjs
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics
+node evals/operations_platforms/notification-handover.mjs
 scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
@@ -137,6 +138,8 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 在迟到发布回执核对成功后，脚本还会重复请求一次作品读数、重放读取回执，检查只有一条样本，原发布许可及扣次未增加。默认通过 JSDOM 读取。加 `--chrome-metrics` 需要本机已安装 Chrome，使用隔离的离线上下文、合成登录与作品页面和测试策略，运行桌面浏览器执行入口，仅接收两个本地响应的 GET 请求。期望点赞为 0、评论为 27，「1.5万」收藏不入库。真实页面、平台授权和手机原生读数均须独立验证。
 
 第 3 版[收件应用联测](../../apps/android-share/README.md#离线联测)可追加 `--phone-metrics` 和 ADB、APK 的绝对路径。在专用模拟器用系统分享传递合成文本，核对手机与网页的不同计数、旧接口隔离、失焦、重复读取和撤回。模拟 USB 枚举与确认框答复，实际调用前台应用、内容提供程序、桌面会话及私有接口。
+
+[手机交还后的通知核验](notification-handover.mjs)需要本机 Chrome。脚本先用合成通知走私有接口生成、批准并排队一条回复。领取前通过手机接管接口暂停账号，在离线页面加入人工回复，再交还账号并重新打开主题。定时任务、直接执行和旧重试都不能发出写入。桌面只读核验应找到原回复，检查输入、点击、提交、许可均为零，额度记录只有最初排队的一次。接管请求与人工回复为测试输入，不依赖实体设备，不连接第三方平台。
 
 | 故障注入 | 实际接收事件 | 核对期望 |
 |---|---|---|

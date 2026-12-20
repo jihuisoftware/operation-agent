@@ -4,6 +4,7 @@
 
 | 功能或问题 | 首先定位 | 需要跨层时再查 | 验证入口 |
 | --- | --- | --- | --- |
+| 手机接管后核对已批准通知 | [通知列表和接管代次](../plugins/operations/messages.py)、[审核与逐步核验](../plugins/operations/message_review.py) | [核对入口](../apps/desktop/src/plugins/operations/message-review.tsx)、[人工与自动步骤计数](../plugins/operations/execution/notification_quality.py) | [接管回归](../tests/plugins/test_operations_notification_handover.py)、[离线 Chrome](../evals/operations_platforms/notification-handover.mjs) |
 | 手机接管跨账号位置生效 | [同平台账号关联与代次](../plugins/operations/execution/phone_scope.py)、[接管与登录复核](../plugins/operations/phone_control.py) | [登录观察](../plugins/operations/workspace_execution.py)、[规划上下文](../plugins/operations/planning/limits.py) | [交接、撤销、旧版迁移与部分回执](../tests/plugins/test_operations_phone_scope.py) |
 | 同窗口多手机会话及换线互斥 | [设备票据与窗口撤销](../apps/desktop/electron/android-usb-session.ts)、[硬件身份](../apps/desktop/electron/android-bindings.ts) | [按设备独立显示与断开](../apps/desktop/src/plugins/operations/android-usb.tsx) | [双模拟器联测](../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)、[窗口与锁屏](../evals/operations_platforms/android-ipc.mjs) |
 | 手机分享与网页原帖计数对照 | [Android 文本提取](../apps/android-share/SharedCounts.java)、[电脑复核](../apps/desktop/electron/android-metrics.ts) | [原帖关联与撤回](../plugins/operations/execution/phone_metrics.py)、[两端显示](../apps/desktop/src/plugins/operations/publication-samples.tsx) | [账号与时钟](../tests/plugins/test_operations_phone_metrics.py)、[模拟器联测](../evals/operations_platforms/android-lab/metrics.mjs) |

@@ -11,7 +11,9 @@ from .store import encoded
 from .interaction import authorization
 
 SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
+HANDOVER = "手机接管期间可能已人工处理，请先重新核验原通知。不会自动重发。"
 DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reaction') THEN NULL
+ WHEN phone_recheck>0 THEN 'verify'
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
  WHEN state='needs_answer' THEN 'question'
  WHEN state IN ('working','follow_up') THEN 'tracking'
@@ -73,6 +75,10 @@ def expected(store, db, ident, revision, statuses):
 
 
 def update(store, db, row, status, event, reason):
+    if store.workspace and event["event"] == "approved" and status == "review_approved":
+        from .phone_control import held, revision
+        if not held(db, row["slot"]):
+            event = {**event, "phone_revision": revision(store, db)}
     if status in ("needs_answer","follow_up"):
         from .operator_notices import enqueue
         enqueue(store,db,status,[row["id"],row["revision"]],"有互动需要确认" if status=="needs_answer" else "有已承诺的答复需要跟进")
@@ -251,6 +257,15 @@ def command_for(store, db, row, proposal, verify):
     return command
 
 
+def _verification_target(store, db, ident, revision, operation):
+    row = expected(store, db, ident, revision, ("review_verify", "review_approved"))
+    if row["status"] == "review_approved" and not row["phone_recheck"]:
+        raise messages.Conflict("此方案尚未执行，请刷新原通知")
+    if operation == "retry_review" and not retry_available(row):
+        raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
+    return row
+
+
 def decide(store, ident, body):
     operation, revision = body["operation"], body.get("revision")
     if operation == "generate":
@@ -262,9 +277,7 @@ def decide(store, ident, body):
         from .execution_pause import block
         from .execution_preflight import recoverable, verify_for_start
         with store.connection() as db:
-            row = expected(store, db, ident, revision, ("review_verify",))
-            if operation == "retry_review" and not retry_available(row):
-                raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
+            row = _verification_target(store, db, ident, revision, operation)
             previous = block(store, db)
         # An explicit read-only recheck can probe the XHS account before queueing.
         # Release the DB connection while Desktop collects the probe receipt.
@@ -311,6 +324,8 @@ def decide(store, ident, body):
             return {"ok": True}
         if operation == "execute":
             row = expected(store, db, ident, revision, ("review_approved",))
+            if row["phone_recheck"]:
+                raise messages.Conflict(HANDOVER)
             if not any(
                 entry.get("event") == "approved"
                 for entry in json.loads(row["history"])
@@ -329,9 +344,7 @@ def decide(store, ident, body):
                 "已通过，等待网页执行",
             )
             return {"ok": True}
-        row = expected(store, db, ident, revision, ("review_verify",))
-        if operation == "retry_review" and not retry_available(row):
-            raise messages.Conflict("请先重新核验，确认动作未完成后再执行")
+        row = _verification_target(store, db, ident, revision, operation)
         last = json.loads(row["history"])[-1].get("command")
         if (
             last
@@ -364,6 +377,8 @@ def decide(store, ident, body):
 
 
 def retry_available(row):
+    if row["phone_recheck"]:
+        return False
     history = json.loads(row["history"])
     return bool(row["status"] == "review_verify" and history and history[-1].get("retry_available") is True)
 
@@ -431,7 +446,8 @@ def accept_receipt(store, db, command, result):
         db,
         row,
         status,
-        {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry},
+        {"event": "checked", "command": command["id"], "evidence": evidence, "retry_available": can_retry,
+         "phone_revision": payload.get("phone_revision", 0)},
         reason,
     )
 

@@ -1,13 +1,14 @@
 """Read approval-level notification steps from the owning topic without issuing commands."""
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import groupby
 import json
 
 from ..interaction.authorization import route
 from ..message_review import SOURCES
 from ..message_storage import owner, table
+from ..messages import handover_revision
 
 FIELDS = ("requested", "attempts", "checks", "claimed", "confirmed", "verified_by_check",
           "queued", "executing", "pending", "absent", "blocked", "cancelled")
@@ -23,15 +24,17 @@ def _commands(store, db, day):
     # attempts for these messages so later read-only checks can close old work.
     return db.execute(f"""
         SELECT c.id, c.state, c.worker IS NOT NULL AS claimed, m.id AS message,
-          m.kind, m.history, m.status, json_extract(c.payload,'$.verify_only') AS checking,
+          m.kind, m.history, m.status, {handover_revision(store)} AS phone_recheck,
+          json_extract(c.payload,'$.verify_only') AS checking,
           json_extract(c.payload,'$.proposal.actions') AS steps,
+          (SELECT json_group_array(key) FROM json_each(c.payload,'$.previously_verified')) AS already_done,
           json_extract(c.payload,'$.day') AS day, json_extract(c.result,'$.submitted') AS submitted,
           CASE WHEN json_type(c.result,'$.not_applied')='array'
                THEN json_extract(c.result,'$.not_applied') END AS not_applied
         FROM commands c JOIN {table(store)} m ON m.id=json_extract(c.payload,'$.message_id')
         WHERE c.kind='message_review' AND m.topic=? AND m.action_id=''
           AND m.kind IN (SELECT value FROM json_each(?))
-          AND (m.status IN ('review_verify','review_queued') OR m.id IN (
+          AND (m.status IN ('review_verify','review_queued','review_approved') OR m.id IN (
             SELECT json_extract(payload,'$.message_id') FROM commands
             WHERE kind='message_review' AND json_extract(payload,'$.day')=?))
         ORDER BY m.id,c.rowid""", (owner(store), json.dumps(SOURCES), day))
@@ -83,7 +86,9 @@ def _approvals(commands, history):
                 yield requests, receipts
             requests, receipts = [], {}
         elif approved and kind in REQUESTS and event.get("command") in commands:
-            requests.append(commands[event["command"]])
+            command = commands[event["command"]]
+            if requests or not command["checking"]:
+                requests.append(command)
         elif kind == "checked":
             receipts[event.get("command")] = event
     if requests:
@@ -92,9 +97,11 @@ def _approvals(commands, history):
 
 def _steps(requests, receipts):
     steps = {}
+    # A handover read can confirm manual work before the first automated write.
+    prior = set(json.loads(requests[0]["already_done"]))
     for command in requests:
         for name in json.loads(command["steps"] or "[]"):
-            if name not in ("like", "reply", "follow") or (command["checking"] and name not in steps):
+            if name not in ("like", "reply", "follow") or name in prior or (command["checking"] and name not in steps):
                 continue
             steps.setdefault(name, Step()).apply(name, command, receipts.get(command["id"]))
     return steps
@@ -122,6 +129,13 @@ def _pending(summary, step, message, now):
         summary["oldest"] = {"id": message, "seconds": delay}
 
 
+def _reopen(db, revision, step):
+    if revision and step.state in {"absent", "blocked"}:
+        row = db.execute("SELECT started FROM directory.phone_controls WHERE revision=?", (revision,)).fetchone()
+        step.state = "pending"
+        step.since = datetime.fromtimestamp(row[0], UTC).isoformat() if row and row[0] else ""
+
+
 def report(store, db, day, now):
     groups = {}
     pending = {"total": 0, "oldest": None, "untimed": 0}
@@ -132,10 +146,13 @@ def report(store, db, day, now):
         approvals = list(_approvals(commands, json.loads(item["history"])))
         for index, (requests, receipts) in enumerate(approvals):
             for name, step in _steps(requests, receipts).items():
+                latest = index == len(approvals) - 1
+                if latest:
+                    _reopen(db, item["phone_recheck"], step)
                 if requests[0]["day"] == day:
                     _observe(groups.setdefault((platform, name), Counter()), step)
-                if (index == len(approvals) - 1 and step.state == "pending"
-                        and item["status"] in ("review_verify", "review_queued")):
+                if (latest and step.state == "pending"
+                        and (item["phone_recheck"] or item["status"] in ("review_verify", "review_queued"))):
                     _pending(pending, step, message, now)
     return {"pending": pending, "groups": [
         {"platform": platform, "step": name, **{field: counts[field] for field in FIELDS},

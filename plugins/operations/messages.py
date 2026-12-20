@@ -192,9 +192,21 @@ def reserve(store, db, action, identity, *, operator=False):
     )
 
 
+def handover_revision(store):
+    # The last check is stamped with the command's original revision, not the
+    # time its reply arrived. A stale finding of absence cannot enable a retry.
+    if not store.workspace:
+        return "0"
+    return """CASE WHEN m.status IN ('review_approved','review_verify') AND m.action_id=''
+        AND m.kind IN ('reply','follow','zhihu:reply','zhihu:follow')
+        THEN coalesce((SELECT max(p.revision) FROM directory.phone_control_slots p
+            WHERE p.slot=m.slot AND p.revision>coalesce(json_extract(m.history,'$[#-1].phone_revision'),0)),0)
+        ELSE 0 END"""
+
+
 def projection(store):
     return (
-        f"(SELECT records.*, {STATE} AS state FROM (SELECT m.*,m.rowid AS cursor,"
+        f"(SELECT records.*, {STATE} AS state FROM (SELECT m.*,m.rowid AS cursor,{handover_revision(store)} AS phone_recheck,"
         f"a.state AS delivery,a.result AS receipt FROM {table(store)} m "
         "LEFT JOIN main.actions a ON a.id=m.action_id AND m.topic=?) records)"
     )
@@ -217,7 +229,7 @@ def account_query(store, kind="", state="", platform=""):
     # account-wide action ledger so a confirmed reply isn't shown as unverified.
     source = (
         f" FROM (SELECT records.*, {STATE} AS state FROM ("
-        "SELECT m.*,m.rowid AS cursor,t.name AS owner_topic,m.topic!=? AS read_only,"
+        f"SELECT m.*,m.rowid AS cursor,{handover_revision(store)} AS phone_recheck,t.name AS owner_topic,m.topic!=? AS read_only,"
         "CASE WHEN m.topic=? THEN a.state ELSE shared.state END AS delivery,a.result AS receipt "
         "FROM directory.inbound_messages m JOIN directory.businesses b ON b.account=m.slot "
         "JOIN directory.accounts acct ON acct.id=b.account JOIN directory.topics t ON t.id=m.topic "
@@ -306,8 +318,13 @@ def present(row, detailed=False):
         url=item.get("url", ""),
         revision=f"{row['revision']}:{row['delivery'] or ''}",
     )
-    from .message_review import display_state, review_record, retry_available
+    from .message_review import display_state, review_record, retry_available, HANDOVER
     result["flow_state"] = None if platform == "weibo" else display_state(result["kind"], row["state"], row["action_id"])
+    if "phone_recheck" in row.keys() and row["phone_recheck"]:
+        result["phone_recheck"] = True
+        result["flow_state"] = "verify"
+        result["reason"] = HANDOVER
+        result["revision"] += f":phone-{row['phone_recheck']}"
     if detailed and row["status"] in (
         "needs_answer", "follow_up", "review_pending",
         "review_approved",
