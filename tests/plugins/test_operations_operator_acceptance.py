@@ -195,6 +195,7 @@ def test_pilot_quota_and_notification_delivery(shop):
 @pytest.mark.parametrize("overlap", [False, True])
 def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_path, overlap):
     from plugins.operations.operator_experiments import lessons
+    from plugins.operations.planning.readings import Decision
 
     version, policy = shop.policy()
     day = local_day(policy)
@@ -258,19 +259,8 @@ def test_two_windows_share_one_review_basis_and_keep_original_task(shop, tmp_pat
             )
         _, _, metrics, due = operator_planning.inputs(shop, after(n))
         assert len(due) == 1
-        operator_planning.retrospective(
-            shop,
-            after(n),
-            due,
-            metrics,
-            [
-                {
-                    "id": item["id"],
-                    "conclusion": "相反的模型判断",
-                    "metric_ids": ["未提供"],
-                }
-            ],
-        )
+        response = {"reviews": [{"id": item["id"], "conclusion": "相反的模型判断", "metric_ids": ["未提供"]}]}
+        operator_planning.apply(shop, after(n), [], [], {}, decision=Decision(metrics, due, response))
     if overlap:
         assert not lessons(shop, after(15))
         assert due[0]["comparisons"] == []

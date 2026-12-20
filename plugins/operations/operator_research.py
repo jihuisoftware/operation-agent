@@ -25,6 +25,7 @@ def decision_pass(store, policy, day, *, initial):
     from .business_strategy import context
     from .strategy.choices import INSTRUCTION, opportunities
     from .planning import brief, limits
+    from .planning.readings import Decision
     from .operator_experiments import lessons
     from .operator_evidence import passages
     import json
@@ -35,7 +36,7 @@ def decision_pass(store, policy, day, *, initial):
         learn_from_edits(store, day)
     tasks, messages, metrics, due = inputs(store, day)
     if not initial and not tasks:
-        return {}, [], [], [], 0
+        return {}, [], 0
     sources = ranked_sources(store, policy, day)
     evidence = passages(
         sources,
@@ -150,6 +151,9 @@ def decision_pass(store, policy, day, *, initial):
             for r in data["prior_trials"]
         }
     )
+    brief.restrict_citations(response, data["metrics"])
+    visible = {r["id"] for r in data.get("review_due", [])}
+    due = [r for r in due if r.get("experiment") or r["id"] in visible]
     count = apply(
         store,
         day,
@@ -158,13 +162,11 @@ def decision_pass(store, policy, day, *, initial):
         labels,
         signals={m["id"]: m["occurrences"] for m in messages},
         expected=access,
+        decision=Decision(metrics, due if initial else None, response),
         gaps=response.get("gaps", []),
         source_ids={row["id"] for row in evidence + messages},
     )
-    brief.restrict_citations(response, data["metrics"])
-    visible = {r["id"] for r in data.get("review_due", [])}
-    due = [r for r in due if r.get("experiment") or r["id"] in visible]
-    return response, evidence, due, metrics, count
+    return response, evidence, count
 
 
 def replan(store, policy, day):
@@ -173,15 +175,9 @@ def replan(store, policy, day):
 
 
 def study(store, policy, day):
-    from .operator_planning import retrospective
-
-    response, sources, due, metrics, count = decision_pass(
+    response, sources, count = decision_pass(
         store, policy, day, initial=True
     )
-    retrospective(store, day, due, metrics, response.get("reviews", []))
-    from .operator_experiments import weekly
-
-    weekly(store, day, metrics, response.get("weekly"))
     by_id = {s["id"]: s for s in sources}
     for item in response.get("experiences", [])[:6]:
         if isinstance(item, dict) and (source := by_id.get(str(item.get("source_id")))):

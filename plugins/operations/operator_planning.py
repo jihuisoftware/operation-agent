@@ -7,10 +7,9 @@ from datetime import date, datetime, timedelta
 
 from .strategy.choices import select
 
-from .business_run import active
 from .operator_decisions import ADJUSTABLE, history
-from .operator_memory import save
 from .planning import reviews
+from .planning.readings import Decision, readings
 from .policy import now_iso
 
 
@@ -177,17 +176,8 @@ def inputs(store, day):
             "[已隐去联系方式]",
             message["question"],
         )
-    from .metric_samples import projected
-    fields = ("id", "content_id", "account_id", "publication_key", "window_hours",
-              "name", "definition", "unit", "value", "day", "platform")
-    metrics = [
-        {**{k: r.get(k) for k in fields}, **projected(r)}
-        for r in store.objects("metric", limit=100)
-        if not r.get("debug_id")
-        and r.get("visibility", "public") == "public"
-        and (r.get("day") or "") <= day
-    ]
     with store.connection() as db:
+        metrics = readings(db, day)
         due = reviews.items(store, db, day)
     from .operator_experiments import evidence_for_review
 
@@ -202,7 +192,8 @@ def inputs(store, day):
     return tasks, messages, metrics, due
 
 
-def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None, gaps=None, source_ids=None):
+def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None, gaps=None, source_ids=None,
+          decision: Decision | None = None):
     """Only the exact pending revision shown to the planner may be adjusted."""
     shown = {t["id"]: t["revision"] for t in tasks}
     changed_count = 0
@@ -217,6 +208,8 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None
             raise StageSkipped("经营范围、账号或平台技能已变化，保留原计划")
         if current.stopped:
             return 0
+        if decision:
+            decision.check(db, day)
         if gaps:
             queue(store, day, gaps, source_ids or set(), transaction=db)
         from .evaluation.outcomes import evaluate
@@ -306,98 +299,6 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None
             store.write_event(
                 db, "operator_plan_declined", {"day": day, "reasons": declined}
             )
+        if decision:
+            decision.save_reviews(store, db, day)
     return changed_count
-
-
-def retrospective(store, day, due, metrics, result):
-    """Attach observations for this topic; operator preferences require an explicit choice."""
-    business = store.scope["business_id"]
-    findings = {r["id"]: r for r in due}
-    measure = {r["id"]: r for r in metrics}
-    with store.workspace.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        if not active(store, db):
-            return
-        reviewed = {
-            item["id"]: item
-            for item in result
-            if isinstance(item, dict) and isinstance(item.get("id"), str)
-        }
-        for key in list(findings)[:12]:
-            item = reviewed.get(key, {"id": key})
-            prior = findings[key]
-            kind = "candidate" if "trial_task" in prior else "experience"
-            live = db.execute(
-                "SELECT data FROM resources WHERE business_id=? AND kind=? AND id=?",
-                (business, kind, prior["id"]),
-            ).fetchone()
-            if not live:
-                continue
-            row = json.loads(live[0])
-            if row["revision"] != prior["revision"]:
-                continue
-            refs = item.get("metric_ids", [])
-            if not isinstance(refs, list) or any(
-                not isinstance(k, str) or k not in measure for k in refs
-            ):
-                refs = []
-            from .operator_experiments import comparable_refs
-
-            refs = comparable_refs(prior, refs, measure)
-            if prior.get("experiment"):
-                row["comparisons"] = prior.get("comparisons", [])
-                from .operator_experiments import record_outcome
-
-                refs = record_outcome(row, prior, measure, day)
-                if refs:
-                    sample = row["observations"][-1]
-                    recommendation = {
-                        "observe": "继续观察",
-                        "prefer": "优先小范围复用",
-                        "avoid": "避免重复",
-                    }[row["guidance"]]
-                    item = {
-                        "conclusion": f"{sample['definition']} · 观察 {sample['window_hours']} 小时，试验组 {sample['samples'][0]} 篇均值 {sample['value']}{sample['unit']}，对照组 {sample['samples'][1]} 篇均值 {sample['baseline']}{sample['unit']}。{recommendation}"
-                    }
-            if kind == "candidate":
-                row["awaiting_renewal"] = True
-            if prior.get("experiment"):
-                row["outcome"] = {
-                    "avoid": "负面经验",
-                    "prefer": "可复用经验",
-                    "observe": "待验证",
-                }[row["guidance"]]
-            row.update(
-                last_review=day,
-                review_on=row["review_on"]
-                if kind == "candidate"
-                else (date.fromisoformat(day) + timedelta(days=7)).isoformat(),
-                conclusion=str(item.get("conclusion", ""))[:500]
-                if refs
-                else prior.get("timing_note") or "可比指标不足，继续观察",
-                metric_ids=refs,
-                revision=row["revision"] + 1,
-            )
-            save(db, business, kind, row)
-            if kind == "candidate":
-                from .operator_memory import identity
-
-                key = identity("platform_review", row["id"], day)
-                save(
-                    db,
-                    business,
-                    "experience",
-                    {
-                        "id": key,
-                        "category": "平台特点",
-                        "platform": row["platform"],
-                        "topic_id": row["topic_id"],
-                        "created": now_iso(),
-                        "statement": row["conclusion"],
-                        "evidence": [measure[k] for k in refs],
-                        "status": "observing",
-                        "assets": [],
-                        "revision": 1,
-                        "candidate_id": row["id"],
-                    },
-                )

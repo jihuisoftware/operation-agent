@@ -149,9 +149,8 @@ def learning_history(db, business, key):
     return versions
 
 
-def weekly(store, day, metrics, proposal):
+def weekly(store, db, day, metrics, proposal):
     """One grounded business recommendation per topic and ISO week."""
-    from .business_run import active
     from .operator_memory import identity, save
 
     if not store.workspace or not isinstance(proposal, dict):
@@ -174,30 +173,25 @@ def weekly(store, day, metrics, proposal):
     week = date.fromisoformat(day).isocalendar()[:2]
     business = store.scope["business_id"]
     key = identity("weekly", week, store.scope["id"])
-    with store.workspace.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        if (
-            not active(store, db)
-            or db.execute(
-                "SELECT 1 FROM resources WHERE business_id=? AND kind='weekly' AND id=?",
-                (business, key),
-            ).fetchone()
-        ):
-            return
-        save(
-            db,
-            business,
-            "weekly",
-            {
-                "id": key,
-                "day": day,
-                "topic_id": store.scope["id"],
-                "topic": store.scope["name"],
-                **{k: proposal[k][:500] for k in fields},
-                "evidence": [{field: value for field, value in material[k].items() if field != "publication_key"}
-                             for k in dict.fromkeys(refs[:6])],
-            },
-        )
+    if db.execute(
+        "SELECT 1 FROM directory.resources WHERE business_id=? AND kind='weekly' AND id=?",
+        (business, key),
+    ).fetchone():
+        return
+    save(
+        db,
+        business,
+        "weekly",
+        {
+            "id": key,
+            "day": day,
+            "topic_id": store.scope["id"],
+            "topic": store.scope["name"],
+            **{k: proposal[k][:500] for k in fields},
+            "evidence": [{field: value for field, value in material[k].items() if field != "publication_key"}
+                         for k in dict.fromkeys(refs[:6])],
+        },
+    )
 
 
 def report_lines(store, day):
