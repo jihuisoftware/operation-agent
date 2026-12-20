@@ -339,6 +339,43 @@ it('sends only a scoped image reference after selection and reserves recovery fo
   expect(invoke.mock.calls.filter(([value]) => value.action === 'export')).toHaveLength(1)
 })
 
+it('keeps the phone connected and only offers verification for an interrupted export', async () => {
+  const phone = { ticket: 'pending', name: 'USB 1', apiLevel: 35, pending: 'Download/Operations-test/image.png' }
+  const checks = ['writing', 'partial', 'incomplete', 'changed', 'missing']
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'verify') {
+      const status = checks.shift()
+
+      return { kind: 'transfer', status, phone: status === 'missing' ? { ...phone, pending: undefined } : phone,
+        location: phone.pending }
+    }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup()
+  fireEvent.click(await screen.findByRole('button', { name: '连接手机' }))
+  fireEvent.click(await screen.findByRole('button', { name: '检查 USB 设备' }))
+  fireEvent.click(await screen.findByRole('button', { name: '只读连接' }))
+
+  for (const text of [/上次写入结果还不能确认/, /只有临时文件/, /目录仍在/, /内容与素材不符/, /未找到上次导出的目录/]) {
+    const verify = await screen.findByRole('button', { name: '仅核对传输结果' })
+    expect(screen.queryByText('从素材库导出图片')).toBeNull()
+    fireEvent.click(verify)
+    await screen.findByText(text)
+  }
+
+  expect(screen.queryByText('仅核对传输结果')).toBeNull()
+  expect(screen.getByText('从素材库导出图片')).toBeTruthy()
+  expect(invoke.mock.calls.map(([req]) => req.action)).toEqual(['list', 'open', ...Array(5).fill('verify')])
+})
+
 it('shows cross-device history for one selected image and reuses a verified copy', async () => {
   const phone = { ticket: 'current', name: 'USB 1', label: '1abc2345', apiLevel: 35 }
 
@@ -350,7 +387,8 @@ it('shows cross-device history for one selected image and reuses a verified copy
     if (action === 'copies') {
       return { kind: 'copies', copies: [
         { current: true, label: phone.label, channel: 'wifi', status: 'saved', checked: Date.now() },
-        { current: false, label: '2abc3456', channel: 'usb', status: 'pending', checked: Date.now() }
+        { current: false, label: '2abc3456', channel: 'usb', status: 'pending', issue: 'partial', checked: Date.now() },
+        { current: false, label: '3abc4567', channel: 'wifi', status: 'changed', issue: 'incomplete', checked: Date.now() }
       ] }
     }
 
@@ -369,7 +407,8 @@ it('shows cross-device history for one selected image and reuses a verified copy
   fireEvent.change(await screen.findByLabelText('选择已授权图片'), { target: { value: 'a'.repeat(64) } })
   fireEvent.click(await screen.findByText('查看各手机记录'))
   await screen.findByText(/当前手机 1abc2345 · Wi-Fi · 上次核对一致/)
-  await screen.findByText(/手机 2abc3456 · USB · 待原手机核对/)
+  await screen.findByText(/手机 2abc3456 · USB · 待原手机核对 · 上次仅见临时文件/)
+  await screen.findByText(/手机 3abc4567 · Wi-Fi · 上次未找到目标图片/)
   expect(invoke).toHaveBeenLastCalledWith({ action: 'copies', ticket: 'current', profile: 'one', connectionId: 'local',
     asset: { business: 'b', topic: 't', digest: 'a'.repeat(64), covers: false } })
   expect(screen.queryByText('核对并导出原图')).toBeNull()

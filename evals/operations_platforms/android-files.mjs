@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,13 +40,24 @@ try {
   assert.deepEqual(await readFile(target), data)
   assert.equal(await files.probe(device, signal, copy), 'saved')
   await writeFile(target, 'changed')
-  await assert.rejects(files.probe(device, signal, copy))
+  assert.equal(await files.probe(device, signal, copy), 'changed')
   await assert.rejects(files.write(device, signal, copy, data))
   assert.equal(await readFile(target, 'utf8'), 'changed')
   const damaged = { ...copy, id: randomUUID() }
   await assert.rejects(files.write(device, signal, damaged, Buffer.alloc(data.length)))
-  assert.deepEqual(await readdir(path.dirname(path.join(temp, locationOf(damaged)))), [])
-  console.log('Local shell: binary data, digest check, collision, foreign changes and partial cleanup passed')
+  const dir = path.dirname(path.join(temp, locationOf(damaged)))
+  assert.deepEqual(await readdir(dir), [])
+  assert.equal(await files.probe(device, signal, damaged), 'incomplete')
+  await writeFile(path.join(dir, '.part'), 'unfinished')
+  assert.equal(await files.probe(device, signal, damaged), 'partial')
+  assert.equal(await readFile(path.join(dir, '.part'), 'utf8'), 'unfinished')
+  await writeFile(path.join(dir, 'image.png'), data)
+  await assert.rejects(files.probe(device, signal, damaged))
+  assert.deepEqual(await readFile(path.join(dir, 'image.png')), data)
+  const linked = { ...copy, id: randomUUID() }
+  await symlink('missing-folder', path.dirname(path.join(temp, locationOf(linked))))
+  await assert.rejects(files.probe(device, signal, linked))
+  console.log('Local shell: binary data, collisions, incomplete directories, partial files and conflicting paths verified')
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

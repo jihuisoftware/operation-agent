@@ -201,3 +201,17 @@ node evals/operations_platforms/android-lab/exercise.mjs "$ANDROID_HOME/platform
 脚本先在两次独立确认中切换账号绑定、切换主题，再各自切回。两次旧确认均不能产生写入、文件核对或待处理登记。再次连接并明确确认后才写入测试图片。
 
 脚本丢弃写入成功响应，重新打开本机登记文件，把同一序列号从模拟 USB 映射到模拟 Wi-Fi，要求看到原任务。核对上次传输和再次选图共检查两次文件，写入总数必须为一。撤销素材后禁止再次读取副本或写入。设备枚举、局域网发现、用户确认和断线由脚本模拟，不会建立真实网络配对。
+
+### 原写入尚未结束时换线
+
+先运行本机临时目录模式。第三条仅供装好教学场的专用 Android 模拟器使用。
+
+```sh
+node evals/operations_platforms/android-files.mjs
+node evals/operations_platforms/android-lab/transfer.mjs --interrupted
+node evals/operations_platforms/android-lab/transfer.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --interrupted
+```
+
+中断测试把 USB 写入停在创建目标目录之前，关闭原窗口连接。在同一主进程中，用另一个窗口经模拟 Wi-Fi 连接原手机。第一次检查时目录尚不存在，写入仍在途，必须保留待核对记录。随后原调用以断线结束。夹具依次准备独立空目录、临时文件和内容不符的图片，最后把测试目录移走。每次检查都重新打开本机登记文件核对状态、通道和配置隔离。五次检查都不再发起写入，只有最后一次可以按原目录不存在结束待核对状态。测试目录只在专用模拟器或本机临时目录中操作。
+
+本地脚本另查临时文件和成品同时存在、目录为失效符号链接等情况。不能确认唯一普通文件时不得报告保存成功或误判目录不存在。

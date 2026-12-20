@@ -27,7 +27,14 @@ interface Props {
 }
 
 const evidence = { saved: '上次核对一致', pending: '待原手机核对', missing: '上次未找到目录', changed: '原副本内容不符' }
+const issues = { partial: '上次仅见临时文件', incomplete: '上次未找到目标图片', changed: '上次核对内容不符' }
 const timestamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+function copyStatus(row: CopyHistory['copies'][number]) {
+  if (!row.issue) { return evidence[row.status] }
+
+  return row.status === 'pending' ? evidence.pending + ' · ' + issues[row.issue] : issues[row.issue]
+}
 
 export function CopyList({ copies }: CopyHistory) {
   if (!copies.length) { return <p role="status">没有这张图的近期传输记录。</p> }
@@ -36,7 +43,7 @@ export function CopyList({ copies }: CopyHistory) {
     <p>仅显示本机近期记录。手机上的文件可能已移动或删除。</p>
     <ul aria-label="各手机传输记录" className="space-y-1">
       {copies.map(row => <li key={row.label}>
-        {row.current ? '当前手机' : '手机'} {row.label} · {row.channel === 'wifi' ? 'Wi-Fi' : 'USB'} · {evidence[row.status]}
+        {row.current ? '当前手机' : '手机'} {row.label} · {row.channel === 'wifi' ? 'Wi-Fi' : 'USB'} · {copyStatus(row)}
         <span className="ml-2 text-muted-foreground">{timestamp.format(row.checked)}</span>
       </li>)}
     </ul>

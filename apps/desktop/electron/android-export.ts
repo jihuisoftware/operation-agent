@@ -34,8 +34,6 @@ const unavailable = '无法核对图片授权或版本，请重新选择已授�
 const uncertain = '传输结果待核对。请重连同一手机，核对下载目录，切勿重复发送。'
 const max = 20 * 1024 * 1024
 
-class ChangedFile extends UsbError {}
-
 export function assetInput(value: unknown): PhoneAsset | null {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) { return null }
   const { business, topic, digest, covers } = value as PhoneAsset
@@ -165,6 +163,10 @@ function matchesImage(bytes: Buffer, suffix: string) {
 // The only variable tokens are a fresh UUID, a checked enum, a byte count and a SHA-256 hex digest.
 // Never overwrite a directory or recursively remove files. Only our partial file is disposable.
 export function phoneFiles(run: Run) {
+  // A new transport may probe a pending copy before the previous ADB call
+  // settles. A matching file is evidence, but a momentary absence is not.
+  const writing = new Set<string>()
+
   return {
     async write(device: UsbTransport, signal: AbortSignal, copy: PhoneCopy, bytes: Buffer) {
       const folder = 'Operations-' + copy.id
@@ -182,32 +184,46 @@ export function phoneFiles(run: Run) {
         'echo saved'
       ].join('; ')
 
-      const result = await run(['-t', device.transport, 'shell', '-T', script], signal, 512, bytes)
+      if (writing.has(copy.id)) { throw new UsbError(uncertain) }
+      writing.add(copy.id)
 
-      if (result.toString().trim() !== 'saved') { throw new UsbError(uncertain) }
+      try {
+        const result = await run(['-t', device.transport, 'shell', '-T', script], signal, 512, bytes)
+
+        if (result.toString().trim() !== 'saved') { throw new UsbError(uncertain) }
+      } finally {
+        writing.delete(copy.id)
+      }
     },
     async probe(device: UsbTransport, signal: AbortSignal, copy: PhoneCopy) {
       const folder = 'Operations-' + copy.id
+      const image = 'image.' + copy.suffix
+      const inFlight = writing.has(copy.id)
 
       const script = [
-        'cd /sdcard/Download && test -r . || exit 1',
+        'cd /sdcard/Download && test -r . && test -x . || exit 1',
+        'test ! -L ' + folder + ' || exit 1',
         'if test ! -e ' + folder + '; then echo missing; exit 0; fi',
-        'test ! -L ' + folder + ' && cd ' + folder + ' || exit 1',
-        'test ! -e .part && test ! -L image.' + copy.suffix + ' && test -f image.' + copy.suffix + ' || exit 1',
-        'set -- $(sha256sum image.' + copy.suffix + ')',
+        'cd ' + folder + ' && test -r . && test -x . || exit 1',
+        'test ! -L .part && test ! -L ' + image + ' || exit 1',
+        'if test -e .part; then test -f .part && test ! -e ' + image + ' || exit 1; echo partial; exit 0; fi',
+        'if test ! -e ' + image + '; then echo incomplete; exit 0; fi',
+        'test -f ' + image + ' || exit 1',
+        'set -- $(sha256sum ' + image + ')',
         'echo "$1"'
       ].join('; ')
 
       const result = await run(['-t', device.transport, 'exec-out', 'sh', '-c', script], signal, 512)
       const value = result.toString().trim()
 
-      if (value === 'missing') { return 'missing' }
+      if (value === copy.digest) { return 'saved' }
 
-      if (/^[a-f0-9]{64}$/.test(value) && value !== copy.digest) { throw new ChangedFile(uncertain) }
+      if (value === 'missing' || value === 'incomplete' || value === 'partial') {
+        return inFlight ? 'writing' : value
+      }
 
-      if (value !== copy.digest) { throw new UsbError(uncertain) }
-
-      return 'saved'
+      if (/^[a-f0-9]{64}$/.test(value)) { return 'changed' }
+      throw new UsbError(uncertain)
     }
   }
 }
@@ -239,10 +255,7 @@ async function verify(ctx: Transfer, copy: PhoneCopy, review?: Review): Promise<
   const { adb, device, registry, signal, phone, profile } = ctx
   const current = await checkDevice(ctx, review?.initial)
 
-  const status = await adb.files.probe(device, signal, copy).catch(error => {
-    if (review?.existing && error instanceof ChangedFile) { return 'changed' as const }
-    throw error
-  })
+  const status = await adb.files.probe(device, signal, copy)
 
   await checkDevice(ctx, current)
 
@@ -250,20 +263,29 @@ async function verify(ctx: Transfer, copy: PhoneCopy, review?: Review): Promise<
   // review must not overwrite the last known receipt after its grant changed.
   if (review) { sameGrant(review.grant, await metadata(ctx, review.asset)) }
 
-  if (review && !review.existing && status === 'missing') { throw new UsbError(uncertain) }
   ctx.check()
   const channel = device.wifi ? 'wifi' : 'usb'
+  const location = locationOf(copy)
+
+  // Only a later, explicit verification can settle a missing directory.
+  if (status === 'writing' || (review && !review.existing && status === 'missing')) {
+    return { kind: 'transfer', phone, status: 'writing', location }
+  }
 
   if (review?.existing) {
     registry.rechecked(profile, device.serial, review.asset, copy, status, channel)
 
-    return { kind: 'transfer', phone, status: status === 'saved' ? 'reused' : status, location: locationOf(copy) }
+    return { kind: 'transfer', phone, status: status === 'saved' ? 'reused' : status, location }
   }
 
-  registry.finishCopy(profile, device.serial, copy, status, channel)
-  delete phone.pending
+  if (status === 'saved' || status === 'missing') {
+    registry.finishCopy(profile, device.serial, copy, status, channel)
+    delete phone.pending
+  } else {
+    registry.notePending(profile, device.serial, copy, status, channel)
+  }
 
-  return { kind: 'transfer', phone, status, location: locationOf(copy) }
+  return { kind: 'transfer', phone, status, location }
 }
 
 async function recheck(ctx: Transfer, asset: PhoneAsset, copy: PhoneCopy): Promise<UsbReply> {

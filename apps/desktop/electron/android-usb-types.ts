@@ -30,6 +30,7 @@ export interface PhoneCopyView {
   channel: 'usb' | 'wifi'
   checked: number
   status: 'saved' | 'missing' | 'pending' | 'changed'
+  issue?: 'partial' | 'incomplete' | 'changed'
 }
 
 export interface PhoneCleanup {
@@ -101,7 +102,12 @@ export type UsbReply =
   | { kind: 'reference'; message: string }
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'copies'; copies: PhoneCopyView[] }
-  | { kind: 'transfer'; phone: UsbPhone; status: 'saved' | 'reused' | 'missing' | 'changed' | 'cancelled'; location: string }
+  | {
+      kind: 'transfer'
+      phone: UsbPhone
+      location: string
+      status: 'saved' | 'reused' | 'missing' | 'cancelled' | 'writing' | NonNullable<PhoneCopyView['issue']>
+    }
   | { kind: 'devices'; devices: UsbChoice[]; cleanup?: PhoneCleanup }
   | { kind: 'connected'; phone: UsbPhone }
   | { kind: 'frame'; phone: UsbPhone; image: string; packageName: string }

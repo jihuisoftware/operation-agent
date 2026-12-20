@@ -24,11 +24,13 @@ interface Control {
 }
 
 type Channel = PhoneCopyView['channel']
+type CopyIssue = NonNullable<PhoneCopyView['issue']>
 
 interface Stamp {
   asset: string
   channel: Channel
   checked: number
+  issue?: CopyIssue
 }
 
 interface Pending extends PhoneCopy, Control, Partial<Stamp> {}
@@ -77,6 +79,7 @@ function valid(row: PhoneBinding) {
 
 function validStamp(row: Partial<Stamp>) {
   return typeof row.asset === 'string' && hash.test(row.asset) && (row.channel === 'wifi' || row.channel === 'usb') &&
+    (row.issue === undefined || ['partial', 'incomplete', 'changed'].includes(row.issue)) &&
     typeof row.checked === 'number' && Number.isSafeInteger(row.checked) && row.checked > 0 && row.checked < 8640000000000000
 }
 
@@ -186,8 +189,11 @@ export function androidBindings(file: () => string) {
 
       for (const row of [...read().copies ?? [], ...read().pending ?? []]) {
         if (row.owner !== owner(profile) || row.asset !== asset || !row.channel || !row.checked) { continue }
+        const status = 'status' in row ? row.status : 'pending'
+        const issue = (status === 'pending' || status === 'changed') && row.issue
+
         rows.set(row.hardware, { label: label(profile, row.hardware), current: row.hardware === selected,
-          channel: row.channel, checked: row.checked, status: 'status' in row ? row.status : 'pending' })
+          channel: row.channel, checked: row.checked, status, ...(issue ? { issue } : {}) })
       }
 
       return [...rows.values()].sort((a, b) => Number(b.current) - Number(a.current) || b.checked - a.checked)
@@ -197,14 +203,17 @@ export function androidBindings(file: () => string) {
 
       if (row && row.status !== 'missing') { return { id: row.id, suffix: row.suffix, digest: ref.digest } }
     },
-    rechecked(profile: string, serial: string, ref: PhoneAsset, copy: PhoneCopy, status: Receipt['status'], channel: Channel) {
+    rechecked(profile: string, serial: string, ref: PhoneAsset, copy: PhoneCopy, result: Receipt['status'] | CopyIssue, channel: Channel) {
       const row = priorCopy(profile, serial, assetKey(profile, ref))
 
       if (row?.id !== copy.id || row.status === 'missing' || pendingCopy(profile, serial)) {
         throw new UsbError('传输登记已变化，请重新连接。')
       }
 
-      remember({ ...row, checked: Date.now(), status, channel })
+      // Older desktops understand 'changed' and must still refuse to overwrite.
+      const issue = result === 'partial' || result === 'incomplete' ? result : undefined
+      const status = result === 'saved' || result === 'missing' ? result : 'changed'
+      remember({ ...row, checked: Date.now(), status, channel, issue })
     },
     lessonAliases(profile: string, serial: string, sites: string[]) {
       const key = read().lessons?.find(row => row.hardware === hardware(serial) && row.owner === owner(profile))
@@ -245,6 +254,16 @@ export function androidBindings(file: () => string) {
       save({ controls: read().controls?.filter(row => row.id !== id) })
     },
     pendingCopy,
+    notePending(profile: string, serial: string, copy: PhoneCopy, issue: CopyIssue, channel: Channel) {
+      const entry = pendingCopy(profile, serial)
+
+      if (entry?.id !== copy.id) { throw new UsbError('传输登记已变化，请重新连接。') }
+
+      if (!entry.asset) { return }
+
+      const update = { ...entry, issue, channel, checked: Date.now() }
+      save({ pending: read().pending?.map(row => row === entry ? update : row) })
+    },
     beginCopy(profile: string, serial: string, copy: PhoneCopy, ref: PhoneAsset, channel: Channel) {
       const entry = { ...copy, owner: owner(profile), hardware: hardware(serial),
         asset: assetKey(profile, ref), checked: Date.now(), channel }

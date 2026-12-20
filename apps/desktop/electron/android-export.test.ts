@@ -156,7 +156,12 @@ it('ignores a late USB response after the same phone reconciles over Wi-Fi in an
   unplugged = true
   const wifi = await connect('shop', manager, true)
   expect(wifi.phone.label).toBe(cable.phone.label)
-  expect(wifi.phone.pending).toBeTruthy()
+  const pendingPath = wifi.phone.pending
+  expect(pendingPath).toBeTruthy()
+  state.result = 'missing'
+  expect(await wifi.verify()).toMatchObject({ kind: 'transfer', status: 'writing', phone: { pending: pendingPath } })
+  expect(await wifi.history()).toMatchObject({ copies: [{ current: true, status: 'pending' }] })
+  state.result = digest
   expect(await wifi.verify()).toMatchObject({ status: 'saved' })
   const before = await wifi.history()
   expect(before).toMatchObject({ copies: [{ current: true, channel: 'wifi', status: 'saved' }] })
@@ -409,14 +414,74 @@ it('requires read-only reconciliation after a lost acknowledgement, even across 
   expect(state.writes).toBe(1)
 })
 
-it('keeps a mismatched file pending without deleting or overwriting it', async () => {
-  const { state, connect } = fixture()
-  state.result = '0'.repeat(64)
-  expect((await (await connect()).send()).kind).toBe('error')
-  expect((await connect()).phone.pending).toBeTruthy()
-  expect((await (await connect()).verify()).kind).toBe('error')
+it.each([['0'.repeat(64), 'changed'], ['partial', 'partial'], ['incomplete', 'incomplete']])(
+  'keeps %s pending across restart until a conclusive read-only check', async (probe, status) => {
+    const { state, connect, approve, load } = fixture()
+    state.result = probe
+    const initial = await connect()
+    const response = await initial.send()
+    expect(response).toMatchObject({ kind: 'transfer', status, phone: { pending: approve.mock.calls[0][0].location } })
+    await initial.stop()
+    load.mockClear()
+    const current = await connect()
+    const path = current.phone.pending
+    expect(path).toBeTruthy()
+    expect(await current.history()).toMatchObject({ copies: [{ status: 'pending', issue: status }] })
+    load.mockClear()
+    expect(await current.verify()).toMatchObject({ kind: 'transfer', status, location: path, phone: { pending: path } })
+    expect(load).not.toHaveBeenCalled()
+    expect(await current.history()).toMatchObject({ copies: [{ status: 'pending' }] })
+    expect((await current.send()).kind).toBe('error')
+    expect(approve).toHaveBeenCalledOnce()
+    state.result = 'missing'
+    expect(await (await connect()).verify()).toMatchObject({ kind: 'transfer', status: 'missing' })
+    const final = await connect()
+    expect(final.phone.pending).toBeUndefined()
+    expect(await final.history()).toMatchObject({ copies: [{ status: 'missing' }] })
+    expect(JSON.stringify(await final.history())).not.toContain('issue')
+    expect(state.writes).toBe(1)
+  })
+
+it('keeps a missing directory pending on the write path until a separate read-only check', async () => {
+  const { state, connect, approve } = fixture()
   state.result = 'missing'
-  expect(await (await connect()).verify()).toMatchObject({ kind: 'transfer', status: 'missing' })
-  expect((await connect()).phone.pending).toBeUndefined()
+  const phone = await connect()
+  expect(await phone.send()).toMatchObject({ status: 'writing' })
+  expect(phone.phone.pending).toBe(approve.mock.calls[0][0].location)
+  expect(await phone.history()).toMatchObject({ copies: [{ status: 'pending' }] })
+  expect(await phone.verify()).toMatchObject({ status: 'missing' })
+  expect(phone.phone.pending).toBeUndefined()
+  expect(approve).toHaveBeenCalledOnce()
   expect(state.writes).toBe(1)
+})
+
+it('does not downgrade a pending transfer on an unreadable or contradictory probe', async () => {
+  const { state, connect } = fixture()
+  state.fail = true
+  expect((await (await connect()).send()).kind).toBe('error')
+
+  for (const value of ['', 'partial\nmissing', 'missing\npermission denied']) {
+    state.result = value
+    expect((await (await connect()).verify()).kind).toBe('error')
+  }
+
+  const recovery = await connect()
+  expect(recovery.phone.pending).toBeTruthy()
+  state.result = digest
+  expect(await recovery.verify()).toMatchObject({ status: 'saved' })
+  expect(state.writes).toBe(1)
+})
+
+it.each(['incomplete', 'partial'])('keeps rechecking an existing %s copy instead of exporting again', async status => {
+  const { state, connect, approve } = fixture()
+  const phone = await connect()
+  expect(await phone.send()).toMatchObject({ status: 'saved' })
+  state.result = status
+  expect(await phone.check()).toMatchObject({ status, location: approve.mock.calls[0][0].location })
+  expect(await phone.history()).toMatchObject({ copies: [{ status: 'changed', issue: status }] })
+  state.result = digest
+  expect(await phone.send()).toMatchObject({ status: 'reused' })
+  expect(JSON.stringify(await phone.history())).not.toContain('issue')
+  expect(state.writes).toBe(1)
+  expect(approve.mock.calls.map(([request]) => request.existing)).toEqual([false, true, true])
 })

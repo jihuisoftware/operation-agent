@@ -201,6 +201,9 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
           saved: '已核对原图，保存在 ' + result.location,
           reused: '原副本核对一致，未再次传输。位置为 ' + result.location,
           changed: '原副本内容与素材不符，未覆盖或重发。请在手机上检查 ' + result.location,
+          writing: '上次写入结果还不能确认。请稍后仅核对传输结果，不要重新发送。',
+          partial: '导出目录中只有临时文件，未找到完整图片。请在手机上检查 ' + result.location,
+          incomplete: '导出目录仍在，但未找到目标图片。请检查文件是否已移动。原位置为 ' + result.location,
           cancelled: '已取消，本次没有写入手机。',
           missing: '未找到上次导出的目录，图片可能已被移动或删除。未重新发送。'
         }[result.status])
@@ -356,7 +359,7 @@ function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pendi
 
   return <>
     {phone.pending ? <div className="space-y-1">
-      <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。若文件损坏，请在手机上移除该次导出的独立目录再核对。</p>
+      <p className="break-all">上次传输结果待核对。请检查 {phone.pending}。核对只检查原位置，不会覆盖、删除或重发图片。</p>
       <Button disabled={!!busy} onClick={() => void perform('verify', phone.ticket)} size="sm">仅核对传输结果</Button>
     </div> : scope && phone.apiLevel >= 30 && !preview && <AndroidAsset busy={!!busy} ctx={ctx} history={history}
       send={(action, digest, covers) => void perform(action, phone.ticket, { asset: {

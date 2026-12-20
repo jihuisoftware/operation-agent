@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -13,7 +13,8 @@ import { desktopBridge, emulator } from './emulator.mjs'
 
 const exec = promisify(execFile)
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const [sdk, localApk] = process.argv.slice(2)
+const interrupted = process.argv.includes('--interrupted')
+const [sdk, localApk] = process.argv.slice(2).filter(arg => arg !== '--interrupted')
 assert.equal(!!sdk, !!localApk)
 const temp = await mkdtemp(path.join(tmpdir(), 'operations-copy-'))
 const registryFile = path.join(temp, 'phones.json')
@@ -87,6 +88,8 @@ try {
   let probes = 0
   let savedPath
   let wifi = false
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
   const run = async (args, signal, maxBuffer, bytes) => {
     if (args.join(' ') === 'devices -l') {
       return Buffer.from(wifi ? guid + '._adb-tls-connect._tcp device transport_id:9' : serial + ' device usb:1 transport_id:7')
@@ -100,6 +103,12 @@ try {
       assert.ok(fileOperation)
       assert.equal(createHash('sha256').update(bytes).digest('hex'), asset.digest)
       writes++
+      if (interrupted) {
+        started.resolve()
+        await resume.promise
+        assert.ok(signal.aborted)
+        throw new Error('Synthetic loss before creating the target directory')
+      }
     } else if (fileOperation) probes++
     if (!avd && !fileOperation) {
       const reply = {
@@ -159,13 +168,13 @@ try {
       return true
     }
   }
-  const connect = async () => {
-    const manager = createUsbSession(usbAdb(run, networks), Date.now, androidBindings(() => registryFile))
+  const newManager = () => createUsbSession(usbAdb(run, networks), Date.now, androidBindings(() => registryFile))
+  const connect = async (manager = newManager(), window = caller) => {
     const invoke = async (action, ticket) => {
       const request = usbRequest({ action, connectionId: 'local', profile, ...(ticket ? { ticket } : {}),
         ...(['copies', 'export'].includes(action) ? { asset } : {}) })
       assert.ok(request)
-      return manager.invoke(caller, request)
+      return manager.invoke(window, request)
     }
     const list = await invoke(wifi ? 'wifi' : 'list')
     assert.equal(list.kind, 'devices', list.message)
@@ -186,39 +195,100 @@ try {
     assert.equal(androidBindings(() => registryFile).pendingCopy(profile, serial), undefined)
   }
   console.log('Account and topic round trips during separate approvals: zero writes, probes or pending copies')
-  const usb = await connect()
-  assert.deepEqual((await usb.request('copies')).copies, [])
-  const lost = await usb.request('export')
-  assert.equal(lost.kind, 'error')
-  assert.equal(writes, 1, lost.message)
-  assert.ok(savedPath)
-  const bytes = avd ? await avd.adb('exec-out', 'sha256sum', '/sdcard/' + savedPath)
-    : createHash('sha256').update(await readFile(path.join(temp, savedPath))).digest('hex')
-  assert.equal(bytes.split(' ')[0], asset.digest)
-  wifi = true
-  const wireless = await connect()
-  assert.equal(wireless.phone.label, usb.phone.label)
-  assert.equal(wireless.phone.pending, savedPath)
-  const verified = await wireless.request('verify')
-  assert.equal(verified.status, 'saved', verified.message)
-  assert.equal((await wireless.request('copies')).copies[0].channel, 'wifi')
-  const reuse = await wireless.request('export')
-  assert.equal(reuse.status, 'reused', reuse.message)
-  assert.deepEqual(approvals, [false, true])
-  assert.equal(writes, 1)
-  assert.equal(probes, 2)
-  assert.equal(await api('revoke'), true)
-  revoked = true
-  assert.equal((await wireless.request('export')).kind, 'error')
-  assert.equal(denied, 1)
-  assert.equal(writes, 1)
-  assert.equal(probes, 2)
-  const disk = await readFile(registryFile, 'utf8')
-  assert.ok(!disk.includes(serial) && !disk.includes(asset.digest))
-  console.log(avd ? 'Android 11 AVD' : 'Local shell', 'one image saved, 2 probes, one device after simulated transport change, revoked asset blocked')
+  if (interrupted) {
+    const manager = newManager()
+    const usb = await connect(manager)
+    const delayed = usb.request('export')
+    await Promise.race([started.promise, delayed.then(reply => assert.fail('write not started: ' + reply.kind))])
+    assert.equal((await usb.request('close')).kind, 'closed')
+    wifi = true
+    const wireless = await connect(manager, { ...caller, id: 2 })
+    assert.equal(wireless.phone.pending, savedPath)
+    const verify = async status => {
+      const result = await wireless.request('verify')
+      assert.equal(result.status, status, result.message)
+      assert.equal(result.location, savedPath)
+      assert.equal(result.phone.pending, status === 'missing' ? undefined : savedPath)
+      const ledger = androidBindings(() => registryFile)
+      const history = ledger.history(profile, serial, asset)
+      assert.equal(history.length, 1)
+      assert.equal(history[0].status, status === 'missing' ? 'missing' : 'pending')
+      assert.equal(history[0].channel, status === 'writing' ? 'usb' : 'wifi')
+      assert.equal(history[0].issue, ['partial', 'incomplete', 'changed'].includes(status) ? status : undefined)
+      assert.deepEqual(ledger.history('other-profile', serial, asset), [])
+      assert.ok(!JSON.stringify(history).includes(savedPath))
+    }
+    try {
+      await verify('writing')
+    } finally {
+      resume.resolve()
+    }
+    assert.equal((await delayed).kind, 'error')
+    await stageInterruptedFiles(avd, savedPath, verify)
+    assert.equal(writes, 1)
+    assert.equal(probes, 5)
+    assert.deepEqual(approvals, [false])
+    assert.equal((await wireless.request('copies')).copies[0].status, 'missing')
+    assert.equal(androidBindings(() => registryFile).pendingCopy(profile, serial), undefined)
+    console.log(avd ? 'Android 11 AVD' : 'Local shell', '1 interrupted write, 5 read-only probes, no resend')
+  } else {
+    const usb = await connect()
+    assert.deepEqual((await usb.request('copies')).copies, [])
+    const lost = await usb.request('export')
+    assert.equal(lost.kind, 'error')
+    assert.equal(writes, 1, lost.message)
+    assert.ok(savedPath)
+    const bytes = avd ? await avd.adb('exec-out', 'sha256sum', '/sdcard/' + savedPath)
+      : createHash('sha256').update(await readFile(path.join(temp, savedPath))).digest('hex')
+    assert.equal(bytes.split(' ')[0], asset.digest)
+    wifi = true
+    const wireless = await connect()
+    assert.equal(wireless.phone.label, usb.phone.label)
+    assert.equal(wireless.phone.pending, savedPath)
+    const verified = await wireless.request('verify')
+    assert.equal(verified.status, 'saved', verified.message)
+    assert.equal((await wireless.request('copies')).copies[0].channel, 'wifi')
+    const reuse = await wireless.request('export')
+    assert.equal(reuse.status, 'reused', reuse.message)
+    assert.deepEqual(approvals, [false, true])
+    assert.equal(writes, 1)
+    assert.equal(probes, 2)
+    assert.equal(await api('revoke'), true)
+    revoked = true
+    assert.equal((await wireless.request('export')).kind, 'error')
+    assert.equal(denied, 1)
+    assert.equal(writes, 1)
+    assert.equal(probes, 2)
+    const disk = await readFile(registryFile, 'utf8')
+    assert.ok(!disk.includes(serial) && !disk.includes(asset.digest))
+    console.log(avd ? 'Android 11 AVD' : 'Local shell', 'one image saved, 2 probes, one device after simulated transport change, revoked asset blocked')
+  }
 } finally {
   python.stdin.end()
   const code = await closed
   await rm(temp, { recursive: true, force: true })
   assert.equal(code, 0, 'Private asset service exited abnormally')
+}
+
+async function stageInterruptedFiles(avd, savedPath, verify) {
+  // Only stage synthetic files under the freshly approved UUID. The production
+  // probes must leave them intact for the next step, even on a digest mismatch.
+  assert.match(savedPath, /^Download\/Operations-[a-f0-9-]{36}\/image\.png$/)
+  const image = path.join(avd ? '/sdcard' : temp, savedPath)
+  const dir = path.dirname(image)
+  const part = path.join(dir, '.part')
+  const move = (from, to) => avd ? avd.adb('shell', 'mv', '-n', from, to) : rename(from, to)
+  if (avd) await avd.adb('shell', 'mkdir', dir)
+  else await mkdir(dir)
+  await verify('incomplete')
+  if (avd) await avd.adb('shell', 'touch', part)
+  else await writeFile(part, '', { flag: 'wx' })
+  await verify('partial')
+  await move(part, image)
+  await verify('changed')
+  await move(dir, dir + '-moved')
+  await verify('missing')
+  const moved = path.join(dir + '-moved', 'image.png')
+  if (avd) await avd.adb('shell', 'test', '-f', moved)
+  else assert.equal((await readFile(moved)).length, 0)
 }
