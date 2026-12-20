@@ -3,9 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 
 import { loadWorkspaces, ownerKey, type WorkspaceBusiness } from './workspace-state'
 
-const labels = { publish: '发布', comment: '评论', reply: '回复', like: '点赞', follow: '关注', dm: '私信' }
-const states = { pending: '待核对', applied: '已提交', absent: '确认未提交' }
-type Outcome = 'applied' | 'absent'
+const labels = { publish: '发布', comment: '评论', reply: '回复', like: '点赞', follow: '关注', dm: '私信',
+  publish_layout: '图文发布页面', comment_layout: '主动评论页面' }
+
+const states = { pending: '待核对', applied: '已提交', absent: '确认未提交', reviewed: '页面已核对' }
+type Decision = { action: 'resolve'; id: string; outcome: 'applied' | 'absent' } |
+  { action: 'review_layout'; id: string; review: string }
 
 interface Item {
   id: string
@@ -17,6 +20,8 @@ interface Item {
   state: keyof typeof states
   identified: number
   reviewed: string
+  awaiting_result?: boolean
+  review?: string | null
 }
 
 interface Ledger {
@@ -32,15 +37,69 @@ interface Props {
   owner: CronBlueprintOwner
 }
 
+interface CheckProps {
+  row: Item
+  choice?: Decision
+  busy: boolean
+  choose: (value?: Decision) => void
+  submit: (choice: Decision) => Promise<void>
+}
+
+function confirmation(choice: Decision, row: Item) {
+  if (choice.action === 'review_layout') {
+    const surface = row.operation === 'publish_layout' ? '图文编辑页的发布控件和稿件预览' : '原帖的评论输入框和发送控件'
+
+    return `请在当前设备核对${surface}。确认后仅解除该页面的暂停，不会恢复业务、重新排期或发送内容。`
+  }
+
+  return choice.outcome === 'applied' ? '已核实原动作提交成功？将保留防重记录。' :
+    '已核实原动作没有提交？确认后将解除这条记录的限制。'
+}
+
+function PendingCheck({ row, choice, busy, choose, submit }: CheckProps) {
+  if (choice?.id === row.id) {
+    return <div className="space-y-1">
+      <p>{confirmation(choice, row)}确认后无法在此更改。</p>
+      <div className="flex gap-2">
+        <Button disabled={busy} onClick={() => choose()} size="sm" variant="outline">取消</Button>
+        <Button disabled={busy} onClick={() => void submit(choice)} size="sm">
+          {choice.action === 'review_layout' ? '确认页面可用' : '确认记录结果'}
+        </Button>
+      </div>
+    </div>
+  }
+
+  if (row.operation === 'publish_layout' || row.operation === 'comment_layout') {
+    const review = row.review
+
+    if (row.awaiting_result) {return <p>请先核对同一编号的原动作，结果不明时保持暂停。</p>}
+
+    if (!review) {return <p>请刷新迁移记录后核对页面。</p>}
+
+    return <Button disabled={busy} onClick={() => choose({ action: 'review_layout', id: row.id, review })}
+      size="sm" variant="outline">核对页面</Button>
+  }
+
+  return <>
+    {!row.identified && <p>旧记录缺少目标，请核对后再恢复业务。</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={busy} onClick={() => choose({ action: 'resolve', id: row.id, outcome: 'applied' })}
+        size="sm" variant="outline">已提交</Button>
+      <Button disabled={busy} onClick={() => choose({ action: 'resolve', id: row.id, outcome: 'absent' })}
+        size="sm" variant="outline">未提交</Button>
+    </div>
+  </>
+}
+
 export function TransferChecks({ ctx, business, epoch, owner }: Props) {
   const [ledger, setLedger] = useState<Ledger>()
-  const [choice, setChoice] = useState<{ id: string; outcome: Outcome }>()
+  const [choice, setChoice] = useState<Decision>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const request = useRef<symbol | undefined>(undefined)
   useEffect(() => () => { request.current = undefined }, [])
 
-  async function query(change: { action: 'list'; page: number } | { action: 'resolve'; id: string; outcome: Outcome }) {
+  async function query(change: { action: 'list'; page: number } | Decision) {
     if (request.current || ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) { return }
     const token = Symbol()
     request.current = token
@@ -56,7 +115,7 @@ export function TransferChecks({ ctx, business, epoch, owner }: Props) {
       if (request.current !== token || ownerKey(host.state.requestOwner.get()) !== ownerKey(owner)) { return }
       setLedger(result)
 
-      if (change.action === 'resolve') { await loadWorkspaces(ctx, owner) }
+      if (change.action !== 'list') { await loadWorkspaces(ctx, owner) }
     } catch {
       if (request.current === token) {
         setLedger(undefined)
@@ -89,18 +148,7 @@ export function TransferChecks({ ctx, business, epoch, owner }: Props) {
           <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {states[row.state]}</p>
           {row.title && <p className="break-all">{row.title}</p>}
           <p className="text-xs text-muted-foreground">原记录编号前缀 {row.reference}{row.reviewed && ' · 已人工核对'}</p>
-          {!row.identified && row.state === 'pending' && <p>旧记录缺少目标，请核对后再恢复业务。</p>}
-          {row.state === 'pending' && (choice?.id === row.id ? <div className="space-y-1">
-            <p>{choice.outcome === 'applied' ? '已核实原动作提交成功？将保留防重记录。' :
-              '已核实原动作没有提交？确认后将解除这条记录的限制。'}确认后无法在此更改。</p>
-            <div className="flex gap-2">
-              <Button disabled={busy} onClick={() => setChoice(undefined)} size="sm" variant="outline">取消</Button>
-              <Button disabled={busy} onClick={() => void query({ action: 'resolve', ...choice })} size="sm">确认记录结果</Button>
-            </div>
-          </div> : <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => setChoice({ id: row.id, outcome: 'applied' })} size="sm" variant="outline">已提交</Button>
-            <Button disabled={busy} onClick={() => setChoice({ id: row.id, outcome: 'absent' })} size="sm" variant="outline">未提交</Button>
-          </div>)}
+          {row.state === 'pending' && <PendingCheck busy={busy} choice={choice} choose={setChoice} row={row} submit={query} />}
         </li>)}
       </ul>
       {total > 20 && <div className="flex items-center gap-2">

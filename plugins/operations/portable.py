@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
-from . import portable_effects
+from . import portable_effects, portable_layouts
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -167,7 +167,7 @@ def export_business(directory, business, path):
             ]
             manifest = encoded(
                 dict(
-                    schema=2,
+                    schema=3 if any(map(portable_layouts.has_checks, topics)) else 2,
                     business=business,
                     name=name,
                     category=category,
@@ -200,7 +200,7 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        type(data["schema"]) is not int or data["schema"] not in (1, 2)
+        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -222,13 +222,16 @@ def inspect(archive):
         if data["schema"] == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
-        if data["schema"] == 2:
+        portable_layouts.prepare(topic, data["schema"])
+        if data["schema"] >= 2:
             portable_effects.check_receipts(topic)
         for row in topic["objects"]:
             if row["kind"] not in OBJECTS:
                 raise ValueError("不支持的备份记录")
             if row["kind"] in FILES:
                 referenced.add(media_name(row))
+    if data["schema"] == 3 and not any(map(portable_layouts.has_checks, data["topics"])):
+        raise ValueError("备份缺少迁移页面核对记录")
     if (
         referenced != set(data["files"])
         or len(archive.infolist()) != len(referenced) + 2
@@ -287,6 +290,7 @@ def rebuild(topic, path):
                     row["created"],
                 ),
             )
+        portable_layouts.rebuild(db, topic)
         for receipt in topic["receipts"]:
             db.execute(
                 "INSERT INTO objects VALUES (?,'restored_receipt',?,?)",

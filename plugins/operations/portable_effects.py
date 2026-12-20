@@ -5,6 +5,7 @@ import re
 import uuid
 
 from .execution import principals
+from . import portable_layouts
 from .publication_attempts import SUCCEEDED, submission_evidence, unsubmitted, unsent_receipt
 from .policy import now_iso
 
@@ -98,6 +99,7 @@ def capture(directory_db, db, scope):
         if state:
             rows.append(_record(row["id"], json.loads(row["data"]), row["kind"], state, row["day"]))
     rows.extend(_notifications(db))
+    rows.extend(portable_layouts.capture(db))
     return rows
 
 
@@ -109,13 +111,20 @@ def legacy(topic):
             yield _record(row["id"], {}, row["kind"], "pending", row.get("day"))
 
 
+def _valid_state(row):
+    if row["operation"] in portable_layouts.KINDS:
+        return (not row["effect"] and not row["title"] and row["state"] in ("pending", "reviewed")
+                and bool(row["reviewed"]) == (row["state"] == "reviewed"))
+    return row["operation"] in OPERATIONS and row["state"] in ("pending", "applied", "absent")
+
+
 def validate(rows, seen):
     if not isinstance(rows, list):
         raise ValueError("迁移动作清单无效")
     for row in rows:
         if (not isinstance(row, dict) or set(row) != set(FIELDS)
                 or not all(isinstance(value, str) for value in row.values())
-                or row["operation"] not in OPERATIONS or row["state"] not in ("pending", "applied", "absent")
+                or not _valid_state(row)
                 or not re.fullmatch("[a-f0-9]{32}", row["id"]) or row["id"] in seen
                 or not re.fullmatch("[a-f0-9]{16}", row["reference"])
                 or not re.fullmatch("(?:[a-f0-9]{64})?", row["effect"])
@@ -140,18 +149,24 @@ def install(db, business, topic):
         return
     # Earlier clients accept only directory version 1 and do not know the new checks.
     # The fence commits with the records, never on an empty or failed restore.
-    db.execute("PRAGMA main.user_version=2")
+    if portable_layouts.has_checks(topic):
+        db.execute("PRAGMA main.user_version=3")
+    elif db.execute("PRAGMA main.user_version").fetchone()[0] < 2:
+        db.execute("PRAGMA main.user_version=2")
     db.executemany("INSERT INTO transfer_effects VALUES (?,?,?,?,?,?,?,?,?,?)",
                    [(business, topic["id"], *(row[key] for key in FIELDS)) for row in topic["effects"]])
 
 
 def check_directory(db):
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
-    if version == 2:
+    if version in (2, 3):
         columns = {row[1] for row in db.execute("PRAGMA main.table_info(transfer_effects)")}
         if not columns.issuperset({"business", "topic", *FIELDS}) or not db.execute(
                 "SELECT 1 FROM transfer_effects LIMIT 1").fetchone():
             raise ValueError("迁移核对记录缺失，请保留数据并检查完整备份")
+        if version == 3 and not db.execute(
+                "SELECT 1 FROM transfer_effects WHERE operation IN ('publish_layout','comment_layout') LIMIT 1").fetchone():
+            raise ValueError("迁移页面核对记录缺失，请保留数据并检查完整备份")
     elif version != 1 and db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone():
         raise ValueError('开发数据格式已变化，请清理运营数据后重新开始')
 
@@ -163,7 +178,8 @@ def summary(db, business):
 
 def require_identified(db, business):
     if db.execute("""SELECT 1 FROM transfer_effects WHERE business=?
-                     AND effect='' AND state='pending' LIMIT 1""", (business,)).fetchone():
+                     AND effect='' AND state='pending'
+                     AND operation NOT IN ('publish_layout','comment_layout') LIMIT 1""", (business,)).fetchone():
         raise ValueError("旧备份缺少动作目标，请先在「业务与主题」核对迁移记录")
 
 
@@ -171,6 +187,9 @@ def review(directory, body):
     from .business_run import check_revision
 
     action = body.get("action")
+    if action == "review_layout":
+        portable_layouts.confirm(directory, body)
+        return review(directory, {"action": "list", "epoch": body["epoch"], "business": body["business"]})
     fields = {"action", "business", "epoch"}
     if action == "resolve":
         fields.update(("id", "outcome"))
@@ -191,12 +210,14 @@ def review(directory, body):
             if body["outcome"] not in ("applied", "absent") or not isinstance(body["id"], str):
                 raise ValueError("请选择已核实的办理结果")
             if not db.execute("""UPDATE transfer_effects SET state=?,reviewed=?
-                              WHERE business=? AND id=? AND state='pending'""",
+                              WHERE business=? AND id=? AND state='pending'
+                                AND operation NOT IN ('publish_layout','comment_layout')""",
                               (body["outcome"], now_iso(), business, body["id"])).rowcount:
                 raise ValueError("原记录不存在或已核对，请刷新")
-        rows = db.execute("""SELECT e.id,e.operation,e.state,e.day,e.reference,e.title,e.reviewed,
+        rows = db.execute("""SELECT e.id,e.operation,e.state,e.day,e.reference,e.title,e.reviewed,e.topic AS owner_topic,
                            e.effect!='' AS identified,t.name AS topic
                            FROM transfer_effects e LEFT JOIN topics t ON t.id=e.topic AND t.business_id=e.business
                            WHERE e.business=? ORDER BY e.state='pending' DESC,e.day DESC,e.id LIMIT 20 OFFSET ?""",
                           (business, page * 20))
-        return {"items": [dict(row) for row in rows], "counts": summary(db, business), "page": page}
+        items = list(portable_layouts.present(directory, db, business, body["epoch"], rows))
+        return {"items": items, "counts": summary(db, business), "page": page}

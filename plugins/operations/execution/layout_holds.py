@@ -49,7 +49,7 @@ SCHEMA = (
 def summary(db, kind):
     """Find the original action independently of filters, paging and receipt settlement."""
     row = db.execute(
-        """SELECT a.id,a.day,a.state FROM objects b
+        """SELECT a.id,a.day,a.state,json_extract(b.data,'$.transfer_id') FROM objects b
            LEFT JOIN actions a ON a.id=json_extract(b.data,'$.action_id') AND a.kind=?
            WHERE b.kind='block' AND json_extract(b.data,'$.kind')=?
              AND json_extract(b.data,'$.error_code')=?
@@ -58,6 +58,8 @@ def summary(db, kind):
     ).fetchone()
     if not row:
         return None
+    if row[3]:
+        return {"action_id": None, "day": None, "pending": True, "transferred": True}
     return {"action_id": row[0], "day": row[1], "pending": row[2] not in SETTLED}
 
 

@@ -367,6 +367,16 @@ it('opens a targeted publication again after collapse and only sends the separat
   }
 })
 
+it('routes a transferred hold to business review without inventing a local action', async () => {
+  const rest = vi.fn(async () => ({ compact: true, actions: [], counts,
+    layout_review: { action_id: null, day: null, pending: true, transferred: true } }))
+
+  render(<ContentLibrary ctx={{ rest } as unknown as PluginContext} tab="published" />)
+  expect(await screen.findByText(/业务与主题.*查看迁移记录/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '查看原发布记录' })).toBeNull()
+  expect(screen.queryByText(/找不到原动作/)).toBeNull()
+})
+
 it('does not prompt for a new publication while the editor needs a separate review', async () => {
   const rest = vi.fn(async () => ({
     compact: true, actions: [{ ...content, publication_state: 'blocked', can_retry: false,

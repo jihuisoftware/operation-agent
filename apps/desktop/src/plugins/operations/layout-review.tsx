@@ -2,6 +2,7 @@ import { Button } from '@hermes/plugin-sdk'
 import { useSearchParams } from 'react-router'
 
 export interface LayoutReview {
+  transferred?: boolean
   action_id: string | null
   day: string | null
   pending: boolean
@@ -60,7 +61,8 @@ export function LayoutNotice({ kind, review, opened, localRecord, expand }: Prop
       <div>
         <p className="font-medium">{name}已暂停</p>
         <p className="text-muted-foreground">
-          {id ? <>{review.day} · {review.pending ? '结果待核对' : '页面待核对'}。请在原记录中确认后再恢复。</>
+          {review.transferred ? '请在「业务与主题 → 查看迁移记录」核对原设备的结果和当前页面。'
+            : id ? <>{review.day} · {review.pending ? '结果待核对' : '页面待核对'}。请在原记录中确认后再恢复。</>
             : '找不到原动作记录，请保持暂停并检查当前主题。'}
         </p>
       </div>

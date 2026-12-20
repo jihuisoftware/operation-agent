@@ -64,3 +64,45 @@ it('does not display a late response in a replacement profile', async () => {
   await act(async () => resolve({ items: [record], counts: { pending: 1 }, page: 0 }))
   expect(screen.queryByText('选豆指南')).toBeNull()
 })
+
+it.each(['publish_layout', 'comment_layout'])('keeps %s separate from the action receipt and requires review', async operation => {
+  const layout = { ...record, operation, identified: 0, title: '', review: 'current-review', awaiting_result: false }
+
+  const rest = vi.fn(async (path: string, options: { body?: { action: string } }) => {
+    if (path === '/workspaces') {return { businesses: [business], accounts: [], topics: [] }}
+
+    if (options.body?.action === 'review_layout') {
+      return { items: [{ ...layout, state: 'reviewed', reviewed: '2026-12-21' }], counts: { reviewed: 1 }, page: 0 }
+    }
+
+    return { items: [layout], counts: { pending: 1 }, page: 0 }
+  })
+
+  render(<TransferChecks business={business} ctx={{ rest } as unknown as PluginContext} epoch={7} owner={owner} />)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  const open = await screen.findByRole('button', { name: '核对页面' })
+  expect(screen.queryByRole('button', { name: '未提交' })).toBeNull()
+  expect(screen.queryByText(/旧记录缺少目标/)).toBeNull()
+  fireEvent.click(open)
+  expect(screen.getByText(operation === 'publish_layout' ? /图文编辑页的发布控件/ : /原帖的评论输入框/)).toBeTruthy()
+  expect(rest).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: '确认页面可用' }))
+  await screen.findByText(/页面已核对/)
+  expect(rest).toHaveBeenCalledWith('/workspaces/transfer-checks', { method: 'POST', owner, body: {
+    action: 'review_layout', business: 'shop', epoch: 7, id: 'record', review: 'current-review'
+  } })
+  expect(rest.mock.calls.map(([, options]) => options.body?.action).filter(Boolean)).toEqual(['list', 'review_layout'])
+})
+
+it('does not offer to resume a layout while the original result remains unknown', async () => {
+  const rest = vi.fn(async () => ({
+    items: [{ ...record, operation: 'comment_layout', awaiting_result: true, review: null }],
+    counts: { pending: 1 }, page: 0
+  }))
+
+  render(<TransferChecks business={business} ctx={{ rest } as unknown as PluginContext} epoch={7} owner={owner} />)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  expect(await screen.findByText(/先核对同一编号的原动作/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '核对页面' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '未提交' })).toBeNull()
+})

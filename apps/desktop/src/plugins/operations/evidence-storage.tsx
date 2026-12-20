@@ -78,7 +78,7 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
 
       setMessage(
         '已校验 ' + result.topics + ' 个主题，' + size(result.bytes) + '。' +
-          (result.pending ? result.pending + ' 项外部动作待核对，请在迁移前确认原结果。' : '') +
+          (result.pending ? result.pending + ' 项迁移记录待核对，请检查原动作结果和页面暂停状态。' : '') +
           '备份位于后台所在电脑 ' + result.location
       )
     } catch (e) {
