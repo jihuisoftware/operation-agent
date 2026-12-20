@@ -43,7 +43,7 @@ def publish(store, enforce):
     return identity
 
 
-def seed(store, enforce):
+def seed(store, enforce, receipts):
     from plugins.operations.execution import publication_metrics, phone_metrics
     from plugins.operations.action_details import detail
     identity = publish(store, enforce)
@@ -61,16 +61,21 @@ def seed(store, enforce):
                      observed_ms=None, shared_ms=int(time.time() * 1000), age_ms=0)
         for _ in range(2):
             enforce(phone_metrics.handle(store, share)["state"] == "saved", "分享回放错误")
-    newest = detail(store, identity)["web_metrics"]["phone_shares"][0]
-    phone_metrics.withdraw(store, identity, {"id": newest["id"]})
+        if count == 99:
+            newest = detail(store, identity)["web_metrics"]["phone_shares"][0]
+            phone_metrics.withdraw(store, identity, {"id": newest["id"]})
+        if receipts:
+            expected = "withdrawn" if count == 99 else "saved"
+            result = phone_metrics.handle(store, dict(share, action="receipt"))
+            enforce(result == {"state": expected}, "手机分享的只读核对状态有误")
 
 
-def exercise(stage, workspace, enforce):
+def exercise(stage, workspace, enforce, *, receipts=False):
     if stage == "seed":
         return
     store = workspace(Path.cwd() / "publication-samples").store()
     if stage == "upgrade":
-        seed(store, enforce)
+        seed(store, enforce, receipts)
     with store.connection() as db:
         enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "作品采样库损坏")
         row, = db.execute("SELECT id,state FROM actions")

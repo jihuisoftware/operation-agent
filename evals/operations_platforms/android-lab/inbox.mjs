@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { emulator } from './emulator.mjs'
+import { lostReceipts } from './lost-receipts.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const active = 'org.operations.inbox'
@@ -82,6 +83,7 @@ async function request(data) {
   assert.equal(status, 200, JSON.stringify(result))
   return result
 }
+const receipts = lostReceipts()
 const caller = {
   id: 42, current: () => true, confirm: async () => true,
   confirmReference: async review => review.digest === sha && review.principal === 'fixture',
@@ -89,7 +91,7 @@ const caller = {
     assert.equal(connection, 'local')
     assert.ok(!JSON.stringify(req).includes(serial))
     assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
-    return request(req)
+    return receipts.deliver(req, await request(req))
   }
 }
 const invoke = async (action, fields = {}) => {
@@ -137,6 +139,7 @@ try {
     assert.equal(await adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'), 'Row: 0 reference=closed')
     console.log(order, response.message)
   }
+  receipts.verify(3)
   const rows = await request({ results: true })
   assert.equal(rows.length, 2)
   for (const row of rows) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])

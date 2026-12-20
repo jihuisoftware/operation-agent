@@ -102,7 +102,7 @@ def _validate(body):
         raise ValueError("只接受公开笔记和评论标识")
 
 
-def _record(db, topic, slot, principal, body):
+def _reference(db, topic, slot, principal, body):
     post, native, device = body["post"], body["comment"], body["device"]
     event = _digest(device, body["event"])
     fingerprint = _digest(topic, slot, principal, post, native)
@@ -111,6 +111,9 @@ def _record(db, topic, slot, principal, body):
         if previous["fingerprint"] != fingerprint:
             raise ValueError("同一分享记录的账号或目标已变化")
         return previous["ref"]
+    if body["action"] == "receipt":
+        # An earlier share of the same comment cannot prove this event arrived.
+        return None
     params = (topic, slot, principal, device, post, native)
     existing = db.execute("""SELECT id FROM directory.phone_comment_refs
                           WHERE topic=? AND slot=? AND principal=? AND device=? AND post=? AND native=? AND native!=''""",
@@ -149,9 +152,10 @@ def _view(db, row):
 def handle(store, body):
     from .message_storage import initialize
     action = body.get("action")
-    initialize(store)
+    if action != "receipt":
+        initialize(store)
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action == "receipt" else "BEGIN IMMEDIATE")
         if action == "withdraw" and set(body) == {"action", "id"}:
             if not isinstance(body["id"], str) or not re.fullmatch("[a-f0-9]{32}", body["id"]):
                 raise ValueError("手机线索编号无效")
@@ -160,7 +164,7 @@ def handle(store, body):
                        WHERE topic=? AND slot=? AND principal=? AND id=?""", (*keys, body["id"]))
             return {"state": "withdrawn"}
         fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE
-        if action not in ("prepare", "receive") or set(body) != fields:
+        if action not in ("prepare", "receive", "receipt") or set(body) != fields:
             raise ValueError("分享操作或字段无效")
         topic, slot, principal, version = _authorize(store, db, body)
         if action == "prepare":
@@ -168,9 +172,14 @@ def handle(store, body):
         _validate(body)
         if body["principal"] != principal or type(body["version"]) is not int or body["version"] != version:
             raise ValueError("收件账号或运营计划已变化")
-        identity = _record(db, topic, slot, principal, body)
+        identity = _reference(db, topic, slot, principal, body)
+        if identity is None:
+            return {"state": "unknown"}
         row = db.execute("SELECT * FROM directory.phone_comment_refs WHERE id=?", (identity,)).fetchone()
-        return _view(db, row) if row else {"state": "withdrawn"}
+        if not row:
+            return {"state": "withdrawn"}
+        result = _view(db, row)
+        return {"state": result["state"]} if action == "receipt" else result
 
 
 def listing(store, before=0):

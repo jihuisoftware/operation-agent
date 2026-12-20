@@ -120,6 +120,7 @@ if __name__ == "__main__":
         "--localized-articles": "Retain a localized lesson and matched phone URL",
         "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
         "--article-capacity": "Verify phone share capacity, cleanup and receipt recovery across rollback",
+        "--share-receipts": "Check phone counters and comment receipts and v0.3.0 route rejection",
     }
     for flag, description in scenarios.items():
         parser.add_argument(flag, dest="options", action="append_const", const=flag, help=description)

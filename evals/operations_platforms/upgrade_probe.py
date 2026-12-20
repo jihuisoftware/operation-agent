@@ -191,9 +191,13 @@ def exercise(stage, base):
         conflict_checks(stage, workspaces.Workspaces)
     if "--due-publications" in sys.argv[3:]:
         due_checks(stage, workspaces.Workspaces)
-    if "--publication-samples" in sys.argv[3:]:
+    receipts = "--share-receipts" in sys.argv[3:]
+    if receipts:
+        from upgrade_inbox import exercise as inbox
+        inbox(stage, workspaces.Workspaces, enforce)
+    if receipts or "--publication-samples" in sys.argv[3:]:
         from upgrade_samples import exercise as samples
-        samples(stage, workspaces.Workspaces, enforce)
+        samples(stage, workspaces.Workspaces, enforce, receipts=receipts)
     if "--lesson-board" in sys.argv[3:]:
         from upgrade_lesson import exercise as lesson
         lesson(stage, workspaces.Workspaces, enforce)

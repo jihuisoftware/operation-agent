@@ -62,7 +62,7 @@ def _prepare(store, db, body):
                       "topic": store.scope["name"], "principal": payload["account_id"]}
 
 
-def _save(store, db, body, identity, binding):
+def _share(store, db, body, identity, binding):
     if binding != body["binding"]:
         raise ValueError(INVALID)
     values = _values(body)
@@ -77,11 +77,13 @@ def _save(store, db, body, identity, binding):
         if old["binding"] != binding or (old["counts"], old["observed_at"], old["shared_at"]) != values:
             raise ValueError(INVALID)
         return {"state": "saved"}
+    if body["action"] == "receipt":
+        return {"state": "unknown"}
     total, slot, last = db.execute("""SELECT count(counts),max(CASE WHEN device=? THEN phone END),max(phone)
         FROM directory.phone_metric_shares WHERE topic=? AND account=? AND publication=? AND note=?""",
         (body["device"], *owner)).fetchone()
     if total >= 20:
-        raise ValueError("该作品已有 20 条手机分享，请先撤回不需要的记录")
+        return {"state": "full"}
     db.execute("INSERT INTO directory.phone_metric_shares VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (uuid.uuid4().hex, event, *owner, body["device"], slot or (last or 0) + 1, binding, *values, now_iso()))
     return {"state": "saved"}
@@ -89,7 +91,7 @@ def _save(store, db, body, identity, binding):
 
 def handle(store, body):
     scope = store.scope
-    if (not store.workspace or not scope or body.get("action") not in ("prepare", "receive")
+    if (not store.workspace or not scope or body.get("action") not in ("prepare", "receive", "receipt")
             or body.keys() != (BASE if body["action"] == "prepare" else BASE | SAMPLE)
             or type(body["epoch"]) is not int or body["epoch"] != scope["run_epoch"]
             or body["account"] != scope["account"]
@@ -98,11 +100,11 @@ def handle(store, body):
             or str(uuid.UUID(body["event"], version=4)) != body["event"]):
         raise ValueError(INVALID)
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] == "receipt" else "BEGIN IMMEDIATE")
         identity, review = _prepare(store, db, body)
         if body["action"] == "prepare":
             return review
-        return _save(store, db, body, identity, review["binding"])
+        return _share(store, db, body, identity, review["binding"])
 
 
 def view(store, db, identity, note):

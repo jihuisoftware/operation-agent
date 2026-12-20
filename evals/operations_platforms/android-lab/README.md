@@ -94,6 +94,18 @@ node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "
 
 脚本用离线 Chrome 在 `/ja/post/` 完成教学、预览与确认入库。两台手机分别从 Android 的分享页面允许电脑核对同一网址。对照两份桌面接收提示与资料库的编号，要求两次并发读取和重复读取后均为两台手机、两条线索、同一来源。撤回第一台的记录，重放应提示已撤回。断开第一台后，第二台的编号与状态不变，资料详情只保留一份分享。
 
+### 评论和计数的登记响应中断
+
+使用上文的两台模拟器和第 4 版收件应用。以下命令都从仓库根目录运行，仅在测试进程内丢弃成功响应。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --lose-receipts
+node evals/operations_platforms/write-attempts.mjs --chrome-metrics --phone-metrics \
+  "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --lose-receipts
+```
+
+[丢包夹具](lost-receipts.mjs)等待私有接口返回再中断响应。第一条用一台模拟器分别登记手机先到、网页先到、缺少评论编号三条线索。第二条由两台模拟器各分享一份作品读数。每个事件只能有一次登记、一次相同请求范围的回执查询。核对成功后再做独立的重放和撤回测试。移除 `--lose-receipts` 可复测正常响应。
+
 ### 两台手机共用最后一个名额
 
 保持上述设备、收件应用和桌面测试环境，运行以下命令。

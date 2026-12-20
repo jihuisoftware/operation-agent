@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { phoneShareApi } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
 export interface ArticleReview {
@@ -34,28 +35,14 @@ interface Receipt {
   sequence?: number
 }
 
-function numbered({ phone, sequence }: Receipt) {
-  return phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
+function receiptMessage({ state, phone, sequence }: Receipt, lookup: boolean) {
+  const numbered = phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
     phone > 0 && sequence > 0
-}
 
-function receiptMessage(result: Receipt) {
-  const { state, phone, sequence } = result
+  // A direct response can predate numbering. Lookups must prove the existing record.
+  if (lookup && state !== 'withdrawn' && !numbered) { return null }
 
-  return numbered(result) ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
-}
-
-function receipt(value: unknown, lookup: boolean): Receipt | null {
-  if (!value || typeof value !== 'object' || !('state' in value) || typeof value.state !== 'string' ||
-    !Object.hasOwn(results, value.state)) { return null }
-
-  const result = value as Receipt
-
-  // A legacy receive response may predate numbering. A lookup must prove
-  // the existing record, and current capacity says nothing about that write.
-  if (lookup && result.state !== 'withdrawn' && (result.state === 'full' || !numbered(result))) { return null }
-
-  return result
+  return numbered ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
 }
 
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
@@ -74,7 +61,7 @@ function valid(value: Binding | null): value is Binding {
 }
 
 export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<UsbReply> {
-  const { caller, device, signal, scope, profile, adb, phone } = ctx
+  const { caller, device, signal, profile, adb, phone } = ctx
   const { dispatch, confirmArticle } = caller
 
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
@@ -84,19 +71,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
     throw new UsbError('请把单个公开文章网址分享给第 2 至 4 版「营运收件」，并保持该应用在前台。')
   }
 
-  const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
-  const path = '/api/plugins/operations/workspaces/phone-articles?' + query
-  const base = { account: scope.account, epoch: scope.epoch, site }
-
-  const post = async (body: { action: string } & Record<string, unknown>) => {
-    ctx.check()
-    const result = await dispatch({ path, method: 'POST', profile, body, timeoutMs: 5000 }, 'local')
-    ctx.check()
-
-    return result
-  }
-
-  const binding = await post({ ...base, action: 'prepare' }).catch(() => null) as Binding | null
+  const api = phoneShareApi(ctx, dispatch, 'article', { site })
+  const binding = await api.prepare() as Binding | null
 
   if (!valid(binding)) {throw new UsbError(unavailable)}
 
@@ -128,18 +104,11 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   const alias = ctx.registry.deviceAlias(profile, device.serial, 'article:' + site)
 
-  const share = { ...base, ...first, binding: binding.binding, device: alias }
-  let result = receipt(await post({ ...share, action: 'receive' }).catch(() => null), false)
+  const message = await api.receive({ ...first, binding: binding.binding, device: alias }, results, receiptMessage)
 
-  if (!result) {
-    // The original write may already have committed. Only read its local
-    // receipt, without asking the phone to share again.
-    result = receipt(await post({ ...share, action: 'receipt' }).catch(() => null), true)
-  }
-
-  if (!result) {
+  if (!message) {
     throw new UsbError('无法确认是否已登记，请先在来源素材库核对手机文章线索。')
   }
 
-  return { kind: 'reference', message: receiptMessage(result) }
+  return { kind: 'reference', message }
 }

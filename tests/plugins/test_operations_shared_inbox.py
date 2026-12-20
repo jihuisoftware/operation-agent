@@ -100,6 +100,27 @@ def test_one_message_two_sources_one_permitted_reply(inbox, monkeypatch, phone_f
         assert db.execute("SELECT count(*) FROM commands WHERE kind='message_review'").fetchone()[0] == 1
 
 
+def test_reading_a_lost_receipt_never_registers_a_comment_or_consumes_a_later_share(inbox):
+    store, send, listing, client, route, scope, body = inbox
+    assert send(action="receipt") == {"state": "unknown"}
+    assert not listing()
+    received = send()
+    assert send(action="receipt") == {"state": "waiting"}
+    send(action="receipt", code=400, post="b" * 24)
+    send(action="receipt", code=400, version=body["version"] + 1)
+    assert send(action="receipt", device="e" * 64) == {"state": "unknown"}
+    # The same target on the same phone is not proof a second share arrived.
+    assert send(action="receipt", event=str(uuid.uuid4())) == {"state": "unknown"}
+    web(store)
+    assert send(action="receipt") == {"state": "linked"}
+    assert client.post(route, params=scope, json={"action": "withdraw", "id": received["id"]}).status_code == 200
+    assert send(action="receipt") == {"state": "withdrawn"}
+    assert not listing()
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM directory.phone_comment_events").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands").fetchone()
+
+
 def test_weak_missing_or_wrong_parent_never_produce_automation(inbox):
     store, send, listing, client, route, scope, _ = inbox
     assert send(comment="")["state"] == "manual"

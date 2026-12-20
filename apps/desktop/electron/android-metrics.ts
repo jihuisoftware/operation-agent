@@ -1,4 +1,5 @@
 import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { phoneShareApi } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
 export interface PhoneCounts {
@@ -18,6 +19,13 @@ export interface MetricsReview {
 }
 
 const invalid = '没有可核对的作品计数。请在手机上允许分享，保持收件应用在前台，并确认两端时钟一致。'
+
+const results = {
+  saved: '已保存手机分享。请在原发布记录中对照网页读数，计数不会相加。',
+  full: '本次未保存。该作品已有 20 条手机分享，请先撤回不需要的记录。',
+  withdrawn: '这条读数已撤回，不能重复登记。'
+}
+
 const cancelled = { kind: 'reference' as const, message: '已取消，未保存手机读数。' }
 const pattern = /^Row: 0 reference=m1\.([a-f0-9-]{36})\.([a-f0-9]{24})\.(\d{13})\.(x|\d{12,13})\.(x|0|[1-9]\d{0,14})\.(x|0|[1-9]\d{0,14})\.(x|0|[1-9]\d{0,14})\.(\d{1,6})$/
 
@@ -72,22 +80,11 @@ export async function phoneMetrics(ctx: PhoneAppContext): Promise<UsbReply> {
   const first = await adb.lessons.metrics(device, signal)
   await ensure(ctx, initial)
 
-  const base = { account: scope.account, epoch: scope.epoch, note: first.note, event: first.event,
-    device: ctx.registry.deviceAlias(profile, device.serial, 'metrics:' + scope.topic) }
-
-  const path = '/api/plugins/operations/workspaces/phone-metrics?' + new URLSearchParams({
-    business_id: scope.business, topic_id: scope.topic
+  const api = phoneShareApi(ctx, dispatch, 'metrics', {
+    note: first.note, event: first.event, device: ctx.registry.deviceAlias(profile, device.serial, 'metrics:' + scope.topic)
   })
 
-  const post = async (body: { action: string } & Record<string, unknown>) => {
-    ctx.check()
-    const result = await dispatch({ path, method: 'POST', profile, body: { ...base, ...body }, timeoutMs: 5000 }, 'local')
-    ctx.check()
-
-    return result
-  }
-
-  const target = await post({ action: 'prepare' }).catch(() => null) as Target | null
+  const target = await api.prepare() as Target | null
 
   if (!valid(target)) { throw new UsbError('请核对当前主题中唯一的已发布原帖、发布账号与数据分析开关。未保存手机读数。') }
   const saving = { topic: target.topic, principal: target.principal, sample: first }
@@ -101,11 +98,9 @@ export async function phoneMetrics(ctx: PhoneAppContext): Promise<UsbReply> {
     throw new UsbError('手机分享已变化，请重新确认。')
   }
 
-  const result = await post({ action: 'receive', binding: target.binding, ...next }).catch(() => null) as { state: string } | null
+  const message = await api.receive({ binding: target.binding, ...next }, results)
 
-  if (result?.state === 'withdrawn') { return { kind: 'reference', message: '这条读数已撤回，不能重复登记。' } }
+  if (!message) { throw new UsbError('未能确认保存结果，请先在原发布记录中核对手机分享。') }
 
-  if (result?.state !== 'saved') { throw new UsbError('未能确认保存结果，请先在原发布记录中核对手机分享。') }
-
-  return { kind: 'reference', message: '已保存手机分享。请在原发布记录中对照网页读数，计数不会相加。' }
+  return { kind: 'reference', message }
 }

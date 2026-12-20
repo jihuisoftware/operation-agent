@@ -1,6 +1,7 @@
 /** Only for the disposable, version-checked inbox emulator. */
 import assert from 'node:assert/strict'
 import { dualSession, emulator } from './emulator.mjs'
+import { lostReceipts } from './lost-receipts.mjs'
 
 export async function comparePhone({ sdk, apk, home, send, action, command }) {
   const active = 'org.operations.inbox'
@@ -11,6 +12,7 @@ export async function comparePhone({ sdk, apk, home, send, action, command }) {
   const scope = { business: command.scope.business_id, topic: command.scope.topic_id,
     account: command.payload.account_slot, epoch: command.payload.run_epoch }
   const path = '/workspaces/phone-metrics'
+  const receipts = lostReceipts()
   const caller = {
     id: 17, current: () => true, confirm: async () => true,
     confirmMetrics: async review => review.digest === sha && (!review.saving || review.saving.principal === 'fixture'),
@@ -23,7 +25,7 @@ export async function comparePhone({ sdk, apk, home, send, action, command }) {
       assert.doesNotMatch(JSON.stringify(request), /https:|SECRET|xsec_token/)
       const [code, result] = await send({ path, body: request.body })
       assert.equal(code, 200, JSON.stringify(result))
-      return result
+      return receipts.deliver(request, result)
     }
   }
   const invoke = async (action, fields = {}) => {
@@ -74,6 +76,7 @@ export async function comparePhone({ sdk, apk, home, send, action, command }) {
         assert.equal(reply.kind, 'reference', JSON.stringify(reply))
         assert.match(reply.message, /已保存/)
       }
+      if (n === 0) receipts.verify(tickets.length)
     }
     const { web_metrics } = await send({ detail: true })
     assert.deepEqual(web_metrics.samples[0].counts, { likes: 0, comments: 27 })

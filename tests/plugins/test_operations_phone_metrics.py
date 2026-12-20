@@ -92,6 +92,21 @@ def test_invalid_counter_clock_or_changed_context_is_rejected(topic, changes):
     assert samples(topic, identity)["phone_shares"] == []
 
 
+def test_capacity_is_not_proof_of_a_previous_save_and_reads_never_use_a_slot(topic):
+    identity = web.publish(topic)
+    first = record(topic)
+    assert send(topic, dict(first, action="receipt")) == {"state": "unknown"}
+    assert not samples(topic, identity)["phone_shares"]
+    assert send(topic, first) == {"state": "saved"}
+    for _ in range(19):
+        assert send(topic, record(topic)) == {"state": "saved"}
+    last = record(topic)
+    assert send(topic, last) == {"state": "full"}
+    assert send(topic, dict(last, action="receipt")) == {"state": "unknown"}
+    assert send(topic, dict(first, action="receipt")) == {"state": "saved"}
+    assert len(samples(topic, identity)["phone_shares"]) == 20
+
+
 def test_private_route_checks_owner_and_erases_withdrawn_values_on_replay(topic):
     from hermes_cli import web_server
     identity = web.publish(topic)
@@ -103,10 +118,15 @@ def test_private_route_checks_owner_and_erases_withdrawn_values_on_replay(topic)
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
         assert client.post(path, json=item).status_code == 400
         assert client.post(path, params=params, json=item).json() == {"state": "saved"}
+        lookup = dict(item, action="receipt")
+        assert client.post(path, params=params, json=lookup).json() == {"state": "saved"}
+        for patch in ({"counts": {"likes": 9}}, {"device": "e" * 64}, {"binding": "b" * 64}):
+            assert client.post(path, params=params, json={**lookup, **patch}).status_code == 400
         assert client.post(path, params=params, json={**item, "counts": {"likes": 7}}).status_code == 400
         saved, = samples(topic, identity)["phone_shares"]
         withdraw = f"/api/plugins/operations/actions/{identity}/withdraw-sample"
         assert client.post(withdraw, params=params, json={"id": saved["id"]}).status_code == 200
+        assert client.post(path, params=params, json=lookup).json() == {"state": "withdrawn"}
         assert client.post(path, params=params, json=item).json() == {"state": "withdrawn"}
     assert samples(topic, identity)["phone_shares"] == []
     with topic.connection() as db:

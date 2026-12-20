@@ -1,4 +1,5 @@
 import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { phoneShareApi } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
 export interface ReferenceReview {
@@ -22,21 +23,11 @@ const unavailable = '无法核对当前账号或收件范围。请在运营计�
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机线索。' }
 
 export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
-  const { caller, device, signal, scope, profile, adb, phone } = ctx
+  const { caller, device, signal, profile, adb, phone } = ctx
   const { dispatch, confirmReference } = caller
 
   if (!dispatch || !confirmReference) { throw new UsbError(unavailable) }
-  const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
-  const path = '/api/plugins/operations/messages/phone-observations?' + query
-  const base = { account: scope.account, epoch: scope.epoch }
-
-  const post = async (body: { action: string } & Record<string, unknown>) => {
-    ctx.check()
-    const response = await dispatch({ path, method: 'POST', profile, body, timeoutMs: 5000 }, 'local')
-    ctx.check()
-
-    return response
-  }
+  const api = phoneShareApi(ctx, dispatch, 'comment')
 
   const initial = await foreground(ctx)
 
@@ -44,7 +35,7 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
     throw new UsbError('请在手机前台打开兼容的「营运收件」，再选择读取本条线索。')
   }
 
-  const account = await post({ ...base, action: 'prepare' }).catch(() => null) as { principal: string; version: number } | null
+  const account = await api.prepare() as { principal: string; version: number } | null
 
   if (!account || !Number.isSafeInteger(account.version) || !/^[A-Za-z0-9_-]{1,80}$/.test(account.principal)) {
     throw new UsbError(unavailable)
@@ -71,12 +62,9 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
 
   const key = ctx.registry.deviceAlias(profile, device.serial, 'inbox:xhs:reply')
 
-  const response = await post({ ...base, action: 'receive', device: key, version: account.version, ...first })
-    .catch(() => null) as { state: keyof typeof results } | null
+  const message = await api.receive({ ...first, device: key, version: account.version }, results)
 
-  if (!response || !Object.hasOwn(results, response.state)) {
-    throw new UsbError('登记结果未确认，请先在消息处理页查看手机线索。')
-  }
+  if (!message) { throw new UsbError('登记结果未确认，请先在消息处理页查看手机线索。') }
 
-  return { kind: 'reference', message: results[response.state] }
+  return { kind: 'reference', message }
 }

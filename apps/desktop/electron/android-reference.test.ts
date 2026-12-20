@@ -145,6 +145,47 @@ it.each(['changed', 'cancelled', 'invalid', 'old', 'clock'])('discards %s phone 
   expect(dispatch.mock.calls.every(([req]) => req.body?.action !== 'receive')).toBe(true)
 })
 
+it.each(['metrics', 'receive'] as const)('recovers %s only by querying the confirmed event once', async action => {
+  const phone = await fixture()
+  const { dispatch, state } = phone
+  state.version = '4'
+  const counts = action === 'metrics'
+  const ready = counts ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { principal: 'owner', version: 3 }
+  dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('reply lost'))
+    .mockResolvedValueOnce({ state: counts ? 'saved' : 'linked' })
+  expect(await phone[action]()).toMatchObject({ kind: 'reference', message: expect.stringContaining(counts ? '已保存' : '已关联') })
+  expect(state.queries).toBe(2)
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
+  const [, [write], [lookup]] = dispatch.mock.calls
+  expect(lookup).toEqual({ ...write, body: { ...write.body, action: 'receipt' } })
+  expect(JSON.stringify(lookup)).not.toContain(state.serial)
+})
+
+it.each(['metrics', 'receive'] as const)('leaves %s pending when the old service rejects receipt lookup', async action => {
+  const phone = await fixture()
+  const { dispatch, state } = phone
+  state.version = '4'
+
+  const ready = action === 'metrics'
+    ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' } : { principal: 'owner', version: 3 }
+
+  dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unsupported'))
+  expect((await phone[action]()).kind).toBe('error')
+  expect(state.queries).toBe(2)
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
+})
+
+it('reports the phone counter limit only on a direct refusal', async () => {
+  const { state, dispatch, metrics } = await fixture()
+  state.version = '4'
+  const ready = { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
+  dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce({ state: 'full' })
+  expect(await metrics()).toMatchObject({ kind: 'reference', message: expect.stringContaining('20 条') })
+  expect(dispatch).toHaveBeenCalledTimes(2)
+  dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce({ state: 'full' })
+  expect(await metrics()).toMatchObject({ kind: 'error', message: expect.stringContaining('未能确认') })
+})
+
 it('refuses counters and URLs supplied over the renderer bridge', () => {
   const request = { ...base, action: 'metrics', scope, ticket: randomUUID() }
   expect(usbRequest(request)).toEqual(request)
