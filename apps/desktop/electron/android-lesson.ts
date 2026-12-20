@@ -207,9 +207,51 @@ async function applyReviewed(ctx: Context, request: ReturnType<typeof service>,
 
 type Sample = Awaited<ReturnType<Context['adb']['lessons']['observe']>>
 
-function phoneClaim(result: State, sample: Sample, revision: number) {
-  if (!result.claim || !/^[a-f0-9]{32}$/.test(result.claim) || result.board?.state !== 'pending' || !result.board.owner ||
-    result.board.surface !== 'phone' || result.board.card !== sample.query || result.blocked || result.revision !== revision) {
+function sameLesson(prior: State, current: State) {
+  return Boolean(prior.app && same(prior.app, current.app) && current.origin === prior.origin &&
+    current.login === prior.login && current.mode === prior.mode)
+}
+
+async function recheckSample(ctx: Context, initial: Awaited<ReturnType<typeof foreground>>, sample: Sample,
+  confirmScope?: () => Promise<void>) {
+  // The OS window and the one-shot sample can change independently while the
+  // desktop waits for a permit. Only the original sample may be acted upon.
+  await ensure(ctx, initial)
+  const latest = await ctx.adb.lessons.observe(ctx.device, ctx.signal)
+
+  if (latest.account !== sample.account || latest.phase !== sample.phase || latest.nonce !== sample.nonce ||
+      latest.query !== sample.query || latest.result !== sample.result || latest.draft !== sample.draft) {
+    throw new UsbError(changed)
+  }
+
+  // Recheck the original desktop review after the phone read, then verify
+  // that the app still owns the same foreground window after the response.
+  if (confirmScope) { await confirmScope() }
+  await ensure(ctx, initial)
+}
+
+function pendingCard(prior: State, current: State) {
+  return sameLesson(prior, current) && current.stage === 'verified' && current.revision === prior.revision &&
+    !current.blocked && current.board?.state === 'pending' && current.board.surface === 'phone' &&
+    current.board.owner === true && current.board.card === prior.board?.card && !current.board.can_cancel
+}
+
+function livePermit(permit: NonNullable<State['permit']>, started: number) {
+  return Number.isFinite(permit.expires) && permit.expires * 1000 > Date.now() && performance.now() - started < 10000
+}
+
+function cardPermit(state: State, grant: State, claim: string, started: number) {
+  const { permit } = grant
+
+  if (!permit || typeof permit.id !== 'string' || !/^[a-f0-9]{32}$/.test(permit.id) ||
+    permit.attempt_id !== claim || permit.operation !== 'lesson_card' || !livePermit(permit, started) ||
+    !pendingCard(state, grant)) { throw new UsbError(unsupported) }
+
+  return permit
+}
+
+function phoneClaim(prior: State, result: State) {
+  if (!result.claim || !/^[a-f0-9]{32}$/.test(result.claim) || !pendingCard(prior, result)) {
     throw new UsbError(unsupported)
   }
 
@@ -221,8 +263,7 @@ async function reconcileClaim(ctx: Context, request: ReturnType<typeof service>,
   // Re-read only the local ledger. Never infer a grant from that response.
   const latest = await request('status')
 
-  if (!prior.app || !same(prior.app, latest.app) || latest.revision !== prior.revision ||
-      latest.origin !== prior.origin || latest.login !== prior.login || latest.mode !== prior.mode ||
+  if (!sameLesson(prior, latest) || latest.revision !== prior.revision ||
       latest.board?.card !== prior.board?.card) { throw new UsbError(unsupported) }
 
   return boardUpdate(ctx.lesson.site, latest)
@@ -253,16 +294,21 @@ async function practice(ctx: Context, request: ReturnType<typeof service>, initi
   if (operation !== 'boardPhone') { return reply(site, result) }
 
   try {
-    await ensure(ctx, initial)
+    const claim = phoneClaim(state, result)
+    await recheckSample(ctx, initial, sample)
+    const grant = await request('boardGuard', revision, app, { ...sample, claim })
+    const permit = cardPermit(state, grant, claim, started)
 
-    const claim = phoneClaim(result, sample, revision)
-    const { permit } = await request('boardGuard', revision, app, { ...sample, claim })
-
-    if (!permit || permit.attempt_id !== claim || permit.operation !== 'lesson_card' ||
-      !Number.isFinite(permit.expires) || permit.expires * 1000 <= Date.now() || performance.now() - started >= 10000) {
-      throw new UsbError(unsupported)
+    const confirmScope = async () => {
+      if (!pendingCard(state, await request('status')) || !livePermit(permit, started)) {
+        throw new UsbError(unsupported)
+      }
     }
 
+    await confirmScope()
+    await recheckSample(ctx, initial, sample, confirmScope)
+
+    if (!livePermit(permit, started)) { throw new UsbError(unsupported) }
     ctx.check()
     await adb.lessons.saveCard(device, signal, sample.nonce, permit.id)
     await ensure(ctx, initial)
@@ -286,17 +332,21 @@ async function rehearseOnce(ctx: Context, request: ReturnType<typeof service>, i
   const pending = await request('begin', revision, app, sample)
 
   try {
-    if (pending.stage !== 'pending' || !pending.mode || state.mode !== pending.mode || sample.phase !== 'armed') {
+    if (pending.stage !== 'pending' || !pending.mode || pending.blocked || pending.revision !== revision + 1 ||
+      !sameLesson(state, pending) || sample.phase !== 'armed') {
       throw new UsbError(uncertain)
     }
 
-    await ensure(ctx, initial)
-    const current = await request('status')
+    const confirmScope = async () => {
+      const current = await request('status')
 
-    if (current.blocked || current.stage !== 'pending' || current.revision !== pending.revision || !same(app, current.app)) {
-      throw new UsbError(uncertain)
+      if (current.blocked || current.stage !== 'pending' || current.revision !== pending.revision || !sameLesson(state, current)) {
+        throw new UsbError(uncertain)
+      }
     }
 
+    await confirmScope()
+    await recheckSample(ctx, initial, sample, confirmScope)
     ctx.check()
     await adb.lessons.rehearse(device, signal, sample.nonce, pending.mode)
     await ensure(ctx, initial)

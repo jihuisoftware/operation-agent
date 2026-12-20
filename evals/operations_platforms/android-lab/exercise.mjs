@@ -11,7 +11,8 @@ import { exercisePair } from './dual-board.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const [sdk, localApk, mode = 'title', board] = process.argv.slice(2)
-if (board) assert.ok(['phone', 'web', 'before', 'duo-web', 'duo-phone', 'switch', 'cancel'].includes(board) && mode !== 'search')
+const interruptions = ['switch', 'trial-stop', 'trial-late', 'claim-stop', 'guard-stop', 'guard-switch', 'guard-late', 'before']
+if (board) assert.ok(['phone', 'web', 'duo-web', 'duo-phone', 'cancel', ...interruptions].includes(board) && mode !== 'search')
 if (board === 'cancel') assert.equal(mode, 'title')
 const dual = board?.startsWith('duo-')
 if (dual) assert.equal(mode, 'title')
@@ -91,15 +92,18 @@ try {
   }
 } finally {
   python.stdin.end()
-  await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve())
+  const code = await new Promise(resolve => python.exitCode === null ? python.once('exit', resolve) : resolve(python.exitCode))
   await adb('shell', 'wm', 'density', 'reset')
   if (peer) await peer.adb('shell', 'wm', 'density', 'reset')
   await rm(temp, { recursive: true, force: true })
+  assert.equal(code, 0)
 }
 
 async function exerciseOne(scope, site) {
   let permits = 0
   let lostReservation = false
+  let stopped = false
+  let switched = false
   const caller = {
     id: 42, current: () => true, confirm: async () => true,
     confirmLesson: async review => review.app.digest === sha && review.origin === 'https://lesson.example.org',
@@ -109,9 +113,22 @@ async function exerciseOne(scope, site) {
       python.stdin.write(JSON.stringify(req) + '\n')
       const [status, data] = await receive()
       assert.equal(status, 200, JSON.stringify(data))
-      if (req.body.action === 'begin' && board === 'switch') {
+      // Return the in-flight reply unchanged, after another local window has
+      // invalidated it. The second check must still use the original review.
+      const lateTrial = board === 'trial-late' && data.stage === 'pending'
+      const latePermit = board === 'guard-late' && permits === 1
+      if (!switched && ((req.body.action === 'begin' && board === 'switch') ||
+          (req.body.action === 'boardGuard' && board === 'guard-switch') ||
+          (req.body.action === 'status' && (lateTrial || latePermit)))) {
         python.stdin.write(JSON.stringify({ reselect: true }) + '\n')
         assert.equal(await receive(), true)
+        switched = true
+      }
+      if (!stopped && ((board === 'trial-stop' && req.body.action === 'status' && data.stage === 'pending') ||
+          (board === 'claim-stop' && req.body.action === 'boardPhone') ||
+          (board === 'guard-stop' && req.body.action === 'boardGuard'))) {
+        await tap('停止并清空')
+        stopped = true
       }
       if (req.body.action === 'boardGuard') {
         assert.equal(data.permit.attempt_id, req.body.sample.claim)
@@ -166,14 +183,16 @@ async function exerciseOne(scope, site) {
   await tap('海岸', '搜索', ...plan.fill, '向电脑展示这次示范')
   await lesson('sample', 1, 'candidate')
   await tap('书店', plan.allow)
-  if (board === 'switch') {
+  if (board === 'switch' || board === 'trial-stop' || board === 'trial-late') {
     await lesson('begin', 2, 'pending')
     await pending('trial')
     assert.equal(trialCount(), 0)
     python.stdin.write(JSON.stringify({ inspect: true }) + '\n')
     assert.deepEqual(await receive(), [0, 0, 0, 0, 0, 0, 0])
     assert.equal((await invoke('close', { ticket })).kind, 'closed')
-    console.log('Topic switched away and back after reservation: no Android trial, permit or delivery')
+    assert.equal(stopped, board === 'trial-stop')
+    assert.equal(switched, board !== 'trial-stop')
+    console.log(board, 'after reservation: no Android trial, permit or delivery')
     return
   }
   if (mode === 'summary') {
@@ -218,16 +237,24 @@ async function exerciseOne(scope, site) {
     await tap('允许存卡一次或展示原回执')
     const claimed = await lesson(board === 'web' ? 'boardWeb' : 'boardPhone', 4, 'verified')
     assert.equal(claimed.surface, board === 'web' ? 'web' : 'phone')
-    if (board === 'before') {
+    if (interruptions.includes(board)) {
+      const granted = board !== 'claim-stop'
+      assert.equal(stopped, board.endsWith('-stop'))
+      assert.equal(switched, board === 'guard-switch' || board === 'guard-late')
       assert.equal(claimed.state, 'pending')
       const current = await lesson('status', 4, 'verified')
       assert.equal(current.state, 'pending')
-      assert.ok(!current.can_cancel)
-      await pending('card')
-      assert.equal(permits, 1)
+      assert.equal(Boolean(current.can_cancel), !granted)
+      await pending(granted ? 'card' : 'reservation')
+      assert.equal(permits, Number(granted))
+      const saved = (await controls()).match(/手机已存 (\d+) 张/)
+      assert.ok(saved)
+      console.log(board, 'Android save calls:', trialCount() - 1, 'saved:', saved[1])
       assert.equal(trialCount(), 1)
-      assert.match(await controls(), /手机已存 0 张/)
-      console.log('After grant, before Android: 1 permit, 0 saves, pending only')
+      assert.equal(saved[1], '0')
+      python.stdin.write(JSON.stringify({ inspect: true }) + '\n')
+      assert.deepEqual((await receive()).slice(0, 5), [1, Number(granted), 0, 0, 0])
+      console.log('Permits:', permits, 'no save or receipt, cancellation available:', !granted)
     } else {
       if (board === 'phone' && mode === 'summary') {
         assert.equal(claimed.state, 'pending')

@@ -13,7 +13,7 @@
 | T03 | [素材跨通道核对](../../apps/desktop/electron/android-export.test.ts)忽略过期 USB 响应。练习板和主动评论旧回执不能释放新租约。[换客户端核对](../../evals/operations_platforms/write-attempts.mjs)只记录重新载入后才出现的同文候选，未确认成功或重发。 | 真机换线、切换业务和手机应用重启同时发生。 |
 | T04 | [实际账号台账](../../tests/plugins/test_operations_principal_ledger.py)覆盖槽位切换、原账号恢复、额度、身份不明与旧客户端。[跨位置接管](../../tests/plugins/test_operations_phone_scope.py)核对同平台实际账号、旧租约排空、旧登录不能授权新任务、不同平台同编号隔离及多步骤通知中断。 | 多个真实账号、不同平台的稳定标识及并行隔离。 |
 | T05 | [窗口绑定](../../apps/desktop/electron/android-usb-session.test.ts)、[远程路由](../../apps/desktop/electron/desktop-remote-route.test.ts)及[隔离窗口](../../evals/operations_platforms/android-ipc.mjs)验证归属和拒绝远程操作。 | 原生焦点、确认框与实机连接的组合。Electron 联测使用模拟焦点。 |
-| T06 | [手机接管](../../tests/plugins/test_operations_phone_control.py)、[睡眠与重验](../../tests/plugins/test_operations_sleep.py)和[网页跨主题接管](../../tests/plugins/test_operations_web_handover.py)覆盖接管、窗口过期和迟到回执。[旧读取失效](../../tests/plugins/test_operations_phone_reads.py)验证私信、通知、采集与动作核对不能沿用旧请求，保留登录探测和在途提交回执。[通知交还联测](../../evals/operations_platforms/notification-handover.mjs)在手机与网页两条路径验证定时和直接重试均不能写入，离线 Chrome 只读确认手动回复。 | 真实睡眠、系统验证页、手机触摸、敏感应用和厂商差异。 |
+| T06 | [手机接管](../../tests/plugins/test_operations_phone_control.py)、[睡眠与重验](../../tests/plugins/test_operations_sleep.py)和[网页跨主题接管](../../tests/plugins/test_operations_web_handover.py)覆盖接管、窗口过期和迟到回执。另见[手机试跑和存卡前的核对](#手机试跑和存卡前的核对)。[旧读取失效](../../tests/plugins/test_operations_phone_reads.py)验证私信、通知、采集与动作核对不能沿用旧请求，保留登录探测和在途提交回执。[通知交还联测](../../evals/operations_platforms/notification-handover.mjs)在手机与网页两条路径验证定时和直接重试均不能写入，离线 Chrome 只读确认手动回复。 | 真实睡眠、系统验证页、手机触摸、敏感应用和厂商差异。 |
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。[双机联测](#手机评论编号与撤回确认)核对同一通知下两部手机各自的回执、撤回和网页处理记录。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。[提交前复核](../../tests/plugins/test_operations_submission_authority.py)覆盖新旧执行器中切回原账号、网页交还、旧许可重放与断线后回执。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。[授权复核](../../tests/plugins/test_operations_phone_export.py)覆盖账号、主题、接管和共享素材撤回。[Android 11 模拟器](../../evals/operations_platforms/android-lab/README.md#素材传输与换线)在确认期间切换账号或主题再切回，均未开始写入。 | 真机相册、系统授权、存储空间不足与不同文件系统。 |
@@ -150,6 +150,20 @@ T01–T03 增加[取消与发放许可并发](../../tests/plugins/test_operation
 T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/phone_review.py)。主题切走再返回，旧确认不能登记评论、计数或文章，先前已关联的原文与回执仍可用。教学场存卡时，领取记录和最终许可须属于同一次确认。授权后切换主题可以重新核对原回执，不会生成第二份许可。见[教学与回执测试](../../tests/plugins/test_operations_phone_lessons.py)。
 
 [Android 11 模拟器联测](../../evals/operations_platforms/android-lab/README.md#确认期间切换主题)使用私有接口模拟另一窗口切走后返回。试跑预约后切换时没有调用手机试跑，也没有存卡或写入许可。评论登记确认期间切换时，旧请求与只读查询都被拒绝，零分享、零回复。新确认后，三条评论、两份计数及文章最后名额的丢包核对通过。另测网页和两台模拟器竞争同卡，手机先领取和网页先领取各一轮，每轮仅有一份许可和一份回执。枚举、确认框及网页侧操作使用本机夹具。早期本地包 `a77f453456` 不含本轮保护。
+
+### 手机试跑和存卡前的核对
+
+在 `5136d31a2d` 上使用 Android 11 模拟器和教学场 2.0。后台已发放存卡许可，响应返回桌面前，另一个窗口切走主题再切回。修复前桌面调用了一次存卡，手机显示已存 1 张。修复后同一场景存卡调用为零，手机显示已存 0 张。桌面保留待核对状态，没有撤销或重发许可。
+
+[桌面主进程](../../apps/desktop/electron/android-lesson.ts)在手机读取样例前后核对原窗口的业务确认，比较原应用、前台窗口、演示账号、练习内容和一次性编号。存卡前重新核对当前持有人和许可期限。[两部模拟器的离线演练](../../evals/operations_platforms/android-lab/README.md#试跑和存卡前的最后一次核对)中，八组中断结果如下。
+
+| 中断时机 | 组数 | 实测 |
+| --- | ---: | --- |
+| 试跑预约后或状态返回途中切换主题、停止共享 | 3 | 手机试跑调用为零，无存卡许可 |
+| 领取后、请求许可前停止共享 | 1 | 存卡调用为零，原设备可取消领取 |
+| 存卡许可发出后切换主题、停止共享或丢失响应 | 4 | 每组一份许可，无存卡调用或回执，不能取消领取 |
+
+另四组覆盖网页存卡、手机存卡丢失响应后重连、两部手机与网页先后竞争。每组只保存一次。USB 枚举、窗口确认和网页输入由测试程序提供。真实手机、无线网络和最终核对到设备接收之间的并发变化仍待验证。现有 `62a9439f58` 包早于本次修复。
 
 ## 手机原图导出的授权与换线
 

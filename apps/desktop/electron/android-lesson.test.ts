@@ -59,7 +59,7 @@ function fixture() {
   const registry = androidBindings(() => filename)
   const nonce = randomUUID()
 
-  const state = { name: lab, digest: app.digest, version: '1', installer: 'null', app, account: 'alpha',
+  const state = { name: lab, digest: app.digest, version: '1', installer: 'null', app, account: 'alpha', nonce,
     stage: 'candidate', revision: 2, phase: 'armed', calls: 0, loss: false, stopped: false, window: 'bc', takeover: false }
 
   const run = vi.fn<Run>(async args => {
@@ -86,7 +86,7 @@ function fixture() {
 
     if (args[3] === 'content' && args[4] === 'query') {
       return result('Row: 0 lesson=v1.' + state.account + '.' + state.phase + '.q2.' +
-        (state.phase === 'armed' ? 'none.none.' : 'item2.title2.') + nonce)
+        (state.phase === 'armed' ? 'none.none.' : 'item2.title2.') + state.nonce)
     }
 
     if (args[3] === 'content' && args[4] === 'call') {
@@ -310,6 +310,86 @@ it.each(['mismatch', 'expired', 'cancel', 'takeover'])('keeps the board closed o
   expect(JSON.stringify(result)).not.toContain(claim)
   expect(state.calls).toBe(0)
 })
+
+it.each(['selection', 'owner', 'takeover', 'window', 'package', 'sample', 'login', 'expired', 'after-read', 'after-check'])(
+  'never dispatches a card when %s changes during the permit round trip', async change => {
+    const { state, connect, dispatch } = fixture()
+    Object.assign(state, { version: '2', stage: 'verified', phase: 'ready' })
+
+    const initial = { origin: 'https://coast.example.org', permission: 'none', review: 'e'.repeat(64), blocked: false,
+      app: { ...app, version: '2' }, login: 'alpha', stage: 'verified', revision: 2, mode: 'title' }
+
+    const board = { state: 'pending', surface: 'phone', owner: true, card: 'q2' }
+    const claim = 'c'.repeat(32)
+    const permit = { operation: 'lesson_card', id: 'a'.repeat(32), attempt_id: claim, expires: Date.now() / 1000 + 6 }
+    const now = vi.spyOn(Date, 'now')
+    let issued = false
+    let checks = 0
+
+    dispatch.mockImplementation(async ({ body }) => {
+      if (body?.action === 'boardPhone') { return { ...initial, claim, board } }
+
+      if (body?.action === 'boardGuard') {
+        issued = true
+
+        if (change === 'window') { state.window = 'de' }
+
+        if (change === 'package') { state.digest = 'b'.repeat(64) }
+
+        if (change === 'sample') { state.nonce = randomUUID() }
+
+        if (change === 'login') { state.account = 'beta' }
+
+        return { ...initial, board, permit }
+      }
+
+      if (!issued) { return { ...initial, board: { state: 'ready', card: 'q2' } } }
+
+      checks++
+
+      if (checks === 2 && change === 'after-check') { state.window = 'ed' }
+
+      if (change === 'expired') { now.mockReturnValue(permit.expires * 1000) }
+
+      const switched = change === 'selection' || (checks === 2 && change === 'after-read')
+
+      return { ...initial, blocked: change === 'takeover', review: switched ? 'b'.repeat(64) : initial.review,
+        board: { ...board, owner: change !== 'owner' } }
+    })
+
+    try {
+      const result = await (await connect())('boardPhone')
+      expect(issued).toBe(true)
+      expect(state.calls).toBe(0)
+      expect(result).toMatchObject({ kind: 'lesson', state: { board: { state: 'pending' } } })
+      expect(dispatch.mock.calls.filter(([req]) => req.body?.action === 'boardGuard')).toHaveLength(1)
+      expect(JSON.stringify(result)).not.toContain(permit.id)
+    } finally { now.mockRestore() }
+  })
+
+it.each(['sample', 'account', 'window', 'package', 'mode', 'login', 'after-read'])(
+  'stops a trial when %s changes during the last status request', async change => {
+    const { state, connect, dispatch } = fixture()
+
+    const candidate = { origin: 'https://coast.example.org', permission: 'none', blocked: false, app,
+      mode: 'title', login: 'alpha', stage: 'candidate', revision: 2, review: 'a'.repeat(64) }
+
+    const pending = { ...candidate, stage: 'pending', revision: 3 }
+    dispatch.mockResolvedValueOnce(candidate).mockResolvedValueOnce(pending).mockImplementationOnce(async () => {
+      if (change === 'sample') { state.nonce = randomUUID() }
+
+      if (change === 'account') { state.account = 'beta' }
+
+      if (change === 'window') { state.window = 'fd' }
+
+      if (change === 'package') { state.digest = 'b'.repeat(64) }
+
+      return { ...pending, mode: change === 'mode' ? 'summary' : 'title', login: change === 'login' ? 'beta' : 'alpha' }
+    }).mockResolvedValue({ ...pending, review: change === 'after-read' ? 'c'.repeat(64) : pending.review })
+    const result = await (await connect())('begin')
+    expect(state.calls).toBe(0)
+    expect(result).toMatchObject({ kind: 'lesson', state: { stage: 'pending' } })
+  })
 
 it.each(['cancel', 'digest', 'package', 'version', 'installer', 'account', 'window', 'focus'])('fences a trial after %s', async change => {
   const { state, connect, confirmLesson, run } = fixture()
