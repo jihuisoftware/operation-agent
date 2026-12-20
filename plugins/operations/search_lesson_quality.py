@@ -7,6 +7,10 @@ from .execution.endpoints import current_window
 MODES = ("trial", "search")
 TERMINAL = ("success", "failed", "paused", "blocked", "unknown", "takeover")
 STOP_REASONS = ("paused", "failed", "blocked", "unknown")
+TRIAL_ISSUES = {
+    "no_results": "试跑没有找到结果，请换一个常见词",
+    "same_results": "试跑结果与第一次相同，请换一个含义不同的词",
+}
 
 
 def complete(lesson, outcome, *, empty=False):
@@ -17,6 +21,15 @@ def complete(lesson, outcome, *, empty=False):
         # Discovery and attempts admitted before counters existed are unmeasured.
         return
     counts = lesson.setdefault("quality", {}).setdefault(mode, {})
+    if mode == "trial":
+        if outcome in TRIAL_ISSUES:
+            # A rejected observation is one failed attempt, with a narrower
+            # diagnostic. It is neither a new attempt nor a successful empty page.
+            lesson["trial_issue"] = outcome
+            counts[outcome] = counts.get(outcome, 0) + 1
+            outcome = "failed"
+        elif outcome == "success":
+            lesson.pop("trial_issue", None)
     counts[outcome] = counts.get(outcome, 0) + 1
     if empty:
         counts["empty"] = counts.get("empty", 0) + 1
@@ -46,6 +59,8 @@ def project(lesson, *, topic=None, lease=None):
     for mode in MODES:
         stored = lesson.get("quality", {}).get(mode, {})
         counts = {name: stored.get(name, 0) for name in (*TERMINAL, "empty")}
+        if mode == "trial":
+            counts.update({name: stored[name] for name in TRIAL_ISSUES if stored.get(name)})
         counts["running"] = 0
         if pending.get("mode") == mode:
             counts["running" if owns(lease, topic, pending) else "unknown"] += 1

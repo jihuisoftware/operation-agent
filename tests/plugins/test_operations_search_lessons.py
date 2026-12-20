@@ -552,6 +552,33 @@ def test_revoked_lease_and_removed_website_reject_both_gate_and_cancellation(les
     assert call("status", site=page["id"])["rule"] is None
 
 
+def test_trial_feedback_counts_terminal_causes_once_and_preserves_them_only_for_that_version(lesson):
+    call, *_ = lesson
+    saved = call("save", revision=0, rule=RULE)
+    attempt = call("begin", revision=saved["revision"], mode="trial", keyword="没有")["attempt"]
+    empty = call("finish", revision=1, attempt=attempt, ids=[], code=400)
+    call("cancel", revision=1, attempt=attempt)
+    assert "没有找到结果" in empty["detail"]
+    first = call("begin", revision=1, mode="trial", keyword="红茶")["attempt"]
+    call("finish", revision=1, attempt=first, ids=["post_one", "post_two"])
+    next_attempt = call("begin", revision=2, mode="trial", keyword="绿茶")["attempt"]
+    duplicate = call("finish", revision=2, attempt=next_attempt, ids=["post_two", "post_one"], code=400)
+    assert "与第一次相同" in duplicate["detail"]
+    call("finish", revision=2, attempt=next_attempt, ids=["post_other"], code=400)
+    call("cancel", revision=2, attempt=next_attempt)
+    interrupted = call("begin", revision=2, mode="trial", keyword="花茶")["attempt"]
+    call("cancel", revision=2, attempt=interrupted, reason="failed")
+    trial = _quality(lesson)["trial"]
+    assert (trial["started"], trial["success"], trial["failed"], trial["empty"]) == (4, 1, 3, 0)
+    assert trial["no_results"] == trial["same_results"] == 1
+    assert call("status")["passes"] == 1
+    call("replace", revision=2, rule={**RULE, "layout": "region-list"})
+    assert not _quality(lesson)
+    previous = call("history")["history"][0]
+    assert previous["quality"]["trial"] == trial
+    assert all(word not in str(previous) for word in ("红茶", "绿茶", "post_one", "post_two", next_attempt))
+
+
 def test_quality_separates_trial_search_and_unconfirmed_work_without_replaying(lesson):
     import json
 
@@ -563,6 +590,7 @@ def test_quality_separates_trial_search_and_unconfirmed_work_without_replaying(l
     first = call("begin", revision=1, mode="trial", keyword="测试")["attempt"]
     live = _quality(lesson)["trial"]
     assert live["started"] == live["running"] == 1 and live["success"] == 0
+    call("cancel", revision=1, attempt=first, reason="no_results", code=400)
     call("finish", revision=1, attempt=first, ids=[], code=400)
     assert _quality(lesson)["trial"]["failed"] == 1
     call("cancel", revision=1, attempt=first, worker="other", code=400)
@@ -584,6 +612,7 @@ def test_quality_separates_trial_search_and_unconfirmed_work_without_replaying(l
         call("finish", revision=revision, attempt=attempt, ids=ids, code=400)
     stats = _quality(lesson)
     assert stats["trial"]["started"] == 3
+    assert stats["trial"]["no_results"] == 1 and "same_results" not in stats["trial"]
     assert stats["search"] == {"started": 6, "success": 2, "empty": 1, "paused": 1, "blocked": 1,
                                "unknown": 1, "running": 0, "failed": 1, "takeover": 0}
     assert call("status")["revision"] == revision

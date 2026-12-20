@@ -25,7 +25,7 @@
 | T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[双包窗口回读](../../evals/operations_platforms/README.md#两个轻量包交替启动)在同一临时配置中交替启动两个版本的 Electron 主窗口与包内后台，验证升级、回退、重新升级。[旧稿来源修复](../../evals/operations_platforms/upgrade_draft.py)保存一次，保留正文与有效来源，未产生交审和排期。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 覆盖安装、系统重启、正式发行包及系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [账号轮询矩阵](../../evals/operations_platforms/poll-results.json)覆盖 1、4、8 主题及 1、2、3 客户端。[轻量包 HTTP 验证](../../evals/operations_platforms/README.md#轻量包内的-http-轮询)中，三客户端轮询八主题，1,120 轮负载下其余七个主题各完成 70 条命令，最长等待八轮。 | 三台物理终端、跨主机网络、后台任务同时运行及长时间写锁争用。 |
-| T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
+| T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。搜索试跑的新反馈在生成期间到达时，过时的改排也不会写入。 | 实际业务中的建议有效性与纠正次数。 |
 | T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
 
@@ -50,6 +50,12 @@ T10–T12 已延伸到手动打开的公开详情页。[`9441363579` 测试包](
 结果区识别目前只接受固定的中、英、日、韩文区域标签。一个主区域内最多检查 16 个带标签的候选区域，目标区超过 256 个候选链接时停止，最多查看前 50 个链接并返回 5 个不同的公开作品编号。新版本支持直接标记和引用当前区域内唯一可见的纯文字标题。引用失效、标题重复或引用区外节点时停止。
 
 [推广标记检查](../../apps/desktop/src/plugins/operations/lesson-placement.ts)在读取链接前排除显式标记的广告、赞助或推荐卡片，含同一卡片上未单独标记的其他链接。六站各换词一次，只改变推广链接，后台均拒绝将其算作第二次成功。六组正文演练另检查推广编号不能取得示范许可，详情页临时标出推广时不生成预览。未标记的推荐仍可能混入，未知标记和真实网站待验证。标题引用与推广识别为 `9441363579` 构建后的新增能力。
+
+### 试跑反馈与今日安排
+
+六个合成站点均完成四次试跑。首次成功后，第二次只换推广链接，第三次网页明确显示没有结果，进度仍为 1/2。第四次获得不同作品后通过。改版后从[历史版本](../../evals/operations_platforms/search.mjs)读回四次试跑、两次成功、两次失败。失败中重复和无结果各计一次。验证后另有一次成功的空搜索。
+
+[接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 
 ## 三个客户端与八个主题的轮询
 

@@ -6,6 +6,7 @@ import json
 from ..business_run import active
 from ..outcomes import StageSkipped
 from ..policy import stored_policy
+from ..search_lesson_quality import TRIAL_ISSUES
 from ..session_authority import revision
 from ..web_control import account_state, scope_account
 
@@ -17,11 +18,14 @@ def _state(data):
         return "已停用"
     if not data.get("rule"):
         return "未示范"
+    if data.get("passes") != 2:
+        issue = TRIAL_ISSUES.get(data.get("trial_issue"))
+        return issue or "待验证"
     if article := data.get("article"):
         if article.get("blocked"):
             return "搜索已验证，正文版式已变化"
         return "搜索与正文已验证，逐次确认" if article.get("passes") == 2 else "搜索已验证，正文待验证"
-    return "已验证，逐次确认" if data.get("passes") == 2 else "待验证"
+    return "已验证，逐次确认"
 
 
 def _sites(db, slot, prefix):
@@ -68,7 +72,9 @@ def stamp(db, business):
     if not row:
         return ()
     slot = row[0]
-    changes = db.execute("""SELECT l.topic,l.site,l.revision FROM search_lessons l
+    # A rejected trial keeps its rule revision. Only a changed diagnostic
+    # affects today's plan, not another failed attempt or a live lease.
+    changes = db.execute("""SELECT l.topic,l.site,l.revision,json_extract(l.data,'$.trial_issue') FROM search_lessons l
         JOIN topics t ON t.id=l.topic WHERE l.account=? AND t.business_id=? AND t.archived=0
         ORDER BY l.topic,l.site""", (slot, business))
     return (_changes(db, slot, business, ""), _account(db, slot, ""),
@@ -89,7 +95,7 @@ class Limits:
         result = [text for text in (self.stopped, self.issue) if text]
         if self.lessons:
             counts = Counter(state for _, _, state in self.lessons)
-            items = "、".join(f"{name} {count} 个" for name, count in sorted(counts.items()))
+            items = "。".join(f"{count} 个平台{name}" for name, count in sorted(counts.items()))
             result.append(f"手动平台共 {len(self.lessons)} 个，{items}。搜索与正文读取均须用户逐次确认。")
         return result
 

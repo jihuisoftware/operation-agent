@@ -104,12 +104,12 @@ def _cleanup_key(lesson, body):
     return _digest(lesson["salt"], json.dumps([body["worker"], body["attempt"]]))
 
 
-def _finish(store, db, body, lesson, window):
+def _finish(store, db, body, lesson, window) -> str | None:
     pending = lesson.get("pending")
     if not pending and body["action"] == "cancel" and lesson.get("rejected_cleanup"):
         if lesson["rejected_cleanup"] == _cleanup_key(lesson, body):
             del lesson["rejected_cleanup"]
-            return False
+            return None
     if not pending or pending["id"] != body["attempt"]:
         raise ValueError("本次搜索已结束或已停用")
     if pending.get("detail") and body["action"] != "cancel":
@@ -130,10 +130,10 @@ def _finish(store, db, body, lesson, window):
             article_lessons.remember(store, db, lesson, pending, body["ids"])
     release_account(store, db, pending["id"], body["worker"])
     quality.complete(lesson, outcome, empty=outcome == "success" and body.get("ids") == [])
-    rejected = body["action"] == "finish" and outcome == "failed"
-    if rejected:
+    if outcome in quality.TRIAL_ISSUES:
         lesson["rejected_cleanup"] = _cleanup_key(lesson, body)
-    return rejected
+        return quality.TRIAL_ISSUES[outcome]
+    return None
 
 
 def _outcome(body, lesson, pending):
@@ -147,7 +147,7 @@ def _outcome(body, lesson, pending):
     if body["action"] == "suggest":
         _check_suggestion(body, pending["entry"])
         return "success"
-    return "success" if _record(lesson, body["ids"], pending) else "failed"
+    return _record(lesson, body["ids"], pending)
 
 
 def _check_suggestion(body, entry):
@@ -163,17 +163,19 @@ def _record(lesson, ids, pending):
             or len(set(ids)) != len(ids)):
         raise ValueError("结果标识无效")
     if lesson["passes"] == 2:
-        return True
+        return "success"
+    if not ids:
+        return "no_results"
     signature = _digest(lesson["salt"], json.dumps(sorted(ids)))
-    if not ids or signature == lesson.get("results"):
-        return False
+    if signature == lesson.get("results"):
+        return "same_results"
     lesson["passes"] += 1
     if lesson["passes"] == 1:
         lesson.update(word=pending["word"], results=signature)
     else:
         del lesson["word"], lesson["results"]
         lesson["verified_at"] = now_iso()
-    return True
+    return "success"
 
 
 def _change(store, db, body, lesson, window, key):
@@ -185,16 +187,16 @@ def _change(store, db, body, lesson, window, key):
         versions.forget(db, key)
         lesson.clear()
         lesson["passes"] = 0
-        return True, False
+        return True, None
     if action == "save":
         if lesson.get("rule") or lesson.get("suspended"):
             raise ValueError("已有规则，请在重新示范后确认修改")
         versions.require_idle(db, key, lesson)
         lesson.update(rule=versions.validate_rule(body["rule"]), salt=uuid.uuid4().hex, version=1)
-        return True, False
+        return True, None
     if action in ("replace", "restore"):
         versions.revise(db, key, body, lesson)
-        return True, False
+        return True, None
     previous = lesson["passes"]
     rejected = _finish(store, db, body, lesson, window)
     return action == "drift" or lesson["passes"] != previous, rejected
@@ -219,7 +221,7 @@ def _action(body):
 
 def request(store, body):
     action = _action(body)
-    rejected = False
+    rejected = None
     key = (store.scope["id"], body["account"], body["site"])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -256,7 +258,7 @@ def request(store, body):
     # A valid but unsuccessful trial is terminal. Commit the outcome and release
     # before reporting the negative result to the existing HTTP caller.
     if rejected:
-        raise ValueError("试跑需要非空且有变化的结果，请检查页面或更换关键词")
+        raise ValueError(rejected)
     return result
 
 

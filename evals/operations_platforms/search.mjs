@@ -132,7 +132,8 @@ try {
     const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
     assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])
     // A different ad beside the same organic result cannot earn a second pass.
-    await assert.rejects(service.search(rule, '咖啡'), /试跑需要非空且有变化的结果/)
+    await assert.rejects(service.search(rule, '咖啡'), /试跑结果与第一次相同/)
+    await assert.rejects(service.search(rule, '没有'), /试跑没有找到结果/)
     assert.equal((await service.api('status')).passes, 1)
     for (const [word, ids] of [[tea, ['post_tea']], ['没有', []]]) {
       const result = await service.search(rule, word)
@@ -155,6 +156,13 @@ try {
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })
     await service.replace(replacement.rule)
+    const [prior] = (await service.api('history')).history
+    const { trial, search } = prior.quality
+    assert.deepEqual([trial.started, trial.success, trial.failed, trial.no_results, trial.same_results], [4, 2, 2, 1, 1])
+    assert.equal(trial.empty, 0)
+    assert.equal(search.empty, 1)
+    assert.equal(search.success, 1)
+    assert.equal((await service.api('status')).passes, 0)
     for (const [word, ids] of [['清茶', ['post_tea']], ['手冲', ['post_coffee']]]) {
       assert.deepEqual((await service.search(replacement.rule, word)).ids, ids)
     }
@@ -166,7 +174,7 @@ try {
     })
     await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
     await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
-    assert.deepEqual(requests, [home, path, home, ...Array(9).fill(path)])
+    assert.deepEqual(requests, [home, path, home, ...Array(10).fill(path)])
     await service.close()
     service = undefined
     console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')

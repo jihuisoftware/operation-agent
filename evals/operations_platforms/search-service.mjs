@@ -89,7 +89,7 @@ export async function lessonService(reader, page) {
   }
   async function api(action, fields = {}) {
     const binding = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace'].includes(action) ? { session: sessionKey } : {}
-    const result = await send({ action, ...(action === 'status' ? {} : { revision }), ...binding, ...fields })
+    const result = await send({ action, ...(['status', 'history'].includes(action) ? {} : { revision }), ...binding, ...fields })
     if (result.origin) assert.equal(result.origin, page.origin)
     if (result.session) sessionKey = result.session
     revision = result.revision

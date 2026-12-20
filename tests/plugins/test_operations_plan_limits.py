@@ -128,6 +128,34 @@ def test_model_only_sees_aggregate_lesson_limits_and_cannot_grant_a_search(plan,
         assert not db.execute("SELECT 1 FROM commands").fetchone()
 
 
+def test_plan_shows_anonymous_trial_guidance_only_until_the_next_success(lesson):
+    call, directory, context, client, _, _ = lesson
+    path = "/api/plugins/operations/operator"
+    call("save", revision=0, rule=lessons.RULE)
+    before = client.get(path).json()["snapshot_version"]
+    for word in ("找不到", "稀有词"):
+        attempt = call("begin", revision=1, mode="trial", keyword=word)["attempt"]
+        call("finish", revision=1, attempt=attempt, ids=[], code=400)
+        changed = client.get(path, params={"since": before}).json()
+        if word == "找不到":
+            assert "1 个平台试跑没有找到结果，请换一个常见词" in str(changed["planning_limits"])
+            before = changed["snapshot_version"]
+        else:
+            assert changed["unchanged"]
+    first = call("begin", revision=1, mode="trial", keyword="红茶")["attempt"]
+    call("finish", revision=1, attempt=first, ids=["post_private"])
+    assert "试跑没有找到结果" not in str(limits(directory.store()))
+    attempt = call("begin", revision=2, mode="trial", keyword="绿茶")["attempt"]
+    call("finish", revision=2, attempt=attempt, ids=["post_private"], code=400)
+    guidance = str(limits(directory.store()))
+    assert "试跑结果与第一次相同" in guidance
+    assert all(value not in guidance for value in (context["site"], "post_private", "绿茶", "public.example.org"))
+    last = call("begin", revision=2, mode="trial", keyword="花茶")["attempt"]
+    call("finish", revision=2, attempt=last, ids=["post_different"])
+    corrected = str(limits(directory.store()))
+    assert "已验证，逐次确认" in corrected and "试跑结果" not in corrected
+
+
 def test_open_plan_refreshes_after_layout_drift_without_exposing_the_site(lesson):
     call, _, context, client, _, _ = lesson
     path = "/api/plugins/operations/operator"
@@ -169,7 +197,22 @@ def test_learning_question_commits_or_rolls_back_with_its_plan(plan, monkeypatch
     assert gaps() == 1 and cards(store)["topics"]["instruction"] == "补充豆种"
 
 
-@pytest.mark.parametrize("change", ["lesson", "login", "policy"])
+def reject_trial(store, lesson):
+    workspace_broker.poll(store.workspace, lesson["account"], "lesson", True, read_protocol=2)
+    context = {key: lesson[key] for key in ("account", "epoch", "site")}
+
+    def send(action, **fields):
+        return search_lessons.request(store, dict(**context, worker="lesson", action=action, **fields))
+
+    session = send("status")["session"]
+    attempt = send("begin", revision=1, mode="trial", keyword="测试词", guard_version=1, session=session)["attempt"]
+    for phase in ("navigate", "observe"):
+        send("gate", revision=1, attempt=attempt, phase=phase)
+    with pytest.raises(ValueError, match="没有找到结果"):
+        send("finish", revision=1, attempt=attempt, ids=[])
+
+
+@pytest.mark.parametrize("change", ["lesson", "login", "policy", "trial"])
 def test_revocation_while_generating_discards_the_plan_and_learning_gaps(plan, monkeypatch, change):
     store, day, _ = plan
     source(store, day)
@@ -184,6 +227,8 @@ def test_revocation_while_generating_discards_the_plan_and_learning_gaps(plan, m
         elif change == "login":
             login(store, "other")
             login(store)
+        elif change == "trial":
+            reject_trial(store, lesson)
         else:
             version, policy = store.policy()
             store.configure({**policy, "paused": True}, version)
