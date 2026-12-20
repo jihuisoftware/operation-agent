@@ -22,7 +22,7 @@
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。 | 已有写入流程改版后的完整恢复，不得以旧版只读许可升级为写权限。 |
 | T13 | [命令协议](../../tests/plugins/test_operations_execution_contract.py)与[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)覆盖旧命令、未知意图、只读限制及过期结果。 | 两套实装的旧新客户端与后端分别交叉协商。 |
 | T14 | [预算进程中断](../../evals/operations_platforms/budget-recovery.py)验证 3 个中断进程、迟到证据及 3 次重放。最后 4 次扣费，已知 42 Token，2 项不完整，1 项有价格。 | 服务商真实账单、实际模型缓存及等质量成本对照。 |
-| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[普通库回读](../../evals/operations_platforms/package_upgrade.py)另测升级与回退。源码加 `--comment-conflict` 验证同一许可的两个编号在旧版及返回新版后均未丢失、未再次派发。 | 真实旧安装包到新安装包、重启和系统级回滚。 |
+| T15 | [迁移与回退](../../evals/operations_platforms/portable-rollback.py)在首个库落盘后中断，恢复时保留 1 项未决且没有可执行命令。旧插件拒绝受保护的迁移目录。[普通库回读](../../evals/operations_platforms/package_upgrade.py)另测同一许可的两个评论编号均未丢失、未再次派发。[通知回退](../../evals/operations_platforms/upgrade_handover.py)验证交还手机后 v0.3.0 不会重新派发、开放旧重试或许可旧队列提交。 | 真实旧安装包到新安装包、重启和系统级回滚。回退前先交还手机。 |
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |

@@ -141,3 +141,40 @@ def test_check_started_before_takeover_cannot_enable_a_new_write(approved):
     with pytest.raises(messages.Conflict):
         decide(store, ident, "retry_review")
     assert not store.claim("web")
+
+
+def test_queued_read_cannot_run_after_another_phone_handover(approved):
+    store, ident = approved
+    handover(store)
+    decide(store, ident, "verify_review")
+    first = messages.detail(store, ident)["history"][-1]["command"]
+    handover(store)
+    assert store.claim("web") is None
+    view = messages.detail(store, ident)
+    assert view["phone_recheck"] and view["flow_state"] == "verify"
+    decide(store, ident, "verify_review")
+    fresh = store.claim("web")
+    assert fresh["payload"]["verify_only"] and fresh["id"] != first
+    assert not store.claim("web")
+
+
+def test_replayed_release_does_not_reopen_a_fresh_approval(approved):
+    store, ident = approved
+    pause = request(store)
+    phone_control.control(store.workspace, pause)
+    release = {"action": "release", "id": pause["id"]}
+    assert phone_control.control(store.workspace, release)["state"] == "released"
+    old = messages.detail(store, ident)
+    assert old["state"] == "review_verify"
+    login(store)
+    messages.read_items(store, "reply", "me", [{"id": "later", "text": "交还后"}],
+                        auto=False, day=local_day(store.policy()[1]))
+    second, = [item["id"] for item in messages.listing(store)["items"] if item["id"] != ident]
+    decide(store, second, "generate")
+    decide(store, second, "approve")
+    fresh = messages.detail(store, second)
+    assert phone_control.control(store.workspace, release)["state"] == "released"
+    assert messages.detail(store, ident)["revision"] == old["revision"]
+    assert messages.detail(store, second)["revision"] == fresh["revision"]
+    tick(store)
+    assert store.claim("web")["payload"]["message_id"] == second

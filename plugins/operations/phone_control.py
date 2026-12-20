@@ -135,6 +135,8 @@ def _inspect(directory, identity, release):
         state = _state(db, row["revision"], row["epoch"])
         if not release or state == "waiting":
             return state
+        from .message_review import hand_back
+        hand_back(db, row["revision"])
         db.execute("UPDATE phone_controls SET released=? WHERE id=?", (time.time(), identity))
         return "released"
 

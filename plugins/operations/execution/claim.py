@@ -37,12 +37,12 @@ def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发
         sync_actions(store, db)
 
 
-def _write_interlock(store, db, row, payload):
+def _handover_interlock(store, db, row, payload, intent):
     from ..phone_control import CHANGED, stale
     from ..portable_effects import check
 
     try:
-        if store.workspace and payload.get("target"):
+        if intent.may_submit and store.workspace and payload.get("target"):
             check(db, payload)
     except ValueError as exc:
         reason, code = str(exc), "TRANSFER_PENDING"
@@ -69,7 +69,7 @@ def _admit(store, db, row, payload, intent, version, cfg):
     if payload_cancelled(db, row):
         cancel_commands(db, payload["manual_run_id"])
         return False
-    if intent.may_submit and not _write_interlock(store, db, row, payload):
+    if (intent.may_submit or intent.name == "message.verify") and not _handover_interlock(store, db, row, payload, intent):
         return False
     if intent.bound_read:
         from .endpoints import validate_read

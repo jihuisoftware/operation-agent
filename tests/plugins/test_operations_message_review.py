@@ -53,7 +53,8 @@ def test_phone_control_returns_a_stale_unstarted_review_to_the_operator(tmp_path
                             account=scope["account"], epoch=scope["run_epoch"]))
     control(directory, {"action": "release", "id": token})
     assert store.claim("viewer") is None
-    assert messages.detail(store, ident)["state"] == "review_approved"
+    view = messages.detail(store, ident)
+    assert view["state"] == "review_verify" and view["phone_recheck"] and not view["can_retry"]
 
 
 def test_each_approved_step_gets_one_non_interchangeable_write_grant(tmp_path, monkeypatch):

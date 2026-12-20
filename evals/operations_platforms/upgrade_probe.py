@@ -189,6 +189,9 @@ def exercise(stage, current):
     if "--lesson-board" in sys.argv[3:]:
         from upgrade_lesson import exercise as lesson
         lesson(stage, workspaces.Workspaces, enforce)
+    if "--notification-handover" in sys.argv[3:]:
+        from upgrade_handover import exercise as handover
+        handover(stage, workspaces.Workspaces, enforce)
     print(stage, "ok", flush=True)
 
 

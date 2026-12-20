@@ -31,7 +31,7 @@ def runtime(app, commit):
     return paths
 
 
-def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False):
+def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=False, lesson=False, handover=False):
     if built_from is not None:
         enforce(app and re.fullmatch("[a-f0-9]{40}", built_from), "请为应用提供构建提交的完整编号")
     commit = subprocess.check_output(["git", "rev-parse", "--verify", (built_from or "HEAD") + "^{commit}"],
@@ -66,6 +66,8 @@ def run(root, app=None, built_from=None, *, conflict=False, due=False, samples=F
         options.append("--publication-samples")
     if lesson:
         options.append("--lesson-board")
+    if handover:
+        options.append("--notification-handover")
     for stage in ("seed", "upgrade", "rollback", "return"):
         subprocess.run([*python, "-B", str(Path(__file__).with_name("upgrade_probe.py")), stage, str(current), *options],
                        env=env, cwd=root, timeout=90, check=True)
@@ -80,8 +82,10 @@ if __name__ == "__main__":
     parser.add_argument("--due-publications", action="store_true", help="Check overdue schedules cancelled on rollback")
     parser.add_argument("--publication-samples", action="store_true", help="Check web measurements and phone share withdrawal")
     parser.add_argument("--lesson-board", action="store_true", help="Check cross-device recovery of a pending offline card")
+    parser.add_argument("--notification-handover", action="store_true", help="Check the legacy scheduler after hand-back")
     parser.add_argument("--built-from", help="Expected full build commit for a retained package, defaults to HEAD")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="operations-upgrade-") as folder:
         run(Path(folder).resolve(), args.app, args.built_from, conflict=args.comment_conflict,
-            due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board)
+            due=args.due_publications, samples=args.publication_samples, lesson=args.lesson_board,
+            handover=args.notification_handover)

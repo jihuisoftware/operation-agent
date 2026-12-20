@@ -25,6 +25,24 @@ DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reactio
 STAGES = ("question","tracking","generate", "review", "execute", "executing", "verify", "done")
 
 
+def hand_back(db, revision):
+    """Persist the verification gate in terms understood by pre-phone schedulers."""
+    from .message_storage import exists
+
+    if not exists(db, "inbound_messages"):
+        return
+    # The trailing event invalidates both a negative check and the command
+    # binding of an unclaimed request. Earlier per-step evidence stays intact.
+    at = now_iso()
+    db.execute("""
+        UPDATE inbound_messages SET status='review_verify', revision=revision+1, reason=?, updated=?,
+            history=json_insert(history,'$[#]',json_object('event','phone_handover','at',?,'text',?))
+        WHERE slot IN (SELECT slot FROM phone_control_slots WHERE revision=?)
+          AND action_id='' AND kind IN (SELECT value FROM json_each(?))
+          AND status IN ('review_approved','review_verify','review_queued')
+    """, (HANDOVER, at, at, HANDOVER, revision, json.dumps(SOURCES)))
+
+
 def display_state(kind, state, action_id):
     if kind == "reaction" or state == "archived":
         return None
