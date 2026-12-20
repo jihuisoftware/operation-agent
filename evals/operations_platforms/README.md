@@ -84,13 +84,14 @@ scripts/run_tests.sh tests/plugins/test_operations_budget_receipts.py tests/plug
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。前四条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。前五条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications --publication-samples
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --comment-conflict --due-publications --publication-samples --lesson-board
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -101,6 +102,8 @@ scripts/run_tests.sh tests/plugins/test_operations_budget_receipts.py tests/plug
 第三条命令还会用旧版写入一条已到期和一条未到期排期。新版确认前者离线未入队，再由旧版取消两条排期。重新升级后，原定日期有一条到期后取消，提前取消的排期不入统计，整个过程无发布动作和命令。仅在包含新排期统计的应用包上使用 `--due-publications`。
 
 第四条命令增加[两端读数回读](upgrade_samples.py)。独立业务中，合成作品只领取一次发布许可，再由原帖入口申请网页采样，另存两条手机分享并撤回其中一条。使用旧版回读后返回新版，网页 27 条评论和手机分享 31 条均须保留，缺失收藏不会补零，撤回过的 99 条不会恢复。不应有新的发布命令和扣次。测试包含第 3 版收件支持的桌面包时，在第四条命令末尾加 `--app` 及解压后的绝对路径。留存包还需传入 `--built-from` 和构建提交的完整编号。
+
+第五条命令增加[离线练习卡未决状态](upgrade_lesson.py)。同一教学站点下，两部合成设备各完成示范与独立试跑。第一部领取一次存卡许可，回执保存在单独的测试文件中。回退时卡片仍待核对。重新升级后拒绝其他设备代领、代核对和重复保存。只有原设备回执生效，回放两次仍只有一份许可和一份回执，释放原租约，不产生平台动作。这里验证插件持久化和回退，Android 应用的实际存卡及重启由[双机演练](android-lab/README.md#两部手机竞争同一张练习卡)另验。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 

@@ -1,0 +1,85 @@
+"""Offline bridge fixture. Keep a single pending lesson permit across an old-plugin read."""
+import json
+from pathlib import Path
+import uuid
+
+APP = {"package": "org.operations.lessonlab", "version": "2", "installer": "null", "digest": "e" * 64}
+
+
+def sample(index, phase="sample", nonce=None):
+    return dict(phase=phase, nonce=nonce or str(uuid.uuid4()), account="alpha", query=f"q{index}",
+                result="none" if phase == "armed" else f"item{index}",
+                draft="none" if phase == "armed" else f"title{index}")
+
+
+def call(store, base, operation, revision=None, data=None):
+    from plugins.operations.phone_lessons import handle
+    body = {**base, "action": operation}
+    if revision is not None:
+        body.update(revision=revision, app=APP, sample=data)
+    return handle(store, body)
+
+
+def teach(store, site, device, enforce):
+    base = dict(site=site, device=device, account=store.scope["account"], epoch=store.scope["run_epoch"])
+    call(store, base, "bind", 0, sample(0))
+    call(store, base, "sample", 1, sample(1))
+    trial = sample(2, "armed")
+    call(store, base, "begin", 2, trial)
+    verified = call(store, base, "finish", 3, sample(2, "receipt", trial["nonce"]))
+    enforce(verified["board"]["state"] == "ready" and verified["permission"] == "none", "教学试跑状态异常")
+    return base
+
+
+def prepare(store, enforce):
+    from plugins.operations.manual_platforms import change
+    page = change(store.workspace, dict(action="add_platform", business_id=store.scope["business_id"],
+                  account_id=store.scope["account"], name="本机练习", url="https://practice.example/"))["manual_platforms"][0]
+    owner, peer = (teach(store, page["id"], device * 64, enforce) for device in ("a", "b"))
+    ready = sample(2, "ready")
+    claimed = call(store, owner, "boardPhone", 4, ready)
+    guard = call(store, owner, "boardGuard", 4, {**ready, "claim": claimed["claim"]})
+    # This file emulates the original handset's local receipt, not a desktop retry.
+    receipt = {**ready, "phase": "saved", "permit": guard["permit"]["id"]}
+    Path("offline-receipt.json").write_text(json.dumps([owner, peer, receipt]))
+
+
+def reconcile(store, enforce):
+    owner, peer, receipt = json.loads(Path("offline-receipt.json").read_text())
+    for device in (owner, peer):
+        status = call(store, device, "status")
+        enforce(status["board"]["state"] == "pending" and status["board"]["owner"] == (device == owner),
+                "未决练习卡归属已变化")
+    for client, operation, data in ((peer, "boardReceipt", receipt), (peer, "boardWeb", sample(2, "ready")),
+                                    (owner, "boardPhone", sample(2, "ready"))):
+        try:
+            call(store, client, operation, 4, data)
+        except ValueError:
+            continue
+        raise RuntimeError("回退后接受了其他手机的回执或重复领取")
+    for _ in range(2):
+        enforce(call(store, owner, "boardReceipt", 4, dict(receipt))["board"]["state"] == "saved",
+                "无法重复核对原设备存卡回执")
+    enforce(call(store, peer, "status")["board"]["state"] == "saved", "另一端没有看到保存结果")
+
+
+def exercise(stage, workspace, enforce):
+    if stage == "seed":
+        return
+    store = workspace(Path.cwd() / "lesson-ownership").store()
+    if stage == "upgrade":
+        prepare(store, enforce)
+    if stage == "return":
+        reconcile(store, enforce)
+    with store.connection() as db:
+        saved = int(stage == "return")
+        enforce(tuple(db.execute("SELECT count(*),count(saved) FROM directory.lesson_board").fetchone()) == (1, saved),
+                "练习卡数量或状态已变化")
+        enforce(db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1, "练习卡写许可不唯一")
+        enforce(db.execute("SELECT count(*) FROM write_receipts").fetchone()[0] == saved, "回执重复或丢失")
+        enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands").fetchone(),
+                "离线练习错误地创建了外部操作")
+        if saved:
+            enforce(not db.execute("SELECT 1 FROM directory.principal_leases UNION ALL SELECT 1 FROM operator.submissions").fetchone(),
+                    "练习卡仍占用账号")
+            print("lesson card remained pending across rollback, original phone only, one permit and one receipt")
