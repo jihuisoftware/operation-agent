@@ -6,6 +6,7 @@ import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePh
 import { assetInput, copyHistory, type ExportReview, locationOf, transferAsset } from './android-export'
 import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
 import { recoveries, recoverySites } from './android-lesson-recovery'
+import { type MetricsReview, phoneMetrics } from './android-metrics'
 import { phoneReference, type ReferenceReview } from './android-reference'
 import { usbAdb, type UsbTransport } from './android-usb-adb'
 import { type CopyAction, type UsbChoice, UsbError, type UsbPhone, type UsbReply, type UsbRequest } from './android-usb-types'
@@ -31,6 +32,7 @@ interface Session {
 }
 
 export interface UsbCaller {
+  confirmMetrics?: (review: MetricsReview, signal: AbortSignal) => Promise<boolean>
   confirmArticle?: (review: ArticleReview, signal: AbortSignal) => Promise<boolean>
   confirmReference?: (review: ReferenceReview, signal: AbortSignal) => Promise<boolean>
   confirmLesson?: (review: LessonReview, signal: AbortSignal) => Promise<boolean>
@@ -99,7 +101,7 @@ function ticketRequest(body: Record<string, unknown>, action: unknown, size: num
   profile: string, connectionId: 'local'): UsbRequest | null {
   if (size === 6) {return scopedRequest(body, action, ticket, profile, connectionId)}
 
-  if ((action === 'pause' || action === 'reference') && size === 5) {
+  if ((action === 'pause' || action === 'reference' || action === 'metrics') && size === 5) {
     const scope = controlScope(body.scope)
 
     return scope && { action, profile, connectionId, ticket, scope }
@@ -357,6 +359,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (request.action === 'reference') { return phoneReference(ctx) }
 
+    if (request.action === 'metrics') { return phoneMetrics(ctx) }
+
     if (request.action === 'article' && request.site) { return phoneArticle(ctx, request.site) }
 
     if (request.action === 'recoveries' && request.sites) { return recoveries(ctx, request.sites) }
@@ -390,7 +394,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return manual(caller, request, session, signal)
     }
 
-    if (['lesson', 'recoveries', 'reference', 'article'].includes(request.action)) { return appAction(caller, request, session, signal) }
+    if (['lesson', 'recoveries', 'reference', 'article', 'metrics'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
     if (request.action === 'verify' || copyAction(request.action)) {
       if (!registry || (request.action !== 'verify' && !request.asset)) { throw new UsbError(invalid) }

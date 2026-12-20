@@ -1,3 +1,4 @@
+import { parseMetrics } from './android-metrics'
 import type { Run, UsbTransport } from './android-usb-adb'
 import { UsbError } from './android-usb-types'
 
@@ -30,6 +31,9 @@ export function phoneLessonReader(run: Run) {
   }
 
   return {
+    async metrics(device: UsbTransport, signal: AbortSignal) {
+      return parseMetrics(await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/metrics'], 512))
+    },
     async article(device: UsbTransport, signal: AbortSignal) {
       const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/article'], 512)
       const match = /^Row: 0 reference=a1\.([a-f0-9-]{36})\.([0-9a-f]{64})\.(article|post|item|note|story|docs|p)\.([0-9a-f]{64})$/.exec(value)

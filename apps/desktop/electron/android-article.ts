@@ -41,8 +41,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || initial.app.version !== '2') {
-    throw new UsbError('请把单个公开文章网址分享给第 2 版「营运收件」，并保持该应用在前台。')
+  if (initial.app.package !== 'org.operations.inbox' || !['2', '3'].includes(initial.app.version)) {
+    throw new UsbError('请把单个公开文章网址分享给第 2 或第 3 版「营运收件」，并保持该应用在前台。')
   }
 
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })

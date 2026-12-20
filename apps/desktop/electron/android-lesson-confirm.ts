@@ -6,6 +6,7 @@ import { type BrowserWindow, dialog } from 'electron'
 import type { ArticleReview } from './android-article'
 import type { LessonReview } from './android-lesson'
 import { lab } from './android-lesson-adb'
+import type { MetricsReview } from './android-metrics'
 import type { ReferenceReview } from './android-reference'
 import { UsbError } from './android-usb-types'
 
@@ -104,6 +105,31 @@ export async function confirmArticle(win: BrowserWindow, profile: string, review
   })
 
   if (result.response !== 1 || signal.aborted) {return false}
+
+  return !review.pin || verifyApk(win, '营运收件', review.digest, signal)
+}
+
+export async function confirmMetrics(win: BrowserWindow, profile: string, review: MetricsReview, signal: AbortSignal) {
+  const target = review.saving
+  const sample = target?.sample
+
+  const details = target && sample ? [
+    target.topic + ' · 发布账号 ' + target.principal, '笔记 ' + sample.note,
+    '点赞 ' + (sample.counts.likes ?? '未提供') + ' · 收藏 ' + (sample.counts.saves ?? '未提供') + ' · 评论 ' + (sample.counts.comments ?? '未提供'),
+    '采样时间 ' + (sample.observed_ms ? new Date(sample.observed_ms).toLocaleString('zh-CN') : '未注明'),
+    '手机接收时间 ' + new Date(sample.shared_ms).toLocaleString('zh-CN'),
+    '分享文本未经平台验证。仅保存在本地原帖记录，供人工对照，不计入网页统计。'
+  ] : ['仅读取「营运收件」本次展示的作品编号、计数、时间和事件编号。不会打开链接、读取通知栏或发送内容。']
+
+  const result = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '手机分享计数',
+    message: target ? '保存这份手机分享供对照？' : '核对手机展示的作品计数？',
+    detail: [review.phone + ' · 配置 ' + profile, ...details,
+      ...(review.pin ? ['需选择与手机一致的可信收件 APK。'] : [])].join('\n'),
+    buttons: ['取消', target ? '确认保存' : '读取一次'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  if (result.response !== 1 || signal.aborted) { return false }
 
   return !review.pin || verifyApk(win, '营运收件', review.digest, signal)
 }

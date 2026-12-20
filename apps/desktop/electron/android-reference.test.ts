@@ -27,6 +27,7 @@ async function fixture(article = false) {
   const state = {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
+    counters: '0.x.14', shared: Date.now(),
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
   }
 
@@ -54,6 +55,14 @@ async function fixture(article = false) {
 
     if (args[3] === 'sha256sum') { return Buffer.from(state.digest + '  ' + file) }
 
+    if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/metrics') {
+      state.queries++
+      const result = Buffer.from(`Row: 0 reference=m1.${state.event}.${'a'.repeat(24)}.${state.shared}.x.${state.counters}.${state.queries}`)
+      buffers.push(result)
+
+      return result
+    }
+
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/article') {
       state.queries++
       const result = Buffer.from('Row: 0 reference=a1.' + state.event + '.' + hash(origin) + '.post.' + state.address)
@@ -74,6 +83,12 @@ async function fixture(article = false) {
   }
 
   const dispatch = vi.fn<NonNullable<UsbCaller['dispatch']>>(async request => {
+    if (request.path.includes('/phone-metrics?')) {
+      return request.body?.action === 'prepare'
+        ? { binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
+        : { state: 'saved' }
+    }
+
     if (article && request.body?.action === 'prepare') { return { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' } }
 
     if (request.body?.action === 'prepare') { return { principal: 'owner', version: 3 } }
@@ -84,7 +99,8 @@ async function fixture(article = false) {
   const confirmReference = vi.fn<NonNullable<UsbCaller['confirmReference']>>(async () => true)
   const manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => path.join(dir, 'phones.json')))
   const confirmArticle = vi.fn(async () => true)
-  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle }
+  const confirmMetrics = vi.fn(async () => true)
+  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle, confirmMetrics }
   const list = await manager.invoke(caller, { ...base, action: 'list' })
 
   if (list.kind !== 'devices') { throw new Error('no device') }
@@ -94,8 +110,46 @@ async function fixture(article = false) {
 
   const share = () => manager.invoke(caller, { action: 'article', ...base, ticket, scope, site })
 
-  return { state, receive, share, confirmArticle, confirmReference, buffers, dispatch }
+  const metrics = () => manager.invoke(caller, { action: 'metrics', ...base, ticket, scope })
+
+  return { state, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
+
+it('rechecks phone counters after native confirmation and only sends the reviewed values locally', async () => {
+  const { state, metrics, confirmMetrics, dispatch, buffers } = await fixture()
+  state.version = '3'
+  expect((await metrics()).kind).toBe('reference')
+  expect(confirmMetrics).toHaveBeenCalledTimes(2)
+  expect(state.queries).toBe(2)
+  expect(dispatch.mock.calls[0][0].body).not.toHaveProperty('counts')
+  expect(dispatch.mock.calls[1][0].body).toMatchObject({ action: 'receive', counts: { likes: 0, comments: 14 },
+    observed_ms: null, shared_ms: state.shared, age_ms: 2, note: 'a'.repeat(24) })
+  expect(JSON.stringify(dispatch.mock.calls)).not.toContain(state.serial)
+  expect(buffers.every(buffer => buffer.every(byte => !byte))).toBe(true)
+})
+
+it.each(['changed', 'cancelled', 'invalid', 'old', 'clock'])('discards %s phone counts', async mode => {
+  const { state, metrics, confirmMetrics, dispatch } = await fixture()
+  state.version = mode === 'old' ? '2' : '3'
+
+  if (mode === 'invalid') { state.counters = '1.5万.x.14' }
+
+  if (mode === 'clock') { state.shared -= 120000 }
+  confirmMetrics.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+    if (mode === 'changed') { state.counters = '0.x.99' }
+
+    return mode !== 'cancelled'
+  })
+  expect((await metrics()).kind).toBe(mode === 'cancelled' ? 'reference' : 'error')
+  expect(dispatch.mock.calls.every(([req]) => req.body?.action !== 'receive')).toBe(true)
+})
+
+it('refuses counters and URLs supplied over the renderer bridge', () => {
+  const request = { ...base, action: 'metrics', scope, ticket: randomUUID() }
+  expect(usbRequest(request)).toEqual(request)
+  expect(usbRequest({ ...request, counts: { likes: 6 } })).toBeNull()
+  expect(usbRequest({ ...request, url: 'https://example.org' })).toBeNull()
+})
 
 it('takes the article digest only from a verified provider, never from renderer input', async () => {
   const request = { ...base, ticket: randomUUID(), action: 'article', scope, site }

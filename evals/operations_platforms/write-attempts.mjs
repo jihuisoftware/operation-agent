@@ -207,7 +207,7 @@ async function race(loss, kind = 'publish') {
         publication: { execution: 'verified', platform: 'published', content: 'matched' } }
       await ack(proof)
       await ack(proof)
-      await measurePublished(send, account, worker, action, proof)
+      await measurePublished(send, account, worker, action, proof, home)
       assert.deepEqual(await send({ inspect: true }), { ...uncertain, state: 'published', receipts: 2 })
     }
     execution.finish()
@@ -220,7 +220,7 @@ async function race(loss, kind = 'publish') {
   }
 }
 
-async function measurePublished(send, account, worker, action, proof) {
+async function measurePublished(send, account, worker, action, proof, home) {
   const request = { path: '/actions/' + action + '/sample', body: { note_id: proof.note_id } }
   for (let n = 0; n < 2; n++) assert.equal((await send(request))[0], 200)
   const [status, reply] = await send({ path: '/workspaces/worker/poll', body: {
@@ -256,6 +256,11 @@ async function measurePublished(send, account, worker, action, proof) {
     assert.deepEqual(web_metrics.samples[0].counts, result.counts)
     assert.doesNotMatch(JSON.stringify(web_metrics), /private|endpoint|account_id/)
     console.log('published note: one read, one sample, exact zero retained, rounded counter omitted')
+    const phone = process.argv.indexOf('--phone-metrics')
+    if (phone > 0) {
+      const { comparePhone } = await import('./android-lab/metrics.mjs')
+      await comparePhone({ sdk: process.argv[phone + 1], apk: process.argv[phone + 2], home, send, action, command })
+    }
   } finally {
     execution.finish()
     window.close()

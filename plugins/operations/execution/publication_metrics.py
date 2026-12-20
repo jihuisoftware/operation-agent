@@ -43,7 +43,7 @@ def _target(db, identity):
     return note, action["account_id"]
 
 
-def _payload(store, db, identity, version, policy):
+def binding(store, db, identity, version, policy):
     from .. import business_run, execution_pause, phone_control, web_control
     if not store.workspace or not business_run.active(store, db):
         raise ValueError("请在运行中的原业务采样")
@@ -81,7 +81,7 @@ def request(store, identity, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-        payload = _payload(store, db, identity, version, json.loads(raw))
+        payload = binding(store, db, identity, version, json.loads(raw))
         if body != {"note_id": payload["note_id"]}:
             raise ValueError(INVALID)
         latest = _latest(db, identity, payload["note_id"])
@@ -103,7 +103,7 @@ def request(store, identity, body):
 def validate(store, db, command, payload, version, policy):
     row = db.execute("SELECT action_id,note FROM publication_samples WHERE command_id=?", (command,)).fetchone()
     if (not row or row["note"] != payload.get("note_id")
-            or payload != _payload(store, db, row["action_id"], version, policy)):
+            or payload != binding(store, db, row["action_id"], version, policy)):
         raise ValueError(INVALID)
 
 
@@ -145,7 +145,8 @@ def readings(store, start, end):
     return result
 
 
-def view(db, identity):
+def view(store, db, identity):
+    from . import phone_metrics
     target = _target(db, identity)
     if not target:
         return None
@@ -158,6 +159,6 @@ def view(db, identity):
         status = "measured" if latest["counters"] else "unavailable"
     rows = db.execute("""SELECT observed,received,counters FROM publication_samples
         WHERE action_id=? AND note=? AND observed IS NOT NULL ORDER BY rowid DESC LIMIT 2""", (identity, note))
-    return {"note_id": note, "status": status, "samples": [
+    return {"note_id": note, "status": status, "phone_shares": phone_metrics.view(store, db, identity, note), "samples": [
         {"surface": "web", "note_id": note, "observed_at": row["observed"], "received_at": row["received"],
          "counts": json.loads(row["counters"])} for row in rows]}

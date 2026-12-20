@@ -105,6 +105,31 @@ it('binds a lesson to the selected site and offers only verification after a mis
   })
 })
 
+it('sends only the connected phone ticket and active topic when reading shared post counters', async () => {
+  const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
+
+  const invoke = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'list') { return { kind: 'devices', devices: [{ ...phone, state: 'device' }] } }
+
+    if (action === 'open') { return { kind: 'connected', phone } }
+
+    if (action === 'metrics') { return { kind: 'reference', message: '已登记一次' } }
+
+    return { kind: 'closed' }
+  })
+
+  vi.stubGlobal('hermesDesktop', { androidUsb: { invoke } })
+  setup('https://example.org', true)
+  fireEvent.click(await screen.findByText('连接手机'))
+  fireEvent.click(await screen.findByText('检查 USB 设备'))
+  fireEvent.click(await screen.findByText('只读连接'))
+  fireEvent.click(await screen.findByText('接收手机作品计数'))
+  fireEvent.click(screen.getByRole('button', { name: '核对本条计数' }))
+  await screen.findByText('已登记一次')
+  expect(invoke).toHaveBeenLastCalledWith({ action: 'metrics', connectionId: 'local', profile: 'one',
+    scope: { business: 'b', topic: 't', account: 'a', epoch: 7 }, ticket: 'current' })
+})
+
 it('asks the host to read an article only for a selected site without sending a URL from the renderer', async () => {
   const phone = { name: 'USB', ticket: 'current', apiLevel: 35 }
 

@@ -22,6 +22,33 @@ const detail = {
   manual_history: [{ id: 'human', actor: '本机操作员', at: '2026-11-01T10:00:00Z', state: 'published', evidence: '人工核对证据', previous_result: { url: 'https://example.org/note' } }]
 }
 
+it('keeps phone shares separate from web counts and withdraws just the selected share', async () => {
+  const observed_at = '2026-12-19T08:20:00Z'
+
+  const share = { id: 's1', phone: 1, source: 'share', shared_at: observed_at, observed_at: null,
+    received_at: observed_at, counts: { comments: 14, likes: 0 } }
+
+  const rest = vi.fn(async (path: string) => {
+    if (path.endsWith('/withdraw-sample')) { return { result: { state: 'withdrawn' } } }
+
+    return { ...detail, state: 'published', web_metrics: { note_id: 'a'.repeat(24), status: 'measured',
+      samples: [{ observed_at, counts: { comments: 12 } }], phone_shares: [share] } }
+  })
+
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={async () => {}}
+    row={{ id: 'post', kind: 'publish', state: 'published', result: '{}' }} />)
+  await screen.findByText(/手机 1 · 分享计数/)
+  expect(screen.getByText(/采样时间未注明/)).toBeTruthy()
+  expect(screen.getByText(/评论 12/)).toBeTruthy()
+  expect(screen.getByText(/评论 14/)).toBeTruthy()
+  expect(screen.queryByText(/评论 26/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '撤回这条分享' }))
+  expect(rest.mock.calls.every(([path]) => path.endsWith('/detail'))).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '确认撤回' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/actions/post/withdraw-sample',
+    { method: 'POST', owner: { connectionId: 'local', profile: 'work' }, body: { id: 's1' } }))
+})
+
 it('samples a published note once and distinguishes an unavailable counter from a visible zero', async () => {
   const note_id = 'a'.repeat(24)
   let pending = false

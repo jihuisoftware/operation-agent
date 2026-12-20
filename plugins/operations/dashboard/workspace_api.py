@@ -265,6 +265,17 @@ def search_lesson(request: Request, body: dict):
     return checked(lambda: handle(Store(), body))
 
 
+@router.post('/workspaces/phone-metrics')
+def phone_metrics(request: Request, body: dict):
+    from ..execution.phone_metrics import handle
+    from ..store import Store
+    from .request_errors import checked
+
+    if not request.query_params.get("business_id") or not request.query_params.get("topic_id"):
+        raise HTTPException(400, "请选择手机读数所属的业务和主题")
+    return checked(lambda: handle(Store(), body))
+
+
 @router.post('/workspaces/phone-articles')
 def phone_articles(request: Request, body: dict):
     from ..phone_articles import handle

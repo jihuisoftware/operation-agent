@@ -79,7 +79,7 @@ export interface PhoneLessonState {
 }
 
 export type CopyAction = 'export' | 'copies' | 'recheckCopy'
-export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article' | 'metrics'
 
 export interface UsbRequest {
   action: UsbAction

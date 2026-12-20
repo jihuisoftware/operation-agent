@@ -242,6 +242,9 @@ def purge_topic(directory, db, topic):
                 "business_datasets",
                 "business_rows",
                 "business_uploads",
+                # Kept publication actions are duplicate guards, not permission to retain samples.
+                "publication_samples",
+                "retired_publications",
             ):
                 if child.execute(
                     "SELECT 1 FROM sqlite_master WHERE name=?", (table,)
@@ -250,6 +253,7 @@ def purge_topic(directory, db, topic):
             child.execute("DELETE FROM actions WHERE kind!='publish'")
             child.execute("DELETE FROM settings")
     key = topic["id"]
+    db.execute("DELETE FROM phone_metric_shares WHERE topic=?", (key,))
     db.execute("DELETE FROM topic_chats WHERE topic_id=?", (key,))
     db.execute("DELETE FROM assistant_aliases WHERE topic_id=?", (key,))
     db.execute("DELETE FROM business_files WHERE topic=?", (key,))

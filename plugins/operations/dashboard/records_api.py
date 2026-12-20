@@ -45,12 +45,13 @@ def record(kind: str, body: dict):
 
 @router.post("/actions/{identity}/{operation}")
 def manage_action(identity: str, operation: str, body: dict | None = None):
-    from ..execution import publication_metrics
+    from ..execution import phone_metrics, publication_metrics
     store = Store()
     # `retry`/`cancel` carry no fields: an absent body must not be a 422 before the
     # operation check, or the button fails with Pydantic's `loc: ["body"]` error.
     body = body or {}
     handlers = {
+        "withdraw-sample": lambda: phone_metrics.withdraw(store, identity, body),
         "sample": lambda: publication_metrics.request(store, identity, body),
         "resolve": lambda: service.resolve_action(store, identity, body["state"], body["evidence"]),
         "retry": lambda: service.retry_action(store, identity),

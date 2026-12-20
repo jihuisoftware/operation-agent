@@ -8,9 +8,9 @@ import time
 import uuid
 
 from ..worker_heartbeat import HEARTBEAT_SECONDS
-from . import publication_metrics
+from . import phone_metrics, publication_metrics
 
-DIRECTORY_SCHEMA = """
+DIRECTORY_SCHEMA = phone_metrics.SCHEMA + """
 CREATE TABLE IF NOT EXISTS read_endpoints(
     id TEXT PRIMARY KEY, account TEXT NOT NULL, worker TEXT NOT NULL,
     business TEXT NOT NULL, epoch INTEGER NOT NULL, generation INTEGER NOT NULL,

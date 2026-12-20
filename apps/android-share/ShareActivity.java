@@ -35,6 +35,7 @@ public final class ShareActivity extends Activity {
     private EditText account, post, comment;
     private TextView status, heading, help, privacy;
     private String article;
+    private SharedCounts counts;
     private Button share;
     private String record;
     private long deadline;
@@ -108,6 +109,12 @@ public final class ShareActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(intent.getAction()) || !"text/plain".equals(intent.getType())) return;
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (text != null && text.length() <= 4096) {
+            counts = SharedCounts.parse(text);
+            if (counts != null) {
+                showMode();
+                status.setText("请先核对编号和计数。分享文本无法证明平台账号身份。");
+                return;
+            }
             String single = text.trim();
             if (single.length() <= 400 && ARTICLE.matcher(single).matches()) {
                 article = single;
@@ -137,7 +144,7 @@ public final class ShareActivity extends Activity {
         boolean linking = article != null;
         heading.setText(linking ? "公开文章 · 核对网址" : "小红书 · 公开评论");
         help.setText(linking ? article : "请核对收件账号和笔记编号。没有评论编号时只登记人工线索。不要填写密码、验证码、私信或分享口令。");
-        int visibility = linking ? View.GONE : View.VISIBLE;
+        int visibility = linking || counts != null ? View.GONE : View.VISIBLE;
         account.setVisibility(visibility);
         post.setVisibility(visibility);
         comment.setVisibility(visibility);
@@ -145,6 +152,12 @@ public final class ShareActivity extends Activity {
         privacy.setText(linking
             ? "已获调试授权的电脑可以在 90 秒内读取站点及网址摘要、路径类型和本次编号。不会打开链接或读取正文。"
             : "仅在当前页面开放 90 秒。获调试授权的电脑可读取这三个编号。回到后台会停止共享，应用不会上传或回复。");
+        if (counts != null) {
+            heading.setText("小红书 · 分享作品计数");
+            help.setText(counts.preview());
+            share.setText("允许电脑核对作品计数");
+            privacy.setText("仅在前台开放 90 秒。已获调试授权的电脑可读取编号、计数、时间和本次事件编号。不会打开链接或传输分享原文。");
+        }
     }
 
     private static String digest(String value) {
@@ -160,6 +173,10 @@ public final class ShareActivity extends Activity {
 
     private void expose() {
         if (!ready() || record != null) return;
+        if (counts != null) {
+            display(counts.encode(UUID.randomUUID().toString()));
+            return;
+        }
         if (article != null) {
             Matcher match = ARTICLE.matcher(article);
             if (!match.matches()) return;
@@ -199,6 +216,7 @@ public final class ShareActivity extends Activity {
         status.removeCallbacks(expire);
         record = null;
         article = null;
+        counts = null;
         showMode();
         editable(true);
         account.setText("");
@@ -207,9 +225,10 @@ public final class ShareActivity extends Activity {
         status.setText("未共享");
     }
 
-    String snapshot(boolean wantArticle) {
-        return ready() && record != null && wantArticle == (article != null)
-            && SystemClock.elapsedRealtime() < deadline ? record : "closed";
+    String snapshot(String route) {
+        if (!ready() || record == null || SystemClock.elapsedRealtime() >= deadline) return "closed";
+        if (counts != null) return route.equals("metrics") ? counts.snapshot(record) : "closed";
+        return route.equals(article == null ? "current" : "article") ? record : "closed";
     }
 
     @Override protected void onResume() {

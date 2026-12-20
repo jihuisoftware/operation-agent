@@ -26,7 +26,7 @@
 | T16 | [固定会话](../../tests/plugins/test_operations_session_authority.py)验证模型切换不重写原前缀，撤权、关闭和登录切回后旧调用失效。 | 真实服务商缓存命中和计费。 |
 | T17 | [轮询对照](../../evals/operations_platforms/poll-results.json)及[公平性测试](../../tests/plugins/test_operations_poll_fairness.py)覆盖 1、4、8 主题和 1、2、3 客户端，记录等待和资源开销。 | 真实三终端、完整 HTTP 路径、长期饥饿和写锁表现。 |
 | T18 | [改排边界](../../tests/plugins/test_operations_plan_limits.py)验证停运跳过、账号与技能缺口、过期结果作废、学习问题与改排一起回滚。 | 实际业务中的建议有效性与纠正次数。 |
-| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[原帖只读采样](../../tests/plugins/test_operations_publication_metrics.py)在已核对的小红书发布记录上由用户发起。离线 Chrome 与[私有路由联测](../../evals/operations_platforms/write-attempts.mjs)保留精确零值，略过缩写和歧义读数，重复回执只计一份。网页累计值单列，不充当新增。 | 合成页面与合成账号，实际平台布局、受限链接、手机 App 自动采样、跨端时钟与指标口径仍待验。 |
+| T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
 
 ## 构建后追加的正文教学验收
@@ -43,6 +43,10 @@
 已验证的只是公开网址关联，不能推断手机看到的正文版本、第三方应用登录身份或真实提交结果。多部实体手机、不同厂商系统、USB 与无线网络切换及真实平台仍待验。下方 `66642a3264` 安装包不包含这次新增的文章入口。
 
 ## 本机打包与升级
+
+### Android 收件 0.3 测试包
+
+本地 `apps/desktop/release/android-share-0.3-local/share.apk`，16,801 字节，SHA-256 `d39d6bbb37a792f9004f5c11d68c83386b9129b60aff83d31eb833fa11456671`。仅临时签名，未公开分发。安装在专用 Android 11 ATD 模拟器，应用身份、前台、系统分享、内容提供程序和业务库均实际核验。USB 枚举、原生弹窗确认及分享内容是测试输入。另测旧评论与文章分享均通过。需配套支持第 3 版的桌面端，`4b745d0661` 及更早的测试包没有作品计数入口。
 
 ### 含主动评论核对与冲突处理的本地测试包
 
@@ -83,7 +87,7 @@
 
 ## 记录方法与门槛
 
-- [后端与桌面交接](../handoffs/2026-12-19-operations-v1.md)按批次列出提交、回归范围和回退条件。网页采样批次覆盖 160 个后端及验收文件的 1,341 项和 111 个桌面相关文件的 996 项。打包工具单测此前另有 43 项通过和 2 项非本机平台跳过。
+- [后端与桌面交接](../handoffs/2026-12-19-operations-v1.md)按批次列出提交、回归范围和回退条件。手机分享计数批次覆盖 161 个后端及验收文件的 1,361 项和 111 个桌面相关文件的 1,005 项。打包工具单测此前另有 43 项通过和 2 项非本机平台跳过。
 - [隔离运行与对账](../../evals/operations_platforms/README.md)给出浏览器、USB、Wi-Fi、预算、迁移、异常回执和持续运行的复现步骤。连续运行以 `04937d21fd` 的插件快照为准。首轮北京时间 12 月 20 日 05:05:26，至少到 12 月 27 日同一时刻才能复核 168 小时。运行完成前不得勾选。该进程不覆盖之后的统计、打包或界面变更。
 - [动作统计](../../plugins/operations/execution/quality.py)按已领取动作计算确认率，[通知统计](../../plugins/operations/execution/notification_quality.py)按已批准并发起执行的步骤归因。[到期排期](../../plugins/operations/execution/publication_due.py)另按小红书图文原定发布日期统计全部到期和已入队两个分母，包含离线未领取和到期后取消。安全拦截与接管信号单列。已用[四进程演练](../../evals/operations_platforms/upgrade_probe.py)验证旧插件取消排期、再升级后原到期记录保留且无重复派发。历史上被旧版覆盖的排期无法补录。目前不能用入队代替所有平台的执行条件判断，仍需其他动作的到期记录和真实试点才能验收 95% 目标。出现重复提交、越权或跨配置泄露时应停止受影响能力，保存原始凭据并人工核对。
 - 新一轮真实验收需另记平台、客户端版本、设备与系统版本、业务范围、审批依据、动作与尝试编号、许可、终端实际接收次数、回执、扣费、核对时延和回滚结果。仅保存脱敏证据，不能将模拟服务接收数标为真实平台回执。

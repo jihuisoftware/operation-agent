@@ -103,7 +103,7 @@ def detail(store, identity):
         pending_comment = row["kind"] == "comment" and row["state"] in {"unknown", "submitted"}
         can_check_comment = pending_comment and baseline(db, row) is not None
         attempts = write_history(db, identity)
-        samples = web_metrics(db, identity) if row["kind"] == "publish" else None
+        samples = web_metrics(store, db, identity) if row["kind"] == "publish" else None
         from .publication_attempts import retryable
         can_retry = row['kind'] == 'publish' and row['state'] != 'confirmed_not_published' and retryable(db, dict(row), operator=True)
     explanation = comment_issue(tracking, can_check_comment) if pending_comment else issue(dict(row))
