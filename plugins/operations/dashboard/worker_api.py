@@ -1,20 +1,22 @@
 """Desktop worker commands, takeover and platform observations."""
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from ..store import Store
+from ..workspaces import ACTIVE_SCOPE, Workspaces
 from .request_errors import checked
+from .workspace_api import scope_dependency
 
 router = APIRouter()
 
 
 @router.post("/worker/poll")
-def poll(body: dict):
+def poll(body: dict, directory: Workspaces = Depends(scope_dependency)):
     worker = str(body.get("worker", ""))
     if not 1 <= len(worker) <= 128:
         raise HTTPException(400, "执行者标识无效")
-    store = Store()
+    store = directory.store(*ACTIVE_SCOPE.get())
     from plugins.operations.web_control import state as control_state, validate_intent
     intent = checked(lambda: validate_intent(body.get('takeover')))
     command = store.claim(worker, busy=body.get('busy') is True, takeover=intent, wake_only=body.get('wake_only') is True)
@@ -42,9 +44,10 @@ def notification_items(body: dict):
 
 
 @router.post("/worker/ack")
-def ack(body: dict):
-    checked(lambda: Store().acknowledge(body["id"], body["worker"], body["result"],
-                                        read_attempt=body.get("read_attempt"), write_attempt=body.get("write_attempt")))
+def ack(body: dict, directory: Workspaces = Depends(scope_dependency)):
+    checked(lambda: directory.store(*ACTIVE_SCOPE.get()).acknowledge(
+        body["id"], body["worker"], body["result"],
+        read_attempt=body.get("read_attempt"), write_attempt=body.get("write_attempt")))
     return {"ok": True}
 
 

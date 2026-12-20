@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from contextlib import asynccontextmanager
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from ..workspaces import ACTIVE_SCOPE, Workspaces
@@ -12,8 +12,8 @@ router = APIRouter()
 
 async def scope_dependency(request: Request):
     try:
-        async with request_scope(request):
-            yield
+        async with request_scope(request) as directory:
+            yield directory
     except sqlite3.OperationalError as exc:
         code = getattr(exc, 'sqlite_errorcode', 0) & 0xff
         if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} and str(exc).lower() not in {'database is locked', 'database table is locked'}:
@@ -21,7 +21,7 @@ async def scope_dependency(request: Request):
         raise HTTPException(503, '运营数据库暂时繁忙，请稍后刷新执行记录；不要重复提交执行请求。', headers={'Retry-After': '1'}) from exc
 
 
-def _resolve_scope(path: str, method: str, business: str | None, topic: str | None) -> tuple[str, str] | None:
+def _resolve_scope(path: str, method: str, business: str | None, topic: str | None) -> tuple[Workspaces, tuple[str, str] | None]:
     try:
         directory = Workspaces()
     except ValueError as exc:
@@ -33,7 +33,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
         '/workspaces/transfer-checks',
         '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/workspaces/worker/revalidate',
     )):
-        return None
+        return directory, None
     try:
         scope = directory.resolve(business, topic)
     except ValueError as exc:
@@ -42,7 +42,7 @@ def _resolve_scope(path: str, method: str, business: str | None, topic: str | No
         '/workspaces', '/workspaces/worker/poll', '/workspaces/selection', '/workspaces/pull-platforms', '/resolve',
     )):
         raise HTTPException(409, '已归档内容为只读')
-    return scope['business_id'], scope['id']
+    return directory, (scope['business_id'], scope['id'])
 
 
 @asynccontextmanager
@@ -52,16 +52,18 @@ async def request_scope(request: Request):
         return
     # SQLite can wait for a writer. Keep the gateway loop available for tickets,
     # but bind and reset the scope in the request's own context.
-    scope = await run_in_threadpool(
+    directory, scope = await run_in_threadpool(
         _resolve_scope, request.url.path, request.method,
         request.query_params.get('business_id'), request.query_params.get('topic_id'),
     )
+    # FastAPI can reuse this request's checked directory for polling and acknowledgments.
+    # No open SQLite handle or account snapshot crosses the thread boundary.
     if scope is None:
-        yield
+        yield directory
         return
     token = ACTIVE_SCOPE.set(scope)
     try:
-        yield
+        yield directory
     finally:
         ACTIVE_SCOPE.reset(token)
 
@@ -194,15 +196,11 @@ def phone_control(body: dict):
 
 
 @router.post('/workspaces/worker/poll')
-def poll_account(body: dict):
-    directory = Workspaces()
+def poll_account(body: dict, directory: Workspaces = Depends(scope_dependency)):
     account, worker = body.get('account_id'), body.get('worker')
     if not isinstance(worker, str) or not 1 <= len(worker) <= 128:
         raise HTTPException(400, '执行器标识无效')
-    with directory.connection() as db:
-        if not isinstance(account, str) or not db.execute("SELECT 1 FROM accounts WHERE id=?", (account,)).fetchone():
-            raise HTTPException(404, '账号不存在')
-    from ..workspace_broker import poll
+    from ..workspace_broker import UnknownAccount, poll
     from ..web_control import validate_intent
     try:
         intent = validate_intent(body.get('takeover'))
@@ -210,6 +208,8 @@ def poll_account(body: dict):
                     wake_only=body.get('wake_only') is True, notify=body.get('operator_notices') is True,
                     notice_ack=body.get('notice_ack'), read_protocol=body.get('read_protocol'),
                     write_protocol=body.get('write_protocol'))
+    except UnknownAccount as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

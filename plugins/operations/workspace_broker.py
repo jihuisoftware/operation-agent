@@ -5,6 +5,10 @@ from .worker_heartbeat import heartbeat
 from . import worker_rotation as rotation
 
 
+class UnknownAccount(ValueError):
+    """The requested account slot is not present in the current profile."""
+
+
 def _protocols(read, write):
     if read is not None and (type(read) is not int or read != 2):
         raise ValueError("不支持的只读终端协议")
@@ -20,6 +24,8 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
     endpoint = None
     with directory.connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        if not isinstance(account, str) or not db.execute("SELECT 1 FROM accounts WHERE id=?", (account,)).fetchone():
+            raise UnknownAccount('账号不存在')
         business, epoch = current(directory, db)
         topics = db.execute("""SELECT t.id,t.business_id,t.name,b.name AS business_name
                              FROM topics t JOIN businesses b ON b.id=t.business_id
