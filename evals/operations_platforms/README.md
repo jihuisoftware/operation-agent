@@ -150,6 +150,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 检查输出中的 `runtime` 与 `legacy_runtime` 均为 `packaged`，`gateway_starts` 为 4。演练不启动 Electron 主窗口，不更改系统安装、登录项或用户现有配置。系统更新器、签名信任、真实密钥和登录状态需要单独验收。含迁移防重记录的新格式仍需下方的拒绝回退检查。
 
+验证[网页接管保护测试包](../../docs/architecture/05-acceptance.md#共享账号接管保护与手机线索编号)时，将此处和下方命令的 `NEW_APP` 改为 `validation-5696de0f48` 目录内 ZIP 解压后的应用，把 `--built-from` 替换为 `5696de0f486d7639fc71b92080fe292097bc4407`，并加上 `--web-handover`。旧版仍使用 `1992246c0c` 对应的应用。
+
 要验证完整应用，请在 Apple Silicon 图形会话中使用以下命令。需要 Node 22 和已安装的工作区 Playwright。只传入本机已核对的两份测试应用。[窗口检查](package-window.mjs)会短暂显示应用，在隔离的首次启动页面选择「稍后再选择提供方」，并通过侧栏打开工作计划。该模式自行管理网关，与 `--restart-gateways` 分开运行。
 
 ```sh
