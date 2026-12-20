@@ -52,9 +52,9 @@ def register(store, enforce):
     Path("phone-comment-fixture.json").write_text(json.dumps([event, other]))
 
 
-def exercise(stage, workspace, enforce):
+def exercise(stage, workspace, enforce, primary):
     if stage in ("seed", "rollback"):
-        old_routes(workspace().store(), enforce)
+        old_routes(primary, enforce)
     if stage == "seed":
         return
     store = workspace(Path.cwd() / "phone-inbox").store()

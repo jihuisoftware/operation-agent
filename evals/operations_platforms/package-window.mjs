@@ -116,6 +116,35 @@ async function checkDraft(window) {
   console.log(stage, 'packaged working draft and active citation verified')
 }
 
+async function checkPendingTopic(window) {
+  const name = '待核对试跑演练'
+  await window.getByRole('button', { name: /^当前业务与主题，/ }).click({ timeout: 15000 })
+  await window.getByRole('menuitem', { name: '管理业务与主题', exact: true }).click()
+  const page = window.getByRole('main', { name: '业务与主题' })
+  const topic = page.getByText(name, { exact: true })
+  await topic.locator('..').getByText('主题管理', { exact: true }).click({ timeout: 30000 })
+  const remove = page.getByRole('button', { name: '删除主题：' + name, exact: true })
+  const dialog = window.getByRole('dialog', { name: '确认删除「' + name + '」？' })
+  await remove.click()
+  await expect(dialog).toContainText('1 条手机教学记录')
+  await expect(dialog).toContainText('1 项手机试跑或存卡待核对')
+  await expect(dialog.getByRole('alert')).toContainText('原手机')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(topic).toBeVisible()
+  await remove.click()
+  await dialog.getByRole('button', { name: '确认删除', exact: true }).click()
+  await expect(topic).toHaveCount(0, { timeout: 15000 })
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  const heading = window.getByRole('heading', { name: '主题 · ' + name, exact: true })
+  await expect(heading).toBeVisible()
+  await window.getByRole('article').filter({ has: heading }).getByRole('button', { name: '恢复', exact: true }).click()
+  await expect(window.getByText(/已恢复，运营保持暂停/)).toBeVisible({ timeout: 15000 })
+  await window.getByRole('button', { name: '管理业务', exact: true }).click()
+  await expect(topic).toBeVisible({ timeout: 15000 })
+  console.log(stage, 'packaged pending lesson warning, cancel, recycle and restore verified')
+}
+
 async function inspect(instance, previous) {
   const paths = await instance.evaluate(({ app }) => ({
     packaged: app.isPackaged, exe: app.getPath('exe'), data: app.getPath('userData')
@@ -143,6 +172,7 @@ async function inspect(instance, previous) {
     await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })
     if (stage !== 'seed' && process.argv.includes('--shortcut-privacy')) await checkShortcut(window)
     if (stage !== 'seed' && process.argv.includes('--draft-sources')) await checkDraft(window)
+    if (stage === 'return' && process.argv.includes('--teaching-retention')) await checkPendingTopic(window)
   } catch (error) {
     console.error(stage, 'packaged operations screen unavailable')
     throw error

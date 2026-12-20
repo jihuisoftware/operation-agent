@@ -169,10 +169,10 @@ def exercise(stage, base):
     enforce(Path(workspaces.__file__).resolve().is_relative_to(base.resolve()), "代码来源错误")
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(Path.cwd().resolve()), "数据目录不在临时业务空间中")
-    store = directory.store()
     if stage == "seed":
-        seed(store)
+        seed(directory.store())
     expected = json.loads(Path("expected.json").read_text())
+    store = directory.store(expected["business"], expected["topic"])
     unchanged(store, expected)
     if "--shortcut-privacy" in sys.argv[3:]:
         from upgrade_shortcut import exercise as shortcut
@@ -197,7 +197,7 @@ def exercise(stage, base):
     receipts = "--share-receipts" in sys.argv[3:]
     if receipts:
         from upgrade_inbox import exercise as inbox
-        inbox(stage, workspaces.Workspaces, enforce)
+        inbox(stage, workspaces.Workspaces, enforce, store)
     if receipts or "--publication-samples" in sys.argv[3:]:
         from upgrade_samples import exercise as samples
         samples(stage, workspaces.Workspaces, enforce, receipts=receipts)
@@ -206,6 +206,8 @@ def exercise(stage, base):
         cancellation(stage, workspaces.Workspaces, enforce)
     if "--teaching-retention" in sys.argv[3:]:
         from upgrade_teaching import exercise as retention
+        from upgrade_pending_topic import exercise as pending_topic
+        pending_topic(stage, store, enforce, window="--desktop-window" in sys.argv[3:])
         retention(stage, workspaces.Workspaces, enforce)
     if "--lesson-board" in sys.argv[3:]:
         from upgrade_lesson import exercise as lesson
