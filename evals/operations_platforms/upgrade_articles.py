@@ -68,14 +68,17 @@ def create(store, prefix):
     call("article_save", search=key, path=path, title=TITLE, text=TEXT, preview=result["preview"])
     if phone_articles.handle(store, share)["state"] != "linked":
         raise RuntimeError("重放线索未关联原文")
+    return share
 
 
-def exercise(stage, workspace, prefix=""):
+def exercise(stage, workspace, prefix="", *, capacity=False):
     if stage == "seed":
         return
     store = workspace(Path.cwd() / ("localized-articles" if prefix else "articles")).store()
-    if stage == "upgrade":
-        create(store, prefix)
+    original = create(store, prefix) if stage == "upgrade" else None
+    if capacity:
+        from article_capacity import check_rollback
+        check_rollback(stage, store, original)
     source, = store.objects("source")
     if source["text"] != TEXT or source["title"] != TITLE or source["url"] != ORIGIN + prefix + PATH:
         raise RuntimeError("资料正文或归属地址发生变化")

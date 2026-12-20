@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { dualSession, emulator } from './emulator.mjs'
 
-export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix, paired = false) {
+export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix, paired = false, lastSlot = false) {
   const temp = await mkdtemp(path.join(tmpdir(), 'ops-article-'))
   const app = 'org.operations.inbox'
   const first = await emulator(sdk, apk, app, temp)
@@ -16,6 +17,7 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
   const route = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
   const expectedRoute = prefix ? 'ja/post' : 'post'
   let received = 0
+  const race = lastSlot ? lastSlotRace(service) : null
   const caller = {
     id: 41, current: () => true, confirm: async () => true,
     confirmArticle: async review => review.digest === sha && review.origin === origin && review.route === expectedRoute,
@@ -29,14 +31,23 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
       if (request.body.action === 'receive') {
         assert.equal(request.body.route, expectedRoute)
         received++
+        if (race && received <= 2) return race.submit(request.body)
       }
+      if (request.body.action === 'receipt') race.check(request.body)
       return service.send({ phone: request.body })
     }
   }
   async function invoke(action, fields = {}) {
     const input = usbRequest({ connectionId: 'local', profile: 'lab', action, ...fields })
     assert.ok(input)
-    const result = await session.invoke(caller, input)
+    let result = await session.invoke(caller, input)
+    // Only the extra replay after cleanup can exceed the local burst limit.
+    // retryAfterMs means admission failed before the phone was read.
+    if (race && action === 'article' && received === 6 && result.kind === 'error' && result.retryAfterMs) {
+      assert.match(result.message, /本次未执行/)
+      await delay(result.retryAfterMs + 100)
+      result = await session.invoke(caller, input)
+    }
     assert.notEqual(result.kind, 'error', JSON.stringify(result))
     return result
   }
@@ -50,13 +61,14 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
     await adb('shell', 'wm', 'density', '160')
     const url = origin + prefix + '/post/public'
     if (peer) {
+      if (race) assert.equal(await service.send({ lastSlot: 'prepare' }), 'prepared')
       await peer.adb('shell', 'wm', 'density', '160')
       await Promise.all([first, peer].map(async phone => {
         assert.ok((await share(url, phone)).includes(url))
         await phone.tap('允许电脑核对公开文章')
       }))
-      await checkPair(service, scope, site, invoke, expectedRoute)
-      assert.equal(received, 6)
+      await checkPair(service, scope, site, invoke, expectedRoute, race)
+      assert.equal(received, race ? 7 : 6)
       await Promise.all([first, peer].map(phone => phone.tap('停止并清空')))
       return
     }
@@ -107,7 +119,54 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
   }
 }
 
-async function checkPair(service, scope, site, invoke, expectedRoute) {
+function lastSlotRace(service) {
+  const pair = []
+  const results = Promise.withResolvers()
+  let lost
+  let checked = false
+  return {
+    async submit(body) {
+      const index = pair.push(body) - 1
+      const timer = setTimeout(() => results.reject(new Error('Missing second share')), 15000)
+      try {
+        if (pair.length === 2) results.resolve(service.send({ lastSlot: pair }))
+        const replies = await results.promise
+        assert.deepEqual(replies.map(row => row.state).sort(), ['full', 'linked'])
+        if (replies[index].state === 'linked') {
+          lost = body
+          throw new Error('Injected loss of the accepted receipt')
+        }
+        return replies[index]
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    check(body) {
+      assert.equal(checked, false)
+      assert.deepEqual(body, { ...lost, action: 'receipt' })
+      checked = true
+    },
+    verified: () => checked
+  }
+}
+
+async function reopenSlot(race, call, read, tickets, replies) {
+  assert.ok(race.verified())
+  const review = await call('list')
+  assert.equal(review.items.length, 100)
+  assert.equal(review.items.filter(item => item.state === 'expired').length, 1)
+  assert.equal(review.items.filter(item => item.state === 'linked').length, 1)
+  const loser = replies.findIndex(reply => reply.message.includes('未登记'))
+  assert.ok(loser >= 0)
+  assert.match(replies[1 - loser].message, /手机 2 · 线索 100。已在资料库关联/)
+  const result = await call('withdraw_expired', { snapshot: review.expired_snapshot })
+  assert.deepEqual(result, { withdrawn: 1 })
+  replies[loser] = await read(tickets[loser])
+  assert.match(replies[loser].message, /手机 3 · 线索 101。已在资料库关联/)
+  console.log('99 synthetic shares, two Android requests for the last slot, one lost receipt reconciled, cleaned and admitted #101')
+}
+
+async function checkPair(service, scope, site, invoke, expectedRoute, race) {
   const first = (await invoke('list')).devices[0].ticket
   await invoke('open', { ticket: first })
   const devices = (await invoke('list')).devices
@@ -116,9 +175,16 @@ async function checkPair(service, scope, site, invoke, expectedRoute) {
   await invoke('open', { ticket: second })
   const read = ticket => invoke('article', { ticket, site, scope })
   const call = (action, fields = {}) => service.send({ phone: { account: scope.account, epoch: scope.epoch, action, ...fields } })
-  const replies = await Promise.all([first, second].map(read))
-  const rows = (await call('list')).items
-  assert.deepEqual(rows.map(row => row.phone), [2, 1])
+  const tickets = [first, second]
+  const replies = await Promise.all(tickets.map(read))
+  if (race) await reopenSlot(race, call, read, tickets, replies)
+  const linked = async () => {
+    const { items } = await call('list')
+    assert.equal(items.filter(row => row.state === 'waiting').length, race ? 98 : 0)
+    return items.filter(row => row.state !== 'waiting')
+  }
+  const rows = await linked()
+  assert.deepEqual(rows.map(row => row.phone), race ? [3, 2] : [2, 1])
   assert.equal(rows[0].source_id, rows[1].source_id)
   for (const row of rows) {
     assert.equal(row.route, expectedRoute)
@@ -132,7 +198,7 @@ async function checkPair(service, scope, site, invoke, expectedRoute) {
   assert.match((await read(first)).message, /已撤回/)
   await invoke('close', { ticket: first })
   assert.deepEqual(await read(second), replies[1])
-  assert.deepEqual((await call('list')).items, [matches[1]])
+  assert.deepEqual(await linked(), [matches[1]])
   await invoke('close', { ticket: second })
   console.log('Two Android shares of one article: numbered receipts, selective withdrawal and survivor replay passed')
 }

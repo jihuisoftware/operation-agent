@@ -106,7 +106,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 运营数据升级与旧版回读
 
-从仓库根目录运行[升级演练](package_upgrade.py)。下面前九条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
+从仓库根目录运行[升级演练](package_upgrade.py)。下面前十条使用本地测试环境。最后一条要求本机为 Apple Silicon，且传入当前提交构建的轻量测试应用。以下命令无需登录、安装到应用程序目录或启动 Gateway。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py
@@ -118,6 +118,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --localized-articles
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --web-handover
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --shortcut-privacy
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --article-capacity
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py --app "apps/desktop/release/mac-arm64/营运智能体.app"
 ```
 
@@ -138,6 +139,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 第八条使用同一账号的两个主题，在另一个主题接管网页。空闲检查应发现待派发的通知，明确接管并交还后原审批与旧核验均失效。v0.3.0 调度器不能再次排队，旧执行端可读原命令但无法提交。只对已包含网页交还保护的版本使用 `--web-handover`。
 
 第九条用旧插件添加两条合成的[历史平台入口](upgrade_shortcut.py)。新版应隐藏带临时令牌的链接，确认改用首页后，回退和再次升级都只能读到首页。独立检查进程逐项核对账号下存储的两个平台编号、名称与网址。使用 `--desktop-node` 时，修复只能通过窗口完成。窗口先取消，再确认改用首页，回退后检查普通网址仍保留参数和片段，再次升级后检查新增带凭据的链接无法提交。旧版没有隐藏功能，若准备回退，请先在新版确认处理敏感入口。
+
+第十条在原文章上增加[容量和回执核对](article_capacity.py)。第 1 条已关联网页，另有 99 条待核对的合成分享。演练把其中 1 条设为过期。满额后拒收新事件，明确清理过期记录后同一新事件取得第 101 号。v0.3.0 插件回读期间核对记录数与清除字段，返回新版后核对原来的三份回执。仅用于含手机文章回执查询的新版，不能与下方较早的构建编号混用。
 
 另一个临时主题运行[公开文章回读演练](upgrade_articles.py)。按权限协议完成两轮搜索试跑、单次搜索、正文示范与独立验证，先登记合成手机分享，再明确保存网页原文并重放同一分享事件。旧插件检查来源保留，返回新版后核对规则、网页观察、手机记录、单次扣费和零外部命令。此步骤用合成页面结构与回执，设备和 Chrome 路径由上面的联测覆盖。
 

@@ -184,7 +184,7 @@ def exercise(stage, base):
         enforce(sample["publication_key"] == hashlib.sha256(b"external").hexdigest()
                 and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
     from upgrade_articles import exercise as articles
-    articles(stage, workspaces.Workspaces)
+    articles(stage, workspaces.Workspaces, capacity="--article-capacity" in sys.argv[3:])
     if "--localized-articles" in sys.argv[3:]:
         articles(stage, workspaces.Workspaces, "/zh-Hant")
     if stage != "seed" and "--comment-conflict" in sys.argv[3:]:

@@ -62,8 +62,9 @@ WHEN json_type(OLD.data,'$.article') IS NOT NULL AND json_type(NEW.data,'$.artic
 END;
 """
 BASE = {"action", "account", "epoch"}
+SHARE = {"site", "event", "binding", "device", "origin", "route", "address"}
 EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"}, "withdraw_expired": {"snapshot"},
-         "receive": {"site", "event", "binding", "device", "origin", "route", "address"}}
+         "receive": SHARE, "receipt": SHARE}
 STALE = "业务、账号或正文规则已变化，请重新核对"
 ERASE = " SET withdrawn=1,device='',address='',binding='',received='',expires=0,source_id=NULL "
 
@@ -128,7 +129,7 @@ def _receipt(db, identity):
     return {"state": state, "phone": row["phone"], "sequence": row["sequence"]}
 
 
-def _receive(store, db, body):
+def _share(store, db, body):
     if (any(not re.fullmatch("[a-f0-9]{64}", body[k]) for k in ("origin", "address", "device", "binding"))
             or str(UUID(body["event"], version=4)) != body["event"]):
         raise ValueError("手机文章线索格式错误")
@@ -151,6 +152,10 @@ def _receive(store, db, body):
         if not old["source_id"] and old["expires"] <= time.time():
             raise ValueError("线索已过期，请重新分享")
         return _receipt(db, old["id"])
+    if body["action"] == "receipt":
+        # A timed-out writer might still commit. Even a full list cannot
+        # establish the outcome of an earlier attempt.
+        return {"state": "unknown"}
     count = db.execute("""SELECT count(*) FROM directory.phone_article_refs
         WHERE topic=? AND account=? AND withdrawn=0""", (topic, account)).fetchone()[0]
     if count >= 100:
@@ -247,11 +252,11 @@ def handle(store, body):
             or body["account"] != store.scope["account"]):
         raise ValueError(STALE)
     with store.connection() as db:
-        db.execute("BEGIN" if action in ("prepare", "list") else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action in ("prepare", "list", "receipt") else "BEGIN IMMEDIATE")
         if action == "prepare":
             return _prepare(store, db, body["site"])
-        if action == "receive":
-            return _receive(store, db, body)
+        if action in ("receive", "receipt"):
+            return _share(store, db, body)
         if action == "list":
             return _list(store, db)
         if action == "withdraw_expired":

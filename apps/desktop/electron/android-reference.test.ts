@@ -173,13 +173,51 @@ it('takes the article digest only from a verified provider, never from renderer 
   }
 })
 
+it('checks a lost receipt once without another share or phone read', async () => {
+  const { share, dispatch, state, confirmArticle } = await fixture(true)
+  const ready = { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
+  dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('lost response'))
+    .mockResolvedValueOnce({ state: 'linked', phone: 3, sequence: 100 })
+  expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('手机 3 · 线索 100') })
+  expect(dispatch).toHaveBeenCalledTimes(3)
+  const [, receive, check] = dispatch.mock.calls
+  expect(receive[0].body?.action).toBe('receive')
+  expect(check[0]).toEqual({ ...receive[0], body: { ...receive[0].body, action: 'receipt' } })
+  expect(confirmArticle).toHaveBeenCalledTimes(2)
+  expect(state.queries).toBe(2)
+})
+
+it.each([{ state: 'full' }, { state: 'linked' }, { state: 'waiting', phone: 1, sequence: 0 }])(
+  'keeps a lost reply unresolved without a matching numbered receipt (%j)', async reply => {
+    const { share, dispatch } = await fixture(true)
+    dispatch.mockResolvedValueOnce({ binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(reply)
+    expect(await share()).toMatchObject({ kind: 'error', message: expect.stringContaining('无法确认') })
+    expect(dispatch.mock.calls.map(([request]) => request.body?.action)).toEqual(['prepare', 'receive', 'receipt'])
+  }
+)
+
+it('does not send a receipt lookup after the window has lost ownership', async () => {
+  const { share, dispatch, state } = await fixture(true)
+  dispatch.mockResolvedValueOnce({ binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' })
+    .mockImplementationOnce(async () => {
+      state.active = false
+      throw new Error('window closed')
+    })
+  expect((await share()).kind).toBe('error')
+  expect(dispatch.mock.calls.map(([request]) => request.body?.action)).toEqual(['prepare', 'receive'])
+})
+
 it('distinguishes a full article list from a lost receipt without resending', async () => {
   const { share, dispatch } = await fixture(true)
   const ready = { binding: 'e'.repeat(64), origin, route: 'post', topic: '读书' }
   dispatch.mockResolvedValueOnce(ready).mockResolvedValueOnce({ state: 'full' })
   expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('未登记') })
+  expect(dispatch).toHaveBeenCalledTimes(2)
   dispatch.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ state: 'unknown' })
   expect(await share()).toMatchObject({ kind: 'error', message: expect.stringContaining('无法确认') })
+  expect(dispatch.mock.calls.at(-1)?.[0].body?.action).toBe('receipt')
   expect(dispatch.mock.calls.filter(([request]) => request.body?.action === 'receive')).toHaveLength(2)
 })
 

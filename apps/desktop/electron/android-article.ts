@@ -34,13 +34,28 @@ interface Receipt {
   sequence?: number
 }
 
+function numbered({ phone, sequence }: Receipt) {
+  return phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
+    phone > 0 && sequence > 0
+}
+
 function receiptMessage(result: Receipt) {
   const { state, phone, sequence } = result
 
-  const numbered = phone && sequence && Number.isSafeInteger(phone) && Number.isSafeInteger(sequence) &&
-    phone > 0 && sequence > 0
+  return numbered(result) ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
+}
 
-  return numbered ? `手机 ${phone} · 线索 ${sequence}。${results[state]}` : results[state]
+function receipt(value: unknown, lookup: boolean): Receipt | null {
+  if (!value || typeof value !== 'object' || !('state' in value) || typeof value.state !== 'string' ||
+    !Object.hasOwn(results, value.state)) { return null }
+
+  const result = value as Receipt
+
+  // A legacy receive response may predate numbering. A lookup must prove
+  // the existing record, and current capacity says nothing about that write.
+  if (lookup && result.state !== 'withdrawn' && (result.state === 'full' || !numbered(result))) { return null }
+
+  return result
 }
 
 const cancelled = { kind: 'reference' as const, message: '已取消，未登记手机文章。' }
@@ -113,10 +128,16 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   const alias = ctx.registry.deviceAlias(profile, device.serial, 'article:' + site)
 
-  const result = await post({ ...base, ...first, action: 'receive', binding: binding.binding, device: alias })
-    .catch(() => null) as Receipt | null
+  const share = { ...base, ...first, binding: binding.binding, device: alias }
+  let result = receipt(await post({ ...share, action: 'receive' }).catch(() => null), false)
 
-  if (!result || !Object.hasOwn(results, result.state)) {
+  if (!result) {
+    // The original write may already have committed. Only read its local
+    // receipt, without asking the phone to share again.
+    result = receipt(await post({ ...share, action: 'receipt' }).catch(() => null), true)
+  }
+
+  if (!result) {
     throw new UsbError('无法确认是否已登记，请先在来源素材库核对手机文章线索。')
   }
 

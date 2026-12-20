@@ -8,6 +8,8 @@ import { phoneArticle } from './android-lab/article.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const paired = process.argv.includes('--dual-phone')
+const lastSlot = process.argv.includes('--last-slot')
+if (lastSlot) assert.ok(paired, 'Last slot requires two emulators')
 if (paired) assert.ok(sdk && apk, 'Two emulators require adb and the installed APK')
 
 const bundle = await build({
@@ -87,7 +89,7 @@ async function exercise(browser, layout, prefix) {
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
         if (sdk) {
-          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix, paired)
+          if (layout === 'main') await phoneArticle(sdk, apk, service, origin, false, prefix, paired, lastSlot)
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)

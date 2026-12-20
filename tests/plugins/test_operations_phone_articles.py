@@ -22,7 +22,7 @@ def digest(text):
 def api(lesson, action="list", code=200, **values):
     _, _, context, client, base, scope = lesson
     body = {"action": action, "account": context["account"], "epoch": context["epoch"], **values}
-    if action in ("prepare", "receive"):
+    if action in ("prepare", "receive", "receipt"):
         body.setdefault("site", context["site"])
     response = client.post(base + "/phone-articles", params=scope, json=body)
     assert response.status_code == code, response.text
@@ -161,6 +161,25 @@ def test_expired_cleanup_rechecks_the_displayed_set_and_never_removes_saved_or_w
     assert api(lesson, "receive", **pending[2])["state"] == "waiting"
 
 
+def test_missing_receipt_is_a_read_only_lookup_bound_to_the_same_share(lesson):
+    call, store, link = articles.verified(lesson)
+    share = record(lesson)
+    assert api(lesson, "receipt", **share) == {"state": "unknown"}
+    assert not api(lesson)["items"]
+    first = api(lesson, "receive", **share)
+    assert first == {"state": "waiting", "phone": 1, "sequence": 1}
+    assert api(lesson, "receipt", **share) == first
+    for change in ({"device": "f" * 64}, {"address": "e" * 64}, {"binding": "c" * 64}):
+        api(lesson, "receipt", code=400, **{**share, **change})
+    key = save(call, link)
+    assert api(lesson, "receipt", **share) == {**first, "state": "linked"}
+    assert source_library.detail(store, key)["phone_links"]["shares"] == 1
+    row, = api(lesson)["items"]
+    api(lesson, "withdraw", id=row["id"])
+    assert api(lesson, "receipt", **share) == {"state": "withdrawn"}
+    assert not api(lesson)["items"]
+
+
 def test_at_capacity_replay_keeps_its_receipt_and_cleanup_allows_a_new_share(lesson):
     from plugins.operations import phone_articles
 
@@ -172,6 +191,8 @@ def test_at_capacity_replay_keeps_its_receipt_and_cleanup_allows_a_new_share(les
         phone_articles.handle(store, {**context, **share, "action": "receive", "event": str(uuid4())})
     extra = record(lesson)
     assert api(lesson, "receive", **extra) == {"state": "full"}
+    assert api(lesson, "receipt", **extra) == {"state": "unknown"}
+    assert api(lesson, "receipt", **share) == first
     assert api(lesson, "receive", **share) == first
     with store.workspace.connection() as db:
         db.execute("UPDATE phone_article_refs SET expires=0 WHERE event=?", (digest(share["event"]),))

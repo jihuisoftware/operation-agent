@@ -119,6 +119,7 @@ if __name__ == "__main__":
         "--web-handover": "Check old approvals after a sibling topic takes control",
         "--localized-articles": "Retain a localized lesson and matched phone URL",
         "--shortcut-privacy": "Repair a hidden legacy platform link and check it survives rollback",
+        "--article-capacity": "Verify phone share capacity, cleanup and receipt recovery across rollback",
     }
     for flag, description in scenarios.items():
         parser.add_argument(flag, dest="options", action="append_const", const=flag, help=description)
