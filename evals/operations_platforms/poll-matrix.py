@@ -59,6 +59,19 @@ def quantiles(samples):
             for name, p in (("p50", .5), ("p95", .95), ("max", 1))}
 
 
+def open_groups(samples):
+    # A periodic topic sweep affects only a subset of the paced requests.
+    # Group after timing so the comparison does not add work to the hot path.
+    groups = {}
+    for duration, opens, lock in samples:
+        groups.setdefault(opens, []).append((duration, lock))
+    return [{"opens": opens, "requests": len(rows),
+             "poll_p50_ms": quantiles([row[0] for row in rows])["p50"],
+             "poll_max_ms": round(max(row[0] for row in rows), 3),
+             "transaction_p50_ms": quantiles([row[1] for row in rows])["p50"]}
+            for opens, rows in sorted(groups.items())]
+
+
 def prepare(root, topics):
     from plugins.operations.workspaces import Workspaces
 
@@ -79,7 +92,7 @@ def measure(workspace, clients, rounds, *, loaded=False, interval=0, http=None):
     directory, stores = workspace
     topics = len(stores)
     account = stores[0].scope["account"]
-    acknowledgments = []
+    acknowledgments, ack_opens, ack_locks = [], [], []
     by_topic = {store.scope["id"]: store for store in stores}
     barrier = threading.Barrier(clients, timeout=60)
     samples, queued, waits, turns = [], {}, [], []
@@ -134,9 +147,12 @@ def measure(workspace, clients, rounds, *, loaded=False, interval=0, http=None):
                 if topic != stores[0].scope["id"]:
                     turns.append(turn - entered + 1)
                 if http:
+                    ack = Counters()
                     acknowledged = time.perf_counter()
-                    http.ack(worker, command)
+                    http.ack(worker, command, ack)
                     acknowledgments.append((time.perf_counter() - acknowledged) * 1000)
+                    ack_opens.append(ack.opens)
+                    ack_locks.append(ack.lock * 1000)
                 else:
                     by_topic[topic].acknowledge(command["id"], worker, {"state": "logged_out"})
                 if topic == stores[0].scope["id"] and (not http or turn + 1 < rounds):
@@ -158,20 +174,25 @@ def measure(workspace, clients, rounds, *, loaded=False, interval=0, http=None):
     if http:
         result.update(http.evidence())
         if loaded:
-            if max(turns, default=rounds) > topics or queued:
+            if max(turns, default=0) > topics or queued:
                 raise RuntimeError("存在超过完整轮转仍未得到服务的主题")
             result["ack_ms"] = quantiles(acknowledgments)
             result["acknowledged"] = len(acknowledgments)
+            result["opens_per_ack"] = round(sum(ack_opens) / len(ack_opens), 2)
+            result["ack_begin_immediate_ms"] = quantiles(ack_locks)
         http.verify(stores, served, rounds if loaded else 0)
     if interval:
         result["interval"] = interval
+        if http:
+            result["open_groups"] = open_groups(samples)
     print(json.dumps(result), flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", action="store_true")
-    parser.add_argument("--http-app", type=Path, help="Use the local compact app runtime and three loopback clients")
+    parser.add_argument("--http-app", type=Path, help="Use the local compact app runtime and loopback clients")
+    parser.add_argument("--http-case", help="Topics x clients, e.g. 4x2, or all nine combinations (default 8x3)")
     parser.add_argument("--built-from", help="Full commit of the retained Mac application")
     parser.add_argument("--http-child", type=Path, help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
@@ -182,20 +203,24 @@ def main():
     if args.rounds < 100:
         parser.error("At least 100 rounds are needed for this probe")
     if args.http_app:
-        from poll_http import launch, serve
+        from poll_http import CASES, launch, serve
+        args.http_case = args.http_case or "8x3"
+        if args.http_case not in CASES and (args.http_case != "all" or args.http_child):
+            parser.error("HTTP case must be 1, 4 or 8 topics x 1, 2 or 3 clients, or all")
         if not args.built_from or args.baseline or args.rounds % 16:
             parser.error("HTTP requires --built-from and complete 16-round load cycles, without --baseline")
         if args.http_child:
             instrument()
             with serve(args, metrics, Counters) as http:
-                workspace = prepare(None, 8)
+                topics, clients = CASES[args.http_case]
+                workspace = prepare(None, topics)
                 if args.load:
-                    measure(workspace, 3, min(args.rounds, 112), http=http)
-                measure(workspace, 3, args.rounds, loaded=args.load, interval=2 if args.paced else 0, http=http)
+                    measure(workspace, clients, min(args.rounds, 112), http=http)
+                measure(workspace, clients, args.rounds, loaded=args.load, interval=2 if args.paced else 0, http=http)
         else:
             launch(args)
         return
-    if args.http_child or args.built_from:
+    if args.http_child or args.built_from or args.http_case:
         parser.error("Provide --http-app for package measurements")
     with TemporaryDirectory(prefix="ops-polls-") as temp:
         root = Path(temp)

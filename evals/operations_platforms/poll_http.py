@@ -18,6 +18,7 @@ from package_upgrade import ROOT, enforce, interpreter, runtime
 POLL = "/api/plugins/operations/workspaces/worker/poll"
 ACK = "/api/plugins/operations/worker/ack"
 HOST = "127.0.0.1"
+CASES = {f"{topics}x{clients}": (topics, clients) for topics in (1, 4, 8) for clients in (1, 2, 3)}
 
 
 def launch(args):
@@ -29,6 +30,14 @@ def launch(args):
     app = args.http_app.resolve(strict=True)
     payload = app / "Contents/Resources/agent-payload"
     manifest = json.loads((payload / "manifest.json").read_bytes())
+    for case in CASES if args.http_case == "all" else [args.http_case]:
+        run_case(args, app, payload / manifest["runtime"]["commands"]["hermes"], case)
+
+
+def run_case(args, app, launcher, case):
+    # One profile per size prevents an earlier layout from warming or
+    # invalidating other groups. Idle and loaded polls share the same sockets.
+    ref = args.built_from
     with TemporaryDirectory(prefix="ops-http-") as temp:
         root = Path(temp).resolve()
         profile = root / "profile"
@@ -39,12 +48,12 @@ def launch(args):
                    UV_OFFLINE="1", npm_config_offline="true")
         python, _, worker_env = interpreter(app, ref, env)
         # Use this application's own launcher and only the disposable profile.
-        launcher = payload / manifest["runtime"]["commands"]["hermes"]
         subprocess.run([launcher, "gateway", "stop"], cwd=root, check=True, timeout=60,
                        env={**env, "HERMES_RUNTIME_DIR": worker_env["HERMES_RUNTIME_DIR"]},
                        stdout=subprocess.DEVNULL)
         cmd = [*python, "-B", str(Path(__file__).with_name("poll-matrix.py").resolve()),
-               "--http-app", str(app), "--http-child", str(root), "--built-from", ref, "--rounds", str(args.rounds)]
+               "--http-app", str(app), "--http-child", str(root), "--built-from", ref, "--rounds", str(args.rounds),
+               "--http-case", case]
         if args.load:
             cmd.append("--load")
         if args.paced:
@@ -77,10 +86,10 @@ def measured_app(app, metrics, counter):
 
 
 class DesktopClients:
-    def __init__(self, port, module, ref):
+    def __init__(self, port, module, ref, clients):
         self.ref = ref
         self.headers = {module._SESSION_HEADER_NAME: module._SESSION_TOKEN, "Content-Type": "application/json"}
-        self.clients = [HTTPConnection(HOST, port, timeout=30) for _ in range(3)]
+        self.clients = [HTTPConnection(HOST, port, timeout=30) for _ in range(clients)]
         self.expected = {}
         self.connections = set()
 
@@ -113,18 +122,18 @@ class DesktopClients:
         return self.request(index, POLL, dict(worker=worker, account_id=account, busy=False,
                             operator_notices=True, read_protocol=2, write_protocol=1), counts)
 
-    def ack(self, worker, command):
+    def ack(self, worker, command, counts):
         enforce(command["kind"] == "account" and command["id"] not in self.expected, "出现重复或非演练命令")
         scope = command["scope"]
         query = urlencode({key: scope[key] for key in ("business_id", "topic_id")})
         body = {key: command[key] for key in ("id", "read_attempt", "write_attempt") if key in command}
         body.update(worker=worker, result={"state": "logged_out"})
-        reply = self.request(int(worker.split("-")[-1]), ACK + "?" + query, body)
+        reply = self.request(int(worker.split("-")[-1]), ACK + "?" + query, body, counts)
         enforce(reply == {"ok": True}, "未收到确认")
         self.expected[command["id"]] = (scope["topic_id"], worker)
 
     def evidence(self):
-        enforce(len(self.connections) >= len(self.clients), "未观测到三个独立客户端连接")
+        enforce(len(self.connections) >= len(self.clients), "未观测到所有客户端的独立连接")
         return {"transport": "loopback_http", "build": self.ref, "authenticated": True,
                 "tcp_connections": len(self.connections)}
 
@@ -138,7 +147,8 @@ class DesktopClients:
                 enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone(),
                         "只读负载产生外部动作或写入许可")
         enforce(received == rounds and not self.expected, "命令或回执丢失")
-        enforce(all(count == rounds // 16 for count in list(served.values())[1:]), "冷门主题未完成每批命令")
+        batches = rounds // (2 * len(stores))
+        enforce(all(count == batches for count in list(served.values())[1:]), "冷门主题未完成每批命令")
 
 
 def local_only(port):
@@ -171,7 +181,7 @@ def serve(args, metrics, counter):
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         local_only(sock.getsockname()[1])
-        clients = DesktopClients(sock.getsockname()[1], web_server, args.built_from)
+        clients = DesktopClients(sock.getsockname()[1], web_server, args.built_from, CASES[args.http_case][1])
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         try:

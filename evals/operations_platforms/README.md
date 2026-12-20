@@ -79,7 +79,44 @@ scripts/run_tests.sh tests/plugins/test_operations_poll_fairness.py
 
 ### 轻量包内的 HTTP 轮询
 
-在 Apple Silicon Mac 上，使用已核对来源及摘要的[本机构建](../../docs/architecture/05-acceptance.md#手机操作确认和教学清理)。将 `NEW_APP` 设为解压后「营运智能体.app」的完整路径。从仓库根目录依次运行两条命令，避免同时运行其他性能测试。
+#### 比较两个构建
+
+把 [优化前](../../docs/architecture/05-acceptance.md#手机操作确认和教学清理)和[优化后](../../docs/architecture/05-acceptance.md#轮询与回执优化)的两份 ZIP 分别解压到独立目录。将 `BEFORE_APP` 和 `AFTER_APP` 指向各自的「营运智能体.app」。核对两个包的摘要与签名后，从仓库根目录依次测量，避免并行运行其他性能测试。下例把输出写入新的临时目录。
+
+```sh
+out="$(mktemp -d)"
+measure_poll_build() {
+  "$__HERMES_TEST_PYTHON" evals/operations_platforms/poll-matrix.py \
+    --http-app "$1" --built-from "$2" --http-case all --load > "$out/$3.jsonl" &&
+  "$__HERMES_TEST_PYTHON" evals/operations_platforms/poll-matrix.py \
+    --http-app "$1" --built-from "$2" --load --rounds 1120 >> "$out/$3.jsonl" &&
+  for pass in 1 2; do
+    "$__HERMES_TEST_PYTHON" evals/operations_platforms/poll-matrix.py \
+      --http-app "$1" --built-from "$2" --paced >> "$out/$3.jsonl" || return 1
+  done
+}
+measure_poll_build "$BEFORE_APP" 3c5f29ed8c51105ed1d9f5999cf2abc471289a70 before &&
+measure_poll_build "$AFTER_APP" 296e82f61e8ce44f1c716ed8b94b5a79cc7f3c35 after &&
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/poll_evidence.py "$out/before.jsonl" "$out/after.jsonl"
+```
+
+`--http-case all` 分别测量 1、4、8 个主题与 1、2、3 个客户端的九种组合。各组合重新建立临时配置，同一组合内连续测量空闲和积压阶段，每阶段 112 轮。用 `--http-case 4x2` 可单测四个主题和两个客户端，默认组合是 `8x3`。如果只有一个主题，不计算低频主题的等待轮数。
+
+每个构建输出 22 条记录，包括九组空闲和积压对照、长负载及其预热后的空闲阶段、两轮独立的两秒间隔复测。每轮定时采样约四分钟。复测额外按单次请求打开的 SQLite 连接数分组，给出组内次数、中位数和最慢请求。分组在计时结束后计算。
+
+本次留存数据在同一台电脑上按场景先后测试两个包。第一轮两秒空闲测试先测新版，第二轮交换顺序，第二轮增加连接分组。两个包均有 37 次请求各多开 64 次数据库连接。九组积压时每次轮询少开 3 次，回执少开 2 次。完整结果及波动见[验收表](../../docs/architecture/05-acceptance.md#三个客户端与八个主题的轮询)。
+
+也可直接对照留存的[优化前数据](poll-http-before.jsonl)和[优化后数据](poll-http-after.jsonl)。[校验程序](poll_evidence.py)先检查两份输入的场景、提交、鉴权、时延分位数、轮询总数、连接数、各主题服务次数及回执，再输出逐组对比。不完整或混入其他构建的记录会被拒绝。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/poll_evidence.py \
+  evals/operations_platforms/poll-http-before.jsonl evals/operations_platforms/poll-http-after.jsonl
+scripts/run_tests.sh tests/evals/test_operations_poll_evidence.py tests/plugins/test_operations_worker_http.py
+```
+
+#### 单个构建的长负载和定时空闲
+
+在 Apple Silicon Mac 上使用上方优化前的构建。将 `NEW_APP` 设为解压后「营运智能体.app」的完整路径。从仓库根目录依次运行两条命令。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/poll-matrix.py \
@@ -210,7 +247,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_upgrade.py \
   --legacy-app "$OLD_APP" --app "$NEW_APP" \
-  --built-from 3c5f29ed8c51105ed1d9f5999cf2abc471289a70 \
+  --built-from 296e82f61e8ce44f1c716ed8b94b5a79cc7f3c35 \
   --comment-conflict --due-publications --publication-samples --lesson-board \
   --notification-handover --localized-articles --web-handover --shortcut-privacy \
   --article-capacity --share-receipts --draft-sources \
