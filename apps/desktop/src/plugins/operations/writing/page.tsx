@@ -11,6 +11,7 @@ import { journal } from './journal'
 import { WritingList } from './list'
 import { scopedWritingLink, writingPath } from './navigation'
 import { WritingPanels } from './panels'
+import { SubmissionChoice } from './submission-choice'
 import { base, blankDraft, type Draft, hasDraftContent, type SubmissionTarget } from './types'
 import { cachedDraft, draftListRevision, lastEditor, mountDraft } from './workspace'
 
@@ -170,7 +171,8 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
   const destination = choice ?? state.draft.submission_target
 
   const submit = async (mode?: 'new' | 'update') => {
-    const result = await controller.submit(mode, mode === 'update' ? choice?.revision : undefined)
+    const original = mode === 'update' ? choice : undefined
+    const result = await controller.submit(mode, original?.revision, original?.feedback?.version)
     setChoice(result.choice)
 
     if (result.content_id) {draftListRevision.set(draftListRevision.get() + 1)}
@@ -251,17 +253,9 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
         </Button>
       </header>
       {choice ? (
-        <section aria-label="选择提交方式" className="space-y-2 bg-muted px-4 py-3 text-sm">
-          <p role="alert">{choice.state === 'missing'
-            ? '原文章已删除。草稿已保留，可以作为新文章提交审核。'
-            : `原文章《${choice.title}》已变化。更新会覆盖当前版本并取消旧排期，其他草稿不受影响。`}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => void act(() => submit('new'))}>作为新文章提交</Button>
-            {choice.state === 'changed' && <Button disabled={busy} onClick={() => void act(() => submit('update'))}
-              variant="outline">确认更新原文章</Button>}
-            <Button disabled={busy} onClick={() => setChoice(undefined)} variant="ghost">继续编辑</Button>
-          </div>
-        </section>
+        <SubmissionChoice busy={busy} cancel={() => setChoice(undefined)}
+          key={JSON.stringify([choice.revision, choice.feedback?.version])}
+          submit={mode => void act(() => submit(mode))} target={choice} />
       ) : !submitted && editing && destination?.state === 'missing' ? (
         <p className="px-4 py-2 text-sm text-muted-foreground">原文章已删除。提交审核时可以选择作为新文章提交。</p>
       ) : !submitted && editing && destination?.state === 'changed' ? (

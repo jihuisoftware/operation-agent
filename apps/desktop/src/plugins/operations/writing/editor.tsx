@@ -1,7 +1,7 @@
 import './writing.css'
 
 import type { PluginContext } from '@hermes/plugin-sdk'
-import type { JSONContent } from '@tiptap/core'
+import { Extension, type JSONContent } from '@tiptap/core'
 import Highlight from '@tiptap/extension-highlight'
 import Placeholder from '@tiptap/extension-placeholder'
 import { TableKit } from '@tiptap/extension-table'
@@ -15,6 +15,16 @@ import { selections } from './editor-position'
 import { ImageDrag } from './image-drag'
 import { cleanPaste, mediaNodes, uploadImages } from './media'
 import { Toolbar } from './toolbar'
+
+// StarterKit can append a paragraph after a final image even on selection or focus.
+// Allow that editing aid only on a transaction that actually changed the document.
+const preserveDocument = Extension.create({
+  name: 'preserveDocumentOnSelection',
+  dispatchTransaction({ transaction, next }) {
+    if (!transaction.docChanged) {transaction.setMeta('skipTrailingNode', true)}
+    next(transaction)
+  }
+})
 
 interface Props {
   viewKey?: string
@@ -53,6 +63,7 @@ export function DocumentEditor({ document, session, onChange, compose, bindImage
         TextAlign.configure({ types: ['heading', 'paragraph'] }),
         Placeholder.configure({ placeholder: '从这里开始写作…' }),
         ImageDrag,
+        preserveDocument,
         ...mediaNodes(ctx)
       ],
       content: document,

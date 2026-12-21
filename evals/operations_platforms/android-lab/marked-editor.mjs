@@ -10,11 +10,13 @@ import { createRoot } from 'react-dom/client'
 import { writer } from './controller'
 import { WritingEditor } from './editor'
 import { WritingSources } from './sources'
+import { SubmissionChoice } from './submission-choice'
 import { blankDraft } from './types'
 
-window.startEditor = ({ draft, options, id }) => {
+window.startEditor = ({ draft, options, id, target, assets }) => {
   const calls = []
   const ctx = { rest: async (route, body) => {
+    if (!body && Object.hasOwn(assets, route)) return assets[route]
     calls.push(route)
     const url = new URL(route, 'https://offline.invalid')
     if (body || url.pathname !== '/content/editor-options' ||
@@ -26,6 +28,10 @@ window.startEditor = ({ draft, options, id }) => {
   } }
   const controller = writer(ctx, 'isolated', { draft: { ...blankDraft('demo'), ...draft }, dirty: false })
   window.inspectDraft = () => ({ dirty: controller.state.get().dirty, calls: calls.length })
+  window.reviewUpdate = () => createRoot(document.getElementById('review')).render(
+    <SubmissionChoice target={target} busy={false} cancel={() => {}}
+      submit={mode => { if (mode === 'update') window.confirmed = target.feedback.version }} />
+  )
   createRoot(document.getElementById('root')).render(<>
     <aside style={{position:'fixed', right:0, width:260, top:0}}>
       <WritingSources controller={controller} ctx={ctx} preview={null} />
@@ -62,7 +68,7 @@ export async function checkEditor(root, data, line) {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.setContent('<!doctype html><div id="root"></div>')
+    await page.setContent('<!doctype html><div id="root"></div><div id="review"></div>')
     await page.addScriptTag({ content: compiled.outputFiles[0].text })
     await page.evaluate(payload => window.startEditor(payload), data)
     await page.getByLabel('正文编辑器').waitFor()
@@ -78,10 +84,19 @@ export async function checkEditor(root, data, line) {
     })
     assert.equal(text, line ? '带上一本书。' : '街角书店')
     await page.waitForFunction(() => window.scrollY > 0, undefined, { timeout: 3000 })
+    if (line) await page.locator('[data-writing-image] img').waitFor({ timeout: 3000 })
     assert.deepEqual(await page.evaluate(() => window.inspectDraft()), { dirty: false, calls: 1 })
+    await page.evaluate(() => window.reviewUpdate())
+    const review = page.getByRole('region', { name: '选择提交方式' })
+    await review.getByText(text, { exact: true }).waitFor({ timeout: 3000 })
+    const update = review.getByRole('button', { name: '确认更新原文章' })
+    assert.equal(await update.isDisabled(), true)
+    await review.getByLabel('已核对原稿上的手机建议').check()
+    await update.click()
     assert.deepEqual(errors, [])
     assert.deepEqual(requests, [])
     console.log('Offline Chrome editor: selected original field', line, 'and scrolled only on click, no writes')
+    return await page.evaluate(() => window.confirmed)
   } finally {
     await browser.close()
   }

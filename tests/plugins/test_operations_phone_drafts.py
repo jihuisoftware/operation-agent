@@ -50,10 +50,10 @@ def test_private_draft_reply_only_includes_authorized_text_and_no_executable_sta
         assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
 
 
-def edit(store, key):
+def edit(store, key, feedback_version=None):
     current = content_release.manuscript(store, key)
     with store.connection() as db:
-        content_edits.write(db, key, current, {**current, "body": "新内容"})
+        content_edits.write(db, key, current, {**current, "body": "新内容"}, feedback_version=feedback_version)
 
 
 def schedule(store, key):

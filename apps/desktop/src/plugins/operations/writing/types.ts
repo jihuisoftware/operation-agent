@@ -11,6 +11,10 @@ export interface SubmissionTarget {
   state: 'new' | 'current' | 'changed' | 'missing'
   revision?: string
   title?: string
+  feedback?: {
+    version: string
+    items: { line: number; reason: string; original: string }[]
+  }
 }
 export interface Draft extends Fields {
   id: string

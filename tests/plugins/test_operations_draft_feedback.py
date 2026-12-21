@@ -45,7 +45,7 @@ def test_feedback_is_private_idempotent_and_bound_to_the_displayed_revision(draf
         for private in (choice["event"], choice["device"], message["review"], message["digest"], "带一本书"):
             assert private not in str(tuple(row))
         assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone()
-    previews.edit(store, choice["id"])
+    previews.edit(store, choice["id"], feedback["version"])
     assert not content_library.detail(store, choice["id"])["content"].get("phone_feedback")
     with pytest.raises(ValueError):
         phone_drafts.handle(store, message)
@@ -133,7 +133,7 @@ def test_writer_can_reopen_exact_phone_marks_without_copying_or_retargeting_them
     assert "phone_feedback" not in options(store, draft_id=copied)
     assert "phone_feedback" not in writing_drafts.detail(store, identity)
     assert writing_drafts.start(store, choice["id"]) == original
-    previews.edit(store, choice["id"])
+    previews.edit(store, choice["id"], opened["version"])
     assert "phone_feedback" not in options(store, draft_id=identity)
     assert "phone_feedback" not in options(store, **source)
     assert "phone_feedback" not in options(store, from_content=choice["id"])

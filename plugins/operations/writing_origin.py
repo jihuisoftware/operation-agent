@@ -98,7 +98,8 @@ def target(db, draft):
             'title': parent['title'], 'id': identity}
 
 
-def prepare(db, data, body):
+def prepare(db, data, body, *, proposed):
+    from .draft_feedback import submission_choices
     from .writing_drafts import DraftConflict
     destination = target(db, data)
     mode = body.get('mode')
@@ -118,4 +119,8 @@ def prepare(db, data, body):
     if (mode == 'update' and body.get('target_revision') != destination['revision']
             or mode is None and destination['state'] == 'changed'):
         raise DraftConflict('原文章已变化，草稿已保留，请重新选择提交方式')
+    submission_choices(db, destination, proposed)
+    feedback = destination.get('feedback')
+    if feedback and (mode != 'update' or feedback['version'] != body.get('feedback_version')):
+        raise DraftConflict('原稿有新的手机修改建议，草稿已保留，请重新提交并核对建议')
     data['origin'] = {**data['origin'], 'content_id': destination['id'], 'content_revision': destination['revision']}

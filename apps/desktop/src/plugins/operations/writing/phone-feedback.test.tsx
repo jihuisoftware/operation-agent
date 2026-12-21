@@ -38,6 +38,52 @@ function paragraph(text: string) {
   return { type: 'paragraph', content: [{ type: 'text', text }] }
 }
 
+it('does not overwrite the original on a stale confirmation or carry the phone excerpts into the request', async () => {
+  const draft = { ...blankDraft('revised'), revision: 3, title: '新标题', document: { type: 'doc', content: [paragraph('新正文')] },
+    origin: { kind: 'original', content_id: 'post', content_revision: 'parent' }, policy_version: 5 }
+
+  const initial = { version: 'first', items: [{ line: 0, reason: '调整语气', original: '原来的标题' }] }
+  let feedback = initial
+
+  const rest = vi.fn(async (path: string, options?: { body: Record<string, unknown> }) => {
+    if (path.includes('/editor-options')) {return { sources: [] }}
+
+    if (path.endsWith('/submit') && options) {return { content_id: 'post', content_revision: 'next' }}
+
+    if (path.includes('/writing-drafts/revised')) {
+      return { ...draft, submission_target: { state: 'current', title: '原来的标题', revision: 'parent',
+        ...(path.endsWith('?review_changes=true') ? { feedback } : {}) } }
+    }
+
+    return { item: null }
+  })
+
+  const updates = () => rest.mock.calls.filter(([path]) => path.endsWith('/submit'))
+  const confirm = () => screen.getByRole('button', { name: '确认更新原文章' }) as HTMLButtonElement
+
+  $workspaces.set({ [ownerKey(host.state.requestOwner.get())]: { selected: { business_id: 'shop', topic_id: 'travel' } } })
+  render(<MemoryRouter initialEntries={['/create?draft=revised']}>
+    <WritingPage ctx={{ rest } as unknown as PluginContext} />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: '提交审核' }))
+  const checked = await screen.findByLabelText('已核对原稿上的手机建议')
+  expect(screen.getByText('原来的标题')).toBeTruthy()
+  expect(confirm().disabled).toBe(true)
+  expect(updates()).toHaveLength(0)
+  fireEvent.click(checked)
+  feedback = { version: 'second', items: [...initial.items, { line: 3, reason: '核对事实', original: '新的原稿标记' }] }
+  fireEvent.click(confirm())
+  await screen.findByText('新的原稿标记')
+  expect(confirm().disabled).toBe(true)
+  expect(updates()).toHaveLength(0)
+  fireEvent.click(screen.getByLabelText('已核对原稿上的手机建议'))
+  fireEvent.click(confirm())
+  await screen.findByText('已提交，前往审核与排期')
+  expect(updates()).toHaveLength(1)
+  expect(updates()[0][1]?.body).toMatchObject({ mode: 'update', target_revision: 'parent', feedback_version: 'second' })
+  expect(JSON.stringify(updates())).not.toContain('新的原稿标记')
+})
+
 function setup(body: string, document: JSONContent, line: number) {
   const feedback = { id: 'parent', revision: 'basis', title: '手机原稿', body,
     items: [{ line: 0, reason: '调整语气' }, { line, reason: '核对事实' }] }
@@ -135,11 +181,14 @@ it('maps generated list prefixes, block gaps and table cells to editable content
   } finally { test.close() }
 })
 
-it('opens the writing route and selects marked text without saving or submitting it', async () => {
+it.each([false, true])('locates marked text without dirtying the writing route (trailing image %s)', async withImage => {
   const revision = 'd'.repeat(64)
+  const image = { type: 'image', attrs: { assetId: 'cover', alt: '' } }
 
   const original = {
-    title: '路线安排', document: { type: 'doc', content: [paragraph('前言'), paragraph('下午三点集合')] },
+    title: '路线安排', document: { type: 'doc', content: [
+      paragraph('前言'), paragraph('下午三点集合'), ...(withImage ? [image] : [])
+    ] },
     origin: { kind: 'original', content_id: 'post', content_revision: revision }
   }
 
@@ -171,13 +220,15 @@ it('opens the writing route and selects marked text without saving or submitting
   const heading = await screen.findByRole('button', { name: '定位标题' })
   const input = screen.getByLabelText('稿件标题') as HTMLInputElement
 
-  await screen.findByLabelText('正文编辑器')
+  const editor = await screen.findByLabelText('正文编辑器')
+  const before = editor.childElementCount
   fireEvent.click(heading)
   expect(container.ownerDocument.activeElement).toBe(input)
   expect(input.selectionStart).toBe(0)
   expect(input.selectionEnd).toBe(original.title.length)
   fireEvent.click(screen.getByRole('button', { name: '定位正文第 3 行' }))
   expect(container.ownerDocument.getSelection()?.toString()).toBe('下午三点集合')
+  expect(editor.childElementCount).toBe(before)
   expect(screen.getByText(/尚未修改/)).toBeTruthy()
   expect(rest.mock.calls.map(([path]) => path)).not.toContain('/content/writing-drafts')
 })

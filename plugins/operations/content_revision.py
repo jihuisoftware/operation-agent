@@ -31,12 +31,14 @@ def guard(store, policy, version, draft):
 
 
 def reserve(store, draft, version, *, repair=False):
+    from .draft_feedback import guard_automatic
     from .run_scope import annotate
     root_id = draft.get('revision_root_id') or draft['id']
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise ValueError('规则已变化，停止自动修订')
+        guard_automatic(db, draft)
         saved = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (root_id,)).fetchone()[0])
         count = saved.get('auto_revision_attempts', 0)
         if count >= MAX_REVISIONS + (MAX_REPAIRS if repair else 0):

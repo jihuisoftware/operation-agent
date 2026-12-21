@@ -112,7 +112,8 @@ def submit(store, identity, body, *, kanban_handoff=False):
             drafts.check_revision(drafts.read(db, identity), body)
             previous = drafts.replay(db, request_key, digest)
             return previous or drafts.remember(db, request_key, digest, last)
-        writing_origin.prepare(db, data, body)
+        db.execute('BEGIN')
+        writing_origin.prepare(db, data, body, proposed=checked)
     content = build(store, data, version, policy)
     from .writing_integrity import asset_revisions, confirm_assets
     with store.connection() as db:
@@ -145,7 +146,7 @@ def submit(store, identity, body, *, kanban_handoff=False):
         updated = bool(content_id)
         if content_id:
             from .content_edits import write
-            write(db, content_id, json.loads(parent[0]), content)
+            write(db, content_id, json.loads(parent[0]), content, feedback_version=body.get("feedback_version"))
         else:
             if kanban_handoff and current.get("kanban_target") and current["revision"] == 1:
                 from .kanban_review import apply_policy

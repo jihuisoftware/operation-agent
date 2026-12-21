@@ -55,17 +55,17 @@ def _groups(db, ids):
            ORDER BY rowid""", (encoded(ids),)
     ):
         row = json.loads(raw)
-        grouped.setdefault((row["content_id"], row["revision"]), []).append(
+        grouped.setdefault((row["content_id"], row.get("applies_to", row["revision"])), []).append(
             (key, row["line"], REASONS[row["reason"]]))
     return grouped
 
 
-def _version(marks):
-    return sha256(encoded(marks).encode()).hexdigest()
+def _version(marks, revision):
+    return sha256(encoded([revision, marks]).encode()).hexdigest()
 
 
-def _view(marks):
-    return {"version": _version(marks),
+def _view(marks, revision):
+    return {"version": _version(marks, revision),
             "items": [{"line": line, "reason": reason} for _, line, reason in marks]}
 
 
@@ -90,7 +90,7 @@ def for_editor(db, draft):
     content = json.loads(source[0])
     if content.get("debug_id") or content.get("visibility", "public") != "public" or fingerprint(content) != revision:
         return None
-    return {**_view(marks), "id": identity, "revision": revision, "title": content["title"], "body": content["body"]}
+    return {**_view(marks, revision), "id": identity, "revision": revision, "title": content["title"], "body": content["body"]}
 
 
 def annotate(db, rows):
@@ -101,10 +101,77 @@ def annotate(db, rows):
         row.pop("phone_feedback", None)
         marks = groups.get((row["id"], row["content_revision"]))
         if marks:
-            row["phone_feedback"] = _view(marks)
+            row["phone_feedback"] = _view(marks, row["content_revision"])
 
 
 def require_review(db, identity, body, automatic):
     marks = _groups(db, [identity]).get((identity, body["content_revision"]))
-    if marks and (automatic is not None or body.get("feedback_version") != _version(marks)):
+    if marks and (automatic is not None or body.get("feedback_version") != _version(marks, body["content_revision"])):
         raise ValueError("本版有手机修改建议，请到「待审核」刷新并核对后再人工审核")
+
+
+def _same_text(before, after):
+    return all(before.get(field) == after.get(field) for field in ("title", "body"))
+
+
+def submission_choices(db, target, proposed):
+    """Only requested at submission. Never return excerpts to the autosave journal."""
+    identity, revision = target.get("id"), target.get("revision")
+    if not identity or not revision:
+        return
+    marks = _groups(db, [identity]).get((identity, revision))
+    if not marks:
+        return
+    source = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+    if _same_text(source, proposed):
+        return
+    feedback = _view(marks, revision)
+    lines = [source["title"], *source["body"].split("\n")]
+    for mark in feedback["items"]:
+        text = lines[mark["line"]]
+        mark["original"] = text[:160] + ("…" if len(text) > 160 else "")
+    target["feedback"] = feedback
+
+
+def check_text_edit(db, identity, before, changes, confirmed):
+    """Avoid starting cover work when a direct text edit already needs review."""
+    from .content_release import fingerprint
+
+    if _same_text(before, {**before, **changes}):
+        return
+    revision = fingerprint(before)
+    marks = _groups(db, [identity]).get((identity, revision))
+    if marks:
+        _require_confirmation(marks, revision, confirmed)
+
+
+def _require_confirmation(marks, revision, confirmed):
+    if confirmed != _version(marks, revision):
+        raise ValueError("原稿有新的手机修改建议，尚未覆盖。请在写稿页重新提交并核对建议。")
+
+
+def check_replacement(db, identity, before, after, confirmed=None):
+    """Run under the manuscript write lock, including edits made outside the writer."""
+    from .content_release import fingerprint
+
+    revision = fingerprint(before)
+    marks = _groups(db, [identity]).get((identity, revision))
+    if not marks:
+        return
+    after["require_operator_release"] = True
+    if not _same_text(before, after):
+        _require_confirmation(marks, revision, confirmed)
+        return
+    # A cover or formatting change must not discard the marks or reuse old
+    # acknowledgements. Keep the original revision and bind only the current view.
+    db.execute("""UPDATE objects SET data=json_set(data,'$.applies_to',?)
+                  WHERE kind='phone_feedback' AND id IN (SELECT value FROM json_each(?))""",
+               (fingerprint(after), encoded([key for key, _, _ in marks])))
+
+
+def guard_automatic(db, draft):
+    from .content_release import fingerprint
+    from .outcomes import StageSkipped
+
+    if _groups(db, [draft["id"]]).get((draft["id"], fingerprint(draft))):
+        raise StageSkipped("有手机修改建议，保留原稿并等待人工核对")

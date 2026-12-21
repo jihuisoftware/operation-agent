@@ -68,7 +68,8 @@ def create(store, identity, body):
     request = body.get('request_id')
     if not isinstance(request, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}', request):
         raise ValueError('保存请求标识无效')
-    allowed = {*EDITABLE, 'editor_document', 'designer_job_id', 'request_id', 'version', 'content_revision', 'cancel_original_schedule', 'expected_release_revision'}
+    allowed = {*EDITABLE, 'editor_document', 'designer_job_id', 'request_id', 'version', 'content_revision',
+               'cancel_original_schedule', 'expected_release_revision', 'feedback_version'}
     if set(body) - allowed:
         raise ValueError('依据与版本关联由服务端继承，不能由请求修改')
     if type(body.get('cancel_original_schedule', False)) is not bool:
@@ -83,6 +84,9 @@ def create(store, identity, body):
     parent = manuscript(store, identity)
     if body.get('version') != version or body.get('content_revision') != fingerprint(parent):
         raise ValueError('原稿或规则已变化，请刷新后编辑')
+    from .draft_feedback import check_text_edit
+    with store.connection() as db:
+        check_text_edit(db, identity, parent, body, body.get("feedback_version"))
     value = edited_manuscript(store, parent, body, policy, version)
     signatures = validate(store, value, require_assets=False)
     with store.connection() as db:
@@ -109,7 +113,7 @@ def create(store, identity, body):
                 raise ValueError('封面不属于当前稿件')
             value['cover_origin'] = 'user_selected' if job['mode'] == 'upload' else 'designer'
         from .content_edits import write
-        write(db, identity, current, value)
+        write(db, identity, current, value, feedback_version=body.get("feedback_version"))
         from .folder_files import queue, flush
         pending = queue(store, db, 'content', identity, value)
         result = {'id': identity, 'updated_in_place': True, 'original_schedule_retained': False,

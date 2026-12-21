@@ -244,12 +244,16 @@ def listing(store, before=''):
     return {'items': page, 'next': page[-1]['updated'] + key(page[-1]['id']) if len(rows) > 30 else None}
 
 
-def detail(store, identity):
+def detail(store, identity, *, review_changes=False):
+    from .draft_feedback import submission_choices
     from .writing_origin import target
-    from .writing_submission import preview
+    from .writing_submission import candidate, preview
     with store.connection() as db:
+        db.execute("BEGIN")
         data = read(db, identity)
         destination = target(db, data)
+        if review_changes:
+            submission_choices(db, destination, candidate(data)[0])
     checked = preview(store, data)
     data.pop('source_evidence', None)
     return {**data, 'policy_version': store.policy()[0], 'preview': checked,

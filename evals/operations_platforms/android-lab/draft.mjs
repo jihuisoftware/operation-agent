@@ -30,11 +30,13 @@ import json, sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard.workspace_api import scope_dependency, router
-from plugins.operations.dashboard import content_api, writing_api
+from plugins.operations.dashboard import asset_api, content_api, writing_api
 from plugins.operations.workspaces import Workspaces
-from plugins.operations import content_library, content_edits, content_release
+from plugins.operations import content_library, content_release
+from io import BytesIO
+from PIL import Image
 app = FastAPI()
-for endpoint in (router, content_api.router, writing_api.router):
+for endpoint in (router, content_api.router, writing_api.router, asset_api.router):
     app.include_router(endpoint, prefix="/api/plugins/operations", dependencies=[Depends(scope_dependency)])
 store = Workspaces().store()
 version, policy = store.policy()
@@ -42,8 +44,14 @@ policy.update(enabled=True, paused=False, topic="本地预览", goal="手机核�
 policy["modules"]["content"] = True
 store.configure(policy, version)
 scope = store.scope
-key = store.put("content", dict(title="街角书店", body="周日见面。\\n带上一本书。", source_ids=[], asset_ids=[],
-    analysis_context={"internal":"不可发送"}))
+cover = BytesIO()
+Image.new("RGB", (640, 800), "blue").save(cover, "PNG")
+asset = store.add_asset("demo.png", cover.getvalue(), True)
+images = [asset] if ${process.argv.includes('--body-mark') ? 'True' : 'False'} else []
+key = store.put("content", dict(title="街角书店", body="周日见面。\\n带上一本书。", source_ids=[], asset_ids=images,
+    authorship={"kind":"human_original","declared":True}, internal_note="不可发送"))
+owner = dict(business_id=scope["business_id"], topic_id=scope["id"])
+base = "/api/plugins/operations/content/writing-drafts"
 with TestClient(app) as client:
     for line in sys.stdin:
         request = json.loads(line)
@@ -51,23 +59,43 @@ with TestClient(app) as client:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
                 epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
-        elif "editor" in request:
-            owner = dict(business_id=scope["business_id"], topic_id=scope["id"])
-            start = client.get("/api/plugins/operations/content/writing-drafts/from-content/" + key, params=owner)
+        elif "editor" in request or "change" in request:
+            start = client.get(base + "/from-content/" + key, params=owner)
             assert start.status_code == 200
             draft = start.json()
             choice = dict(owner, from_content=key, from_revision=draft["origin"]["content_revision"])
-            options = client.get("/api/plugins/operations/content/editor-options", params=choice)
-            assert options.status_code == 200
-            print(json.dumps(dict(draft=draft, options=options.json(), id=key)))
+            saved = client.post(base, params=owner, json=dict(request_id="demo-save", from_content=key,
+                from_revision=choice["from_revision"], first_save=dict(draft, title="刚修订的标题", cover_asset_id=asset)))
+            assert saved.status_code == 200, saved.status_code
+            url = base + "/" + saved.json()["id"]
+            detail = client.get(url, params=dict(owner, review_changes=True)).json()
+            target = detail["submission_target"]
+            if "editor" in request:
+                options = client.get("/api/plugins/operations/content/editor-options", params=choice)
+                assert options.status_code == 200
+                assets = {}
+                if images:
+                    response = client.get("/api/plugins/operations/assets/" + asset, params=owner)
+                    assert response.status_code == 200
+                    assets["/assets/" + asset] = response.json()
+                print(json.dumps(dict(draft=draft, options=options.json(), id=key, target=target, assets=assets)))
+                continue
+            update = dict(request_id="demo-update", expected_revision=1, version=detail["policy_version"],
+                          mode="update", target_revision=target["revision"])
+            if "feedback" in target:
+                blocked = client.post(url + "/submit", params=owner, json=update)
+                assert blocked.status_code == 409 and "手机" in blocked.json()["detail"]
+                assert not store.objects("content_edit_history")
+                assert content_release.manuscript(store, key)["title"] == draft["title"]
+                update["feedback_version"] = request.get("confirmed", target["feedback"]["version"])
+            accepted = client.post(url + "/submit", params=owner, json=update)
+            assert accepted.status_code == 200, accepted.text
+            assert accepted.json()["content_id"] == key and len(store.objects("content_edit_history")) == 1
+            assert content_release.manuscript(store, key)["title"] == "刚修订的标题"
+            print("true")
         elif "marks" in request:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(card.get("phone_feedback",{}).get("items",[])))
-        elif "change" in request:
-            current=content_release.manuscript(store, key)
-            with store.connection() as db:
-                content_edits.write(db, key, current, {**current,"body":"刚修订的正文"})
-            print("true")
         elif "verify" in request:
             with store.connection() as db:
                 assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
@@ -86,6 +114,7 @@ async function request(data) {
 
 let mode = 'cancel'
 let rejectedEdit = false
+let confirmed
 const feedbackCalls = []
 const line = process.argv.includes('--body-mark') ? 2 : 0
 const caller = {
@@ -94,7 +123,7 @@ const caller = {
     assert.equal(review.digest, sha)
     assert.equal(review.title, '街角书店')
     assert.doesNotMatch(JSON.stringify(review), /见面|不可发送/)
-    if (mode === 'edit') await request({ change: true })
+    if (mode === 'edit') assert.equal(await request({ change: true, confirmed }), true)
     return mode !== 'cancel'
   },
   confirmMark: async review => {
@@ -190,7 +219,8 @@ async function feedback(ticket, scope, shown) {
     const { checkEditor } = await import('./marked-editor.mjs')
     const data = await request({ editor: true })
     assert.doesNotMatch(JSON.stringify(data), /不可发送/)
-    await checkEditor(root, data, line)
+    confirmed = await checkEditor(root, data, line)
+    assert.equal(confirmed, data.target.feedback.version)
   }
 }
 
@@ -239,6 +269,7 @@ try {
   mode = 'edit'
   assert.equal((await preview()).kind, 'error')
   assert.equal(rejectedEdit, true)
+  if (confirmed) console.log('Writer: unconfirmed update rejected (409), reviewed once, old preview blocked')
   assert.deepEqual(await request({ marks: true }), [])
   assert.equal(writes, 1)
   assert.doesNotMatch(await controls(), /刚修订|街角书店/)

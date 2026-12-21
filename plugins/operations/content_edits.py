@@ -16,7 +16,7 @@ def latest_action(db, identity, content):
                       (identity, content.get('edit_revision', 0))).fetchone()
 
 
-def write(db, identity, current, value):
+def write(db, identity, current, value, *, feedback_version=None):
     active = db.execute("SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=? "
                         "AND state IN ('queued','executing') LIMIT 1", (identity,)).fetchone()
     if active:
@@ -24,6 +24,9 @@ def write(db, identity, current, value):
     revision = current.get('edit_revision', 0) + 1
     release = load(db, identity)
     stamp = now_iso()
+    from .draft_feedback import check_replacement
+    value["edit_revision"] = revision
+    check_replacement(db, identity, current, value, feedback_version)
     db.execute("INSERT INTO objects VALUES (?,'content_edit_history',?,?)",
                (f'content-edit:{identity}:{revision}', encoded({'content_id': identity, 'content': current,
                 'release': release, 'replaced_at': stamp}), stamp))
@@ -36,6 +39,6 @@ def write(db, identity, current, value):
     value.pop('parent_content_id', None)
     if current.get('parent_content_id'):
         value['parent_content_id'] = current['parent_content_id']
-    value.update(edit_revision=revision, revision_root_id=current.get('revision_root_id') or identity,
+    value.update(revision_root_id=current.get('revision_root_id') or identity,
                  created=current.get('created', stamp), updated=stamp)
     db.execute("UPDATE objects SET data=? WHERE id=? AND kind='content'", (encoded(value), identity))

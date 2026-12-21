@@ -4,7 +4,7 @@ import { atom } from 'nanostores'
 import { rejectedCover } from './designer-save'
 import { journal, type Pending, type Recovery } from './journal'
 import { reviewNavigation } from './review-navigation'
-import { base, type Draft, type Fields, fields, hasDraftContent } from './types'
+import { base, type Draft, type Fields, fields, hasDraftContent, type SubmissionTarget } from './types'
 interface State extends Recovery {
   status: string
   conflict: boolean
@@ -217,7 +217,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
       patch({ draft, dirty: false, pending: undefined, conflict: false, error: '', status: '已重新载入' })
       await persist().catch(() => undefined)
     },
-    async submit(mode?: 'new' | 'update', confirmedRevision?: string) {
+    async submit(mode?: 'new' | 'update', confirmedRevision?: string, confirmedFeedback?: string) {
       await prepare()
       const current = state.get()
       const { draft } = current
@@ -226,7 +226,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
         throw new Error('请先完成保存并处理冲突')
       }
 
-      const detail = await ctx.rest<Draft>(`${base}/${draft.id}`)
+      const detail = await ctx.rest<Draft>(`${base}/${draft.id}?review_changes=true`)
       const target = detail.submission_target
 
       if (detail.revision !== draft.revision || state.get().draft !== draft) {
@@ -237,8 +237,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
         throw new Error('请更新后端后再提交编辑草稿')
       }
 
-      if ((target?.state === 'changed' || target?.state === 'missing') &&
-        mode !== 'new' && !(mode === 'update' && confirmedRevision && confirmedRevision === target.revision)) {
+      if (target && mode !== 'new' && needsConfirmation(target, mode, confirmedRevision, confirmedFeedback)) {
         return { choice: target }
       }
 
@@ -249,6 +248,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
           version: detail.policy_version,
           request_id: crypto.randomUUID(),
           mode,
+          ...(mode === 'update' && confirmedFeedback ? { feedback_version: confirmedFeedback } : {}),
           target_revision: confirmedRevision
         }
       })
@@ -297,6 +297,14 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
 }
 
 export type Writer = ReturnType<typeof writer>
+
+function needsConfirmation(target: SubmissionTarget, mode?: 'update', revision?: string, feedback?: string) {
+  if (target.state === 'missing') { return true }
+
+  if (mode !== 'update') { return target.state === 'changed' || !!target.feedback }
+
+  return !revision || target.revision !== revision || target.feedback?.version !== feedback
+}
 
 function savePending(ctx: PluginContext, draft: Draft, pending: Pending) {
   const { id, origin } = draft

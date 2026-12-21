@@ -128,8 +128,13 @@ def test_automatic_title_revision_reuses_background_and_cannot_approve_stale_cov
         return owner.add_asset('background.png', image(), True)
     monkeypatch.setattr(designer_render, 'generate_background', background)
     monkeypatch.setattr(designer_render, 'render', lambda owner, job: job['background'])
+    from plugins.operations import content_library
+    from tests.plugins.test_operations_feedback_submission import annotate
+    first = annotate(store, draft)
     result = designer_apply.automatic(store, draft, policy, version)
     assert result['cover_origin'] == 'designer' and result['asset_ids']
+    retained = content_library.detail(store, draft['id'])['content']['phone_feedback']
+    assert retained['items'] == first['items'] and retained['version'] != first['version']
     assert designer_apply.automatic(store, result, policy, version) == result
     child = {**result, 'revision_root_id': draft['id'], 'title': '修改标题', 'id': 'revision-two'}
     store.put('content', child, child['id'])

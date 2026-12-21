@@ -24,8 +24,8 @@ def start(identity: str):
 
 
 @router.get('/{identity}')
-def detail(identity: str):
-    return checked_resource(lambda: drafts.detail(Store(), identity))
+def detail(identity: str, review_changes: bool = False):
+    return checked_resource(lambda: drafts.detail(Store(), identity, review_changes=review_changes))
 
 
 @router.put('/{identity}')

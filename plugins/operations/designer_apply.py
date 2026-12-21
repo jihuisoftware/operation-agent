@@ -85,6 +85,7 @@ def automatic(store, draft, policy, version, *, template_only=False):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = verified(store, db, job, retained_images=images)
+        before = dict(current)
         release = load(db, draft['id'])
         if (release and release['state'] != 'cancelled') or db.execute(
                 "SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?", (draft['id'],)).fetchone():
@@ -98,6 +99,8 @@ def automatic(store, draft, policy, version, *, template_only=False):
             from .visual_review import remember_cover
             chosen = next(r for r in job['rounds'] if r['asset_id'] == job['asset_id'])
             remember_cover(db, current, version, chosen)
+        from .draft_feedback import check_replacement
+        check_replacement(db, draft["id"], before, current)
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(current), draft['id']))
     return {**current, 'id': draft['id']}
 
