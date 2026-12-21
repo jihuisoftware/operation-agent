@@ -166,6 +166,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
 
   const editing = state.draft.origin.content_id && (state.draft.last_submission ||
     (!state.draft.copied_from && !state.draft.folder_revision))
+
   const destination = choice ?? state.draft.submission_target
 
   const submit = async (mode?: 'new' | 'update') => {
@@ -316,6 +317,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
           maxLength={200}
           onChange={event => controller.edit({ title: event.target.value })}
           placeholder="为文章写一个标题"
+          ref={controller.navigation.title}
           value={state.draft.title}
         />
         <p className="px-8 py-2 text-xs text-muted-foreground">

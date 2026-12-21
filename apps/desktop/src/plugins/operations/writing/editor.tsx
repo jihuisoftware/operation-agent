@@ -11,9 +11,9 @@ import StarterKit from '@tiptap/starter-kit'
 import { useEffect } from 'react'
 
 import type { Writer } from './controller'
+import { selections } from './editor-position'
 import { ImageDrag } from './image-drag'
 import { cleanPaste, mediaNodes, uploadImages } from './media'
-import { selections } from './editor-position'
 import { Toolbar } from './toolbar'
 
 interface Props {
@@ -24,9 +24,9 @@ interface Props {
 }
 
 export function WritingEditor({ controller, ctx, disabled, viewKey }: Props) {
-  return <DocumentEditor viewKey={viewKey} bindImages={controller.bindImages} compose={controller.composition}
-    ctx={ctx} disabled={disabled} document={controller.state.get().draft.document}
-    onChange={document => controller.edit({ document })} session={controller} />
+  return <DocumentEditor bindImages={controller.bindImages} compose={controller.composition} ctx={ctx}
+    disabled={disabled} document={controller.state.get().draft.document} onChange={document => controller.edit({ document })}
+    session={controller} viewKey={viewKey} />
 }
 
 interface DocumentProps {
@@ -58,11 +58,13 @@ export function DocumentEditor({ document, session, onChange, compose, bindImage
       content: document,
       onCreate: ({editor}) => {
         const range = viewKey && selections.get(viewKey)
-        if (range && range.to <= editor.state.doc.content.size) editor.commands.setTextSelection(range)
+
+        if (range && range.to <= editor.state.doc.content.size) {editor.commands.setTextSelection(range)}
       },
       onSelectionUpdate: ({editor}) => {
         const {from, to} = editor.state.selection
-        if (viewKey) selections.set(viewKey, {from, to})
+
+        if (viewKey) {selections.set(viewKey, {from, to})}
       },
       onUpdate: ({ editor: current }) => onChange(current.getJSON()),
       editorProps: {
@@ -116,6 +118,10 @@ export function DocumentEditor({ document, session, onChange, compose, bindImage
   useEffect(() => {
     editor?.setEditable(!disabled, false)
   }, [editor, disabled])
+
+  useEffect(() => {
+    if (editor && typeof session !== 'string') {return session.navigation.bind(editor)}
+  }, [editor, session])
 
   useEffect(() => {
     if (!editor || !bindImages) {

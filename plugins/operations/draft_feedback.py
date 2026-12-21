@@ -64,6 +64,35 @@ def _version(marks):
     return sha256(encoded(marks).encode()).hexdigest()
 
 
+def _view(marks):
+    return {"version": _version(marks),
+            "items": [{"line": line, "reason": reason} for _, line, reason in marks]}
+
+
+def for_editor(db, draft):
+    """Keep the source comparison in the editor response, out of drafts and autosave journals."""
+    from .content_library import FILTERS, JOIN
+    from .content_release import fingerprint
+
+    if draft.get("archived") or (not draft.get("last_submission") and
+                                 (draft.get("copied_from") or draft.get("folder_revision"))):
+        return None
+    origin = draft.get("last_submission") or draft["origin"]
+    identity, revision = origin.get("content_id"), origin.get("content_revision")
+    if not identity or not revision:
+        return None
+    marks = _groups(db, [identity]).get((identity, revision))
+    if not marks:
+        return None
+    source = db.execute("SELECT c.data " + JOIN + " AND c.id=? AND " + FILTERS["drafts"], (identity,)).fetchone()
+    if not source:
+        return None
+    content = json.loads(source[0])
+    if content.get("debug_id") or content.get("visibility", "public") != "public" or fingerprint(content) != revision:
+        return None
+    return {**_view(marks), "id": identity, "revision": revision, "title": content["title"], "body": content["body"]}
+
+
 def annotate(db, rows):
     if not rows:
         return
@@ -72,10 +101,7 @@ def annotate(db, rows):
         row.pop("phone_feedback", None)
         marks = groups.get((row["id"], row["content_revision"]))
         if marks:
-            row["phone_feedback"] = {
-                "version": _version(marks),
-                "items": [{"line": line, "reason": reason} for _, line, reason in marks],
-            }
+            row["phone_feedback"] = _view(marks)
 
 
 def require_review(db, identity, body, automatic):

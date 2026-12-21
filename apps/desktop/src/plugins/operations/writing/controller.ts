@@ -3,6 +3,7 @@ import { atom } from 'nanostores'
 
 import { rejectedCover } from './designer-save'
 import { journal, type Pending, type Recovery } from './journal'
+import { reviewNavigation } from './review-navigation'
 import { base, type Draft, type Fields, fields, hasDraftContent } from './types'
 interface State extends Recovery {
   status: string
@@ -142,6 +143,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
   }
 
   return {
+    navigation: reviewNavigation(),
     state,
     save,
     prepare,

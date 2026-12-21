@@ -31,69 +31,88 @@ function inline(nodes: JSONContent[]) {
   return parts.join('')
 }
 
-export function projection(document: JSONContent, cover = '') {
-  const assets: string[] = [],
-    pending: string[] = []
+interface ProjectedLine {
+  text: string
+  block?: number
+  part?: number
+  table?: boolean
+}
 
-  const block = (node: JSONContent): string => {
-    const children = node.content || [],
-      attrs = node.attrs || {},
-      kind = node.type
+function join(groups: ProjectedLine[][], gap: boolean): ProjectedLine[] {
+  const lines: ProjectedLine[] = []
 
-    if (['paragraph', 'heading', 'codeBlock'].includes(kind || '')) {
-      return inline(children)
+  for (const group of groups) {
+    if (!group.length || (group.length === 1 && !group[0].text)) {continue}
+
+    if (gap && lines.length) {lines.push({ text: '' })}
+
+    for (const line of group) {lines.push(line)}
+  }
+
+  return lines
+}
+
+// Keep line ownership through the same transformations used by the publication preview.
+// Synthetic separators and list prefixes never count as editor characters.
+export function projectedRows(document: JSONContent) {
+  const assets: string[] = []
+  const pending: string[] = []
+  let ordinal = 0
+
+  function block(node: JSONContent): ProjectedLine[] {
+    const children = node.content || []
+    const kind = node.type
+
+    if (kind === 'paragraph' || kind === 'heading' || kind === 'codeBlock') {
+      const index = ordinal++
+
+      return inline(children).split('\n').map((text, part) => ({ text, block: index, part }))
     }
 
-    if (kind === 'image') {
-      if (attrs.assetId) {
-        assets.push(attrs.assetId)
-      } else {
-        pending.push('未导入图片')
-      }
+    if (kind === 'horizontalRule') {return [{ text: '——', block: ordinal++ }]}
 
-      return ''
+    if (kind === 'image') {
+      if (node.attrs?.assetId) {assets.push(node.attrs.assetId)}
+      else {pending.push('未导入图片')}
+
+      return []
     }
 
     if (kind === 'uploadPlaceholder') {
-      pending.push(attrs.name || '未上传图片')
+      pending.push(node.attrs?.name || '未上传图片')
 
-      return ''
+      return []
     }
+
+    const groups = children.map(block)
+
+    if (kind === 'table') {return groups.flat()}
 
     if (kind === 'bulletList' || kind === 'orderedList') {
-      return children
-        .map((child, index) => {
-          const prefix = kind === 'orderedList' ? `${(attrs.start || 1) + index}. ` : '• '
+      return groups.flatMap((group, index) => {
+        const prefix = kind === 'orderedList' ? `${(node.attrs?.start || 1) + index}. ` : '• '
+        const lines = group.length ? group : [{ text: '' }]
 
-          return (
-            prefix +
-            block(child)
-              .split('\n')
-              .join('\n' + ' '.repeat(prefix.length))
-          )
-        })
-        .join('\n')
-    }
-
-    if (kind === 'table') {
-      return children.map(block).join('\n')
+        return lines.map((line, i) => ({ ...line, text: (i ? ' '.repeat(prefix.length) : prefix) + line.text }))
+      })
     }
 
     if (kind === 'tableRow') {
-      return children.map(child => block(child).replaceAll('\n', ' / ')).join(' | ')
+      const first = groups.flat().find(line => line.text && line.block !== undefined)
+      const text = groups.map(cell => cell.map(line => line.text).join(' / ')).join(' | ')
+
+      return [{ ...first, text, table: true }]
     }
 
-    if (kind === 'horizontalRule') {
-      return '——'
-    }
-
-    return children
-      .map(block)
-      .filter(Boolean)
-      .join(['listItem', 'tableCell', 'tableHeader'].includes(kind || '') ? '\n' : '\n\n')
+    return join(groups, !['listItem', 'tableCell', 'tableHeader'].includes(kind || ''))
   }
 
-  const body = block(document)
+  return { lines: block(document), assets, pending }
+}
+
+export function projection(document: JSONContent, cover = '') {
+  const { lines, assets, pending } = projectedRows(document)
+  const body = lines.map(line => line.text).join('\n')
 
   return {
     body,

@@ -30,10 +30,12 @@ import json, sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard.workspace_api import scope_dependency, router
+from plugins.operations.dashboard import content_api, writing_api
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import content_library, content_edits, content_release
 app = FastAPI()
-app.include_router(router, prefix="/api/plugins/operations", dependencies=[Depends(scope_dependency)])
+for endpoint in (router, content_api.router, writing_api.router):
+    app.include_router(endpoint, prefix="/api/plugins/operations", dependencies=[Depends(scope_dependency)])
 store = Workspaces().store()
 version, policy = store.policy()
 policy.update(enabled=True, paused=False, topic="本地预览", goal="手机核对")
@@ -49,6 +51,15 @@ with TestClient(app) as client:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
                 epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
+        elif "editor" in request:
+            owner = dict(business_id=scope["business_id"], topic_id=scope["id"])
+            start = client.get("/api/plugins/operations/content/writing-drafts/from-content/" + key, params=owner)
+            assert start.status_code == 200
+            draft = start.json()
+            choice = dict(owner, from_content=key, from_revision=draft["origin"]["content_revision"])
+            options = client.get("/api/plugins/operations/content/editor-options", params=choice)
+            assert options.status_code == 200
+            print(json.dumps(dict(draft=draft, options=options.json(), id=key)))
         elif "marks" in request:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(card.get("phone_feedback",{}).get("items",[])))
@@ -175,6 +186,12 @@ async function feedback(ticket, scope, shown) {
   assert.deepEqual(await request({ marks: true }), [{ line, reason: '核对事实' }])
   assert.deepEqual(feedbackCalls, process.argv.includes('--lose-response') ? ['feedback', 'feedback_receipt'] : ['feedback'])
   console.log('Phone mark: field', line, 'cancelled once, then saved once, host calls', feedbackCalls)
+  if (process.argv.includes('--editor')) {
+    const { checkEditor } = await import('./marked-editor.mjs')
+    const data = await request({ editor: true })
+    assert.doesNotMatch(JSON.stringify(data), /不可发送/)
+    await checkEditor(root, data, line)
+  }
 }
 
 try {

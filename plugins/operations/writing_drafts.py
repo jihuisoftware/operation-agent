@@ -187,6 +187,7 @@ def archive(store, identity, body):
 
 
 def editor_choices(store, draft_id, from_content, from_revision):
+    from .draft_feedback import for_editor
     from .content_library import editor_options
     from .writing_origin import initial, source_selection
 
@@ -200,6 +201,8 @@ def editor_choices(store, draft_id, from_content, from_revision):
             return editor_options(db, {})
         selected, required = source_selection(db, draft)
         choices = editor_options(db, {"source_ids": selected})
+        if feedback := for_editor(db, draft):
+            choices["phone_feedback"] = feedback
         available = {row["id"] for row in choices["sources"]}
         return {**choices, "required_source_ids": required,
                 "missing_source_ids": [key for key in selected if key not in available]}

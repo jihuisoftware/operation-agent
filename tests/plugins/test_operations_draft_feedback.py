@@ -112,6 +112,33 @@ def test_cancelling_a_schedule_does_not_reactivate_the_previous_phone_display(dr
         phone_drafts.handle(store, old)
 
 
+def test_writer_can_reopen_exact_phone_marks_without_copying_or_retargeting_them(draft):
+    from plugins.operations import writing_drafts
+    from tests.plugins.test_operations_writing import request
+    from tests.plugins.test_operations_writing_sources import options
+
+    store, choice = draft
+    source = {"from_content": choice["id"], "from_revision": choice["revision"]}
+    original = writing_drafts.start(store, choice["id"])
+    identity = writing_drafts.create(store, request(**source))["id"]
+    copied = writing_drafts.create(store, request(copy_from=identity))["id"]
+    assert "phone_feedback" not in options(store, draft_id=identity)
+    phone_drafts.handle(store, mark(store, choice, line="2", reason="tone"))
+    opened = options(store, **source)["phone_feedback"]
+    assert opened == options(store, draft_id=identity)["phone_feedback"]
+    assert opened["id"] == choice["id"] and opened["revision"] == choice["revision"]
+    assert opened["body"] == "周日见。\n带一本书 📚"
+    assert opened["items"] == [{"line": 2, "reason": "调整语气"}]
+    assert not any(value in str(opened) for value in (choice["device"], choice["event"], "不展示内部资料"))
+    assert "phone_feedback" not in options(store, draft_id=copied)
+    assert "phone_feedback" not in writing_drafts.detail(store, identity)
+    assert writing_drafts.start(store, choice["id"]) == original
+    previews.edit(store, choice["id"])
+    assert "phone_feedback" not in options(store, draft_id=identity)
+    assert "phone_feedback" not in options(store, **source)
+    assert "phone_feedback" not in options(store, from_content=choice["id"])
+
+
 def test_recovery_keeps_saved_marks_but_not_old_receivers_and_purge_erases_them(draft):
     from tests.plugins.test_operations_recycle import change, move, target
 
