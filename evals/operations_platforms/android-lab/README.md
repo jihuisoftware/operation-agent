@@ -218,6 +218,23 @@ node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-to
 
 两条带 `--editor` 的试稿命令也会在离线 Chrome 中加载[工作台样稿与手机面板](trial-report.mjs)。样稿应显示待核对。填完合成作品的日期、账号和链接，勾选前登记按钮不可用。第二轮在临时服务已保存后丢弃一次响应，只允许刷新，不得再次登记。检查手机连接面板和工作台各自读回的公开链接、日期以及回执版本。该步骤通过真实私有路由登记，使用测试外壳控件，未访问作品网址。
 
+## 在 Mac 测试包中交接人工试稿
+
+使用上方专用 Android 11 模拟器、Node 22、工作区 Playwright 和项目测试解释器。安装[同一构建目录](../../../docs/architecture/05-acceptance.md#v040-手机交接与网页复核预览)的 `share.apk` 和 `composer.apk`。把两份 APK 的绝对路径分别设为 `APK`、`COMPOSER`，将 `NEW_APP` 指向已验签的 ZIP 解压应用。保留专用 AVD 的 `HOME`、`ANDROID_AVD_HOME`、`ANDROID_HOME` 及端口设置。脚本只接受记录在案的两份测试 APK，不连接真实手机。
+
+```sh
+run_packaged_trial() {
+  "$__HERMES_TEST_PYTHON" evals/operations_platforms/package_trial.py \
+    --app "$NEW_APP" --built-from c434aef98d4133d78c41224ec47c1657a7671686 \
+    --desktop-node "$(node -p 'process.execPath')" --adb "$ANDROID_HOME/platform-tools/adb" \
+    --apk "$APK" --composer "$COMPOSER" --simulate-focus "$@"
+}
+run_packaged_trial --interrupt
+run_packaged_trial
+```
+
+每轮用包内运行时创建新的临时业务。先取消一次，再授权交接固定合成样稿。驱动只在电脑已提交待核对记录后转发一次，接收地址必须与前台手机刚生成的试稿编号相符。中断轮丢弃这次写入，要求重启后仍不能重发。正常轮在收件应用选择离线试稿箱，先退回再确认，核对固定文本，在电脑登记合成网址。重启后读取同一回执。模拟 USB 枚举、桌面焦点、系统弹窗和文件选择，手机及业务数据走实际测试应用和服务。每次启动前和退出后停止临时网关。
+
 ## 从 Mac 测试包操作离线教学场
 
 先按上文启动两台专用 Android 11 模拟器和 17431 端口的专用 ADB。两台都要安装[本次留存的教学场 APK](../../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)，且未存过练习卡。保留上面的临时 `HOME` 和 `ANDROID_AVD_HOME`，否则无法核验模拟器控制台。把 `APK` 设为该 `lesson.apk` 的绝对路径，`NEW_APP` 指向已核对的轻量包解压副本。使用绑定的项目测试 Python 和带 `node:sqlite` 的 Node 22。仅限专用测试环境，不连接实体手机。

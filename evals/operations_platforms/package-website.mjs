@@ -165,6 +165,52 @@ async function teachSearch(area, guest) {
   console.log('packaged webview: search discovered, rotating promotion ignored,', loading ? '2/5' : '2/4', 'passed, four public IDs')
 }
 
+async function checkTrial(area, guest) {
+  const root = await realpath(process.cwd())
+  const file = await realpath(await readFile('lesson-topic', 'utf8'))
+  assert.ok(file.startsWith(path.join(root, 'home/profile') + path.sep))
+  const midnight = await readFile('trial-midnight', 'utf8')
+  assert.ok(Number.isFinite(Date.parse(midnight)))
+  const db = new DatabaseSync(file, {readOnly:true})
+  try {
+    const known = db.prepare("SELECT json_extract(data,'$.visibility') AS visibility, json_extract(data,'$.value') AS value FROM objects WHERE kind='metric'")
+    const compare = async (author, iso, label, hidden) => {
+      await guest.evaluate((view, {expected, author, iso}) => {
+        if (view.getURL() !== expected) throw new Error('核对页面已变化')
+        return view.executeJavaScript(`(() => {
+          const header = document.querySelector('article > header')
+          header.querySelectorAll('a,time').forEach(node => node.remove())
+          const author = document.createElement('a')
+          author.rel = 'author'
+          author.href = ${JSON.stringify('/profile/' + author)}
+          author.textContent = '署名'
+          const time = document.createElement('time')
+          time.setAttribute('itemprop', 'datePublished')
+          time.dateTime = ${JSON.stringify(iso)}
+          time.textContent = '发布时间'
+          header.append(author, time)
+        })()`)
+      }, { expected: origin + detail + 'public', author, iso })
+      await button(area, '仅预览当前正文').click()
+      await button(area, '同时核对公开署名和日期').click()
+      await expect(area).toContainText(label, {timeout:15000})
+      const [sample] = known.all()
+      assert.equal(sample.value, 7)
+      assert.equal(sample.visibility, hidden ? 'trial_disputed' : null)
+    }
+    await compare('different', new Date(Date.parse(midnight) - 1000).toISOString(), '署名、发布日期仍有差异', true)
+    await button(area, '仅预览当前正文').click()
+    await button(area, '与已登记样稿核对').click()
+    await expect(area).toContainText('未核验发布账号和日期。署名、发布日期仍有差异')
+    assert.equal(known.get().visibility, 'trial_disputed')
+    await compare('demo', midnight, '公开署名标识一致，发布日期一致', false)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM objects WHERE kind='source'").get().n, 0)
+    console.log('packaged trial: mismatch suppressed reading, text alone kept hold, full recheck restored reading')
+  } finally {
+    db.close()
+  }
+}
+
 async function teachArticle(area, guest) {
   const list = search + 'book'
   for (const [id, n] of [['demo', 0], ['a', 1], ['b', 2]]) {
@@ -185,6 +231,7 @@ async function teachArticle(area, guest) {
   await expect(area).toContainText('公开资料 public')
   await button(area, '丢弃预览').click()
   await expect(button(area, '确认公开并加入资料库')).toHaveCount(0)
+  if (process.argv.includes('--check-trial')) await checkTrial(area, guest)
   await button(area, '仅预览当前正文').click()
   await button(area, '确认公开并加入资料库').click()
   await expect(area).toContainText('已保存到当前主题的资料库')

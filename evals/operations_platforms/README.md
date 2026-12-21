@@ -196,6 +196,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 在 Mac 安装包内完成网站教学
 
+对[手机交接与网页复核预览包](../../docs/architecture/05-acceptance.md#v040-手机交接与网页复核预览)，还可叠加试运营登记、署名和日期核对。将 `NEW_APP` 指向已在本机验签的 ZIP 解压应用。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from c434aef98d4133d78c41224ec47c1657a7671686 \
+  --desktop-node "$(node -p 'process.execPath')" --loading --drift --trial
+```
+
+驱动为模拟站点登记一份试稿、一条收藏读数和周判断。在同一详情页先改变署名和日期，再仅核对文字，最后恢复匹配的作者标识与时间。每次检查实际读数的可见性。退出后独立核对最新比对记录、已恢复读数和停用的旧建议。另见[包内 Android 交接](android-lab/README.md#在-mac-测试包中交接人工试稿)。
+
 对 [v0.4.0 预览包](../../docs/architecture/05-acceptance.md#v040-本地预览)，将 `NEW_APP` 指向已验签的解压应用。以下命令在独立配置内同时验证加载状态和版式回退。
 
 ```sh

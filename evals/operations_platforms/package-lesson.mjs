@@ -1,25 +1,19 @@
 /** Packaged app to a verified offline lesson emulator, with fixed provider operations only. */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@playwright/test'
 import { emulator } from './android-lab/emulator.mjs'
 import { act, installPrompts } from './package-transfer.mjs'
 import { initialObservation } from './package-website.mjs'
+import { deviceChecks, servePhone } from './package-phone.mjs'
 
 const active = 'org.operations.lessonlab'
 const uri = 'content://org.operations.lessonlab.samples/lesson'
 
 async function transport(phone, stop) {
-  const apk = (await phone.adb('exec-out', 'pm', 'path', active)).match(/^package:(\/data\/app\/[\w~=./-]+\/base\.apk)$/)
-  assert.ok(apk)
-  const fixed = new Set([
-    'getprop ro.serialno', 'getprop ro.build.version.sdk', 'dumpsys power', 'dumpsys window policy',
-    'dumpsys window displays', 'pm list packages -f -i --show-versioncode --user 0 ' + active, 'sha256sum ' + apk[1]
-  ])
+  const fixed = await deviceChecks(phone, active)
   const query = 'content query --user 0 --uri ' + uri
   const ledger = await realpath(await readFile('lesson-topic', 'utf8'))
   assert.ok(ledger.startsWith(await realpath('home/profile') + path.sep))
@@ -66,26 +60,7 @@ async function transport(phone, stop) {
     return phone.runner(args, AbortSignal.timeout(4200), 4 * 1024 * 1024)
   }
 
-  const server = createServer({ allowHalfOpen: true }, socket => {
-    let body = ''
-    socket.setEncoding('utf8')
-    socket.on('error', () => { events.denied++ })
-    socket.on('data', data => {
-      if (body.length + data.length > 1024) { events.denied++; socket.destroy(); return }
-      body += data
-    })
-    socket.on('end', async () => {
-      try {
-        socket.end(await forward(JSON.parse(body)))
-      } catch {
-        events.denied++
-        socket.end()
-      }
-    })
-  })
-  server.listen(path.join(process.cwd(), 'phone.sock'))
-  await once(server, 'listening')
-  return { server, events }
+  return servePhone(forward, events)
 }
 
 async function teach(panel, phone, stop) {

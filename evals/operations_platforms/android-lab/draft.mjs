@@ -1,14 +1,14 @@
 /** Isolated ledger, real app and provider, simulated native confirmation. No platform or model. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { desktopBridge, emulator } from './emulator.mjs'
+import { receiveTrial } from './trial-recipient.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -203,14 +203,8 @@ async function arm(trial = false) {
 }
 
 async function trialHandoff(scope) {
-  const fixture = 'org.operations.composer'
   const arg = process.argv.indexOf('--trial') + 1
   assert.equal(path.basename(process.argv[arg]), 'composer.apk')
-  const expected = createHash('sha256').update(await readFile(process.argv[arg])).digest('hex')
-  const installed = (await adb('exec-out', 'pm', 'path', fixture)).match(/^package:(\/data\/app\/[\w~=./-]+\/base\.apk)$/)
-  assert.ok(installed)
-  const checkFixture = async () => assert.equal((await adb('exec-out', 'sha256sum', installed[1])).split(/\s+/)[0], expected)
-  await checkFixture()
   const [row] = await request({ trial: 'seed' })
   assert.equal(row.held, false)
   assert.doesNotMatch(JSON.stringify(row), /见面|不可发送/)
@@ -230,32 +224,7 @@ async function trialHandoff(scope) {
   assert.match((await send()).message, /试运营样稿已显示/)
   assert.equal(writes, before + 1)
   assert.equal((await request({ trial: 'check' }))[0].held, true)
-  const shown = await controls()
-  assert.match(shown, /街角书店/)
-  assert.doesNotMatch(shown, /不可发送/)
-  assert.equal(await markQuery(), 'Row: 0 reference=closed')
-  await tap('已核对全文，选择应用')
-  for (const cancel of [true, false]) {
-    await controls()
-    await tap('离线试稿箱 · ' + fixture)
-    assert.match(await controls(), /org\.operations\.composer\/\.Composer/)
-    assert.match(await query(), /trial1\..*\.[0-9a-f]{64}$/)
-    if (cancel) await tap('重新选择')
-  }
-  await checkFixture()
-  await tap('确认将全文交给该应用')
-  await delay(700)
-  const windows = await adb('exec-out', 'dumpsys', 'window', 'displays')
-  assert.match(windows.split('\n').find(s => s.includes('mCurrentFocus=')) || '',
-    /org\.operations\.composer\/(?:org\.operations\.composer)?\.Composer\}/)
-  await checkFixture()
-  await adb('exec-out', 'uiautomator', 'dump', '/data/local/tmp/lesson.xml')
-  const receipt = await adb('exec-out', 'cat', '/data/local/tmp/lesson.xml')
-  assert.ok(receipt.includes('package="org.operations.composer"') && receipt.includes('text="离线样稿标题正文完全匹配"'))
-  assert.equal(await query(), 'Row: 0 reference=closed')
-  await adb('shell', 'input', 'keyevent', 'BACK')
-  await delay(500)
-  assert.doesNotMatch(await controls(), /街角书店|周日见面|确认将全文交给该应用/)
+  await receiveTrial({ adb, controls, tap }, process.argv[arg])
   const [pending] = await request({ trial: 'check' })
   assert.equal(pending.held, true)
   const plan = await request({ trial: 'plan' })

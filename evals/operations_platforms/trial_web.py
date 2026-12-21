@@ -11,7 +11,7 @@ from plugins.operations.policy import local_day
 
 def seed(store, origin, path):
     assert origin in ("https://article.example", "https://article-body.example", "https://main.example",
-                      "https://library.example")
+                      "https://library.example", "https://classroom.invalid")
     assert path in ("/post/public", "/ja/post/public", "/post/first")
     scope = store.scope
     day = local_day(store.policy()[1])
@@ -28,6 +28,8 @@ def seed(store, origin, path):
     draft = dict(platform=candidate["platform"], account=candidate["account"], candidate_id=candidate["id"],
                  trial_started=candidate["started"], day=day, title="演练文章",
                  body="演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。")
+    if origin == "https://classroom.invalid":
+        draft.update(title="公开资料 public", body="本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。")
     store.put("platform_draft", draft, key)
     card, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
     fields = dict(ctx, event=str(uuid4()), device="a" * 64, id=key, revision=card["revision"])

@@ -23,6 +23,9 @@ def run(root, args):
     if args.loading:
         window.append("--loading")
         (root / "test-loading").touch()
+    if args.trial:
+        window.append("--check-trial")
+        (root / "test-trial").touch()
     subprocess.run([*probe, "setup"], cwd=root, env=variables, timeout=90, check=True)
     try:
         subprocess.run(window, cwd=root, env=env, timeout=310, check=True)
@@ -67,7 +70,14 @@ def inspect(repo, stage):
         version, policy = store.policy()
         policy.update(enabled=True, paused=False, goal="核对一次网页入库", topic="公开教学演练")
         policy["modules"]["research"] = True
+        if Path("test-trial").exists():
+            policy["modules"]["content"] = True
         store.configure(policy, version)
+        if Path("test-trial").exists():
+            from trial_web import seed
+            midnight = seed(store, "https://classroom.invalid", "/ja/post/public")
+            Path("trial-midnight").write_text(midnight)
+            Path("lesson-topic").write_text(str(store.path.relative_to(Path.cwd())))
         return
     item, = search_lessons.catalog(store)["items"]
     if stage == "drift":
@@ -89,7 +99,26 @@ def inspect(repo, stage):
                 "正文扣费次数不符")
         enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone(), "产生外部动作")
         enforce(not db.execute("SELECT 1 FROM commands WHERE kind!='account'").fetchone(), "生成额外命令")
+    if Path("test-trial").exists():
+        verify_attribution(store)
     print(f"packaged storage verified: {count} trials, two passes, one source, one charge, no write permit")
+
+
+def verify_attribution(store):
+    from plugins.operations import operator_memory, platform_trials
+    from plugins.operations.planning.readings import readings
+
+    row, = platform_trials.drafts(store)
+    result = row["web_check"]
+    enforce(result["state"] == "same" and result["byline"] == {"author": "same", "day": "same"}
+            and not result.get("disputes"), "重新核对后仍有未解决差异")
+    with store.connection() as db:
+        sample, = readings(db, row["day"])
+        enforce(sample["value"] == 7, "复核后未恢复原始读数")
+    with store.workspace.connection() as db:
+        week, = operator_memory.records(db, store.scope["business_id"], "weekly")
+        enforce(week["superseded"] and week["judgment"] == "试稿收藏", "旧判断缺失或已被错误恢复")
+    print("independent receipt: author and day matched, one reading, old weekly evidence retired")
 
 
 def diagnose(store):
@@ -120,5 +149,6 @@ if __name__ == "__main__":
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--drift", action="store_true", help="Exercise layout drift, rule replacement and rollback")
         parser.add_argument("--loading", action="store_true", help="Verify a stuck result and a delayed replacement")
+        parser.add_argument("--trial", action="store_true", help="Compare synthetic trial text, author and date in the packaged webview")
         with TemporaryDirectory(prefix="operations-upgrade-") as folder:
             run(Path(folder).resolve(), parser.parse_args())
