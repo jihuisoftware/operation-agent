@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AndroidAsset, type CopyHistory } from './android-asset'
 import { AndroidDraft, type DraftChoice, ReceiveMark } from './android-draft'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
+import { AndroidTrial } from './android-trial'
 import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
 import { ArticlePicker } from './phone-article-links'
 import type { ManualPlatform, OperationScope } from './workspace-state'
@@ -194,7 +195,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
 
         if (result.feedback === 'ready') { setDisplayed(displayedDraft(fields)) }
 
-        if (result.feedback === 'saved') {setDisplayed(undefined)}
+        else if (result.feedback === 'saved' || action === 'draft') {setDisplayed(undefined)}
 
         break
 
@@ -391,6 +392,9 @@ function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, p
         version={displayed} />}
       <AndroidDraft busy={!!busy} ctx={ctx} key={owner.topic + ':' + owner.epoch}
         send={draft => void perform('draft', phone.ticket, { scope: owner, draft })} />
+      <AndroidTrial account={account} busy={!!busy} ctx={ctx} epoch={owner.epoch}
+        key={[phone.ticket, owner.business, owner.topic, owner.epoch, account].join(':')}
+        send={draft => perform('draft', phone.ticket, { scope: owner, draft })} />
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>

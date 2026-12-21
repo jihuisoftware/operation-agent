@@ -15,9 +15,17 @@ CHANGED = "稿件、主题或设备状态已变化，请刷新后重新核对"
 
 def _validate(body):
     action = body.get("action")
-    if not isinstance(action, str) or action not in {"prepare", "read"} | draft_feedback.ACTIONS:
+    if action in ("trial_list", "trial_clear"):
+        fields = {"epoch", "account", "action"}
+        if action == "trial_clear":
+            fields.update(("id", "revision"))
+        if (set(body) != fields or type(body["epoch"]) is not int
+                or any(not isinstance(body[k], str) for k in fields - {"epoch"})):
+            raise ValueError(CHANGED)
+        return
+    if not isinstance(action, str) or action not in {"prepare", "read", "trial_prepare", "trial_read"} | draft_feedback.ACTIONS:
         raise ValueError(CHANGED)
-    extra = draft_feedback.FIELDS if action in draft_feedback.ACTIONS else {"review"} if action == "read" else set()
+    extra = draft_feedback.FIELDS if action in draft_feedback.ACTIONS else {"review"} if action in ("read", "trial_read") else set()
     if (set(body) != FIELDS | extra
             or type(body["epoch"]) is not int
             or any(not isinstance(body[k], str) for k in body.keys() - {"epoch"})
@@ -36,6 +44,10 @@ def _text(db, body):
     if (draft.get("debug_id") or draft.get("visibility", "public") != "public"
             or fingerprint(draft) != body["revision"]):
         raise ValueError(CHANGED)
+    return (*public_text(draft), (draft.get("review_control_revision", 0), row[1]))
+
+
+def public_text(draft):
     title, text = draft.get("title"), draft.get("body")
     if (not isinstance(title, str) or not title.strip() or not title.isprintable()
             or len(title.encode("utf-16-le")) > 400 or not isinstance(text, str) or not text.strip()):
@@ -44,20 +56,23 @@ def _text(db, body):
     size = len(plain.encode("utf-8"))
     if size > 24576 or sensitive(plain):
         raise ValueError("内容过长或含敏感标记，不能在手机预览")
-    return title, text, size, (draft.get("review_control_revision", 0), row[1])
+    return title, text, size
 
 
 def handle(store, body):
     _validate(body)
     scope = store.scope
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE" if body["action"] == "feedback" else "BEGIN")
+        db.execute("BEGIN IMMEDIATE" if body["action"] in ("feedback", "trial_read", "trial_clear") else "BEGIN")
         version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         policy = json.loads(raw)
         if (not store.workspace or not business_run.active(store, db) or not selected_topic(store, db)
                 or body["account"] != scope["account"] or body["epoch"] != scope["run_epoch"]
                 or policy["paused"] or web_control.block_reason(db)):
             raise ValueError(CHANGED)
+        if body["action"].startswith("trial_"):
+            from .phone_trials import handoff
+            return handoff(store, db, body, policy, version)
         title, text, size, control = _text(db, body)
         review = phone_review.stamp(store, db, "draft", version, body["id"], body["revision"],
                                     body["event"], body["device"], control)

@@ -1,0 +1,104 @@
+import { Button, ConfirmDialog, type PluginContext } from '@hermes/plugin-sdk'
+import { useEffect, useState } from 'react'
+
+import type { DraftChoice } from './android-draft'
+
+interface Trial extends DraftChoice {
+  day: string
+  title: string
+  platform: string
+  held: boolean
+  can_clear: boolean
+}
+
+interface Props {
+  ctx: PluginContext
+  account: string
+  epoch: number
+  busy: boolean
+  send: (choice: DraftChoice) => Promise<void>
+}
+
+const endpoint = '/workspaces/phone-draft'
+
+export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
+  const [query, setQuery] = useState(0)
+  const [page, setPage] = useState<{ items: Trial[]; ctx: PluginContext; signal: AbortSignal }>()
+  const [error, setError] = useState('')
+  const [selected, setSelected] = useState<Trial>()
+  const [saving, setSaving] = useState(false)
+  const items = page?.ctx === ctx ? page.items : undefined
+  const refresh = () => setQuery(value => value + 1)
+
+  useEffect(() => {
+    if (!query) {return}
+    const controller = new AbortController()
+    const { signal } = controller
+    setPage(undefined)
+    setSelected(undefined)
+    setError('')
+    setSaving(false)
+    void ctx.rest<{ items: Trial[] }>(endpoint, {
+      method: 'POST', body: { action: 'trial_list', account, epoch }
+    }).then(result => {
+      if (!signal.aborted) { setPage({ ctx, signal, items: result.items }) }
+    }).catch(() => {
+      if (!signal.aborted) { setError('无法读取试运营样稿，请检查业务、写稿权限和后台版本后刷新。') }
+    })
+
+    return () => controller.abort()
+  }, [ctx, account, epoch, query])
+
+  async function act(row: Trial) {
+    if (busy || saving || !page || page.signal.aborted || !items?.includes(row)) {return}
+    const { signal } = page
+    const { id, revision } = row
+    setSaving(true)
+    setSelected(undefined)
+
+    try {
+      if (row.held) {
+        const body = { action: 'trial_clear', account, epoch, id, revision }
+        const result = await ctx.rest<{ state: string }>(endpoint, { method: 'POST', body })
+
+        if (result.state !== 'cleared') {throw new Error('尚未解除')}
+      } else {
+        await send({ id, revision, trial: true })
+      }
+
+      if (!signal.aborted) {refresh()}
+    } catch {
+      if (!signal.aborted) {
+        setPage(undefined)
+        setError('交接结果未确认，请刷新后核对原手机和平台。')
+        setSaving(false)
+      }
+    }
+  }
+
+  if (!query) {
+    return <Button disabled={busy} onClick={refresh} size="sm" variant="outline">交接试运营样稿</Button>
+  }
+
+  return <section aria-label="交接试运营样稿" className="space-y-2">
+    <p>仅限已选择人工发布的试运营平台。在第 7 版「营运收件」打开稿件预览，点「接收人工试运营样稿」。手机可将全文交给你选择的应用。</p>
+    {error && <p role="alert">{error}</p>}
+    {!items && !error && <p role="status">正在核对试运营状态…</p>}
+    {items?.length === 0 && <p>当前没有可交接的人工试运营样稿。</p>}
+    {items?.map(row => <div className="space-y-1" key={row.id}>
+      <p className="break-all">{row.day} · {row.platform} · {row.title} · {row.revision.slice(0, 8)}</p>
+      {row.held ? <>
+        <p>待核对。若已发布，请到试运营样稿登记公开作品链接。结果不明时不要重发。</p>
+        {row.can_clear ? <Button disabled={busy || saving} onClick={() => setSelected(row)} size="sm" variant="outline">
+          核对未发并解除交接
+        </Button> : <p>交接满两分钟后刷新，确认未发且已清空才能解除。</p>}
+      </> : <Button disabled={busy || saving} onClick={() => void act(row)} size="sm">交给这部手机</Button>}
+    </div>)}
+    <Button disabled={busy || saving} onClick={refresh} size="sm" variant="outline">刷新试运营样稿</Button>
+    <Button disabled={busy || saving} onClick={() => setQuery(0)} size="sm" variant="ghost">收起样稿</Button>
+    {selected && items?.includes(selected) && <ConfirmDialog
+      confirmLabel="确认未发且已清空" description={`${selected.platform} · ${selected.title}。请先核对平台未发布，关闭手机分享并清空接收应用的草稿。解除后可再次传送，不能撤回已有副本。`}
+      dismissOnConfirm onClose={() => setSelected(undefined)} onConfirm={() => void act(selected)}
+      open title="确认未发布，解除本次交接？" />}
+  </section>
+}

@@ -1,0 +1,87 @@
+"""One manual Android handoff per pilot manuscript until the operator reconciles it."""
+import json
+import re
+from time import time as now
+from uuid import uuid4
+
+from . import phone_review, platform_trials
+from .operator_memory import identity
+from .phone_drafts import CHANGED, public_text
+from .policy import local_day, now_iso
+from .store import encoded
+
+
+def _key(key):
+    return "trial-handoff:" + key
+
+
+def _card(store, db, key, body, day, scope):
+    draft, candidate = platform_trials.target(store, db, key, body)
+    if (draft.get("account") != "人工发布" or draft.get("visibility", "public") != "public"
+            or candidate.get("awaiting_renewal") or not draft.get("day", "") <= day < candidate.get("review_on", "")
+            or draft["platform"] == "xiaohongshu" or not draft.get("trial_started")
+            or not re.fullmatch(r"[a-zA-Z0-9.-]{1,160}", draft["platform"])
+            or key != "trial:" + draft["candidate_id"] + ":" + draft["day"]):
+        raise ValueError(CHANGED)
+    if db.execute("SELECT 1 FROM objects WHERE id=? AND kind='platform_receipt'", ("receipt:" + key,)).fetchone():
+        raise ValueError("已登记发布，不能再传送")
+    title, text, size = public_text(draft)
+    old = db.execute("SELECT data FROM objects WHERE kind='trial_handoff' AND id=?", (_key(key),)).fetchone()
+    mark = json.loads(old[0]) if old else {}
+    held = mark.get("held", False)
+    revision = identity(scope, key, draft, candidate["revision"], mark.get("generation"))
+    card = dict(id=key, title=title, day=draft["day"], platform=draft["platform"], revision=revision, held=held,
+                can_clear=held and now() >= mark["at"] + 120)
+    return card, text, size
+
+
+def _available(store, db, body, day, scope):
+    rows = db.execute("""SELECT id FROM objects WHERE kind='platform_draft'
+                      AND json_extract(data,'$.account')='人工发布'
+                      AND NOT EXISTS (SELECT 1 FROM objects r WHERE r.id='receipt:'||objects.id)
+                      ORDER BY created DESC""")
+    for row in rows:
+        try:
+            card, _, _ = _card(store, db, row[0], body, day, scope)
+        except ValueError:
+            # Exclude expired, already published and private drafts without exposing their titles.
+            continue
+        yield card
+
+
+def _save(db, key, held):
+    # Keep a tombstone after explicit reset. An outstanding confirmation cannot be reused.
+    value = dict(generation=uuid4().hex, held=held, at=now())
+    saved = db.execute("""INSERT INTO objects VALUES (?,'trial_handoff',?,?)
+                       ON CONFLICT(id) DO UPDATE SET data=excluded.data,created=excluded.created
+                       WHERE kind='trial_handoff'""", (_key(key), encoded(value), now_iso()))
+    if not saved.rowcount:
+        raise ValueError(CHANGED)
+
+
+def handoff(store, db, body, policy, version):
+    if not policy["enabled"] or not policy["modules"]["content"]:
+        raise ValueError("请先确认试运营写稿已启用")
+    day = local_day(policy)
+    scope = phone_review.stamp(store, db, "trial-handoff", version)
+    if body["action"] == "trial_list":
+        return {"items": list(_available(store, db, body, day, scope))}
+    key = body["id"]
+    card, text, size = _card(store, db, key, body, day, scope)
+    if card["revision"] != body["revision"]:
+        raise ValueError(CHANGED)
+    if body["action"] == "trial_clear":
+        if not card["can_clear"]:
+            raise ValueError("请先在手机上核对本次交接")
+        _save(db, key, False)
+        return {"state": "cleared"}
+    if card["held"]:
+        raise ValueError("样稿已交接或结果未知，请先核对原手机与平台")
+    review = identity(card["revision"], body["device"], body["event"])
+    if body["action"] == "trial_prepare":
+        return {"topic": store.scope["name"], "title": card["title"], "bytes": size,
+                "platform": card["platform"], "review": review}
+    phone_review.require(body, review)
+    # Fence competing phones before releasing any bytes, even if the response is lost.
+    _save(db, key, True)
+    return {"title": card["title"], "body": text}

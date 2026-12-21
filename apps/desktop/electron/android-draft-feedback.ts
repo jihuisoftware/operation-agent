@@ -25,7 +25,7 @@ function matching(ctx: PhoneAppContext, displayed: DisplayedDraft) {
 
   return scope.business === ctx.scope.business && scope.topic === ctx.scope.topic &&
     scope.account === ctx.scope.account && scope.epoch === ctx.scope.epoch &&
-    first.app.version === '6' && first.app.digest === ctx.trust.digest
+    ['6', '7'].includes(first.app.version) && first.app.digest === ctx.trust.digest
 }
 
 type Mark = NonNullable<Awaited<ReturnType<PhoneAppContext['adb']['drafts']['feedback']>>>

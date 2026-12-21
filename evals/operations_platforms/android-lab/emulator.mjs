@@ -69,7 +69,7 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false,
     if (input) {
       assert.equal(active, 'org.operations.inbox')
       assert.deepEqual(args.slice(0, -1), ['-t', '7', 'shell', '-T', 'content', 'write', '--user', '0', '--uri'])
-      assert.match(args.at(-1), /^content:\/\/org\.operations\.inbox\.reference\/draft\/[0-9a-f-]{36}$/)
+      assert.match(args.at(-1), /^content:\/\/org\.operations\.inbox\.reference\/(?:draft|trial)\/[0-9a-f-]{36}$/)
       const task = run(sdk, ['-P', '17431', '-s', target, ...args.slice(2)], {
         signal, timeout: 6000, maxBuffer, encoding: 'buffer'
       })

@@ -6,7 +6,8 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 case "${1:-}" in
   lesson) root="$repo/evals/operations_platforms/android-lab" ;;
   share) root="$repo/apps/android-share" ;;
-  *) echo 'Expected lesson or share' >&2; exit 2 ;;
+  composer) root="$repo/evals/operations_platforms/android-lab/composer" ;;
+  *) echo 'Expected lesson, share or composer' >&2; exit 2 ;;
 esac
 name="$1"
 shift

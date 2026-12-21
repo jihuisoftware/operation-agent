@@ -27,6 +27,7 @@ export interface PhoneAsset {
 export interface DraftChoice {
   id: string
   revision: string
+  trial?: true
 }
 
 export interface PhoneCopyView {

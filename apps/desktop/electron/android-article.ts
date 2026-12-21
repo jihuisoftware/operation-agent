@@ -51,7 +51,7 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4', '5', '6'].includes(initial.app.version)) {
+  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4', '5', '6', '7'].includes(initial.app.version)) {
     throw new UsbError('请把单个公开文章网址分享给第 2 至 6 版「营运收件」，并保持该应用在前台。')
   }
 
@@ -60,7 +60,7 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   if (!valid(binding)) {throw new UsbError(unavailable)}
 
-  if (binding.route.includes('/') && !['4', '5', '6'].includes(initial.app.version)) {
+  if (binding.route.includes('/') && !['4', '5', '6', '7'].includes(initial.app.version)) {
     throw new UsbError('带语言目录的文章需要第 4 至 6 版「营运收件」。')
   }
 

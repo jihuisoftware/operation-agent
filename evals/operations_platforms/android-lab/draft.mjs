@@ -1,7 +1,8 @@
 /** Isolated ledger, real app and provider, simulated native confirmation. No platform or model. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -59,6 +60,30 @@ with TestClient(app) as client:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
                 epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
+        elif "trial" in request:
+            from plugins.operations import platform_discovery, operator_memory, platform_trials
+            from plugins.operations.policy import local_day
+            day = local_day(policy)
+            if request["trial"] == "seed":
+                url = "https://reading.example.org/"
+                platform_discovery.discover(store, day, [{"source_id":"book","url":url,"reason":"试运营"}],
+                                             [{"id":"book","url":url}])
+                with store.workspace.connection() as db:
+                    candidate, = operator_memory.records(db,scope["business_id"],"candidate")
+                for action in ("enroll","manual"):
+                    candidate = operator_memory.decide(store, "candidate", candidate["id"],
+                        dict(epoch=scope["run_epoch"],action=action,revision=candidate["revision"]))
+                data = dict(platform=candidate["platform"],account=candidate["account"],candidate_id=candidate["id"],
+                    trial_started=candidate["started"],title="街角书店",body="周日见面。",day=day,metric="不可发送")
+                trial_key = "trial:" + candidate["id"] + ":" + day
+                store.put("platform_draft",data,trial_key)
+            if request["trial"] == "reported":
+                platform_trials.record(store,trial_key,dict(action="release",account_id="demo",revision=0,
+                    url=url+"book",epoch=scope["run_epoch"]))
+            response = client.post("/api/plugins/operations/workspaces/phone-draft",params=owner,
+                json=dict(action="trial_list",epoch=scope["run_epoch"],account=scope["account"]))
+            assert response.status_code == 200, response.text
+            print(json.dumps(response.json()["items"]))
         elif "editor" in request or "change" in request:
             start = client.get(base + "/from-content/" + key, params=owner)
             assert start.status_code == 200
@@ -122,9 +147,11 @@ const caller = {
   confirmDraft: async review => {
     assert.equal(review.digest, sha)
     assert.equal(review.title, '街角书店')
+    if (mode.startsWith('trial')) assert.equal(review.platform, 'reading.example.org')
+    else assert.equal(review.platform, undefined)
     assert.doesNotMatch(JSON.stringify(review), /见面|不可发送/)
     if (mode === 'edit') assert.equal(await request({ change: true, confirmed }), true)
-    return mode !== 'cancel'
+    return mode !== 'cancel' && mode !== 'trial-cancel'
   },
   confirmMark: async review => {
     assert.equal(review.where, line ? '正文第 2 行' : '标题')
@@ -155,14 +182,75 @@ const invoke = async (action, fields = {}) => {
   return session.invoke(caller, parsed)
 }
 
-async function arm() {
+async function arm(trial = false) {
   await adb('shell', 'am', 'start', '-W', '-S', '-n', pkg + '/.ShareActivity')
   await controls()
   await tap('在手机预览电脑稿件')
   await delay(500)
   await controls()
-  await tap('允许接收一次 · 90 秒')
+  await tap(trial ? '接收人工试运营样稿 · 90 秒' : '允许接收一次 · 90 秒')
   await delay(300)
+}
+
+async function trialHandoff(scope) {
+  const fixture = 'org.operations.composer'
+  const arg = process.argv.indexOf('--trial') + 1
+  assert.equal(path.basename(process.argv[arg]), 'composer.apk')
+  const expected = createHash('sha256').update(await readFile(process.argv[arg])).digest('hex')
+  const installed = (await adb('exec-out', 'pm', 'path', fixture)).match(/^package:(\/data\/app\/[\w~=./-]+\/base\.apk)$/)
+  assert.ok(installed)
+  const checkFixture = async () => assert.equal((await adb('exec-out', 'sha256sum', installed[1])).split(/\s+/)[0], expected)
+  await checkFixture()
+  const [row] = await request({ trial: 'seed' })
+  assert.equal(row.held, false)
+  assert.doesNotMatch(JSON.stringify(row), /见面|不可发送/)
+  await arm(true)
+  const slot = await query()
+  assert.match(slot, /reference=trial1\..*\.ready$/)
+  await rejectInvalid(slot.split('.')[1])
+  assert.equal(await query(), slot, 'a preview writer must not consume a share ticket')
+  const ticket = await connect()
+  const send = () => invoke('draft', { ticket, scope, draft: { id: row.id, revision: row.revision, trial: true } })
+  const before = writes
+  mode = 'trial-cancel'
+  assert.match((await send()).message, /取消/)
+  assert.equal(writes, before)
+  assert.equal((await request({ trial: 'check' }))[0].held, false)
+  mode = 'trial'
+  assert.match((await send()).message, /试运营样稿已显示/)
+  assert.equal(writes, before + 1)
+  assert.equal((await request({ trial: 'check' }))[0].held, true)
+  const shown = await controls()
+  assert.match(shown, /街角书店/)
+  assert.doesNotMatch(shown, /不可发送/)
+  assert.equal(await markQuery(), 'Row: 0 reference=closed')
+  await tap('已核对全文，选择应用')
+  for (const cancel of [true, false]) {
+    await controls()
+    await tap('离线试稿箱 · ' + fixture)
+    assert.match(await controls(), /org\.operations\.composer\/\.Composer/)
+    assert.match(await query(), /trial1\..*\.[0-9a-f]{64}$/)
+    if (cancel) await tap('重新选择')
+  }
+  await checkFixture()
+  await tap('确认将全文交给该应用')
+  await delay(700)
+  const windows = await adb('exec-out', 'dumpsys', 'window', 'displays')
+  assert.match(windows.split('\n').find(s => s.includes('mCurrentFocus=')) || '',
+    /org\.operations\.composer\/(?:org\.operations\.composer)?\.Composer\}/)
+  await checkFixture()
+  await adb('exec-out', 'uiautomator', 'dump', '/data/local/tmp/lesson.xml')
+  const receipt = await adb('exec-out', 'cat', '/data/local/tmp/lesson.xml')
+  assert.ok(receipt.includes('package="org.operations.composer"') && receipt.includes('text="离线样稿标题正文完全匹配"'))
+  assert.equal(await query(), 'Row: 0 reference=closed')
+  await adb('shell', 'input', 'keyevent', 'BACK')
+  await delay(500)
+  assert.doesNotMatch(await controls(), /街角书店|周日见面|确认将全文交给该应用/)
+  assert.equal((await request({ trial: 'check' }))[0].held, true)
+  assert.deepEqual(await request({ trial: 'reported' }), [])
+  assert.equal(await request({ verify: true }), true)
+  await invoke('close', { ticket })
+  console.log('Manual pilot: one transfer, explicit offline recipient, exact text, hold retained until synthetic report')
 }
 
 async function rejectInvalid(ticket) {
@@ -240,6 +328,7 @@ try {
   const shown = await controls()
   assert.match(shown, /街角书店/)
   assert.match(shown, /周日见面/)
+  assert.doesNotMatch(shown, /已核对全文，选择应用|确认将全文交给该应用/)
   assert.doesNotMatch(shown, /不可发送/)
   if (process.argv.includes('--feedback')) {
     assert.equal(answer.feedback, 'ready')
@@ -285,6 +374,7 @@ try {
   await invoke('close', { ticket })
   assert.equal(await request({ verify: true }), true)
   console.log('Android preview: one matching display, cancel/replay/stale edit blocked, closed after HOME, zero commands or grants')
+  if (process.argv.includes('--trial')) await trialHandoff(selected.scope)
 } finally {
   server.stdin.end()
   await adb('shell', 'am', 'force-stop', pkg)

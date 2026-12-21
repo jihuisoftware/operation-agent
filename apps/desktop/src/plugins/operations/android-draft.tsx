@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 export interface DraftChoice {
   id: string
   revision: string
+  trial?: true
 }
 
 interface Card {
@@ -74,7 +75,7 @@ export function AndroidDraft({ ctx, busy, send }: Props) {
   }
 
   return <section aria-label="手机预览稿件" className="space-y-2">
-    <p>打开第 5 或第 6 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。第 6 版支持标记修改建议。</p>
+    <p>打开第 5 至 7 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。第 6 版起可标记修改建议。</p>
     <p>请先核对原稿，不要传输私密信息。预览不会审核或发布。</p>
     {error && <p role="alert">未能读取待审核稿件，请刷新。</p>}
     {!page && !error && <p role="status">正在读取稿件…</p>}

@@ -6,12 +6,14 @@ import type { Run, UsbTransport } from './android-usb-adb'
 import { type DraftChoice, UsbError, type UsbReply } from './android-usb-types'
 
 const channel = 'content://org.operations.inbox.reference/draft'
-const unavailable = '请在第 5 或第 6 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
+const unavailable = '请在第 5 至 7 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
+const trialSlot = '请用第 7 版「营运收件」打开稿件预览，点「接收人工试运营样稿」并保持前台。'
 const changed = '稿件、主题或手机状态变化，或内容不适合传输。请重新检查待审核稿件。'
 const uncertain = '未核对到本次稿件的显示回执，请先查看手机。本次不会自动重发。'
 const nonce = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
 export interface DraftReview {
+  platform?: string
   phone: string
   topic: string
   title: string
@@ -22,11 +24,13 @@ export interface DraftReview {
 }
 
 export function draftChoice(raw: unknown): DraftChoice | null {
-  if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 2) {return null}
-  const { id, revision } = raw as DraftChoice
+  if (!raw || typeof raw !== 'object') {return null}
+  const { id, revision, trial } = raw as DraftChoice
+
+  if (Object.keys(raw).length !== (trial === true ? 3 : 2)) {return null}
 
   return typeof id === 'string' && /^[a-zA-Z0-9:_-]{1,160}$/.test(id) &&
-    typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) ? { id, revision } : null
+    typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) ? { id, revision, ...(trial ? { trial } : {}) } : null
 }
 
 export function draftChannel(run: Run) {
@@ -46,25 +50,27 @@ export function draftChannel(run: Run) {
         return { event: match[1], digest: match[2], line: match[3], reason: match[4] as 'verify' | 'shorten' | 'tone' }
       } finally {raw.fill(0)}
     },
-    async inspect(device: UsbTransport, signal: AbortSignal) {
+    async inspect(device: UsbTransport, signal: AbortSignal, trial = false) {
       signal.throwIfAborted()
       const raw = await run(['-t', device.transport, 'exec-out', 'content', 'query', '--user', '0', '--uri', channel], signal, 512)
 
       try {
-        const match = /^Row: 0 reference=draft1\.([a-f0-9-]{36})\.(ready|reading|[a-f0-9]{64})$/.exec(raw.toString().trim())
+        const match = /^Row: 0 reference=(draft1|trial1)\.([a-f0-9-]{36})\.(ready|reading|[a-f0-9]{64})$/.exec(raw.toString().trim())
 
-        if (!match || !nonce.test(match[1])) {throw new UsbError(unavailable)}
+        if (!match || !nonce.test(match[2]) || match[1] !== (trial ? 'trial1' : 'draft1')) {
+          throw new UsbError(trial ? trialSlot : unavailable)
+        }
 
-        return { event: match[1], state: match[2] }
+        return { event: match[2], state: match[3] }
       } finally {raw.fill(0)}
     },
-    async write(device: UsbTransport, signal: AbortSignal, event: string, bytes: Buffer) {
+    async write(device: UsbTransport, signal: AbortSignal, event: string, bytes: Buffer, trial = false) {
       if (!nonce.test(event)) {throw new UsbError(unavailable)}
       signal.throwIfAborted()
 
       // No manuscript text in arguments, temporary files or renderer IPC.
       const reply = await run(['-t', device.transport, 'shell', '-T', 'content', 'write', '--user', '0', '--uri',
-        channel + '/' + event], signal, 1024, bytes)
+        (trial ? 'content://org.operations.inbox.reference/trial' : channel) + '/' + event], signal, 1024, bytes)
 
       reply.fill(0)
     }
@@ -76,13 +82,13 @@ function label(value: unknown): value is string {
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 }
 
-async function deliver(ctx: PhoneAppContext, first: Awaited<ReturnType<typeof foreground>>, event: string, text: string) {
+async function deliver(ctx: PhoneAppContext, first: Awaited<ReturnType<typeof foreground>>, event: string, text: string, trial: boolean) {
   const { adb, device, signal } = ctx
   const digest = createHash('sha256').update(text).digest('hex')
   const bytes = Buffer.from(digest + '\n' + text)
 
   try {
-    await adb.drafts.write(device, signal, event, bytes)
+    await adb.drafts.write(device, signal, event, bytes, trial)
   } catch {
     // A broken transport can lose the response after display. Only read the receipt below.
     signal.throwIfAborted()
@@ -93,7 +99,7 @@ async function deliver(ctx: PhoneAppContext, first: Awaited<ReturnType<typeof fo
 
     for (let i = 0; i < 4; i++) {
       ctx.check()
-      const latest = await adb.drafts.inspect(device, signal)
+      const latest = await adb.drafts.inspect(device, signal, trial)
 
       if (latest.event !== event) {break}
 
@@ -113,6 +119,15 @@ async function deliver(ctx: PhoneAppContext, first: Awaited<ReturnType<typeof fo
   throw new UsbError(uncertain)
 }
 
+function previewDetails(info: Record<string, unknown>, trial: boolean) {
+  if (!label(info.title) || !label(info.topic) || typeof info.bytes !== 'number' ||
+    !Number.isSafeInteger(info.bytes) || info.bytes < 3 || info.bytes > 24576) {throw new UsbError(changed)}
+
+  if (trial && !label(info.platform)) {throw new UsbError(changed)}
+
+  return { title: info.title, topic: info.topic, bytes: info.bytes, ...(trial ? { platform: String(info.platform) } : {}) }
+}
+
 export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Promise<UsbReply> {
   const { caller, device, adb, signal, scope, profile, phone } = ctx
   const { confirmDraft, dispatch } = caller
@@ -120,43 +135,45 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   if (!confirmDraft || !dispatch) {throw new UsbError(unavailable)}
   const first = await foreground(ctx)
 
-  if (first.app.package !== 'org.operations.inbox' || !['5', '6'].includes(first.app.version)) {throw new UsbError(unavailable)}
-  const initial = await adb.drafts.inspect(device, signal)
+  const trial = choice.trial === true
+
+  if (first.app.package !== 'org.operations.inbox' || !['5', '6', '7'].includes(first.app.version)) {throw new UsbError(unavailable)}
+
+  if (trial && first.app.version !== '7') { throw new UsbError(trialSlot) }
+  const initial = await adb.drafts.inspect(device, signal, trial)
 
   if (initial.state !== 'ready') {throw new UsbError(unavailable)}
 
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
 
-  const fields = { ...choice, account: scope.account, epoch: scope.epoch, event: initial.event,
-    device: ctx.registry.deviceAlias(profile, device.serial, 'draft:preview') }
+  const fields = { id: choice.id, revision: choice.revision, account: scope.account, epoch: scope.epoch, event: initial.event,
+    device: ctx.registry.deviceAlias(profile, device.serial, trial ? 'draft:trial' : 'draft:preview') }
 
   const request = async (action: 'prepare' | 'read', review?: string) => {
     ctx.check()
 
     const result = await dispatch({ method: 'POST', profile, path: '/api/plugins/operations/workspaces/phone-draft?' + query,
-      body: { ...fields, action, ...(review ? { review } : {}) }, timeoutMs: 5000 }, 'local').catch(() => null)
+      body: { ...fields, action: trial ? 'trial_' + action : action, ...(review ? { review } : {}) }, timeoutMs: 5000 }, 'local').catch(() => null)
 
     ctx.check()
 
-    if (!result || typeof result !== 'object') {throw new UsbError(changed)}
+    if (!result || typeof result !== 'object') {throw new UsbError(trial ? '请刷新试运营样稿，先核对手机和平台，不要重复分享。' : changed)}
 
     return result as Record<string, unknown>
   }
 
-  const info = await request('prepare')
-  const review = phoneReview(info.review)
+  const prepared = await request('prepare')
+  const review = phoneReview(prepared.review)
+  const info = previewDetails(prepared, trial)
 
-  if (!label(info.title) || !label(info.topic) || typeof info.bytes !== 'number' ||
-    !Number.isSafeInteger(info.bytes) || info.bytes < 3 || info.bytes > 24576) {throw new UsbError(changed)}
-
-  const approved = await confirmDraft({ title: info.title, topic: info.topic, bytes: info.bytes, phone: phone.name,
+  const approved = await confirmDraft({ ...info, phone: phone.name,
     version: choice.revision.slice(0, 8),
     digest: first.app.digest, pin: first.app.digest !== ctx.trust.digest }, signal)
 
   if (!approved) {return { kind: 'reference', message: '已取消，未发送稿件。' }}
   await ensure(ctx, first)
   ctx.trust.digest = first.app.digest
-  const again = await adb.drafts.inspect(device, signal)
+  const again = await adb.drafts.inspect(device, signal, trial)
 
   if (again.event !== initial.event || again.state !== 'ready') {throw new UsbError(unavailable)}
   const draft = await request('read', review)
@@ -167,9 +184,15 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   if (Buffer.byteLength(text) !== info.bytes) {throw new UsbError(changed)}
   // The local read may have waited for a lock while the foreground app changed.
   await ensure(ctx, first)
-  const digest = await deliver(ctx, first, initial.event, text)
+  const digest = await deliver(ctx, first, initial.event, text, trial)
 
-  if (first.app.version === '6') {
+  if (trial) {
+    delete ctx.trust.draft
+
+    return { kind: 'reference', message: '试运营样稿已显示。请在手机核对全文、应用和账号。仅在确认发布后登记作品链接。' }
+  }
+
+  if (first.app.version !== '5') {
     ctx.trust.draft = { scope, fields, first, digest, review, lines: draft.body.split('\n').length }
 
     return { kind: 'reference', feedback: 'ready', message: '已在手机显示标题和正文，90 秒后清空。可在手机标记一处修改建议。' }

@@ -114,16 +114,19 @@ export async function confirmMark(win: BrowserWindow, profile: string, review: M
 
 export async function confirmDraft(win: BrowserWindow, profile: string, review: DraftReview, signal: AbortSignal) {
   const result = await dialog.showMessageBox(win, {
-    signal, type: 'question', title: '手机预览稿件', message: '把这篇稿件的标题和正文传到手机？',
+    signal, type: 'question', title: review.platform ? '人工试运营' : '手机预览稿件',
+    message: review.platform ? '将样稿交给这部手机，由你选择分享应用？' : '把这篇稿件的标题和正文传到手机？',
     detail: [
       review.phone + ' · 配置 ' + profile + ' · ' + review.topic,
+      ...(review.platform ? ['试运营平台 · ' + review.platform, '请在手机确认目标应用及账号。接收应用可能保留或直接发送全文。交接后电脑会阻止重复传送。'] : []),
       '标题 · ' + review.title,
       '稿件版本 · ' + review.version,
       '将传输 ' + review.bytes + ' 字节的纯文字，不含图片、资料来源或内部备注。',
-      '请确认这是可信的手机，稿件可以在该设备查看。预览失焦或 90 秒后清空，不会审核、发布或评论。',
+      review.platform ? '交给手机后不能远程撤回。请核对是否允许这部手机接收并转交样稿。' :
+        '请确认这是可信的手机，稿件可以在该设备查看。预览失焦或 90 秒后清空，不会审核、发布或评论。',
       ...(review.pin ? ['下一步请选择与手机一致的可信「营运收件」APK。'] : [])
     ].join('\n'),
-    buttons: ['取消', '仅预览一次'], defaultId: 0, cancelId: 0, noLink: true
+    buttons: ['取消', review.platform ? '交给手机一次' : '仅预览一次'], defaultId: 0, cancelId: 0, noLink: true
   })
 
   if (result.response !== 1 || signal.aborted) {return false}

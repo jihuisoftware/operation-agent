@@ -203,6 +203,19 @@ node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-to
 
 两条命令都可加 `--editor`。需要本机 Chrome。脚本从临时业务的真实接口取回原稿、素材和建议，使用断网的 Chrome 运行桌面 Tiptap 编辑器、建议面板和提交选项。桌面外壳控件与状态读取使用测试适配。检查点击定位前滚动位置不变，点击后选中对应文字并滚到编辑区，且没有写入、自动保存或外部请求。再核对更新按钮初始禁用，勾选后由浏览器返回建议版本供本机测试进程交审。省略 `--editor` 时由脚本直接传回建议版本。
 
+### 人工试运营样稿交接
+
+在新的专用 Android 11 模拟器中，使用同一份第 7 版收件 APK 及[离线试稿箱](composer/Composer.java)。用 `bash scripts/build/android-test-apk.sh share` 和 `bash scripts/build/android-test-apk.sh composer` 分别构建，两次输出的 APK 路径分别赋给 `APK`、`COMPOSER`。沿用本页开头的隔离设置及测试 Python，核对模拟器身份后再安装。试稿箱没有网络权限，只核对固定的合成标题和正文。
+
+```sh
+adb -P 17431 -s emulator-5676 install -t "$APK"
+adb -P 17431 -s emulator-5676 install -t "$COMPOSER"
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --editor --trial "$COMPOSER"
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --editor --body-mark --lose-response --trial "$COMPOSER"
+```
+
+核对两个 APK 的安装摘要。先跑普通预览和建议，再用临时业务登记一个人工试运营平台。普通写入地址不能消费试稿编号，电脑取消后仍可选择原稿。确认后只写一次。选择离线试稿箱，先返回再重新选择，明确确认后才启动指定应用。检查接收组件、完整文字、手机清空、未决交接和模拟登记后的列表。确认未产生发布命令和许可。严禁在真实手机或包含真实业务的环境运行。
+
 ## 从 Mac 测试包操作离线教学场
 
 先按上文启动两台专用 Android 11 模拟器和 17431 端口的专用 ADB。两台都要安装[本次留存的教学场 APK](../../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)，且未存过练习卡。保留上面的临时 `HOME` 和 `ANDROID_AVD_HOME`，否则无法核验模拟器控制台。把 `APK` 设为该 `lesson.apk` 的绝对路径，`NEW_APP` 指向已核对的轻量包解压副本。使用绑定的项目测试 Python 和带 `node:sqlite` 的 Node 22。仅限专用测试环境，不连接实体手机。
