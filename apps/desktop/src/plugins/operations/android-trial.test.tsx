@@ -45,6 +45,16 @@ it('hands off only the selected identity and requires explicit reconciliation be
   expect(send).toHaveBeenCalledTimes(1)
 })
 
+it.each(['pending', 'applied'])('does not offer to transfer a migrated %s draft', async state => {
+  const send = vi.fn()
+  const rest = vi.fn(async () => ({ items: [{ ...card, transfer_block: state }] }))
+  render(<AndroidTrial account="shop" busy={false} ctx={{rest} as unknown as PluginContext} epoch={1} send={send} topic="book"/>)
+  fireEvent.click(screen.getByText('交接试运营样稿'))
+  await screen.findByText(state === 'pending' ? /查看迁移记录/ : /迁移记录显示相同样稿已发布/)
+  expect(screen.queryByText('交给这部手机')).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('requires a fresh check on delivery uncertainty', async () => {
   const send = vi.fn(async () => {throw new Error('unknown')})
   const rest = vi.fn(async () => ({items:[card]}))

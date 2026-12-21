@@ -5,7 +5,7 @@ import re
 import uuid
 
 from .execution import principals
-from . import portable_layouts
+from . import portable_handoffs, portable_layouts
 from .publication_attempts import SUCCEEDED, submission_evidence, unsubmitted, unsent_receipt
 from .policy import now_iso
 
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS transfer_effects(
  title TEXT NOT NULL,reviewed TEXT NOT NULL,PRIMARY KEY(business,id));
 CREATE INDEX IF NOT EXISTS transfer_effect_key ON transfer_effects(effect,state);
 CREATE INDEX IF NOT EXISTS transfer_effect_topic ON transfer_effects(business,topic,state);
-"""
+""" + portable_handoffs.SCHEMA
 OPERATIONS = {"publish", "comment", "reply", "like", "follow", "dm"}
 FIELDS = ("id", "operation", "effect", "state", "day", "reference", "title", "reviewed")
 PENDING = "业务迁移前的同一动作尚未核对，请在「业务与主题」查看迁移记录"
@@ -112,6 +112,9 @@ def legacy(topic):
 
 
 def _valid_state(row):
+    if row["operation"] == portable_handoffs.TRIAL:
+        return (bool(row["effect"]) and row["state"] in ("pending", "absent", "applied")
+                and bool(row["reviewed"]) == (row["state"] != "pending"))
     if row["operation"] in portable_layouts.KINDS:
         return (not row["effect"] and not row["title"] and row["state"] in ("pending", "reviewed")
                 and bool(row["reviewed"]) == (row["state"] == "reviewed"))
@@ -149,22 +152,25 @@ def install(db, business, topic):
         return
     # Earlier clients accept only directory version 1 and do not know the new checks.
     # The fence commits with the records, never on an empty or failed restore.
-    if portable_layouts.has_checks(topic):
-        db.execute("PRAGMA main.user_version=3")
-    elif db.execute("PRAGMA main.user_version").fetchone()[0] < 2:
-        db.execute("PRAGMA main.user_version=2")
+    version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    layouts = version in (3, 5) or portable_layouts.has_checks(topic)
+    trials = version in (4, 5) or bool(topic.get("trial_transfers"))
+    db.execute(f"PRAGMA main.user_version={2 + int(layouts) + 2 * int(trials)}")
     db.executemany("INSERT INTO transfer_effects VALUES (?,?,?,?,?,?,?,?,?,?)",
                    [(business, topic["id"], *(row[key] for key in FIELDS)) for row in topic["effects"]])
+    portable_handoffs.install(db, business, topic)
 
 
 def check_directory(db):
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
-    if version in (2, 3):
+    if version in (2, 3, 4, 5):
         columns = {row[1] for row in db.execute("PRAGMA main.table_info(transfer_effects)")}
         if not columns.issuperset({"business", "topic", *FIELDS}) or not db.execute(
                 "SELECT 1 FROM transfer_effects LIMIT 1").fetchone():
             raise ValueError("迁移核对记录缺失，请保留数据并检查完整备份")
-        if version == 3 and not db.execute(
+        if version in (4, 5):
+            portable_handoffs.check_directory(db)
+        if version in (3, 5) and not db.execute(
                 "SELECT 1 FROM transfer_effects WHERE operation IN ('publish_layout','comment_layout') LIMIT 1").fetchone():
             raise ValueError("迁移页面核对记录缺失，请保留数据并检查完整备份")
     elif version != 1 and db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone():
@@ -187,8 +193,9 @@ def review(directory, body):
     from .business_run import check_revision
 
     action = body.get("action")
-    if action == "review_layout":
-        portable_layouts.confirm(directory, body)
+    if action in ("review_layout", "review_trial"):
+        handler = portable_handoffs if action == "review_trial" else portable_layouts
+        handler.confirm(directory, body)
         return review(directory, {"action": "list", "epoch": body["epoch"], "business": body["business"]})
     fields = {"action", "business", "epoch"}
     if action == "resolve":
@@ -211,7 +218,7 @@ def review(directory, body):
                 raise ValueError("请选择已核实的办理结果")
             if not db.execute("""UPDATE transfer_effects SET state=?,reviewed=?
                               WHERE business=? AND id=? AND state='pending'
-                                AND operation NOT IN ('publish_layout','comment_layout')""",
+                                AND operation NOT IN ('publish_layout','comment_layout','trial_handoff')""",
                               (body["outcome"], now_iso(), business, body["id"])).rowcount:
                 raise ValueError("原记录不存在或已核对，请刷新")
         rows = db.execute("""SELECT e.id,e.operation,e.state,e.day,e.reference,e.title,e.reviewed,e.topic AS owner_topic,

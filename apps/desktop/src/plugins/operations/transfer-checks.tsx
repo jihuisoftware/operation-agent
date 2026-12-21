@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react'
 import { loadWorkspaces, ownerKey, type WorkspaceBusiness } from './workspace-state'
 
 const labels = { publish: '发布', comment: '评论', reply: '回复', like: '点赞', follow: '关注', dm: '私信',
-  publish_layout: '图文发布页面', comment_layout: '主动评论页面' }
+  publish_layout: '图文发布页面', comment_layout: '主动评论页面', trial_handoff: '手机试稿交接' }
 
 const states = { pending: '待核对', applied: '已提交', absent: '确认未提交', reviewed: '页面已核对' }
 type Decision = { action: 'resolve'; id: string; outcome: 'applied' | 'absent' } |
+  { action: 'review_trial'; id: string; review: string; outcome: 'applied' | 'absent' } |
   { action: 'review_layout'; id: string; review: string }
 
 interface Item {
@@ -22,6 +23,8 @@ interface Item {
   reviewed: string
   awaiting_result?: boolean
   review?: string | null
+  platform?: string
+  can_clear?: boolean
 }
 
 interface Ledger {
@@ -46,6 +49,12 @@ interface CheckProps {
 }
 
 function confirmation(choice: Decision, row: Item) {
+  if (choice.action === 'review_trial') {
+    return choice.outcome === 'applied'
+      ? '已在目标平台核实发布？确认后保留相同样稿的防重记录，不会创建发布回执或指标。'
+      : '请确认原电脑和手机均已停止交接，平台上没有这篇作品，接收应用中的副本也已清空。仅解除此记录的限制，不会重新传送。'
+  }
+
   if (choice.action === 'review_layout') {
     const surface = row.operation === 'publish_layout' ? '图文编辑页的发布控件和稿件预览' : '原帖的评论输入框和发送控件'
 
@@ -54,6 +63,23 @@ function confirmation(choice: Decision, row: Item) {
 
   return choice.outcome === 'applied' ? '已核实原动作提交成功？将保留防重记录。' :
     '已核实原动作没有提交？确认后将解除这条记录的限制。'
+}
+
+function TrialCheck({row, busy, choose}: Pick<CheckProps, 'row' | 'busy' | 'choose'>) {
+  const {id, review} = row
+
+  if (!review) {return <p>请刷新迁移记录后核对试稿。</p>}
+
+  return <>
+    <p>请核对原手机和平台。看到传送成功不等于已发布。结果不明时请保留待核对状态。</p>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={busy} onClick={() => choose({action:'review_trial',id,review,outcome:'applied'})}
+        size="sm" variant="outline">已在平台发布</Button>
+      {row.can_clear && <Button disabled={busy} onClick={() => choose({action:'review_trial',id,review,outcome:'absent'})}
+        size="sm" variant="outline">确认未发且已清空</Button>}
+    </div>
+    {!row.can_clear && <p>交接满两分钟后刷新，才能确认未发布。</p>}
+  </>
 }
 
 function PendingCheck({ row, choice, busy, choose, submit }: CheckProps) {
@@ -68,6 +94,8 @@ function PendingCheck({ row, choice, busy, choose, submit }: CheckProps) {
       </div>
     </div>
   }
+
+  if (row.operation === 'trial_handoff') {return <TrialCheck busy={busy} choose={choose} row={row} />}
 
   if (row.operation === 'publish_layout' || row.operation === 'comment_layout') {
     const review = row.review
@@ -146,6 +174,7 @@ export function TransferChecks({ ctx, business, epoch, owner }: Props) {
       <ul className="divide-y">
         {ledger.items.map(row => <li className="space-y-1 py-2" key={row.id}>
           <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {states[row.state]}</p>
+          {row.platform && <p className="break-all">试运营平台 · {row.platform}</p>}
           {row.title && <p className="break-all">{row.title}</p>}
           <p className="text-xs text-muted-foreground">原记录编号前缀 {row.reference}{row.reviewed && ' · 已人工核对'}</p>
           {row.state === 'pending' && <PendingCheck busy={busy} choice={choice} choose={setChoice} row={row} submit={query} />}

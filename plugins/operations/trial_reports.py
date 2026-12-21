@@ -19,9 +19,10 @@ def mark(db, key):
 
 
 def confirmation(store, db, key, draft, generation):
+    from .portable_effects import _reference
     version, policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     review = phone_review.stamp(store, db, "trial-report", key, identity(draft), generation, version)
-    return {"version": review, "today": local_day(json.loads(policy))}
+    return {"version": review, "today": local_day(json.loads(policy)), "reference": _reference(key)}
 
 
 def published_day(store, db, key, draft, body, today, account):

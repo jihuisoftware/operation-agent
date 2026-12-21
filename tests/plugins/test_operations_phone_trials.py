@@ -14,6 +14,10 @@ URL = "https://community.example.org/"
 
 @pytest.fixture
 def pilot(shop):
+    return seed_pilot(shop)
+
+
+def seed_pilot(shop):
     day = local_day(shop.policy()[1])
     platform_discovery.discover(shop, day, [{"source_id": "s", "url": URL, "reason": "有本地讨论"}],
                                 [{"id": "s", "url": URL}])

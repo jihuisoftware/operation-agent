@@ -7,6 +7,7 @@ import type { TrialWebCheck } from './article-reader'
 export interface Handoff {
   version: string
   today: string
+  reference?: string
 }
 
 export interface TrialReceipt {
@@ -39,6 +40,7 @@ export function TrialReport({ day, handoff, submit }: Props) {
       published_day: String(data.get('day')), handoff_version: handoff.version
     })
   }}>
+    {handoff.reference && <p>试稿核对编号 · {handoff.reference}</p>}
     <p>请打开平台上的已发布作品核对。若结果不明，请勿重发或登记。</p>
     <div className="flex flex-wrap gap-2" onChange={() => setChecked(false)}>
       <label>发布账号标识

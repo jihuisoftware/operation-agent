@@ -83,8 +83,12 @@ def _status(directory, db, business, row, epoch):
 
 
 def present(directory, db, business, epoch, rows):
+    from . import portable_handoffs
     for row in rows:
         item = dict(row)
+        if item["operation"] == portable_handoffs.TRIAL:
+            fields = portable_handoffs.status(directory, db, business, epoch, item)
+            item.update(fields if item["state"] == "pending" else {"platform": fields["platform"]})
         if item["operation"] in KINDS and item["state"] == "pending":
             item.update(_status(directory, db, business, item, epoch))
         item.pop("owner_topic")

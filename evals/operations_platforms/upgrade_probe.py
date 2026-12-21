@@ -169,6 +169,9 @@ def publication_checks(stage, workspace, options):
     if "--trial-attribution" in options:
         from upgrade_attribution import exercise as trial_attribution
         trial_attribution(stage, workspace, enforce)
+    if "--pending-handoff" in options:
+        from upgrade_handoffs import exercise as phone_handoff
+        phone_handoff(stage, workspace, enforce)
     if "--layout-holds" in options:
         from upgrade_layout import exercise as layout_holds
         layout_holds(stage, workspace, enforce)

@@ -96,7 +96,7 @@ def _validate(item):
 
 
 def _verify(topic, checks, schema):
-    if not isinstance(checks, list) or (checks and schema != 4):
+    if not isinstance(checks, list) or (checks and schema < 4):
         raise ValueError(INVALID)
     posts, keys = set(), set()
     samples = {r["id"]: r["data"] for r in topic["objects"] if r["kind"] == "metric"}

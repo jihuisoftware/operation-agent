@@ -124,6 +124,7 @@ if __name__ == "__main__":
     scenarios = {
         "--layout-holds": "Check publication and comment holds during a downgrade",
         "--trial-attribution": "Recheck disputed trial readings and obsolete weekly advice across a downgrade",
+        "--pending-handoff": "Keep an unresolved phone handoff across a transfer and reject a legacy reader",
         "--comment-conflict": "Also preserve two contradictory comment receipts",
         "--due-publications": "Check overdue schedules cancelled on rollback",
         "--publication-samples": "Check web measurements and phone share withdrawal",

@@ -80,7 +80,7 @@ class Workspaces:
                 db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
                 from .execution.phone_scope import refresh
                 refresh(db, prefix="")
-                if db.execute("PRAGMA main.user_version").fetchone()[0] not in (2, 3):
+                if db.execute("PRAGMA main.user_version").fetchone()[0] not in (2, 3, 4, 5):
                     db.execute('PRAGMA user_version=1')
                 if not db.execute('SELECT 1 FROM topics').fetchone():
                     self._bootstrap(db)

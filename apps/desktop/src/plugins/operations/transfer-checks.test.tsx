@@ -55,6 +55,41 @@ it.each(['已提交', '未提交'])('requires a separate confirmation for %s and
   expect(rest.mock.calls.map(([, options]) => options.body?.action).filter(Boolean)).toEqual(['list', 'resolve'])
 })
 
+it('requires a fresh handoff check and confirmation of cleared copies before marking a trial absent', async () => {
+  const trial = {...record, operation:'trial_handoff', platform:'coffee.example', review:'old',can_clear:false}
+
+  const rest = vi.fn(async (path:string, options: {body:{action:string}}) => {
+    if (path === '/workspaces') {return {businesses:[business],accounts:[],topics:[]}}
+
+    if (options.body.action === 'review_trial') {
+      return {items:[{...trial, state:'absent', reviewed:'2026-12-21'}],counts:{absent:1},page:0}
+    }
+
+    return {items:[{...trial}],counts:{pending:1},page:0}
+  })
+
+  render(<TransferChecks business={business} ctx={{rest} as unknown as PluginContext} epoch={7} owner={owner} />)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  await screen.findByText(/手机试稿交接/)
+  expect(screen.getByText(/coffee.example/)).toBeTruthy()
+  expect(screen.queryByRole('button', {name:'未提交'})).toBeNull()
+  expect(screen.queryByRole('button', {name:'确认未发且已清空'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'已在平台发布'}))
+  expect(screen.getByText(/保留相同样稿的防重记录/)).toBeTruthy()
+  fireEvent.click(screen.getByText('取消'))
+  trial.can_clear = true
+  trial.review = 'current'
+  fireEvent.click(screen.getByText('刷新迁移记录'))
+  fireEvent.click(await screen.findByRole('button',{name:'确认未发且已清空'}))
+  expect(screen.getByText(/原电脑和手机.*接收应用/)).toBeTruthy()
+  expect(rest).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button',{name:'确认记录结果'}))
+  await screen.findByText(/已人工核对/)
+  expect(rest).toHaveBeenCalledWith('/workspaces/transfer-checks', {
+    method:'POST',owner,body:{business:'shop',epoch:7,action:'review_trial',review:'current',id:'record',outcome:'absent'}
+  })
+})
+
 it('does not display a late response in a replacement profile', async () => {
   let resolve!: (result: unknown) => void
   const rest = vi.fn(() => new Promise(done => { resolve = done }))

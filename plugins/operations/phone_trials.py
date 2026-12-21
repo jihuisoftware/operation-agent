@@ -3,7 +3,7 @@ import re
 from time import time as now
 from uuid import uuid4
 
-from . import phone_review, platform_trials, trial_reports
+from . import phone_review, platform_trials, portable_handoffs, trial_reports
 from .operator_memory import identity
 from .phone_drafts import CHANGED, public_text
 from .policy import local_day, now_iso
@@ -35,6 +35,10 @@ def _card(store, db, key, body, day, scope):
                 can_clear=held and now() >= mark["at"] + 120)
     if held:
         card["handoff"] = trial_reports.confirmation(store, db, key, draft, mark["generation"])
+    elif status := portable_handoffs.block(store, db, draft):
+        card["transfer_block"] = status
+        if body["action"] != "trial_list":
+            raise ValueError("迁移记录中已有相同试稿交接，请先核对原手机和平台")
     return card, text, size
 
 
@@ -52,9 +56,11 @@ def _available(store, db, body, day, scope):
         yield card
 
 
-def _save(db, key, held):
+def _save(db, key, held, effect=None):
     # Keep a tombstone after explicit reset. An outstanding confirmation cannot be reused.
     value = dict(generation=uuid4().hex, held=held, at=now())
+    if effect:
+        value["effect"] = effect
     saved = db.execute("""INSERT INTO objects VALUES (?,'trial_handoff',?,?)
                        ON CONFLICT(id) DO UPDATE SET data=excluded.data,created=excluded.created
                        WHERE kind='trial_handoff'""", (_key(key), encoded(value), now_iso()))
@@ -88,5 +94,5 @@ def handoff(store, db, body, policy, version):
                 "platform": card["platform"], "review": review}
     phone_review.require(body, review)
     # Fence competing phones before releasing any bytes, even if the response is lost.
-    _save(db, key, True)
+    _save(db, key, True, portable_handoffs.fingerprint({**card, "body": text}))
     return {"title": card["title"], "body": text}

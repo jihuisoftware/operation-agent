@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
-from . import portable_effects, portable_layouts, portable_trials
+from . import portable_effects, portable_handoffs, portable_layouts, portable_trials
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -94,6 +94,8 @@ def snapshot_topic(store, db, archive, files, directory_db):
         {**dict(r), "result": redact(json.loads(r["result"] or "{}"))}
         for r in db.execute("SELECT id,day,kind,state,created,result FROM actions")
     ]
+    effects = portable_effects.capture(directory_db, db, store.scope)
+    handoffs = portable_handoffs.capture(directory_db, db, store.scope, effects)
     return dict(
         id=store.scope["id"],
         name=store.scope["name"],
@@ -101,9 +103,18 @@ def snapshot_topic(store, db, archive, files, directory_db):
         policy=inactive(json.loads(policy)),
         objects=rows,
         receipts=receipts,
-        effects=portable_effects.capture(directory_db, db, store.scope),
+        effects=effects,
+        **handoffs,
         **portable_trials.capture(db, rows),
     )
+
+
+def _schema(topics):
+    if any(t.get("trial_transfers") for t in topics):
+        return 5
+    if any(t.get("trial_checks") for t in topics):
+        return 4
+    return 3 if any(map(portable_layouts.has_checks, topics)) else 2
 
 
 def export_business(directory, business, path):
@@ -168,8 +179,7 @@ def export_business(directory, business, path):
             ]
             manifest = encoded(
                 dict(
-                    schema=4 if any(t.get("trial_checks") for t in topics)
-                    else 3 if any(map(portable_layouts.has_checks, topics)) else 2,
+                    schema=_schema(topics),
                     business=business,
                     name=name,
                     category=category,
@@ -191,6 +201,15 @@ def pending_count(topics):
     return sum(row["state"] == "pending" for topic in topics for row in topic["effects"])
 
 
+def _check_schema(schema, topics):
+    if schema == 3 and not any(map(portable_layouts.has_checks, topics)):
+        raise ValueError("备份缺少迁移页面核对记录")
+    if schema == 4 and not any(t.get("trial_checks") for t in topics):
+        raise ValueError(portable_trials.INVALID)
+    if schema == 5 and not any(t.get("trial_transfers") for t in topics):
+        raise ValueError(portable_handoffs.INVALID)
+
+
 def inspect(archive):
     if (
         archive.getinfo("manifest.json").file_size > 128 * 1024 * 1024
@@ -202,7 +221,7 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4)
+        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -224,6 +243,7 @@ def inspect(archive):
         if data["schema"] == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
+        portable_handoffs.verify(data["business"], topic, data["schema"])
         portable_layouts.prepare(topic, data["schema"])
         portable_trials.verify(topic, data["schema"])
         if data["schema"] >= 2:
@@ -233,10 +253,7 @@ def inspect(archive):
                 raise ValueError("不支持的备份记录")
             if row["kind"] in FILES:
                 referenced.add(media_name(row))
-    if data["schema"] == 3 and not any(map(portable_layouts.has_checks, data["topics"])):
-        raise ValueError("备份缺少迁移页面核对记录")
-    if data["schema"] == 4 and not any(t.get("trial_checks") for t in data["topics"]):
-        raise ValueError(portable_trials.INVALID)
+    _check_schema(data["schema"], data["topics"])
     if (
         referenced != set(data["files"])
         or len(archive.infolist()) != len(referenced) + 2

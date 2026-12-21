@@ -36,9 +36,7 @@ def seed(store):
     draft = dict(platform=candidate["platform"], account=candidate["account"], candidate_id=candidate["id"],
                  trial_started=candidate["started"], day=day, title="街角书店", body="周日见面。", metric="仅供离线核对")
     store.put("platform_draft", draft, "trial:" + candidate["id"] + ":" + day)
-    Path("lesson-directory").write_text(str(store.workspace.path.relative_to(Path.cwd())))
-    Path("lesson-topic").write_text(str(store.path.relative_to(Path.cwd())))
-    Path("trial-day").write_text(day)
+    return day
 
 
 def inspect(repo, stage):
@@ -48,7 +46,10 @@ def inspect(repo, stage):
     store = workspaces.Workspaces().store()
     enforce(store.workspace.root.is_relative_to(Path.cwd()), "必须使用临时配置")
     if stage == "setup":
-        seed(store)
+        day = seed(store)
+        Path("lesson-directory").write_text(str(store.workspace.path.relative_to(Path.cwd())))
+        Path("lesson-topic").write_text(str(store.path.relative_to(Path.cwd())))
+        Path("trial-day").write_text(day)
         return
     row, = platform_trials.drafts(store)
     mark, = store.objects("trial_handoff")

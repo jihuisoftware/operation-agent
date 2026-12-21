@@ -10,6 +10,7 @@ interface Trial extends DraftChoice {
   platform: string
   held: boolean
   can_clear: boolean
+  transfer_block?: 'pending' | 'applied'
   handoff?: Handoff
 }
 
@@ -101,7 +102,9 @@ export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) 
     {items?.length === 0 && <p>当前没有可交接的人工试运营样稿。</p>}
     {items?.map(row => <div className="space-y-1" key={row.id}>
       <p className="break-all">{row.day} · {row.platform} · {row.title} · {row.revision.slice(0, 8)}</p>
-      {row.held ? <>
+      {row.transfer_block ? <p>{row.transfer_block === 'pending'
+        ? '相同样稿在迁移前已交接，结果不明。请在「业务与主题」点「查看迁移记录」，核对原手机及平台。'
+        : '迁移记录显示相同样稿已发布，不能再次传送。'}</p> : row.held ? <>
         <p>手机交接待核对。请先查看原手机和平台，结果不明时不要重发。</p>
         {row.handoff ? <details key={row.handoff.version}>
           <summary className="cursor-pointer font-medium">登记已发布作品</summary>
