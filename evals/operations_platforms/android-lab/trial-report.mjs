@@ -21,7 +21,7 @@ window.start = ({scope, plan}) => {
 }
 `
 
-export async function report(root, scope, plan, url, post, loseResponse) {
+export async function report(root, scope, plan, url, post, loseResponse, { sighting = false } = {}) {
   const resolveDir = path.join(root, 'apps/desktop/src/plugins/operations')
   const bundle = await build({
     stdin: { contents: source, resolveDir, loader: 'tsx' }, jsx: 'automatic', platform: 'browser', bundle: true,
@@ -63,7 +63,16 @@ export async function report(root, scope, plan, url, post, loseResponse) {
     await phone.getByText('登记已发布作品').click()
     await phone.getByLabel('实际发布日期').fill(plan.day)
     await phone.getByLabel('发布账号标识').fill('demo')
-    await phone.getByLabel('公开作品链接').fill(url)
+    const link = phone.getByLabel('公开作品链接')
+    if (sighting) {
+      assert.equal(await link.inputValue(), '')
+      await phone.getByText(url, { exact: true }).waitFor()
+      await phone.getByRole('button', { name: '填入网址 1' }).click()
+      assert.equal(await link.inputValue(), url)
+      assert.deepEqual(actions, ['trial_list'])
+    } else {
+      await link.fill(url)
+    }
     const submit = phone.getByRole('button', {name:'登记已人工发布'})
     assert.equal(await submit.isDisabled(), true)
     await phone.getByLabel('已在平台核对账号、日期和作品').check()
@@ -72,7 +81,7 @@ export async function report(root, scope, plan, url, post, loseResponse) {
       await phone.getByRole('alert').waitFor()
       await phone.getByRole('button', { name: '刷新试运营样稿' }).click()
     }
-    await phone.getByText(url).waitFor()
+    await phone.getByRole('region', { name: '手机交接后的人工登记' }).getByText(url).waitFor()
     assert.deepEqual(actions, ['trial_list', 'release', 'trial_list'])
     assert.deepEqual(errors, [])
     console.log('Trial report: plan hold, one confirmed report, read back after', loseResponse ? 'lost response' : 'success')

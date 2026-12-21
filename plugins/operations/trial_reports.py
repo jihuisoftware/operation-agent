@@ -28,11 +28,17 @@ def confirmation(store, db, key, draft, generation):
 def published_day(store, db, key, draft, body, today, account):
     held = mark(db, key)
     if not held.get("held"):
-        if "handoff_version" in body or "published_day" in body:
+        if "handoff_version" in body or "published_day" in body or "sighting_revision" in body:
             raise ValueError(CHANGED)
         return today, False
-    live = confirmation(store, db, key, draft, held["generation"])
-    if body.get("handoff_version") != live["version"]:
+    if "sighting_revision" in body:
+        # Never include the ordinary form's confirmation in a lead-based request.
+        # An older backend that cannot recheck the lead must reject the request.
+        from .phone_trials import check_sighting
+        if "handoff_version" in body:
+            raise ValueError(CHANGED)
+        check_sighting(store, db, key, body, today)
+    elif body.get("handoff_version") != confirmation(store, db, key, draft, held["generation"])["version"]:
         raise ValueError(CHANGED)
     if not account:
         raise ValueError("请核对实际发布账号")

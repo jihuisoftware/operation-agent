@@ -17,6 +17,10 @@ def fingerprint(body):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def source_id(topic, day, url, body):
+    return hashlib.sha256(json.dumps([topic, day, url, fingerprint(body)]).encode()).hexdigest()
+
+
 def save(store, db, url, body, version):
     from .source_documents import prepared
     from .collection_revisit import save_observation
@@ -31,7 +35,7 @@ def save(store, db, url, body, version):
         raise ValueError("该链接已设置为不再采集")
     topic = policy["topic"]
     day = local_day(policy)
-    identity = hashlib.sha256(json.dumps([topic, day, url, fingerprint(body)]).encode()).hexdigest()
+    identity = source_id(topic, day, url, body)
     if db.execute("SELECT 1 FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone():
         return identity
     if not collection_ledger.admit_read(db, topic, url, None, None):

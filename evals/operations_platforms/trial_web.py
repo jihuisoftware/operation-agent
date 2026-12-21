@@ -9,7 +9,7 @@ from plugins.operations.planning.readings import readings
 from plugins.operations.policy import local_day
 
 
-def seed(store, origin, path):
+def handoff(store, origin, path, *, manuscript=None):
     assert origin in ("https://article.example", "https://article-body.example", "https://main.example",
                       "https://library.example", "https://classroom.invalid")
     assert path in ("/post/public", "/ja/post/public", "/ja/community/posts/public", "/post/first")
@@ -30,12 +30,19 @@ def seed(store, origin, path):
                  body="演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。")
     if origin == "https://classroom.invalid":
         draft.update(title="公开资料 public", body="本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。")
+    if manuscript:
+        draft["title"], draft["body"] = manuscript
     store.put("platform_draft", draft, key)
     card, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
     fields = dict(ctx, event=str(uuid4()), device="a" * 64, id=key, revision=card["revision"])
     approval = phone_drafts.handle(store, dict(fields, action="trial_prepare"))
     phone_drafts.handle(store, dict(fields, action="trial_read", review=approval["review"]))
     held, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
+    return key, day, ctx, held
+
+
+def seed(store, origin, path):
+    key, day, ctx, held = handoff(store, origin, path)
     saved = platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
                                                     url=origin + path, account_id="demo", published_day=day,
                                                     handoff_version=held["handoff"]["version"]))

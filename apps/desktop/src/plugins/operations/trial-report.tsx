@@ -10,6 +10,11 @@ export interface Handoff {
   reference?: string
 }
 
+export interface TrialSighting {
+  url: string
+  shares: number
+}
+
 export interface TrialReceipt {
   web_check?: TrialWebCheck
   id: string
@@ -23,11 +28,14 @@ export interface TrialReceipt {
 interface Props {
   day: string
   handoff: Handoff
+  evidence?: { revision: string; sightings: TrialSighting[] }
   submit: (fields: Record<string, string>) => Promise<void>
 }
 
-export function TrialReport({ day, handoff, submit }: Props) {
+export function TrialReport({ day, handoff, submit, evidence }: Props) {
   const [checked, setChecked] = useState(false)
+  const [url, setUrl] = useState('')
+  const [selected, setSelected] = useState('')
 
   return <form className="space-y-2" onSubmit={event => {
     event.preventDefault()
@@ -37,11 +45,26 @@ export function TrialReport({ day, handoff, submit }: Props) {
     setChecked(false)
     void submit({
       account_id: String(data.get('account')).trim(), url: String(data.get('url')).trim(),
-      published_day: String(data.get('day')), handoff_version: handoff.version
+      published_day: String(data.get('day')),
+      ...(selected && selected === url && evidence
+        ? { sighting_revision: evidence.revision }
+        : { handoff_version: handoff.version })
     })
   }}>
     {handoff.reference && <p>试稿核对编号 · {handoff.reference}</p>}
     <p>请打开平台上的已发布作品核对。若结果不明，请勿重发或登记。</p>
+    {evidence && <section aria-label="交接后的同文线索" className="space-y-2">
+      <p>手机分享的网址与电脑保存的网页资料相符，资料标题和正文与样稿相同。可能是转载，请核对作者、日期和当前内容。</p>
+      {evidence.sightings.map((item, index) => <div className="flex flex-wrap items-center gap-2" key={item.url}>
+        <span className="break-all">{item.url}</span>
+        <span className="text-xs text-muted-foreground">手机分享 {item.shares} 次</span>
+        <Button onClick={() => {
+          setUrl(item.url)
+          setSelected(item.url)
+          setChecked(false)
+        }} size="sm" type="button" variant="outline">填入网址 {index + 1}</Button>
+      </div>)}
+    </section>}
     <div className="flex flex-wrap gap-2" onChange={() => setChecked(false)}>
       <label>发布账号标识
         <Input maxLength={128} name="account" placeholder="填写稳定账号 ID" required />
@@ -50,7 +73,8 @@ export function TrialReport({ day, handoff, submit }: Props) {
         <Input max={handoff.today} min={day} name="day" required type="date" />
       </label>
       <label>公开作品链接
-        <Input maxLength={1200} name="url" placeholder="不要粘贴含登录凭据的链接" required type="url" />
+        <Input maxLength={1200} name="url" onChange={event => setUrl(event.target.value)}
+          placeholder="不要粘贴含登录凭据的链接" required type="url" value={url} />
       </label>
     </div>
     <label className="flex items-center gap-2">

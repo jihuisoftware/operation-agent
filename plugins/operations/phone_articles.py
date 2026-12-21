@@ -182,6 +182,53 @@ def link(store, db, site, revision, url, identity):
                (identity, *_owner(store, db), site, _binding(store, db, site, revision), _digest(url), time.time()))
 
 
+def _approved_words(row, draft):
+    from urllib.parse import urlsplit
+    from .article_sources import source_id
+
+    # Refresh and repair may change a source in place after the original approval.
+    try:
+        original = source_id(row["topic_name"], row["day"], row["url"],
+                             {"path": urlsplit(row["url"]).path, "title": draft["title"], "text": draft["body"]})
+    except ValueError:
+        return False
+    return row["source_id"] == original
+
+
+def matching_articles(store, db, draft, since):
+    """Only saved words and explicit URL sightings after the same handoff can corroborate it."""
+    from datetime import UTC, datetime
+    from .recycle_materials import blocked
+
+    after = datetime.fromtimestamp(since, UTC).isoformat(timespec="microseconds")
+    rows = db.execute("""SELECT r.id,r.site,r.binding,r.address,r.source_id,json_extract(o.data,'$.url') AS url,
+        json_extract(o.data,'$.scope_topic') AS topic_name,json_extract(o.data,'$.day') AS day
+        FROM directory.phone_article_refs r
+        JOIN directory.approved_web_articles a USING(topic,account,site,address,source_id)
+        JOIN objects o ON o.id=a.source_id AND o.kind='source'
+        WHERE r.topic=? AND r.account=? AND r.withdrawn=0 AND r.received>=?
+          AND json_extract(o.data,'$.collected_at')>=?
+          AND json_extract(o.data,'$.title')=? AND json_extract(o.data,'$.text')=?
+          AND json_extract(o.data,'$.visibility')='public'
+          AND NOT coalesce(json_extract(o.data,'$.revoked'),0)
+          AND NOT coalesce(json_extract(o.data,'$.truncated'),0)
+        ORDER BY r.received DESC,r.id""", (*_owner(store, db), after, after, draft["title"], draft["body"]))
+    sites = {}
+    for row in rows:
+        site, url = row["site"], row["url"]
+        if site not in sites:
+            try:
+                sites[site] = _prepare(store, db, site)
+            except ValueError:
+                # A removed platform, paused rule or disabled research hides its earlier leads.
+                sites[site] = None
+        current = sites[site]
+        if (current and row["binding"] == current["binding"] and isinstance(url, str)
+                and url.startswith(current["origin"] + "/" + current["route"] + "/")
+                and _digest(url) == row["address"] and _approved_words(row, draft) and not blocked(db, url)):
+            yield row
+
+
 def summary(store, db, identity):
     if not store.workspace:
         return None

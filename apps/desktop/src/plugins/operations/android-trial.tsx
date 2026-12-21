@@ -2,7 +2,7 @@ import { Button, ConfirmDialog, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { DraftChoice } from './android-draft'
-import { type Handoff, ReportedTrials, type TrialReceipt, TrialReport } from './trial-report'
+import { type Handoff, ReportedTrials, type TrialReceipt, TrialReport, type TrialSighting } from './trial-report'
 
 interface Trial extends DraftChoice {
   day: string
@@ -12,6 +12,7 @@ interface Trial extends DraftChoice {
   can_clear: boolean
   transfer_block?: 'pending' | 'applied'
   handoff?: Handoff
+  sightings?: TrialSighting[]
 }
 
 interface Trials {
@@ -106,10 +107,12 @@ export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) 
         ? '相同样稿在迁移前已交接，结果不明。请在「业务与主题」点「查看迁移记录」，核对原手机及平台。'
         : '迁移记录显示相同样稿已发布，不能再次传送。'}</p> : row.held ? <>
         <p>手机交接待核对。请先查看原手机和平台，结果不明时不要重发。</p>
-        {row.handoff ? <details key={row.handoff.version}>
+        {row.sightings?.length ? <p role="status">有 {row.sightings.length} 个同文网址，请展开登记表核对。仅凭同文不能确认已发布。</p> : null}
+        {row.handoff ? <details key={row.revision}>
           <summary className="cursor-pointer font-medium">登记已发布作品</summary>
           <fieldset disabled={busy || saving}>
-            <TrialReport day={row.day} handoff={row.handoff} submit={fields => act(row, fields)} />
+            <TrialReport day={row.day} evidence={row.sightings ? { revision: row.revision, sightings: row.sightings } : undefined}
+              handoff={row.handoff} submit={fields => act(row, fields)} />
           </fieldset>
         </details> : <p>若已发布，请到试运营样稿登记公开作品链接。</p>}
         {row.can_clear ? <Button disabled={busy || saving} onClick={() => setSelected(row)} size="sm" variant="outline">
@@ -121,7 +124,7 @@ export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) 
     <Button disabled={busy || saving} onClick={refresh} size="sm" variant="outline">刷新试运营样稿</Button>
     <Button disabled={busy || saving} onClick={() => setQuery(0)} size="sm" variant="ghost">收起样稿</Button>
     {selected && items?.includes(selected) && <ConfirmDialog
-      confirmLabel="确认未发且已清空" description={`${selected.platform} · ${selected.title}。请先核对平台未发布，关闭手机分享并清空接收应用的草稿。解除后可再次传送，不能撤回已有副本。`}
+      confirmLabel="确认未发且已清空" description={`${selected.platform} · ${selected.title}。${selected.sightings?.length ? '请逐一核对同文网址，确认不是这次发布的作品。' : ''}请先核对平台未发布，关闭手机分享并清空接收应用的草稿。解除后可再次传送，不能撤回已有副本。`}
       dismissOnConfirm onClose={() => setSelected(undefined)} onConfirm={() => void act(selected)}
       open title="确认未发布，解除本次交接？" />}
   </section>

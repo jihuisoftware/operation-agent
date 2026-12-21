@@ -266,6 +266,10 @@ T15 的[中断恢复演练](../../evals/operations_platforms/portable-rollback.p
 
 [交接后登记](../../tests/plugins/test_operations_trial_reports.py)验证计划刷新、跨日补登、重复地址、过期确认与复盘日后的核对。两轮[离线窗口演练](../../evals/operations_platforms/android-lab/trial-report.mjs)接续 Android 11 试稿箱收文。工作台与手机连接面板显示同一次待核对交接。用合成账号和作品链接登记，正常和丢失响应两轮均各提交一次，再从私有接口读回同一条记录。未产生平台发布、写入许可或经营指标。未验证外部作品的实际归属与发布事实。
 
+开发分支新增[交接后同文线索](../../tests/plugins/test_operations_trial_sightings.py)。同一业务、主题、账号和站点的手机分享及用户确认入库的文字共同匹配，撤回或替换线索后拒绝旧选择。网页内容被原地更新时仍核对入库时的标识。[两轮离线 Chrome 演练](../../evals/operations_platforms/trial-sightings.mjs)使用临时业务、合成手机分享和真实登记接口。选择候选网址前表单为空，选择后无写入。人工确认后正常返回或丢失响应各登记一次，刷新读回后均没有创建发帖命令。未验证真机、真实账号和转载识别，人工确认仍必需。
+
+[三进程回退演练](../../evals/operations_platforms/trial_sighting_rollback.py)分别使用 `3e7c0b0f8e` 插件源码归档和本机预览 ZIP 的包内后台。ZIP 的 SHA-256 与记录一致，解包后通过严格签名校验。旧版能读到待核对状态，拒绝直接按新版选择的线索登记。重启新版后再核对，产生一份人工登记，未生成外发动作。仅运行包内后台，未覆盖安装或启动旧版界面。
+
 ### 用已验证的正文步骤核对试运营作品
 
 [六组 Chrome 演练](../../evals/operations_platforms/article.mjs)使用临时业务、合成登记、三种正文布局及两种语言路径。加载中的正文没有返回文字。每组先比对一致的样稿，修改网页段落后再次比对，工作台和手机连接面板分别读回两次结果。核对期间没有产生新的网页请求、资料或发布许可。独立预览后仍可按原流程入库。

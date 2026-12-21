@@ -14,6 +14,24 @@ def _key(key):
     return "trial-handoff:" + key
 
 
+def _sightings(store, db, card, draft, candidate, mark):
+    from .phone_articles import matching_articles
+    if mark.get("effect") != portable_handoffs.fingerprint(draft):
+        return
+    evidence, counts = [], {}
+    for row in matching_articles(store, db, draft, mark["at"]):
+        try:
+            url = trial_reports.post_link(row["url"], candidate, draft["platform"])
+        except ValueError:
+            continue
+        counts[url] = counts.get(url, 0) + 1
+        evidence.append((row["id"], row["source_id"], url))
+    if evidence:
+        # Even a replacement with the same URL and count must invalidate an open confirmation.
+        card["revision"] = identity(card["revision"], evidence)
+        card["sightings"] = [{"url": url, "shares": count} for url, count in counts.items()]
+
+
 def _card(store, db, key, body, day, scope):
     draft, candidate = platform_trials.target(store, db, key, body)
     if (draft.get("account") != "人工发布" or draft.get("visibility", "public") != "public"
@@ -35,11 +53,21 @@ def _card(store, db, key, body, day, scope):
                 can_clear=held and now() >= mark["at"] + 120)
     if held:
         card["handoff"] = trial_reports.confirmation(store, db, key, draft, mark["generation"])
+        _sightings(store, db, card, draft, candidate, mark)
     elif status := portable_handoffs.block(store, db, draft):
         card["transfer_block"] = status
         if body["action"] != "trial_list":
             raise ValueError("迁移记录中已有相同试稿交接，请先核对原手机和平台")
     return card, text, size
+
+
+def check_sighting(store, db, key, body, day):
+    version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
+    scope = phone_review.stamp(store, db, "trial-handoff", version)
+    card, _, _ = _card(store, db, key, body, day, scope)
+    if (body["sighting_revision"] != card["revision"]
+            or not any(body.get("url") == item["url"] for item in card.get("sightings", []))):
+        raise ValueError(trial_reports.CHANGED)
 
 
 def _available(store, db, body, day, scope):
