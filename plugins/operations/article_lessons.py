@@ -156,7 +156,7 @@ def _finish(store, db, lesson, body, window, recent, origin):
         if pending["digest"] != body["digest"]:
             raise ValueError("正文已变化，请重新预览")
         pending["observed"] = now_iso()
-        return {"web_check": compare(db, origin + body["path"], pending, byline=body)}, False
+        return {"web_check": compare(store, db, origin + body["path"], pending, byline=body)}, False
     if mode == "trial":
         article["passes"] += 1
         article["examples"].append(pending["item"])
@@ -203,7 +203,7 @@ def _confirm(store, db, lesson, body, origin, recent, window):
         return _begin(store, db, lesson, body, window, recent, decision)
     if body["action"] == "article_compare":
         from .trial_web_check import compare
-        return {"web_check": compare(db, origin + body["path"], decision)}, False
+        return {"web_check": compare(store, db, origin + body["path"], decision)}, False
     if body["action"] == "article_save":
         from .execution.observations import Observation, attach
         from .phone_articles import link

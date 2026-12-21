@@ -1,7 +1,7 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { bylineText } from './article-byline'
+import { attributionWarning, bylineText } from './article-byline'
 import type { TrialWebCheck } from './article-reader'
 
 export interface Handoff {
@@ -62,12 +62,14 @@ export function TrialReport({ day, handoff, submit }: Props) {
 export function WebCheck({ check }: { check?: TrialWebCheck | null }) {
   if (!check) {return null}
   const result = check.state === 'same' ? '网页标题和正文与样稿一致' : '网页文字与样稿有差异，请核对原文，勿重复发布'
+  const warning = attributionWarning(check)
 
   return <p className="text-sm">
     {result} · <time dateTime={check.observed_at}>{new Date(check.observed_at).toLocaleString('zh-CN')}</time>
     <span className="block text-xs text-muted-foreground">
       {check.byline ? bylineText(check) : '仅反映当时的公开正文预览，未核验账号和发布日期。'}
     </span>
+    {warning && <strong className="block" role="status">{warning}</strong>}
   </p>
 }
 

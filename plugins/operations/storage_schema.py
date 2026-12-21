@@ -52,12 +52,13 @@ def _upgrade_url_metadata(db):
 
 def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
+    from . import trial_attribution
     from .login_history import SCHEMA as LOGIN_HISTORY
     from .collection_failures import remove_failed_sources
     from .business_store import SCHEMA as BUSINESS_SCHEMA
     from .workspace_storage import ready as ownership_ready, initialize as initialize_ownership
     with store.connection() as db:
-        schema = SCHEMA + BUSINESS_SCHEMA + ("" if store.workspace else LOGIN_HISTORY)
+        schema = SCHEMA + BUSINESS_SCHEMA + trial_attribution.SCHEMA + ("" if store.workspace else LOGIN_HISTORY)
         complete = ready(db, schema)
         owned = not store.scope or ownership_ready(db, store.scope)
         if not complete:
@@ -72,3 +73,4 @@ def initialize_topic(store):
         if not owned:
             initialize_ownership(db, store.scope)
         remove_failed_sources(db)
+        trial_attribution.adopt_legacy(store, db)

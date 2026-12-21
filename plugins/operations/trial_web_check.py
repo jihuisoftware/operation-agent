@@ -2,6 +2,7 @@
 import json
 from urllib.parse import urlsplit
 
+from . import trial_attribution
 from .article_sources import fingerprint
 from .collection_validation import canonical_url
 from .manual_platforms import private_link
@@ -31,6 +32,8 @@ def display(draft, receipt):
     result = {key: check[key] for key in ("state", "observed_at")}
     if metadata := check.get("byline"):
         result["byline"] = {key: metadata[key] for key in ("author", "day")}
+    if disputes := trial_attribution.issues(check):
+        result["disputes"] = disputes
     return result
 
 
@@ -85,7 +88,7 @@ def binding(db, url):
     return None
 
 
-def compare(db, url, decision, *, byline=None):
+def compare(store, db, url, decision, *, byline=None):
     target = _target(db, url)
     if not target:
         raise ValueError(STALE)
@@ -97,6 +100,8 @@ def compare(db, url, decision, *, byline=None):
     if byline is not None:
         from .trial_byline import verdicts
         check["byline"] = verdicts(receipt, decision["challenge"], byline)
+    receipt.setdefault("publication_key", publication_key(url))
+    trial_attribution.reconcile(store, db, receipt, check)
     receipt["web_check"] = {**check, "reference": reference}
     receipt["revision"] += 1
     db.execute("UPDATE objects SET data=? WHERE id=? AND kind='platform_receipt'",

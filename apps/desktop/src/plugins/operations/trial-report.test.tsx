@@ -41,6 +41,17 @@ it('shows independent author and publication day checks without presenting eithe
   expect(screen.getByText(/公开署名标识有差异，发布日期无法核对/).textContent).toContain('不能证明账号归属')
 })
 
+it('keeps the unresolved fields visible after a later text-only match and does not ask for another post', () => {
+  const web_check = {state:'same' as const, observed_at:'2026-12-21T04:00:00Z',
+    disputes:['author' as const, 'day' as const]}
+
+  render(<ReportedTrials items={[{id:draft.id,title:draft.title,platform:draft.platform,
+    published_day:draft.day,url,account,web_check}]} />)
+  expect(screen.getByText(/署名、发布日期仍有差异/).textContent).toContain('暂停用于经营分析')
+  expect(screen.getByText(/同时核对公开署名和日期/)).toBeTruthy()
+  expect(screen.queryByText('登记已人工发布')).toBeNull()
+})
+
 function fill() {
   const date = screen.getByLabelText('实际发布日期') as HTMLInputElement
   expect(date.min).toBe(draft.day)

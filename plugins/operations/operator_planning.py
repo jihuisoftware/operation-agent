@@ -82,8 +82,10 @@ def planning_slot(store, policy, day, entries, now):
 
 
 def _has_evidence(store, db, day, since):
+    from .trial_attribution import ELIGIBLE
     evidence = db.execute(
         "SELECT 1 FROM objects WHERE kind IN ('source','metric') AND created>? "
+        f"AND (kind!='metric' OR {ELIGIBLE}) "
         "AND coalesce(json_extract(data,'$.visibility'),'public')='public' "
         "AND json_extract(data,'$.debug_id') IS NULL AND coalesce(json_extract(data,'$.revoked'),0)=0 "
         "AND ((kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?) "

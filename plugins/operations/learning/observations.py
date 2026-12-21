@@ -3,6 +3,7 @@
 import json
 
 from ..metric_basis import basis
+from ..trial_attribution import ELIGIBLE
 
 FIELDS = (
     "id",
@@ -31,7 +32,7 @@ def repair(db, entry):
         ):
             return None
         record = db.execute(
-            "SELECT data FROM objects WHERE kind='metric' AND id=?", (ref["id"],)
+            "SELECT data FROM objects WHERE kind='metric' AND id=? AND " + ELIGIBLE, (ref["id"],)
         ).fetchone()
         if not record:
             return None

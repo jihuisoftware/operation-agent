@@ -8,6 +8,7 @@ from ..outcomes import StageSkipped
 from ..policy import stored_policy
 from ..search_lesson_quality import TRIAL_ISSUES
 from ..session_authority import revision
+from .. import trial_attribution
 from ..web_control import account_state, scope_account
 
 
@@ -64,7 +65,8 @@ def _account(db, slot, prefix="directory."):
 def _changes(db, slot, business, prefix="directory."):
     from ..execution.phone_scope import last_revision
     phone = last_revision(db, slot, prefix)
-    return revision(db, "binding", business, prefix), revision(db, "login", slot, prefix), phone or None
+    return (revision(db, "binding", business, prefix), revision(db, "login", slot, prefix), phone or None,
+            trial_attribution.generation(db, business, prefix))
 
 
 def stamp(db, business):
@@ -89,10 +91,13 @@ class Limits:
     account: str
     issue: str
     lessons: tuple
+    disputed: int
 
     def summary(self):
         # No site IDs, URLs, keywords, credentials or account identifiers in this view.
         result = [text for text in (self.stopped, self.issue) if text]
+        if self.disputed:
+            result.append(f"有 {self.disputed} 份试运营作品与登记信息有差异，相关指标暂停用于经营分析，请核对原作品。")
         if self.lessons:
             counts = Counter(state for _, _, state in self.lessons)
             items = "。".join(f"{count} 个平台{name}" for name, count in sorted(counts.items()))
@@ -125,7 +130,7 @@ def read(store, db, policy=None):
     if account and current["account_id"] and account != current["account_id"]:
         account, issue = "", "小红书账号与主题设置不符"
     return Limits(version, _changes(db, slot, scope["business_id"]), stopped, account, issue,
-                  _lessons(db, slot, scope["id"]))
+                  _lessons(db, slot, scope["id"]), trial_attribution.count(db))
 
 
 def capture(store, policy):

@@ -11,6 +11,7 @@ DUE = """ FROM directory.resources WHERE business_id=:business AND kind IN ('can
     AND json_extract(data,'$.topic_id')=:topic AND json_extract(data,'$.review_on')<=:day
     AND json_extract(data,'$.status') IN ('observing','adopted','trial')
     AND coalesce(json_extract(data,'$.awaiting_renewal'),0)=0 AND coalesce(json_extract(data,'$.question'),'')=''
+    AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
     AND coalesce(json_extract(data,'$.last_review'),'')!=:day
     AND coalesce(nullif(json_extract(data,'$.valid_until'),''),:day)>=:day"""
 

@@ -45,6 +45,7 @@ export interface ArticleResponse {
 export interface TrialWebCheck {
   state: 'same' | 'different'
   observed_at: string
+  disputes?: ('text' | 'author' | 'day')[]
   byline?: { author: 'same' | 'different' | 'unknown'; day: 'same' | 'different' | 'unknown' }
 }
 

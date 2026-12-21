@@ -159,7 +159,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
           {sample.unit}
           {sample.samples && ` · 试验 / 对照 ${sample.samples.join(' / ')} 篇`}
           {sample.missing !== undefined && ` · 缺失 ${sample.missing} 篇`}
-          {sample.superseded && <strong> · 已有补录，本期不再用于改排</strong>}
+          {sample.superseded && <strong> · 指标依据已变化，本期不再用于改排</strong>}
           <span className="block text-xs text-muted-foreground"><TrialTimes times={sample.sample_times} /></span>
         </p>
       ))}

@@ -1,7 +1,7 @@
 import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { bylineText } from './article-byline'
+import { attributionWarning, bylineText } from './article-byline'
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
 import { routeOfArticle } from './article-route'
 import type { LessonPage } from './search-lesson-reader'
@@ -139,7 +139,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
 
       if (!result.web_check || (state !== 'same' && state !== 'different')) {throw new Error('核对结果未确认，请在试运营样稿查看')}
       const outcome = state === 'same' ? '本次预览的标题和正文与登记样稿一致。' : '本次预览文字与登记样稿有差异，请核对原文，勿重复发布。'
-      update(result, outcome + bylineText(result.web_check))
+      update(result, outcome + bylineText(result.web_check) + attributionWarning(result.web_check))
     })
   }
 

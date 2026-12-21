@@ -169,6 +169,7 @@ def _reading_summary(execution_runs, actions, daily_numbers, published):
 
 def _consumption(scope, source_count, action_count):
     from .run_scope import call_count
+    from .trial_attribution import excluded_ids
     runs, events = scope.runs, scope.events
     seconds = sum(max(0, (datetime.fromisoformat(r["ended"]) - datetime.fromisoformat(r["started"])).total_seconds())
                   for r in runs if r["ended"])
@@ -182,6 +183,13 @@ def _consumption(scope, source_count, action_count):
             if usage.get("cost") is not None:
                 lines.append(f"- 已知单次费用：{usage['cost']}（{usage.get('currency') or '回执未提供币种'}）；其他缺失费用不作推测。")
     metrics = scope.objects("metric")
+    if metrics:
+        with scope.store.connection() as db:
+            excluded = excluded_ids(db)
+        pending = sum(row["id"] in excluded for row in metrics)
+        if pending:
+            lines.append(f"- 有 {pending} 条试运营指标因网页信息与登记不符暂不参与分析，请核对原作品。")
+            metrics = [row for row in metrics if row["id"] not in excluded]
     if not scope.batch:
         from .execution.publication_metrics import readings
         metrics.extend(readings(scope.store, scope.day, scope.day))

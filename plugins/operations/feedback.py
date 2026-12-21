@@ -8,12 +8,15 @@ from .metric_basis import Readings, basis
 
 def review(store, day, *, scope=None):
     from .learning.observations import backfill, FIELDS
+    from .trial_attribution import excluded_ids
 
     backfill(store)
+    with store.connection() as db:
+        excluded = excluded_ids(db)
     groups = defaultdict(Readings)
     for metric in scope.objects("metric") if scope else store.objects("metric", day):
         key = basis(metric)
-        if key and metric.get("day") == day:
+        if key and metric.get("day") == day and metric.get("id") not in excluded:
             groups[key].add(metric)
     suggestions = []
     for key, readings in groups.items():

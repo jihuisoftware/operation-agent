@@ -4,7 +4,7 @@ from datetime import date
 import json
 from math import isfinite
 
-from . import trial_reports, trial_web_check
+from . import trial_attribution, trial_reports, trial_web_check
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -172,14 +172,16 @@ def subject_accounts(store, candidate):
         return {
             r[0]: r[1]
             for r in db.execute(
-                """SELECT coalesce(json_extract(d.data,'$.content_id'), d.id),
-                coalesce(json_extract(r.data,'$.account_id'),nullif(json_extract(d.data,'$.account'),'人工发布'))
+            """SELECT coalesce(json_extract(d.data,'$.content_id'), d.id),
+                coalesce(json_extract(r.data,'$.account_id'),nullif(json_extract(d.data,'$.account'),'人工发布')),
+                json_extract(r.data,'$.web_check')
             FROM objects d LEFT JOIN objects r ON r.id='receipt:'||d.id AND r.kind='platform_receipt'
             WHERE d.kind='platform_draft' AND json_extract(d.data,'$.candidate_id')=?
             AND json_extract(d.data,'$.trial_started')=?
             AND (r.id IS NOT NULL OR json_extract(d.data,'$.content_id') IS NOT NULL)""",
                 (candidate["id"], candidate.get("started")),
             )
+            if not r[2] or not trial_attribution.issues(json.loads(r[2]))
         }
 
 

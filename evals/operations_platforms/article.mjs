@@ -120,11 +120,12 @@ async function exercise(browser, layout, prefix) {
             const fields = { search: recent.search, path, preview }
             const result = await api('article_compare', fields)
             assert.equal(result.web_check.state, state)
+            assert.deepEqual(result.web_check.disputes ?? [], state === 'different' ? ['text'] : [])
             await assert.rejects(api('article_compare', fields), /许可已变化/)
             assert.equal(requests.length, before)
           }
           await page.evaluate(value => { document.querySelector('p').textContent = value }, text)
-          for (const state of ['same', 'different', 'unknown']) {
+          for (const state of ['same', 'different', 'unknown', 'same']) {
             await page.evaluate(({ state, midnight }) => {
               const container = document.querySelector('article > header') ?? document.querySelector('article') ?? document.querySelector('main')
               container.querySelectorAll('a,time').forEach(node => node.remove())
@@ -144,6 +145,7 @@ async function exercise(browser, layout, prefix) {
             assert.equal(seen.at(-1).author, undefined)
             const checked = await reader.inspectArticle(session, recent, 'read', await api('status'), api, observed.preview)
             assert.deepEqual(checked.result.web_check.byline, { author: state, day: state })
+            assert.deepEqual(checked.result.web_check.disputes ?? [], state === 'same' ? [] : ['author', 'day'])
             assert.equal(checked.result.web_check.state, 'same')
             assert.deepEqual(Object.keys(seen.at(-1)).sort(), ['author', 'digest', 'layout', 'published'])
             assert.doesNotMatch(JSON.stringify(seen.at(-1)), /demo|another|公开作者|演练资料|profile/)
@@ -193,7 +195,8 @@ async function exercise(browser, layout, prefix) {
       assert.equal(requests.length, before, 'reading must never navigate or send a request to the platform')
       if (id !== 'public') await page.goBack()
     }
-    assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 6)
+    assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 7)
+    if (!sdk) console.log(detail, layout, 'measurement preserved, withheld on conflicts and ambiguity, restored without reviving advice')
     if (!sdk) console.log(detail, layout, 'author and local day: exact, mismatch, ambiguous, no link navigation')
     if (!sdk) console.log(detail, layout, 'manual receipt corroborated, changed text distinguished, no source or charge before save')
     console.log(detail, layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')

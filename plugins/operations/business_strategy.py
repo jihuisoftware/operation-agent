@@ -12,6 +12,7 @@ from .metric_basis import Readings, basis
 from .operator_memory import identity, save
 from .planning import reviews
 from .policy import local_day, now_iso
+from .trial_attribution import ELIGIBLE, generation
 
 DIMENSIONS = {
     "持续关注": ("回访", "复访", "老用户", "关注", "粉丝"),
@@ -41,7 +42,7 @@ def changes(db, day):
     boundary = (start - timedelta(days=6)).isoformat()
     series = defaultdict(lambda: (Readings(), Readings()))
     for row in db.execute(
-        """SELECT id,data FROM objects WHERE kind='metric' AND json_extract(data,'$.day') BETWEEN ? AND ?
+        f"""SELECT id,data FROM objects WHERE kind='metric' AND {ELIGIBLE} AND json_extract(data,'$.day') BETWEEN ? AND ?
         AND coalesce(json_extract(data,'$.debug_id'),'') IN ('',0)
         AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public')
         ORDER BY created DESC,rowid DESC""",
@@ -118,6 +119,8 @@ def topic_context(store, policy, now, version):
     from .evaluation.outcomes import evaluate, describe
 
     with store.connection() as db:
+        db.execute("BEGIN")
+        attribution = generation(db, store.scope["business_id"])
         due_reviews = reviews.count(store, db, day)
         signals = changes(db, day)
         corrections = evaluate(store, db, day)
@@ -154,6 +157,7 @@ def topic_context(store, policy, now, version):
     )
     return {
         "topic_id": store.scope["id"],
+        "trial_metrics": attribution,
         "topic": store.scope["name"],
         "priority": policy["priority"],
         "version": version,
@@ -232,7 +236,8 @@ def coordinate(directory, catalog, topics, now, *, stores=None):
     key = identity(business, day, epoch)
     with directory.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        if current(directory, db) != (business, epoch):
+        attribution = generation(db, business, "")
+        if current(directory, db) != (business, epoch) or any(t["trial_metrics"] != attribution for t in ordered):
             return {}
         old = db.execute(
             "SELECT data FROM resources WHERE business_id=? AND kind='strategy' AND id=?",
@@ -249,6 +254,7 @@ def coordinate(directory, catalog, topics, now, *, stores=None):
                 focus = previous
         overview = {
             "id": key,
+            "trial_metrics": attribution,
             "day": day,
             "epoch": epoch,
             "focus": focus["topic_id"],
@@ -269,6 +275,8 @@ def context(store, day):
     if not store.workspace:
         return {}
     with store.workspace.connection() as db:
+        db.execute("BEGIN")
+        attribution = generation(db, store.scope["business_id"], "")
         row = db.execute(
             "SELECT data FROM resources WHERE business_id=? AND kind='strategy' "
             "AND json_extract(data,'$.epoch')=? AND EXISTS (SELECT 1 FROM json_each(resources.data,'$.topics') "
@@ -278,5 +286,7 @@ def context(store, day):
     if not row:
         return {}
     plan = json.loads(row[0])
+    if plan.get("trial_metrics", 0) != attribution:
+        return {}
     topics = [t for t in plan["topics"] if t["day"] == day]
     return {"focus": plan["focus"], "topics": topics} if topics else {}

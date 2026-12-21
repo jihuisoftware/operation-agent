@@ -1,6 +1,15 @@
 import type { TrialWebCheck } from './article-reader'
 import type { sensitiveLessonText } from './lesson-privacy'
 
+export function attributionWarning(check: TrialWebCheck) {
+  if (!check.disputes?.length) {return ''}
+  const labels = {text: '标题或正文', author: '署名', day: '发布日期'}
+  const fields = check.disputes.map(field => labels[field]).join('、')
+  const next = check.disputes.some(field => field !== 'text') ? '请选择「同时核对公开署名和日期」。' : '请重新核对网页文字。'
+
+  return fields + '仍有差异，原始读数保留，暂停用于经营分析。' + next
+}
+
 export function bylineText(check: TrialWebCheck) {
   if (!check.byline) {return '未核验发布账号和日期。'}
   const labels = { same: '一致', different: '有差异', unknown: '无法核对' }

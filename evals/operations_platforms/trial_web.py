@@ -4,6 +4,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from plugins.operations import operator_memory, phone_drafts, platform_discovery, platform_trials
+from plugins.operations import operator_experiments
+from plugins.operations.planning.readings import readings
 from plugins.operations.policy import local_day
 
 
@@ -34,6 +36,13 @@ def seed(store, origin, path):
     saved = platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
                                                     url=origin + path, account_id="demo", published_day=day,
                                                     handoff_version=held["handoff"]["version"]))
+    measured = platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=saved["revision"],
+        action="measure", name="收藏", definition="收藏次数", value=7, unit="次", day=day, window_hours=24))
+    with store.connection() as db:
+        operator_experiments.weekly(store, db, day, readings(db, day), {
+            "judgment": "试稿收藏", "next_action": "持续观察", "reconsider_if": "登记有差异",
+            "metric_ids": [measured["measurements"][0]["id"]],
+        })
     local = datetime.fromisoformat(day).replace(tzinfo=ZoneInfo(saved["publication_timezone"]))
     return local.astimezone(UTC).isoformat()
 
@@ -45,8 +54,15 @@ def verify(store, state):
     assert not listing["items"]
     card, = listing["reported"]
     assert card["web_check"] == trial["web_check"] and card["web_check"]["state"] == state
-    assert trial["publication_account"] == "demo" and not trial["measurements"]
+    assert trial["publication_account"] == "demo" and len(trial["measurements"]) == 1
+    assert trial["measurements"][0]["value"] == 7 and len(store.objects("metric")) == 1
+    disputed = bool(card["web_check"].get("disputes"))
+    with store.workspace.connection() as db:
+        week, = operator_memory.records(db, store.scope["business_id"], "weekly")
+        # The first check agrees. All subsequent checks follow a disagreement.
+        assert bool(week.get("superseded")) == (trial["revision"] > 3)
     assert not store.objects("source")
     with store.connection() as db:
+        assert len(readings(db, trial["day"])) == (0 if disputed else 1)
         assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
         assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='source'").fetchone()

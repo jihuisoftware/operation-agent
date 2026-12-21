@@ -100,9 +100,12 @@ def business_summary(store, policy, window):
 
 def operational_metrics(store, window):
     from .execution.publication_metrics import readings
+    from .trial_attribution import excluded_ids
     result = readings(store, window["start"], window["end"])
+    with store.connection() as db:
+        excluded = excluded_ids(db)
     for row in store.objects('metric'):
-        if not window['start'] <= row.get('day', '') <= window['end']:
+        if row['id'] in excluded or not window['start'] <= row.get('day', '') <= window['end']:
             continue
         result.append({'id': row['id'], 'name': row.get('name'), 'value': row.get('value'), 'unit': row.get('unit', '未提供'),
                        'definition': row.get('definition'), 'source': row.get('source'), 'day': row['day'],

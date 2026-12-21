@@ -5,6 +5,7 @@ import json
 
 from ..metric_samples import projected
 from ..outcomes import StageSkipped
+from ..trial_attribution import ELIGIBLE
 
 
 def readings(db, day):
@@ -12,7 +13,7 @@ def readings(db, day):
               "name", "definition", "unit", "value", "day", "platform")
     result = []
     for key, raw in db.execute(
-        """SELECT id,data FROM objects WHERE kind='metric'
+        f"""SELECT id,data FROM objects WHERE kind='metric' AND {ELIGIBLE}
            AND coalesce(json_extract(data,'$.debug_id'),'') IN ('',0)
            AND (json_type(data,'$.visibility') IS NULL OR json_extract(data,'$.visibility')='public')
            AND json_extract(data,'$.day')<=?

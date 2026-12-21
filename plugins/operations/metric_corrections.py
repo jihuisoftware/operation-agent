@@ -33,7 +33,7 @@ def _candidates(db, scope, day):
         item = json.loads(raw)
         if kind == "weekly":
             ids = set(item.get("metric_ids", [])) or {
-                r["id"] for r in item["evidence"] if r.get("day") == day and r.get("id")
+                r["id"] for r in item["evidence"] if (not day or r.get("day") == day) and r.get("id")
             }
         else:
             ids = {key for sample in item["observations"] if not sample.get("superseded")
@@ -69,6 +69,12 @@ def retire_advice(store, db, incoming):
         (json.dumps(list(cited)),),
     )
     replaced = {ref for ref, raw in originals if _replaces(json.loads(raw), incoming, key)}
+    retire_citations(store, db, replaced, rows)
+
+
+def retire_citations(store, db, replaced, rows=None):
+    if rows is None:
+        rows = list(_candidates(db, store.scope, ""))
     business = store.scope["business_id"]
     for kind, item, ids in rows:
         if not replaced.intersection(ids):
