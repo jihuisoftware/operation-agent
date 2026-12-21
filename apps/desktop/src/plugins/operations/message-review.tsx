@@ -1,5 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 
+import { LostPreparation, type LostWindow } from './write-history'
+
 export const reviewStates = {
   question:'等我确认',
   tracking:'待跟进',
@@ -42,16 +44,17 @@ export interface Proposal {
 }
 interface ReviewProps {
   steps?: ReviewSteps
+  lost?: LostWindow
   handover?: boolean
   canRetry?: boolean
   stage: FlowState
   proposal?: Proposal
   busy: boolean
   readOnly?: boolean
-  change: (operation: string) => Promise<void>
+  change: (operation: string, value?: string) => Promise<void>
 }
 
-export function MessageReview({ canRetry, stage, proposal, busy, readOnly, handover, change, steps }: ReviewProps) {
+export function MessageReview({ canRetry, stage, proposal, busy, readOnly, handover, change, steps, lost }: ReviewProps) {
   return (
     <section className="space-y-2">
       {proposal && (
@@ -89,7 +92,9 @@ export function MessageReview({ canRetry, stage, proposal, busy, readOnly, hando
               立刻执行
             </Button>
           )}
-          {stage === 'executing' && (
+          {stage === 'executing' && (lost ?
+            <LostPreparation busy={busy} key={lost.review} kind="notification" lost={lost}
+              stop={review => void change('stop_preparation', review)} /> :
             <p className="text-muted-foreground">
               等待桌面执行器领取或正在操作平台，请勿重复提交。
             </p>

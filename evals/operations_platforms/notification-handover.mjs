@@ -11,7 +11,10 @@ import { chromium } from '@playwright/test'
 import { build } from 'esbuild'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const steps = process.argv.includes('--step-progress')
+const stop = process.argv.includes('--stop-preparation')
+const armed = process.argv.includes('--lost-like-permit')
+assert.ok(!(stop && armed), 'Use a separate profile for each disconnection')
+const steps = stop || armed || process.argv.includes('--step-progress')
 const desktop = path.join(root, 'apps/desktop')
 const bundle = await build({
   stdin: { contents: [
@@ -191,7 +194,60 @@ try {
   }
   const readBack = () => execute(true)
 
-  if (steps) {
+  if (stop || armed) {
+    for (const action of ['generate','approve','execute']) await act(action)
+    const {command} = await poll()
+    const check = step => ({path:'/worker/message-review-check',body:{
+      command_id:command.id, worker, step, submitting:true, write_attempt:command.write_attempt
+    }})
+    const replacement = () => send({path:'/workspaces/worker/poll',body:{
+      worker:'replacement',account_id:scope.account,read_protocol:2,write_protocol:1
+    }})
+    if (armed) {
+      const {permit} = await send(check('like'))
+      assert.equal(permit.operation,'like')
+    }
+    assert.equal(await page.evaluate(() => window.mutations),0)
+    await page.close()
+    assert.ok(!(await detail()).lost_window)
+    await new Promise(resolve => setTimeout(resolve,16000))
+    const held = await replacement()
+    assert.equal(held.write_owner.message_id, item.id)
+    assert.equal(held.command,null)
+    const current = await detail()
+    const lost = current.lost_window
+    assert.equal(lost.fence,command.write_attempt.fence)
+    const end = {path,body:{operation:'stop_preparation',revision:current.revision,review:lost.review}}
+    const old = {path:'/worker/ack',body:{id:command.id,worker,write_attempt:command.write_attempt,
+      result:{state:'blocked',submitted:false,dispatch_state:'read_only'}}}
+    if (stop) {
+      assert.ok(lost.review)
+      await send(end)
+      await send(end,409)
+      await send(check('like'),400)
+      await send(old,400)
+      const stopped = await detail()
+      assert.equal(stopped.state,'review_pending')
+      assert.equal(stopped.lost_window,undefined)
+      assert.deepEqual(stopped.review_steps,{like:'blocked',reply:'blocked'})
+      await send({path,body:{operation:'execute',revision:stopped.revision}},409)
+    } else {
+      assert.equal(lost.review,null)
+      await send(end,409)
+      assert.ok((await replacement()).write_block)
+      await send(check('reply'),400)
+      await send(old)
+      const pending = await detail()
+      assert.equal(pending.state,'review_verify')
+      assert.equal(pending.can_retry,false)
+    }
+    await send({tick:true})
+    const after = await replacement()
+    assert.ok(!after.command && !after.write_owner && !after.write_block)
+    assert.deepEqual(await send({inspect:true}),{permits:armed ? 1 : 0,charges:1,checks:0})
+    console.log(armed ? 'Lost first permit: no stop, no second grant, old failure remains unconfirmed' :
+      'Lost preparation: both steps returned for review, old grant and old receipt denied, no automatic claim')
+  } else if (steps) {
     for (const action of ['generate','approve','execute']) await act(action)
     assert.deepEqual((await detail()).review_steps, {like:'queued',reply:'queued'})
     await execute(false)

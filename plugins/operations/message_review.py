@@ -331,6 +331,10 @@ def _verification_target(store, db, ident, revision, operation):
 
 def decide(store, ident, body):
     operation, revision = body["operation"], body.get("revision")
+    if operation == "stop_preparation":
+        from .execution.lost_window import stop_notification
+        initialize(store)
+        return stop_notification(store, ident, body)
     if operation == "generate":
         return generate_plan(store, ident, revision)
     if operation not in ("approve", "execute", "reject", "verify_review", "retry_review"):

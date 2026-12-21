@@ -11,6 +11,7 @@ import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-
 import { SourcePagination } from './source-pagination'
 import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
+import type { LostWindow } from './write-history'
 
 const states: Record<string, string> = {
   attention: '待人工和人工处理中',
@@ -72,6 +73,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
 }
 
 interface Message {
+  lost_window?: LostWindow
   review_steps?: ReviewSteps
   phone_reply?: PhoneReplyOffer
   phone_recheck?: boolean
@@ -338,7 +340,7 @@ function statusPrefix(row: Message) {
   return label ? label + ' · ' : ''
 }
 
-function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string) => Promise<void> }) {
+function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string, value?: string) => Promise<void> }) {
   if (!row.flow_state || !['reply','follow'].includes(row.kind)) {return null}
   const working = row.state === 'working'
 
@@ -347,7 +349,7 @@ function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; chang
 
   return <>
     {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} handover={row.phone_recheck || row.web_recheck}
-      proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} steps={row.review_steps} />}
+      lost={row.lost_window} proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} steps={row.review_steps} />}
     {takeover && <Button disabled={busy} onClick={()=>void change(working ? 'handle' : 'take')} variant="outline">
       {working ? '办结跟进' : '人工接手对话'}</Button>}
   </>
@@ -447,7 +449,7 @@ function MessageDetail({
     return () => controller.abort()
   }, [ctx, id, revision, progressRevision])
 
-  const change = async (operation: string | PhoneReplyRequest, reply?:string) => {
+  const change = async (operation: string | PhoneReplyRequest, value?:string) => {
     if (!row || busy) {return}
     const request = new AbortController()
     pending.current = request
@@ -456,24 +458,28 @@ function MessageDetail({
     try {
       if (typeof operation !== 'string') {
         await recordPhoneReply(ctx, row.id, operation)
-
-        if (!request.signal.aborted) { setRecord(undefined) }
       } else {
         await ctx.rest('/messages/' + encodeURIComponent(row.id), {
           method: 'POST',
           ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
           ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
-          body: { operation, revision: row.revision, reply }
+          body: { operation, revision: row.revision, ...(operation === 'stop_preparation' ? {review:value} : {reply:value}) }
         })
       }
 
-      if (!request.signal.aborted) {saved()}
+      if (!request.signal.aborted) {
+        if (typeof operation !== 'string' || operation === 'stop_preparation') { setRecord(undefined) }
+        saved()
+      }
     } catch (e) {
       if (request.signal.aborted) {return}
 
       if (typeof operation !== 'string') {
         setRecord(undefined)
         setError('手机回复登记结果未确认，请重新读取原消息，勿重复回复。')
+      } else if (operation === 'stop_preparation') {
+        setRecord(undefined)
+        setError('结束结果未确认，请重新读取原通知，勿重复提交。')
       } else {setError(String(e))}
     } finally {
       if (!request.signal.aborted) {setBusy(false)}
@@ -505,7 +511,8 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { phone_edited:'收到手机实际回复摘要',phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
+                      { preparation_stopped:'提交前结束准备，退回待审核',
+                        phone_edited:'收到手机实际回复摘要',phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
                         phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string

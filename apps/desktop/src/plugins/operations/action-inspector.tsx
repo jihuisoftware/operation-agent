@@ -89,8 +89,8 @@ function RecoveryControls({ detail, busy, resume, publication }: LayoutRecoveryP
   const lost = detail.lost_window
 
   return <>
-    {lost && <LostPreparation busy={busy} key={lost.review} lost={lost}
-      publication={publication} stop={review => void resume(review, 'stop-preparation')} />}
+    {lost && <LostPreparation busy={busy} key={lost.review} kind={publication ? 'publish' : 'comment'}
+      lost={lost} stop={review => void resume(review, 'stop-preparation')} />}
     <LayoutRecovery busy={busy} detail={detail} resume={resume} />
   </>
 }

@@ -1,5 +1,5 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -8,6 +8,57 @@ import { MessagePage } from './message-page'
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+it.each(['unarmed', 'armed', 'lost-response'])('requires an operator decision before stopping a plan (%s)', async mode => {
+  const eligible = mode !== 'armed'
+  const requests: unknown[] = []
+
+  const row = {id:'lost', kind:'reply', state:'review_queued', flow_state:'executing', revision:'7:',
+    text:'还有吗？', proposal:{actions:['like','reply'], reply:'还有', reason:'测试'}}
+
+  const rest = vi.fn(async (path:string, args?:{method?:string;body?:unknown}) => {
+    if (path !== '/messages/lost') {return {items:[],total:0,page:1,total_pages:1}}
+
+    if (args?.method === 'POST') {
+      requests.push(args.body)
+
+      if (mode === 'lost-response') {throw new Error('no response')}
+
+      return {ok:true}
+    }
+
+    return requests.length ? {...row,state:'review_pending',flow_state:'review'} :
+      {...row,lost_window:{fence:19,review:eligible?'approval':null}}
+  })
+
+  const ctx = {rest,storage:{get:() => null}} as unknown as PluginContext
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages&record=lost']}>
+    <MessagePage ctx={ctx} />
+  </MemoryRouter>)
+
+  if (!eligible) {
+    await screen.findByText(/无法排除已经提交/)
+    expect(screen.queryByRole('button',{name:'结束本次准备'})).toBeNull()
+    expect(requests).toEqual([])
+
+    return
+  }
+
+  fireEvent.click(await screen.findByRole('button',{name:'结束本次准备'}))
+  expect(screen.getByRole('dialog').textContent).toContain('重新审核')
+  expect(requests).toEqual([])
+  fireEvent.click(screen.getByRole('button',{name:'确认结束准备'}))
+
+  if (mode === 'lost-response') {
+    await screen.findByText(/结束结果未确认/)
+    expect(screen.queryByRole('button', {name:'结束本次准备'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'重新读取原消息'}))
+  }
+
+  await screen.findByRole('button',{name:'审核通过'})
+  expect(screen.queryByRole('button',{name:'立刻执行'})).toBeNull()
+  expect(requests).toEqual([{operation:'stop_preparation',revision:'7:',review:'approval'}])
 })
 
 it('refreshes active steps outside the current page and stops after the receipt', async () => {

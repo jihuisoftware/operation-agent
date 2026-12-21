@@ -60,7 +60,7 @@ def update(identity: str, body: dict):
         if body.get('operation') == 'answer':
             from ..conversation_owner import answer
             return answer(store, identity, body)
-        if body.get('operation') in ('generate', 'approve', 'execute', 'reject', 'verify_review', 'retry_review'):
+        if body.get('operation') in ('generate', 'approve', 'execute', 'reject', 'verify_review', 'retry_review', 'stop_preparation'):
             return decide(store, identity, body)
         row = messages.detail(store, identity)
         if row["kind"] == "reply" and body.get("operation") in ("take","handle"):

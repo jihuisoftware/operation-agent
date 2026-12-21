@@ -383,9 +383,12 @@ def detail(store, ident, *, account_view=False):
         if result.get("read_only"):
             return result
         if result.get("proposal"):
+            from .execution.lost_window import notification_offer
             from .execution.notification_quality import progress
             if steps := progress(store, db, row):
                 result["review_steps"] = steps
+            if lost := notification_offer(store, db, row):
+                result["lost_window"] = lost
         if store.workspace and row["kind"] == "reply":
             result["observations"] = shared_inbox.sources(db, row)
             offer = phone_replies.offer(store, db, row, result["observations"])
