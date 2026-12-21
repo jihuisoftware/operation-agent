@@ -8,6 +8,7 @@ import { expect } from '@playwright/test'
 const origin = 'https://classroom.invalid'
 const search = '/ja/find?q='
 const detail = '/ja/post/'
+const loading = process.argv.includes('--loading')
 
 function pages() {
   const keywords = { demo: ['sample'], tea: ['a'], coffee: ['a'], none: [], fruit: ['b'], book: ['demo', 'a', 'b', 'public'] }
@@ -21,6 +22,12 @@ function pages() {
     files[search + word] = '<ul><li><a href="/ja/post/related">相似文章</a></li></ul>' +
       '<section aria-labelledby="result-' + word + '"><h2 id="result-' + word + '">検索結果</h2>' +
       (cards ? '<ul>' + paid + cards + '</ul>' : '<p role="status" data-search-empty>无结果</p>') + '</section>'
+  }
+  if (loading) {
+    // A stale, distinct result could falsely pass the second trial. A stale
+    // duplicate could wrongly fail it. Exercise both in the actual webview.
+    files[search + 'stuck'] = files[search + 'fruit'].replace('<section ', '<section aria-busy="true" ')
+    files[search + 'fruit'] = files[search + 'tea'].replace('<section ', '<section aria-busy="true" ')
   }
   for (const id of keywords.book) {
     files[detail + id] = '<nav><a href="' + search + 'book">返回</a></nav>' +
@@ -88,13 +95,17 @@ async function follow(guest, from, to) {
   await ready(guest, to)
 }
 
-export async function initialObservation() {
-  // A first login observation can arrive while the user is still teaching.
-  // It must invalidate any prior article permission, even on the offline site.
+async function lessonDatabase() {
   const root = await realpath(process.cwd())
   const file = await realpath(await readFile(path.join(root, 'lesson-directory'), 'utf8'))
   assert.ok(file.startsWith(root + path.sep) && path.basename(file) === 'workspaces.db')
-  const db = new DatabaseSync(file, { readOnly: true })
+  return new DatabaseSync(file, { readOnly: true })
+}
+
+export async function initialObservation() {
+  // A first login observation can arrive while the user is still teaching.
+  // It must invalidate any prior article permission, even on the offline site.
+  const db = await lessonDatabase()
   try {
     const probe = db.prepare("SELECT count(*) AS n FROM account_logins WHERE platform='xiaohongshu'")
     await expect.poll(() => probe.get().n, { timeout: 30000 }).toBe(1)
@@ -103,7 +114,31 @@ export async function initialObservation() {
   }
 }
 
-async function teachSearch(area) {
+async function replaceBusyList(guest) {
+  await ready(guest, search + 'fruit')
+  const db = await lessonDatabase()
+  try {
+    const pending = db.prepare(`SELECT count(*) AS n FROM search_lessons
+       WHERE json_extract(data, '$.pending.next')='observe'
+         AND json_extract(data, '$.pending.wait_for_results') IS NULL`)
+    await expect.poll(() => pending.get().n, { timeout: 3000, intervals: [40] }).toBe(1)
+    await guest.evaluate((view, current) => {
+      if (view.getURL() !== current) throw new Error('演练页面已切换')
+      return view.executeJavaScript(`new Promise(resolve => setTimeout(() => {
+        const region = document.querySelector('section[aria-busy="true"]')
+        const link = region?.querySelector('a[href="/ja/post/a"]')
+        if (!link) return resolve(false)
+        link.setAttribute('href', '/ja/post/b')
+        region.removeAttribute('aria-busy')
+        resolve(true)
+      }, 300))`)
+    }, origin + search + 'fruit').then(updated => assert.equal(updated, true))
+  } finally {
+    db.close()
+  }
+}
+
+async function teachSearch(area, guest) {
   // The entry itself must wait for the account heartbeat. A second click
   // would hide a race between the first poll and the guest loading.
   await button(area, '学习搜索').click({ timeout: 25000 })
@@ -116,16 +151,18 @@ async function teachSearch(area) {
   await expect(area).toContainText('试跑已通过 0/2 次')
   const input = area.getByLabel('搜索关键词')
   for (const [term, result] of [['tea', '试跑已通过 1/2 次'], ['coffee', '与第一次相同'],
-    ['none', '没有找到结果'], ['fruit', '搜索已验证']]) {
+    ['none', '没有找到结果'], ...(loading ? [['stuck', '搜索结果仍在加载']] : []), ['fruit', '搜索已验证']]) {
     await input.fill(term)
     await button(area, '允许本次试跑').click()
+    if (loading && term === 'fruit') await replaceBusyList(guest)
     await expect(area).toContainText(result, { timeout: 10000 })
+    if (term === 'stuck') await expect(area).toContainText('试跑已通过 1/2 次')
   }
   await initialObservation()
   await input.fill('book')
   await button(area, '仅搜索一次').click()
   await expect(area).toContainText('已核对 4 条结果')
-  console.log('packaged webview: search discovered, rotating promotion ignored, 2/4 passed, four public IDs')
+  console.log('packaged webview: search discovered, rotating promotion ignored,', loading ? '2/5' : '2/4', 'passed, four public IDs')
 }
 
 async function teachArticle(area, guest) {
@@ -163,7 +200,7 @@ async function restore(area, guest) {
   await expect(area).toContainText('「搜索结果」区的文章卡片')
   await button(area, '保存为新版本并重新验证').click()
   await button(area, '历史版本').click()
-  await expect(area).toContainText('试跑 · 成功 2/4 次（50%）')
+  await expect(area).toContainText(loading ? '试跑 · 成功 2/5 次（40%）' : '试跑 · 成功 2/4 次（50%）')
   await expect(area).toContainText('失败中有 1 次没有结果，1 次结果与第一次相同')
   await button(area, '回退到版本 1 并重新验证').click()
   await expect(area).toContainText('版本 3 · 试跑已通过 0/2 次')
@@ -178,14 +215,15 @@ export async function exercise(instance, window) {
   const guest = area.locator('webview')
   try {
     await ready(guest, '/')
-    await teachSearch(area)
+    await teachSearch(area, guest)
     await teachArticle(area, guest)
     const drift = process.argv.includes('--drift')
     if (drift) await restore(area, guest)
     const result = await log.jsonValue()
     assert.equal(result.rejected, 0)
     const list = search + 'book'
-    assert.deepEqual(result.served, ['/', ...['demo', 'tea', 'coffee', 'none', 'fruit', 'book'].map(term => search + term),
+    const terms = ['demo', 'tea', 'coffee', 'none', ...(loading ? ['stuck'] : []), 'fruit', 'book']
+    assert.deepEqual(result.served, ['/', ...terms.map(term => search + term),
       detail + 'demo', list, detail + 'a', list, detail + 'b', list, detail + 'public',
       ...(drift ? [list, search + 'drift'] : [])])
     console.log('packaged webview: article demo, two trials, discarded preview, confirmed preview,', result.served.length, 'requests')

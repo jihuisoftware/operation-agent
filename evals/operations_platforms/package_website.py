@@ -20,6 +20,9 @@ def run(root, args):
               args.app.resolve(strict=True), commit, "return", "--lesson-site"]
     if args.drift:
         window.append("--drift")
+    if args.loading:
+        window.append("--loading")
+        (root / "test-loading").touch()
     subprocess.run([*probe, "setup"], cwd=root, env=variables, timeout=90, check=True)
     try:
         subprocess.run(window, cwd=root, env=env, timeout=310, check=True)
@@ -72,17 +75,21 @@ def inspect(repo, stage):
     else:
         enforce(item["passes"] == item["article"]["passes"] == 2, "搜索或正文未完成独立验证")
         trial = item["quality"]["trial"]
-    enforce([trial[k] for k in ("started", "success", "same_results", "no_results")] == [4, 2, 1, 1], "试跑计数不符")
+    count = 5 if Path("test-loading").exists() else 4
+    enforce([trial[k] for k in ("started", "success", "failed", "same_results", "no_results", "running")]
+            == [count, 2, count - 2, 1, 1, 0], "试跑计数不符")
     enforce(item["template"]["rule"] == dict(path="/ja/find", layout="region-list", parameter="q"), "识别范围不符")
     record, = store.objects("source")
     enforce(record["url"] == "https://classroom.invalid/ja/post/public" and record["title"] == "公开资料 public"
             and record["text"] == "本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。", "保存了错误的原文")
     with store.connection() as db:
+        enforce(not db.execute("SELECT 1 FROM directory.account_leases WHERE command_id LIKE 'lesson-%'").fetchone(),
+                "教学已结束但仍持有搜索许可")
         enforce(db.execute("SELECT count(*) FROM directory.charges WHERE kind='source'").fetchone()[0] == 1,
                 "正文扣费次数不符")
         enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone(), "产生外部动作")
         enforce(not db.execute("SELECT 1 FROM commands WHERE kind!='account'").fetchone(), "生成额外命令")
-    print("packaged storage verified: four trials, two passes, one source, one charge, no write permit")
+    print(f"packaged storage verified: {count} trials, two passes, one source, one charge, no write permit")
 
 
 def diagnose(store):
@@ -112,5 +119,6 @@ if __name__ == "__main__":
         parser.add_argument("--built-from")
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--drift", action="store_true", help="Exercise layout drift, rule replacement and rollback")
+        parser.add_argument("--loading", action="store_true", help="Verify a stuck result and a delayed replacement")
         with TemporaryDirectory(prefix="operations-upgrade-") as folder:
             run(Path(folder).resolve(), parser.parse_args())

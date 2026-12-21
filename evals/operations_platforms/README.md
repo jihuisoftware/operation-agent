@@ -190,6 +190,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 在 Mac 安装包内完成网站教学
 
+对 [v0.4.0 预览包](../../docs/architecture/05-acceptance.md#v040-本地预览)，将 `NEW_APP` 指向已验签的解压应用。以下命令在独立配置内同时验证加载状态和版式回退。
+
+```sh
+BUILD=9e50be89fe82eb9c7ee81cf4ce492b90f0d818c2
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')" --loading --drift
+```
+
+启用 `--loading` 后，在首个有效样本与第二个之间多试一次持续加载的结果。页面仍含看似不同的链接，要求保留一次成功。下一次用上个关键词的旧结果占位，测试驱动只读核对临时业务库的加载检查，再在合成页面延迟 300 毫秒替换链接。新结果才能完成验证。全程五次试跑，历史记录显示两次成功。与 `--drift` 组合时共有 17 次访问。更早的包使用下面的普通流程。
+
 需要 Apple Silicon、带 `node:sqlite` 的 Node 22、工作区 Playwright 和本地轻量包。实测使用 Node 22.23.2。将 `NEW_APP` 指向[对应的解压应用](../../docs/architecture/05-acceptance.md#首次连接与包内网页教学)。在仓库根目录执行。
 
 ```sh
