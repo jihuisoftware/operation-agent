@@ -197,6 +197,12 @@ T02、T07 和 T15 的[跨端核验](../../evals/operations_platforms/notificatio
 
 [接口回归](../../tests/plugins/test_operations_phone_edited.py)覆盖非接手设备、撤回、重复事件、旧版结果、重新核对和禁发。核对只说明页面存在本账号的相同文字，不能证明发送设备。
 
+### 手机评论统计与迟到回执
+
+[双机日报演练](../../evals/operations_platforms/android-lab/README.md#手机回复的日报与补充记录)在桌面构建 `061d005e67` 之后的源码上完成，使用第 9 版收件应用。两台手机分享同一评论，经过接手、交还、改派和预览，日报只计一条。第一轮网页按手机输入核实一条，第二轮人工登记一条，两轮自动回复成功数均未增加。确认后刷新，各自只补充一份记录，原快照不变。
+
+[接口与日报测试](../../tests/plugins/test_operations_phone_quality.py)检查跨日办结、时区变更、旧版时间缺失、重复核对、主题隔离和手动批次排除。桌面测试验证打开原办理主题中接手时间最长的评论。模拟器采用合成输入与网页，没有验证真实账号的数据质量或运营转化。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

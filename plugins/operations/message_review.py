@@ -137,10 +137,12 @@ def update(store, db, row, status, event, reason):
     if status in ("needs_answer","follow_up"):
         from .operator_notices import enqueue
         enqueue(store,db,status,[row["id"],row["revision"]],"有互动需要确认" if status=="needs_answer" else "有已承诺的答复需要跟进")
-    history = json.loads(row["history"]) + [{**event, "at": now_iso()}]
+    from .execution import phone_quality
+    at = now_iso()
+    history = json.loads(row["history"]) + [{**phone_quality.record(db, event, at), "at": at}]
     db.execute(
         f"UPDATE {table(store)} SET history=?,status=?,revision=revision+1,reason=?,updated=? WHERE id=?",
-        (encoded(history), status, reason, now_iso(), row["id"]),
+        (encoded(history), status, reason, at, row["id"]),
     )
 
 

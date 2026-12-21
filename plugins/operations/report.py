@@ -39,6 +39,7 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     run_scope = store.manual_run_id
     is_debug_scope = isinstance(run_scope, str) and run_scope.startswith("debug:")
     from .run_scope import ReportScope
+    from .execution import phone_quality
     scope = ReportScope(store, day)
     from .report_execution import snapshot, observation_lines, preflight_lines
     execution = snapshot(scope)
@@ -112,6 +113,8 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     for item in scope.objects("inbox"):
         if item.get("state") == "needs_review" or (item.get("state") == "archived" and item.get("legacy_state") == "needs_review"):
             lines.append(f"- 待处理 {item['kind']} · {item['id']} · {item.get('reason', '资料或授权依据不足')}")
+    phones, phone_cursor = phone_quality.snapshot(scope, policy)
+    lines.extend(phone_quality.lines(phones))
     lines.extend(_consumption(scope, source_count, len(actions)))
     lines.extend(["", "## 异常与明日建议", ""])
     lines.extend(f"- 核对动作 {a['id']}：{a['state']}，未经核对不重复执行。" for a in actions if a["state"] in {"unknown", "blocked", "failed", "submitted"})
@@ -141,6 +144,7 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
                          "query_limit": coverage.get("query_limit"),
                          "external_actions": external_mode}}
     data.update(_reading_summary(execution_runs, actions, daily_numbers, len(delivered)))
+    phone_quality.attach(data, phones, phone_cursor)
     data['effect_review'] = feedback
     data['operating_review'] = decisions
     data.update(daily_numbers)

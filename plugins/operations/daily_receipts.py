@@ -55,4 +55,7 @@ def markdown(db, report, text):
         "cancelled": "已取消",
     }
     lines = [f"- {at} · {title or '稿件'} · {labels.get(state, state)}" for at, title, state in rows]
-    return text + "\n\n### 补充发布回执\n\n" + "\n".join(lines) if lines else text
+    from .execution.phone_quality import supplement
+    if lines:
+        text += "\n\n### 补充发布回执\n\n" + "\n".join(lines)
+    return text + supplement(db, report)

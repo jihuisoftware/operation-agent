@@ -8,6 +8,35 @@ import { scopedContext } from './workspace-state'
 
 afterEach(cleanup)
 
+it('keeps phone confirmations separate and opens the oldest active assignment in its own topic', async () => {
+  const { host } = await import('@hermes/plugin-sdk')
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const rest = vi.fn(async (path: string) => path.startsWith('/execution-quality') ? {
+    ...scope, day:'2026-12-20', as_of:'2026-12-20T04:00:00Z', groups:[],
+    pending:{total:0,untimed:0,oldest:null},
+    phone_replies:{
+      activity:{involved:4,assigned:3,requested:3,displayed:2,verified:2,input_verified:1,reported:1,returned:0,held:1},
+      pending:{total:2,untimed:0,oldest:{id:'old&1',seconds:300}}
+    }
+  } : {runs:[]})
+
+  const ctx = scopedContext({rest} as unknown as PluginContext,{connectionId:'local',profile:'work'},scope)
+
+  try {
+    render(<MemoryRouter><RecentRunsPage ctx={ctx}/></MemoryRouter>)
+    fireEvent.click(screen.getByText('动作结果与核对时延'))
+    await screen.findByText(/网页核实 2 条/)
+    expect(screen.getByText(/其中按手机输入核实 1 条/)).toBeTruthy()
+    expect(screen.getByText(/人工登记 1 条/)).toBeTruthy()
+    expect(screen.getByText(/当前仍由手机接手 2 条/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'查看接手最久的评论'}))
+    expect(navigate).toHaveBeenCalledWith('/interactions?tab=messages&record=old%261&business_id=b&topic_id=t')
+    expect(rest.mock.calls.every(([path]) => path.startsWith('/execution-quality') || path.startsWith('/library/'))).toBe(true)
+  } finally { navigate.mockRestore() }
+})
+
 it('shows due slots before any claim and opens only the oldest waiting manuscript in its topic', async () => {
   const { host } = await import('@hermes/plugin-sdk')
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})

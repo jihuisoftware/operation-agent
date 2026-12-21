@@ -82,7 +82,23 @@ interface PublicationDay {
   oldest: { id: string; at: string; reason: string } | null
 }
 
+interface PhoneReplies {
+  activity: {
+    involved: number
+    assigned: number
+    requested: number
+    displayed: number
+    returned: number
+    reported: number
+    verified: number
+    input_verified: number
+    held: number
+  }
+  pending: Pending
+}
+
 interface Report extends OperationScope {
+  phone_replies?: PhoneReplies
   day: string
   as_of: string
   pending: Pending
@@ -155,6 +171,29 @@ function Counts({ row }: { row: Group }) {
       </td>
     </tr>
   )
+}
+
+function PhoneCounts({ report }: {report: Report}) {
+  const data = report.phone_replies
+
+  if (!data) {return null}
+  const {activity, pending} = data
+
+  if (!activity.involved && !activity.held && !pending.total) {return null}
+  const oldest = pending.oldest
+
+  return <section aria-label="手机协作回复" className="space-y-2 border-t pt-3">
+    <h3 className="font-medium">手机协作回复 · 当日涉及 {activity.involved} 条评论</h3>
+    <p>手机接手 {activity.assigned} 条 · 交还网页 {activity.returned} 条 · 截至该日仍在接手 {activity.held} 条</p>
+    <p>请求预览 {activity.requested} 条 · 核实手机已显示 {activity.displayed} 条</p>
+    <p>网页核实 {activity.verified} 条 · 其中按手机输入核实 {activity.input_verified} 条 · 人工登记 {activity.reported} 条</p>
+    <p className="text-xs text-muted-foreground">各项按原评论去重，不能相加。手机显示和人工登记不计为网页核实或自动回复成功。</p>
+    <p>当前仍由手机接手 {pending.total} 条{pending.untimed > 0 && ` · 其中 ${pending.untimed} 条缺少起始时间`}</p>
+    {oldest && <p>最长已等待 {duration(oldest.seconds)}
+      <Button onClick={() => host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(oldest.id), report))}
+        size="sm" variant="link">查看接手最久的评论</Button>
+    </p>}
+  </section>
 }
 
 function NotificationCounts({ report }: { report: Report }) {
@@ -274,6 +313,7 @@ function Results({ report }: { report: Report }) {
         动作表按登记日期统计当前结果。一次动作多次尝试只计一条。表中确认率只计算执行器已领取的动作。首次核对从进入待核对开始，到首次领取核对任务或人工确认结束。单独审批的通知和未入队排期另计。
       </p>
       <NotificationCounts report={report} />
+      <PhoneCounts report={report} />
     </>
   )
 }

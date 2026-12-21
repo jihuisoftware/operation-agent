@@ -18,6 +18,8 @@ const reportPhoneReply = process.argv.includes('--phone-reply')
 const assignPhoneReply = process.argv.includes('--assign-reply')
 const previewReply = process.argv.includes('--reply-preview')
 const editedReply = process.argv.includes('--edited-reply')
+const dailyReply = process.argv.includes('--daily-reply-report')
+if (dailyReply) assert.ok(previewReply, 'A report rehearsal needs --reply-preview')
 if (editedReply) assert.ok(assignPhoneReply, 'Use an assigned test phone')
 const dropReceipt = process.argv.includes('--drop-display-receipt')
 const loseReceiptAck = process.argv.includes('--lose-display-ack')
@@ -95,6 +97,27 @@ with TestClient(app) as client:
             reply=client.get("/api/plugins/operations/messages/"+req["original"],
                              params=dict(business_id=scope["business_id"],topic_id=scope["id"]))
             print(json.dumps([reply.status_code,reply.json()]))
+        elif "daily" in req:
+            from plugins.operations.execution.quality import report
+            from plugins.operations.policy import local_day
+            from plugins.operations.report import daily_report
+            from plugins.operations.report_reader import reader
+            if req["daily"] == "start":
+                day=local_day(store.policy()[1])
+                initial=daily_report(store,day)
+                current=report(store,day)["phone_replies"]
+                assert initial["phone_replies"] == current["activity"]
+                assert current["pending"]["total"] == 1
+            else:
+                assert daily_report(store,day)["markdown"] == initial["markdown"]
+                current=report(store,day)["phone_replies"]
+                revised=daily_report(store,day,revision_id="after-receipt")
+                assert revised["phone_replies"] == current["activity"]
+                shown=reader(store,record=initial["id"])["report"]["markdown"]
+                assert shown.startswith(initial["markdown"]) and shown.count("补充手机回复记录")==1
+                assert "editedReply426" not in shown and "演示答复" not in shown
+                assert current["pending"]["total"] == 0
+            print(json.dumps([200,current["activity"]]))
         elif "closed" in req:
             row=messages.detail(store,req["closed"])
             assert row["state"]=="handled" and not row["receipt"] and not row.get("phone_reply")
@@ -310,6 +333,9 @@ async function checkPair(scope, ticket, web) {
     if (assignPhoneReply) {
       await assign(path, message, offer, keep, remove)
       if (previewReply) await displayReply(scope, other, message)
+      if (dailyReply) assert.deepEqual(await request({daily:'start'}),{
+        involved:1,assigned:1,requested:1,displayed:1,returned:1,reported:0,verified:0,input_verified:0,held:1
+      })
       if (editedReply) {
         const actual = 'editedReply426'
         await share('post1','comment1',peer,actual)
@@ -351,6 +377,13 @@ async function checkPair(scope, ticket, web) {
     }
     assert.equal((await request({ leads: true })).items[0].reply_state, editedReply ? 'verified' : 'phone')
     await request({ closed: remaining[0].message })
+    if (dailyReply) {
+      const verified = Number(editedReply)
+      assert.deepEqual(await request({daily:'end'}),{
+        involved:1,assigned:1,requested:1,displayed:1,returned:1,reported:1-verified,verified,input_verified:verified,held:0
+      })
+      console.log('Daily receipts: one unique comment, original unchanged, one supplement, one terminal result', {verified})
+    }
     console.log('Two phone sources, one result, repeat sync and withdrawal, zero write commands or charges')
   }
   checkLabel(replies[0], remaining[0])
