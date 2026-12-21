@@ -485,6 +485,30 @@ def test_phase_order_is_single_use_and_required_before_reading(lesson, probe):
     call("gate", **fields, phase="observe", code=400)
 
 
+@pytest.mark.parametrize("probe", [False, True])
+def test_loading_check_is_optional_single_use_and_does_not_authorize_data_or_navigation(lesson, probe):
+    call, *_ = lesson
+    if not probe:
+        call("save", revision=0, rule=RULE)
+    revision = 0 if probe else 1
+    params = {"entry": {"path": "/search", "parameter": "q"}} if probe else {"mode": "trial"}
+    permit = call("probe" if probe else "begin", revision=revision, keyword="春茶", advance=False, **params)
+    fields = {"revision": revision, "attempt": permit["attempt"]}
+    assert permit["wait_for_results"] is True
+    call("gate", **fields, phase="ready", code=400)
+    call("gate", **fields, phase="navigate")
+    call("gate", **fields, phase="ready", worker="other", code=400)
+    assert call("gate", **fields, phase="ready")["phase"] == "ready"
+    for phase in ("ready", "navigate"):
+        call("gate", **fields, phase=phase, code=400)
+    end = "suggest" if probe else "finish"
+    result = {"rule": RULE, "count": 1} if probe else {"ids": ["post_tea"]}
+    call(end, **fields, **result, code=400)
+    call("gate", **fields, phase="observe")
+    call("gate", **fields, phase="ready", code=400)
+    call(end, **fields, **result)
+
+
 def test_reconnected_worker_must_not_continue_an_old_permit(lesson):
     call, directory, context, client, base, _ = lesson
     call("save", revision=0, rule=RULE)

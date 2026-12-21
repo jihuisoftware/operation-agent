@@ -122,7 +122,7 @@ export async function lessonService(reader, page) {
       } else if (error instanceof reader.SearchDrift) {
         await api('drift', { ...token, reason: error.reason })
       } else {
-        await api('cancel', { ...token, reason: 'blocked' })
+        await api('cancel', { ...token, reason: error instanceof reader.SearchInterrupted ? error.reason : 'blocked' })
       }
       throw error
     }

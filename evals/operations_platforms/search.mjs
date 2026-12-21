@@ -68,11 +68,44 @@ try {
     await page.goto(origin + home)
     let reads = 0
     let interrupt = false
+    let loading = ''
+    let waiting = 0
+    let lists = 0
     const guest = Object.assign(new EventTarget(), {
-      getURL: () => page.url(), loadURL: url => page.goto(url),
+      getURL: () => page.url(),
+      loadURL: async url => {
+        await page.goto(url)
+        if (loading) await page.evaluate(() => {
+          const root = document.querySelector('main')
+          root.setAttribute('aria-busy', 'true')
+          window.finalList = root.innerHTML
+          root.innerHTML = '<article><a href="/post/previous">旧查询</a></article>'
+          window.staleReads = 0
+          const link = root.querySelector('a')
+          const get = link.getAttribute.bind(link)
+          link.getAttribute = name => {
+            if (name === 'href') window.staleReads++
+            return get(name)
+          }
+        })
+      },
       executeJavaScript: async code => {
         reads++
         const result = await page.evaluate(code)
+        if (result?.ids) lists++
+        if (result === true) {
+          waiting++
+          if (loading === 'settle') {
+            loading = ''
+            await page.evaluate(() => {
+              setTimeout(() => {
+                const root = document.querySelector('main')
+                root.innerHTML = window.finalList
+                root.removeAttribute('aria-busy')
+              }, 60)
+            })
+          }
+        }
         if (interrupt) {
           interrupt = false
           await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div role="log">私信</div>'))
@@ -120,7 +153,10 @@ try {
     await assert.rejects(service.probe(confirmed, entry, '示范'), /未找到可确认的公开搜索入口/)
     assert.deepEqual(requests, [home])
     await page.evaluate(() => document.querySelector('[role=log]').remove())
+    loading = 'settle'
     const proposed = await service.probe(confirmed, entry, '示范')
+    assert.equal(await page.evaluate(() => window.staleReads), 0)
+    assert.ok(waiting > 0)
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
     await page.goto(origin + home)
     await page.getByRole('searchbox').fill('示范')
@@ -130,11 +166,25 @@ try {
     assert.equal(count, 1)
     await service.save(rule)
     const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
+    loading = 'settle'
     assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])
+    assert.equal(await page.evaluate(() => window.staleReads), 0)
     // A different ad beside the same organic result cannot earn a second pass.
     await assert.rejects(service.search(rule, '咖啡'), /试跑结果与第一次相同/)
     await assert.rejects(service.search(rule, '没有'), /试跑没有找到结果/)
     assert.equal((await service.api('status')).passes, 1)
+    const timeout = fixture === fixtures[0]
+    if (timeout) {
+      loading = 'stuck'
+      const before = lists
+      await assert.rejects(service.search(rule, tea), /仍在加载/)
+      assert.equal(await page.evaluate(() => window.staleReads), 0)
+      assert.equal(lists, before)
+      const state = await service.api('status')
+      assert.equal(state.passes, 1)
+      assert.equal(state.blocked, undefined)
+      loading = ''
+    }
     for (const [word, ids] of [[tea, ['post_tea']], ['没有', []]]) {
       const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
@@ -144,10 +194,13 @@ try {
     await assert.rejects(service.search(rule, '手冲'), /敏感操作/)
     assert.equal(requests.length, beforeChallenge)
     await page.evaluate(() => document.querySelector('[role=log]').remove())
-    for (const phase of ['navigate', 'observe']) {
-      const before = { reads, requests: requests.length }
+    for (const phase of ['navigate', 'ready', 'observe']) {
+      const before = { reads, lists, requests: requests.length }
+      if (phase === 'observe') loading = 'settle'
       await assert.rejects(service.search(rule, '手冲', phase), /已停用/)
-      assert.equal(reads - before.reads, phase === 'navigate' ? 1 : 2, 'only checks on the original page may run')
+      if (phase !== 'observe') assert.equal(reads - before.reads, phase === 'navigate' ? 1 : 2)
+      if (phase === 'observe') assert.equal(await page.evaluate(() => window.staleReads), 0)
+      assert.equal(lists, before.lists)
       assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
       console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
     }
@@ -158,7 +211,8 @@ try {
     await service.replace(replacement.rule)
     const [prior] = (await service.api('history')).history
     const { trial, search } = prior.quality
-    assert.deepEqual([trial.started, trial.success, trial.failed, trial.no_results, trial.same_results], [4, 2, 2, 1, 1])
+    assert.deepEqual([trial.started, trial.success, trial.failed, trial.no_results, trial.same_results],
+      timeout ? [5, 2, 3, 1, 1] : [4, 2, 2, 1, 1])
     assert.equal(trial.empty, 0)
     assert.equal(search.empty, 1)
     assert.equal(search.success, 1)
@@ -174,7 +228,7 @@ try {
     })
     await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
     await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
-    assert.deepEqual(requests, [home, path, home, ...Array(10).fill(path)])
+    assert.deepEqual(requests, [home, path, home, ...Array(timeout ? 12 : 11).fill(path)])
     await service.close()
     service = undefined
     console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')

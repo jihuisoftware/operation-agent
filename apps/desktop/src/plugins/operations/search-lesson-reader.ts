@@ -27,8 +27,9 @@ export interface LessonPage {
   signal?: AbortSignal
 }
 
-export type SearchPhase = 'navigate' | 'observe'
+export type SearchPhase = 'navigate' | 'ready' | 'observe'
 export interface AuthorizedPage extends LessonPage {
+  waitForResults?: boolean
   authorize: (phase: SearchPhase) => Promise<number>
 }
 
@@ -37,6 +38,7 @@ export interface SearchPermit {
   session?: string
   attempt?: string
   guard_version?: number
+  wait_for_results?: boolean
   phase?: SearchPhase
   expires?: number
   paused?: boolean
@@ -72,7 +74,7 @@ export function authorizedPage(reader: LessonPage, permit: SearchPermit,
     throw new SearchInterrupted('请更新运营后端再开始搜索')
   }
 
-  return { ...reader, authorize: async phase => {
+  return { ...reader, waitForResults: permit.wait_for_results === true, authorize: async phase => {
     const started = performance.now()
     const result = await api('gate', { revision, attempt, phase })
     reader.assertCurrent()
@@ -227,15 +229,27 @@ function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publ
   return [...ids]
 }
 
+// Serialized into the guest. A busy region may still contain the previous query's links.
+function loadingResults() {
+  const busy = '[aria-busy="true" i]'
+
+  const main = document.querySelector('main,[role="main"]')
+
+  return Boolean(document.documentElement.matches(busy) || document.body?.matches(busy) ||
+    main?.closest(busy) || main?.querySelector(busy))
+}
+
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
   identify: (path: string) => string | undefined, locate: (main: Element, visible: typeof visibleResult) => Element | null,
   group: (root: Element) => ReturnType<typeof resultGroup>,
-  read: typeof readLinks, expected: string) {
+  read: typeof readLinks, expected: string, loading: typeof loadingResults) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
   if (risk !== 'safe') { return risk === 'method' ? { unsafe: true } : null }
+
+  if (inspect && loading()) { return { loading: true } }
 
   const roots = document.querySelectorAll('main,[role="main"]')
 
@@ -274,7 +288,7 @@ async function observe(page: LessonPage, inspect: boolean, route = '', expected 
     publicContextSource(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
     resultRegionSource(), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
-    readLinks.toString(), JSON.stringify(expected)]
+    readLinks.toString(), JSON.stringify(expected), loadingResults.toString()]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
@@ -283,6 +297,8 @@ async function observe(page: LessonPage, inspect: boolean, route = '', expected 
   if (!result || locationOf(page, !inspect).href !== url.href) {
     throw new SearchInterrupted('页面发生变化、存在敏感操作或找不到唯一的公开结果列表，已停止')
   }
+
+  if (result.loading) { throw new SearchInterrupted('搜索结果仍在加载，请稍后再试', 'failed') }
 
   if (result.unsafe) { throw new SearchDrift('method') }
 
@@ -313,7 +329,7 @@ export async function demonstrateSearch(page: LessonPage) {
   return { rule, count: resultIds(result).length }
 }
 
-async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string) {
+function resultTarget(page: LessonPage, rule: SearchEntry, keyword: string) {
   try {
     const url = locationOf(page)
 
@@ -321,18 +337,23 @@ async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string)
       throw new SearchDrift('target')
     }
 
-    const { result } = await observe(page, true, rule.path, rule.layout)
-
-    if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
-
-    return resultIds(result)
+    return url
   } catch (error) {
     if (error instanceof UnexpectedPage) { throw new SearchDrift('target') }
     throw error
   }
 }
 
-async function checkPhase(page: AuthorizedPage, phase: SearchPhase, recheck?: () => Promise<void>) {
+async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string) {
+  resultTarget(page, rule, keyword)
+  const { result } = await observe(page, true, rule.path, rule.layout)
+
+  if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
+
+  return resultIds(result)
+}
+
+async function checkPhase<T>(page: AuthorizedPage, phase: SearchPhase, run: (valid: () => void) => Promise<T>) {
   page.assertCurrent()
   const url = page.guest.getURL()
   let changed = false
@@ -347,7 +368,7 @@ async function checkPhase(page: AuthorizedPage, phase: SearchPhase, recheck?: ()
   const check = (expires: number) => {
     page.assertCurrent()
 
-    if (changed || page.guest.getURL() !== url || page.guest.isLoadingMainFrame?.()) {
+    if (changed || page.signal?.aborted || page.guest.getURL() !== url || page.guest.isLoadingMainFrame?.()) {
       throw new SearchInterrupted('核对期间网页已变化，请重新确认')
     }
 
@@ -360,9 +381,11 @@ async function checkPhase(page: AuthorizedPage, phase: SearchPhase, recheck?: ()
     const expires = await page.authorize(phase)
     check(expires)
 
-    // The site may replace an entry or show a challenge without navigating.
-    if (recheck) {
-      await recheck()
+    // Keep navigation listeners and the permit deadline active until the
+    // guest returns. A late layout error must not freeze a replacement page.
+    try {
+      return await run(() => check(expires))
+    } finally {
       check(expires)
     }
   } finally {
@@ -370,7 +393,31 @@ async function checkPhase(page: AuthorizedPage, phase: SearchPhase, recheck?: ()
   }
 }
 
-export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, keyword: string, recheck: () => Promise<void>) {
+async function waitForResults(page: AuthorizedPage, url: URL, valid: () => void) {
+  const allowed = `(${publicContextSource()})(${JSON.stringify(url.origin)},${JSON.stringify(url.pathname)},false)`
+  const route = JSON.stringify(url.pathname)
+  const risk = `(${formRisk.toString()})(${JSON.stringify(url.origin)},${route},${route})`
+  const script = `${allowed} ? ((risk) => risk === 'safe' ? (${loadingResults.toString()})() : risk)(${risk}) : null`
+
+  for (let step = 0; step <= 10; step++) {
+    valid()
+    const loading: unknown = await page.guest.executeJavaScript(script).catch(() => null)
+    valid()
+
+    if (loading === false) { return }
+
+    if (loading === 'method') { throw new SearchDrift('method') }
+
+    if (loading !== true) { throw new SearchInterrupted('搜索页发生变化或存在敏感操作，已停止') }
+
+    if (step < 10) { await new Promise(resolve => setTimeout(resolve, 200)) }
+  }
+
+  throw new SearchInterrupted('搜索结果仍在加载，请稍后再试', 'failed')
+}
+
+export async function navigateSearch<T>(page: AuthorizedPage, entry: SearchEntry, keyword: string,
+  recheck: () => Promise<void>, read: () => Promise<T>) {
   if (!paths.includes(entry.path) || !parameters.includes(entry.parameter) || !validKeyword(keyword)) {
     throw new Error('搜索路径或关键词无效')
   }
@@ -388,7 +435,11 @@ export async function navigateSearch(page: AuthorizedPage, entry: SearchEntry, k
     page.signal?.removeEventListener('abort', stop)
   }
 
-  await checkPhase(page, 'observe')
+  if (page.waitForResults) {
+    await checkPhase(page, 'ready', valid => waitForResults(page, resultTarget(page, entry, keyword.trim()), valid))
+  }
+
+  return checkPhase(page, 'observe', read)
 }
 
 export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word: string) {
@@ -407,9 +458,8 @@ export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word:
       }
 
       await check()
-      await navigateSearch(page, rule, keyword, check)
 
-      return verifyResult(page, rule, keyword)
+      return navigateSearch(page, rule, keyword, check, () => verifyResult(page, rule, keyword))
     }
   })
 }

@@ -34,7 +34,7 @@ function fixture(site = sites[0]) {
   const loadURL = vi.fn(async (url: string) => { open(url) })
   const guest = Object.assign(new EventTarget(), { executeJavaScript, getURL: () => location.href, loadURL }) as unknown as Guest
 
-  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), authorize: vi.fn(async (_phase: 'navigate' | 'observe') => Date.now() + 5000),
+  return { guest, site: site.site, origin: site.origin, assertCurrent: vi.fn(), authorize: vi.fn(async (_phase: 'navigate' | 'ready' | 'observe') => Date.now() + 5000),
     loadURL, executeJavaScript, open }
 }
 
@@ -332,6 +332,116 @@ it.each(['target', 'layout', 'ambiguous'])('classifies %s drift after loading wi
     if (reason === 'ambiguous') { document.body.insertAdjacentHTML('beforeend', '<main></main>') }
   })
   await expect(replaySearch(page, rule, '搜索')).rejects.toMatchObject({ reason })
+})
+
+it('rejects busy manual demonstrations and old-backend observations without exporting stale links', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  document.querySelector('main')!.setAttribute('aria-busy', 'true')
+  await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'failed' })
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ loading: true })
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = '<section aria-busy="true"><p role="status" data-search-empty></p></section>'
+  })
+  await expect(replaySearch(page, rule, '搜索')).rejects.toMatchObject({ reason: 'failed' })
+  expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(['navigate', 'observe'])
+})
+
+it('waits for the final list and obtains fresh observation permission before reading IDs', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const seen: unknown[] = []
+  let pending = false
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    pending = true
+    document.querySelector('main')!.setAttribute('aria-busy', 'true')
+  })
+  page.executeJavaScript.mockImplementation(async (code: string) => {
+    const result = (0, eval)(code)
+
+    if (pending) {
+      seen.push(result)
+
+      if (seen.length === 1) {
+        document.querySelector('a')!.setAttribute('href', '/post/latest')
+        document.querySelector('main')!.removeAttribute('aria-busy')
+      }
+    }
+
+    return result
+  })
+  const reader = { ...page, waitForResults: true }
+  expect((await replaySearch(reader, rule, '搜索')).ids).toEqual(['post_latest'])
+  expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(['navigate', 'ready', 'observe'])
+  expect(seen.slice(0, -1)).toEqual([true, false])
+  expect(page.loadURL).toHaveBeenCalledTimes(1)
+})
+
+it.each(['reload', 'private', 'abort', 'method', 'timeout'])('stops before accessing links on %s while loading', async kind => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const controller = new AbortController()
+  let loaded = false
+  const seen: unknown[] = []
+
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.body.setAttribute('aria-busy', 'true')
+    loaded = true
+  })
+  page.executeJavaScript.mockImplementation(async code => {
+    const value = (0, eval)(code)
+
+    if (!loaded) { return value }
+    seen.push(value)
+
+    if (kind === 'reload') { page.guest.dispatchEvent(new Event('did-start-navigation')) }
+
+    if (kind === 'abort') { controller.abort() }
+
+    if (kind === 'private') { document.body.insertAdjacentHTML('beforeend', '<div role="log"></div>') }
+
+    if (kind === 'method') { document.body.insertAdjacentHTML('beforeend', '<form method="post"></form>') }
+
+    return value
+  })
+  const reader = { ...page, waitForResults: true, signal: controller.signal }
+  const reason = kind === 'timeout' ? 'failed' : kind === 'method' ? 'method' : 'blocked'
+  vi.useFakeTimers()
+
+  try {
+    const stopped = expect(replaySearch(reader, rule, '茶')).rejects.toMatchObject({ reason })
+    await vi.advanceTimersByTimeAsync(3000)
+    await stopped
+    expect(page.loadURL).toHaveBeenCalledTimes(1)
+    expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(['navigate', 'ready'])
+    expect(seen[0]).toBe(true)
+    expect(seen.every(value => value === true || value === null || value === 'method')).toBe(true)
+  } finally {
+    document.body.removeAttribute('aria-busy')
+    vi.useRealTimers()
+  }
+})
+
+it.each(['reload', 'expired'])('discards the final result on %s while the guest is returning IDs', async kind => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  page.executeJavaScript.mockImplementation(async code => {
+    const result = (0, eval)(code)
+
+    if (result?.ids) {
+      if (kind === 'reload') { page.guest.dispatchEvent(new Event('did-start-navigation')) }
+
+      if (kind === 'expired') { vi.mocked(Date.now).mockReturnValue(now + 6000) }
+    }
+
+    return result
+  })
+  await expect(replaySearch({ ...page, waitForResults: true }, rule, '搜索')).rejects.toMatchObject({ reason: 'blocked' })
 })
 
 it('does not flag a transport failure as a new site layout', async () => {

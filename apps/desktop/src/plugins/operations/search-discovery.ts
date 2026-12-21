@@ -127,18 +127,20 @@ export async function probeEntry(page: AuthorizedPage, scan: SearchScan, chosen:
   }
 
   await check()
-  await navigateSearch(page, chosen, word, check)
-  const destination = locationOf(page)
 
-  if (destination.pathname !== chosen.path || destination.searchParams.get(chosen.parameter) !== word.trim()) {
-    throw new Error('未到达预期结果页，已停止探索')
-  }
+  return navigateSearch(page, chosen, word, check, async () => {
+    const destination = locationOf(page)
 
-  const sample = await demonstrateSearch(page)
+    if (destination.pathname !== chosen.path || destination.searchParams.get(chosen.parameter) !== word.trim()) {
+      throw new Error('未到达预期结果页，已停止探索')
+    }
 
-  if (!sameEntry(sample.rule, chosen) || locationOf(page).href !== destination.href) {
-    throw new Error('结果页已变化，请重新查找')
-  }
+    const sample = await demonstrateSearch(page)
 
-  return sample
+    if (!sameEntry(sample.rule, chosen) || locationOf(page).href !== destination.href) {
+      throw new Error('结果页已变化，请重新查找')
+    }
+
+    return sample
+  })
 }

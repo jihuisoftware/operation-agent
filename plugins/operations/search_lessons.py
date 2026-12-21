@@ -93,9 +93,11 @@ def _begin(store, db, body, lesson, window):
     quality.complete(lesson, "unknown")
     lesson.pop("recent", None)
     lesson.pop("rejected_cleanup", None)
-    lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "next": "navigate", **binding}
+    lesson["pending"] = {"id": attempt, "window": window, "session": body["session"],
+                         "next": "navigate", "wait_for_results": True, **binding}
     article_lessons.bind_search(store, db, lesson)
-    return {"attempt": attempt, "guard_version": 1, **(binding if "entry" in binding else {"track_stop": True})}
+    return {"attempt": attempt, "guard_version": 1, "wait_for_results": True,
+            **(binding if "entry" in binding else {"track_stop": True})}
 
 
 def _cleanup_key(lesson, body):

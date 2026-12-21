@@ -35,12 +35,19 @@ def session(store, db, body, window, lesson):
     return {"session": stamp}
 
 
+def _phase_allowed(pending, phase):
+    # Older desktops go straight to observe. A loading probe can neither
+    # consume that grant nor advance the attempt to finish.
+    if phase == "ready":
+        return pending.get("next") == "observe" and pending.get("wait_for_results") is True
+    return isinstance(phase, str) and phase in NEXT and pending.get("next") == phase
+
+
 def gate(store, db, body, lesson, window):
     pending = lesson.get("pending")
     phase = body["phase"]
     if (not pending or pending["id"] != body["attempt"] or pending["window"] != window
-            or not isinstance(phase, str) or phase not in NEXT or pending.get("next") != phase
-            or block_reason(db)):
+            or not _phase_allowed(pending, phase) or block_reason(db)):
         raise ValueError(STALE)
     # The same worker may reconnect while an old navigation is still waiting.
     lease = db.execute("""SELECT a.expires,e.seen FROM directory.account_leases a
@@ -52,7 +59,10 @@ def gate(store, db, body, lesson, window):
     now = time.time()
     if not lease or lease["expires"] <= now or lease["seen"] + HEARTBEAT_SECONDS <= now:
         raise ValueError(STALE)
-    pending["next"] = NEXT[phase]
+    if phase == "ready":
+        del pending["wait_for_results"]
+    else:
+        pending["next"] = NEXT[phase]
     return {"attempt": pending["id"], "phase": phase,
             "expires": min(now + 5, lease["expires"], lease["seen"] + HEARTBEAT_SECONDS)}
 
