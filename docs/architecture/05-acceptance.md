@@ -161,6 +161,12 @@ T17 的[打包版 HTTP 实测](../../evals/operations_platforms/poll-http-result
 
 USB 枚举、确认弹窗和网页通知为本地测试输入，未验证真机、真实账号和第三方平台提交。
 
+### 手机回复登记与网页防重
+
+T07 的[双机演练](../../evals/operations_platforms/android-lab/README.md#手机回复登记与网页防重)在两台 Android 11 模拟器上使用第 7 版收件应用。两个来源精确匹配一条网页评论。模拟人工登记后两处均显示已办结，重复请求被拒。切换主题、撤回第二台的线索、网页再同步后没有产生新回复、写入许可或扣次。另一条评论独立审批后在合成页面回复一次。四次分享响应丢失各查询一次，缺编号对照与撤销也已通过。
+
+[后台测试](../../tests/plugins/test_operations_phone_replies.py)覆盖并发登记、失效审批、原消息编辑、切换主题、来源变更、接管、排队和未知结果。[桌面测试](../../apps/desktop/src/plugins/operations/phone-observations.test.tsx)验证确认、取消、关联状态及登记响应中断后只读查询。桌面和两台模拟器分开验证，模拟器使用合成 USB 枚举、窗口焦点、原生确认及网页通知。登记表示用户确认，不证明手机已向第三方平台发送。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

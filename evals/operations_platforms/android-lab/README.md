@@ -129,6 +129,16 @@ node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "
 
 第二条使用日语搜索结果区和单独标记的正文区。实际接收分享前，先验证结果区外的推荐链接无法获得正文许可。此用例也可追加 `--last-slot` 演练两个终端争用最后一个名额。
 
+### 手机回复登记与网页防重
+
+启动上文两台专用模拟器，分别安装同一份测试收件 APK。本轮使用第 7 版。从项目根目录运行下列命令。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --phone-reply --switch-review --lose-receipts --compare
+```
+
+两台模拟器分别分享同一条完整评论。测试端在原通知模拟人工确认，重复确认须拒绝。两条线索都要显示已登记，撤回第二台线索和重新同步网页后仍保持办结。检查无法重新生成回复方案，命令、许可和回复扣次均为零。另一条独立评论仍在离线页面按审核结果回复一次。手机回复本身由测试输入声明，未操作真实平台。
+
 ### 评论和计数的登记响应中断
 
 使用上文的两台模拟器和第 4 版收件应用。以下命令都从仓库根目录运行，仅在测试进程内丢弃成功响应。

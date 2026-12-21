@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router'
 import { ActionManager } from './management'
 import { type BatchOperation, MessageBatchActions } from './message-batch-actions'
 import { type FlowState, MessageReview, type Proposal, reviewStates } from './message-review'
-import { type Observation, ObservationList, PhoneObservations } from './phone-observations'
+import { type Observation, ObservationList, PhoneObservations, PhoneReply, type PhoneReplyOffer, recordPhoneReply } from './phone-observations'
 import { PlatformAppIcon } from './platform-app-icon'
 import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
 import { SourcePagination } from './source-pagination'
@@ -72,6 +72,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
 }
 
 interface Message {
+  phone_reply?: PhoneReplyOffer
   phone_recheck?: boolean
   web_recheck?: boolean
   observations?: Observation[]
@@ -365,6 +366,26 @@ function MessageHeader({row,embedded}: {row:Message;embedded?:boolean}) {
   </>)
 }
 
+interface NotificationActionsProps {
+  row: Message
+  ctx: PluginContext
+  busy: boolean
+  change: (operation: string, reply?: string) => Promise<void>
+}
+
+function NotificationActions({row,ctx,busy,change}: NotificationActionsProps) {
+  return <>
+    <ObservationList items={row.observations} />
+    {row.phone_reply && !row.read_only && <PhoneReply account={row.account} busy={busy}
+      confirm={() => void change('phone_reply')} key={row.phone_reply.review} offer={row.phone_reply} text={row.text}/>}
+    {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
+    {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
+    {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
+      <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
+    <ReviewPanel busy={busy} change={change} row={row} />
+  </>
+}
+
 function MessageDetail({
   embedded,
   ctx,
@@ -411,16 +432,27 @@ function MessageDetail({
     setBusy(true)
 
     try {
-      await ctx.rest('/messages/' + encodeURIComponent(row.id), {
-        method: 'POST',
-        ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
-        ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
-        body: { operation, revision: row.revision, reply }
-      })
+      if (operation === 'phone_reply') {
+        await recordPhoneReply(ctx, row.id, row.phone_reply)
+
+        if (!request.signal.aborted) { setRecord(undefined) }
+      } else {
+        await ctx.rest('/messages/' + encodeURIComponent(row.id), {
+          method: 'POST',
+          ...(operation === 'generate' ? { timeoutMs: 300000 } : {}),
+          ...(['verify_review', 'retry_review'].includes(operation) ? { timeoutMs: 900000 } : {}),
+          body: { operation, revision: row.revision, reply }
+        })
+      }
 
       if (!request.signal.aborted) {saved()}
     } catch (e) {
-      if (!request.signal.aborted) {setError(String(e))}
+      if (request.signal.aborted) {return}
+
+      if (operation === 'phone_reply') {
+        setRecord(undefined)
+        setError('手机回复登记结果未确认，请重新读取原消息，勿重复回复。')
+      } else {setError(String(e))}
     } finally {
       if (!request.signal.aborted) {setBusy(false)}
     }
@@ -430,15 +462,11 @@ function MessageDetail({
     <article aria-label="消息详情" className={embedded ? 'space-y-2 px-3 pb-3' : 'space-y-2 rounded border p-3'}>
       {!row && !error && <p role="status">正在读取详情…</p>}
       {error && <p role="alert">{error}</p>}
+      {!row && error && <Button disabled={busy} onClick={saved} size="sm" variant="outline">重新读取原消息</Button>}
       {row && (
         <>
           <MessageHeader embedded={embedded} row={row}/>
-          <ObservationList items={row.observations} />
-          {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
-          {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
-          {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
-            <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
-          <ReviewPanel busy={busy} change={change} row={row} />
+          <NotificationActions busy={busy} change={change} ctx={ctx} row={row} />
           <FollowerFacts row={row} />
           {row.reason && row.kind !== 'reaction' && <p>处理原因 · {row.reason}</p>}
           {row.reply && (
@@ -455,7 +483,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
+                      { phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string
                       >

@@ -12,6 +12,8 @@ import { dualSession, emulator } from './emulator.mjs'
 import { lostReceipts } from './lost-receipts.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
+const reportPhoneReply = process.argv.includes('--phone-reply')
+if (reportPhoneReply) assert.ok(process.argv.includes('--dual-phone'), 'Use two test phones for the shared reply')
 const active = 'org.operations.inbox'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const temp = await mkdtemp(path.join(tmpdir(), 'inbox-emulator-'))
@@ -75,6 +77,24 @@ with TestClient(app) as client:
             with store.connection() as db:
                 assert not db.execute("SELECT 1 FROM commands").fetchone()
             print(json.dumps([200,details]))
+        elif "original" in req:
+            reply=client.get("/api/plugins/operations/messages/"+req["original"],
+                             params=dict(business_id=scope["business_id"],topic_id=scope["id"]))
+            print(json.dumps([reply.status_code,reply.json()]))
+        elif "closed" in req:
+            row=messages.detail(store,req["closed"])
+            assert row["state"]=="handled" and not row["receipt"] and not row.get("phone_reply")
+            assert sum(step["event"]=="phone_reply" for step in row["history"])==1
+            try:
+                message_review.decide(store,row["id"],dict(operation="generate",revision=row["revision"]))
+            except messages.Conflict:
+                pass
+            else:
+                raise AssertionError("A reported phone reply was reopened")
+            with store.connection() as db:
+                assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
+                assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='reply'").fetchone()
+            print(json.dumps([200,True]))
         elif "approve" in req:
             row,=[m for m in messages.listing(store)["items"] if m["target"]==req["approve"]]
             for op in ("generate","approve","execute"):
@@ -173,6 +193,17 @@ async function checkPair(scope, ticket, web) {
   assert.deepEqual(observations.slice(1).map(row => [row.phone, row.sequence]), [[1, 1], [2, 2]])
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
   const path = '/api/plugins/operations/messages/phone-observations?' + query
+  if (reportPhoneReply) {
+    const { items: linked } = await request({ leads: true })
+    const message = linked[0].message
+    assert.equal(linked[1].message, message)
+    const { phone_reply: offer } = await request({ original: message })
+    assert.equal(offer.comment, 'comment1')
+    const report = { path, body: { action: 'record_reply', message, review: offer.review } }
+    assert.deepEqual(await request(report), { state: 'handled', message })
+    await request(report, 400)
+    assert.deepEqual((await request({ leads: true })).items.map(item => item.reply_state), ['phone', 'phone'])
+  }
   const body = { action: 'withdraw', id: remove.id, review }
   await request({ switch: 'withdraw' })
   assert.match((await request({ path, body }, 400)).detail, /重新核对手机操作/)
@@ -186,6 +217,12 @@ async function checkPair(scope, ticket, web) {
   assert.equal(remaining.length, 1)
   assert.equal(remaining[0].state, 'linked')
   assert.equal(remaining[0].id, keep.id)
+  if (reportPhoneReply) {
+    await request({ web })
+    assert.equal(remaining[0].reply_state, 'phone')
+    await request({ closed: remaining[0].message })
+    console.log('Two phone sources, one operator report, repeat sync and withdrawal, zero web commands or charges')
+  }
   checkLabel(replies[0], remaining[0])
   console.log('Two phones and one web notification, stale withdrawal blocked, rechecked and withdrawn once')
 }
@@ -253,6 +290,7 @@ try {
     process.argv.includes('--compare') ? [['web'], ['web']] : [])
   console.log('Two orders, two messages with two sources each, weak reference isolated; no action before approval.')
   for (const [comment, win] of sourcePages) {
+    if (reportPhoneReply && comment === 'comment1') continue
     const { id, payload } = await request({ approve: comment })
     assert.equal(payload.target, comment)
     for (const name of ['document', 'Event', 'HTMLTextAreaElement', 'HTMLInputElement', 'MutationObserver']) {

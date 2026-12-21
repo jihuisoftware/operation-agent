@@ -27,6 +27,7 @@ const labels = {
 
 interface Reference extends PhoneLabel {
   comparison?: Comparison
+  reply_state?: 'phone' | 'done' | 'check'
   id: string
   message?: string
   post: string
@@ -121,6 +122,9 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
         <div className="min-w-0 break-all">
           <p>{item.comparison?.comment ? '缺少评论编号' : labels[item.state]} · {label(item)} · {formatTimestamp(item.received)}</p>
           <p className="text-xs text-muted-foreground">笔记 {item.post} · 评论 {item.comment || '未提供'}</p>
+          {item.reply_state && <p className="text-xs">{{
+            phone: '已登记手机回复 · 原通知已办结', done: '原通知已处理', check: '已有处理记录，请先核对原消息'
+          }[item.reply_state]}</p>}
         </div>
         <div className="flex gap-2">
           {item.message && <Button onClick={() => openMessage(item.message!)} size="sm" variant="outline">查看原消息</Button>}
@@ -138,6 +142,41 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
         open title="撤回手机评论线索？" />}
     </div>}
   </details>
+}
+
+export interface PhoneReplyOffer {
+  post: string
+  comment: string
+  review: string
+}
+
+export async function recordPhoneReply(ctx: PluginContext, message: string, offer?: PhoneReplyOffer) {
+  if (!offer?.review) { throw new Error('请重新读取原消息') }
+
+  const result = await ctx.rest<{state: string; message: string}>('/messages/phone-observations', {
+    method: 'POST', body: { action: 'record_reply', message, review: offer.review }
+  })
+
+  if (result?.state !== 'handled' || result.message !== message) { throw new Error('未确认登记') }
+}
+
+interface PhoneReplyProps {
+  account: string
+  text: string
+  offer: PhoneReplyOffer
+  busy: boolean
+  confirm: () => void
+}
+
+export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyProps) {
+  const [open, setOpen] = useState(false)
+
+  return <>
+    <Button disabled={busy} onClick={() => setOpen(true)} size="sm" variant="outline">登记手机已回复</Button>
+    {open && <ConfirmDialog confirmLabel="确认已回复并办结" description={`请先在手机核实账号 ${account} 的回复已出现在笔记 ${offer.post} 下。原评论 ${offer.comment}「${text}」。确认后本地办结，网页不再执行这条通知的方案，也不会代发回复。结果不确定时请取消。`} dismissOnConfirm
+      onClose={() => setOpen(false)} onConfirm={confirm} open
+      title="已用手机回复这条评论？" />}
+  </>
 }
 
 export function ObservationList({ items }: { items?: Observation[] }) {

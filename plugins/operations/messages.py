@@ -372,6 +372,9 @@ def detail(store, ident, *, account_view=False):
             return result
         if store.workspace and row["kind"] == "reply":
             result["observations"] = shared_inbox.sources(db, row)
+            offer = shared_inbox.reply_offer(store, db, row, result["observations"])
+            if offer:
+                result["phone_reply"] = offer
         if row['kind'] == 'follow':
             from .follower_messages import eligibility
             result['matching_terms'], result['follow_disabled_reason'] = eligibility(store, db, row, store.policy()[1])

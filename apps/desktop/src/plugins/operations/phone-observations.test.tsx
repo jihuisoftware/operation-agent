@@ -1,7 +1,9 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { MessagePage } from './message-page'
 import { ObservationList, PhoneObservations } from './phone-observations'
 
 afterEach(cleanup)
@@ -83,6 +85,64 @@ it('does not render a late response from the previous owner or show mobile leads
   expect(screen.queryByText(/post123/)).toBeNull()
   view.rerender(<PhoneObservations {...props} ctx={next} platform="zhihu" />)
   expect(screen.queryByText(/手机线索 · 小红书/)).toBeNull()
+})
+
+it.each([true, false])('records a phone reply only after checking the original comment, acknowledged=%s', async acknowledged => {
+  let done = false
+
+  const row = () => ({
+    id: 'comment', kind: 'reply', account: 'shop', target: 'native', text: '几点开门？',
+    revision: done ? '3:' : '2:', state: done ? 'handled' : 'manual', flow_state: done ? 'done' : 'generate',
+    created:'2026-11-26T01:00:00Z', observations: [{surface:'android',phone:1,sequence:2,received:'2026-11-26T01:00:00Z'}],
+    phone_reply: done ? undefined : { post:'note',comment:'native',review:'approved-snapshot' },
+    reason: done ? '用户登记已在手机回复' : ''
+  })
+
+  const writes: unknown[] = []
+
+  const rest = vi.fn(async (path: string, request?: {method?: string; body?: unknown}) => {
+    if (request?.method === 'POST') {
+      writes.push([path, request.body])
+      done = true
+
+      return acknowledged ? {state:'handled',message:'comment'} : null
+    }
+
+    return path === '/messages/comment' ? row() : { total: 1, items: [row()], next: null }
+  })
+
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=reply&record=comment']}>
+    <MessagePage ctx={{rest,storage:{get:() => null}} as unknown as PluginContext} /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: '登记手机已回复' }))
+  const dialog = screen.getByRole('dialog')
+  expect(dialog.textContent).toContain('几点开门？')
+  expect(dialog.textContent).toContain('shop')
+  expect(dialog.textContent).toContain('native')
+  fireEvent.click(screen.getByRole('button', {name:'取消'}))
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button', {name:'登记手机已回复'}))
+  fireEvent.click(screen.getByRole('button', {name:'确认已回复并办结'}))
+
+  if (!acknowledged) {
+    await screen.findByText(/手机回复登记结果未确认/)
+    expect(screen.queryByRole('button', {name:'登记手机已回复'})).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name:'重新读取原消息'}))
+  }
+
+  await screen.findByText(/处理原因 · 用户登记已在手机回复/)
+  expect(writes).toEqual([['/messages/phone-observations', {action:'record_reply',message:'comment',review:'approved-snapshot'}]])
+  expect(screen.queryByRole('button', {name:'登记手机已回复'})).toBeNull()
+})
+
+it('shows the same reported phone reply on both linked leads', async () => {
+  const items = [1, 2].map(phone => ({ ...entry, id:String(phone), state:'linked', comment:'123', message:'comment',
+    phone, sequence:phone, reply_state:'phone' }))
+
+  const rest = vi.fn(async () => ({items}))
+  render(<PhoneObservations {...props} ctx={{rest} as unknown as PluginContext}/>)
+  fireEvent.click(screen.getByText(/手机线索 · 小红书/))
+  expect(await screen.findAllByText(/已登记手机回复/)).toHaveLength(2)
+  expect(screen.queryByRole('button', {name:'登记手机已回复'})).toBeNull()
 })
 
 it('shows web and phone provenance without offering an additional reply', () => {
