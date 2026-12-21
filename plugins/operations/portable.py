@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
-from . import portable_effects, portable_handoffs, portable_layouts, portable_trials
+from . import portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -94,7 +94,7 @@ def snapshot_topic(store, db, archive, files, directory_db):
         {**dict(r), "result": redact(json.loads(r["result"] or "{}"))}
         for r in db.execute("SELECT id,day,kind,state,created,result FROM actions")
     ]
-    effects = portable_effects.capture(directory_db, db, store.scope)
+    effects, phones = portable_effects.capture(directory_db, db, store.scope)
     handoffs = portable_handoffs.capture(directory_db, db, store.scope, effects)
     return dict(
         id=store.scope["id"],
@@ -104,12 +104,15 @@ def snapshot_topic(store, db, archive, files, directory_db):
         objects=rows,
         receipts=receipts,
         effects=effects,
+        **portable_phone.capture(directory_db, db, store.scope, json.loads(policy), rows, effects, phones),
         **handoffs,
         **portable_trials.capture(db, rows),
     )
 
 
 def _schema(topics):
+    if any(t.get("phone_activity") for t in topics):
+        return 6
     if any(t.get("trial_transfers") for t in topics):
         return 5
     if any(t.get("trial_checks") for t in topics):
@@ -202,6 +205,8 @@ def pending_count(topics):
 
 
 def _check_schema(schema, topics):
+    if schema == 6 and not any(t.get("phone_activity") for t in topics):
+        raise ValueError(portable_phone.INVALID)
     if schema == 3 and not any(map(portable_layouts.has_checks, topics)):
         raise ValueError("备份缺少迁移页面核对记录")
     if schema == 4 and not any(t.get("trial_checks") for t in topics):
@@ -221,7 +226,7 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5)
+        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5, 6)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -243,6 +248,7 @@ def inspect(archive):
         if data["schema"] == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
+        portable_phone.verify(data["business"], topic, data["schema"])
         portable_handoffs.verify(data["business"], topic, data["schema"])
         portable_layouts.prepare(topic, data["schema"])
         portable_trials.verify(topic, data["schema"])

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "1992246c0c7014377bc097153f0225288217bcbb"
 V2 = "a410f5708ecce3ffee01637bacd789fe32764c42"
+V5 = "061d005e671a09265da04e121cdeec7e687ab126"
 
 OLD_READER = """
 import sys, plugins
@@ -58,6 +59,68 @@ def reader(root, revision):
     return legacy
 
 
+def interrupted_restore(root, env, revisions):
+    from plugins.operations import portable
+    from plugins.operations.workspaces import Workspaces
+
+    Workspaces(root / "unchanged")
+    before = Workspaces(root / "destination").catalog()
+    result = subprocess.run([sys.executable, "-c", INTERRUPT, str(root)], cwd=root, env=env, check=False, timeout=60)
+    assert result.returncode == 73
+    destination = Workspaces(root / "destination")
+    assert destination.catalog() == before
+    restored = portable.restore(destination, root / "migration.zip")
+    for revision in revisions:
+        subprocess.run([sys.executable, "-c", OLD_READER, str(root)], cwd=reader(root, revision),
+                       env=env, check=True, timeout=60)
+    return restored
+
+
+def phone_history(root, env):
+    from uuid import uuid4
+    from plugins.operations import messages, portable, shared_inbox
+    from plugins.operations.execution.quality import report
+    from plugins.operations.policy import local_day
+    from plugins.operations.report import daily_report
+    from plugins.operations.report_reader import reader as daily_reader
+    from plugins.operations.workspaces import Workspaces
+    from tests.plugins import test_operations_shared_inbox as shared
+    from tests.plugins.test_operations_principal_ledger import setup
+
+    store = setup(Workspaces(root / "source"), shared.ACCOUNT)
+    version, policy = store.policy()
+    policy["receive"] = {"reply": True, "dm": False, "follow": False}
+    store.configure(policy, version)
+    day = local_day(policy)
+    scope = store.scope
+    context = dict(epoch=scope["run_epoch"], account=scope["account"])
+    for native in ("comment1", "comment2"):
+        shared.web(store, comment=native)
+        prep = shared_inbox.handle(store, dict(context, action="prepare"))
+        source = shared_inbox.handle(store, dict(context, action="receive", device=shared.DEVICE,
+            event=str(uuid4()), post=shared.POST, comment=native, principal=prep["principal"],
+            version=prep["version"], review=prep["review"]))
+        message = source["message"]
+        choice, = messages.detail(store, message)["phone_reply"]["choices"]
+        shared_inbox.handle(store, dict(action="assign_reply", message=message, review=choice["review"]))
+    snapshot = daily_report(store, day)
+    token = messages.detail(store, message)["phone_reply"]["review"]
+    shared_inbox.handle(store, dict(action="record_reply", message=message, review=token))
+    original = daily_reader(store, record=snapshot["id"])["report"]["markdown"]
+    assert "新增人工登记 1 条" in original
+    path = root / "migration.zip"
+    portable.export_business(store.workspace, scope["business_id"], path)
+    assert portable.verify(path)["schema"] == 6
+    assert interrupted_restore(root, env, (BASE, V5))["pending"] == 1
+    restored = Workspaces(root / "destination").store(scope["business_id"], scope["id"])
+    assert daily_reader(restored, record=snapshot["id"])["report"]["markdown"] == original
+    stats = report(restored, day)["phone_replies"]
+    assert stats["transferred"] == stats["activity"]["reported"] == stats["activity"]["held"] == 1
+    assert stats["activity"]["assigned"] == 2 and stats["pending"]["total"] == 0
+    assert restored.scope["paused"] and not restored.claim("web") and not messages.listing(restored)["items"]
+    print("v6 recovery: interrupted restore retried, v1 and v5 readers refused, 2 assignments, 1 late result, 1 pending")
+
+
 def exercise(root, *, layout=False):
     sys.path.insert(0, str(ROOT))
     os.environ.update(HOME=str(root), HERMES_HOME=str(root / "isolated"), HERMES_RUNTIME_DIR=str(root / "runtime"))
@@ -85,17 +148,8 @@ def exercise(root, *, layout=False):
         assert store.claim("web")
     result = portable.export_business(store.workspace, business, root / "migration.zip")
     assert result["pending"] == expected
-    Workspaces(root / "unchanged")
-    before = Workspaces(root / "destination").catalog()
-    process = subprocess.run([sys.executable, "-c", INTERRUPT, str(root)], cwd=root, env=env, check=False, timeout=60)
-    assert process.returncode == 73
-    destination = Workspaces(root / "destination")
-    assert destination.catalog() == before
-    report = portable.restore(destination, root / "migration.zip")
+    report = interrupted_restore(root, env, (BASE, V2) if layout else (BASE,))
     assert report["paused"] and report["topics"] == 2 and report["pending"] == expected
-    for revision in ((BASE, V2) if layout else (BASE,)):
-        subprocess.run([sys.executable, "-c", OLD_READER, str(root)], cwd=reader(root, revision),
-                       env=env, check=True, timeout=60)
     reopened = Workspaces(root / "destination")
     with reopened.connection() as db:
         assert portable_effects.summary(db, business) == {"pending": expected}
@@ -130,3 +184,8 @@ if __name__ == "__main__":
         exercise(Path(temp))
     with TemporaryDirectory(prefix="operations-rollback-") as temp:
         exercise(Path(temp), layout=True)
+    with TemporaryDirectory(prefix="operations-rollback-") as temp:
+        root = Path(temp).resolve()
+        os.environ.update(HOME=str(root), HERMES_HOME=str(root / "isolated"), HERMES_RUNTIME_DIR=str(root / "runtime"))
+        phone_history(root, dict(PATH=os.environ["PATH"], HOME=str(root), HERMES_HOME=str(root / "isolated"),
+                                 HERMES_RUNTIME_DIR=str(root / "runtime"), PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(ROOT)))

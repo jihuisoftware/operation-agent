@@ -8,6 +8,30 @@ import { scopedContext } from './workspace-state'
 
 afterEach(cleanup)
 
+it('sends outstanding imported replies to the transfer ledger rather than missing original messages', async () => {
+  const {host} = await import('@hermes/plugin-sdk')
+  const navigate = vi.spyOn(host,'navigate').mockImplementation(() => {})
+  const scope = {business_id:'b',topic_id:'t'}
+  const pending = {total:0,untimed:0,oldest:null}
+  const activity = {involved:0,assigned:0,requested:0,displayed:0,returned:0,reported:0,verified:0,input_verified:0,held:0}
+
+  const rest = vi.fn(async (path:string) => path.startsWith('/execution-quality') ? {
+    ...scope,day:'2026-12-20',as_of:'2026-12-20T04:00:00Z',groups:[],pending,
+    phone_replies:{activity,pending,transferred:2}
+  } : {runs:[]})
+
+  const ctx = scopedContext({rest} as unknown as PluginContext,{connectionId:'local',profile:'work'},scope)
+
+  try {
+    render(<MemoryRouter><RecentRunsPage ctx={ctx}/></MemoryRouter>)
+    fireEvent.click(screen.getByText('动作结果与核对时延'))
+    await screen.findByText(/迁移的手机回复待核对 2 条/)
+    expect(screen.queryByRole('button',{name:'查看接手最久的评论'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'打开业务与主题'}))
+    expect(navigate).toHaveBeenCalledWith('/operations/workspaces')
+  } finally {navigate.mockRestore()}
+})
+
 it('keeps phone confirmations separate and opens the oldest active assignment in its own topic', async () => {
   const { host } = await import('@hermes/plugin-sdk')
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})

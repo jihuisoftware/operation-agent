@@ -91,7 +91,7 @@ def _valid(detail, row, scope):
 def verify(business, topic, schema):
     remaining = {r["id"]: r for r in topic["effects"] if r["operation"] == TRIAL}
     details = topic.get("trial_transfers", [])
-    if not isinstance(details, list) or (schema != 5 and (remaining or details)):
+    if not isinstance(details, list) or (schema < 5 and (remaining or details)):
         raise ValueError(INVALID)
     scope = {"business_id": business, "id": topic["id"]}
     for detail in details:

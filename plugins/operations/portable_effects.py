@@ -5,7 +5,7 @@ import re
 import uuid
 
 from .execution import principals
-from . import portable_handoffs, portable_layouts
+from . import portable_handoffs, portable_layouts, portable_phone
 from .publication_attempts import SUCCEEDED, submission_evidence, unsubmitted, unsent_receipt
 from .policy import now_iso
 
@@ -16,7 +16,10 @@ CREATE TABLE IF NOT EXISTS transfer_effects(
  title TEXT NOT NULL,reviewed TEXT NOT NULL,PRIMARY KEY(business,id));
 CREATE INDEX IF NOT EXISTS transfer_effect_key ON transfer_effects(effect,state);
 CREATE INDEX IF NOT EXISTS transfer_effect_topic ON transfer_effects(business,topic,state);
-""" + portable_handoffs.SCHEMA
+""" + portable_handoffs.SCHEMA + portable_phone.SCHEMA
+# Versions 6–10 preserve the checks of versions 1–5 and require the phone history.
+PHONE_OFFSET = 5
+PHONE_VERSIONS = range(6, 11)
 OPERATIONS = {"publish", "comment", "reply", "like", "follow", "dm"}
 FIELDS = ("id", "operation", "effect", "state", "day", "reference", "title", "reviewed")
 PENDING = "业务迁移前的同一动作尚未核对，请在「业务与主题」查看迁移记录"
@@ -101,7 +104,7 @@ def _phone_replies(db, topic):
                        ('phone_reply','phone_reply_verified')))""", (topic,))
     for row in rows:
         state = "pending" if row["status"] == "phone_assigned" else "applied"
-        yield _record(row["id"], target(row), "reply", state, row["updated"])
+        yield row["id"], _record(row["id"], target(row), "reply", state, row["updated"])
 
 
 def capture(directory_db, db, scope):
@@ -113,9 +116,10 @@ def capture(directory_db, db, scope):
         if state:
             rows.append(_record(row["id"], json.loads(row["data"]), row["kind"], state, row["day"]))
     rows.extend(_notifications(db))
-    rows.extend(_phone_replies(directory_db, scope["id"]))
+    phones = dict(_phone_replies(directory_db, scope["id"]))
+    rows.extend(phones.values())
     rows.extend(portable_layouts.capture(db))
-    return rows
+    return rows, {key: record["id"] for key, record in phones.items()}
 
 
 def legacy(topic):
@@ -163,21 +167,32 @@ def check_receipts(topic):
 
 
 def install(db, business, topic):
-    if not topic["effects"]:
+    if not topic["effects"] and not topic.get("phone_activity"):
         return
     # Earlier clients accept only directory version 1 and do not know the new checks.
     # The fence commits with the records, never on an empty or failed restore.
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    phones = version in PHONE_VERSIONS or bool(topic.get("phone_activity"))
+    if version in PHONE_VERSIONS:
+        version -= PHONE_OFFSET
     layouts = version in (3, 5) or portable_layouts.has_checks(topic)
     trials = version in (4, 5) or bool(topic.get("trial_transfers"))
-    db.execute(f"PRAGMA main.user_version={2 + int(layouts) + 2 * int(trials)}")
+    if topic["effects"]:
+        version = 2 + int(layouts) + 2 * int(trials)
+    db.execute(f"PRAGMA main.user_version={version + PHONE_OFFSET * int(phones)}")
     db.executemany("INSERT INTO transfer_effects VALUES (?,?,?,?,?,?,?,?,?,?)",
                    [(business, topic["id"], *(row[key] for key in FIELDS)) for row in topic["effects"]])
     portable_handoffs.install(db, business, topic)
+    portable_phone.install(db, business, topic)
 
 
 def check_directory(db):
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    if version in PHONE_VERSIONS:
+        version -= PHONE_OFFSET
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='transfer_effects'").fetchone():
+            raise ValueError(portable_phone.INVALID)
+        portable_phone.check_directory(db)
     if version in (2, 3, 4, 5):
         columns = {row[1] for row in db.execute("PRAGMA main.table_info(transfer_effects)")}
         if not columns.issuperset({"business", "topic", *FIELDS}) or not db.execute(

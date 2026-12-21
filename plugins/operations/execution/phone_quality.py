@@ -23,17 +23,17 @@ def record(db, event, at):
     return {**event, "operating_day": day}
 
 
-def _events(store, db):
-    if not store.workspace or not db.execute(
-            "SELECT 1 FROM directory.sqlite_master WHERE name='inbound_messages'").fetchone():
+def events(db, topic, *, attached=True):
+    schema = "directory" if attached else "main"
+    if not db.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name='inbound_messages'").fetchone():
         return ()
     # Project just the transition metadata. A history can contain multiple proposals and receipts.
-    return db.execute("""SELECT m.id,m.status,json_extract(e.value,'$.event') AS action,
+    return db.execute(f"""SELECT m.id,m.status,json_extract(e.value,'$.event') AS action,
                            json_extract(e.value,'$.at') AS at,json_extract(e.value,'$.operating_day') AS day,
                            json_extract(e.value,'$.displayed') AS displayed
-                    FROM directory.inbound_messages m JOIN json_each(m.history) e
+                    FROM {schema}.inbound_messages m JOIN json_each(m.history) e
                     WHERE m.topic=? AND m.kind='reply' AND json_extract(e.value,'$.event') IN
-                      (SELECT value FROM json_each(?)) ORDER BY m.id,e.key""", (store.scope["id"], json.dumps(EVENTS)))
+                      (SELECT value FROM json_each(?)) ORDER BY m.id,e.key""", (topic, json.dumps(EVENTS)))
 
 
 def _time(value):
@@ -44,17 +44,22 @@ def _time(value):
     return at if at.tzinfo else None
 
 
+def event_day(row, policy):
+    if row["day"]:
+        return row["day"]
+    at = _time(row["at"])
+    return local_day(policy, at) if at else ""
+
+
 def _message(rows, day, policy):
     seen = set()
     held = edited = False
     start = None
     for row in rows:
         action = row["action"]
-        at = _time(row["at"])
-        # Pre-dating versions only recorded UTC timestamps.
-        when = row["day"] or (local_day(policy, at) if at else None)
+        when = event_day(row, policy)
         if action == "phone_assigned":
-            start = at
+            start = _time(row["at"])
             edited = False
         if action == "phone_edited":
             edited = True
@@ -78,10 +83,33 @@ def _message(rows, day, policy):
     return seen, start
 
 
+def _restored(db, scope, day, policy, counts):
+    transferred = 0
+    rows = db.execute("""SELECT h.steps,h.link,t.state,t.reviewed FROM directory.transfer_phone_history h
+                       LEFT JOIN directory.transfer_effects t ON t.business=h.business AND t.topic=h.topic
+                         AND t.id=h.link AND t.operation='reply'
+                       WHERE h.business=? AND h.topic=?""", (scope["business_id"], scope["id"]))
+    for row in rows:
+        steps = (dict(action=name, day=date, at=None, displayed=displayed)
+                 for name, date, displayed in json.loads(row["steps"]))
+        seen, _ = _message(steps, day, policy)
+        if row["link"] and not row["state"]:
+            raise ValueError("缺少原手机评论的迁移核对记录，请检查完整备份")
+        if row["state"] == "pending":
+            transferred += 1
+        reviewed = _time(row["reviewed"])
+        if reviewed and local_day(policy, reviewed) <= day:
+            # A migration decision closes the hold. It is not a new platform observation.
+            seen.discard("held")
+        counts.update(seen)
+    return transferred
+
+
 def report(store, db, day, policy, now):
     counts = Counter()
     pending = {"total": 0, "oldest": None, "untimed": 0}
-    for (message, status), rows in groupby(_events(store, db), key=lambda row: (row["id"], row["status"])):
+    live = events(db, store.scope["id"]) if store.workspace else ()
+    for (message, status), rows in groupby(live, key=lambda row: (row["id"], row["status"])):
         seen, start = _message(rows, day, policy)
         counts.update(seen)
         if status != "phone_assigned":
@@ -92,7 +120,8 @@ def report(store, db, day, policy, now):
             pending["untimed"] += 1
         elif pending["oldest"] is None or pending["oldest"]["seconds"] < seconds:
             pending["oldest"] = {"id": message, "seconds": seconds}
-    return {"activity": {key: counts[key] for key in FIELDS}, "pending": pending}
+    transferred = _restored(db, store.scope, day, policy, counts) if store.workspace else 0
+    return {"activity": {key: counts[key] for key in FIELDS}, "pending": pending, "transferred": transferred}
 
 
 def snapshot(scope, policy):
@@ -114,13 +143,19 @@ def attach(data, activity, cursor):
         data["headline"] += f"，手机协作网页核实 {activity['verified']} 条，人工登记 {activity['reported']} 条"
 
 
-def supplement(db, report):
+def receipt_counts(db, report):
     cursor = report.get("phone_receipt_cursor")
     if type(cursor) is not int:
-        return ""
+        return 0, 0
     total, verified = db.execute("""SELECT count(*),sum(json_extract(data,'$.verified')) FROM events
                                    WHERE id>? AND kind='phone_reply_result' AND json_extract(data,'$.day')=?""",
                                  (cursor, report["day"])).fetchone()
+    previous, matched = report.get("phone_receipt_prior", (0, 0))
+    return previous + total, matched + (verified or 0)
+
+
+def supplement(db, report):
+    total, verified = receipt_counts(db, report)
     if not total:
         return ""
     return f"\n\n### 补充手机回复记录\n\n生成后本运营日新增网页核实 {verified} 条，新增人工登记 {total - verified} 条。"

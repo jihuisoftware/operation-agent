@@ -1,7 +1,7 @@
 import { Button, formatTimestamp, host, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
+import { UNVERIFIED_HISTORY_PATH, WORKSPACES_PATH } from './workspace-navigation'
 import { type OperationScope, scopePath } from './workspace-state'
 
 interface Group {
@@ -83,6 +83,7 @@ interface PublicationDay {
 }
 
 interface PhoneReplies {
+  transferred?: number
   activity: {
     involved: number
     assigned: number
@@ -179,7 +180,7 @@ function PhoneCounts({ report }: {report: Report}) {
   if (!data) {return null}
   const {activity, pending} = data
 
-  if (!activity.involved && !activity.held && !pending.total) {return null}
+  if (!activity.involved && !activity.held && !pending.total && !data.transferred) {return null}
   const oldest = pending.oldest
 
   return <section aria-label="手机协作回复" className="space-y-2 border-t pt-3">
@@ -189,6 +190,9 @@ function PhoneCounts({ report }: {report: Report}) {
     <p>网页核实 {activity.verified} 条 · 其中按手机输入核实 {activity.input_verified} 条 · 人工登记 {activity.reported} 条</p>
     <p className="text-xs text-muted-foreground">各项按原评论去重，不能相加。手机显示和人工登记不计为网页核实或自动回复成功。</p>
     <p>当前仍由手机接手 {pending.total} 条{pending.untimed > 0 && ` · 其中 ${pending.untimed} 条缺少起始时间`}</p>
+    {!!data.transferred && <p>迁移的手机回复待核对 {data.transferred} 条，请在对应业务点「查看迁移记录」。
+      <Button onClick={() => host.navigate(WORKSPACES_PATH)} size="sm" variant="link">打开业务与主题</Button>
+    </p>}
     {oldest && <p>最长已等待 {duration(oldest.seconds)}
       <Button onClick={() => host.navigate(scopePath('/interactions?tab=messages&record=' + encodeURIComponent(oldest.id), report))}
         size="sm" variant="link">查看接手最久的评论</Button>

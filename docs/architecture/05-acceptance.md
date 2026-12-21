@@ -203,6 +203,12 @@ T02、T07 和 T15 的[跨端核验](../../evals/operations_platforms/notificatio
 
 [接口与日报测试](../../tests/plugins/test_operations_phone_quality.py)检查跨日办结、时区变更、旧版时间缺失、重复核对、主题隔离和手动批次排除。桌面测试验证打开原办理主题中接手时间最长的评论。模拟器采用合成输入与网页，没有验证真实账号的数据质量或运营转化。
 
+### 手机协作统计随业务迁移
+
+T15 的[中断恢复演练](../../evals/operations_platforms/portable-rollback.py)在首个主题文件落盘时退出，目录未出现半份业务。重试后保留两条接手记录、一份日报补充和一条待核对回复。旧版 `1992246c0c` 与 `061d005e67` 插件均拒绝新备份及恢复目录。新版重开后没有重建收件箱、命令或执行许可。
+
+[迁移测试](../../tests/plugins/test_operations_portable_phone_quality.py)验证两次迁移、原评论改写核对和待核对试稿共存、交还、人工核对及损坏备份拒绝恢复。桌面入口区分原消息和迁移记录。使用本地临时目录及合成业务，尚待跨电脑验证。格式 6 是桌面构建 `061d005e67` 之后的开发版功能。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。
