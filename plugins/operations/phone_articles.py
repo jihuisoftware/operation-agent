@@ -132,6 +132,24 @@ def _receipt(db, identity):
     return {"state": state, "phone": row["phone"], "sequence": row["sequence"]}
 
 
+def result_markers(store, db, site, urls):
+    """Read local matches for an approved result set, without sharing device or source IDs."""
+    try:
+        ready = _prepare(store, db, site)
+    except ValueError:
+        return {}
+    output = {}
+    for index, url in urls.items():
+        address = _digest(url)
+        linked = _match(store, db, {"address": address, "site": site}, ready)
+        shares = db.execute("""SELECT count(*) FROM directory.phone_article_refs
+            WHERE topic=? AND account=? AND site=? AND address=? AND binding=? AND withdrawn=0
+            AND (source_id=? OR (source_id IS NULL AND expires>?))""",
+            (*_owner(store, db), site, address, ready["binding"], linked, time.time())).fetchone()[0]
+        output[index] = {"saved": bool(linked), "shares": shares}
+    return output
+
+
 def _share(store, db, body):
     if (any(not re.fullmatch("[a-f0-9]{64}", body[k]) for k in ("origin", "address", "device", "binding"))
             or str(UUID(body["event"], version=4)) != body["event"]):

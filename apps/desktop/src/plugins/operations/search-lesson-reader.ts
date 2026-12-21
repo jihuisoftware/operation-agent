@@ -16,6 +16,12 @@ export interface SearchRule extends SearchEntry {
   layout: keyof typeof resultLayouts
 }
 
+export interface LinkSnapshot {
+  url: string
+  rule: SearchRule
+  links: ('plain' | 'slash' | '')[]
+}
+
 export const resultLayouts = {
   article: '文章卡片', list: '列表',
   'region-article': '「搜索结果」区的文章卡片', 'region-list': '「搜索结果」区的列表',
@@ -154,11 +160,22 @@ function visibleResult(node: Element) {
 }
 
 function visibleLink(link: Element, origin: string, identify: (path: string) => string | undefined) {
-  const target = new URL(link.getAttribute('href')!, location.href)
+  const raw = link.getAttribute('href')!
+  const target = new URL(raw, location.href)
 
   if (target.origin !== origin || target.search || target.hash || target.username || target.password) { return }
 
-  return identify(target.pathname)
+  const key = identify(target.pathname)
+
+  if (!key) { return }
+
+  // A search observation can include more links than an automatic navigation.
+  // Never reconstruct one from a relative URL, a rewritten path or a control.
+  const direct = (raw === target.pathname || raw === target.href) && target.href === origin + target.pathname &&
+    !link.closest('form,button,[role="button"],[download],[ping],[onclick],[contenteditable],[aria-disabled="true"]') &&
+    !document.querySelector('base[href]') && link.namespaceURI === 'http://www.w3.org/1999/xhtml'
+
+  return { key, shape: direct ? (target.pathname.endsWith('/') ? 'slash' : 'plain') : '' }
 }
 
 function formRisk(resolve: typeof formTarget, expectedOrigin: string, path: string, route: string) {
@@ -227,19 +244,22 @@ function resultGroup(placed: typeof markedPlacement, root: Element) {
 }
 
 function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publicLink: typeof visibleLink,
-  origin: string, identify: (path: string) => string | undefined) {
-  const ids = new Set<string>()
+  origin: string, identify: (path: string) => string | undefined, capture: boolean) {
+  const found = new Map<string, string>()
 
   for (const link of links) {
     if (!visible(link)) { continue }
-    const identifier = publicLink(link, origin, identify)
+    const item = publicLink(link, origin, identify)
 
-    if (identifier) { ids.add(identifier) }
+    if (!item || (found.size === 5 && !found.has(item.key))) { continue }
 
-    if (ids.size === 5) { break }
+    const prior = found.get(item.key)
+    found.set(item.key, prior === undefined || prior === item.shape ? item.shape : '')
+
+    if (!capture && found.size === 5) { break }
   }
 
-  return [...ids]
+  return { ids: [...found.keys()], ...(capture ? { links: [...found.values()] } : {}) }
 }
 
 interface ResultScope {
@@ -290,7 +310,7 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   locate: (main: Element, visible: typeof visibleResult) => ResultScope | null,
   group: (root: Element) => ReturnType<typeof resultGroup>,
   read: typeof readLinks, expected: string, loading: typeof loadingResults, choose: typeof chooseGroup, offered: string[],
-  confirm: ((origin: string, path: string) => boolean) | null) {
+  confirm: ((origin: string, path: string) => boolean) | null, capture: boolean) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
@@ -325,12 +345,12 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   const layout = prefix + match.layout
 
   if (expected && expected !== layout) { return { changed: true } }
-  const ids = read(links, visible, publicLink, expectedOrigin, identify)
+  const sample = read(links, visible, publicLink, expectedOrigin, identify, capture)
 
-  return ids.length ? { layout, ids } : { ambiguous: true }
+  return sample.ids.length ? { layout, ...sample } : { ambiguous: true }
 }
 
-async function observe(page: LessonPage, inspect: boolean, entry: SearchEntry, expected = '', offered: string[] = []) {
+async function observe(page: LessonPage, inspect: boolean, entry: SearchEntry, expected = '', offered: string[] = [], capture = false) {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
@@ -338,7 +358,7 @@ async function observe(page: LessonPage, inspect: boolean, entry: SearchEntry, e
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
     resultRegionSource(), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
     readLinks.toString(), JSON.stringify(expected), loadingResults.toString(), chooseGroup.toString(), JSON.stringify(offered),
-    formConfirmationSource(entry)]
+    formConfirmationSource(entry), capture]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
@@ -428,13 +448,36 @@ function resultTarget(page: LessonPage, rule: SearchEntry, keyword: string) {
   }
 }
 
-async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string) {
+async function verifyResult(page: LessonPage, rule: SearchRule, keyword: string, capture?: (snapshot: LinkSnapshot) => void) {
   resultTarget(page, rule, keyword)
-  const { result } = await observe(page, true, rule, rule.layout)
+  const { result, url } = await observe(page, true, rule, rule.layout, [], Boolean(capture))
 
   if (result.layout !== rule.layout && result.layout !== 'empty') { throw new SearchDrift('layout') }
 
-  return resultIds(result)
+  const ids = resultIds(result)
+
+  if (capture && ids.length && Array.isArray(result.links) && result.links.length === ids.length &&
+    result.links.every((value: unknown) => value === '' || value === 'plain' || value === 'slash')) {
+    capture({ url: url.href, rule, links: [...result.links] })
+  }
+
+  return ids
+}
+
+export async function verifyResultLinks(page: LessonPage, snapshot: LinkSnapshot, ids: string[]) {
+  const url = locationOf(page)
+  const keyword = url.searchParams.get(snapshot.rule.parameter)
+
+  if (url.href !== snapshot.url || !keyword) { throw new SearchInterrupted('请回到原搜索结果重新确认') }
+  let same = false
+
+  const current = await verifyResult(page, snapshot.rule, keyword, next => {
+    same = next.url === snapshot.url && next.links.every((value, i) => snapshot.links[i] === value)
+  })
+
+  if (!same || current.length !== ids.length || current.some((id, i) => id !== ids[i])) {
+    throw new SearchInterrupted('结果列表已变化，请重新搜索')
+  }
 }
 
 export async function recheckSearchSample(page: LessonPage, rule: SearchRule) {
@@ -529,7 +572,7 @@ export async function navigateSearch<T>(page: AuthorizedPage, entry: SearchEntry
   return checkPhase(page, 'observe', read)
 }
 
-export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word: string) {
+export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word: string, capture?: (snapshot: LinkSnapshot) => void) {
   validateRule(rule)
 
   if (!validKeyword(word)) { throw new Error('请使用不超过 40 字的公开关键词，仅含中日韩文字、常用拉丁字母、数字或空格') }
@@ -546,7 +589,7 @@ export async function replaySearch(page: AuthorizedPage, rule: SearchRule, word:
 
       await check()
 
-      return navigateSearch(page, rule, keyword, check, () => verifyResult(page, rule, keyword))
+      return navigateSearch(page, rule, keyword, check, () => verifyResult(page, rule, keyword, capture))
     }
   })
 }

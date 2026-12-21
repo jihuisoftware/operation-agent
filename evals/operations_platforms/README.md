@@ -36,11 +36,14 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs --article-open
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sightings.mjs
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_sighting_rollback.py
 ```
 
-[试稿同文线索回退](trial_sighting_rollback.py)需要本地 Git 中的 `3e7c0b0f8e` 提交。三个独立进程先在开发版准备候选，再用该提交归档的旧插件尝试登记，最后回到开发版。旧插件应能读出待核对交接，但不能把候选网址当作手填确认。回到新版后只登记一次，始终没有外发命令。 已核对同一提交的本地预览包时，可追加 `--legacy-app /绝对路径/营运智能体.app`，用包内运行时替代源码归档。
+`--article-open` 单独运行正文演练的最后一组，不需要手机。临时业务在日语社区栏目完成教学和回退，再收到一条合成分享。检查公开搜索仅列出所学栏目下的 4 个候选，排除同编号论坛文章和广告。将候选改成下载控件时，核对须在导航前中止。恢复正常链接并重新确认后，只观察到一次详情页请求。打开结果不返回预览，下一次明确预览无需重新访问页面。
+
+[试稿同文线索回退](trial_sighting_rollback.py)需要本地 Git 中的 `3e7c0b0f8e` 提交。三个独立进程先在开发版准备候选，再用该提交归档的旧插件尝试登记，最后回到开发版。旧插件应能读出待核对交接，但不能把候选网址当作手填确认。回到新版后只登记一次，始终没有外发命令。已核对同一提交的本地预览包时，可追加 `--legacy-app /绝对路径/营运智能体.app`，用包内运行时替代源码归档。
 
 [交接后的同文线索](trial-sightings.mjs)使用独立临时目录、合成的手机网址摘要和正文教学记录。离线 Chrome 加载工作台与手机面板，先检查链接未预填，再选用网址、确认账号和日期。正常返回与登记响应丢失两轮均须只登记一次，刷新读回同一条记录，不新增执行命令和许可。使用本机 Chrome，无需手机或登录。
 
@@ -66,6 +69,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sigh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --legacy-app "$OLD_APP"
 ```
+
+在新版搜索中选择已入库的结果，检查旧版不能发放单篇打开许可，许可发放前后均不能把打开编号当成正文读取编号。新版确认到达后，原搜索不能再取得打开许可，资料数和扣次不变。
 
 演练还会让旧程序重新示范版式，检查新版能读取被替换的已验证步骤。旧版拒绝按编号回退。新版回退后旧程序也不能复用旧搜索结果。最后由旧版删除正文规则，新版检查历史已清空，原有资料和额度记录保持不变。
 

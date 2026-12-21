@@ -1,4 +1,5 @@
 import { type BylineReader, bylineSource } from './article-byline'
+import type { OpenOptions } from './article-navigation'
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
 import { boundedRead } from './browser-timeouts'
 import { waitForPage } from './lesson-loading'
@@ -25,6 +26,7 @@ export interface ArticleVersion {
 export interface ArticleLesson {
   protocol: number
   supports_history?: boolean
+  supports_open?: boolean
   restored_from?: number
   verified_at?: string
   wait_for_body?: boolean
@@ -39,9 +41,12 @@ export interface ArticleLesson {
 export interface SearchResults {
   search: string
   ids: string[]
+  options?: OpenOptions
 }
 
 export interface ArticleResponse {
+  article_choices?: { index: number; saved?: boolean; shares?: number }[]
+  opening?: 'check_link' | 'open_link' | 'landed'
   article_history?: ArticleVersion[]
   phase?: SearchPhase
   byline_available?: boolean

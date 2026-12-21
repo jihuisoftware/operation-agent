@@ -1,12 +1,14 @@
 /** Real Chrome and the private lesson API. Only looped-back synthetic HTML is allowed. */
 import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from '@playwright/test'
 import { lessonService } from './search-service.mjs'
 import { phoneArticle } from './android-lab/article.mjs'
 
-const [sdk, apk] = process.argv.slice(2)
+const opening = process.argv[2] === '--article-open'
+const [sdk, apk] = opening ? [] : process.argv.slice(2)
 const paired = process.argv.includes('--dual-phone')
 const collection = process.argv.includes('--collection-articles')
 const region = process.argv.includes('--region-articles')
@@ -17,7 +19,7 @@ if (paired) assert.ok(sdk && apk, 'Two emulators require adb and the installed A
 
 const bundle = await build({
   stdin: {
-    contents: "export * from './search-lesson-reader'; export * from './article-reader'",
+    contents: "export * from './search-lesson-reader'; export * from './article-reader'; export * from './article-navigation'",
     resolveDir: fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/', import.meta.url))
   },
   bundle: true, write: false, minify: true, format: 'esm', target: 'chrome120'
@@ -25,6 +27,54 @@ const bundle = await build({
 const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
+
+async function verifyOpening(page, session, service, rule, requests) {
+  const { api, send } = service
+  const { scope, site } = await send({handshake: true})
+  const binding = {site, account: scope.account, epoch: scope.epoch}
+  const grant = await send({phone: {...binding, action: 'prepare'}})
+  const path = '/ja/community/posts/public'
+  const hash = value => createHash('sha256').update(value).digest('hex')
+  const phone = {...binding, action: 'receive', origin: hash(session.origin), route: grant.route,
+    review: grant.review, binding: grant.binding, device: hash('test-phone'), event: randomUUID(),
+    address: hash(session.origin + path)}
+  assert.equal((await send({phone})).state, 'linked')
+  await page.goBack()
+  const permit = await api('begin', {mode: 'search', keyword: '选集', guard_version: 1})
+  let snapshot
+  const {ids} = await reader.replaySearch(reader.authorizedPage(session, permit, api), rule, '选集', value => { snapshot = value })
+  const current = await api('finish', {attempt: permit.attempt, ids, links: snapshot.links})
+  const options = reader.choicesFromSearch(current, ids, snapshot)
+  const recent = {search: permit.attempt, ids, options}
+  assert.deepEqual(options.items.map(row => row.index), [0, 1, 2, 3])
+  const choice = options.items[3]
+  assert.deepEqual(choice, {path, index: 3, saved: true, shares: 1})
+  const before = requests.length
+  const link = page.getByRole('link', {name: 'public', exact: true})
+  await link.evaluate(node => node.setAttribute('download', 'blocked'))
+  let cancelled
+  await assert.rejects(reader.openArticleResult(session, recent, current, choice, (action, fields) => {
+    const call = api(action, fields)
+    if (action === 'cancel') cancelled = call
+    return call
+  }), /结果列表已变化/)
+  assert.ok(cancelled)
+  await cancelled
+  assert.equal(requests.length, before)
+  await link.evaluate(node => node.removeAttribute('download'))
+  const actions = []
+  const landed = await reader.openArticleResult(session, recent, current, choice, (action, fields) => {
+    actions.push(action)
+    return api(action, fields)
+  })
+  assert.deepEqual(actions, ['article_open', 'article_go', 'article_landed'])
+  assert.deepEqual(requests.slice(before), [path])
+  assert.equal(landed.preview, undefined)
+  const read = await reader.inspectArticle(session, recent, 'read', landed, api)
+  assert.equal(read.preview.text, text)
+  assert.deepEqual(requests.slice(before), [path])
+  console.log('article opening: matched shared URL, rejected changed control, one navigation, separate preview')
+}
 
 async function verifyHistory(page, session, service, rule, requests) {
   const { api } = service
@@ -66,6 +116,7 @@ async function verifyHistory(page, session, service, rule, requests) {
     }
   }
   console.log('article history: frozen layout, two replacements, explicit v1 restore, fresh search and two trials passed')
+  await verifyOpening(page, session, service, rule, requests)
 }
 
 async function exercise(browser, layout, prefix, scope = 'region-list') {
@@ -300,13 +351,13 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  if (collection) await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
+  if (opening || collection) await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
   else if (paired) await exercise(browser, region ? 'article-body' : 'main', '/ja')
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
     for (const layout of layouts) await exercise(browser, layout, prefix)
   }
-  if (!sdk) {
+  if (!sdk && !opening) {
     await exercise(browser, 'article-body', '/ja', 'heading-list')
     console.log('heading-list article teaching and related link rejection passed')
     await exercise(browser, 'article-body', '/ja', 'notes-list')

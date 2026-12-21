@@ -2,12 +2,13 @@ import { Button, ConfirmDialog, host, type PluginContext, useValue } from '@herm
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ArticleLessonPanel } from './article-lesson'
+import { articleLinksEnabled, choicesFromSearch } from './article-navigation'
 import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
 import { searchRoute } from './search-form'
-import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, type LinkSnapshot, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
 import { releaseBeforeChoice, SectionChoices, useSearchSample } from './search-lesson-sections'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
@@ -115,6 +116,21 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       cancelActive()
     }
   }, [cancelActive, pause])
+
+  useEffect(() => {
+    if (!recent?.options) {return}
+    const clearLinks = () => setRecent(value => value === recent ? { search: value.search, ids: value.ids } : value)
+    const events = ['did-start-navigation', 'did-navigate-in-page']
+    const timeout = setTimeout(clearLinks, 300000)
+
+    for (const event of events) {guest.addEventListener(event, clearLinks)}
+
+    return () => {
+      clearTimeout(timeout)
+
+      for (const event of events) {guest.removeEventListener(event, clearLinks)}
+    }
+  }, [guest, recent])
 
   const api = async (action: string, fields: Record<string, unknown> = {}) => {
     const confirmation = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
@@ -320,7 +336,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         if (permit.revision !== revision || permit.rule.path !== saved.path || permit.rule.parameter !== saved.parameter ||
           permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
 
-        const observation = await replaySearch(authorizedPage(reader, permit, api), saved, word).catch(async error => {
+        let snapshot: LinkSnapshot | undefined
+
+        const capture = mode === 'search' && articleLinksEnabled(permit)
+          ? (value: LinkSnapshot) => { snapshot = value }
+          : undefined
+
+        const observation = await replaySearch(authorizedPage(reader, permit, api), saved, word, capture).catch(async error => {
           if (!work.controller.signal.aborted && error instanceof SearchInterrupted) { work.reason = error.reason }
 
           if (!(error instanceof SearchDrift)) { throw error }
@@ -335,11 +357,14 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
         if (!observation) { return }
         reader.assertCurrent()
-        const result = await api('finish', { revision, attempt, ids: observation.ids })
+        const result = await api('finish', { revision, attempt, ids: observation.ids, ...(snapshot && { links: snapshot.links }) })
         work.cancel = undefined
         reader.assertCurrent()
 
-        if (mode === 'search' && observation.ids.length) {setRecent({ search: attempt, ids: [...observation.ids] })}
+        if (mode === 'search' && observation.ids.length) {
+          setRecent({ search: attempt, ids: [...observation.ids], options: choicesFromSearch(result, observation.ids, snapshot) })
+        }
+
         setLesson(result)
         setWord('')
         setMessage(`已核对 ${observation.ids.length} 条结果。${result.passes === 1 ? '请更换关键词再试一次。' : ''}`)
@@ -366,7 +391,9 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         discovery={{ busy, guest, origin, scan, probe }}
         lesson={lesson} offer={offer} sample={sample} />
       {lesson.rule && !sample && !offer && !lesson.blocked && !lesson.paused && <>
-        <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
+        <p>每次搜索仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
+        {articleLinksEnabled(lesson) &&
+          <p>本机将核对可打开的链接、手机分享和已入库网址。打开文章前会另行确认。</p>}
         <div className="flex flex-wrap items-center gap-2">
           <LessonKeyword busy={busy} change={setWord} label="搜索关键词"
             placeholder={lesson.passes === 1 ? '换一个公开关键词' : '输入公开关键词'} value={word} />

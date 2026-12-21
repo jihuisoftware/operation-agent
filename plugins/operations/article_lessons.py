@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from . import article_sources, article_versions, phone_control, search_lesson_quality as quality
+from . import article_navigation, article_sources, article_versions, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
 from .search_lesson_access import client_attempt
@@ -15,6 +15,7 @@ from .web_control import block_reason
 from .workspace_execution import claim_account, release_account
 
 FIELDS = {
+    **article_navigation.FIELDS,
     "article_begin": {"revision", "search", "mode", "path"},
     "article_observe": {"revision", "search", "path", "attempt"},
     "article_finish": {"revision", "search", "attempt", "layout", "digest"},
@@ -65,7 +66,7 @@ def view(lesson):
     # A protocol-1 renderer would misreport a marked body as layout drift.
     protocol = 2 if article.get("rule", {}).get("layout") == "article-body" else 1
     return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True,
-                        "supports_history": True, **{key: article[key] for key in (
+                        "supports_history": True, "supports_open": True, **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous", "restored_from", "verified_at") if key in article}}}
 
 
@@ -99,18 +100,10 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     url = learning_origin(db, body["site"], body["account"]) + body["path"]
     if blocked(db, url):
         raise ValueError("该链接已设置为不再采集")
-    attempt = "article-" + uuid.uuid4().hex
     expires = min(time.time() + 5, recent["expires"])
     if preview:
         expires = min(expires, preview["expires"])
-    try:
-        ok = claim_account(store, db, {"id": attempt, "kind": "search_lesson", "expires": expires}, body["worker"])
-    except ExecutionPaused as exc:
-        raise ValueError(STALE) from exc
-    if not ok:
-        raise ValueError("该账号正在执行其他任务，请稍后再试")
-    quality.complete(lesson, "unknown")
-    recent.pop("decision", None)
+    attempt = claim_step(store, db, lesson, body, recent, expires)
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
                          "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
     permit = {"attempt": attempt, "expires": expires, "mode": mode}
@@ -122,6 +115,19 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
         permit.update(phase="ready", attempt=ticket)
         permit.pop("challenge", None)
     return permit, False
+
+
+def claim_step(store, db, lesson, body, recent, expires):
+    attempt = "article-" + uuid.uuid4().hex
+    try:
+        ok = claim_account(store, db, {"id": attempt, "kind": "search_lesson", "expires": expires}, body["worker"])
+    except ExecutionPaused as exc:
+        raise ValueError(STALE) from exc
+    if not ok:
+        raise ValueError("该账号正在执行其他任务，请稍后再试")
+    quality.complete(lesson, "unknown")
+    recent.pop("decision", None)
+    return attempt
 
 
 def _bind_trial(db, url, pending, permit, preview):
@@ -304,6 +310,8 @@ def handle(store, db, lesson, body, window, session, origin):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
+    if action in article_navigation.FIELDS:
+        return article_navigation.handle(store, db, lesson, body, window, recent, origin), False
     if action == "article_observe":
         return _observe(store, db, lesson, body, window, recent, origin)
     if action in ("article_finish", "article_byline_finish"):

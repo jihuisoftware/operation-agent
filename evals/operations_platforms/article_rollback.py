@@ -118,7 +118,31 @@ def exercise(current, legacy):
     preview = legacy("article_finish", **dict(body, attempt=old["attempt"]))["preview"]
     enforce("source_id" in legacy("article_save", **ctx, **sample, preview=preview), "旧版独立预览未能确认")
     enforce(current("audit") == dict(sources=1, charges=1, checked=True), "独立确认没有恰好保存一条并扣一次额度")
-    version_changes(current, legacy, ctx)
+    version_changes(current, legacy, navigation(current, legacy, ctx))
+
+
+def navigation(current, legacy, ctx):
+    search = {k: v for k, v in ctx.items() if k not in ("search", "session")}
+    permit = current("begin", **search, session=ctx["session"], mode="search", guard_version=1, keyword="公开演练")
+    key = permit["attempt"]
+    for phase in ("navigate", "observe"):
+        enforce(current("gate", **search, phase=phase, attempt=key)["phase"] == phase, "新搜索许可失效")
+    result = current("finish", **search, attempt=key, ids=["post_first"], links=["plain"])
+    enforce(result["article_choices"][0]["saved"], "已有资料未标出")
+    fresh = dict(ctx, search=key)
+    selected = dict(fresh, path=PATH)
+    link = current("article_open", **selected)["attempt"]
+    enforce("rejected" in legacy("article_go", **selected, attempt=link), "旧版误发打开许可")
+    for phase in ("check_link", "open_link"):
+        wrong = legacy("article_finish", **fresh, attempt=link, layout="article", digest="")
+        enforce("rejected" in wrong, "旧版把打开许可当成正文读取")
+        if phase == "check_link":
+            enforce(current("article_go", **selected, attempt=link)["opening"] == "open_link", "打开许可失效")
+    enforce(current("article_landed", **selected, attempt=link)["opening"] == "landed", "原任务无法结束")
+    enforce("rejected" in current("article_open", **selected), "同一搜索再次打开")
+    enforce(current("audit") == dict(sources=1, charges=1, checked=True), "打开改变了资料或费用")
+    print("legacy dispatch and both read attempts rejected, no second navigation")
+    return fresh
 
 
 def version_changes(current, legacy, ctx):

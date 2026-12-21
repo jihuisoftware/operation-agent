@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { attributionWarning, bylineText } from './article-byline'
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
+import { ArticleResults } from './article-results'
 import { routeOfArticle } from './article-route'
 import { ArticleVersions, layouts } from './article-versions'
 import type { LessonPage } from './search-lesson-reader'
@@ -150,8 +151,10 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
       {state.rule && <p>/{state.rule.route}/作品编号 · {layouts[state.rule.layout]} · 标题和纯文字段落</p>}
       {state.rule && <ArticleVersions api={api} busy={busy} key={current.session + ':' + current.revision}
         revision={current.revision} state={state} task={task} update={update} />}
-      {!recent ? <p>请先「仅搜索一次」，再手动打开一条公开结果。</p> : <>
-        <p>请在 5 分钟内手动打开本次搜索的公开文章。示范与试跑仅检查版式和作品编号。请避开登录、私信、支付等页面。</p>
+      {!recent ? <p>请先「仅搜索一次」，再选择一条公开结果。</p> : <>
+        {recent.options && <ArticleResults api={api} busy={busy} current={current} guest={guest} recent={recent}
+          task={task} update={update} />}
+        <p>请在 5 分钟内打开本次搜索的公开文章。没有可选链接时请手动打开。示范与试跑仅检查版式和作品编号。请避开登录、私信、支付等页面。</p>
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={() => inspect('teach')} size="sm" variant="outline">{state.rule ? '重新示范正文' : '识别当前文章'}</Button>
           {state.rule && !state.blocked && !candidate && (

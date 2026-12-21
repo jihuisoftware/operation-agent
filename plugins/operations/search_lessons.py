@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
-from . import article_lessons, article_versions
+from . import article_lessons, article_navigation, article_versions
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -215,6 +215,8 @@ def _action(body):
         if body["reason"] not in quality.STOP_REASONS:
             raise ValueError("未知的中断原因")
         extra.add("reason")
+    if action == "finish" and "links" in body:
+        extra.add("links")
     if action in ("article_begin", "article_byline_begin") and "guard_version" in body:
         if type(body["guard_version"]) is not int or body["guard_version"] != 1:
             raise ValueError("请更新正文教学后重新确认")
@@ -255,6 +257,8 @@ def request(store, body):
             else:
                 changed, rejected = _change(store, db, body, lesson, window, key)
                 revision += int(changed)
+                if action == "finish" and "links" in body:
+                    response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin)
             if action == "suggest":
                 response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
             if action != "article_history":
