@@ -44,6 +44,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
     command, reports, notices, cancellations = None, [], [], []
     heartbeat_topics = []
+    writers = {}
     for topic in rotation.ordered(topics, previous):
         scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
         label = topic['business_name'] + ' / ' + topic['name']
@@ -54,7 +55,11 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             store = directory.store(topic["business_id"], topic["id"])
             if store.scope["run_epoch"] != epoch or store.scope["account"] != account:
                 continue
-            report, events, pending = _refresh(store, worker, wake_only, cancellations)
+            report, events, pending, writer = _refresh(store, worker, wake_only, cancellations)
+            if writer:
+                writers[(topic["id"], writer["worker"], writer["id"])] = {
+                    "scope": scope, "kind": writer["kind"], "action_id": writer["action_id"], "epoch": epoch,
+                }
             if pending and not command:
                 claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
                                       read_endpoint=endpoint, turn=turn)
@@ -72,7 +77,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
     with directory.connection() as db:
         db.execute("BEGIN")
         execution_block = account_block(db, account) if topics else None
-        write_status = {"write_block": writes.busy_reason(db, account, worker)} if write_protocol else {}
+        write_status = writes.busy_status(directory, db, account, worker, endpoint, writers) if write_protocol else {}
     return {**({"read_endpoint": endpoint} if endpoint else {}), **write_status,
             'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
@@ -91,13 +96,13 @@ def _refresh(store, worker, wake_only, cancellations):
         report = dict(row) if row else None
         events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
             "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
-        pending = rotation.remember(store, db, report, events)
+        pending, writer = rotation.remember(store, db, report, events)
         # Board receipt lookup may open another reader. Publish the heartbeat first.
         db.commit()
         db.execute("BEGIN")
         changed = kanban_receipts.changed(db)
     kanban_receipts.sync(store, changed)
-    return report, events, pending
+    return report, events, pending, writer
 
 
 def takeover(store, db, worker, active):

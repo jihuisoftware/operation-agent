@@ -72,6 +72,58 @@ def test_operator_stops_only_the_unarmed_publish(topic, monkeypatch):
         topic.acknowledge(command["id"], "web", {"state": "submitted"}, write_attempt=command["write_attempt"])
 
 
+def test_another_topic_can_locate_a_lost_publication_but_must_return_to_the_original_to_stop_it(topic, monkeypatch):
+    from plugins.operations.dashboard.workspace_api import selection
+    from plugins.operations.execution import lost_window
+
+    directory = topic.workspace
+    original = {"business_id": topic.scope["business_id"], "topic_id": topic.scope["id"]}
+    sibling = directory.create("其他主题", business=original["business_id"])
+    selection(sibling)
+    command = writes.poll(topic)["command"]
+    action = topic.command(command["id"])["action_id"]
+    replacement(topic, monkeypatch)
+    account = topic.scope["account"]
+    for _ in range(2):
+        reply = workspace_broker.poll(directory, account, "replacement", True, read_protocol=2, write_protocol=1)
+        assert reply["write_owner"] == {"scope": original, "kind": "publish", "action_id": action,
+                                        "epoch": topic.scope["run_epoch"]}
+        assert reply["write_block"] and not reply["command"]
+    assert not action_details.detail(topic, action)["lost_window"]["review"]
+    assert "write_owner" not in workspace_broker.poll(directory, account, "legacy", True)
+    assert "write_owner" not in workspace_broker.poll(directory, account, "wake", True, wake_only=True,
+                                                       read_protocol=2, write_protocol=1)
+    selection(original)
+    review = action_details.detail(topic, action)["lost_window"]["review"]
+    assert review and lost_window.stop(topic, action, {"review": review})
+    freed = writes.poll(topic, "replacement")
+    assert not freed["write_block"] and "write_owner" not in freed
+
+
+def test_write_reference_is_only_for_the_current_lease_and_never_contains_comment_text(claimed):
+    store, identity, command = claimed
+    assert "write_owner" not in writes.poll(store)
+    seen = writes.poll(store, "other")
+    assert seen["write_owner"] == {"scope": command["scope"], "kind": "comment", "action_id": identity,
+                                   "epoch": store.scope["run_epoch"]}
+    with store.workspace.connection() as db:
+        db.execute("UPDATE account_leases SET command_id='replaced'")
+    stale = writes.poll(store, "other")
+    assert stale["write_block"] and "write_owner" not in stale
+
+
+def test_busy_account_check_has_no_action_link(topic):
+    from plugins.operations import service
+
+    with topic.connection() as db:
+        action = db.execute("SELECT id FROM actions WHERE state='queued'").fetchone()[0]
+    service.cancel_action(topic, action)
+    key = topic.enqueue("account", {})
+    assert writes.poll(topic)["command"]["id"] == key
+    other = writes.poll(topic, "other")
+    assert other["write_block"] and "write_owner" not in other
+
+
 def test_older_stop_history_cannot_hide_a_later_interruption(topic, monkeypatch):
     from plugins.operations.execution import lost_window
 

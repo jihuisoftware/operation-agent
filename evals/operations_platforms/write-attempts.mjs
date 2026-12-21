@@ -100,8 +100,23 @@ with TestClient(app) as api:
                 assert original.status_code==200 and [r['id'] for r in original.json()['actions']]==[action]
             print(json.dumps(notice))
         elif 'detail' in request:
-            from plugins.operations.action_details import detail
-            print(json.dumps(detail(Workspaces().store(),action)))
+            params=dict(business_id=scope['business_id'],topic_id=scope['id'])
+            reply=api.get('/actions/'+action+'/detail',params=params)
+            assert reply.status_code==200,reply.text
+            print(json.dumps(reply.json()))
+        elif 'sibling' in request:
+            selection=store.workspace.create("另一个主题",business=scope["business_id"])
+            assert api.put("/workspaces/selection",json=selection).status_code==200
+            print(json.dumps(selection))
+        elif 'locate' in request:
+            owner=request["locate"]
+            params=owner["scope"]
+            assert api.put("/workspaces/selection",json=params).status_code==200
+            path="/library/interactions" if comment else "/library/content"
+            reply=api.get(path,params=dict(params,compact=True,record=owner["action_id"],
+                          filter="comment" if comment else "published"))
+            assert reply.status_code==200,reply.text
+            print(json.dumps([row['id'] for row in reply.json()['actions']]))
         elif 'fresh_comment' in request and comment:
             store=Workspaces().store()
             action=store.reserve_action(dict(proposal,target='note:'+'b'*24),1)
@@ -596,12 +611,17 @@ async function stopPreparation({ command, execution, worker, guest, send, receiv
     command.payload.comment_baseline = prepared.comment_baseline
   }
   assert.ok(!(await send({detail:true})).lost_window)
+  const sibling = await send({sibling:true})
   await delay(16000)
   const poll = { path:'/workspaces/worker/poll',
     body:{account_id:account, worker:'replacement', read_protocol:2, write_protocol:1} }
   const [status, held] = await send(poll)
   assert.equal(status, 200)
   assert.ok(held.write_block && !held.command)
+  assert.notEqual(held.write_owner.scope.topic_id, sibling.topic_id)
+  assert.deepEqual(held.write_owner,{kind,scope:command.scope,action_id:action,epoch:command.payload.run_epoch})
+  assert.equal((await send({detail:true})).lost_window.review,null)
+  assert.deepEqual(await send({locate:held.write_owner}),[action])
   const lost = (await send({detail:true})).lost_window
   assert.equal(lost.fence, command.write_attempt.fence)
   const stop = {path:'/actions/' + action + '/stop-preparation', body:{review:lost.review}}
@@ -619,9 +639,9 @@ async function stopPreparation({ command, execution, worker, guest, send, receiv
   assert.deepEqual(receiver.events, [])
   const [code, after] = await send(poll)
   assert.equal(code, 200)
-  assert.ok(!after.write_block && !after.command)
+  assert.ok(!after.write_block && !after.command && !after.write_owner)
   assert.deepEqual(await send({inspect:true}), {state:'blocked', permits:0, receipts:0, charges:1, active:0, writes:1})
-  console.log(kind, 'stopped before permit, original worker denied, no click, new claim or additional charge')
+  console.log(kind, 'located original from sibling topic, stopped before permit, original worker denied, no click, new claim or additional charge')
 }
 
 async function commentRace({ command, execution, worker, guest, send, receiver, loss, account }) {

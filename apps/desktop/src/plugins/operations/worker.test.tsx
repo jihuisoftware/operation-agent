@@ -11,7 +11,8 @@ import { SearchLesson } from './search-lesson'
 import { $operationsBrowserActivity, $showOperationsBrowser } from './state'
 import type { Guest } from './types'
 import { OperationsWorker } from './worker'
-import { $workspaceBrowser, $workspaces, chooseScope, loadWorkspaces, ownerKey } from './workspace-state'
+import { $pendingLeave, discardAndContinue } from './workspace-navigation'
+import { $workspaceBrowser, $workspaceDirty, $workspaces, chooseScope, loadWorkspaces, ownerKey } from './workspace-state'
 
 const workerOwner = { connectionId: 'local', profile: 'one', account_id: 'account', business_id: 'b', topic_id: 't' }
 const catalog = { businesses: [{ id: 'b', name: '业务', account: 'account', archived: 0 }], topics: [{ id: 't', business_id: 'b', name: '主题', archived: 0 }], accounts: [{ id: 'account', identity: '' }] }
@@ -28,6 +29,7 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
     host: {
       state: { requestOwner, gateway: atom('open') },
       activeConnectionId: () => requestOwner.get().connectionId,
+      navigate: vi.fn(),
       notify: vi.fn(),
       openWorkspace: vi.fn(() => vi.fn()),
       revealPane: vi.fn(),
@@ -57,11 +59,102 @@ afterEach(() => {
   gateway.set('open')
   $workspaces.set({})
   $workspaceBrowser.set({})
+  $workspaceDirty.set({})
+  $pendingLeave.set(null)
   $loginRequest.set(null)
   $showOperationsBrowser.set(false)
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=comment']])(
+  'locates the exact %s action in a sibling topic and drops a deferred link after the lease ends', async (kind, path) => {
+    vi.useFakeTimers()
+    const scope = { business_id: 'b', topic_id: 'other' }
+    const id = 'a'.repeat(64)
+
+    const state = { ...catalog, current_business_id: 'b', run_epoch: 3,
+      topics: [...catalog.topics, { id: 'other', business_id: 'b', name: '书店', archived: 0 }] }
+
+    let held = true
+
+    const rest = vi.fn(async (url: string) => {
+      if (url === '/workspaces') { return state }
+
+      if (url !== '/workspaces/worker/poll') { return {} }
+
+      return { command: null, read_endpoint: { id: 'ep', generation: 1, ready: true },
+        write_block: held ? '该账号由其他终端占用，等待原任务结束' : '',
+        write_owner: held ? {scope, kind, action_id: id, epoch: 3} : undefined }
+    })
+
+    render(<OperationsWorker ctx={{rest} as unknown as PluginContext} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+      $showOperationsBrowser.set(true)
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    const button = screen.getByRole('button', {name: '查看占用任务'})
+    expect(screen.getByText(/书店/)).toBeTruthy()
+    expect(host.navigate).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(host.navigate).toHaveBeenCalledExactlyOnceWith(path + '&record=' + id + '&business_id=b&topic_id=other')
+    act(() => $workspaceDirty.set({[ownerKey(workerOwner)]: 'draft-1'}))
+    fireEvent.click(button)
+    expect($pendingLeave.get()).toBeTruthy()
+    held = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    expect(screen.queryByRole('button', {name:'查看占用任务'})).toBeNull()
+    expect($pendingLeave.get()).toBeNull()
+    act(() => discardAndContinue())
+    expect($workspaceDirty.get()[ownerKey(workerOwner)]).toBe('draft-1')
+    expect(host.navigate).toHaveBeenCalledTimes(1)
+    expect(executeBrowser).not.toHaveBeenCalled()
+  })
+
+it('hides references outside the current business, generation and action route', async () => {
+  vi.useFakeTimers()
+  const valid = { scope: {business_id:'b', topic_id:'t'}, kind:'publish', action_id:'b'.repeat(64), epoch: 8 }
+
+  const state = { ...catalog, current_business_id:'b', run_epoch:8,
+    topics: [...catalog.topics, {id:'retired', business_id:'b', name:'已归档主题', archived:1}] }
+
+  let link = valid
+
+  const rest = vi.fn(async (url: string) => {
+    if (url === '/workspaces') { return state }
+
+    return url === '/workspaces/worker/poll' ? {
+      command:null, read_endpoint:{id:'ep', generation:2, ready:true},
+      write_block:'该账号由其他终端占用，等待原任务结束', write_owner:link
+    } : {}
+  })
+
+  render(<OperationsWorker ctx={{rest} as unknown as PluginContext} />)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1)
+    $showOperationsBrowser.set(true)
+    await vi.advanceTimersByTimeAsync(2100)
+  })
+
+  const button = () => screen.queryByRole('button', {name:'查看占用任务'})
+  expect(button()).toBeTruthy()
+
+  for (const invalid of [{...valid, epoch:7}, {...valid, scope:{business_id:'other',topic_id:'t'}},
+    {...valid, scope:{business_id:'b',topic_id:'retired'}}, {...valid, scope:{business_id:'b',topic_id:'missing'}},
+    {...valid,kind:'dm'}, {...valid,action_id:'a&record=b'}]) {
+    link = invalid
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    expect(button()).toBeNull()
+  }
+
+  link = valid
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(button()).toBeTruthy()
+  act(() => gateway.set('closed'))
+  expect(button()).toBeNull()
+  expect(host.navigate).not.toHaveBeenCalled()
 })
 
 it('takes over before returning from the creator page and keeps the same account guest for home navigation', async () => {

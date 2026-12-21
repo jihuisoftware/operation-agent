@@ -64,16 +64,40 @@ def negotiate(db, endpoint, version):
     return endpoint
 
 
-def busy_reason(db, account, worker):
-    lease = db.execute("SELECT worker FROM account_leases WHERE account_id=? AND expires>?",
+def _visible_owner(directory, db, account, endpoint, owner):
+    from ..business_run import current
+
+    if not owner or not endpoint or not endpoint["ready"]:
+        return False
+    scope = owner["scope"]
+    if current(directory, db) != (scope["business_id"], owner["epoch"]):
+        return False
+    now = time.time()
+    return db.execute("""SELECT 1 FROM topics t JOIN businesses b ON b.id=t.business_id
+                         JOIN read_endpoints e ON e.business=b.id AND e.account=b.account
+                         WHERE t.id=? AND b.id=? AND b.account=? AND t.archived=0 AND b.archived=0
+                           AND b.paused=0 AND e.id=? AND e.generation=? AND e.epoch=? AND e.ready=1
+                           AND e.seen>? AND e.seen<=?""",
+                      (scope["topic_id"], scope["business_id"], account, endpoint["id"],
+                       endpoint["generation"], owner["epoch"], now - HEARTBEAT_SECONDS, now)).fetchone() is not None
+
+
+def busy_status(directory, db, account, worker, endpoint, writers):
+    lease = db.execute("SELECT worker,topic_id,command_id FROM account_leases WHERE account_id=? AND expires>?",
                        (account, time.time())).fetchone()
     if lease and lease["worker"] != worker:
-        return "该账号由其他终端占用，等待原任务结束"
+        result = {"write_block": "该账号由其他终端占用，等待原任务结束"}
+        # Recheck the exact lease in the final directory snapshot, after all
+        # topic transactions. A write may have settled or moved in between.
+        owner = writers.get((lease["topic_id"], lease["worker"], lease["command_id"]))
+        if _visible_owner(directory, db, account, endpoint, owner):
+            result["write_owner"] = owner
+        return result
     if db.execute("""SELECT 1 FROM principal_leases l JOIN accounts a ON a.identity=l.principal
                   WHERE a.id=? AND l.platform='xiaohongshu' AND l.worker!=? AND l.expires>?""",
                   (account, worker, time.time())).fetchone():
-        return "该平台实际账号由其他终端占用，等待原任务结束"
-    return ""
+        return {"write_block": "该平台实际账号由其他终端占用，等待原任务结束"}
+    return {"write_block": ""}
 
 
 def available(store, db, worker, endpoint, intent, payload):

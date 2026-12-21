@@ -22,7 +22,7 @@ import { usePlatformLogin } from './use-platform-login'
 import { useWebTakeover, type WebControlState } from './use-web-takeover'
 import { useWorkerDiagnostics } from './use-worker-diagnostics'
 import { WorkerBoundary } from './worker-boundary'
-import { AccountViewHeader } from './workspace-browser-header'
+import { AccountViewHeader, currentWriter, type WriteOwner } from './workspace-browser-header'
 import { recordAction } from './workspace-notices'
 import { $workspaceBrowser, $workspaces, loadWorkspaces, type OperationScope, ownerKey, scopePath } from './workspace-state'
 import { currentWrite, withAttempt } from './write-session'
@@ -77,6 +77,7 @@ function Worker({
 }) {
   const [status, setStatus] = useState('等待连接')
   const [taskLabel, setTaskLabel] = useState('')
+  const [writer, setWriter] = useState<WriteOwner>()
   const container = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
   const execution = useRef<ActiveBrowserExecution>({ pending: null })
@@ -193,6 +194,7 @@ function Worker({
       const result = await api<{
         read_endpoint?: ReadEndpoint
         write_block?: string
+        write_owner?: WriteOwner
         heartbeat_topics?: string[]
         command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
         takeover?: WebControlState
@@ -251,9 +253,10 @@ function Worker({
       execution.current.context?.cancel(result.cancel_commands)
 
       if (!active && !result.takeover?.held) {
+        setWriter(previous => key && result.write_block && !result.command ? currentWriter(previous, result.write_owner) : undefined)
         setStatus(previous => result.write_block || (previous === '等待连接' || previous.includes('由其他终端占用')
           ? '执行窗口已连接，等待任务' : previous))
-      }
+      } else { setWriter(undefined) }
 
       return result
     }
@@ -308,6 +311,7 @@ function Worker({
         if (ownsPoll && ownsRoute()) {
           power.heartbeat(revision, sentAt, false)
           setLesson(undefined)
+          setWriter(undefined)
         }
 
         if (ownsRoute()) {
@@ -357,7 +361,7 @@ function Worker({
       ref={surface}
       style={browserDockStyle(visible)}
     >
-      <AccountViewHeader scope={scope} taskLabel={taskLabel} />
+      <AccountViewHeader scope={scope} taskLabel={taskLabel} windowKey={lessonKey} writer={visible ? writer : undefined} />
       {visible && <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />}
       <PlatformPageFrame name="小红书" visible={visible && pages.active === 'xiaohongshu'}>
         <BrowserToolbar

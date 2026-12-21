@@ -298,7 +298,8 @@ def test_same_principal_lease_blocks_another_slot_even_if_its_own_slot_is_idle(t
         db.execute("INSERT INTO accounts(id,identity) VALUES ('other','me')")
         db.execute("""INSERT INTO principal_leases(platform,principal,account,topic,worker,command_id,expires)
                       VALUES ('xiaohongshu','me','other','old-topic','other-worker','existing',?)""", (time.time() + 90,))
-    assert "占用" in poll(topic)["write_block"]
+    blocked = poll(topic)
+    assert "占用" in blocked["write_block"] and "write_owner" not in blocked
     assert poll(topic)["command"] is None
     with topic.workspace.connection() as db:
         db.execute("UPDATE principal_leases SET expires=0")
