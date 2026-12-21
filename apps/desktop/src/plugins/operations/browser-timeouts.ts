@@ -7,6 +7,18 @@ export const BACKEND_MS = 30_000
 export const READINESS_MS = 90_000
 export const LOGIN_MS = 45_000
 
+/** Bound a read without scheduling further work when the guest replies late. */
+export async function boundedRead<T>(operation: () => Promise<T>, timeoutMs: number, timeout: () => Error): Promise<T> {
+  if (timeoutMs <= 0) { throw timeout() }
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    return await Promise.race([Promise.resolve().then(operation), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(timeout()), timeoutMs)
+    })])
+  } finally { clearTimeout(timer) }
+}
+
 export function workerRequestTimeout(path: string) {
   if (path === '/worker/publish-decision') { return 360_000 }
 

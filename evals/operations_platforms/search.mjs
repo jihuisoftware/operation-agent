@@ -75,8 +75,28 @@ try {
       getURL: () => page.url(),
       loadURL: async url => {
         await page.goto(url)
-        if (loading) await page.evaluate(() => {
+        if (loading) await page.evaluate(mode => {
           const root = document.querySelector('main')
+          if (mode === 'shell') {
+            const content = root.innerHTML
+            root.innerHTML = '<div></div>'
+            setTimeout(() => { root.innerHTML = content }, 720)
+            return
+          }
+          if (mode === 'unmarked') {
+            window.staleReads = 0
+            const link = root.querySelector('a[href="/post/coffee"]')
+            const get = link.getAttribute.bind(link)
+            link.setAttribute('href', '/post/previous')
+            link.getAttribute = name => {
+              const value = get(name)
+              if (name === 'href' && value !== '/post/coffee') window.staleReads++
+              return value
+            }
+            setTimeout(() => link.setAttribute('href', '/post/intermediate'), 160)
+            setTimeout(() => link.setAttribute('href', '/post/coffee'), 430)
+            return
+          }
           root.setAttribute('aria-busy', 'true')
           window.finalList = root.innerHTML
           root.innerHTML = '<article><a href="/post/previous">旧查询</a></article>'
@@ -87,7 +107,7 @@ try {
             if (name === 'href') window.staleReads++
             return get(name)
           }
-        })
+        }, loading)
       },
       executeJavaScript: async code => {
         reads++
@@ -170,8 +190,12 @@ try {
     assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])
     assert.equal(await page.evaluate(() => window.staleReads), 0)
     // A different ad beside the same organic result cannot earn a second pass.
+    loading = 'unmarked'
     await assert.rejects(service.search(rule, '咖啡'), /试跑结果与第一次相同/)
+    assert.equal(await page.evaluate(() => window.staleReads), 0)
+    loading = 'shell'
     await assert.rejects(service.search(rule, '没有'), /试跑没有找到结果/)
+    loading = ''
     assert.equal((await service.api('status')).passes, 1)
     const timeout = fixture === fixtures[0]
     if (timeout) {

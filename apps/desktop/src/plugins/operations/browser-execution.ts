@@ -1,3 +1,4 @@
+import { boundedRead } from './browser-timeouts'
 import { WaitDiagnostics } from './browser-wait-diagnostics'
 import { diagnosticPlatform, LoginDiagnostics } from './login-diagnostics'
 import type { LoginObservation } from './login-state'
@@ -182,11 +183,6 @@ export async function evidenceDeadline<T>(operation: () => Promise<T>, expires: 
   const remaining = Number.isFinite(expires) ? expires * 1000 - Date.now() : timeoutMs
 
   if (remaining <= 0) { throw new BrowserExecutionError('任务已到期，停止取证', 'COMMAND_EXPIRED') }
-  let timer: ReturnType<typeof setTimeout> | undefined
 
-  try {
-    return await Promise.race([Promise.resolve().then(operation), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new BrowserExecutionError('网页取证超时', 'BROWSER_UNAVAILABLE')), Math.min(timeoutMs, remaining))
-    })])
-  } finally { clearTimeout(timer) }
+  return boundedRead(operation, Math.min(timeoutMs, remaining), () => new BrowserExecutionError('网页取证超时', 'BROWSER_UNAVAILABLE'))
 }

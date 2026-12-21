@@ -359,7 +359,7 @@ it('waits for the final list and obtains fresh observation permission before rea
     document.querySelector('main')!.setAttribute('aria-busy', 'true')
   })
   page.executeJavaScript.mockImplementation(async (code: string) => {
-    const result = (0, eval)(code)
+    const result = await (0, eval)(code)
 
     if (pending) {
       seen.push(result)
@@ -377,6 +377,89 @@ it('waits for the final list and obtains fresh observation permission before rea
   expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(['navigate', 'ready', 'observe'])
   expect(seen.slice(0, -1)).toEqual([true, false])
   expect(page.loadURL).toHaveBeenCalledTimes(1)
+})
+
+it.each(['links', 'main', 'churn', 'abort'])('waits for unmarked result updates before requesting IDs on %s', async kind => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const controller = new AbortController()
+  const read = vi.fn()
+  vi.useFakeTimers()
+
+  try {
+    page.loadURL.mockImplementationOnce(async url => {
+      page.open(url)
+      const link = document.querySelector('a')!
+      const get = link.getAttribute.bind(link)
+      vi.spyOn(link, 'getAttribute').mockImplementation(name => {
+        if (name === 'href') { read(get(name)) }
+
+        return get(name)
+      })
+
+      if (kind === 'abort') { setTimeout(() => controller.abort(), 90) }
+      else if (kind === 'churn') {
+        let change = 0
+        setInterval(() => link.setAttribute('href', '/post/item' + ++change), 90)
+      } else {
+        setTimeout(() => link.setAttribute('href', '/post/intermediate'), 160)
+        setTimeout(() => {
+          if (kind === 'links') { link.setAttribute('href', '/post/final') }
+          else { document.body.innerHTML = '<main><article><a href="/post/final">新结果</a></article></main>' }
+        }, 430)
+      }
+    })
+    const task = replaySearch({ ...page, waitForResults: true, signal: controller.signal }, rule, '咖啡')
+    const stopped = kind === 'abort' || kind === 'churn'
+
+    const check = stopped
+      ? expect(task).rejects.toMatchObject({ reason: kind === 'abort' ? 'blocked' : 'failed' })
+      : expect(task).resolves.toMatchObject({ ids: ['post_final'] })
+
+    await vi.advanceTimersByTimeAsync(3200)
+    await check
+    expect(read.mock.calls.flat()).toEqual(kind === 'links' ? ['/post/final'] : [])
+    expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(stopped ? ['navigate', 'ready'] : ['navigate', 'ready', 'observe'])
+    expect(page.loadURL).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['shell', 'unsupported', 'unresponsive'])('bounds readiness checks before judging an unmarked %s page', async kind => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  vi.useFakeTimers()
+
+  try {
+    page.loadURL.mockImplementationOnce(async url => {
+      page.open(url)
+      const root = document.querySelector('main')!
+      root.innerHTML = '<div></div>'
+
+      if (kind === 'shell') {
+        setTimeout(() => { root.innerHTML = '<article><a href="/post/mounted">结果</a></article>' }, 720)
+      }
+
+      if (kind === 'unresponsive') {
+        page.executeJavaScript.mockImplementationOnce(() => new Promise(() => {}))
+      }
+    })
+    const task = replaySearch({ ...page, waitForResults: true }, rule, '咖啡')
+
+    const check = kind === 'shell'
+      ? expect(task).resolves.toMatchObject({ ids: ['post_mounted'] })
+      : expect(task).rejects.toMatchObject({ reason: kind === 'unsupported' ? 'ambiguous' : 'failed' })
+
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(page.authorize.mock.calls.map(([phase]) => phase)).toEqual(kind === 'unresponsive'
+      ? ['navigate', 'ready'] : ['navigate', 'ready', 'observe'])
+    await check
+    expect(page.loadURL).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it.each(['reload', 'private', 'abort', 'method', 'timeout'])('stops before accessing links on %s while loading', async kind => {
