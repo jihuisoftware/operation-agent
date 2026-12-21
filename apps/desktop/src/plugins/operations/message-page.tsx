@@ -490,7 +490,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
+                      { phone_edited:'收到手机实际回复摘要',phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
                         phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string

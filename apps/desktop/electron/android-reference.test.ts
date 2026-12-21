@@ -21,13 +21,21 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }) }
 })
 
+function editedResponse(action: string) {
+  if (action === 'reply_review') {return {check:hash('review'),phone:1,sequence:6}}
+
+  if (action === 'receive') {throw new Error('lost acknowledgement')}
+
+  return {state:'accepted',phone:1,sequence:6}
+}
+
 async function fixture(article = false) {
   const dir = mkdtempSync(path.join(tmpdir(), 'phone-reference-'))
   dirs.push(dir)
 
   const state = {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
-    event: randomUUID() as string, comment: 'original', active: true, queries: 0,
+    event: randomUUID() as string, comment: 'original', active: true, queries: 0, edited: '',
     preview: 'ready', writes: 0, lostDraft: false, match: true,
     mark: '2.shorten', lostFeedback: false, trial: false, reply: false, receipts: false, recorded: false,
     counters: '0.x.14', shared: Date.now(),
@@ -104,7 +112,10 @@ async function fixture(article = false) {
 
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/current') {
       state.queries++
-      const result = Buffer.from('Row: 0 reference=v1.' + state.event + '.' + state.login + '.post.' + state.comment)
+      const data = [state.edited ? 'v2' : 'v1',state.event,state.login,'post',state.comment]
+
+      if (state.edited) {data.push(state.edited)}
+      const result = Buffer.from('Row: 0 reference=' + data.join('.'))
       buffers.push(result)
 
       return result
@@ -146,6 +157,8 @@ async function fixture(article = false) {
     if (article && request.body?.action === 'prepare') { return { review: reviewKey, binding: 'e'.repeat(64), origin, route: state.expectedRoute, topic: '读书' } }
 
     if (request.body?.action === 'prepare') { return { review: reviewKey, principal: 'owner', version: 3 } }
+
+    if (request.body?.reply_digest) {return editedResponse(request.body.action)}
 
     return article && state.version === '4' ? { state: 'linked', phone: 2, sequence: 8 } : { state: 'linked' }
   })
@@ -596,6 +609,36 @@ it('does not accept identifiers, endpoints or reference text over the USB render
   for (const extra of [{ post: 'p' }, { comment: 'c' }, { uri: 'custom' }, { data: 'payload' }, { scope: { ...scope, principal: 'x' } }]) {
     expect(usbRequest({ ...request, ...extra })).toBeNull()
   }
+})
+
+it.each(['accepted','cancel','change','old','old-backend'])('checks an actual phone reply only with explicit approval on %s', async kind => {
+  const {state,dispatch,receive,confirmReference} = await fixture()
+  Object.assign(state,{version:kind === 'old' ? '8' : '9',edited:hash('posted')})
+
+  if (kind === 'old-backend') {
+    dispatch.mockResolvedValueOnce({review:reviewKey,principal:'owner',version:3,numbered:true}).mockResolvedValueOnce(null)
+  }
+
+  confirmReference.mockImplementation(async review => {
+    if (!review.post) {return true}
+    expect(review.compare).toBe(true)
+
+    if (kind === 'change') {state.edited = hash('changed')}
+
+    return kind !== 'cancel'
+  })
+  const result = await receive()
+  const actions = dispatch.mock.calls.map(([r]) => r.body.action)
+
+  if (kind === 'accepted') {
+    expect(result).toMatchObject({kind:'reference',message:expect.stringContaining('只读核对')})
+    expect(actions).toEqual(['prepare','reply_review','receive','receipt'])
+    expect(dispatch.mock.calls[2][0].body).toMatchObject({reply_digest:state.edited,check:hash('review')})
+  } else {
+    expect(actions).not.toContain('receive')
+  }
+
+  expect(JSON.stringify(confirmReference.mock.calls)).not.toContain(hash('posted'))
 })
 
 it('verifies the app before reading, prompts before recording and sends only typed identifiers to the owning profile', async () => {

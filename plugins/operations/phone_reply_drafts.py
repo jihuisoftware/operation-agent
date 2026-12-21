@@ -23,6 +23,8 @@ def bind(row, event):
 
 
 def assignment_view(store, db, row, event, version):
+    if event.get("event") == "phone_edited":
+        return {"can_return": now() >= event.get("reserved", 0) + 120, "edited": True}
     if event.get("event") != "phone_preview":
         return {"preview_available": bool(_material(store, db, row, version))}
     # The phone can still accept or display the original bytes after a lost response.

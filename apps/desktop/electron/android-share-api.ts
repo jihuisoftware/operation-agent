@@ -33,7 +33,7 @@ export function phoneShareApi(ctx: PhoneAppContext, dispatch: DeviceDispatch, ki
   const base = { account: scope.account, epoch: scope.epoch }
   let review: string | undefined
 
-  async function post(action: 'prepare' | 'receive' | 'receipt', payload: Record<string, unknown>) {
+  async function post(action: 'prepare' | 'receive' | 'receipt' | 'reply_review', payload: Record<string, unknown>) {
     const body = { ...payload, ...fields, ...base, action }
     ctx.check()
     const result = await dispatch({ path, method: 'POST', profile, body, timeoutMs: 5000 }, 'local').catch(() => null)
@@ -43,6 +43,11 @@ export function phoneShareApi(ctx: PhoneAppContext, dispatch: DeviceDispatch, ki
   }
 
   return {
+    async reviewReply(payload: Record<string, unknown>) {
+      const result = await post('reply_review', {...payload,review:phoneReview(review)})
+
+      return phoneReview(result && typeof result === 'object' && 'check' in result ? result.check : undefined)
+    },
     async prepare() {
       const result = await post('prepare', {})
 

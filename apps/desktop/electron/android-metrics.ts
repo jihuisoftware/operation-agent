@@ -68,8 +68,8 @@ export async function phoneMetrics(ctx: PhoneAppContext): Promise<UsbReply> {
   if (!dispatch || !confirmMetrics) { throw new UsbError(invalid) }
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['3', '4', '5', '6', '7', '8'].includes(initial.app.version)) {
-    throw new UsbError('请在手机前台打开第 3 至 8 版「营运收件」并允许核对作品计数。')
+  if (initial.app.package !== 'org.operations.inbox' || !['3', '4', '5', '6', '7', '8', '9'].includes(initial.app.version)) {
+    throw new UsbError('请在手机前台打开第 3 至 9 版「营运收件」并允许核对作品计数。')
   }
 
   const review = { phone: phone.name, digest: initial.app.digest, pin: ctx.trust.digest !== initial.app.digest }

@@ -185,15 +185,16 @@ export async function confirmReference(win: BrowserWindow, profile: string, revi
 
   const response = await dialog.showMessageBox(win, {
     signal, type: 'question', title: '小红书公开评论',
-    message: saving ? '将这条线索登记到电脑？' : '读取手机上主动展示的收件线索？',
+    message: review.compare ? '用手机提供的摘要只读核对已发出的回复？' : saving ? '将这条线索登记到电脑？' : '读取手机上主动展示的收件线索？',
     detail: [
       review.phone + ' · 配置 ' + profile, '收件账号 ' + review.principal,
       ...(saving ? ['笔记编号 ' + review.post, '评论编号 ' + (review.comment || '未提供，需人工核对'),
-        '编号将保存在本地业务库。手机提供的线索不会触发回复或代替网页原通知。']
-        : ['仅读取「营运收件」中本次展示的编号，不读取通知栏、正文或私信。']),
+        review.compare ? '将在网页打开原通知，用摘要核对本账号的回复。匹配后办结，无法确认时继续由手机接手。不会发送评论。' :
+          '编号将保存在本地业务库。手机提供的线索不会触发回复或代替网页原通知。']
+        : ['仅读取「营运收件」中本次展示的编号和可选的已发回复摘要，不读取通知栏、正文或私信。']),
       ...(review.pin ? ['请在下一步选择可信的本地「营运收件」APK，以核对安装包。'] : [])
     ].join('\n'),
-    buttons: ['取消', saving ? '登记线索' : '读取一次'], defaultId: 0, cancelId: 0, noLink: true
+    buttons: ['取消', review.compare ? '确认只读核对' : saving ? '登记线索' : '读取一次'], defaultId: 0, cancelId: 0, noLink: true
   })
 
   if (response.response !== 1 || signal.aborted) { return false }

@@ -191,6 +191,12 @@ T02、T07 和 T15 的[跨端核验](../../evals/operations_platforms/notificatio
 
 [接口回归](../../tests/plugins/test_operations_phone_reply_checks.py)覆盖并发重复请求、来源撤回、领取前切换主题、旧执行器与迟到回执、资料迁移防重。[页面用例](../../apps/desktop/src/plugins/operations/reviewed-notification-page.test.ts)检查原作者、原笔记、评论编号、回复作者、隐藏内容、加载中和重复候选。匹配只证明测试网页显示了相同的回复，不能证明由特定设备发出。第三方平台实际展示的作者及回复结构仍需单独验收。
 
+### 手机实际回复的跨端核对
+
+[两轮双机演练](../../evals/operations_platforms/android-lab/README.md#核对手机填写的实际回复)分别在人工直接接手和预览后改写时运行。第 9 版收件测试 APK 的 SHA-256 为 `b02a64cd166674200dfcbd1358d8607c9f6b11d9cc29a4aa5a50c710a095e47e`。两台 Android 11 模拟器分别分享同一评论，接手手机输入合成回复。离线 Chrome 先展示不匹配的原方案，再展示匹配的实际文字。前者保持接手，后者办结。未通过手机接口传送填写原文，核对未输入或发送评论。每轮五条登记响应丢失，均仅查询原事件。合成输入、USB 枚举、系统确认和离线通知不能代替真机与真实平台验收。
+
+[接口回归](../../tests/plugins/test_operations_phone_edited.py)覆盖非接手设备、撤回、重复事件、旧版结果、重新核对和禁发。核对只说明页面存在本账号的相同文字，不能证明发送设备。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

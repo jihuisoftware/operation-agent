@@ -16,6 +16,8 @@ const [sdk, apk] = process.argv.slice(2)
 const reportPhoneReply = process.argv.includes('--phone-reply')
 const assignPhoneReply = process.argv.includes('--assign-reply')
 const previewReply = process.argv.includes('--reply-preview')
+const editedReply = process.argv.includes('--edited-reply')
+if (editedReply) assert.ok(assignPhoneReply, 'Use an assigned test phone')
 const dropReceipt = process.argv.includes('--drop-display-receipt')
 const loseReceiptAck = process.argv.includes('--lose-display-ack')
 if (dropReceipt || loseReceiptAck) assert.ok(previewReply && dropReceipt !== loseReceiptAck, 'Use one display fault with --reply-preview')
@@ -42,12 +44,15 @@ from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard.workspace_api import scope_dependency, router as workspace
 from plugins.operations.dashboard.message_api import router
+from plugins.operations.dashboard import worker_api,browser_api
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import login_status, messages, message_review, workflow
 from plugins.operations.notification_intake import _normalize
 app = FastAPI()
 app.include_router(router, prefix='/api/plugins/operations', dependencies=[Depends(scope_dependency)])
 app.include_router(workspace, prefix='/api/plugins/operations', dependencies=[Depends(scope_dependency)])
+for routes in (worker_api.router,browser_api.router):
+    app.include_router(routes,prefix='/api/plugins/operations',dependencies=[Depends(scope_dependency)])
 store=Workspaces().store()
 scope=store.scope
 version,policy=store.policy()
@@ -83,7 +88,7 @@ with TestClient(app) as client:
             rows=messages.listing(store)["items"]
             details=[messages.detail(store,r["id"])["observations"] for r in rows]
             with store.connection() as db:
-                assert not db.execute("SELECT 1 FROM commands").fetchone()
+                assert not db.execute("SELECT 1 FROM commands WHERE json_extract(payload,'$.verify_only') IS NOT 1").fetchone()
             print(json.dumps([200,details]))
         elif "original" in req:
             reply=client.get("/api/plugins/operations/messages/"+req["original"],
@@ -92,7 +97,7 @@ with TestClient(app) as client:
         elif "closed" in req:
             row=messages.detail(store,req["closed"])
             assert row["state"]=="handled" and not row["receipt"] and not row.get("phone_reply")
-            assert sum(step["event"]=="phone_reply" for step in row["history"])==1
+            assert sum(step["event"] in ("phone_reply","phone_reply_verified") for step in row["history"])==1
             try:
                 message_review.decide(store,row["id"],dict(operation="generate",revision=row["revision"]))
             except messages.Conflict:
@@ -100,7 +105,7 @@ with TestClient(app) as client:
             else:
                 raise AssertionError("A reported phone reply was reopened")
             with store.connection() as db:
-                assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
+                assert not db.execute("SELECT 1 FROM commands WHERE json_extract(payload,'$.verify_only') IS NOT 1 UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
                 assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='reply'").fetchone()
             print(json.dumps([200,True]))
         elif "approveOnly" in req:
@@ -158,7 +163,7 @@ const caller = {
     assert.equal(connection, 'local')
     assert.ok(!JSON.stringify(req).includes(serial))
     if (peer) assert.ok(!JSON.stringify(req).includes(peer.serial))
-    assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
+    assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token|editedReply426/)
     if (req.body.action.startsWith('reply_')) {
       if (req.body.action === 'reply_prepare') {
         assert.equal(sources.size, 2)
@@ -195,7 +200,7 @@ const invoke = async (action, fields = {}) => {
   assert.notEqual(result.kind, 'error', JSON.stringify(result))
   return result
 }
-async function share(post, comment, phone = first) {
+async function share(post, comment, phone = first, actual = '') {
   const { adb, tap, controls, focus } = phone
   const link = 'https://www.xiaohongshu.com/explore/' + post + '?xsec_token=SECRET'
   await adb('shell', 'am', 'start', '-W', '-S', '-n', active + '/.ShareActivity', '-a', 'android.intent.action.SEND',
@@ -210,7 +215,18 @@ async function share(post, comment, phone = first) {
     await adb('shell', 'input', 'text', value)
     if ((await adb('shell', 'dumpsys', 'input_method')).includes('mInputShown=true')) await adb('shell', 'input', 'keyevent', 'BACK')
   }
-  await tap('允许电脑读取本条线索')
+  if (actual) {
+    await controls()
+    await tap('核对我已发出的回复')
+    await controls()
+    await tap('已发出的公开回复')
+    await adb('shell','input','text',actual)
+    if ((await adb('shell','dumpsys','input_method')).includes('mInputShown=true')) await adb('shell','input','keyevent','BACK')
+    await controls()
+    await tap('允许电脑核对回复摘要')
+    const wire = await adb('exec-out','content','query','--user','0','--uri','content://org.operations.inbox.reference/current')
+    assert.ok(!wire.includes(actual) && wire.includes('reference=v2.'))
+  } else await tap('允许电脑读取本条线索')
 }
 
 function checkLabel(response, row) {
@@ -320,6 +336,14 @@ async function checkPair(scope, ticket, web) {
     if (assignPhoneReply) {
       await assign(path, message, offer, keep, remove)
       if (previewReply) await displayReply(scope, other, message)
+      if (editedReply) {
+        const actual = 'editedReply426'
+        await share('post1','comment1',peer,actual)
+        const result = await invoke('reference',{scope,ticket:other})
+        assert.match(result.message,/只读核对/)
+        const { compareActual } = await import('./edited-reply.mjs')
+        await compareActual(root,scope,request,message,actual)
+      }
     } else {
       const report = { path, body: { action: 'record_reply', message, review: offer.review } }
       assert.deepEqual(await request(report), { state: 'handled', message })
@@ -335,14 +359,14 @@ async function checkPair(scope, ticket, web) {
   assert.notEqual(rechecked.review, review)
   assert.equal((await request({ path, body: { ...body, review: rechecked.review } })).state, 'withdrawn')
   await invoke('close', { ticket: other })
-  if (!previewReply) await peer.tap('停止并清空')
+  if (!previewReply || editedReply) await peer.tap('停止并清空')
   const remaining = (await request({ leads: true })).items
   assert.equal(remaining.length, 1)
   assert.equal(remaining[0].state, 'linked')
   assert.equal(remaining[0].id, keep.id)
   if (reportPhoneReply) {
     await request({ web })
-    if (assignPhoneReply) {
+    if (assignPhoneReply && !editedReply) {
       const message = remaining[0].message
       assert.equal(remaining[0].reply_phone, remove.phone)
       const { phone_reply: offer } = await request({ original: message })
@@ -351,9 +375,9 @@ async function checkPair(scope, ticket, web) {
       assert.deepEqual(await request(report), { state: 'handled', message })
       await request(report, 400)
     }
-    assert.equal((await request({ leads: true })).items[0].reply_state, 'phone')
+    assert.equal((await request({ leads: true })).items[0].reply_state, editedReply ? 'verified' : 'phone')
     await request({ closed: remaining[0].message })
-    console.log('Two phone sources, one operator report, repeat sync and withdrawal, zero web commands or charges')
+    console.log('Two phone sources, one result, repeat sync and withdrawal, zero write commands or charges')
   }
   checkLabel(replies[0], remaining[0])
   console.log('Two phones and one web notification, stale withdrawal blocked, rechecked and withdrawn once')
@@ -409,7 +433,7 @@ try {
     await tap('停止并清空')
     assert.equal(await adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'), 'Row: 0 reference=closed')
   }
-  receipts.verify(peer ? 4 : 3)
+  receipts.verify(editedReply ? 5 : peer ? 4 : 3)
   if (process.argv.includes('--compare')) {
     const { compare } = await import('./compare.mjs')
     await compare(root, request, scope)
@@ -420,7 +444,7 @@ try {
   for (const row of linked) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])
   assert.deepEqual(rows.filter(row => row.length <= 1).map(row => row.map(item => item.surface)),
     process.argv.includes('--compare') ? [['web'], ['web']] : [])
-  console.log('Two orders, two messages with two sources each, weak reference isolated; no action before approval.')
+  console.log('Two orders, two messages with two sources each, weak reference isolated; no write before approval.')
   for (const [comment, win] of sourcePages) {
     if (reportPhoneReply && comment === 'comment1') continue
     const { id, payload } = await request({ approve: comment })

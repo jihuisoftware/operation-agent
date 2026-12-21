@@ -19,6 +19,7 @@ function reviewTarget(payload: BrowserCommand['payload'], source: ReviewTarget['
     post: payload.item.comment_id ? payload.item.note_id : undefined,
     aliases: payload.item.notification_aliases,
     reply: payload.proposal.reply,
+    ...(payload.edited ? {edited:payload.edited} : {}),
     ...(payload.phone_check ? {original:{sender:payload.item.sender_id,text:payload.item.text,content:payload.item.content}} : {}),
     source
   }
@@ -107,8 +108,10 @@ export async function executeReviewed(
       const matched = await step('reply','verify')
       await check()
 
+      const marker = payload.edited ? 'edited_match' : 'phone_match'
+
       return matched === true
-        ? {state:'confirmed',submitted:false,phone_match:command.id,evidence:'原评论下的回复账号及文字一致'}
+        ? {state:'confirmed',submitted:false,[marker]:command.id,evidence:'原评论下的回复账号及文字一致'}
         : {state:'unknown',submitted:false,error:'网页尚未确认相同回复，请在手机核对，勿重复发送'}
     }
 

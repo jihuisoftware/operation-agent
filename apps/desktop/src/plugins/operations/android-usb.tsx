@@ -401,7 +401,7 @@ function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, p
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>
-        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 8 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
+        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 9 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
         <p>在手机上点「允许电脑核对作品计数」。仅关联当前主题已核对的原帖，分享值单独展示，不计入网页统计。</p>
         <Button disabled={!!busy} onClick={() => void perform('metrics', phone.ticket, { scope: owner })} size="sm">
           {busy === 'metrics' ? '正在核对作品计数…' : '核对本条计数'}
@@ -411,6 +411,7 @@ function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, p
         <summary className="cursor-pointer font-medium">接收手机评论线索</summary>
         <p>在手机上把小红书公开笔记长链接分享给「营运收件」，核对收件账号、笔记及评论编号，点「允许电脑读取本条线索」。首次使用需选择本地收件 APK 核验。</p>
         <p>没有评论编号的线索只供人工核对。请在「消息处理」接收网页原通知，手机线索不会自动触发回复。</p>
+        <p>在接手手机上使用第 9 版「营运收件」的「核对我已发出的回复」时，只会读取编号及实际回复摘要。在电脑确认后才打开网页核对。</p>
         <Button disabled={!!busy} onClick={() => void perform('reference', phone.ticket, { scope: owner })} size="sm">
           {busy === 'reference' ? '正在核对收件线索…' : '读取本条线索'}
         </Button>

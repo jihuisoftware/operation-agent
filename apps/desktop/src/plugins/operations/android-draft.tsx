@@ -88,7 +88,7 @@ export function AndroidReplyDraft({ctx, account, epoch, busy, send}: ReplyProps)
   if (!query) {return <Button disabled={busy} onClick={refresh} size="sm" variant="outline">预览已审核的评论回复</Button>}
 
   return <section aria-label="手机预览已审核回复" className="space-y-2">
-    <p>只处理人工审核后交给手机的公开回复。首次传送时，在接手手机的第 8 版「营运收件」打开稿件预览，点「仅预览评论回复」。</p>
+    <p>只处理人工审核后交给手机的公开回复。首次传送时，在接手手机的第 8 或 9 版「营运收件」打开稿件预览，点「仅预览评论回复」。</p>
     {error && <p role="alert">{error}</p>}
     {!items && !error && <p role="status">正在核对回复和手机…</p>}
     {items?.length === 0 && <p>暂无可预览的回复。已请求传送的回复请在原通知核对。</p>}
@@ -153,7 +153,7 @@ export function AndroidDraft({ ctx, busy, send }: Props) {
   }
 
   return <section aria-label="手机预览稿件" className="space-y-2">
-    <p>打开第 5 至 8 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。第 6 版起可标记修改建议。</p>
+    <p>打开第 5 至 9 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。第 6 版起可标记修改建议。</p>
     <p>请先核对原稿，不要传输私密信息。预览不会审核或发布。</p>
     {error && <p role="alert">未能读取待审核稿件，请刷新。</p>}
     {!page && !error && <p role="status">正在读取稿件…</p>}

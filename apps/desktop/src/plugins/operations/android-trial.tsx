@@ -96,7 +96,7 @@ export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) 
   }
 
   return <section aria-label="交接试运营样稿" className="space-y-2">
-    <p>仅限已选择人工发布的试运营平台。在第 7 或 8 版「营运收件」打开稿件预览，点「接收人工试运营样稿」。手机可将全文交给你选择的应用。</p>
+    <p>仅限已选择人工发布的试运营平台。在第 7 至 9 版「营运收件」打开稿件预览，点「接收人工试运营样稿」。手机可将全文交给你选择的应用。</p>
     {error && <p role="alert">{error}</p>}
     {!items && !error && <p role="status">正在核对试运营状态…</p>}
     {items?.length === 0 && <p>当前没有可交接的人工试运营样稿。</p>}

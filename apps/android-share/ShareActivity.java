@@ -18,6 +18,7 @@ import android.widget.TextView;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -33,7 +34,9 @@ public final class ShareActivity extends Activity {
         + "(?:article|post|item|note|story|docs|p))/[A-Za-z0-9_-]{1,80}/?");
     static ShareActivity current;
     private LinearLayout form;
-    private EditText account, post, comment;
+    private EditText account, post, comment, sent;
+    private Button compare;
+    private boolean checking;
     private TextView status, heading, help, privacy;
     private String article;
     private SharedCounts counts;
@@ -92,6 +95,17 @@ public final class ShareActivity extends Activity {
         account = field("收件账号 ID");
         post = field("笔记编号");
         comment = field("评论编号（可选）");
+        compare = button("核对我已发出的回复", () -> {
+            if (!ready() || record != null) return;
+            checking = true;
+            showMode();
+            status.setText("请填原评论编号和已发出的公开回复。停止并清空可退出。");
+        });
+        sent = field("已发出的公开回复");
+        sent.setSingleLine(false);
+        sent.setMaxLines(3);
+        sent.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        sent.setFilters(new InputFilter[]{new InputFilter.LengthFilter(501)});
         share = button("允许电脑读取本条线索", this::expose);
         button("停止并清空", this::clear);
         status = label("", 16);
@@ -152,6 +166,8 @@ public final class ShareActivity extends Activity {
         account.setVisibility(visibility);
         post.setVisibility(visibility);
         comment.setVisibility(visibility);
+        compare.setVisibility(checking ? View.GONE : visibility);
+        sent.setVisibility(checking ? View.VISIBLE : View.GONE);
         share.setText(linking ? "允许电脑核对公开文章" : "允许电脑读取本条线索");
         privacy.setText(linking
             ? "已获调试授权的电脑可以在 90 秒内读取站点及网址摘要、路径类型和本次编号。不会打开链接或读取正文。"
@@ -161,6 +177,11 @@ public final class ShareActivity extends Activity {
             help.setText(counts.preview());
             share.setText("允许电脑核对作品计数");
             privacy.setText("仅在前台开放 90 秒。已获调试授权的电脑可读取编号、计数、时间和本次事件编号。不会打开链接或传输分享原文。");
+        } else if (checking) {
+            heading.setText("核对已发回复");
+            help.setText("仅填写已发出的公开文字，勿填私信、密码或验证码。电脑只接收编号和本次文字摘要，确认后只读核对网页。");
+            share.setText("允许电脑核对回复摘要");
+            privacy.setText("回复文字不写入存储。请使用可信输入法。共享时请保持前台，90 秒后清空。");
         }
     }
 
@@ -197,14 +218,28 @@ public final class ShareActivity extends Activity {
             status.setText("请只填写编号，限 80 个英文字母、数字、下划线或短横线。");
             return;
         }
-        display(String.join(".", "v1", UUID.randomUUID().toString(), owner, note, reply));
+        String event = UUID.randomUUID().toString();
+        if (checking) {
+            String words = Normalizer.normalize(sent.getText().toString().trim(), Normalizer.Form.NFC);
+            if (reply.isEmpty() || words.isEmpty() || words.length() > 500 || sent.length() > 500 ||
+                    words.matches("(?s).*[\\x00-\\x09\\x0b-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069].*")) {
+                status.setText("请填写原评论编号及 1 至 500 字的公开回复，去除特殊控制字符。");
+                return;
+            }
+            String proof = digest(digest(event) + "\n" + words);
+            sent.setText("");
+            display(String.join(".", "v2", event, owner, note, reply, proof));
+            return;
+        }
+        display(String.join(".", "v1", event, owner, note, reply));
     }
 
     private void display(String value) {
         record = value;
         deadline = SystemClock.elapsedRealtime() + 90000;
         editable(false);
-        status.setText("正在展示本条线索，请到电脑的「连接手机」中接收。");
+        status.setText(checking ? "正在展示摘要。请在电脑「连接手机」中读取线索，并确认只读核对。" :
+                "正在展示本条线索，请到电脑的「连接手机」中接收。");
         status.postDelayed(expire, 90000);
     }
 
@@ -212,6 +247,8 @@ public final class ShareActivity extends Activity {
         account.setEnabled(enabled);
         post.setEnabled(enabled);
         comment.setEnabled(enabled);
+        sent.setEnabled(enabled);
+        compare.setEnabled(enabled);
         share.setEnabled(enabled);
     }
 
@@ -222,6 +259,8 @@ public final class ShareActivity extends Activity {
         record = null;
         article = null;
         counts = null;
+        checking = false;
+        sent.setText("");
         showMode();
         editable(true);
         account.setText("");
@@ -249,6 +288,6 @@ public final class ShareActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused && record != null) clear();
+        if (!focused && (record != null || checking)) clear();
     }
 }

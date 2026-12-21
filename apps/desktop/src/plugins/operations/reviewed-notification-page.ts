@@ -10,6 +10,7 @@ export interface ReviewTarget {
   aliases?: string[]
   reply: string
   original?: { sender: string; text: string; content: string }
+  edited?: {salt:string;digest:string}
 }
 export type ReviewAction = 'like' | 'reply' | 'follow'
 export type ReviewPhase = 'observe' | 'verify' | 'prepare' | 'commit'
@@ -125,22 +126,26 @@ export async function reviewedRow(
   checkPost()
 
   // Phone readback never enters the editor or button paths, even with a malformed phase.
-  function phoneReply(original: NonNullable<ReviewTarget['original']>) {
+  async function phoneReply(original: NonNullable<ReviewTarget['original']>) {
     if (phase !== 'verify' || action !== 'reply' || task.source !== 'reply' || zhihu) {
       throw new Error('手机回复核对只允许读取原评论')
     }
 
-    const item = readXhs(root, 'reply')
+    function originalVisible() {
+      const item = readXhs(root, 'reply')
 
-    if (!task.post || !task.reply || !original.sender || !original.text || !original.content ||
-        root.querySelectorAll('.interaction-content').length !== 1 ||
-        item?.sender_id !== original.sender || item.text !== original.text || item.content !== original.content ||
-        root.closest('[aria-busy="true" i]') || root.querySelector('[aria-busy="true" i]')) {return null}
+      return task.post && original.sender && original.text && original.content &&
+        root.querySelectorAll('.interaction-content').length === 1 &&
+        item?.sender_id === original.sender && item.text === original.text && item.content === original.content &&
+        !root.closest('[aria-busy="true" i]') && !root.querySelector('[aria-busy="true" i]')
+    }
+
+    if (!originalVisible()) {return null}
 
     function directReply(node: HTMLElement) {
       if (!visible(node) || node.closest('.container') !== root ||
           node.closest('.quote-info,.interaction-content,textarea,form,[contenteditable],[inert]') ||
-          node.dataset.authorId !== task.account || text(node) !== task.reply) {return false}
+          node.dataset.authorId !== task.account) {return false}
 
       if (node.dataset.replyToId !== undefined && node.dataset.replyToId !== task.target) {return false}
 
@@ -156,9 +161,36 @@ export async function reviewedRow(
       return true
     }
 
-    const replies = root.querySelectorAll<HTMLElement>('.my-reply,.self-reply,[data-reply-to-id]')
+    const candidates = () => {
+      const replies = root.querySelectorAll<HTMLElement>('.my-reply,.self-reply,[data-reply-to-id]')
 
-    return replies.length <= 50 && [...replies].filter(directReply).length === 1 ? true : null
+      return replies.length <= 50 ? [...replies].filter(directReply) : []
+    }
+
+    const nodes = candidates()
+    const edited = task.edited
+
+    if (!edited) {return task.reply && nodes.filter(node => text(node) === task.reply).length === 1 ? true : null}
+
+    if (task.reply || ![edited.salt,edited.digest].every(value=>/^[a-f0-9]{64}$/.test(value))) {return null}
+    const words = nodes.map(node => text(node).normalize('NFC'))
+
+    const matches = await Promise.all(words.map(async value => {
+      if (!value || value.length > 500) {return false}
+      const bytes = new TextEncoder().encode(edited.salt + '\n' + value)
+      const hash = await crypto.subtle.digest('SHA-256',bytes)
+
+      return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('') === edited.digest
+    }))
+
+    // Hashing yields to the platform. Reject recycled rows or changed evidence.
+    checkPost()
+    const latest = candidates()
+
+    if (!originalVisible() || latest.length !== nodes.length ||
+        latest.some((node,i) => node !== nodes[i] || text(node).normalize('NFC') !== words[i])) {return null}
+
+    return matches.filter(Boolean).length === 1 ? true : null
   }
 
   if (task.original) {return phoneReply(task.original)}

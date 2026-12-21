@@ -252,7 +252,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
     return {"ok": True}
 
 
-def command_for(store, db, row, proposal, verify, *, phone_check=None):
+def command_for(store, db, row, proposal, verify, *, phone_check=None, edited=None):
     from .workspace_execution import check_running, charge
     from .readiness import web_block_reason
 
@@ -291,6 +291,8 @@ def command_for(store, db, row, proposal, verify, *, phone_check=None):
         if not verify:
             raise messages.Conflict("手机回复只允许只读核对")
         payload.update(phone_check=phone_check, previously_verified={})
+        if edited:
+            payload["edited"] = edited
     if not verify and kind == 'reply' and not policy['allowed']['reply']:
         raise ValueError('计划未授权回复通知')
     if not verify:

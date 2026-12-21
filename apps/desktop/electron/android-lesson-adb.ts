@@ -50,12 +50,15 @@ export function phoneLessonReader(run: Run) {
     },
     async reference(device: UsbTransport, signal: AbortSignal) {
       const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'], 512)
-      const match = /^Row: 0 reference=v1\.([a-f0-9-]{36})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{0,80})$/.exec(value)
+      const match = /^Row: 0 reference=(v[12])\.([a-f0-9-]{36})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{1,80})\.([A-Za-z0-9_-]{0,80})(?:\.([a-f0-9]{64}))?$/.exec(value)
 
-      if (!match || !nonce.test(match[1])) { throw new UsbError('未取得有效线索，请在手机上允许读取并保持营运收件在前台。') }
-      const [, event, principal, post, comment] = match
+      if (!match || !nonce.test(match[2]) || (match[1] === 'v2' ? !match[5] || !match[6] : !!match[6])) {
+        throw new UsbError('未取得有效线索，请在手机上允许读取并保持营运收件在前台。')
+      }
 
-      return { event, principal, post, comment }
+      const [, , event, principal, post, comment, reply_digest] = match
+
+      return { event, principal, post, comment, ...(reply_digest ? {reply_digest} : {}) }
     },
     async identify(device: UsbTransport, signal: AbortSignal, name: string): Promise<PhoneApp> {
       if (!appName.test(name) || name.length > 151) { throw new UsbError(unsupported) }

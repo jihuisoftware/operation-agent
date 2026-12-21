@@ -157,6 +157,17 @@ node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-to
 
 交还后生成合成方案并通过人工审核接口，再交给另一台手机。用两台真实测试实例提供的来源别名检查非接手来源不能准备传送。接手手机开启专用预览，电脑取消一次后仍可确认，最终只读取一次。核对应用内显示的文字、没有分享或标注意图、列表移除及退出到主屏后接收关闭。此时原通知仍须人为确认，不能立即交还。桌面确认及 USB 枚举为测试输入。
 
+### 核对手机填写的实际回复
+
+两台专用模拟器安装同一份第 9 版收件 APK。以下两轮分别检查人工直接接手和已预览方案后再改写的情况。使用测试输入法输入合成英文，网页只使用本地测试页面。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --phone-reply --assign-reply --edited-reply --switch-review --lose-receipts --compare
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --phone-reply --assign-reply --reply-preview --edited-reply --switch-review --lose-receipts --compare
+```
+
+[核对脚本](edited-reply.mjs)使用独立只读执行窗口。先在原通知显示先前的方案文字，应保留手机接手。再次核对时显示手机实际输入的文字，应办结。检查收件接口、命令、回执及原通知不含手机输入的文字，五次丢失登记响应各只查一次，另一个评论仍可独立审批。
+
 ### 核对手机显示回执
 
 使用上节的双模拟器配置和同一条命令，依次测试以下两种中断，每轮只加一个选项。

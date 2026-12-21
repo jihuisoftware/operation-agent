@@ -56,7 +56,7 @@ def offer(store, db, row, observations):
         return None
     event = json.loads(row["history"])[-1] if assigned else None
     view = assignment_view(store, db, row, event, version) if assigned else {}
-    if view.get("displayed"):
+    if assigned:
         check = phone_reply_checks.offer(store, db, row)
         if check:
             view["web_check"] = check

@@ -7,14 +7,14 @@ import type { Run, UsbTransport } from './android-usb-adb'
 import { type DraftChoice, UsbError, type UsbReply } from './android-usb-types'
 
 const channel = 'content://org.operations.inbox.reference/draft'
-const unavailable = '请在第 5 至 8 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
-const trialSlot = '请用第 7 或 8 版「营运收件」打开稿件预览，点「接收人工试运营样稿」并保持前台。'
-const replySlot = '请在接手手机的第 8 版「营运收件」打开稿件预览，点「仅预览评论回复」并保持前台。'
+const unavailable = '请在第 5 至 9 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
+const trialSlot = '请用第 7 至 9 版「营运收件」打开稿件预览，点「接收人工试运营样稿」并保持前台。'
+const replySlot = '请在接手手机的第 8 或 9 版「营运收件」打开稿件预览，点「仅预览评论回复」并保持前台。'
 
 const transfer = {
-  draft: { hint: unavailable, versions: ['5','6','7','8'], alias: 'draft:preview', prefix: '' },
-  trial: { hint: trialSlot, versions: ['7','8'], alias: 'draft:trial', prefix: 'trial_' },
-  reply: { hint: replySlot, versions: ['8'], alias: 'inbox:xhs:reply', prefix: 'reply_' }
+  draft: { hint: unavailable, versions: ['5','6','7','8', '9'], alias: 'draft:preview', prefix: '' },
+  trial: { hint: trialSlot, versions: ['7','8', '9'], alias: 'draft:trial', prefix: 'trial_' },
+  reply: { hint: replySlot, versions: ['8', '9'], alias: 'inbox:xhs:reply', prefix: 'reply_' }
 }
 
 type Channel = keyof typeof transfer

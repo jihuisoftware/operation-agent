@@ -70,6 +70,32 @@ it.each(['exact','missing','wrong_author','wrong_parent','nested','other_comment
     await expect(reviewedRow(target,'reply','commit',readNotificationRow, () => 'me')).rejects.toThrow(/核对/)
   })
 
+it('matches a phone-entered reply only by its event-specific digest and never falls back to the proposal', async () => {
+  const row = document.querySelector<HTMLElement>('.container')!
+  row.setAttribute('note-id','post')
+  row.insertAdjacentHTML('beforeend','<div class="interaction-content">提问</div><p data-author-id="me" class="my-reply">改写的回复</p>')
+  const original = readNotificationRow(row,'reply')!
+  const salt = 'e'.repeat(64)
+  const bytes = new TextEncoder().encode(salt + '\n改写的回复')
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), b=>b.toString(16).padStart(2,'0')).join('')
+  const target = {...task,post:'post',reply:'',edited:{salt,digest},original:{sender:original.sender_id,text:original.text,content:original.content}}
+  const readReply = () => reviewedRow(target,'reply','verify',readNotificationRow,()=>'me')
+  expect(await readReply()).toBe(true)
+  target.edited.salt = 'a'.repeat(64)
+  expect(await readReply()).toBeNull()
+  target.edited.salt = salt
+  const hash = crypto.subtle.digest.bind(crypto.subtle)
+  vi.spyOn(crypto.subtle,'digest').mockImplementationOnce(async (algorithm, data) => {
+    const originalNode = row.querySelector('p')!
+    originalNode.replaceWith(originalNode.cloneNode(true))
+
+    return hash(algorithm,data)
+  })
+  expect(await readReply()).toBeNull()
+  row.querySelector('p')!.textContent = task.reply
+  expect(await readReply()).toBeNull()
+})
+
 it('requires both native comment id and original post before acting on a shared row', async () => {
   const row = document.querySelector<HTMLElement>('.container')!
   row.setAttribute('note-id', 'post')

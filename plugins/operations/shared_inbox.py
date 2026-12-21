@@ -201,6 +201,9 @@ def handle(store, body):
             return comment_comparison.handle(db, body, keys, scope)
         if action == "withdraw":
             return _withdraw(store, db, body)
+        if action == "reply_review" or "reply_digest" in body:
+            from .phone_edited import receive
+            return receive(store, db, body)
         fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE | {"review"}
         if action not in ("prepare", "receive", "receipt") or set(body) != fields:
             raise ValueError("分享操作或字段无效")
