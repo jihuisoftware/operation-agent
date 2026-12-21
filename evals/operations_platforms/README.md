@@ -53,13 +53,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mj
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs --article-open
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sightings.mjs
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_sighting_rollback.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_sighting_rollback.py --early
 ```
 
 `--article-open` 单独运行正文演练的最后一组，不需要手机。临时业务在日语社区栏目完成教学和回退，再收到一条合成分享。检查公开搜索仅列出所学栏目下的 4 个候选，排除同编号论坛文章和广告。将候选改成下载控件时，核对须在导航前中止。恢复正常链接并重新确认后，只观察到一次详情页请求。打开结果不返回预览，下一次明确预览无需重新访问页面。
 
 [试稿同文线索回退](trial_sighting_rollback.py)需要本地 Git 中的 `3e7c0b0f8e` 提交。三个独立进程先在开发版准备候选，再用该提交归档的旧插件尝试登记，最后回到开发版。旧插件应能读出待核对交接，但不能把候选网址当作手填确认。回到新版后只登记一次，始终没有外发命令。已核对同一提交的本地预览包时，可追加 `--legacy-app /绝对路径/营运智能体.app`，用包内运行时替代源码归档。
 
-[交接后的同文线索](trial-sightings.mjs)使用独立临时目录、合成的手机网址摘要和正文教学记录。离线 Chrome 加载工作台与手机面板，先检查链接未预填，再选用网址、确认账号和日期。正常返回与登记响应丢失两轮均须只登记一次，刷新读回同一条记录，不新增执行命令和许可。使用本机 Chrome，无需手机或登录。
+追加 `--early` 改用 `c434aef98d`，也可指定对应的已验签应用。兼容演练在旧版创建另一日期的同文副本，尝试取稿和人工登记。两者都应被新版本写入主题库的防重规则拒绝，原交接仍能在新版登记一次。早期程序没有交接内容摘要，回退时只按原存储文本比较。
+
+[交接后的同文线索](trial-sightings.mjs)使用独立临时目录、合成的手机网址摘要和正文教学记录。离线 Chrome 加载工作台与手机面板，先检查链接未预填，再选用网址、确认账号和日期。分别在进行中和停止后测试正常返回与登记响应丢失，四轮均须只登记一次，刷新读回同一条记录，不新增执行命令和许可。使用本机 Chrome，无需手机或登录。
 
 [正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库。在 Chrome 中验证主区域、普通文章、页头与正文分区三种布局，分别走 `/post/` 和 `/ja/post/`。分区样本的标题在 `article > header > h1`，段落在同一文章中唯一的 `section[itemprop="articleBody"]`，桌面测试另覆盖 `div`。第七轮改用日文纯文字分区标题，验证相邻推荐链接无法获得正文教学许可，结果区文章仍能示范、试跑和确认入库。第八轮在「帖子」和「笔记」两个列表中选择笔记，检查帖子中的链接没有取得正文示范许可。第九轮从 `/ja/community/posts/find` 的可见搜索表单进入栏目结果。社区与论坛各有一个编号为 `public` 的结果，检查打开论坛链接时不能复用社区正文规则，返回社区后能读取、确认入库并核对试运营记录。
 

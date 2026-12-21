@@ -77,6 +77,10 @@ with TestClient(app) as client:
                     trial_started=candidate["started"],title="街角书店",body="周日见面。",day=day,metric="不可发送")
                 trial_key = "trial:" + candidate["id"] + ":" + day
                 store.put("platform_draft",data,trial_key)
+            if request["trial"] == "stop":
+                candidate = operator_memory.decide(store, "candidate", candidate["id"],
+                    dict(epoch=scope["run_epoch"],action="stop",revision=candidate["revision"]))
+                assert candidate["status"] == "ended"
             if request["trial"] == "plan":
                 result = client.get("/api/plugins/operations/operator",params=owner)
                 assert result.status_code == 200
@@ -89,6 +93,9 @@ with TestClient(app) as client:
             assert response.status_code == 200, response.text
             if request["trial"] == "reported":
                 assert len(store.objects("platform_receipt")) == 1
+                with store.workspace.connection() as db:
+                    current, = operator_memory.records(db,scope["business_id"],"candidate")
+                assert current["status"] == candidate["status"]
                 assert not store.objects("metric")
                 assert not response.json()["items"]
                 print(json.dumps(response.json()["reported"]))
@@ -225,6 +232,11 @@ async function trialHandoff(scope) {
   assert.equal(writes, before + 1)
   assert.equal((await request({ trial: 'check' }))[0].held, true)
   await receiveTrial({ adb, controls, tap }, process.argv[arg])
+  if (process.argv.includes('--stop-trial')) {
+    const [closed] = await request({ trial: 'stop' })
+    assert.equal(closed.handoff.reconcile_only, true)
+    assert.equal(writes, before + 1)
+  }
   const [pending] = await request({ trial: 'check' })
   assert.equal(pending.held, true)
   const plan = await request({ trial: 'plan' })
@@ -250,6 +262,7 @@ async function trialHandoff(scope) {
   assert.equal(recorded.after_handoff, true)
   assert.equal(recorded.publication_day, pending.day)
   assert.equal(recorded.revision, 1)
+  assert.equal(writes, before + 1)
   assert.equal(await request({ verify: true }), true)
   await invoke('close', { ticket })
   console.log('Manual pilot: one transfer, explicit offline recipient, exact text, hold retained until synthetic report')

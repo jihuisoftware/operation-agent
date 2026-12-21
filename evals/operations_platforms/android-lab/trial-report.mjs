@@ -60,6 +60,10 @@ export async function report(root, scope, plan, url, post, loseResponse, { sight
     await page.getByLabel('工作台').getByText(/手机交接待核对/).waitFor()
     const phone = page.getByRole('region', {name:'手机交接', exact:true})
     await phone.getByText('交接试运营样稿', {exact:true}).click()
+    if (plan.handoff?.reconcile_only) {
+      await phone.getByText(/仅核对原交接/).waitFor()
+      assert.equal(await phone.getByText('交给这部手机').count(), 0)
+    }
     await phone.getByText('登记已发布作品').click()
     await phone.getByLabel('实际发布日期').fill(plan.day)
     await phone.getByLabel('发布账号标识').fill('demo')
@@ -84,7 +88,8 @@ export async function report(root, scope, plan, url, post, loseResponse, { sight
     await phone.getByRole('region', { name: '手机交接后的人工登记' }).getByText(url).waitFor()
     assert.deepEqual(actions, ['trial_list', 'release', 'trial_list'])
     assert.deepEqual(errors, [])
-    console.log('Trial report: plan hold, one confirmed report, read back after', loseResponse ? 'lost response' : 'success')
+    console.log(plan.handoff?.reconcile_only ? 'stopped' : 'active',
+      'trial, one confirmed report, read back after', loseResponse ? 'lost response' : 'success')
   } finally {
     await browser.close()
   }

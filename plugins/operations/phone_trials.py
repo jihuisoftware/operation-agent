@@ -3,7 +3,7 @@ import re
 from time import time as now
 from uuid import uuid4
 
-from . import phone_review, platform_trials, portable_handoffs, trial_reports
+from . import phone_review, platform_trials, portable_handoffs, trial_handoffs, trial_reports
 from .operator_memory import identity
 from .phone_drafts import CHANGED, public_text
 from .policy import local_day, now_iso
@@ -32,7 +32,7 @@ def _sightings(store, db, card, draft, candidate, mark):
         card["sightings"] = [{"url": url, "shares": count} for url, count in counts.items()]
 
 
-def _card(store, db, key, body, day, scope):
+def _card(store, db, key, body, day, scope, effects=None):
     draft, candidate = platform_trials.target(store, db, key, body)
     if (draft.get("account") != "人工发布" or draft.get("visibility", "public") != "public"
             or not draft.get("day") or day < draft["day"]
@@ -48,12 +48,22 @@ def _card(store, db, key, body, day, scope):
     # A review date stops new transfers, but the user may still need to reconcile a previous one.
     if not held and (candidate.get("awaiting_renewal") or day >= candidate.get("review_on", "")):
         raise ValueError(CHANGED)
-    revision = identity(scope, key, draft, candidate["revision"], mark.get("generation"))
+    if effects is None:
+        effects = trial_handoffs.snapshot(db)
+    revisions = effects.changes.get(portable_handoffs.fingerprint(draft), [])
+    revision = identity(scope, key, draft, candidate["revision"], mark.get("generation"), revisions)
     card = dict(id=key, title=title, day=draft["day"], platform=draft["platform"], revision=revision, held=held,
                 can_clear=held and now() >= mark["at"] + 120)
     if held:
-        card["handoff"] = trial_reports.confirmation(store, db, key, draft, mark["generation"])
+        if not trial_handoffs.permit(key, draft, candidate, mark, "release"):
+            card.update(unverified_handoff=True, can_clear=False)
+            return card, text, size
+        card["handoff"] = trial_reports.confirmation(store, db, key, draft, mark["generation"], candidate)
         _sightings(store, db, card, draft, candidate, mark)
+    elif duplicate := trial_handoffs.duplicate(effects, key, draft):
+        if body["action"] != "trial_list":
+            raise ValueError(trial_handoffs.CONFLICT)
+        card["duplicate_handoff"] = duplicate
     elif status := portable_handoffs.block(store, db, draft):
         card["transfer_block"] = status
         if body["action"] != "trial_list":
@@ -71,13 +81,14 @@ def check_sighting(store, db, key, body, day):
 
 
 def _available(store, db, body, day, scope):
+    effects = trial_handoffs.snapshot(db)
     rows = db.execute("""SELECT id FROM objects WHERE kind='platform_draft'
                       AND json_extract(data,'$.account')='人工发布'
                       AND NOT EXISTS (SELECT 1 FROM objects r WHERE r.id='receipt:'||objects.id)
                       ORDER BY created DESC""")
     for row in rows:
         try:
-            card, _, _ = _card(store, db, row[0], body, day, scope)
+            card, _, _ = _card(store, db, row[0], body, day, scope, effects)
         except ValueError:
             # Exclude expired, already published and private drafts without exposing their titles.
             continue

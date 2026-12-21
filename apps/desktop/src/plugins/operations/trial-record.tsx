@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
-import { type Handoff, TrialReport, WebCheck } from './trial-report'
+import { type DuplicateHandoff, type Handoff, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
 
 export interface TrialDraft {
   id: string
@@ -21,6 +21,9 @@ export interface TrialDraft {
   publication_account?: string
   publication_url?: string
   handoff?: Handoff | null
+  duplicate_handoff?: DuplicateHandoff
+  inactive_trial?: boolean
+  unverified_handoff?: boolean
   after_handoff?: boolean
   web_check?: TrialWebCheck | null
   publication_day?: string
@@ -39,6 +42,26 @@ interface Measurement extends MetricSample {
 interface Props {
   row: TrialDraft
   change: (action: string, fields: Record<string, string>) => Promise<void>
+}
+
+function TrialSummary({ row }: Pick<Props, 'row'>) {
+  return <>
+    <summary className="cursor-pointer">
+      {row.day} · {row.platform} · {row.title}
+      {row.handoff && ' · 手机交接待核对'}
+      {row.duplicate_handoff && ' · 已有同文交接'}
+      {row.unverified_handoff && ' · 需核对原稿'}
+      {row.after_handoff && ' · 交接后已人工登记'}
+    </summary>
+    <p className="whitespace-pre-wrap">{row.body}</p>
+    <p>
+      {row.handoff || row.unverified_handoff || row.duplicate_handoff ? '请先核对原手机和平台，避免重复发布' :
+        row.inactive_trial ? '原试运营已结束或变更' :
+        row.content_id ? '已进入稿件审核流程' : row.publication_url ? '人工登记发布' : '请先核对平台是否已发布，已有作品请直接登记'} ·{' '}
+      {row.metric}
+      {row.review_on && ' · 复盘 ' + row.review_on}
+    </p>
+  </>
 }
 
 export function TrialRecord({ row, change }: Props) {
@@ -60,19 +83,9 @@ export function TrialRecord({ row, change }: Props) {
 
   return (
     <details className="space-y-2 border-t pt-2">
-      <summary className="cursor-pointer">
-        {row.day} · {row.platform} · {row.title}
-        {row.handoff && ' · 手机交接待核对'}
-        {row.after_handoff && ' · 交接后已人工登记'}
-      </summary>
-      <p className="whitespace-pre-wrap">{row.body}</p>
-      <p>
-        {row.handoff ? '请先核对原手机和平台，避免重复发布' :
-          row.content_id ? '已进入稿件审核流程' : row.publication_url ? '人工登记发布' : '请先核对平台是否已发布，已有作品请直接登记'} ·{' '}
-        {row.metric}
-        {row.review_on && ' · 复盘 ' + row.review_on}
-      </p>
-      {!row.content_id &&
+      <TrialSummary row={row} />
+      {row.unverified_handoff ? <p role="status">无法核实交接时的原稿。请保留原记录并核对原手机和平台，勿重新发布。</p> :
+        row.duplicate_handoff ? <PendingCopy original={row.duplicate_handoff} /> : !row.content_id &&
         row.trial_started &&
         (row.publication_url ? (
           <div className="space-y-2">
@@ -88,7 +101,8 @@ export function TrialRecord({ row, change }: Props) {
                 <SampleTime sample={m} />
               </p>
             ))}
-            {row.restored_trial ? <p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p> : <form
+            {row.restored_trial ? <p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p> :
+              row.inactive_trial ? <p>保留原登记与指标，仅供核对。</p> : <form
               className="flex flex-wrap gap-2"
               onSubmit={e => {
                 e.preventDefault()
@@ -131,8 +145,11 @@ export function TrialRecord({ row, change }: Props) {
             </form>}
           </div>
         ) : row.handoff ? (
-          <TrialReport day={row.day} handoff={row.handoff} key={row.handoff.version} submit={fields => change('release', fields)} />
-        ) : (
+          <>
+            {row.handoff.reconcile_only && <OriginalOnly />}
+            <TrialReport day={row.day} handoff={row.handoff} key={row.handoff.version} submit={fields => change('release', fields)} />
+          </>
+        ) : !row.inactive_trial && (
           <form
             className="flex flex-wrap gap-2"
             onSubmit={e => {

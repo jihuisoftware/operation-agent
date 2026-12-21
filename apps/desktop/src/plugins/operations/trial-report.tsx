@@ -5,9 +5,23 @@ import { attributionWarning, bylineText } from './article-byline'
 import type { TrialWebCheck } from './article-reader'
 
 export interface Handoff {
+  reconcile_only?: boolean
   version: string
   today: string
   reference?: string
+}
+
+export interface DuplicateHandoff {
+  reference: string
+  day: string
+}
+
+export function PendingCopy({ original }: { original: DuplicateHandoff }) {
+  return <p role="status">同文样稿仍有手机交接待核对。请先处理 {original.day} 的样稿，核对编号 {original.reference}。结果不明时请勿换手机重发。</p>
+}
+
+export function OriginalOnly() {
+  return <p role="status">这轮试运营已结束或变更，仅核对原交接。登记结果不会恢复试运营，也不会把作品计入新一轮。</p>
 }
 
 export interface TrialSighting {

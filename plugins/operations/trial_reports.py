@@ -3,7 +3,7 @@ from datetime import date
 import json
 from urllib.parse import urlsplit
 
-from . import phone_review
+from . import phone_review, trial_handoffs
 from .manual_platforms import private_link
 from .metric_basis import publication_key
 from .operator_memory import identity
@@ -18,14 +18,18 @@ def mark(db, key):
     return json.loads(row[0]) if row else {}
 
 
-def confirmation(store, db, key, draft, generation):
+def confirmation(store, db, key, draft, generation, candidate):
     from .portable_effects import _reference
     version, policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-    review = phone_review.stamp(store, db, "trial-report", key, identity(draft), generation, version)
-    return {"version": review, "today": local_day(json.loads(policy)), "reference": _reference(key)}
+    review = phone_review.stamp(store, db, "trial-report", key, identity(draft), generation, version,
+                                candidate.get("revision"), candidate.get("status"), candidate.get("started"))
+    result = {"version": review, "today": local_day(json.loads(policy)), "reference": _reference(key)}
+    if not trial_handoffs.live(draft, candidate):
+        result["reconcile_only"] = True
+    return result
 
 
-def published_day(store, db, key, draft, body, today, account):
+def published_day(store, db, key, draft, body, today, account, candidate):
     held = mark(db, key)
     if not held.get("held"):
         if "handoff_version" in body or "published_day" in body or "sighting_revision" in body:
@@ -38,7 +42,7 @@ def published_day(store, db, key, draft, body, today, account):
         if "handoff_version" in body:
             raise ValueError(CHANGED)
         check_sighting(store, db, key, body, today)
-    elif body.get("handoff_version") != confirmation(store, db, key, draft, held["generation"])["version"]:
+    elif body.get("handoff_version") != confirmation(store, db, key, draft, held["generation"], candidate)["version"]:
         raise ValueError(CHANGED)
     if not account:
         raise ValueError("请核对实际发布账号")
@@ -76,7 +80,9 @@ def require_new_post(db, platform, url):
 
 
 def release(store, db, key, draft, candidate, body, today, account):
-    day, handed = published_day(store, db, key, draft, body, today, account)
+    day, handed = published_day(store, db, key, draft, body, today, account, candidate)
+    if not handed and trial_handoffs.duplicate(trial_handoffs.snapshot(db), key, draft):
+        raise ValueError(trial_handoffs.CONFLICT)
     url = post_link(body.get("url"), candidate, draft["platform"])
     post = require_new_post(db, draft["platform"], url)
     return dict(url=url, publication_key=post, day=day, platform=draft["platform"],

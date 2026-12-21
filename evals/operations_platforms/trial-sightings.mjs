@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 from plugins.operations.dashboard import workspace_api, operator_api
 from plugins.operations.workspaces import Workspaces
 from plugins.operations.platform_trials import drafts
+from plugins.operations import operator_memory
 from evals.operations_platforms import trial_web, upgrade_articles as article
 
 app = FastAPI()
@@ -30,8 +31,15 @@ policy["modules"]["content"] = True
 store.configure(policy, version)
 key, _, ctx, _ = trial_web.handoff(store, article.ORIGIN, article.PATH, manuscript=(article.TITLE, article.TEXT))
 article.create(store, "", region=True)
+stopped = sys.argv[1] == "stopped"
+if stopped:
+    with store.workspace.connection() as db:
+        candidate, = operator_memory.records(db, scope["business_id"], "candidate")
+    operator_memory.decide(store, "candidate", candidate["id"],
+                           dict(epoch=ctx["epoch"], revision=candidate["revision"], action="stop"))
 plan, = drafts(store)
 assert plan["handoff"] and "sightings" not in plan and not store.objects("platform_receipt")
+assert bool(plan["handoff"].get("reconcile_only")) == stopped
 print(json.dumps([dict(ctx, topic=scope["id"]), plan, article.ORIGIN + article.PATH]))
 with TestClient(app) as client:
     for line in sys.stdin:
@@ -44,13 +52,16 @@ with TestClient(app) as client:
         print(json.dumps(result.json()))
 receipt, = store.objects("platform_receipt")
 assert receipt["origin"] == "operator" and receipt["after_handoff"] and not receipt.get("web_check")
+with store.workspace.connection() as db:
+    candidate, = operator_memory.records(db, scope["business_id"], "candidate")
+assert candidate["status"] == ("ended" if stopped else "trial")
 with store.connection() as db:
     assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
 `
 
-for (const lost of [false, true]) {
+for (const [state, lost] of [['active', false], ['active', true], ['stopped', false], ['stopped', true]]) {
   const home = await mkdtemp(path.join(tmpdir(), 'ops-trial-lead-'))
-  const child = spawn(process.env.HERMES_PYTHON, ['-B', '-u', '-c', fixture], {
+  const child = spawn(process.env.HERMES_PYTHON, ['-B', '-u', '-c', fixture, state], {
     cwd: root, env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home },
     stdio: ['pipe', 'pipe', 'inherit'], timeout: 60000
   })

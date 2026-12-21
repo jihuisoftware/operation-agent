@@ -314,11 +314,12 @@ adb -P 17431 -s emulator-5676 install -t "$APK"
 adb -P 17431 -s emulator-5676 install -t "$COMPOSER"
 node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --editor --trial "$COMPOSER"
 node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --editor --body-mark --lose-response --trial "$COMPOSER"
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --editor --body-mark --lose-response --trial "$COMPOSER" --stop-trial
 ```
 
 核对两个 APK 的安装摘要。先跑普通预览和建议，再用临时业务登记一个人工试运营平台。普通写入地址不能消费试稿编号，电脑取消后仍可选择原稿。确认后只写一次。选择离线试稿箱，先返回再重新选择，明确确认后才启动指定应用。检查接收组件、完整文字、手机清空、未决交接和模拟登记后的列表。确认未产生发布命令和许可。严禁在真实手机或包含真实业务的环境运行。
 
-两条带 `--editor` 的试稿命令也会在离线 Chrome 中加载[工作台样稿与手机面板](trial-report.mjs)。样稿应显示待核对。填完合成作品的日期、账号和链接，勾选前登记按钮不可用。第二轮在临时服务已保存后丢弃一次响应，只允许刷新，不得再次登记。检查手机连接面板和工作台各自读回的公开链接、日期以及回执版本。该步骤通过真实私有路由登记，使用测试外壳控件，未访问作品网址。
+带 `--editor` 的试稿命令会在离线 Chrome 中加载[工作台样稿与手机面板](trial-report.mjs)。样稿应显示待核对。填完合成作品的日期、账号和链接，勾选前登记按钮不可用。第二轮在临时服务已保存后丢弃一次响应，只允许刷新，不得再次登记。第三轮在试稿箱收到文字后停止试运营，手机面板应提示「仅核对原交接」，不再提供发送按钮。登记后检查试运营保持停止，正文只传送过一次。检查手机连接面板和工作台各自读回的公开链接、日期以及回执版本。通过真实私有路由登记，使用测试外壳控件，未访问作品网址。第三轮已使用第 10 版收件与配套试稿箱验证。
 
 ## 在 Mac 测试包中交接人工试稿
 

@@ -4,7 +4,7 @@ from datetime import date
 import json
 from math import isfinite
 
-from . import trial_attribution, trial_reports, trial_web_check
+from . import trial_attribution, trial_handoffs, trial_reports, trial_web_check
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -17,26 +17,40 @@ def drafts(store, day=None):
     with store.connection() as db:
         db.execute("BEGIN")
         rows = db.execute(
-            """SELECT d.id,d.data,r.data AS receipt,h.data AS handoff FROM objects d
+            """SELECT d.id,d.data,r.data AS receipt,h.data AS handoff,c.data AS candidate FROM objects d
             LEFT JOIN objects r ON r.kind='platform_receipt' AND r.id='receipt:'||d.id
             LEFT JOIN objects h ON h.kind='trial_handoff' AND h.id='trial-handoff:'||d.id
+            LEFT JOIN directory.resources c ON c.business_id=? AND c.kind='candidate'
+                AND c.id=json_extract(d.data,'$.candidate_id')
             WHERE d.kind='platform_draft' AND (? IS NULL OR json_extract(d.data,'$.day')=?)
             AND json_extract(d.data,'$.debug_id') IS NULL
             ORDER BY (r.id IS NULL AND coalesce(json_extract(h.data,'$.held'),0)=1) DESC,d.created DESC LIMIT 30""",
-            (day, day),
+            (store.scope["business_id"], day, day),
         ).fetchall()
-        pending = {}
+        pending, flags = {}, {}
+        effects = trial_handoffs.snapshot(db)
         for raw in rows:
-            if raw["handoff"] and not raw["receipt"]:
-                mark = json.loads(raw["handoff"])
-                if mark.get("held"):
-                    pending[raw["id"]] = trial_reports.confirmation(
-                        store, db, raw["id"], json.loads(raw["data"]), mark["generation"])
+            key, draft = raw["id"], json.loads(raw["data"])
+            platform = trial_handoffs.scoped(store, draft, raw["candidate"])
+            flags[key] = {}
+            if draft.get("account") == "人工发布" and not trial_handoffs.live(draft, platform):
+                flags[key]["inactive_trial"] = True
+            if raw["receipt"]:
+                continue
+            mark = json.loads(raw["handoff"]) if raw["handoff"] else {}
+            if mark.get("held"):
+                if trial_handoffs.permit(key, draft, platform, mark, "release"):
+                    pending[key] = trial_reports.confirmation(store, db, key, draft, mark["generation"], platform)
+                else:
+                    flags[key]["unverified_handoff"] = True
+            elif duplicate := trial_handoffs.duplicate(effects, key, draft):
+                flags[key]["duplicate_handoff"] = duplicate
     for raw in rows:
         row = json.loads(raw["data"])
         receipt = json.loads(raw["receipt"]) if raw["receipt"] else {}
         yield {
             **row,
+            **flags[raw["id"]],
             "id": raw["id"],
             "topic_id": store.scope["id"],
             "revision": receipt.get("revision", 0),
@@ -63,18 +77,8 @@ def target(store, db, key, body):
         raise ValueError("迁移的试运营历史仅供复核，不能重新交接或登记")
     if draft.get("content_id") or draft.get("debug_id"):
         raise ValueError("该稿件不能登记人工发布")
-    saved = db.execute(
-        "SELECT data FROM directory.resources WHERE kind='candidate' AND business_id=? AND id=?",
-        (store.scope["business_id"], draft["candidate_id"]),
-    ).fetchone()
-    candidate = json.loads(saved[0]) if saved else {}
-    if (
-        candidate.get("status") != "trial"
-        or candidate.get("account") != draft["account"]
-        or candidate["topic_id"] != store.scope["id"]
-        or candidate["platform"] != draft["platform"]
-        or candidate.get("started") != draft.get("trial_started")
-    ):
+    candidate = trial_handoffs.candidate(store, db, draft)
+    if not trial_handoffs.permit(key, draft, candidate, trial_reports.mark(db, key), body.get("action")):
         raise ValueError("试运营状态或账号发生变化，请核对平台")
     return draft, candidate
 

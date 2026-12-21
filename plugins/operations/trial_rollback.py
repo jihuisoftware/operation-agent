@@ -21,7 +21,36 @@ def _on_write(verb):
     """
 
 
-SCHEMA = """
+# A previous backend also writes the hold before releasing the text. Compare
+# its effect when present and the literal copy for versions without digests.
+_OTHER_HELD = """
+    SELECT 1 FROM objects d JOIN objects h ON h.kind='trial_handoff'
+    JOIN objects o ON o.id=substr(h.id,length('trial-handoff:')+1) AND o.kind='platform_draft'
+    WHERE d.kind='platform_draft' AND d.id=substr(NEW.id,instr(NEW.id,':')+1)
+      AND o.id!=d.id AND json_extract(h.data,'$.held')=1
+      AND NOT EXISTS (SELECT 1 FROM objects r WHERE r.id='receipt:'||o.id AND r.kind='platform_receipt')
+      AND json_extract(d.data,'$.account')='人工发布'
+      AND json_extract(d.data,'$.platform')=json_extract(o.data,'$.platform')
+      AND (json_extract(NEW.data,'$.effect')=json_extract(h.data,'$.effect') OR (
+        trim(json_extract(d.data,'$.title'))=trim(json_extract(o.data,'$.title'))
+        AND trim(json_extract(d.data,'$.body'))=trim(json_extract(o.data,'$.body'))))
+"""
+
+SCHEMA = f"""
+    CREATE TRIGGER IF NOT EXISTS trial_duplicate_handoff BEFORE INSERT ON objects
+    WHEN NEW.kind='trial_handoff' AND json_extract(NEW.data,'$.held')=1 AND EXISTS ({_OTHER_HELD})
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+    CREATE TRIGGER IF NOT EXISTS trial_duplicate_report BEFORE INSERT ON objects
+    WHEN NEW.kind='platform_receipt' AND json_extract(NEW.data,'$.origin')='operator'
+      AND NOT EXISTS (SELECT 1 FROM objects WHERE id=NEW.id)
+      AND NOT EXISTS (SELECT 1 FROM objects WHERE id='trial-handoff:'||json_extract(NEW.data,'$.content_id')
+                      AND kind='trial_handoff' AND json_extract(data,'$.held')=1)
+      AND EXISTS ({_OTHER_HELD})
+    BEGIN
+      SELECT RAISE(ABORT,'同文样稿仍有手机交接待核对，请使用新版核对原交接');
+    END;
     CREATE TABLE IF NOT EXISTS trial_visibility(
         metric TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
         explicit INTEGER NOT NULL CHECK(explicit IN (0,1)));
