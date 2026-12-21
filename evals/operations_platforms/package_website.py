@@ -1,5 +1,6 @@
 """Run the installed renderer's search and article lesson in an isolated Mac application."""
 import argparse
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ from upgrade_probe import offline
 
 
 def run(root, args):
+    enforce(not args.reading or not (args.adb or args.apk or args.simulate_focus or args.trial or args.drift),
+            "待读演练需单独核对搜索记录和正文，不能与手机、试稿或规则回退合用")
     env = isolated_profile(root)
     commit = build_commit(args.app, args.built_from)
     python, repo, variables = interpreter(args.app, commit, env)
@@ -38,9 +41,12 @@ def run(root, args):
     if args.collection_articles:
         window.append("--collection-articles")
         (root / "test-collection").touch()
+    if args.reading:
+        window.append("--reading")
+        (root / "test-reading").write_text("UTC" if datetime.now(UTC).hour < 22 else "Asia/Shanghai")
     subprocess.run([*probe, "setup"], cwd=root, env=variables, timeout=90, check=True)
     try:
-        subprocess.run(window, cwd=root, env=env, timeout=310, check=True)
+        subprocess.run(window, cwd=root, env=env, timeout=460 if args.reading else 310, check=True)
     except subprocess.CalledProcessError:
         subprocess.run([*probe, "diagnose"], cwd=root, env=variables, timeout=90, check=True)
         raise
@@ -94,6 +100,8 @@ def inspect(repo, stage):
         version, policy = store.policy()
         policy.update(enabled=True, paused=False, goal="核对一次网页入库", topic="公开教学演练")
         policy["modules"]["research"] = True
+        if Path("test-reading").exists():
+            policy.update(work_start="00:00", work_end="23:59", timezone=Path("test-reading").read_text())
         if Path("test-trial").exists():
             policy["modules"]["content"] = True
         store.configure(policy, version)
@@ -136,9 +144,28 @@ def inspect(repo, stage):
         enforce(not db.execute("SELECT 1 FROM commands WHERE kind!='account'").fetchone(), "生成额外命令")
     if Path("test-trial").exists():
         verify_attribution(store)
+    if Path("test-reading").exists():
+        verify_reading(store, item, record)
     if stage == "linked":
         verify_phone(store, record, item)
     print(f"packaged storage verified: {count} trials, two passes, one source, one charge, no write permit")
+
+
+def verify_reading(store, item, record):
+    from plugins.operations import source_library
+
+    search = item["quality"]["search"]
+    enforce([search[k] for k in ("started", "success", "failed", "running")] == [3, 3, 0, 0],
+            "应只执行一次手动搜索和两次预约")
+    first, second = json.loads(Path("expected-slots").read_text())
+    with store.connection() as db:
+        row, = db.execute("SELECT data FROM directory.search_lessons")
+    booking = json.loads(row[0])["booking"]
+    enforce(booking["state"] == "success" and booking["completed"] == [
+        {"at": first, "count": 1}, {"at": second, "count": 1, "added": 1}], "预约结果与核对内容不符")
+    history = source_library.detail(store, record["id"])["web_observations"]
+    enforce((history["searches"], history["reads"]) == (1, 1), "待读正文应只关联一次搜索和一次保存")
+    print("packaged reading verified: two slots, one earlier result saved, no automatic article reads")
 
 
 def verify_phone(store, record, item):
@@ -202,6 +229,7 @@ if __name__ == "__main__":
         parser.add_argument("--apk", type=Path)
         parser.add_argument("--simulate-focus", action="store_true")
         parser.add_argument("--loading", action="store_true", help="Verify a stuck result and a delayed replacement")
+        parser.add_argument("--reading", action="store_true", help="Schedule two real minutes and reopen a prior result")
         parser.add_argument("--trial", action="store_true", help="Compare synthetic trial text, author and date in the packaged webview")
         with TemporaryDirectory(prefix="operations-upgrade-") as folder:
             run(Path(folder).resolve(), parser.parse_args())

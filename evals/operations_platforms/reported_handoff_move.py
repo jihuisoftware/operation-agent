@@ -10,7 +10,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 from package_trial import seed, URL
-from package_upgrade import archived_plugin, enforce, interpreter, isolated_profile
+from package_upgrade import archived_plugin, build_commit, enforce, interpreter, isolated_profile
 from trial_sighting_rollback import EARLY, PREVIEW
 from upgrade_probe import offline
 
@@ -105,9 +105,10 @@ def stage(mode, source):
         portable.export_business(directory, expected["business"], root / "again.zip")
 
 
-def run(root, app, early):
+def run(root, args):
     env = isolated_profile(root)
-    current = interpreter(None, None, env)
+    current = interpreter(args.app, build_commit(args.app, args.built_from), env)
+    app, early = args.legacy_app, args.early
     commit = EARLY if early else PREVIEW
     previous = interpreter(app, commit, env) if app else archived_plugin(root, current, commit)
     for mode, (python, source, values) in (("prepare", current), ("unsupported" if early else "previous", previous),
@@ -122,8 +123,10 @@ if __name__ == "__main__":
         stage(sys.argv[1], Path(sys.argv[2]))
     else:
         parser = argparse.ArgumentParser()
+        parser.add_argument("--app", type=Path, help="Run export and final recovery in the packaged backend")
+        parser.add_argument("--built-from", help="Full commit of the current app, defaults to HEAD")
         parser.add_argument("--legacy-app", type=Path)
         parser.add_argument("--early", action="store_true")
         args = parser.parse_args()
         with TemporaryDirectory(prefix="operations-reported-") as folder:
-            run(Path(folder).resolve(), args.legacy_app, args.early)
+            run(Path(folder).resolve(), args)

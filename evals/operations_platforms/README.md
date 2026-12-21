@@ -263,6 +263,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 在 Mac 安装包内完成网站教学
 
+在[分时搜索预览包](../../docs/architecture/05-acceptance.md#v040-分时搜索与手机试稿迁移)中，`NEW_APP` 指向已验签的新版应用，`OLD_APP` 指向 v0.3.0 原版。保持演练窗口在前台，等待两个相邻的整分钟。此演练独立运行，不与手机、试稿或规则回退合用。
+
+```sh
+BUILD=13b077351c94604c590e6269f52b393208c4fe1c
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')" \
+  --collection-articles --reading --legacy-app "$OLD_APP"
+```
+
+两次预约访问相同搜索地址，第二次只展示另一篇文章。核对两次请求的时间和顺序，确认打开待读网址前没有访问第一篇。丢弃首份预览，重新预览并确认入库。用新旧后台读取同一条资料，并在新版复核两次预约记录、一次正文保存、一次资料扣费和零写入许可。
+
 [栏目教学本地预览包](../../docs/architecture/05-acceptance.md#v040-栏目教学与手机文章预览)支持从相对路径识别搜索入口。在已验签的新旧 ZIP 解压应用之间进行以下演练。将 `NEW_APP` 指向当前包，`OLD_APP` 指向原始提交 `1992246c0c` 构建的 v0.3.0 应用。使用 Node 22 和项目测试 Python。
 
 ```sh
@@ -413,6 +424,8 @@ BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 ### 待核对手机试稿迁移
 
 已登记发布的手机试稿另有[三进程迁移演练](reported_handoff_move.py)。在仓库根目录运行以下命令。默认提取 `3e7c0b0f8e` 插件，追加 `--early` 使用 `c434aef98d`。两种模式均可追加 `--legacy-app "$OLD_APP"` 使用已核验、提交对应的 Mac 包内后台。
+
+如需首尾两次都用本次预览包，追加 `--app "$NEW_APP" --built-from 13b077351c94604c590e6269f52b393208c4fe1c`。这里的 `OLD_APP` 分别指向上面对应提交的预览包，不能沿用网站教学中的 v0.3.0。每个进程检查实际加载的插件目录。
 
 ```sh
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/reported_handoff_move.py

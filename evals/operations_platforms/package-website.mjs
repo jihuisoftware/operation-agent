@@ -1,6 +1,6 @@
 /** A local HTTPS fixture in a fresh guest partition. No web or model credentials. */
 import assert from 'node:assert/strict'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@playwright/test'
@@ -10,9 +10,11 @@ const collection = process.argv.includes('--collection-articles')
 const detail = collection ? '/ja/community/posts/' : '/ja/post/'
 const search = (collection ? detail : '/ja/') + 'find?q='
 const loading = process.argv.includes('--loading')
+const reading = process.argv.includes('--reading')
 
 function pages() {
   const keywords = { demo: ['sample'], tea: ['a'], coffee: ['a'], none: [], fruit: ['b'], book: ['demo', 'a', 'b', 'public'] }
+  if (reading) Object.assign(keywords, { watch: ['public'], later: ['b'] })
   const files = {
     '/': '<form action="' + (collection ? 'ja/community/posts/find' : '/ja/find') +
       '"><input type="search" name="q"><button>搜索</button></form>',
@@ -51,8 +53,8 @@ function pages() {
 }
 
 async function install(instance) {
-  return instance.evaluateHandle(({ app }, { target, fixtures }) => {
-    const state = { served: [], rejected: 0 }
+  return instance.evaluateHandle(({ app }, { target, fixtures, query }) => {
+    const state = { served: [], rejected: 0, visits: [] }
     const base = app.getPath('userData') + '/Partitions/'
     app.on('session-created', session => {
       const location = session.storagePath
@@ -64,15 +66,17 @@ async function install(instance) {
           if (url.origin === target && url.pathname !== '/favicon.ico') state.rejected++
           return new Response('', { status: 404 })
         }
+        const page = key === query + 'watch' && state.visits.length ? query + 'later' : key
+        if (key === query + 'watch') state.visits.push(Date.now())
         state.served.push(key)
-        return new Response('<!doctype html><meta charset="utf-8"><main>' + fixtures[key] + '</main>', {
+        return new Response('<!doctype html><meta charset="utf-8"><main>' + fixtures[page] + '</main>', {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
             'Content-Security-Policy': "default-src 'none'; form-action 'none'; base-uri 'none'" }
         })
       })
     })
     return state
-  }, { target: origin, fixtures: pages() })
+  }, { target: origin, fixtures: pages(), query: search })
 }
 
 function button(area, name) {
@@ -268,7 +272,41 @@ async function checkTrial(area, guest) {
   }
 }
 
-async function teachArticle(area, guest) {
+async function readEarlier(window, area, guest, log) {
+  const timeZone = await readFile('test-reading', 'utf8')
+  const format = new Intl.DateTimeFormat('sv-SE', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const target = Math.ceil((Date.now() + 12000) / 60000) * 60000
+  const times = [format.format(target), format.format(target + 60000)]
+  await writeFile('expected-slots', JSON.stringify(times), { flag: 'wx' })
+  await area.getByLabel('搜索关键词').fill('watch')
+  await button(area, '预约今日搜索').click()
+  await area.getByLabel('预约时间').fill(times[0])
+  await button(area, '添加时间').click()
+  await area.getByLabel('预约时间 2').fill(times[1])
+  await area.getByRole('checkbox', { name: /暂存本组未入库/ }).check()
+  await button(area, '核对预约').click()
+  const dialog = window.getByRole('dialog')
+  await expect(dialog).toContainText(origin + search + 'watch')
+  await expect(dialog).toContainText(times.join('、'))
+  await button(dialog, '确认预约 2 次').click()
+  await expect(area).toContainText('已预约')
+  await expect(area).toContainText('已核对 1 条结果', { timeout: 90000 })
+  await expect(area).toContainText('本组新增 1 条', { timeout: 90000 })
+  await ready(guest, search + 'watch')
+  const { visits, served } = await log.jsonValue()
+  assert.equal(visits.length, 2)
+  visits.forEach((time, i) => assert.ok(time >= target + i * 60000 && time < target + (i + 1) * 60000))
+  assert.deepEqual(served.slice(-2), [search + 'watch', search + 'watch'])
+  await button(area, '核对待读网址').click()
+  await expect(dialog).toContainText(origin + detail + 'public')
+  assert.deepEqual((await log.jsonValue()).served, served)
+  await button(dialog, '确认只打开这篇').click()
+  await expect(area).toContainText('已打开待读文章')
+  await ready(guest, detail + 'public')
+  console.log('packaged reading: two scheduled searches, first result opened only after explicit approval')
+}
+
+async function teachArticle(area, guest, window, log) {
   const list = search + 'book'
   for (const [id, n] of [['demo', 0], ['a', 1], ['b', 2]]) {
     await follow(guest, list, detail + id)
@@ -283,7 +321,8 @@ async function teachArticle(area, guest) {
     await expect(area.getByText('公开资料 ' + id, { exact: true })).toHaveCount(0)
     await follow(guest, detail + id, list)
   }
-  await follow(guest, list, detail + 'public')
+  if (reading) await readEarlier(window, area, guest, log)
+  else await follow(guest, list, detail + 'public')
   await button(area, '仅预览当前正文').click()
   await expect(area).toContainText('公开资料 public')
   await button(area, '丢弃预览').click()
@@ -320,7 +359,7 @@ export async function exercise(instance, window) {
   try {
     await ready(guest, '/')
     await teachSearch(area, guest)
-    await teachArticle(area, guest)
+    await teachArticle(area, guest, window, log)
     const drift = process.argv.includes('--drift')
     if (drift) await restore(area, guest)
     const result = await log.jsonValue()
@@ -328,7 +367,8 @@ export async function exercise(instance, window) {
     const list = search + 'book'
     const terms = ['demo', 'tea', 'coffee', 'none', ...(loading ? ['stuck'] : []), 'fruit', 'book']
     assert.deepEqual(result.served, ['/', ...terms.map(term => search + term),
-      detail + 'demo', list, detail + 'a', list, detail + 'b', list, detail + 'public',
+      detail + 'demo', list, detail + 'a', list, detail + 'b', list,
+      ...(reading ? [search + 'watch', search + 'watch'] : []), detail + 'public',
       ...(drift ? [list, search + 'drift'] : [])])
     console.log('packaged webview: article demo, two trials, discarded preview, confirmed preview,', result.served.length, 'requests')
   } catch (error) {
