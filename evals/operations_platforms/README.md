@@ -44,6 +44,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mj
 
 每站从搜索开始，使用一篇文章示范、两篇文章试跑、第四篇文章预览并确认入库。检查示范和试跑只返回结构、保存前请求体不含标题或正文、读取没有产生网页请求。敏感内容返回空结果，版式变化冻结正文且保留搜索。所有站点请求在本地拦截。更多换页、撤权及额度用例见[桌面读取测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)和[私有接口测试](../../tests/plugins/test_operations_article_lessons.py)。
 
+### 正文许可跨版本回读
+
+在仓库根目录使用项目测试解释器运行[双进程演练](article_rollback.py)。默认提取本地 `c434aef98d` 的运营插件。若已解压且核验该提交构建的 v0.4.0 Mac 预览包，可将 `OLD_APP` 设为其中的应用路径，第二条命令会使用包内解释器与后台。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --legacy-app "$OLD_APP"
+```
+
+两个读取器在申请五秒许可前都已启动，共用临时业务、合成登记和同一个执行窗口。让旧后台分别在新版复核前后提交正文结果，再提交未复核的署名结果。三次都应拒绝。回到新版完成核对，确认没有产生资料、采集扣次、外发命令或写入许可。最后在旧版重新预览并明确确认，回到新版只应有一条资料和一次扣次。只运行插件和本地存储，不启动桌面或网关。
+
 ## 连续运行与中断对账
 
 在仓库根目录用项目测试环境的 Python 运行。下面两种运行方式任选其一。短测默认 60 秒。每次启动都在临时目录内新建独立的 Profile 和运行目录，第一行输出保存路径。`--parent` 可指定已有的本机目录。复核时将命令里的路径换成原输出路径。

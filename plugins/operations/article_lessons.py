@@ -8,6 +8,7 @@ import uuid
 from . import article_sources, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
+from .search_lesson_access import client_attempt
 from .search_lesson_versions import LOCALES
 from .session_authority import revision
 from .web_control import block_reason
@@ -111,8 +112,9 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     if mode == "read":
         _bind_trial(db, url, lesson["pending"], permit, preview)
     if body.get("guard_version") == 1:
-        lesson["pending"].update(next="article_observe", expires=expires)
-        permit["phase"] = "ready"
+        ticket = "article-" + uuid.uuid4().hex
+        lesson["pending"].update(next="article_observe", expires=expires, client_attempt=ticket)
+        permit.update(phase="ready", attempt=ticket)
         permit.pop("challenge", None)
     return permit, False
 
@@ -133,7 +135,7 @@ def _bind_trial(db, url, pending, permit, preview):
 
 def _pending(store, db, lesson, body, window, step):
     pending = lesson.get("pending", {})
-    if (not pending.get("detail") or pending.get("next") != step or pending["id"] != body["attempt"]
+    if (not pending.get("detail") or pending.get("next") != step or client_attempt(pending) != body["attempt"]
             or pending["window"] != window or pending["session"] != body["session"]
             or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
         raise ValueError(STALE)
@@ -152,7 +154,7 @@ def _observe(store, db, lesson, body, window, recent, origin):
             or blocked(db, url) or mode in ("read", "byline") and binding(db, url) != pending.get("trial")):
         raise ValueError(STALE)
     pending["next"] = "article"
-    grant = dict(attempt=pending["id"], mode=mode, phase="observe", expires=pending["expires"])
+    grant = dict(attempt=client_attempt(pending), mode=mode, phase="observe", expires=pending["expires"])
     if mode == "byline":
         grant.update(mode="read", challenge=pending["challenge"])
     return grant, False

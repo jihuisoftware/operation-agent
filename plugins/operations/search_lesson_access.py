@@ -35,6 +35,11 @@ def session(store, db, body, window, lesson):
     return {"session": stamp}
 
 
+def client_attempt(pending):
+    # Older readers treat the lease ID as sufficient proof for the final article receipt.
+    return pending.get("client_attempt", pending["id"])
+
+
 def _phase_allowed(pending, phase):
     # Older desktops go straight to observe. A loading probe can neither
     # consume that grant nor advance the attempt to finish.
@@ -46,7 +51,7 @@ def _phase_allowed(pending, phase):
 def gate(store, db, body, lesson, window):
     pending = lesson.get("pending")
     phase = body["phase"]
-    if (not pending or pending["id"] != body["attempt"] or pending["window"] != window
+    if (not pending or client_attempt(pending) != body["attempt"] or pending["window"] != window
             or not _phase_allowed(pending, phase) or block_reason(db)):
         raise ValueError(STALE)
     # The same worker may reconnect while an old navigation is still waiting.
@@ -63,7 +68,7 @@ def gate(store, db, body, lesson, window):
         del pending["wait_for_results"]
     else:
         pending["next"] = NEXT[phase]
-    return {"attempt": pending["id"], "phase": phase,
+    return {"attempt": client_attempt(pending), "phase": phase,
             "expires": min(now + 5, lease["expires"], lease["seen"] + HEARTBEAT_SECONDS)}
 
 
@@ -103,9 +108,10 @@ def deselect(db, selected):
                       (selected,)).fetchall()
     for row in rows:
         lesson = json.loads(row["data"])
+        attempt = client_attempt(lesson["pending"])
         quality.complete(lesson, "unknown")
         if lesson.get("salt"):
-            lesson["rejected_cleanup"] = _cleanup_key(lesson, {"worker": row["worker"], "attempt": row["command_id"]})
+            lesson["rejected_cleanup"] = _cleanup_key(lesson, {"worker": row["worker"], "attempt": attempt})
         db.execute("UPDATE search_lessons SET data=? WHERE topic=? AND account=? AND site=?",
                    (json.dumps(lesson), row["topic"], row["account"], row["site"]))
         db.execute("DELETE FROM account_leases WHERE account_id=? AND topic_id=? AND command_id=?",

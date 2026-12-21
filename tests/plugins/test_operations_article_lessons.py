@@ -145,6 +145,43 @@ def test_article_wait_cannot_finish_or_switch_pages_before_its_single_observatio
     assert not store.objects("source")
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_article_lease_is_not_a_client_attempt_and_cancellation_releases_the_account(lesson, observed):
+    from plugins.operations.search_lesson_quality import live_lease
+
+    call, store, link = verified(lesson)
+    ready = call("article_begin", **link, mode="read", path=PATH, guard_version=1)
+    attempt = ready["attempt"]
+    with store.connection() as db:
+        _, lease, _ = live_lease(store, db)
+    assert lease not in json.dumps(ready)
+    call("article_observe", **link, path=PATH, attempt=lease, code=400)
+    if observed:
+        grant = call("article_observe", **link, path=PATH, attempt=attempt)
+        assert grant["attempt"] == attempt and lease not in json.dumps(grant)
+    call("article_finish", **link, attempt=lease, layout="article", digest=digest(PATH), code=400)
+    call("cancel", revision=link["revision"], attempt=lease, code=400)
+    call("cancel", revision=link["revision"], attempt=attempt)
+    with store.connection() as db:
+        assert live_lease(store, db) is None
+    call("article_finish", **link, attempt=attempt, layout="article", digest=digest(PATH), code=400)
+    assert inspect_page(call, link, mode="read")["preview"]
+    assert not store.objects("source")
+
+
+def test_switching_topic_keeps_only_one_cleanup_for_the_prepared_article(lesson):
+    _, directory, _, client, base, scope = lesson
+    call, store, link = verified(lesson)
+    other = directory.create("另一个主题", business=scope["business_id"])
+    attempt = call("article_begin", **link, mode="read", path=PATH, guard_version=1)["attempt"]
+    client.put(base + "/selection", json=other).raise_for_status()
+    call("cancel", revision=link["revision"], attempt=attempt)
+    call("cancel", revision=link["revision"], attempt=attempt, code=400)
+    client.put(base + "/selection", json=scope).raise_for_status()
+    call("article_observe", **link, path=PATH, attempt=attempt, code=400)
+    assert not store.objects("source")
+
+
 def test_forgetting_a_rule_during_article_loading_revokes_its_read(lesson):
     call, store, link = verified(lesson)
     ready = call("article_begin", **link, mode="read", path=PATH, guard_version=1)

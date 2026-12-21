@@ -112,7 +112,7 @@ def _finish(store, db, body, lesson, window) -> str | None:
         if lesson["rejected_cleanup"] == _cleanup_key(lesson, body):
             del lesson["rejected_cleanup"]
             return None
-    if not pending or pending["id"] != body["attempt"]:
+    if not pending or access.client_attempt(pending) != body["attempt"]:
         raise ValueError("本次搜索已结束或已停用")
     if pending.get("detail") and body["action"] != "cancel":
         raise ValueError("正文许可不能用于搜索")
