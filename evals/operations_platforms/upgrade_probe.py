@@ -154,6 +154,26 @@ def due_checks(stage, workspace):
                 "查询排期意外触发发布")
 
 
+def publication_checks(stage, workspace, options):
+    from upgrade_articles import exercise as articles
+
+    articles(stage, workspace, capacity="--article-capacity" in options)
+    if "--localized-articles" in options:
+        articles(stage, workspace, "/zh-Hant")
+    if "--region-articles" in options:
+        articles(stage, workspace, "/ja", region=True)
+    if stage != "seed" and "--comment-conflict" in options:
+        conflict_checks(stage, workspace)
+    if "--due-publications" in options:
+        due_checks(stage, workspace)
+    if "--trial-attribution" in options:
+        from upgrade_attribution import exercise as trial_attribution
+        trial_attribution(stage, workspace, enforce)
+    if "--layout-holds" in options:
+        from upgrade_layout import exercise as layout_holds
+        layout_holds(stage, workspace, enforce)
+
+
 def exercise(stage, base):
     import plugins
 
@@ -189,19 +209,7 @@ def exercise(stage, base):
         sample, = store.objects("metric")
         enforce(sample["publication_key"] == hashlib.sha256(b"external").hexdigest()
                 and sample["observed_at"] == expected["day"] + "T01:00:00Z", "跨端指标未保留")
-    from upgrade_articles import exercise as articles
-    articles(stage, workspaces.Workspaces, capacity="--article-capacity" in sys.argv[3:])
-    if "--localized-articles" in sys.argv[3:]:
-        articles(stage, workspaces.Workspaces, "/zh-Hant")
-    if "--region-articles" in sys.argv[3:]:
-        articles(stage, workspaces.Workspaces, "/ja", region=True)
-    if stage != "seed" and "--comment-conflict" in sys.argv[3:]:
-        conflict_checks(stage, workspaces.Workspaces)
-    if "--due-publications" in sys.argv[3:]:
-        due_checks(stage, workspaces.Workspaces)
-    if "--layout-holds" in sys.argv[3:]:
-        from upgrade_layout import exercise as layout_holds
-        layout_holds(stage, workspaces.Workspaces, enforce)
+    publication_checks(stage, workspaces.Workspaces, sys.argv[3:])
     receipts = "--share-receipts" in sys.argv[3:]
     if receipts:
         from upgrade_inbox import exercise as inbox

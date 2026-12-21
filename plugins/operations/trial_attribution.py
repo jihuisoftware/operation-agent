@@ -16,15 +16,19 @@ def _disputed(prefix=""):
 SCHEMA = f"""CREATE INDEX IF NOT EXISTS trial_disputes ON objects(
     json_extract(data,'$.platform')) WHERE {_disputed()};"""
 LEGACY = f"""FROM objects INDEXED BY trial_disputes
-             WHERE {_disputed()} AND json_type(data,'$.web_check.disputes') IS NULL"""
+             WHERE {_disputed()} AND json_extract(data,'$.web_check.isolated') IS NOT 1"""
 
 # The outer row is objects. A second device may report the same post using a
 # different local content ID. Apply the exclusion before any input limit.
-ELIGIBLE = f"""NOT EXISTS (
-    SELECT 1 FROM objects r WHERE {_disputed("r.")}
-    AND json_extract(r.data,'$.platform')=json_extract(objects.data,'$.platform')
-    AND (json_extract(r.data,'$.content_id')=json_extract(objects.data,'$.content_id')
-      OR json_extract(r.data,'$.publication_key')=json_extract(objects.data,'$.publication_key')))"""
+def eligible(row):
+    return f"""NOT EXISTS (
+        SELECT 1 FROM objects r WHERE {_disputed("r.")}
+        AND json_extract(r.data,'$.platform')=json_extract({row}.data,'$.platform')
+        AND (json_extract(r.data,'$.content_id')=json_extract({row}.data,'$.content_id')
+          OR json_extract(r.data,'$.publication_key')=json_extract({row}.data,'$.publication_key')))"""
+
+
+ELIGIBLE = eligible("objects")
 
 
 
@@ -82,7 +86,7 @@ def reconcile(store, db, receipt, check):
     current = issues(check, prior)
     if current:
         check["disputes"] = current
-    if prior == current and (not current or receipt.get("web_check", {}).get("disputes")):
+    if prior == current and (not current or receipt.get("web_check", {}).get("isolated")):
         return
     db.execute("""INSERT INTO directory.agent_revisions VALUES ('trial_metrics',?,1)
                   ON CONFLICT(kind,owner) DO UPDATE SET version=version+1""", (store.scope["business_id"],))
@@ -95,6 +99,8 @@ def reconcile(store, db, receipt, check):
     if ids:
         retire_citations(store, db, ids)
         _retire_findings(store, db, ids)
+    from .trial_rollback import retire_cache
+    retire_cache(store, db)
 
 
 def adopt_legacy(store, db):
@@ -111,5 +117,8 @@ def adopt_legacy(store, db):
         receipt.setdefault("publication_key", publication_key(receipt["url"]))
         check = dict(receipt["web_check"])
         reconcile(store, db, receipt, check)
+        check["isolated"] = True
         receipt.update(web_check=check, revision=receipt["revision"] + 1)
         db.execute("UPDATE objects SET data=? WHERE kind='platform_receipt' AND id=?", (encoded(receipt), key))
+    from .trial_rollback import sync
+    sync(db)

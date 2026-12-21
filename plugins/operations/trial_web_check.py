@@ -101,9 +101,17 @@ def compare(store, db, url, decision, *, byline=None):
         from .trial_byline import verdicts
         check["byline"] = verdicts(receipt, decision["challenge"], byline)
     receipt.setdefault("publication_key", publication_key(url))
+    previously_held = bool(trial_attribution.issues(receipt.get("web_check", {})))
     trial_attribution.reconcile(store, db, receipt, check)
     receipt["web_check"] = {**check, "reference": reference}
+    if check.get("disputes"):
+        receipt["web_check"]["isolated"] = True
+    elif previously_held:
+        receipt["web_check"]["disputes"] = []
     receipt["revision"] += 1
     db.execute("UPDATE objects SET data=? WHERE id=? AND kind='platform_receipt'",
                (encoded(receipt), "receipt:" + key))
+    if previously_held != bool(check.get("disputes")):
+        from .trial_rollback import sync
+        sync(db)
     return check

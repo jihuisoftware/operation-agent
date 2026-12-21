@@ -52,6 +52,17 @@ it('keeps the unresolved fields visible after a later text-only match and does n
   expect(screen.queryByText('登记已人工发布')).toBeNull()
 })
 
+it('keeps restored trial evidence readable without offering a new submission or metric form', () => {
+  const web_check = {state:'different' as const, observed_at:'2026-12-21T04:00:00Z', disputes:['text' as const]}
+  render(<TrialRecord change={vi.fn()} row={{...draft, handoff:null, restored_trial:true,
+    publication_url:url, publication_account:account, web_check}} />)
+  fireEvent.click(screen.getByText(/读书日/))
+  expect(screen.getByText(/迁移的试运营记录/)).toBeTruthy()
+  expect(screen.getByText(/暂停用于经营分析/)).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'登记指标'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'登记已人工发布'})).toBeNull()
+})
+
 function fill() {
   const date = screen.getByLabelText('实际发布日期') as HTMLInputElement
   expect(date.min).toBe(draft.day)

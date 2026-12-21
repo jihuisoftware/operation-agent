@@ -123,6 +123,7 @@ if __name__ == "__main__":
     parser.add_argument("--desktop-node", type=Path, help="Node 22 binary for the real packaged window rehearsal")
     scenarios = {
         "--layout-holds": "Check publication and comment holds during a downgrade",
+        "--trial-attribution": "Recheck disputed trial readings and obsolete weekly advice across a downgrade",
         "--comment-conflict": "Also preserve two contradictory comment receipts",
         "--due-publications": "Check overdue schedules cancelled on rollback",
         "--publication-samples": "Check web measurements and phone share withdrawal",

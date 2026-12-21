@@ -17,6 +17,13 @@ def identity(*parts):
 
 
 def records(db, business, kind):
+    if kind == "weekly":
+        return [json.loads(row[0]) for row in db.execute(
+            """SELECT CASE WHEN json_extract(w.data,'$.archived_evidence')=1
+               THEN coalesce(a.data,w.data) ELSE w.data END
+               FROM resources w LEFT JOIN resources a ON a.business_id=w.business_id
+               AND a.kind='retired_weekly' AND a.id=w.id
+               WHERE w.business_id=? AND w.kind='weekly' ORDER BY w.created DESC,w.id""", (business,))]
     return [
         json.loads(r[0])
         for r in db.execute(

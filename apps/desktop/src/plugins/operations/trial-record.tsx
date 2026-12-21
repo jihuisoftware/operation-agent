@@ -16,6 +16,7 @@ export interface TrialDraft {
   review_on?: string
   content_id?: string
   trial_started?: string
+  restored_trial?: boolean
   account?: string
   publication_account?: string
   publication_url?: string
@@ -87,7 +88,7 @@ export function TrialRecord({ row, change }: Props) {
                 <SampleTime sample={m} />
               </p>
             ))}
-            <form
+            {row.restored_trial ? <p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p> : <form
               className="flex flex-wrap gap-2"
               onSubmit={e => {
                 e.preventDefault()
@@ -127,7 +128,7 @@ export function TrialRecord({ row, change }: Props) {
               <Button className="self-end" type="submit">
                 登记指标
               </Button>
-            </form>
+            </form>}
           </div>
         ) : row.handoff ? (
           <TrialReport day={row.day} handoff={row.handoff} key={row.handoff.version} submit={fields => change('release', fields)} />

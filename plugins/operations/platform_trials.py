@@ -59,6 +59,8 @@ def target(store, db, key, body):
     if not row:
         raise ValueError("未找到原始试运营稿")
     draft = json.loads(row[0])
+    if draft.get("restored_trial"):
+        raise ValueError("迁移的试运营历史仅供复核，不能重新交接或登记")
     if draft.get("content_id") or draft.get("debug_id"):
         raise ValueError("该稿件不能登记人工发布")
     saved = db.execute(
