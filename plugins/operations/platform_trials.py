@@ -4,7 +4,7 @@ from datetime import date
 import json
 from math import isfinite
 
-from . import trial_attribution, trial_handoffs, trial_reports, trial_web_check
+from . import portable_handoffs, trial_attribution, trial_handoffs, trial_reports, trial_web_check
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -45,6 +45,9 @@ def drafts(store, day=None):
                     flags[key]["unverified_handoff"] = True
             elif duplicate := trial_handoffs.duplicate(effects, key, draft):
                 flags[key]["duplicate_handoff"] = duplicate
+            elif draft.get("account") == "人工发布" and not flags[key].get("inactive_trial"):
+                if status := portable_handoffs.block(store, db, draft):
+                    flags[key]["transfer_block"] = status
     for raw in rows:
         row = json.loads(raw["data"])
         receipt = json.loads(raw["receipt"]) if raw["receipt"] else {}

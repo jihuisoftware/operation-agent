@@ -38,12 +38,19 @@ def transfer(store, workspace, enforce, day):
     business = store.scope["business_id"]
     path = Path.cwd() / "trial-protection.zip"
     portable.export_business(store.workspace, business, path)
-    enforce(portable.verify(path)["schema"] == 4, "未保留样稿差异")
+    # Older preview packages carry only the dispute. Recent exporters also
+    # retain the independent, completed handoff in the existing v5 ledger.
+    schema = portable.verify(path)["schema"]
+    enforce(schema in (4, 5), "未保留样稿差异")
     directory = workspace(Path.cwd() / "trial-restored")
     enforce(portable.restore(directory, path)["paused"], "恢复时自动启动了业务")
     restored = directory.store(business, store.scope["id"])
     with restored.connection() as db:
         enforce(not db.execute("SELECT 1 FROM directory.search_lessons").fetchone(), "迁移了网站授权")
+        if schema == 5:
+            enforce(db.execute("SELECT count(*) FROM directory.transfer_effects WHERE operation='trial_handoff' "
+                               "AND state='applied'").fetchone()[0] == 1, "迁移时漏掉了已登记交接")
+        enforce(not restored.objects("trial_handoff"), "交接操作权限随争议一起恢复")
     enforce(not any(restored.policy()[1]["allowed"].values()), "恢复时启用了外发")
     directory.update_state("businesses", business, "resume")
     restored = directory.store(business, store.scope["id"])

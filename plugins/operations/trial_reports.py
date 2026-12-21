@@ -3,7 +3,7 @@ from datetime import date
 import json
 from urllib.parse import urlsplit
 
-from . import phone_review, trial_handoffs
+from . import phone_review, portable_handoffs, trial_handoffs
 from .manual_platforms import private_link
 from .metric_basis import publication_key
 from .operator_memory import identity
@@ -83,6 +83,8 @@ def release(store, db, key, draft, candidate, body, today, account):
     day, handed = published_day(store, db, key, draft, body, today, account, candidate)
     if not handed and trial_handoffs.duplicate(trial_handoffs.snapshot(db), key, draft):
         raise ValueError(trial_handoffs.CONFLICT)
+    if not handed and draft.get("account") == "人工发布" and portable_handoffs.block(store, db, draft):
+        raise ValueError("迁移记录已有相同试稿交接，请核对原记录，不要重新登记")
     url = post_link(body.get("url"), candidate, draft["platform"])
     post = require_new_post(db, draft["platform"], url)
     return dict(url=url, publication_key=post, day=day, platform=draft["platform"],

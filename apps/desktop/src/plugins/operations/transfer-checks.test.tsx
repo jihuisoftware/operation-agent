@@ -26,6 +26,21 @@ afterEach(() => {
   $workspaces.set({})
 })
 
+it('shows an already reported phone handoff without another outcome prompt', async () => {
+  const trial = {...record, operation:'trial_handoff', platform:'coffee.example', state:'applied', reviewed:'2026-12-21'}
+  const rest = vi.fn(async () => ({items:[trial], counts:{applied:1}, page:0}))
+
+  render(<TransferChecks business={{...business, transfer_checks:{pending:0, total:1}}}
+    ctx={{rest} as unknown as PluginContext} epoch={7} owner={owner} />)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  await screen.findByText(/手机试稿交接 · 已登记发布/)
+  expect(screen.getByText(/核对编号 123456/)).toBeTruthy()
+  expect(screen.getByText(/没有恢复试运营授权/)).toBeTruthy()
+  expect(screen.queryByText('已在平台发布')).toBeNull()
+  expect(screen.queryByText('确认未发且已清空')).toBeNull()
+  expect(rest).toHaveBeenCalledTimes(1)
+})
+
 it.each(['已提交', '未提交'])('requires a separate confirmation for %s and never resumes a restored business', async outcome => {
   const state = outcome === '已提交' ? 'applied' : 'absent'
 

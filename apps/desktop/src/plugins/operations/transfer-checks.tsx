@@ -119,6 +119,19 @@ function PendingCheck({ row, choice, busy, choose, submit }: CheckProps) {
   </>
 }
 
+function RecordSummary({ row }: { row: Item }) {
+  const trial = row.operation === 'trial_handoff'
+  const reported = trial && row.state === 'applied'
+
+  return <>
+    <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {reported ? '已登记发布' : states[row.state]}</p>
+    {row.platform && <p className="break-all">试运营平台 · {row.platform}</p>}
+    {row.title && <p className="break-all">{row.title}</p>}
+    <p className="text-xs text-muted-foreground">{trial ? '核对编号' : '原记录编号前缀'} {row.reference}{row.reviewed && ' · 已人工核对'}</p>
+    {reported && <p>已保留同文防重记录，没有恢复试运营授权。此处显示的是原稿日期，发布结果来自人工登记。</p>}
+  </>
+}
+
 export function TransferChecks({ ctx, business, epoch, owner }: Props) {
   const [ledger, setLedger] = useState<Ledger>()
   const [choice, setChoice] = useState<Decision>()
@@ -173,10 +186,7 @@ export function TransferChecks({ ctx, business, epoch, owner }: Props) {
       <p>请先在原设备和平台核实结果。无法确认时保留待核对状态。记录结果不会发送内容、恢复授权或重新排期。</p>
       <ul className="divide-y">
         {ledger.items.map(row => <li className="space-y-1 py-2" key={row.id}>
-          <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {states[row.state]}</p>
-          {row.platform && <p className="break-all">试运营平台 · {row.platform}</p>}
-          {row.title && <p className="break-all">{row.title}</p>}
-          <p className="text-xs text-muted-foreground">原记录编号前缀 {row.reference}{row.reviewed && ' · 已人工核对'}</p>
+          <RecordSummary row={row} />
           {row.state === 'pending' && <PendingCheck busy={busy} choice={choice} choose={setChoice} row={row} submit={query} />}
         </li>)}
       </ul>

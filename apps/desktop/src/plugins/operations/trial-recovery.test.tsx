@@ -7,6 +7,16 @@ import { TrialRecord } from './trial-record'
 
 afterEach(cleanup)
 
+it.each(['pending', 'applied'] as const)('hides the registration form for a migrated %s copy', state => {
+  const change = vi.fn()
+  render(<TrialRecord change={change} row={{...draft,transfer_block:state}} />)
+  fireEvent.click(screen.getByText(/茶会/))
+  expect(screen.getByText(state === 'pending' ? /迁移前已交接/ : /迁移记录显示相同样稿已发布/)).toBeTruthy()
+  expect(screen.queryByText('登记已人工发布')).toBeNull()
+  expect(screen.queryByLabelText('公开作品链接')).toBeNull()
+  expect(change).not.toHaveBeenCalled()
+})
+
 const draft = {
   id:'trial:copy', day:'2026-12-21', topic_id:'book', title:'茶会', platform:'books.example',
   body:'原稿', trial_started:'first', account:'人工发布', revision:0

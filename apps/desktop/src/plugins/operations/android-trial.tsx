@@ -2,7 +2,7 @@ import { Button, ConfirmDialog, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { DraftChoice } from './android-draft'
-import { type DuplicateHandoff, type Handoff, OriginalOnly, PendingCopy, ReportedTrials, type TrialReceipt, TrialReport, type TrialSighting } from './trial-report'
+import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, ReportedTrials, type TrialReceipt, TrialReport, type TrialSighting } from './trial-report'
 
 interface Trial extends DraftChoice {
   day: string
@@ -106,9 +106,8 @@ export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) 
     {items?.map(row => <div className="space-y-1" key={row.id}>
       <p className="break-all">{row.day} · {row.platform} · {row.title} · {row.revision.slice(0, 8)}</p>
       {row.unverified_handoff ? <p role="status">无法核实交接时的原稿。请保留记录并核对原手机和平台，勿重新发布。</p> :
-        row.duplicate_handoff ? <PendingCopy original={row.duplicate_handoff} /> : row.transfer_block ? <p>{row.transfer_block === 'pending'
-        ? '相同样稿在迁移前已交接，结果不明。请在「业务与主题」点「查看迁移记录」，核对原手机及平台。'
-        : '迁移记录显示相同样稿已发布，不能再次传送。'}</p> : row.held ? <>
+        row.duplicate_handoff ? <PendingCopy original={row.duplicate_handoff} /> :
+          row.transfer_block ? <MigratedTrial state={row.transfer_block} /> : row.held ? <>
         {row.handoff?.reconcile_only && <OriginalOnly />}
         <p>手机交接待核对。请先查看原手机和平台，结果不明时不要重发。</p>
         {row.sightings?.length ? <p role="status">有 {row.sightings.length} 个同文网址，请展开登记表核对。仅凭同文不能确认已发布。</p> : null}

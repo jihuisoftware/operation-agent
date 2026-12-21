@@ -412,6 +412,15 @@ BUILD=62a9439f58149e36be16be2ab40c9036b4901db3
 
 ### 待核对手机试稿迁移
 
+已登记发布的手机试稿另有[三进程迁移演练](reported_handoff_move.py)。在仓库根目录运行以下命令。默认提取 `3e7c0b0f8e` 插件，追加 `--early` 使用 `c434aef98d`。两种模式均可追加 `--legacy-app "$OLD_APP"` 使用已核验、提交对应的 Mac 包内后台。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/reported_handoff_move.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/reported_handoff_move.py --early
+```
+
+先在新版用合成业务交接并登记发布，核对备份没有带走交接正文、手机请求、作品链接或账号。支持格式 5 的旧程序应恢复并再次导出，早期程序应拒绝导入且没有残留业务。回到新版检查只有一条已登记记录、零待核对和零写入许可，再次添加平台后无法重传同文稿件。
+
 在仓库根目录运行[交接迁移演练](upgrade_handoffs.py)。默认使用旧版 Git 归档。加上 `--legacy-app "$OLD_APP"` 可切换至原版 Mac 应用内的后台，应用路径见下节。
 
 ```sh

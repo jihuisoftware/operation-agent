@@ -13,7 +13,7 @@ ORIGIN = "https://public.example.org"
 PATH = articles.PATH
 
 
-def register(store, suffix=""):
+def register(store, suffix="", *, phone_handoff=True):
     day = local_day(store.policy()[1])
     url = ORIGIN + "/"
     platform_discovery.discover(store, day, [{"source_id": "s", "url": url, "reason": "公开讨论"}],
@@ -28,19 +28,22 @@ def register(store, suffix=""):
     draft = dict(platform=candidate["platform"], account=candidate["account"], candidate_id=candidate["id"],
                  trial_started=candidate["started"], title=articles.TITLE, body=articles.TEXT, day=day)
     store.put("platform_draft", draft, key)
-    phone_drafts.handle(store, phone.prepare(store, ctx, platform="public.example.org"))
-    card, = phone.listing(store, ctx)
+    confirmation = {}
+    if phone_handoff:
+        phone_drafts.handle(store, phone.prepare(store, ctx, platform="public.example.org"))
+        card, = phone.listing(store, ctx)
+        confirmation = dict(published_day=day, handoff_version=card["handoff"]["version"])
     receipt = platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
-        account_id="shop", url=ORIGIN + PATH + suffix, published_day=day, handoff_version=card["handoff"]["version"]))
+        account_id="shop", url=ORIGIN + PATH + suffix, **confirmation))
     return ctx, key, receipt
 
 
-def setup(lesson, suffix=""):
+def setup(lesson, suffix="", *, phone_handoff=True):
     call, store, _ = articles.verified(lesson)
     version, policy = store.policy()
     policy["modules"]["content"] = True
     store.configure(policy, version)
-    ctx, key, receipt = register(store, suffix)
+    ctx, key, receipt = register(store, suffix, phone_handoff=phone_handoff)
     return call, store, articles.search(call), ctx, key, receipt
 
 

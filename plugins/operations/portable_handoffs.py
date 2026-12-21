@@ -1,4 +1,4 @@
-"""Migrate unresolved manual pilot handoffs without transferring draft text or device authority."""
+"""Migrate manual pilot outcomes without transferring draft text or device authority."""
 from datetime import date, datetime
 import json
 import math
@@ -31,15 +31,40 @@ def block(store, db, draft):
     return row[0] if row else None
 
 
-def _pending(db):
+def _reported(key, draft, raw):
+    from .metric_basis import publication_key
+    from .manual_platforms import private_link
+    from .policy import public_url
+
+    receipt = json.loads(raw)
+    try:
+        url = public_url(receipt["url"])
+        reported = receipt["reported_at"]
+        day = receipt["day"]
+        account = receipt["account_id"]
+        valid = (receipt["after_handoff"] is True and receipt["origin"] == "operator"
+                 and receipt["content_id"] == key and receipt["candidate_id"] == draft["candidate_id"]
+                 and receipt["platform"] == draft["platform"]
+                 and isinstance(account, str) and bool(account.strip()) and account != "人工发布"
+                 and not private_link(url) and publication_key(url) == receipt["publication_key"]
+                 and date.fromisoformat(day).isoformat() == day and day >= draft["day"]
+                 and datetime.fromisoformat(reported).tzinfo is not None)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(INVALID) from exc
+    if not valid:
+        raise ValueError(INVALID)
+    return reported
+
+
+def _local(db):
     from .phone_drafts import public_text
     from .portable_effects import _record
 
-    rows = db.execute("""SELECT h.data,d.id,d.data FROM objects h
+    rows = db.execute("""SELECT h.data,d.id,d.data,r.data FROM objects h
             LEFT JOIN objects d ON d.kind='platform_draft' AND h.id='trial-handoff:'||d.id
-            WHERE h.kind='trial_handoff' AND json_extract(h.data,'$.held')=1
-            AND NOT EXISTS (SELECT 1 FROM objects r WHERE r.kind='platform_receipt' AND r.id='receipt:'||d.id)""")
-    for raw, key, saved in rows:
+            LEFT JOIN objects r ON r.kind='platform_receipt' AND r.id='receipt:'||d.id
+            WHERE h.kind='trial_handoff' AND json_extract(h.data,'$.held')=1""")
+    for raw, key, saved, receipt in rows:
         if not saved:
             raise ValueError(INVALID)
         mark, draft = json.loads(raw), json.loads(saved)
@@ -48,10 +73,12 @@ def _pending(db):
             raise ValueError(INVALID)
         title, _, _ = public_text(draft)
         digest = fingerprint(draft)
-        if mark.get("effect", digest) != digest:
+        if (mark.get("effect", digest) != digest
+                or key != f"trial:{draft.get('candidate_id')}:{draft.get('day')}"):
             raise ValueError(INVALID)
-        row = _record(key, {}, TRIAL, "pending", draft["day"])
-        row.update(effect=digest, title=title[:120])
+        reviewed = _reported(key, draft, receipt) if receipt is not None else ""
+        row = _record(key, {}, TRIAL, "applied" if reviewed else "pending", draft["day"])
+        row.update(effect=digest, title=title[:120], reviewed=reviewed)
         yield row, draft["platform"], mark["at"]
 
 
@@ -70,7 +97,7 @@ def capture(directory, db, scope, effects):
             if not old:
                 raise ValueError(INVALID)
             details.append(_detail(scope, row, *old))
-    for row, platform, handed in _pending(db):
+    for row, platform, handed in _local(db):
         effects.append(row)
         details.append(_detail(scope, row, platform, handed))
     return {"trial_transfers": details} if details else {}

@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
-import { type DuplicateHandoff, type Handoff, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
+import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
 
 export interface TrialDraft {
   id: string
@@ -22,6 +22,7 @@ export interface TrialDraft {
   publication_url?: string
   handoff?: Handoff | null
   duplicate_handoff?: DuplicateHandoff
+  transfer_block?: 'pending' | 'applied'
   inactive_trial?: boolean
   unverified_handoff?: boolean
   after_handoff?: boolean
@@ -50,12 +51,13 @@ function TrialSummary({ row }: Pick<Props, 'row'>) {
       {row.day} · {row.platform} · {row.title}
       {row.handoff && ' · 手机交接待核对'}
       {row.duplicate_handoff && ' · 已有同文交接'}
+      {row.transfer_block && ' · 已有迁移记录'}
       {row.unverified_handoff && ' · 需核对原稿'}
       {row.after_handoff && ' · 交接后已人工登记'}
     </summary>
     <p className="whitespace-pre-wrap">{row.body}</p>
     <p>
-      {row.handoff || row.unverified_handoff || row.duplicate_handoff ? '请先核对原手机和平台，避免重复发布' :
+      {row.handoff || row.unverified_handoff || row.duplicate_handoff || row.transfer_block ? '请先核对原手机和平台，避免重复发布' :
         row.inactive_trial ? '原试运营已结束或变更' :
         row.content_id ? '已进入稿件审核流程' : row.publication_url ? '人工登记发布' : '请先核对平台是否已发布，已有作品请直接登记'} ·{' '}
       {row.metric}
@@ -84,7 +86,8 @@ export function TrialRecord({ row, change }: Props) {
   return (
     <details className="space-y-2 border-t pt-2">
       <TrialSummary row={row} />
-      {row.unverified_handoff ? <p role="status">无法核实交接时的原稿。请保留原记录并核对原手机和平台，勿重新发布。</p> :
+      {row.transfer_block ? <MigratedTrial state={row.transfer_block} /> :
+        row.unverified_handoff ? <p role="status">无法核实交接时的原稿。请保留原记录并核对原手机和平台，勿重新发布。</p> :
         row.duplicate_handoff ? <PendingCopy original={row.duplicate_handoff} /> : !row.content_id &&
         row.trial_started &&
         (row.publication_url ? (

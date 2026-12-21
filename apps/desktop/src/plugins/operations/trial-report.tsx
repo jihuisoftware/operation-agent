@@ -24,6 +24,12 @@ export function OriginalOnly() {
   return <p role="status">这轮试运营已结束或变更，仅核对原交接。登记结果不会恢复试运营，也不会把作品计入新一轮。</p>
 }
 
+export function MigratedTrial({ state }: { state: 'pending' | 'applied' }) {
+  return <p role="status">{state === 'pending'
+    ? '相同样稿在迁移前已交接，结果不明。请在「业务与主题」点「查看迁移记录」，核对原手机及平台。'
+    : '迁移记录显示相同样稿已发布，不能再次传送或登记。请到「业务与主题」查看迁移记录。'}</p>
+}
+
 export interface TrialSighting {
   url: string
   shares: number

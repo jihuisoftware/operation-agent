@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from plugins.operations import messages, phone_drafts, portable
+from plugins.operations import messages, phone_drafts, platform_trials, portable
 from plugins.operations.execution.quality import report
 from plugins.operations.policy import local_day
 from plugins.operations.report import daily_report
@@ -55,7 +55,8 @@ def test_daily_snapshot_and_late_receipts_survive_two_moves_without_replay(inbox
             target, _ = transfer(repeat, copy)
 
 
-def test_edited_reply_after_preview_and_pending_trial_share_one_backup(inbox, monkeypatch, tmp_path):
+@pytest.mark.parametrize("published", [False, True])
+def test_edited_reply_after_preview_and_trial_share_one_backup(inbox, monkeypatch, tmp_path, published):
     store, _, _, _ = checks.ready(inbox, monkeypatch)
     fields = edited.proof()
     send = inbox[1]
@@ -66,8 +67,12 @@ def test_edited_reply_after_preview_and_pending_trial_share_one_backup(inbox, mo
     version, policy = store.policy()
     policy["modules"]["content"] = True
     store.configure(policy, version)
-    _, context, _, draft = trials.seed_pilot(store)
+    _, context, key, draft = trials.seed_pilot(store)
     phone_drafts.handle(store, trials.prepare(store, context))
+    if published:
+        card, = trials.listing(store, context)
+        platform_trials.record(store, key, dict(action="release", account_id="demo", url=trials.URL + "post/tea",
+            epoch=context["epoch"], revision=0, handoff_version=card["handoff"]["version"], published_day=draft["day"]))
     directory, path = transfer(tmp_path, store)
     assert portable.verify(path)["schema"] == 6
     with ZipFile(path) as bundle:
@@ -75,7 +80,8 @@ def test_edited_reply_after_preview_and_pending_trial_share_one_backup(inbox, mo
     assert not any(value in raw for value in (draft["body"], fields["reply_digest"], fields["event"], edited.TEXT))
     copy = restored(directory, store)
     checks_by_kind = {row["operation"]: row["state"] for row in inspect_effects(directory, store.scope)["items"]}
-    assert checks_by_kind == {"reply": "applied", "trial_handoff": "pending"}
+    assert checks_by_kind == {"reply": "applied", "trial_handoff": "applied" if published else "pending"}
+    assert portable.verify(path)["pending"] == int(not published)
     data = report(copy)["phone_replies"]
     assert data["activity"]["input_verified"] == data["activity"]["verified"] == data["activity"]["displayed"] == 1
     assert not data["transferred"]
