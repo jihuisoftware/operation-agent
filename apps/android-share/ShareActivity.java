@@ -96,6 +96,9 @@ public final class ShareActivity extends Activity {
         button("停止并清空", this::clear);
         status = label("", 16);
         privacy = label("", 14);
+        button("在手机预览电脑稿件", () -> {
+            if (ready()) startActivity(new Intent(this, DraftActivity.class));
+        });
         receive(getIntent());
     }
 

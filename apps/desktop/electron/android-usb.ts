@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerMoni
 import { androidBindings } from './android-bindings'
 import type { DeviceDispatch } from './android-control'
 import type { ExportReview } from './android-export'
-import { confirmArticle, confirmLesson, confirmMetrics, confirmReference } from './android-lesson-confirm'
+import { confirmArticle, confirmDraft, confirmLesson, confirmMetrics, confirmReference } from './android-lesson-confirm'
 import { createUsbSession, usbRequest } from './android-usb-session'
 import type { UsbReply, UsbRequest } from './android-usb-types'
 import type { WindowConnectionRoute } from './window-connection-route'
@@ -103,7 +103,7 @@ async function confirm(win: BrowserWindow, profile: string, name: string, signal
     detail: [
       `${name} · 当前配置 ${profile}`,
       packageName ? `前台应用 ${packageName}。请先关闭敏感内容与通知。画面只在本机短暂显示，不保存或发送给模型。`
-        : '仅检查手机连接和 Android 版本，不允许点击、输入或发布。查看画面和导出图片需分别确认。'
+        : '仅检查手机连接和 Android 版本，不允许点击、输入或发布。查看画面、预览稿件和导出图片需分别确认。'
     ].join('\n'),
     buttons: ['取消', packageName ? '查看一次' : '只读连接'],
     defaultId: 0, cancelId: 0, noLink: true
@@ -182,6 +182,7 @@ export function installAndroidUsb(host: UsbHost) {
     return sessions.invoke({
       id: event.sender.id, current,
       dispatch: host.dispatch,
+      confirmDraft: (review, signal) => confirmDraft(win, request.profile, review, signal),
       confirmArticle: (review, signal) => confirmArticle(win, request.profile, review, signal),
       confirmMetrics: (review, signal) => confirmMetrics(win, request.profile, review, signal),
       confirmLesson: (review, signal) => confirmLesson(win, request.profile, review, signal),

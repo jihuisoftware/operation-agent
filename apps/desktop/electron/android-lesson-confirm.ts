@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises'
 import { type BrowserWindow, dialog } from 'electron'
 
 import type { ArticleReview } from './android-article'
+import type { DraftReview } from './android-draft'
 import type { LessonReview } from './android-lesson'
 import { lab } from './android-lesson-adb'
 import type { MetricsReview } from './android-metrics'
@@ -94,6 +95,25 @@ async function verifyApk(win: BrowserWindow, name: string, digest: string | unde
   }
 
   return !signal.aborted
+}
+
+export async function confirmDraft(win: BrowserWindow, profile: string, review: DraftReview, signal: AbortSignal) {
+  const result = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '手机预览稿件', message: '把这篇稿件的标题和正文传到手机？',
+    detail: [
+      review.phone + ' · 配置 ' + profile + ' · ' + review.topic,
+      '标题 · ' + review.title,
+      '稿件版本 · ' + review.version,
+      '将传输 ' + review.bytes + ' 字节的纯文字，不含图片、资料来源或内部备注。',
+      '请确认这是可信的手机，稿件可以在该设备查看。预览失焦或 90 秒后清空，不会审核、发布或评论。',
+      ...(review.pin ? ['下一步请选择与手机一致的可信「营运收件」APK。'] : [])
+    ].join('\n'),
+    buttons: ['取消', '仅预览一次'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  if (result.response !== 1 || signal.aborted) {return false}
+
+  return !review.pin || verifyApk(win, '营运收件', review.digest, signal)
 }
 
 export async function confirmArticle(win: BrowserWindow, profile: string, review: ArticleReview, signal: AbortSignal) {

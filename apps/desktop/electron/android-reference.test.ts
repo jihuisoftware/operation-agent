@@ -28,6 +28,7 @@ async function fixture(article = false) {
   const state = {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
+    preview: 'ready', writes: 0, lostDraft: false, match: true,
     counters: '0.x.14', shared: Date.now(),
     route: 'post', expectedRoute: 'post', articleProtocol: 'a1',
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
@@ -36,7 +37,7 @@ async function fixture(article = false) {
   const file = '/data/app/~~abc==/org.operations.inbox-xyz==/base.apk'
   const buffers: Buffer[] = []
 
-  const run: Run = async args => {
+  const run: Run = async (args, _signal, _maxBytes, secret) => {
     const cmd = args.join(' ')
 
     if (cmd === 'devices -l') { return Buffer.from('physicalDevice device usb:1 transport_id:9') }
@@ -51,6 +52,25 @@ async function fixture(article = false) {
 
     if (cmd === '-t 9 exec-out dumpsys window displays') {
       return Buffer.from('mCurrentFocus=Window{' + state.window + ' u0 ' + state.app + '/.Main}\nmFocusedApp=ActivityRecord{a u0 ' + state.app + '/.Main t1}')
+    }
+
+    if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/draft') {
+      const result = Buffer.from('Row: 0 reference=draft1.' + state.event + '.' + state.preview)
+      buffers.push(result)
+
+      return result
+    }
+
+    if (cmd === '-t 9 shell -T content write --user 0 --uri content://org.operations.inbox.reference/draft/' + state.event) {
+      state.writes++
+      const expected = '乔木\n周日见。\n\u{1f4da}'
+      expect(secret?.toString()).toBe(hash(expected) + '\n' + expected)
+      buffers.push(secret!)
+      state.preview = state.match ? hash(expected) : '0'.repeat(64)
+
+      if (state.lostDraft) {throw new Error('模拟传输响应中断')}
+
+      return Buffer.alloc(0)
     }
 
     if (args[3] === 'pm') { return Buffer.from('package:' + file + '=' + state.app + ' versionCode:' + state.version + '  installer=null') }
@@ -85,6 +105,12 @@ async function fixture(article = false) {
   }
 
   const dispatch = vi.fn<NonNullable<UsbCaller['dispatch']>>(async request => {
+    if (request.path.includes('/phone-draft?')) {
+      return request.body?.action === 'prepare'
+        ? { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题' }
+        : { title: '乔木', body: '周日见。\n📚' }
+    }
+
     if (request.path.includes('/phone-metrics?')) {
       return request.body?.action === 'prepare'
         ? { review: reviewKey, binding: 'f'.repeat(64), topic: '主题', principal: 'owner' }
@@ -102,7 +128,8 @@ async function fixture(article = false) {
   const manager = createUsbSession(usbAdb(run), Date.now, androidBindings(() => path.join(dir, 'phones.json')))
   const confirmArticle = vi.fn(async () => true)
   const confirmMetrics = vi.fn(async () => true)
-  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle, confirmMetrics }
+  const confirmDraft = vi.fn(async () => true)
+  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle, confirmMetrics, confirmDraft }
   const list = await manager.invoke(caller, { ...base, action: 'list' })
 
   if (list.kind !== 'devices') { throw new Error('no device') }
@@ -114,10 +141,69 @@ async function fixture(article = false) {
 
   const metrics = () => manager.invoke(caller, { action: 'metrics', ...base, ticket, scope })
 
-  return { state, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
+  const draft = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: 'one', revision: hash('one') } })
+
+  return { state, draft, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
 
-it.each(['3', '4'])('rechecks phone counters from version %s after native confirmation', async version => {
+it.each([false, true])('streams one preview via stdin and verifies only the matching receipt, lost reply=%s', async lost => {
+  const { state, draft, dispatch, confirmDraft, buffers } = await fixture()
+  Object.assign(state, { version: '5', lostDraft: lost })
+  const answer = await draft()
+  expect(answer).toMatchObject({ kind: 'reference', message: expect.stringContaining('已在手机显示') })
+  expect(JSON.stringify([answer, dispatch.mock.calls, confirmDraft.mock.calls])).not.toContain('周日见')
+  expect(dispatch.mock.calls.map(([request]) => request.body?.action)).toEqual(['prepare', 'read'])
+  expect(dispatch.mock.calls[1][0].body?.review).toBe(reviewKey)
+  expect(confirmDraft).toHaveBeenCalledOnce()
+  expect((await draft()).kind).toBe('error')
+  expect(state.writes).toBe(1)
+  expect(buffers.every(buffer => buffer.every(byte => byte === 0))).toBe(true)
+})
+
+it.each(['cancel', 'version', 'focus', 'ticket', 'account', 'receipt'])('fails closed on draft preview %s', async mode => {
+  const { state, draft, confirmDraft, dispatch } = await fixture()
+  state.version = mode === 'version' ? '4' : '5'
+  state.match = mode !== 'receipt'
+  confirmDraft.mockImplementation(async () => {
+    if (mode === 'focus') {state.window = 'df'}
+
+    if (mode === 'ticket') {state.event = randomUUID()}
+
+    if (mode === 'account') {dispatch.mockRejectedValueOnce(new Error('状态变化'))}
+
+    return mode !== 'cancel'
+  })
+  const answer = await draft()
+  expect(answer.kind).toBe(mode === 'cancel' ? 'reference' : 'error')
+  expect(state.writes).toBe(mode === 'receipt' ? 1 : 0)
+
+  if (mode === 'receipt') {expect(JSON.stringify(answer)).toContain('核对')}
+})
+
+it('rechecks the pinned APK when a local read finishes after an app replacement', async () => {
+  const { state, draft, dispatch, confirmDraft } = await fixture()
+  state.version = '5'
+  confirmDraft.mockImplementation(async () => {
+    dispatch.mockImplementationOnce(async () => {
+      state.digest = 'c'.repeat(64)
+
+      return { title: '乔木', body: '周日见。\n📚' }
+    })
+
+    return true
+  })
+  expect((await draft()).kind).toBe('error')
+  expect(state.writes).toBe(0)
+})
+
+it('accepts only a local existing draft and rejects renderer-supplied text', () => {
+  const request = { ...base, action: 'draft', ticket: randomUUID(), scope, draft: { id: 'one', revision: hash('one') } }
+  expect(usbRequest(request)).toEqual(request)
+  expect(usbRequest({ ...request, draft: { ...request.draft, body: '任意正文' } })).toBeNull()
+  expect(usbRequest({ ...request, connectionId: 'remote' })).toBeNull()
+})
+
+it.each(['3', '4', '5'])('rechecks phone counters from version %s after native confirmation', async version => {
   const { state, metrics, confirmMetrics, dispatch, buffers } = await fixture()
   state.version = version
   expect((await metrics()).kind).toBe('reference')

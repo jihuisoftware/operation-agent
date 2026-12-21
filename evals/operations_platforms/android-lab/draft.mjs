@@ -1,0 +1,185 @@
+/** Isolated ledger, real app and provider, simulated native confirmation. No platform or model. */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { desktopBridge, emulator } from './emulator.mjs'
+
+const [sdk, apk] = process.argv.slice(2)
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const temp = await mkdtemp(path.join(tmpdir(), 'operations-preview-'))
+const pkg = 'org.operations.inbox'
+const { adb, controls, tap, sha, runner, usbRequest } = await emulator(sdk, apk, pkg, temp)
+const { createUsbSession, androidBindings, usbAdb } = await desktopBridge()
+let writes = 0
+const query = () => adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/draft')
+const session = createUsbSession(usbAdb(async (args, signal, max, input) => {
+  assert.doesNotMatch(args.join(' '), /书店|见面/)
+  if (input) writes++
+  const reply = await runner(args, signal, max, input)
+  if (input && process.argv.includes('--lose-response')) throw new Error('simulated response loss')
+  return reply
+}), Date.now, androidBindings(() => path.join(temp, 'phones.json')))
+
+const server = spawn(process.env.HERMES_PYTHON, ['-u', '-c', `
+import json, sys
+from fastapi import FastAPI, Depends
+from starlette.testclient import TestClient
+from plugins.operations.dashboard.workspace_api import scope_dependency, router
+from plugins.operations.workspaces import Workspaces
+from plugins.operations import content_library, content_edits, content_release
+app = FastAPI()
+app.include_router(router, prefix="/api/plugins/operations", dependencies=[Depends(scope_dependency)])
+store = Workspaces().store()
+version, policy = store.policy()
+policy.update(enabled=True, paused=False, topic="本地预览", goal="手机核对")
+policy["modules"]["content"] = True
+store.configure(policy, version)
+scope = store.scope
+key = store.put("content", dict(title="街角书店", body="周日见面。\\n带上一本书。", source_ids=[], asset_ids=[],
+    analysis_context={"internal":"不可发送"}))
+with TestClient(app) as client:
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "select" in request:
+            card, = content_library.listing(store, filter="drafts", compact=True)["content"]
+            print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
+                epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
+        elif "change" in request:
+            current=content_release.manuscript(store, key)
+            with store.connection() as db:
+                content_edits.write(db, key, current, {**current,"body":"刚修订的正文"})
+            print("true")
+        elif "verify" in request:
+            with store.connection() as db:
+                assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
+            assert not store.objects("content_release")
+            print("true")
+        else:
+            response = client.post(request["path"], json=request["body"])
+            print(json.dumps([response.status_code,response.json()]))
+`], { cwd: root, env: { PATH: process.env.PATH, HOME: temp, HERMES_HOME: temp, HERMES_RUNTIME_DIR: temp,
+  PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['pipe', 'pipe', 'inherit'] })
+const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]()
+async function request(data) {
+  server.stdin.write(JSON.stringify(data) + '\n')
+  return JSON.parse((await lines.next()).value)
+}
+
+let mode = 'cancel'
+const caller = {
+  id: 105, current: () => true, confirm: async () => true,
+  confirmDraft: async review => {
+    assert.equal(review.digest, sha)
+    assert.equal(review.title, '街角书店')
+    assert.doesNotMatch(JSON.stringify(review), /见面|不可发送/)
+    if (mode === 'edit') await request({ change: true })
+    return mode !== 'cancel'
+  },
+  dispatch: async (data, connection) => {
+    assert.equal(connection, 'local')
+    assert.doesNotMatch(JSON.stringify(data), /街角书店|见面|不可发送/)
+    const [code, result] = await request(data)
+    if (mode === 'edit' && data.body.action === 'read') {
+      assert.equal(code, 400)
+      throw new Error('stale draft')
+    }
+    assert.equal(code, 200)
+    assert.doesNotMatch(JSON.stringify(result), /不可发送/)
+    return result
+  }
+}
+const invoke = async (action, fields = {}) => {
+  const parsed = usbRequest({ action, connectionId: 'local', profile: 'lab', ...fields })
+  assert.ok(parsed)
+  return session.invoke(caller, parsed)
+}
+
+async function arm() {
+  await adb('shell', 'am', 'start', '-W', '-S', '-n', pkg + '/.ShareActivity')
+  await controls()
+  await tap('在手机预览电脑稿件')
+  await delay(500)
+  await controls()
+  await tap('允许接收一次 · 90 秒')
+  await delay(300)
+}
+
+async function rejectInvalid(ticket) {
+  const payload = Buffer.from('0'.repeat(64) + '\n无效标题\n错误摘要不得显示')
+  const args = ['-t', '7', 'shell', '-T', 'content', 'write', '--user', '0', '--uri',
+    'content://org.operations.inbox.reference/draft/' + ticket]
+  try {
+    await runner(args, new AbortController().signal, 4096, payload)
+  } catch (error) {
+    // A rejected openFile may close the pipe before ADB has finished writing.
+    if (error.killed || error.signal || error.code === 'ENOENT') throw error
+  } finally {
+    payload.fill(0)
+  }
+}
+
+try {
+  await adb('shell', 'wm', 'density', '160')
+  await arm()
+  const oldTicket = (await query()).split('.')[1]
+  const list = await invoke('list')
+  const ticket = list.devices[0].ticket
+  assert.equal((await invoke('open', { ticket })).kind, 'connected')
+  const selected = await request({ select: true })
+  const preview = () => invoke('draft', { ticket, ...selected })
+  assert.match((await preview()).message, /取消/)
+  assert.equal(writes, 0)
+  mode = 'preview'
+  const answer = await preview()
+  assert.match(answer.message, /已在手机显示/)
+  assert.doesNotMatch(JSON.stringify(answer), /见面|街角书店/)
+  const shown = await controls()
+  assert.match(shown, /街角书店/)
+  assert.match(shown, /周日见面/)
+  assert.doesNotMatch(shown, /不可发送/)
+  assert.equal((await preview()).kind, 'error')
+  assert.equal(writes, 1)
+  if (process.argv.includes('--expire')) {
+    await delay(91000)
+    assert.equal(await query(), 'Row: 0 reference=closed')
+    const cleared = await controls()
+    assert.match(cleared, /时间已到/)
+    assert.doesNotMatch(cleared, /街角书店|周日见面/)
+    console.log('Android timer: 90s display cleared in foreground')
+  }
+  await adb('shell', 'input', 'keyevent', 'HOME')
+  await delay(400)
+  assert.equal(await query(), 'Row: 0 reference=closed')
+  await arm()
+  const current = await query()
+  assert.match(current, /\.ready$/)
+  assert.notEqual(current.split('.')[1], oldTicket)
+  await rejectInvalid(oldTicket)
+  assert.equal(await query(), current)
+  mode = 'edit'
+  assert.equal((await preview()).kind, 'error')
+  assert.equal(writes, 1)
+  assert.doesNotMatch(await controls(), /刚修订|街角书店/)
+  await rejectInvalid(current.split('.')[1])
+  await delay(400)
+  const rejected = await controls()
+  assert.match(rejected, /未能核对完整稿件/)
+  assert.doesNotMatch(rejected, /无效标题|错误摘要不得显示/)
+  assert.equal(await query(), 'Row: 0 reference=closed')
+  console.log('Android provider: an expired ticket could not use the next slot, corrupt data was discarded')
+  await tap('停止并清空')
+  assert.equal(await query(), 'Row: 0 reference=closed')
+  await invoke('close', { ticket })
+  assert.equal(await request({ verify: true }), true)
+  console.log('Android preview: one matching display, cancel/replay/stale edit blocked, closed after HOME, zero commands or grants')
+} finally {
+  server.stdin.end()
+  await adb('shell', 'am', 'force-stop', pkg)
+  await adb('shell', 'wm', 'density', 'reset')
+  await rm(temp, { recursive: true, force: true })
+}

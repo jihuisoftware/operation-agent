@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import java.io.FileNotFoundException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -17,10 +19,11 @@ public final class ShareProvider extends ContentProvider {
     @Override public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
         if (Binder.getCallingUid() != 2000) throw new SecurityException();
         String route = uri.getLastPathSegment();
-        if (!("article".equals(route) || "current".equals(route) || "metrics".equals(route)) ||
+        if (!("article".equals(route) || "current".equals(route) || "metrics".equals(route) || "draft".equals(route)) ||
             !("content://org.operations.inbox.reference/" + route).equals(uri.toString()) ||
             columns != null || selection != null || args != null || order != null) throw new IllegalArgumentException();
         FutureTask<String> task = new FutureTask<>(() -> {
+            if ("draft".equals(route)) return DraftActivity.snapshot();
             ShareActivity activity = ShareActivity.current;
             return activity == null ? "closed" : activity.snapshot(route);
         });
@@ -33,6 +36,16 @@ public final class ShareProvider extends ContentProvider {
             result.addRow(new String[]{"closed"});
         }
         return result;
+    }
+
+    @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        if (Binder.getCallingUid() != 2000) throw new SecurityException();
+        String nonce = uri.getLastPathSegment();
+        if (!"w".equals(mode) || nonce == null || !nonce.matches("[a-f0-9-]{36}") ||
+            !("content://org.operations.inbox.reference/draft/" + nonce).equals(uri.toString())) {
+            throw new FileNotFoundException();
+        }
+        return DraftActivity.accept(nonce);
     }
 
     @Override public String getType(Uri uri) { return null; }

@@ -3,6 +3,7 @@ import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+import { draftChannel } from './android-draft'
 import { phoneFiles } from './android-export'
 import { phoneLessonReader } from './android-lesson-adb'
 import { UsbError } from './android-usb-types'
@@ -177,6 +178,7 @@ export function usbAdb(run: Run = runAdb, networks?: () => LocalNetwork[]) {
     validate,
     screen,
     files: phoneFiles(run),
+    drafts: draftChannel(run),
     lessons: phoneLessonReader(run),
     wifi,
     async inspect(device: UsbTransport, signal: AbortSignal) {

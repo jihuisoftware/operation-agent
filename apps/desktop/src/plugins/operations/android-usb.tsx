@@ -2,6 +2,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogT
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AndroidAsset, type CopyHistory } from './android-asset'
+import { AndroidDraft, type DraftChoice } from './android-draft'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
 import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
 import { ArticlePicker } from './phone-article-links'
@@ -11,7 +12,7 @@ type AndroidUsbApi = NonNullable<NonNullable<Window['hermesDesktop']>['androidUs
 type UsbAction = Parameters<AndroidUsbApi['invoke']>[0]['action']
 type Asset = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['asset']>
 type ControlScope = NonNullable<Parameters<AndroidUsbApi['invoke']>[0]['scope']>
-type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson; sites?: string[]; site?: string }
+type PhoneFields = PairFields | { asset: Asset } | { scope: ControlScope; lesson?: Lesson; sites?: string[]; site?: string; draft?: DraftChoice }
 type UsbReply = Awaited<ReturnType<AndroidUsbApi['invoke']>>
 type Recoveries = Extract<UsbReply, { kind: 'recoveries' }>['pending']
 type UsbChoice = Extract<UsbReply, { kind: 'devices' }>['devices'][number]
@@ -47,7 +48,7 @@ export function AndroidUsb(props: Props) {
     <Dialog onOpenChange={setOpen} open={open}>
       {open && <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Android · 预览、接管与图片导出</DialogTitle>
+          <DialogTitle>Android · 画面与稿件预览、接管和图片导出</DialogTitle>
           <DialogDescription>每部手机单独确认。关闭面板将断开本窗口的全部手机，已接管的账号仍保持暂停。系统调试授权需在手机上撤销。</DialogDescription>
         </DialogHeader>
         <PhoneConnections {...props} />
@@ -369,10 +370,12 @@ function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pendi
     {busy === 'recheckCopy' && <p role="status">正在检查原副本，不会发送图片…</p>}
     {busy === 'lesson' && <p role="status">正在核对应用和教学进度…</p>}
     {owner && <>
+      <AndroidDraft busy={!!busy} ctx={ctx} key={owner.topic + ':' + owner.epoch}
+        send={draft => void perform('draft', phone.ticket, { scope: owner, draft })} />
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>
-        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 或第 4 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
+        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 5 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
         <p>在手机上点「允许电脑核对作品计数」。仅关联当前主题已核对的原帖，分享值单独展示，不计入网页统计。</p>
         <Button disabled={!!busy} onClick={() => void perform('metrics', phone.ticket, { scope: owner })} size="sm">
           {busy === 'metrics' ? '正在核对作品计数…' : '核对本条计数'}

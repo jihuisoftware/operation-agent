@@ -24,6 +24,11 @@ export interface PhoneAsset {
   covers: boolean
 }
 
+export interface DraftChoice {
+  id: string
+  revision: string
+}
+
 export interface PhoneCopyView {
   label: string
   current: boolean
@@ -81,7 +86,7 @@ export interface PhoneLessonState {
 }
 
 export type CopyAction = 'export' | 'copies' | 'recheckCopy'
-export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article' | 'metrics'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article' | 'metrics' | 'draft'
 
 export interface UsbRequest {
   action: UsbAction
@@ -89,6 +94,7 @@ export interface UsbRequest {
   connectionId: 'local'
   ticket?: string
   asset?: PhoneAsset
+  draft?: DraftChoice
   scope?: PhoneScope
   lesson?: PhoneLesson
   site?: string

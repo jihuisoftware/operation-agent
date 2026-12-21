@@ -177,6 +177,17 @@ done
 
 两轮均要求一份许可、一份回执，不能遗留持有中的租约或在途提交，不能创建第三方平台命令。受限流影响时只允许查询进度。不要在同一台设备上反复测试已保存的素材。
 
+## 待审核稿件的单次预览
+
+按上方专用模拟器步骤启动 Android 11，安装[第 5 版营运收件](../../../apps/android-share/README.md#离线联测)。使用绑定到模拟器的独立 ADB 服务，不使用真实用户资料。
+
+```sh
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --lose-response --expire
+```
+
+脚本用隔离业务库创建合成稿件，运行桌面 USB 会话和私有接口，在手机端真实打开一次写入管道。检查取消、同一许可重用、切后台清空、下一次授权拒绝旧编号、确认过程中改稿和摘要错误。第二条还丢弃写入响应，要求只查回执，实等 91 秒核对前台自动清空。仅在测试模拟器用控件树读取合成文字。USB 枚举和桌面确认由测试输入，未验证原生确认框、真机或真实无线连接。
+
 ## 从 Mac 测试包操作离线教学场
 
 先按上文启动两台专用 Android 11 模拟器和 17431 端口的专用 ADB。两台都要安装[本次留存的教学场 APK](../../../docs/architecture/05-acceptance.md#手机存卡复核和传输恢复)，且未存过练习卡。保留上面的临时 `HOME` 和 `ANDROID_AVD_HOME`，否则无法核验模拟器控制台。把 `APK` 设为该 `lesson.apk` 的绝对路径，`NEW_APP` 指向已核对的轻量包解压副本。使用绑定的项目测试 Python 和带 `node:sqlite` 的 Node 22。仅限专用测试环境，不连接实体手机。

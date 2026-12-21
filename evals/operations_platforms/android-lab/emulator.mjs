@@ -63,9 +63,20 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false,
       await adb('shell', 'input', 'tap', ...clicks.get(label))
     }
   }
-  const runner = async (args, signal, maxBuffer) => {
+  const runner = async (args, signal, maxBuffer, input) => {
     // Only the USB enumeration is synthesized. Production intentionally excludes emulators.
     if (args.join(' ') === 'devices -l') return Buffer.from(serial + ' device usb:1 transport_id:7')
+    if (input) {
+      assert.equal(active, 'org.operations.inbox')
+      assert.deepEqual(args.slice(0, -1), ['-t', '7', 'shell', '-T', 'content', 'write', '--user', '0', '--uri'])
+      assert.match(args.at(-1), /^content:\/\/org\.operations\.inbox\.reference\/draft\/[0-9a-f-]{36}$/)
+      const task = run(sdk, ['-P', '17431', '-s', target, ...args.slice(2)], {
+        signal, timeout: 6000, maxBuffer, encoding: 'buffer'
+      })
+      task.child.stdin.on('error', () => task.child.kill())
+      task.child.stdin.end(input)
+      return (await task).stdout
+    }
     assert.deepEqual(args.slice(0, 3), ['-t', '7', 'exec-out'])
     if (args[3] === 'content' && args[4] === 'call') {
       assert.equal(active, 'org.operations.lessonlab')
@@ -87,14 +98,14 @@ export async function emulator(sdk, localApk, active, temp, loseReceipt = false,
 export async function dualSession(first, peer, temp) {
   assert.ok(first.serial && peer.serial && first.serial !== peer.serial, 'The two test devices need distinct boot serials')
   const { createUsbSession, usbAdb, androidBindings } = await desktopBridge()
-  const runner = async (args, signal, maxBuffer) => {
+  const runner = async (args, signal, maxBuffer, input) => {
     if (args.join(' ') === 'devices -l') {
       return Buffer.from(first.serial + ' device usb:1 transport_id:7\n' + peer.serial + ' device usb:2 transport_id:8')
     }
     assert.equal(args[0], '-t')
     assert.ok(['7', '8'].includes(args[1]))
     const phone = args[1] === '7' ? first : peer
-    return phone.runner(['-t', '7', ...args.slice(2)], signal, maxBuffer)
+    return phone.runner(['-t', '7', ...args.slice(2)], signal, maxBuffer, input)
   }
   return createUsbSession(usbAdb(runner), Date.now, androidBindings(() => path.join(temp, 'dual-phones.json')))
 }

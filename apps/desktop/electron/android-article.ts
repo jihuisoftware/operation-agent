@@ -51,8 +51,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4'].includes(initial.app.version)) {
-    throw new UsbError('请把单个公开文章网址分享给第 2 至 4 版「营运收件」，并保持该应用在前台。')
+  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4', '5'].includes(initial.app.version)) {
+    throw new UsbError('请把单个公开文章网址分享给第 2 至 5 版「营运收件」，并保持该应用在前台。')
   }
 
   const api = phoneShareApi(ctx, dispatch, 'article', { site })
@@ -60,8 +60,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   if (!valid(binding)) {throw new UsbError(unavailable)}
 
-  if (binding.route.includes('/') && initial.app.version !== '4') {
-    throw new UsbError('带语言目录的文章需要第 4 版「营运收件」。')
+  if (binding.route.includes('/') && !['4', '5'].includes(initial.app.version)) {
+    throw new UsbError('带语言目录的文章需要第 4 版或第 5 版「营运收件」。')
   }
 
   const review = { phone: phone.name, origin: binding.origin, route: binding.route, topic: binding.topic, digest: initial.app.digest,

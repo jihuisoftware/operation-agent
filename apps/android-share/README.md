@@ -1,6 +1,6 @@
 # 营运收件 · Android 开发版
 
-这是可选的本地分享入口。第 4 版可接收用户选中的小红书作品计数、公开评论线索或一条公开文章地址，新增带语言目录的文章。它不后台监听系统通知，不读剪贴板，不请求网络权限，不能登录平台、审核或发送回复。配套桌面开发版仍兼容第 1 版的评论线索、第 2 版的普通文章和第 3 版的作品计数。旧桌面包可能不识别第 4 版。
+第 5 版支持在手机上短暂预览电脑选定的一篇待审核稿件，也可向电脑分享小红书作品计数、公开评论线索或单条公开文章地址。应用不后台监听通知，不读剪贴板，不请求网络权限，不能登录平台、审核或发送回复。配套桌面开发版仍可使用第 1 至 4 版已有的收件功能。旧桌面包可能不识别第 5 版。
 
 ## 构建与操作
 
@@ -15,6 +15,14 @@ bash scripts/build/android-test-apk.sh share
 手机上可以直接打开「营运收件」填写编号，或将一条包含公开笔记长链接的纯文本通过 Android 系统分享给该应用。识别范围限定为 `https://www.xiaohongshu.com/explore/<编号>` 和 `https://www.xiaohongshu.com/discovery/item/<编号>`。应用只从唯一匹配的链接中提取笔记编号。不会跟随短链接、保存分享正文或读取查询参数。评论编号和收件账号 ID 由使用者核对后填写。没有评论编号时留空。不要输入密码或验证码。
 
 「允许电脑读取本条线索」会冻结本次输入，最多开放 90 秒。已经获得系统调试权限的电脑可在此时读取这条记录。失焦、进入后台、超时或手动清空会停止共享。桌面在正式登记前核验已确认的应用、前台窗口、同一个分享事件、当前运营范围及网页登录观察。账号 ID 来自人工输入，不能证明手机上的第三方应用实际登录身份。参见[使用说明](../../docs/user-guide.md#接收手机公开评论线索开发版)。
+
+## 预览电脑稿件
+
+在第 5 版中点「在手机预览电脑稿件」，再点「允许接收一次」。请保持应用在前台。90 秒内到电脑选择稿件，在系统确认框核对手机、主题、标题、版本和字节数。详见[使用指南](../../docs/user-guide.md#在手机上预览待审核稿件开发版)。
+
+接收端只允许系统调试进程打开本次前台窗口的一次写入管道。手机核对完整性后显示标题和正文，90 秒后或失去焦点时清空。点「停止并清空」可提前退出。应用不把稿件写到文件、剪贴板、相册或其他应用。显示回执只带本次随机编号和内容摘要，不代表有人看过或同意发布。
+
+调试授权本身权限较高，请只使用可信的手机和电脑。画面在清空前可能被旁观者或已授权的辅助服务看到。不要发送敏感内容。
 
 ## 分享作品计数
 
@@ -34,7 +42,7 @@ https://www.xiaohongshu.com/explore/aaaaaaaaaaaaaaaaaaaaaaaa
 
 把单条 HTTPS 网址通过系统分享给「营运收件」，在手机上核对后点「允许电脑核对公开文章」。仅接受小写 ASCII 域名、默认端口和单段作品编号的公开详情路径，不能带账号、参数、片段或其他文字。可识别的前缀为 `article`、`post`、`item`、`note`、`story`、`docs` 和 `p`。
 
-第 4 版也接受上述路径前的一层[语言目录](../../docs/user-guide.md#教助手搜索新网站开发版)。例如 `https://books.example/ja/post/coffee` 的路径类型是 `ja/post`。同编号的 `ko/post` 不会关联到这份资料。普通路径仍用 `a1`，带语言目录的用 `a2`。桌面同时核对协议、应用版本及当前验证过的完整路径类型。
+第 4 和第 5 版也接受上述路径前的一层[语言目录](../../docs/user-guide.md#教助手搜索新网站开发版)。例如 `https://books.example/ja/post/coffee` 的路径类型是 `ja/post`。同编号的 `ko/post` 不会关联到这份资料。普通路径仍用 `a1`，带语言目录的用 `a2`。桌面同时核对协议、应用版本及当前验证过的完整路径类型。
 
 电脑在单独的文章接口接收两个 SHA-256 摘要、路径类型与随机事件编号。评论接口不能读取这些字段。摘要可用于比对已知网址，仍应按敏感数据管理。应用不读取该网址指向的内容。桌面端另有应用核验和登记确认，详见[操作指南](../../docs/user-guide.md#从手机分享公开文章开发版)。
 
@@ -44,6 +52,7 @@ https://www.xiaohongshu.com/explore/aaaaaaaaaaaaaaaaaaaaaaaa
 
 ```sh
 adb -P 17431 -s emulator-5676 install -t "$APK"
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --lose-response --expire
 node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics --phone-metrics "$ANDROID_HOME/platform-tools/adb" "$APK"
 node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --localized
@@ -51,7 +60,7 @@ adb -P 17431 -s emulator-5676 emu kill
 adb -P 17431 kill-server
 ```
 
-三项脚本都核对 APK 摘要和目标模拟器，使用真实 Android Activity、内容提供程序、桌面手机会话、私有 HTTP 接口和隔离业务库。USB 枚举和确认弹窗为测试输入。不会连接真实平台。使用旧版 APK 复测普通文章时省略 `--localized`。使用第 4 版测试同一原文的多台设备分享、编号和独立撤回，见[双机联测](../../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)。
+四项脚本都核对 APK 摘要和目标模拟器，使用真实 Android Activity、内容提供程序、桌面手机会话、私有 HTTP 接口和隔离业务库。USB 枚举和确认弹窗为测试输入。不会连接真实平台。使用旧版 APK 复测普通文章时省略 `--localized`。使用第 4 或第 5 版测试同一原文的多台设备分享、编号和独立撤回，见[双机联测](../../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)。
 
 评论演练在合成网页验证相反到达顺序，缺评论编号的第三条只进入人工列表。每条完整消息在 JSDOM 页面仅产生一次已批准的回复。计数演练使用离线 Chrome 和真实模拟器收件应用，网页 27 条评论、手机分享 31 条各自保留，重放、撤回、时间和失焦分别核对。文章演练还需要本机的 Chrome，会依次验证手机先分享和网页先保存。重复接收、带查询参数的地址和未允许读取的页面均不能增加记录。
 

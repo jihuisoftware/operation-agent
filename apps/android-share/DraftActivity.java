@@ -1,0 +1,203 @@
+package org.operations.inbox;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/** One user-opened, in-memory preview. Only the random ticket and receipt leave this screen. */
+public final class DraftActivity extends Activity {
+    private static final int MAX = 24576;
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static DraftActivity current;
+    private String ticket;
+    private String receipt;
+    private boolean reading;
+    private long deadline;
+    private Button arm;
+    private TextView status, title, body;
+    private final Runnable expire = () -> clear("时间已到，稿件已清空。");
+
+    private TextView label(LinearLayout panel, int size, String text) {
+        TextView view = new TextView(this);
+        view.setTextColor(Color.rgb(23, 48, 59));
+        view.setTextSize(size);
+        view.setPadding(8, 14, 8, 14);
+        view.setSaveEnabled(false);
+        view.setText(text);
+        panel.addView(view);
+        return view;
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFitsSystemWindows(true);
+        scroll.setBackgroundColor(Color.rgb(243, 248, 246));
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(32, 50, 32, 48);
+        panel.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        scroll.addView(panel);
+        setContentView(scroll);
+        label(panel, 23, "稿件文字预览");
+        label(panel, 15, "仅允许可信的调试电脑传入一篇标题和正文。不会保存、审核或发布。切到后台或失去焦点就清空。");
+        arm = new Button(this);
+        arm.setFilterTouchesWhenObscured(true);
+        arm.setText("允许接收一次 · 90 秒");
+        arm.setOnClickListener(v -> begin());
+        panel.addView(arm);
+        Button exit = new Button(this);
+        exit.setText("停止并清空");
+        exit.setFilterTouchesWhenObscured(true);
+        exit.setOnClickListener(v -> { clear("已清空"); finish(); });
+        panel.addView(exit);
+        status = label(panel, 15, "尚未开放接收");
+        title = label(panel, 22, "");
+        body = label(panel, 18, "");
+    }
+
+    private boolean ready() {
+        return current == this && !isFinishing() && hasWindowFocus()
+            && !getSystemService(KeyguardManager.class).isDeviceLocked();
+    }
+
+    private void begin() {
+        if (!ready() || ticket != null) return;
+        ticket = UUID.randomUUID().toString();
+        deadline = SystemClock.elapsedRealtime() + 90000;
+        arm.setVisibility(View.GONE);
+        status.setText("请到电脑选择稿件并确认。仅本次有效。");
+        main.postDelayed(expire, 90000);
+    }
+
+    private boolean live() {
+        return ready() && ticket != null && SystemClock.elapsedRealtime() < deadline;
+    }
+
+    static String snapshot() {
+        DraftActivity owner = current;
+        if (owner == null || !owner.live()) return "closed";
+        String state = owner.receipt != null ? owner.receipt : owner.reading ? "reading" : "ready";
+        return "draft1." + owner.ticket + "." + state;
+    }
+
+    static ParcelFileDescriptor accept(String nonce) throws FileNotFoundException {
+        FutureTask<Boolean> claim = new FutureTask<>(() -> {
+            if (!snapshot().equals("draft1." + nonce + ".ready")) return false;
+            current.reading = true;
+            current.status.setText("正在核对本次稿件…");
+            return true;
+        });
+        main.post(claim);
+        try {
+            if (claim.get(2, TimeUnit.SECONDS)) {
+                ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+                new Thread(() -> receive(pipe[0], nonce), "draft-preview").start();
+                return pipe[1];
+            }
+        } catch (Exception failed) {
+            claim.cancel(false);
+        }
+        throw new FileNotFoundException("预览已关闭或本次接收已使用");
+    }
+
+    private static void receive(ParcelFileDescriptor pipe, String nonce) {
+        byte[] bytes = new byte[MAX + 66];
+        long end = SystemClock.elapsedRealtime() + 5000;
+        try (ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pipe)) {
+            StructPollfd fd = new StructPollfd();
+            fd.fd = input.getFD();
+            fd.events = (short) OsConstants.POLLIN;
+            int size = 0;
+            while (size < bytes.length) {
+                int left = (int) (end - SystemClock.elapsedRealtime());
+                if (left <= 0 || Os.poll(new StructPollfd[]{fd}, left) <= 0) throw new IOException();
+                int n = input.read(bytes, size, bytes.length - size);
+                if (n < 0) break;
+                size += n;
+            }
+            if (size <= 65 || size == bytes.length || bytes[64] != '\n') throw new IOException();
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            sha.update(bytes, 65, size - 65);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : sha.digest()) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+            if (!hex.toString().equals(new String(bytes, 0, 64, StandardCharsets.US_ASCII))) throw new IOException();
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 65, size - 65)).toString();
+            int split = text.indexOf('\n');
+            if (split < 1 || split > 200 || text.substring(0, split).trim().isEmpty()
+                    || text.substring(split + 1).trim().isEmpty()
+                    || text.matches("(?s).*[\\x00-\\x08\\x0b-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069].*")) {
+                throw new IOException();
+            }
+            main.post(() -> {
+                if (!snapshot().equals("draft1." + nonce + ".reading")) return;
+                DraftActivity owner = current;
+                owner.title.setText(text.substring(0, split));
+                owner.body.setText(text.substring(split + 1));
+                owner.receipt = hex.toString();
+                owner.status.setText("已显示 · 90 秒后清空，本次不能再接收");
+                owner.deadline = SystemClock.elapsedRealtime() + 90000;
+                main.removeCallbacks(owner.expire);
+                main.postDelayed(owner.expire, 90000);
+            });
+        } catch (Exception invalid) {
+            main.post(() -> {
+                if (current != null && nonce.equals(current.ticket)) current.clear("未能核对完整稿件，已清空。");
+            });
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
+        }
+    }
+
+    private void clear(String message) {
+        main.removeCallbacks(expire);
+        ticket = null;
+        receipt = null;
+        reading = false;
+        title.setText("");
+        body.setText("");
+        status.setText(message);
+        arm.setVisibility(View.VISIBLE);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        current = this;
+    }
+
+    @Override protected void onPause() {
+        if (current == this) current = null;
+        clear("已停止接收并清空稿件。");
+        super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused && ticket != null) clear("已停止接收并清空稿件。");
+    }
+}
