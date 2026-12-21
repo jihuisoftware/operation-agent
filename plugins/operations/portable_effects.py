@@ -97,7 +97,8 @@ def _phone_replies(db, topic):
         return
     rows = db.execute("""SELECT id,account,target,status,updated FROM inbound_messages
                       WHERE topic=? AND kind='reply' AND (status='phone_assigned' OR
-                      (status='handled' AND json_extract(history,'$[#-1].event')='phone_reply'))""", (topic,))
+                      (status='handled' AND json_extract(history,'$[#-1].event') IN
+                       ('phone_reply','phone_reply_verified')))""", (topic,))
     for row in rows:
         state = "pending" if row["status"] == "phone_assigned" else "applied"
         yield _record(row["id"], target(row), "reply", state, row["updated"])

@@ -1,10 +1,10 @@
 """One human reply assignment for an exact phone and web comment match."""
 import json
 
-from . import phone_review
+from . import phone_reply_checks, phone_review
 from .execution import principals
 
-ACTIONS = ("record_reply", "assign_reply", "return_reply")
+ACTIONS = ("record_reply", "assign_reply", "return_reply", "verify_reply")
 STALE = "原通知或手机来源已变化，请刷新后核对平台结果"
 
 
@@ -56,6 +56,10 @@ def offer(store, db, row, observations):
         return None
     event = json.loads(row["history"])[-1] if assigned else None
     view = assignment_view(store, db, row, event, version) if assigned else {}
+    if view.get("displayed"):
+        check = phone_reply_checks.offer(store, db, row)
+        if check:
+            view["web_check"] = check
     review = phone_review.stamp(store, db, "phone-reply", principal, version, web_control.revision(store, db),
                                 row["id"], row["revision"], row["status"], row["item"], *evidence, observations, view)
     result = {"post": evidence["post"], "comment": evidence["native"], "review": review}
@@ -94,6 +98,11 @@ def handle(store, db, body):
     current = offer(store, db, row, sources(db, row))
     if not current:
         raise ValueError(STALE)
+    check = current.get("assigned", {}).get("web_check")
+    if body["action"] == "verify_reply":
+        return phone_reply_checks.request(store, db, row, body, check)
+    if check and check["state"] == "checking":
+        raise ValueError("网页正在核对，请稍后刷新原通知")
     status, event, reason = _decision(body, current)
     if status == "phone_assigned" and row["status"] == "review_approved":
         from .phone_reply_drafts import bind

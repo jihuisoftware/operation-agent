@@ -67,6 +67,9 @@ def web_takeover(db, account, prefix):
 
 
 def current_request(store, db, command, payload):
+    if "phone_check" in payload:
+        from .phone_reply_checks import current
+        return current(store, db, command, payload)
     return db.execute(f"""SELECT 1 FROM {table(store)} WHERE id=? AND topic=? AND status='review_queued'
                          AND action_id='' AND json_extract(history,'$[#-1].command')=?""",
                       (payload.get("message_id"), owner(store), command)).fetchone() is not None
@@ -249,7 +252,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
     return {"ok": True}
 
 
-def command_for(store, db, row, proposal, verify):
+def command_for(store, db, row, proposal, verify, *, phone_check=None):
     from .workspace_execution import check_running, charge
     from .readiness import web_block_reason
 
@@ -284,6 +287,10 @@ def command_for(store, db, row, proposal, verify):
         "verify_only": verify,
         "previously_verified": verified_since_approval(row),
     }
+    if phone_check:
+        if not verify:
+            raise messages.Conflict("手机回复只允许只读核对")
+        payload.update(phone_check=phone_check, previously_verified={})
     if not verify and kind == 'reply' and not policy['allowed']['reply']:
         raise ValueError('计划未授权回复通知')
     if not verify:
@@ -460,6 +467,9 @@ def _lost_control(store, db, command):
 
 def accept_receipt(store, db, command, result):
     payload = json.loads(command["payload"])
+    if "phone_check" in payload:
+        from .phone_reply_checks import accept
+        return accept(store, db, command, payload, result)
     row = db.execute(
         f"SELECT * FROM {table(store)} WHERE id=? AND topic=?",
         (payload["message_id"], owner(store)),
@@ -544,7 +554,10 @@ def verify_command(store, db, command_id, payload):
     from .conversation_owner import require_agent
     require_agent(store,db,row)
     entry = json.loads(row["history"])[-1]
-    if (
+    if "phone_check" in payload:
+        if not current_request(store, db, command_id, payload):
+            raise messages.Conflict("手机回复核对已失效，请刷新原通知")
+    elif (
         row["status"] not in ("review_queued", "review_verify")
         or entry.get("command") != command_id
     ):

@@ -156,7 +156,7 @@ def _view(db, row, *, handling=False):
     else:
         result.update(state="linked", message=identity)
         if handling and match["status"] == "handled":
-            result["reply_state"] = "phone" if match["event"] == "phone_reply" else "done"
+            result["reply_state"] = {"phone_reply":"phone", "phone_reply_verified":"verified"}.get(match["event"], "done")
         elif handling and match["status"] == "phone_assigned":
             result.update(reply_state="assigned", reply_phone=match["assigned"])
         elif handling and (match["action_id"] or match["status"] in ("review_queued", "review_verify")):

@@ -185,6 +185,12 @@ T01、T07 和 T15 的[后台用例](../../tests/plugins/test_operations_phone_as
 
 [接口回归](../../tests/plugins/test_operations_phone_reply_receipts.py)覆盖并发回执、设备或编号不符、摘要错误、过期、撤回来源与切换主题后再切回。失效不能推断手机未显示，核对成功也不能推断平台收到回复。界面、主进程和模拟器分别验证，USB 枚举、焦点与确认操作使用测试输入。
 
+### 手机回复的网页只读核对
+
+T02、T07 和 T15 的[跨端核验](../../evals/operations_platforms/notification-handover.mjs)用合成手机来源及显示回执，实际经过私有接口、消息审核、命令领取和离线 Chrome。未找到、作者不符、嵌套在其他评论下、两条相同回复均保持接手。最后一次在原评论下找到唯一一条账号和文字都一致的回复才办结。五次均未触发输入、点击或提交，网页写入许可和回复扣次均为零。手机与网页接管后的既有核验分别复跑通过。
+
+[接口回归](../../tests/plugins/test_operations_phone_reply_checks.py)覆盖并发重复请求、来源撤回、领取前切换主题、旧执行器与迟到回执、资料迁移防重。[页面用例](../../apps/desktop/src/plugins/operations/reviewed-notification-page.test.ts)检查原作者、原笔记、评论编号、回复作者、隐藏内容、加载中和重复候选。匹配只证明测试网页显示了相同的回复，不能证明由特定设备发出。第三方平台实际展示的作者及回复结构仍需单独验收。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

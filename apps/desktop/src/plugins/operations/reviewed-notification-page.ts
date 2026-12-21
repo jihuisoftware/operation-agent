@@ -9,6 +9,7 @@ export interface ReviewTarget {
   post?: string
   aliases?: string[]
   reply: string
+  original?: { sender: string; text: string; content: string }
 }
 export type ReviewAction = 'like' | 'reply' | 'follow'
 export type ReviewPhase = 'observe' | 'verify' | 'prepare' | 'commit'
@@ -122,6 +123,45 @@ export async function reviewedRow(
   }
 
   checkPost()
+
+  // Phone readback never enters the editor or button paths, even with a malformed phase.
+  function phoneReply(original: NonNullable<ReviewTarget['original']>) {
+    if (phase !== 'verify' || action !== 'reply' || task.source !== 'reply' || zhihu) {
+      throw new Error('手机回复核对只允许读取原评论')
+    }
+
+    const item = readXhs(root, 'reply')
+
+    if (!task.post || !task.reply || !original.sender || !original.text || !original.content ||
+        root.querySelectorAll('.interaction-content').length !== 1 ||
+        item?.sender_id !== original.sender || item.text !== original.text || item.content !== original.content ||
+        root.closest('[aria-busy="true" i]') || root.querySelector('[aria-busy="true" i]')) {return null}
+
+    function directReply(node: HTMLElement) {
+      if (!visible(node) || node.closest('.container') !== root ||
+          node.closest('.quote-info,.interaction-content,textarea,form,[contenteditable],[inert]') ||
+          node.dataset.authorId !== task.account || text(node) !== task.reply) {return false}
+
+      if (node.dataset.replyToId !== undefined && node.dataset.replyToId !== task.target) {return false}
+
+      if (node.children.length || node.parentElement?.closest('[data-comment-id]') !== root ||
+          node.parentElement.closest('[data-author-id],[data-reply-to-id],.my-reply,.self-reply')) {return false}
+
+      for (let el: HTMLElement | null = node; el; el = el.parentElement) {
+        const style = getComputedStyle(el)
+
+        if (style.opacity === '0' || style.display === 'none' || style.visibility !== 'visible') {return false}
+      }
+
+      return true
+    }
+
+    const replies = root.querySelectorAll<HTMLElement>('.my-reply,.self-reply,[data-reply-to-id]')
+
+    return replies.length <= 50 && [...replies].filter(directReply).length === 1 ? true : null
+  }
+
+  if (task.original) {return phoneReply(task.original)}
 
   const controls = [
     ...root.querySelectorAll<HTMLElement>(

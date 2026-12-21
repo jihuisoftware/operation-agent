@@ -62,6 +62,17 @@ def _material(store, db, row, version, offset=0):
     return card, text, ref["device"]
 
 
+def displayed_reply(store, db, row, version):
+    # The ninety-second screen need not still be open for a subsequent web check.
+    history = json.loads(row["history"])
+    if len(history) < 3 or history[-1].get("displayed") is not True or history[-1]["event"] != "phone_preview":
+        return None
+    material = _material(store, db, row, version, 2)
+    if material and identity(material[0]["revision"]) == history[-2].get("display_revision"):
+        return material
+    return None
+
+
 def _display(store, db, row, version):
     history = json.loads(row["history"])
     if not history or history[-1].get("event") != "phone_preview":

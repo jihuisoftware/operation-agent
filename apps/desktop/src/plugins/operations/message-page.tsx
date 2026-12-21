@@ -371,19 +371,20 @@ function MessageHeader({row,embedded}: {row:Message;embedded?:boolean}) {
 }
 
 interface NotificationActionsProps {
+  refresh: () => void
   row: Message
   ctx: PluginContext
   busy: boolean
   change: (operation: string | PhoneReplyRequest, reply?: string) => Promise<void>
 }
 
-function NotificationActions({row,ctx,busy,change}: NotificationActionsProps) {
+function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsProps) {
   return <>
     <ObservationList items={row.observations} />
-    {(row.state === 'phone_assigned' || row.history?.some(h => h.event === 'phone_reply')) &&
+    {(row.state === 'phone_assigned' || row.history?.some(h => ['phone_reply','phone_reply_verified'].includes(h.event))) &&
       <p className="text-xs text-muted-foreground">迁移核对编号 · {row.id.slice(0, 16)}</p>}
     {row.phone_reply && !row.read_only && <PhoneReply account={row.account} busy={busy}
-      confirm={request => void change(request)} key={row.phone_reply.review} offer={row.phone_reply} text={row.text}/>}
+      confirm={request => void change(request)} key={row.phone_reply.review} offer={row.phone_reply} refresh={refresh} text={row.text}/>}
     {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
     {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
     {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
@@ -472,12 +473,12 @@ function MessageDetail({
       {row && (
         <>
           <MessageHeader embedded={embedded} row={row}/>
-          <NotificationActions busy={busy} change={change} ctx={ctx} row={row} />
+          <NotificationActions busy={busy} change={change} ctx={ctx} refresh={saved} row={row} />
           <FollowerFacts row={row} />
           {row.reason && row.kind !== 'reaction' && <p>处理原因 · {row.reason}</p>}
           {row.reply && (
             <p>
-              {row.state === 'replied' ? '已回复' : '拟回复'} · {row.reply}
+              {row.state === 'replied' || row.history?.some(h => h.event === 'phone_reply_verified') ? '已回复' : '拟回复'} · {row.reply}
             </p>
           )}
           <MessageReceipt ctx={ctx} onError={setError} row={row} saved={saved} />
@@ -489,7 +490,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
+                      { phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
                         phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string

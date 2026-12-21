@@ -179,6 +179,43 @@ it('assigns one exact phone and requires another confirmation before returning t
   ])
 })
 
+it('requests one read-only comparison and keeps an inconclusive reply with the phone', async () => {
+  let state = 'ready'
+  const writes: unknown[] = []
+
+  const row = () => ({
+    id:'c1', kind:'reply', target:'comment', platform:'xiaohongshu', account:'shop', text:'几号上新？',
+    revision:'4:',state:'phone_assigned',flow_state:'tracking',created:entry.received,
+    phone_reply:{post:'post123',comment:'comment',review:state,assigned:{phone:2,sequence:8,
+      previewed:true,displayed:true,review:'release',web_check:{state,review:state === 'checking' ? undefined : 'check-' + state}}}
+  })
+
+  const rest = vi.fn(async (path:string, request?:{method?:string;body?:unknown}) => {
+    if (request?.method === 'POST') {
+      writes.push([path, request.body])
+      state = 'checking'
+
+      return {message:'c1',state}
+    }
+
+    return path === '/messages/c1' ? row() : {total:1,items:[row()],next:null}
+  })
+
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=reply&record=c1']}>
+    <MessagePage ctx={{rest,storage:{get:() => null}} as unknown as PluginContext} /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'网页只读核对回复'}))
+  expect(screen.getByRole('dialog').textContent).toContain('不会发送')
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button',{name:'确认只读核对'}))
+  const refresh = await screen.findByRole('button',{name:'刷新核对结果'})
+  expect(screen.queryByRole('button',{name:'确认未发并交还网页'})).toBeNull()
+  state = 'unknown'
+  fireEvent.click(refresh)
+  await screen.findByText(/网页尚未确认相同回复/)
+  expect(screen.queryByRole('button',{name:'立刻执行'})).toBeNull()
+  expect(writes).toEqual([['/messages/phone-observations',{action:'verify_reply',message:'c1',review:'check-ready'}]])
+})
+
 it('shows the same reported phone reply on both linked leads', async () => {
   const items = [1, 2].map(phone => ({ ...entry, id:String(phone), state:'linked', comment:'123', message:'comment',
     phone, sequence:phone, reply_state:'phone' }))

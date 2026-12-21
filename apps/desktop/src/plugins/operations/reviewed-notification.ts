@@ -19,6 +19,7 @@ function reviewTarget(payload: BrowserCommand['payload'], source: ReviewTarget['
     post: payload.item.comment_id ? payload.item.note_id : undefined,
     aliases: payload.item.notification_aliases,
     reply: payload.proposal.reply,
+    ...(payload.phone_check ? {original:{sender:payload.item.sender_id,text:payload.item.text,content:payload.item.content}} : {}),
     source
   }
 }
@@ -97,6 +98,31 @@ export async function executeReviewed(
           ')'
       )
 
+    async function checkPhoneReply() {
+      if (!payload.phone_check || payload.verify_only !== true || target.platform !== 'xiaohongshu' || source !== 'reply') {
+        throw new BrowserExecutionError('手机回复只允许只读核对', 'REVIEW_CHECK_FAILED')
+      }
+
+      await check()
+      const matched = await step('reply','verify')
+      await check()
+
+      return matched === true
+        ? {state:'confirmed',submitted:false,phone_match:command.id,evidence:'原评论下的回复账号及文字一致'}
+        : {state:'unknown',submitted:false,error:'网页尚未确认相同回复，请在手机核对，勿重复发送'}
+    }
+
+    if ('phone_check' in payload) {return await checkPhoneReply()}
+
+    async function submit(action: ReviewAction) {
+      if (action === 'reply') {await step(action, 'prepare')}
+      await check(!command.write_attempt)
+      await execution.submission()
+      await consumeWrite(execution, api, worker, action)
+
+      return step(action, 'commit')
+    }
+
     const notApplied: ReviewAction[] = []
 
     for (const action of payload.proposal.actions as ReviewAction[]) {
@@ -116,11 +142,7 @@ export async function executeReviewed(
       }
 
       if (!(await step(action, 'observe'))) {
-        if (action === 'reply') {await step(action, 'prepare')}
-        await check(!command.write_attempt)
-        await execution.submission()
-        await consumeWrite(execution, api, worker, action)
-        const acknowledged = await step(action, 'commit')
+        const acknowledged = await submit(action)
 
         if (acknowledged) {
           verified[action] = '平台已确认该动作'

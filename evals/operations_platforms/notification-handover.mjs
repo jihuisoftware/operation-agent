@@ -1,7 +1,7 @@
 /** Offline notification handover. Actual command admission, approval and Chrome readback. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -103,12 +103,13 @@ try {
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   const context = await browser.newContext({ serviceWorkers: 'block', offline: true })
   let manual = false
+  let visibleReply = ''
   const requests = []
   await context.route('**/*', route => {
     if (route.request().method() !== 'GET' || route.request().url() !== url) return route.abort()
     requests.push(url)
     return route.fulfill({ contentType: 'text/html;charset=utf-8',
-      body: html + (manual ? '<div class="my-reply">离线答复</div>' : '') + '</div></div>' })
+      body: html + (manual ? '<div class="my-reply">离线答复</div>' : visibleReply) + '</div></div>' })
   })
   const page = await context.newPage()
   await page.addInitScript(() => {
@@ -121,64 +122,108 @@ try {
   const path = '/messages/' + item.id
   const detail = () => send({ path, get: { source: 'reply' } })
   const act = async operation => send({ path, body: { operation, revision: (await detail()).revision } })
-  for (const action of ['generate', 'approve', 'execute']) await act(action)
   const worker = 'web'
   const web = process.argv.includes('--web')
-  if (web) {
-    const before = await detail()
-    const request = await send({ path: '/worker/takeover-if-idle', body: { worker } })
-    assert.equal(request.needs_confirmation, true)
-    assert.equal((await detail()).revision, before.revision)
-    const control = active => send({ path: '/worker/takeover', body: { worker, active } })
-    assert.equal((await control(true)).held, true)
-    manual = true
-    assert.equal((await control(false)).held, false)
-  } else {
-    const id = randomUUID()
-    const control = body => send({ path: '/workspaces/phone-control', body })
-    assert.equal((await control({ ...scope, id, action: 'pause' })).state, 'held')
-    manual = true
-    assert.equal((await control({ id, action: 'release' })).state, 'released')
-  }
   const poll = () => send({ path: '/workspaces/worker/poll', body: {
     worker, account_id: scope.account, read_protocol: 2, write_protocol: 1
   } })
-  assert.equal((await poll()).command, null)
-  await send({ tick: true })
-  assert.equal((await poll()).command, null)
-  const pending = await detail()
-  assert.equal(pending.flow_state, 'verify')
-  assert.equal(web ? pending.web_recheck : pending.phone_recheck, true)
-  assert.equal(pending.can_retry, false)
-  for (const operation of ['execute', 'retry_review']) {
-    await send({ path, body: { operation, revision: pending.revision } }, 409)
+  async function readBack() {
+    const { command } = await poll()
+    assert.equal(command.payload.verify_only, true)
+    assert.equal(command.write_attempt, undefined)
+    const events = new EventTarget()
+    const guest = {
+      getURL: () => page.url(), isLoadingMainFrame: () => false,
+      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+      loadURL: async href => { await page.goto(href); events.dispatchEvent(new Event('did-stop-loading')) },
+      executeJavaScript: source => page.evaluate(source)
+    }
+    const execution = new BrowserExecution(command, guest)
+    const api = async (path, body) => {
+      assert.equal(path, '/worker/message-review-check')
+      assert.equal(body.submitting, false)
+      return send({ path, body })
+    }
+    const result = await executeReviewed(command, guest, api, worker, execution, ms => new Promise(resolve => setTimeout(resolve, ms)))
+    execution.finish()
+    assert.equal(await page.evaluate(() => window.mutations), 0)
+    await send({ path: '/worker/ack', body: { id: command.id, worker, result } })
+    return result
   }
-  await act('verify_review')
-  const { command } = await poll()
-  assert.equal(command.payload.verify_only, true)
-  assert.equal(command.write_attempt, undefined)
-  const events = new EventTarget()
-  const guest = {
-    getURL: () => page.url(), isLoadingMainFrame: () => false,
-    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
-    loadURL: async href => { await page.goto(href); events.dispatchEvent(new Event('did-stop-loading')) },
-    executeJavaScript: source => page.evaluate(source)
+
+  if (process.argv.includes('--reply-check')) {
+    const {account, epoch} = scope
+    const phone = (action, fields) => send({path:'/messages/phone-observations',body:{action,...fields}})
+    const link = await phone('prepare', {account,epoch})
+    const device = 'c'.repeat(64)
+    await phone('receive', {account,epoch,device,version:link.version,principal:link.principal,review:link.review,
+      post:'post1',comment:'c1',event:randomUUID()})
+    await act('generate')
+    await act('approve')
+    const message = item.id
+    await phone('assign_reply', {message,review:(await detail()).phone_reply.choices[0].review})
+    const draft = (action, fields) => send({path:'/workspaces/phone-draft',body:{action,account,epoch,...fields}})
+    const [card] = (await draft('reply_list', {})).items
+    const fields = {id:message,revision:card.revision,device,event:randomUUID()}
+    const prepared = await draft('reply_prepare',fields)
+    const text = await draft('reply_read',{...fields,review:prepared.review})
+    const digest = createHash('sha256').update(text.title + '\n' + text.body).digest('hex')
+    await draft('reply_receipt',{...fields,digest})
+    const self = '<div data-author-id="fixture" class="my-reply">离线答复</div>'
+    const nested = '<div data-reply-to-id="other">' + self + '</div>'
+    for (const evidence of ['',self.replace('fixture','visitor'), nested, self + self, self]) {
+      visibleReply = evidence
+      const check = (await detail()).phone_reply.assigned.web_check
+      await phone('verify_reply',{message,review:check.review})
+      assert.equal((await detail()).phone_reply.assigned.web_check.state,'checking')
+      const result = await readBack()
+      const matches = evidence === self
+      assert.equal(result.state, matches ? 'confirmed' : 'unknown', JSON.stringify(result))
+      const observed = await detail()
+      assert.equal(observed.state, matches ? 'handled' : 'phone_assigned')
+      if (!matches) assert.equal(observed.phone_reply.assigned.web_check.state,'unknown')
+      await send({tick:true})
+      assert.equal((await poll()).command, null)
+    }
+    assert.equal(requests.length, 6)
+    assert.deepEqual(await send({inspect:true}),{permits:0,charges:0,checks:5})
+    console.log('Phone reply: absent, wrong author, nested and duplicate held; exact reply confirmed, no input, sends or charges')
+  } else {
+    for (const action of ['generate', 'approve', 'execute']) await act(action)
+    if (web) {
+      const before = await detail()
+      const request = await send({ path: '/worker/takeover-if-idle', body: { worker } })
+      assert.equal(request.needs_confirmation, true)
+      assert.equal((await detail()).revision, before.revision)
+      const control = active => send({ path: '/worker/takeover', body: { worker, active } })
+      assert.equal((await control(true)).held, true)
+      manual = true
+      assert.equal((await control(false)).held, false)
+    } else {
+      const id = randomUUID()
+      const control = body => send({ path: '/workspaces/phone-control', body })
+      assert.equal((await control({ ...scope, id, action: 'pause' })).state, 'held')
+      manual = true
+      assert.equal((await control({ id, action: 'release' })).state, 'released')
+    }
+    assert.equal((await poll()).command, null)
+    await send({ tick: true })
+    assert.equal((await poll()).command, null)
+    const pending = await detail()
+    assert.equal(pending.flow_state, 'verify')
+    assert.equal(web ? pending.web_recheck : pending.phone_recheck, true)
+    assert.equal(pending.can_retry, false)
+    for (const operation of ['execute', 'retry_review']) {
+      await send({ path, body: { operation, revision: pending.revision } }, 409)
+    }
+    await act('verify_review')
+    const result = await readBack()
+    assert.equal(result.state, 'confirmed', JSON.stringify(result))
+    assert.deepEqual(requests, [url, url])
+    assert.equal((await detail()).state, 'handled')
+    assert.deepEqual(await send({ inspect: true }), { permits: 0, charges: 1, checks: 1 })
+    console.log(web ? 'Web' : 'Phone', 'handover: stale approval fenced after restart, one read, no input or writes, original reply confirmed')
   }
-  const execution = new BrowserExecution(command, guest)
-  const api = async (path, body) => {
-    assert.equal(path, '/worker/message-review-check')
-    assert.equal(body.submitting, false)
-    return send({ path, body })
-  }
-  const result = await executeReviewed(command, guest, api, worker, execution, ms => new Promise(resolve => setTimeout(resolve, ms)))
-  execution.finish()
-  assert.equal(result.state, 'confirmed', JSON.stringify(result))
-  assert.equal(await page.evaluate(() => window.mutations), 0)
-  assert.deepEqual(requests, [url, url])
-  await send({ path: '/worker/ack', body: { id: command.id, worker, result } })
-  assert.equal((await detail()).state, 'handled')
-  assert.deepEqual(await send({ inspect: true }), { permits: 0, charges: 1, checks: 1 })
-  console.log(web ? 'Web' : 'Phone', 'handover: stale approval fenced after restart, one read, no input or writes, original reply confirmed')
 } finally {
   child.stdin.end()
   await new Promise(resolve => child.exitCode === null ? child.once('exit', resolve) : resolve())

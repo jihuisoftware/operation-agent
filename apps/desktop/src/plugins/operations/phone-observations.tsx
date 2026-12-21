@@ -27,7 +27,7 @@ const labels = {
 
 interface Reference extends PhoneLabel {
   comparison?: Comparison
-  reply_state?: 'phone' | 'done' | 'check' | 'assigned'
+  reply_state?: 'phone' | 'done' | 'check' | 'assigned' | 'verified'
   reply_phone?: number
   id: string
   message?: string
@@ -125,6 +125,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
           <p className="text-xs text-muted-foreground">笔记 {item.post} · 评论 {item.comment || '未提供'}</p>
           {item.reply_state && <p className="text-xs">{{
             assigned: `手机 ${item.reply_phone} 正在处理 · 网页已暂停此条通知`,
+            verified: '网页已核对相同回复 · 原通知已办结',
             phone: '已登记手机回复 · 原通知已办结', done: '原通知已处理', check: '已有处理记录，请先核对原消息'
           }[item.reply_state]}</p>}
         </div>
@@ -147,6 +148,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
 }
 
 interface ReplyDevice {
+  web_check?: {state:'ready' | 'unknown'; review:string} | {state:'checking'}
   can_return?: boolean
   previewed?: boolean
   displayed?: boolean
@@ -164,7 +166,7 @@ export interface PhoneReplyOffer {
   assigned?: ReplyDevice
 }
 
-const outcomes = {record_reply: 'handled', assign_reply: 'phone_assigned', return_reply: 'phone_returned'}
+const outcomes = {record_reply: 'handled', assign_reply: 'phone_assigned', return_reply: 'phone_returned', verify_reply:'checking'}
 
 export interface PhoneReplyRequest {
   action: keyof typeof outcomes
@@ -182,6 +184,7 @@ export async function recordPhoneReply(ctx: PluginContext, message: string, requ
 }
 
 interface PhoneReplyProps {
+  refresh: () => void
   account: string
   text: string
   offer: PhoneReplyOffer
@@ -189,13 +192,26 @@ interface PhoneReplyProps {
   confirm: (request: PhoneReplyRequest) => void
 }
 
-export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyProps) {
+export function PhoneReply({ account, text, offer, busy, confirm, refresh }: PhoneReplyProps) {
   const [choice, setChoice] = useState<{request: PhoneReplyRequest; label: string; title: string; note: string}>()
   const assigned = offer.assigned
+  const check = assigned?.web_check
   const target = `账号 ${account} · 笔记 ${offer.post} · 原评论 ${offer.comment}「${text}」。`
+
+  if (check?.state === 'checking') {
+    return <div className="space-y-2">
+      <p>网页正在核对原评论，请保持执行窗口在线，暂勿重复回复。</p>
+      <Button disabled={busy} onClick={refresh} size="sm" variant="outline">刷新核对结果</Button>
+    </div>
+  }
 
   return <div className="flex flex-wrap items-center gap-2">
     {assigned && <p className="basis-full text-sm">{label(assigned)} 已接手。请在原手机核对结果，不确定时保留接手状态。</p>}
+    {check?.state === 'unknown' && <p>网页尚未确认相同回复。请在原手机核对，未找到不代表未发送。</p>}
+    {check && <Button disabled={busy} onClick={() => setChoice({
+      request:{action:'verify_reply',review:check.review}, label:'确认只读核对', title:'在网页核对这条回复？',
+      note:'将打开网页通知，只检查本账号在原评论下是否已有与预览一致的回复。匹配后办结，不匹配时保留手机接手状态。不会发送、点赞或重试。'
+    })} size="sm" variant="outline">网页只读核对回复</Button>}
     {assigned?.preview_available && <p>可在「连接手机」选择接手手机，单独确认预览已审核回复。</p>}
     {assigned?.previewed && <p>{assigned.displayed
       ? '已核对手机显示回执。请另行核对平台是否已回复。'

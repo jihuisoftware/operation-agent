@@ -27,6 +27,49 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+it.each(['exact','missing','wrong_author','wrong_parent','nested','other_comment','quote','duplicate','hidden','busy','changed'])(
+  'only confirms a unique matching account reply on a phone check with %s evidence', async kind => {
+    const root = document.querySelector<HTMLElement>('.container')!
+    root.setAttribute('note-id','post')
+    root.insertAdjacentHTML('beforeend','<div class="interaction-content">提问</div>')
+    const original = readNotificationRow(root,'reply')!
+    const target = {...task,post:'post',original:{sender:original.sender_id,text:original.text,content:original.content}}
+    const reply = document.createElement('div')
+    reply.className = 'my-reply'
+    reply.textContent = task.reply
+    reply.dataset.authorId = 'me'
+    root.append(reply)
+
+    if (kind === 'missing') {delete reply.dataset.authorId}
+
+    if (kind === 'wrong_author') {reply.dataset.authorId = 'other'}
+
+    if (kind === 'wrong_parent') {reply.dataset.replyToId = 'other'}
+
+    if (kind === 'nested' || kind === 'other_comment') {
+      const group = document.createElement('div')
+
+      if (kind === 'nested') {group.dataset.replyToId = 'other'}
+      else {group.dataset.commentId = 'other'}
+
+      root.append(group)
+      group.append(reply)
+    }
+
+    if (kind === 'quote') {reply.className = 'quote-info'}
+
+    if (kind === 'duplicate') {root.append(reply.cloneNode(true))}
+
+    if (kind === 'hidden') {reply.style.opacity = '0'}
+
+    if (kind === 'busy') {root.setAttribute('aria-busy','true')}
+
+    if (kind === 'changed') {root.querySelector('a')!.href = '/user/profile/other'}
+
+    expect(await reviewedRow(target,'reply','verify',readNotificationRow, () => 'me')).toBe(kind === 'exact' ? true : null)
+    await expect(reviewedRow(target,'reply','commit',readNotificationRow, () => 'me')).rejects.toThrow(/核对/)
+  })
+
 it('requires both native comment id and original post before acting on a shared row', async () => {
   const row = document.querySelector<HTMLElement>('.container')!
   row.setAttribute('note-id', 'post')
