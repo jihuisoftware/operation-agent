@@ -2,7 +2,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogT
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AndroidAsset, type CopyHistory } from './android-asset'
-import { AndroidDraft, type DraftChoice, ReceiveMark } from './android-draft'
+import { AndroidDraft, AndroidReplyDraft, type DraftChoice, ReceiveMark } from './android-draft'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
 import { AndroidTrial } from './android-trial'
 import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
@@ -392,13 +392,16 @@ function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, p
         version={displayed} />}
       <AndroidDraft busy={!!busy} ctx={ctx} key={owner.topic + ':' + owner.epoch}
         send={draft => void perform('draft', phone.ticket, { scope: owner, draft })} />
+      <AndroidReplyDraft account={account} busy={!!busy} ctx={ctx} epoch={owner.epoch}
+        key={'reply:' + [phone.ticket, owner.business, owner.topic, owner.epoch, account].join(':')}
+        send={draft => perform('draft', phone.ticket, { scope: owner, draft })} />
       <AndroidTrial account={account} busy={!!busy} ctx={ctx} epoch={owner.epoch}
         key={[phone.ticket, owner.business, owner.topic, owner.epoch, account].join(':')}
         send={draft => perform('draft', phone.ticket, { scope: owner, draft })} topic={owner.topic} />
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>
-        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 6 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
+        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 8 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
         <p>在手机上点「允许电脑核对作品计数」。仅关联当前主题已核对的原帖，分享值单独展示，不计入网页统计。</p>
         <Button disabled={!!busy} onClick={() => void perform('metrics', phone.ticket, { scope: owner })} size="sm">
           {busy === 'metrics' ? '正在核对作品计数…' : '核对本条计数'}

@@ -29,7 +29,7 @@ async function fixture(article = false) {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
     preview: 'ready', writes: 0, lostDraft: false, match: true,
-    mark: '2.shorten', lostFeedback: false, trial: false,
+    mark: '2.shorten', lostFeedback: false, trial: false, reply: false,
     counters: '0.x.14', shared: Date.now(),
     route: 'post', expectedRoute: 'post', articleProtocol: 'a1',
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
@@ -37,6 +37,7 @@ async function fixture(article = false) {
 
   const file = '/data/app/~~abc==/org.operations.inbox-xyz==/base.apk'
   const buffers: Buffer[] = []
+  const slot = () => state.reply ? 'reply' : state.trial ? 'trial' : 'draft'
 
   const run: Run = async (args, _signal, _maxBytes, secret) => {
     const cmd = args.join(' ')
@@ -63,15 +64,13 @@ async function fixture(article = false) {
     }
 
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/draft') {
-      const result = Buffer.from('Row: 0 reference=' + (state.trial ? 'trial1.' : 'draft1.') + state.event + '.' + state.preview)
+      const result = Buffer.from('Row: 0 reference=' + slot() + '1.' + state.event + '.' + state.preview)
       buffers.push(result)
 
       return result
     }
 
-    const slot = state.trial ? 'trial' : 'draft'
-
-    if (cmd === '-t 9 shell -T content write --user 0 --uri content://org.operations.inbox.reference/' + slot + '/' + state.event) {
+    if (cmd === '-t 9 shell -T content write --user 0 --uri content://org.operations.inbox.reference/' + slot() + '/' + state.event) {
       state.writes++
       const expected = '乔木\n周日见。\n\u{1f4da}'
       expect(secret?.toString()).toBe(hash(expected) + '\n' + expected)
@@ -124,7 +123,7 @@ async function fixture(article = false) {
         return { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题', platform: 'book.example' }
       }
 
-      return request.body?.action === 'prepare'
+      return request.body?.action === 'prepare' || request.body?.action === 'reply_prepare'
         ? { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题' }
         : { title: '乔木', body: '周日见。\n📚' }
     }
@@ -166,8 +165,39 @@ async function fixture(article = false) {
 
   const trial = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: 'one', revision: hash('one'), trial: true } })
 
-  return { state, draft, trial, feedback, confirmMark, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
+  const reply = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: hash('reply'), revision: hash('one'), reply: true } })
+
+  return { state, draft, trial, reply, feedback, confirmMark, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
+
+it('binds an approved reply to its reference phone and never retries a lost screen receipt', async () => {
+  for (const action of ['trial', 'draft', 'reply'] as const) {
+    const wrong = await fixture()
+    Object.assign(wrong.state, {version:'8',reply:action !== 'reply'})
+    expect((await wrong[action]()).kind).toBe('error')
+    expect(wrong.dispatch).not.toHaveBeenCalled()
+  }
+
+  const { state, receive, reply, feedback, dispatch, confirmDraft } = await fixture()
+  state.version = '8'
+  expect((await receive()).kind).toBe('reference')
+  const alias = dispatch.mock.calls.at(-1)![0].body?.device
+  expect(typeof alias).toBe('string')
+  dispatch.mockClear()
+  state.reply = true
+  confirmDraft.mockResolvedValueOnce(false)
+  expect(await reply()).toMatchObject({kind:'reference',message:expect.stringContaining('取消')})
+  expect(state.writes).toBe(0)
+  state.lostDraft = true
+  expect(await reply()).toMatchObject({kind:'reference',message:expect.stringContaining('回复')})
+  expect(confirmDraft.mock.calls.at(-1)![0]).toMatchObject({reply:true})
+  expect(dispatch.mock.calls.map(([req]) => req.body?.action)).toEqual(['reply_prepare','reply_prepare','reply_read'])
+  expect(dispatch.mock.calls.at(-1)![0].body?.device).toBe(alias)
+  expect(JSON.stringify([dispatch.mock.calls, confirmDraft.mock.calls])).not.toContain('周日见')
+  expect((await feedback()).kind).toBe('error')
+  expect((await reply()).kind).toBe('error')
+  expect(state.writes).toBe(1)
+})
 
 it('requires a separate trial ticket on version 7 and confirms the platform before releasing the text', async () => {
   for (const [version, slot] of [['6', true], ['7', false], ['7', true]] as const) {
@@ -288,9 +318,13 @@ it('accepts only a local existing draft and rejects renderer-supplied text', () 
   expect(usbRequest(request)).toEqual(request)
   expect(usbRequest({ ...request, draft: { ...request.draft, body: '任意正文' } })).toBeNull()
   expect(usbRequest({ ...request, connectionId: 'remote' })).toBeNull()
+  const draft = {id:hash('message'), revision:hash('one'), reply:true}
+  expect(usbRequest({...request,draft})).toEqual({...request,draft})
+  expect(usbRequest({...request,draft:{...draft,trial:true}})).toBeNull()
+  expect(usbRequest({...request,draft:{...draft,body:'任意回复'}})).toBeNull()
 })
 
-it.each(['3', '4', '5', '6', '7'])('rechecks phone counters from version %s after native confirmation', async version => {
+it.each(['3', '4', '5', '6', '7','8'])('rechecks phone counters from version %s after native confirmation', async version => {
   const { state, metrics, confirmMetrics, dispatch, buffers } = await fixture()
   state.version = version
   expect((await metrics()).kind).toBe('reference')

@@ -147,6 +147,16 @@ node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-to
 
 第一部手机接手后，另一份旧确认应被拒绝。明确未发后交还网页，确认没有恢复原审批，再指定第二部手机。两条线索需同时显示新分工。撤回接手手机的来源后，仍需在原消息核对结果。测试通过私有接口模拟用户确认分工及回复结果，手机没有收到待发送文字。
 
+### 接手手机预览审核过的回复
+
+按上面的双机步骤安装同一份第 8 版收件 APK，将 `INBOX` 设为该 APK 的绝对路径。在项目根目录运行以下命令。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --phone-reply --assign-reply --switch-review --lose-receipts --compare --reply-preview
+```
+
+交还后生成合成方案并通过人工审核接口，再交给另一台手机。用两台真实测试实例提供的来源别名检查非接手来源不能准备传送。接手手机开启专用预览，电脑取消一次后仍可确认，最终只读取一次。核对应用内显示的文字、没有分享或标注意图、列表移除及退出到主屏后接收关闭。此时原通知仍须人为确认，不能立即交还。桌面确认及 USB 枚举为测试输入。
+
 ### 评论和计数的登记响应中断
 
 使用上文的两台模拟器和第 4 版收件应用。以下命令都从仓库根目录运行，仅在测试进程内丢弃成功响应。

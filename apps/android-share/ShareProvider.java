@@ -43,12 +43,13 @@ public final class ShareProvider extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (Binder.getCallingUid() != 2000) throw new SecurityException();
         String nonce = uri.getLastPathSegment();
-        boolean trial = ("content://org.operations.inbox.reference/trial/" + nonce).equals(uri.toString());
+        String channel = uri.getPathSegments().size() == 2 ? uri.getPathSegments().get(0) : "";
         if (!"w".equals(mode) || nonce == null || !nonce.matches("[a-f0-9-]{36}") ||
-            (!trial && !("content://org.operations.inbox.reference/draft/" + nonce).equals(uri.toString()))) {
+            !("draft".equals(channel) || "trial".equals(channel) || "reply".equals(channel)) ||
+            !("content://org.operations.inbox.reference/" + channel + "/" + nonce).equals(uri.toString())) {
             throw new FileNotFoundException();
         }
-        return DraftActivity.accept(nonce, trial);
+        return DraftActivity.accept(nonce, channel);
     }
 
     @Override public String getType(Uri uri) { return null; }

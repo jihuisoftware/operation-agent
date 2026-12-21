@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
@@ -14,6 +15,8 @@ import { lostReceipts } from './lost-receipts.mjs'
 const [sdk, apk] = process.argv.slice(2)
 const reportPhoneReply = process.argv.includes('--phone-reply')
 const assignPhoneReply = process.argv.includes('--assign-reply')
+const previewReply = process.argv.includes('--reply-preview')
+if (previewReply) assert.ok(assignPhoneReply, 'Select an original phone first')
 if (assignPhoneReply) assert.ok(reportPhoneReply, 'Use --phone-reply with --assign-reply')
 if (reportPhoneReply) assert.ok(process.argv.includes('--dual-phone'), 'Use two test phones for the shared reply')
 const active = 'org.operations.inbox'
@@ -97,6 +100,12 @@ with TestClient(app) as client:
                 assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
                 assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='reply'").fetchone()
             print(json.dumps([200,True]))
+        elif "approveOnly" in req:
+            ident=req["approveOnly"]
+            for op in ("generate","approve"):
+                revision=messages.detail(store,ident)["revision"]
+                message_review.decide(store,ident,dict(operation=op,revision=revision))
+            print(json.dumps([200,messages.detail(store,ident)["phone_reply"]]))
         elif "approve" in req:
             row,=[m for m in messages.listing(store)["items"] if m["target"]==req["approve"]]
             for op in ("generate","approve","execute"):
@@ -126,8 +135,18 @@ async function request(data, expected = 200) {
 const receipts = lostReceipts()
 let switching = process.argv.includes('--switch-review')
 const rejected = []
+let allowPreview = false
+const replyCalls = []
+const sources = new Set()
 const caller = {
   id: 42, current: () => true, confirm: async () => true,
+  confirmDraft: async review => {
+    assert.equal(review.digest, sha)
+    assert.equal(review.reply, true)
+    assert.match(review.title, /fixture.*comment1/)
+    assert.doesNotMatch(JSON.stringify(review), /演示答复/)
+    return allowPreview
+  },
   confirmReference: async review => {
     if (switching && review.post) await request({ switch: true })
     return review.digest === sha && review.principal === 'fixture'
@@ -137,6 +156,16 @@ const caller = {
     assert.ok(!JSON.stringify(req).includes(serial))
     if (peer) assert.ok(!JSON.stringify(req).includes(peer.serial))
     assert.doesNotMatch(JSON.stringify(req), /https:|SECRET|xsec_token/)
+    if (req.body.action.startsWith('reply_')) {
+      if (req.body.action === 'reply_prepare') {
+        assert.equal(sources.size, 2)
+        const other = [...sources].find(alias => alias !== req.body.device)
+        assert.ok(other && sources.has(req.body.device))
+        await request({...req,body:{...req.body,device:other}},400)
+      }
+      replyCalls.push(req.body.action)
+      return request(req)
+    }
     if (switching && req.body.action !== 'prepare') {
       python.stdin.write(JSON.stringify(req) + '\n')
       const [code, result] = await receive()
@@ -145,6 +174,7 @@ const caller = {
       rejected.push(req.body.action)
       throw new Error('Stale review')
     }
+    if (req.body.action === 'receive' && req.body.comment === 'comment1') sources.add(req.body.device)
     return receipts.deliver(req, await request(req))
   }
 }
@@ -190,10 +220,47 @@ async function assign(path, message, offer, keep, remove) {
   const returned = await original()
   assert.equal(returned.state, 'phone_returned')
   assert.equal(returned.flow_state, 'generate')
-  await send('assign_reply', choice(returned.phone_reply, remove).review)
+  const next = previewReply ? await request({approveOnly:message}) : returned.phone_reply
+  await send('assign_reply', choice(next, remove).review)
   const linked = (await request({ leads: true })).items
   assert.deepEqual(linked.map(item => item.reply_phone), [remove.phone, remove.phone])
   console.log('Competing assignment denied, returned without dispatch, both sources show the new phone')
+}
+
+async function displayReply(scope, ticket, message) {
+  const query = new URLSearchParams({business_id:scope.business, topic_id:scope.topic})
+  const list = () => request({ path:'/api/plugins/operations/workspaces/phone-draft?' + query,
+    body:{action:'reply_list',account:scope.account,epoch:scope.epoch} })
+  const [card] = (await list()).items
+  assert.equal(card.id, message)
+  assert.doesNotMatch(JSON.stringify(card), /演示答复/)
+  const {adb,controls,tap} = peer
+  await adb('shell','am','start','-W','-S','-n',active + '/.ShareActivity')
+  await controls()
+  await tap('在手机预览电脑稿件')
+  await delay(500)
+  await controls()
+  await tap('仅预览评论回复 · 90 秒')
+  await delay(300)
+  const slot = () => adb('exec-out','content','query','--user','0','--uri','content://org.operations.inbox.reference/draft')
+  assert.match(await slot(), /reference=reply1\..*\.ready$/)
+  const send = () => invoke('draft',{ticket,scope,draft:{id:card.id,revision:card.revision,reply:true}})
+  assert.match((await send()).message, /取消/)
+  assert.match(await slot(), /\.ready$/)
+  allowPreview = true
+  assert.match((await send()).message, /尚未发送/)
+  assert.deepEqual(replyCalls, ['reply_prepare','reply_prepare','reply_read'])
+  const view = await controls()
+  assert.match(view, /演示答复/)
+  assert.doesNotMatch(view, /确认将全文|修改建议|合成通知/)
+  assert.equal((await list()).items.length, 0)
+  const assigned = (await request({original:message})).phone_reply.assigned
+  assert.equal(assigned.previewed, true)
+  assert.equal(assigned.can_return, false)
+  await adb('shell','input','keyevent','HOME')
+  await delay(450)
+  assert.match(await slot(), /reference=closed$/)
+  console.log('Unassigned source denied, one authorized reply preview, cancellation retained the slot, focus loss cleared the screen')
 }
 
 async function checkPair(scope, ticket, web) {
@@ -222,6 +289,7 @@ async function checkPair(scope, ticket, web) {
     assert.equal(offer.comment, 'comment1')
     if (assignPhoneReply) {
       await assign(path, message, offer, keep, remove)
+      if (previewReply) await displayReply(scope, other, message)
     } else {
       const report = { path, body: { action: 'record_reply', message, review: offer.review } }
       assert.deepEqual(await request(report), { state: 'handled', message })
@@ -237,7 +305,7 @@ async function checkPair(scope, ticket, web) {
   assert.notEqual(rechecked.review, review)
   assert.equal((await request({ path, body: { ...body, review: rechecked.review } })).state, 'withdrawn')
   await invoke('close', { ticket: other })
-  await peer.tap('停止并清空')
+  if (!previewReply) await peer.tap('停止并清空')
   const remaining = (await request({ leads: true })).items
   assert.equal(remaining.length, 1)
   assert.equal(remaining[0].state, 'linked')

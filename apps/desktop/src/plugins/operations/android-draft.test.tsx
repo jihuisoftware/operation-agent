@@ -2,7 +2,21 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AndroidDraft, ReceiveMark } from './android-draft'
+import { AndroidDraft, AndroidReplyDraft, ReceiveMark } from './android-draft'
+
+it('shows only approved reply metadata, then refreshes the list without dispatching twice', async () => {
+  const item = {id:'d'.repeat(64),revision:'a'.repeat(64),phone:2,sequence:7,post:'note',title:'小红书 · 账号 shop · 评论 c1'}
+  const rest = vi.fn().mockResolvedValueOnce({items:[item]}).mockResolvedValueOnce({items:[]})
+  const send = vi.fn(async () => undefined)
+  render(<AndroidReplyDraft account="slot" busy={false} ctx={{rest} as unknown as PluginContext} epoch={4} send={send}/>)
+  expect(rest).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'预览已审核的评论回复'}))
+  await screen.findByText(/手机 2 · 线索 7/)
+  expect(rest).toHaveBeenCalledWith('/workspaces/phone-draft',{method:'POST',body:{action:'reply_list',account:'slot',epoch:4}})
+  fireEvent.click(screen.getByRole('button',{name:'传到接手手机预览一次'}))
+  await screen.findByText(/暂无可预览的回复/)
+  expect(send).toHaveBeenCalledExactlyOnceWith({id:item.id,revision:item.revision,reply:true})
+})
 
 afterEach(cleanup)
 

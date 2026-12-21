@@ -356,12 +356,16 @@ def decide(store, ident, body):
             plan = choices(row["kind"], review_record(row))
             if plan["actions"]:
                 authorization.live(db,row["kind"],writing=True,manual=True,approval=True)
+                event = {"event": "approved"}
+                if row["kind"] == "reply" and "reply" in plan["actions"] and store.workspace:
+                    from .phone_reply_drafts import approval
+                    event["reply_source"] = approval(row)
                 update(
                     store,
                     db,
                     row,
                     "review_approved",
-                    {"event": "approved"},
+                    event,
                     "方案已通过，等待执行",
                 )
             else:

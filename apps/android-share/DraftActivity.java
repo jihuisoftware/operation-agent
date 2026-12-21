@@ -41,9 +41,9 @@ public final class DraftActivity extends Activity {
     private String receipt;
     private boolean reading;
     private long deadline;
-    private Button arm, armTrial;
+    private Button arm, armTrial, armReply;
     private TrialTransfer share;
-    private boolean trial;
+    private String channel;
     private DraftMark mark;
     private TextView status, title, body;
     private final Runnable expire = () -> clear("时间已到，稿件已清空。");
@@ -76,23 +76,28 @@ public final class DraftActivity extends Activity {
         arm = new Button(this);
         arm.setFilterTouchesWhenObscured(true);
         arm.setText("允许接收一次 · 90 秒");
-        arm.setOnClickListener(v -> begin(false));
+        arm.setOnClickListener(v -> begin("draft"));
         panel.addView(arm);
         armTrial = new Button(this);
         armTrial.setFilterTouchesWhenObscured(true);
         armTrial.setText("接收人工试运营样稿 · 90 秒");
-        armTrial.setOnClickListener(v -> begin(true));
+        armTrial.setOnClickListener(v -> begin("trial"));
         panel.addView(armTrial);
+        armReply = new Button(this);
+        armReply.setFilterTouchesWhenObscured(true);
+        armReply.setText("仅预览评论回复 · 90 秒");
+        armReply.setOnClickListener(v -> begin("reply"));
+        panel.addView(armReply);
         Button exit = new Button(this);
         exit.setText("停止并清空");
         exit.setFilterTouchesWhenObscured(true);
         exit.setOnClickListener(v -> { clear("已清空"); finish(); });
         panel.addView(exit);
         status = label(panel, 15, "尚未开放接收");
-        mark = new DraftMark(panel, scroll, status, () -> live() && !trial && receipt != null);
+        mark = new DraftMark(panel, scroll, status, () -> live() && "draft".equals(channel) && receipt != null);
         title = label(panel, 22, "");
         body = label(panel, 18, "");
-        share = new TrialTransfer(panel, () -> live() && trial && receipt != null, this::sendTrial);
+        share = new TrialTransfer(panel, () -> live() && "trial".equals(channel) && receipt != null, this::sendTrial);
         title.setFilterTouchesWhenObscured(true);
         body.setFilterTouchesWhenObscured(true);
         title.setOnClickListener(v -> mark.select(0));
@@ -112,7 +117,7 @@ public final class DraftActivity extends Activity {
     }
 
     private void sendTrial(ComponentName recipient) {
-        if (!live() || !trial || receipt == null) return;
+        if (!live() || !"trial".equals(channel) || receipt == null) return;
         Intent text = new Intent(Intent.ACTION_SEND).setType("text/plain").setComponent(recipient)
             .putExtra(Intent.EXTRA_TEXT, title.getText().toString() + "\n" + body.getText());
         clear("已清空。请在目标应用核对结果，交接不代表发布成功。");
@@ -123,14 +128,16 @@ public final class DraftActivity extends Activity {
         }
     }
 
-    private void begin(boolean manual) {
+    private void begin(String mode) {
         if (!ready() || ticket != null) return;
-        trial = manual;
+        channel = mode;
         ticket = UUID.randomUUID().toString();
         deadline = SystemClock.elapsedRealtime() + 90000;
         arm.setVisibility(View.GONE);
         armTrial.setVisibility(View.GONE);
-        status.setText(trial ? "仅接收人工试运营样稿，请到电脑核对。" : "请到电脑选择稿件并确认。仅本次有效。");
+        armReply.setVisibility(View.GONE);
+        if ("reply".equals(mode)) status.setText("仅接收一条已审核的公开评论回复，请到电脑核对。不会发送。");
+        else status.setText("trial".equals(mode) ? "仅接收人工试运营样稿，请到电脑核对。" : "请到电脑选择稿件并确认。仅本次有效。");
         main.postDelayed(expire, 90000);
     }
 
@@ -142,7 +149,7 @@ public final class DraftActivity extends Activity {
         DraftActivity owner = current;
         if (owner == null || !owner.live()) return "closed";
         String state = owner.receipt != null ? owner.receipt : owner.reading ? "reading" : "ready";
-        return (owner.trial ? "trial1." : "draft1.") + owner.ticket + "." + state;
+        return owner.channel + "1." + owner.ticket + "." + state;
     }
 
     static String feedback() {
@@ -151,8 +158,8 @@ public final class DraftActivity extends Activity {
         return "mark1." + owner.ticket + "." + owner.receipt + "." + owner.mark.shared();
     }
 
-    static ParcelFileDescriptor accept(String nonce, boolean trial) throws FileNotFoundException {
-        String prefix = (trial ? "trial1." : "draft1.") + nonce + ".";
+    static ParcelFileDescriptor accept(String nonce, String channel) throws FileNotFoundException {
+        String prefix = channel + "1." + nonce + ".";
         FutureTask<Boolean> claim = new FutureTask<>(() -> {
             if (!snapshot().equals(prefix + "ready")) return false;
             current.reading = true;
@@ -206,7 +213,9 @@ public final class DraftActivity extends Activity {
                 owner.title.setText(text.substring(0, split));
                 owner.body.setText(text.substring(split + 1));
                 owner.receipt = hex.toString();
-                if (owner.trial) {
+                if ("reply".equals(owner.channel)) {
+                    owner.status.setText("已审核回复 · 仅预览，未发送。请核对账号与原评论。离开或 90 秒后清空。");
+                } else if ("trial".equals(owner.channel)) {
                     owner.status.setText("人工试运营样稿 · 90 秒后清空。请先核对全文，再决定是否分享。");
                     owner.share.offer();
                 } else {
@@ -230,7 +239,7 @@ public final class DraftActivity extends Activity {
         ticket = null;
         receipt = null;
         mark.clear();
-        trial = false;
+        channel = null;
         share.clear();
         reading = false;
         title.setText("");
@@ -238,6 +247,7 @@ public final class DraftActivity extends Activity {
         status.setText(message);
         arm.setVisibility(View.VISIBLE);
         armTrial.setVisibility(View.VISIBLE);
+        armReply.setVisibility(View.VISIBLE);
     }
 
     @Override protected void onResume() {

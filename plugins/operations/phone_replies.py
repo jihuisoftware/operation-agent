@@ -31,6 +31,7 @@ def _choice(review, item, action):
 
 def offer(store, db, row, observations):
     from . import web_control
+    from .phone_reply_drafts import assignment_view
     from .shared_inbox import _live_owner
 
     # Keep an assignment resolvable after all the phone references have been withdrawn.
@@ -53,12 +54,13 @@ def offer(store, db, row, observations):
                           (row["id"],)).fetchone()
     if not evidence or evidence["native"] != row["target"] or not json.loads(row["item"]).get("text"):
         return None
+    event = json.loads(row["history"])[-1] if assigned else None
+    view = assignment_view(store, db, row, event, version) if assigned else {}
     review = phone_review.stamp(store, db, "phone-reply", principal, version, web_control.revision(store, db),
-                                row["id"], row["revision"], row["status"], row["item"], *evidence, observations)
+                                row["id"], row["revision"], row["status"], row["item"], *evidence, observations, view)
     result = {"post": evidence["post"], "comment": evidence["native"], "review": review}
     if assigned:
-        event = json.loads(row["history"])[-1]
-        result["assigned"] = _choice(review, event, "return_reply")
+        result["assigned"] = {**_choice(review, event, "return_reply"), **view}
     elif row["status"] != "working":
         result["choices"] = [_choice(review, item, "assign_reply") for item in mobile]
     return result
@@ -71,7 +73,7 @@ def _decision(body, current):
         return "handled", {"event": "phone_reply"}, "用户登记已在手机回复，原通知已办结，未核验平台结果"
     if action == "return_reply":
         choice = current.get("assigned")
-        if not choice:
+        if not choice or not choice.get("can_return", True):
             raise ValueError(STALE)
         phone_review.require(body, choice["review"])
         return "phone_returned", {"event": "phone_returned"}, "已核实手机未回复，原方案已作废，请重新生成并审核"
@@ -93,6 +95,9 @@ def handle(store, db, body):
     if not current:
         raise ValueError(STALE)
     status, event, reason = _decision(body, current)
+    if status == "phone_assigned" and row["status"] == "review_approved":
+        from .phone_reply_drafts import bind
+        bind(row, event)
     _protect(db, row, status)
     message_review.update(store, db, row, status, {**event, "actor": "operator"}, reason)
     return {"state": status, "message": row["id"]}

@@ -114,12 +114,13 @@ export async function confirmMark(win: BrowserWindow, profile: string, review: M
 
 export async function confirmDraft(win: BrowserWindow, profile: string, review: DraftReview, signal: AbortSignal) {
   const result = await dialog.showMessageBox(win, {
-    signal, type: 'question', title: review.platform ? '人工试运营' : '手机预览稿件',
-    message: review.platform ? '将样稿交给这部手机，由你选择分享应用？' : '把这篇稿件的标题和正文传到手机？',
+    signal, type: 'question', title: review.reply ? '手机预览评论回复' : review.platform ? '人工试运营' : '手机预览稿件',
+    message: review.reply ? '将已审核的回复文字传到接手手机预览一次？' :
+      review.platform ? '将样稿交给这部手机，由你选择分享应用？' : '把这篇稿件的标题和正文传到手机？',
     detail: [
       review.phone + ' · 配置 ' + profile + ' · ' + review.topic,
       ...(review.platform ? ['试运营平台 · ' + review.platform, '请在手机确认目标应用及账号。接收应用可能保留或直接发送全文。交接后电脑会阻止重复传送。'] : []),
-      '标题 · ' + review.title,
+      (review.reply ? '回复对象 · ' : '标题 · ') + review.title,
       '稿件版本 · ' + review.version,
       '将传输 ' + review.bytes + ' 字节的纯文字，不含图片、资料来源或内部备注。',
       review.platform ? '交给手机后不能远程撤回。请核对是否允许这部手机接收并转交样稿。' :

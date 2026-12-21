@@ -28,6 +28,7 @@ export interface DraftChoice {
   id: string
   revision: string
   trial?: true
+  reply?: true
 }
 
 export interface PhoneCopyView {

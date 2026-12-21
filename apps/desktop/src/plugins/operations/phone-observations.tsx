@@ -147,6 +147,9 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
 }
 
 interface ReplyDevice {
+  can_return?: boolean
+  previewed?: boolean
+  preview_available?: boolean
   phone: number
   sequence: number
   review: string
@@ -192,6 +195,9 @@ export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyPr
 
   return <div className="flex flex-wrap items-center gap-2">
     {assigned && <p className="basis-full text-sm">{label(assigned)} 已接手。请在原手机核对结果，不确定时保留接手状态。</p>}
+    {assigned?.preview_available && <p>可在「连接手机」选择接手手机，单独确认预览已审核回复。</p>}
+    {assigned?.previewed && <p>已登记一次传送请求。请检查手机，预览不会自动发送。</p>}
+    {assigned?.can_return === false && <p>两分钟后重新打开原消息，确认手机预览已清空再交还。</p>}
     {!assigned && offer.choices?.map(item => <Button disabled={busy} key={item.sequence} onClick={() => setChoice({
       request:{action:'assign_reply',review:item.review}, label:`确认交给手机 ${item.phone}`, title:`由手机 ${item.phone} 人工回复？`,
       note:`${label(item)}。确认成功后网页会停止执行这条通知的方案。请等电脑显示已接手，再去手机操作。不会自动发消息或传送文字。`
@@ -200,7 +206,7 @@ export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyPr
       request:{action:'record_reply',review:offer.review}, label:'确认已回复并办结', title:'已用手机回复这条评论？',
       note:'请先在手机核实回复已出现。确认后本地办结，网页不再执行这条通知的方案，也不会代发回复。结果不确定时请取消。'
     })} size="sm" variant="outline">登记手机已回复</Button>
-    {assigned && <Button disabled={busy} onClick={() => setChoice({
+    {assigned && assigned.can_return !== false && <Button disabled={busy} onClick={() => setChoice({
       request:{action:'return_reply',review:assigned.review}, label:'确认已核实未回复', title:'交还网页重新审核？',
       note:`请核实手机 ${assigned.phone} 已停止处理，平台没有发出或等待发送的回复。原方案作废，交还后请重新生成并审核。结果不确定时请取消。`
     })} size="sm" variant="ghost">确认未发并交还网页</Button>}
