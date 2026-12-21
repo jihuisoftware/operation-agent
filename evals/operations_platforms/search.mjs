@@ -20,7 +20,9 @@ const fixtures = [
   { origin: 'https://catalog.example', home: '/ja/', path: '/ja/search', parameter: 'q', layout: 'article' },
   { origin: 'https://news.example', path: '/results', parameter: 'q', layout: 'region-list' },
   { origin: 'https://reading.example', path: '/s', parameter: 'kw', layout: 'region-article' },
-  { origin: 'https://press.example', path: '/ja/find', home: '/ja/', parameter: 'q', layout: 'region-list', heading: true }
+  { origin: 'https://press.example', path: '/ja/find', home: '/ja/', parameter: 'q', layout: 'region-list', heading: true },
+  { origin: 'https://reviews.example', path: '/search', parameter: 'q', layout: 'heading-list' },
+  { origin: 'https://journal.example', path: '/find', parameter: 'query', layout: 'heading-article' }
 ]
 
 function html(fixture, keyword) {
@@ -34,14 +36,19 @@ function html(fixture, keyword) {
     `<ol><li>${promoted}<a rel="nofollow sponsored" href="/post/paid">推广来源</a></li><li>${link}</li></ol>`
   const empty = '<p role="status" data-search-empty>没有结果</p>'
   let content = key ? results : empty
-  if (fixture.layout.startsWith('region-')) {
+  if (fixture.layout.includes('-')) {
     const related = '<a href="/post/recommended">推荐阅读</a>'
-    const sidebar = card ? `<article>${related}</article>` : `<ul><li>${related}</li></ul>`
+    let sidebar = card ? `<article>${related}</article>` : `<ul><li>${related}</li></ul>`
     let region = card ? `<div role="region" aria-label="Search results">${content}</div>` :
       `<section aria-label="搜索结果">${content}</section>`
     if (fixture.heading) {
       const id = 'results-' + (key || 'none')
       region = `<section aria-labelledby="${id}"><h2 id="${id}">検索結果</h2>${content}</section>`
+    }
+    if (fixture.layout.startsWith('heading-')) {
+      const title = card ? 'Search results (' + (key ? 2 : 0) + ')' : '搜索结果（' + (key ? 2 : 0) + '）'
+      region = `<section><h2>${title}</h2>${content}</section>`
+      sidebar = `<section><h2>推荐阅读</h2>${sidebar}</section>`
     }
     content = key === 'tea' ? region + sidebar : sidebar + region
   }
@@ -77,6 +84,19 @@ try {
         await page.goto(url)
         if (loading) await page.evaluate(mode => {
           const root = document.querySelector('main')
+          if (mode === 'titles') {
+            // The page reuses both sections. Only text nodes change as the query settles.
+            const [actual, related] = [...root.querySelectorAll('h2')].map(node => node.firstChild)
+            const title = actual.data
+            actual.data = '推荐阅读'
+            related.data = title
+            setTimeout(() => { actual.data = '正在更新' }, 150)
+            setTimeout(() => {
+              actual.data = title
+              related.data = '推荐阅读'
+            }, 430)
+            return
+          }
           if (mode === 'shell') {
             const content = root.innerHTML
             root.innerHTML = '<div></div>'
@@ -210,6 +230,7 @@ try {
       loading = ''
     }
     for (const [word, ids] of [[tea, ['post_tea']], ['没有', []]]) {
+      loading = layout.startsWith('heading-') && word === tea ? 'titles' : ''
       const result = await service.search(rule, word)
       assert.deepEqual(result.ids, ids)
     }
@@ -228,7 +249,7 @@ try {
       assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
       console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
     }
-    active = { ...fixture, layout: layout.startsWith('region-') ? layout.slice(7) : layout === 'article' ? 'list' : 'article' }
+    active = { ...fixture, layout: layout.includes('-') ? layout.split('-')[1] : layout === 'article' ? 'list' : 'article' }
     await assert.rejects(service.search(rule, '手冲'), { reason: 'layout' })
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })

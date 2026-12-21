@@ -36,9 +36,10 @@ function changingPage(busy: typeof loadingResults, waitForContent: boolean, arti
     const timer = setTimeout(() => finish(main() !== root || busy()), 400)
 
     observer.observe(root ?? document.documentElement, {
-      childList: true, subtree: true, characterData: article,
+      childList: true, subtree: true, characterData: true,
       attributeFilter: ['href', 'role', 'aria-busy', 'aria-label', 'aria-labelledby', 'data-search-empty', 'hidden', 'aria-hidden',
-        ...(article ? ['datetime', 'rel', 'itemprop', 'data-promoted', 'inert'] : [])]
+        'id', 'inert', 'rel', 'data-promoted', 'data-sponsored', 'data-ad', 'data-recommended', 'data-recommendation',
+        ...(article ? ['datetime', 'itemprop'] : [])]
     })
   })
 }

@@ -55,6 +55,64 @@ const related = '<ol><li><a href="/post/other">推荐</a></li></ol>'
 const hits = '<ul><li><a href="/post/target">结果</a></li></ul>'
 const region = '<section aria-label="搜索结果">' + hits + '</section>'
 const headingRegion = '<section aria-labelledby="hits"><h2 id="hits">検索結果</h2>' + hits + '</section>'
+const titled = '<section><h2>搜索结果（12）</h2>' + hits + '</section>'
+const suggestions = '<section><h2>推荐阅读</h2>' + related + '</section>'
+
+it.each([
+  ['heading-list', hits],
+  ['heading-article', '<article><a href="/post/target">结果</a></article>']
+])('binds %s to a plain section title, ignoring counts and adjacent recommendations', async (layout, cards) => {
+  const page = fixture()
+  const main = document.querySelector('main')!
+  const actual = titled.replace(hits, cards)
+  main.innerHTML = suggestions + actual
+  const other = vi.spyOn(main.querySelector('a')!, 'getAttribute')
+  const { rule } = await demonstrateSearch(page)
+  expect(rule).toEqual({ path: '/search', parameter: 'q', layout })
+  expect(other).not.toHaveBeenCalledWith('href')
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ layout, ids: ['post_target'] })
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = actual.replace('（12）', ' (3)') + suggestions
+  })
+  expect((await replaySearch(page, rule, '茶')).ids).toEqual(['post_target'])
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    const root = document.querySelector('main')!
+    root.innerHTML = titled.replace(hits, root.innerHTML).replace('（12）', '') + suggestions
+  })
+  expect((await replaySearch(page, rule, '没有')).ids).toEqual([])
+})
+
+it.each([
+  suggestions, titled + titled, titled + region, titled.replace('<h2', '<h2 hidden'),
+  titled.replace('（12）', '（茶）'), titled.replace('（12）', '(12）'),
+  titled.replace('搜索结果（12）', '<span>搜索结果</span>'),
+  titled.replace(hits, '<h3>推荐阅读</h3>' + hits), titled.replace(hits, suggestions),
+  suggestions.replace(related, titled), '<aside>' + titled + '</aside>',
+  titled.replace('<section>', '<section aria-label="推荐阅读">'),
+  titled.replace('<section>', '<section role="navigation">'),
+  '<section>' + hits + '<h2>搜索结果</h2></section>'
+])('rejects an ambiguous, misleading or missing result title before inspecting links %#', async markup => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = markup
+  const reads = vi.spyOn(document.querySelector('a')!, 'getAttribute')
+  await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'ambiguous' })
+  expect(reads).not.toHaveBeenCalledWith('href')
+})
+
+it.each([[region, titled], [hits, titled], [titled, region], [titled, hits]])(
+  'requires a fresh demonstration when switching heading, named and page-wide scopes %#', async (initial, changed) => {
+    const page = fixture()
+    document.querySelector('main')!.innerHTML = initial
+    const { rule } = await demonstrateSearch(page)
+    page.loadURL.mockImplementationOnce(async url => {
+      page.open(url)
+      document.querySelector('main')!.innerHTML = changed
+    })
+    await expect(replaySearch(page, rule, '茶')).rejects.toMatchObject({ reason: 'layout' })
+    expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ changed: true })
+  })
 
 it('recognizes an explicit local heading and discards its text and generated ID before leaving the guest', async () => {
   const page = fixture()

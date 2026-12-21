@@ -25,7 +25,7 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
 
-async function exercise(browser, layout, prefix) {
+async function exercise(browser, layout, prefix, titled = false) {
   const origin = 'https://' + layout + '.example'
   const searchPath = prefix + '/find'
   const detail = prefix + '/post/'
@@ -53,8 +53,10 @@ async function exercise(browser, layout, prefix) {
       html = '<li data-sponsored><a href="' + detail + 'promo">推广</a></li>' + html
       if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
       if (layout === 'article-body') {
-        html = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>' +
-          '<section aria-label="検索結果"><ul>' + html + '</ul></section>'
+        const related = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>'
+        html = titled
+          ? '<section><h2>推荐阅读</h2>' + related + '</section><section><h2>検索結果</h2><ul>' + html + '</ul></section>'
+          : related + '<section aria-label="検索結果"><ul>' + html + '</ul></section>'
       }
     } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
@@ -80,7 +82,7 @@ async function exercise(browser, layout, prefix) {
     await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'promo', mode: 'teach' }),
       /仅可选择最近一次搜索返回的公开结果/)
     if (layout === 'article-body') {
-      assert.equal(rule.layout, 'region-list')
+      assert.equal(rule.layout, titled ? 'heading-list' : 'region-list')
       assert.equal(recent.ids.some(id => id.endsWith('_extra')), false)
       await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'extra', mode: 'teach' }),
         /仅可选择最近一次搜索返回的公开结果/)
@@ -245,6 +247,10 @@ try {
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
     for (const layout of layouts) await exercise(browser, layout, prefix)
+  }
+  if (!sdk) {
+    await exercise(browser, 'article-body', '/ja', true)
+    console.log('heading-list article teaching and related link rejection passed')
   }
 } finally {
   await browser.close()

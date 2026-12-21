@@ -17,7 +17,8 @@ export interface SearchRule extends SearchEntry {
 
 export const resultLayouts = {
   article: '文章卡片', list: '列表',
-  'region-article': '「搜索结果」区的文章卡片', 'region-list': '「搜索结果」区的列表'
+  'region-article': '「搜索结果」区的文章卡片', 'region-list': '「搜索结果」区的列表',
+  'heading-article': '「搜索结果」标题下的文章卡片', 'heading-list': '「搜索结果」标题下的列表'
 }
 
 export interface LessonPage {
@@ -232,7 +233,8 @@ function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publ
 
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
-  identify: (path: string) => string | undefined, locate: (main: Element, visible: typeof visibleResult) => Element | null,
+  identify: (path: string) => string | undefined,
+  locate: (main: Element, visible: typeof visibleResult) => { root: Element; prefix: string } | null,
   group: (root: Element) => ReturnType<typeof resultGroup>,
   read: typeof readLinks, expected: string, loading: typeof loadingResults) {
   if (!allowed(expectedOrigin, path, false)) { return null }
@@ -249,12 +251,12 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   if (!inspect) { return { safe: true } }
 
   if (!roots.length) { return { ambiguous: true } }
-  const root = locate(roots[0], visible)
+  const scope = locate(roots[0], visible)
 
-  if (!root) { return { ambiguous: true } }
-  const scoped = root !== roots[0]
+  if (!scope) { return { ambiguous: true } }
+  const { root, prefix } = scope
 
-  if (expected && scoped !== expected.startsWith('region-')) { return { changed: true } }
+  if (expected && expected.slice(0, expected.lastIndexOf('-') + 1) !== prefix) { return { changed: true } }
   const match = group(root)
 
   if (!match) { return { ambiguous: true } }
@@ -264,7 +266,7 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
     return visible(links[0]) ? { layout: 'empty', ids: [] } : { ambiguous: true }
   }
 
-  const layout = scoped ? 'region-' + match.layout : match.layout
+  const layout = prefix + match.layout
 
   if (expected && expected !== layout) { return { changed: true } }
   const ids = read(links, visible, publicLink, expectedOrigin, identify)
