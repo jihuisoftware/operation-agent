@@ -1,5 +1,7 @@
-# 主动评论减少例行提问
+# 小红书主动评论风格
 
-基准 `7e7a4ef19a`，2026-12-10。仅调整 [主动评论生成提示词](../../plugins/operations/workflow.py)，让模型针对具体细节回应，求建议时给建议，有关键缺口才提问，材料不足时可返回空列表。
+2026-12-21，基准 `0aef8802d3`，开始时处于分离 HEAD，工作区干净。本轮修改未提交。
 
-运行 `scripts/run_tests.sh tests/plugins/test_operations_workflow.py tests/plugins/test_operations_interaction_intake.py`，17 项通过。4 个全天流程组合失败于模拟模型读取缺失的 `sources` 字段。模拟测试未测量真实模型疑问句比例。
+五轮旧评测的 45 条评论中，32 条出现“这点、这招、这个、这步、这条”中的至少一个词。[主动评论提示词](../../plugins/operations/comment_generation.py) 改为简短的第一反应，通常 5～25 字，允许自然提问和跳过。评论正文与选取依据分开，保留事实约束及 JSON 协议。示例与评测题分开，共用聊天风格、通知回复、模型和评审规则未变。
+
+通过 `scripts/run_tests.sh` 运行评论生成、评论评测、通知质量三个测试文件，22 项通过。`scripts/check --base HEAD` 的 12 项检查通过。未重启后台、发布评论或调用付费模型。实际自然度和跨笔记重复程度仍需用新一轮真实样本核对。
