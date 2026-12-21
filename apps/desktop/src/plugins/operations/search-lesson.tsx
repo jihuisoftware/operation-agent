@@ -11,6 +11,7 @@ import { searchRoute } from './search-form'
 import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, type LinkSnapshot, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
 import { releaseBeforeChoice, SectionChoices, useSearchSample } from './search-lesson-sections'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
+import { ReadingList, useReadingList } from './search-reading'
 import { type ScheduledSearch, SearchSchedule } from './search-schedule'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -102,6 +103,7 @@ function LessonHeading({ lesson, topic, origin, locked, pause, change }: Heading
 
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
+  const reading = useReadingList(lesson)
   const [recent, setRecent] = useState<SearchResults>()
   const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest)
   const [word, setWord] = useState('')
@@ -411,7 +413,9 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         planned?.accept?.({ ...result, ticket })
 
         if (mode === 'search' && observation.ids.length) {
-          setRecent({ search: attempt, ids: [...observation.ids], options: choicesFromSearch(result, observation.ids, snapshot) })
+          const options = choicesFromSearch(result, observation.ids, snapshot)
+          reading.remember(result, options, observation.ids)
+          setRecent({ search: attempt, ids: [...observation.ids], options })
         }
 
         setLesson(result)
@@ -452,6 +456,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
             if (!keepResults) {setRecent(undefined)}
           }} word={word} />}
+        <ReadingList api={api} busy={locked} current={lesson} guest={guest} list={reading}
+          origin={origin} rule={lesson.rule} task={task} update={result => {
+            setRecent(result)
+            setMessage(result ? '已打开待读文章。请核对当前页后再预览。' : '已清空本组待读。')
+          }} />
         <ArticleLessonPanel api={api} busy={locked} current={lesson} guest={guest}
           key={recent?.search} recent={recent} task={task} topic={topic}
           update={(result, text, clear) => {

@@ -154,9 +154,10 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
       {!recent ? <p>请先「仅搜索一次」，再选择一条公开结果。</p> : <>
         {recent.options && <ArticleResults api={api} busy={busy} current={current} guest={guest} recent={recent}
           task={task} update={update} />}
-        <p>请在 5 分钟内打开本次搜索的公开文章。没有可选链接时请手动打开。示范与试跑仅检查版式和作品编号。请避开登录、私信、支付等页面。</p>
+        {recent.exactPath ? <p>请核对 {recent.exactPath}，5 分钟内可单独预览。请避开登录、私信和支付页面。</p>
+          : <p>请在 5 分钟内打开本次搜索的公开文章。没有可选链接时请手动打开。示范与试跑仅检查版式和作品编号。请避开登录、私信、支付等页面。</p>}
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => inspect('teach')} size="sm" variant="outline">{state.rule ? '重新示范正文' : '识别当前文章'}</Button>
+          {!recent.exactPath && <Button disabled={busy} onClick={() => inspect('teach')} size="sm" variant="outline">{state.rule ? '重新示范正文' : '识别当前文章'}</Button>}
           {state.rule && !state.blocked && !candidate && (
             <Button disabled={busy} onClick={() => inspect(state.passes === 2 ? 'read' : 'trial')} size="sm">
               {state.passes === 2 ? '仅预览当前正文' : '试跑当前文章'}

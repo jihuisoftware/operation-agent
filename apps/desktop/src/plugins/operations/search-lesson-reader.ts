@@ -480,6 +480,19 @@ export async function verifyResultLinks(page: LessonPage, snapshot: LinkSnapshot
   }
 }
 
+export async function checkReadingOrigin(page: LessonPage, rule: SearchRule) {
+  validateRule(rule)
+  const current = locationOf(page)
+
+  if (current.pathname !== rule.path || !current.searchParams.has(rule.parameter)) {
+    throw new SearchInterrupted('请返回本组搜索结果页后再核对待读链接')
+  }
+
+  const { result } = await observe(page, false, rule)
+
+  if (result.safe !== true) {throw new SearchInterrupted('页面状态不明确，已停止')}
+}
+
 export async function recheckSearchSample(page: LessonPage, rule: SearchRule) {
   const url = locationOf(page)
   const keyword = url.searchParams.get(rule.parameter)

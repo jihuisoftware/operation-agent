@@ -6,7 +6,7 @@ import uuid
 
 from . import search_lesson_quality as quality
 from . import search_lesson_versions as versions
-from . import search_schedule
+from . import search_reading, search_schedule
 from .business_run import active
 from .manual_platforms import learning_origin, selected_topic
 from .web_control import block_reason
@@ -87,6 +87,7 @@ def end_site_requests(db, account, site):
         lesson.pop("recent", None)
         lesson.pop("rejected_cleanup", None)
         search_schedule.stop_waiting(lesson)
+        search_reading.clear(lesson)
         db.execute("UPDATE search_lessons SET data=?,revision=revision+1 WHERE topic=? AND account=? AND site=?",
                    (json.dumps(lesson), *key))
 
@@ -102,6 +103,8 @@ def deselect(db, selected):
                               (selected,)).fetchone()
     if not previous or previous[0] != selected:
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('lesson-selection',?)", (uuid.uuid4().hex,))
+        db.execute("""UPDATE search_lessons SET data=json_remove(data,'$.picked','$.booking.shortlist')
+            WHERE topic!=? AND json_type(data,'$.booking.shortlist')='array'""", (selected,))
         db.execute("""UPDATE search_lessons SET data=json_remove(
             json_set(data,'$.booking.state','cancelled'),'$.booking.proof','$.booking.seen',
             '$.booking.remaining','$.booking.term')
@@ -125,6 +128,7 @@ def deselect(db, selected):
 
 
 def _pause(store, db, key, lesson):
+    search_reading.clear(lesson)
     search_schedule.stop_waiting(lesson)
     lesson.pop("recent", None)
     if not lesson.get("rule"):

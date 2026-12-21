@@ -2,7 +2,7 @@ import type { ArticleApi, ArticleResponse, SearchResults } from './article-reade
 import { articleKey, articleRoutes } from './article-route'
 import { boundedRead } from './browser-timeouts'
 import { sensitiveLessonText } from './lesson-privacy'
-import { type LessonPage, type LinkSnapshot, SearchInterrupted, verifyResultLinks } from './search-lesson-reader'
+import { checkReadingOrigin, type LessonPage, type LinkSnapshot, SearchInterrupted, type SearchRule, verifyResultLinks } from './search-lesson-reader'
 
 export interface ArticleChoice {
   path: string
@@ -10,6 +10,7 @@ export interface ArticleChoice {
   shares?: number
   saved?: boolean
   added?: boolean
+  listedAt?: string
 }
 
 export interface OpenOptions {
@@ -46,7 +47,8 @@ export function choicesFromSearch(result: ArticleResponse, ids: string[], snapsh
     const path = '/' + route + '/' + slug + (flag === 'slash' ? '/' : '')
 
     if (articleKey(articleRoutes, path) !== id || sensitiveLessonText(slug, 'keyword') || unsafe.test(slug)) { return }
-    items.push({ path, index, shares: row.shares, saved: row.saved, ...(row.added === true && {added: true}) })
+    items.push({ path, index, shares: row.shares, saved: row.saved, ...(row.added === true && {added: true}),
+      ...(row.listed_at && {listedAt: row.listed_at}) })
   }
 
   if (items.length && new Set(items.map(item => item.path)).size === items.length) {
@@ -76,7 +78,36 @@ export async function openArticleResult(page: LessonPage, recent: SearchResults,
 
   const { snapshot } = options
   const binding = { revision: current.revision, path: choice.path, search: recent.search }
-  const target = page.origin + choice.path
+
+  return navigate(page, current, api, binding, snapshot.url, () => verifyResultLinks(page, snapshot, recent.ids))
+}
+
+export async function openListedArticle(page: LessonPage, current: ArticleResponse, api: ArticleApi,
+  rule: SearchRule, batch: string, path: string, at: string, url: string, consume: () => void) {
+  const key = articleKey(articleRoutes, path)
+  const slug = path.split('/').filter(Boolean).at(-1)
+
+  if (!articleLinksEnabled(current) || !slug || !key || sensitiveLessonText(slug, 'keyword') || unsafe.test(slug) ||
+      !path.startsWith('/' + current.article?.rule?.route + '/') || current.timing?.booking?.list_group !== batch) {
+    throw new SearchInterrupted(stale)
+  }
+
+  const result = await navigate(page, current, api, {revision:current.revision, path, batch}, url,
+    () => checkReadingOrigin(page, rule), consume)
+
+  if (!result.reading || !/^picked-[a-f0-9]{32}$/.test(result.reading) || result.listed_at !== at) {
+    throw new SearchInterrupted(stale)
+  }
+
+  return { search: result.reading, ids: [key], exactPath: path }
+}
+
+type Binding = { revision: number; path: string } & ({ search: string } | { batch: string })
+
+async function navigate(page: LessonPage, current: ArticleResponse, api: ArticleApi, binding: Binding,
+  original: string, recheck: () => Promise<void>, consume?: () => void) {
+  const prefix = 'batch' in binding ? 'article_list_' : 'article_'
+  const target = page.origin + binding.path
   const started = performance.now()
   let changed = false
   let navigating = false
@@ -88,7 +119,7 @@ export async function openArticleResult(page: LessonPage, recent: SearchResults,
   const check = () => {
     page.assertCurrent()
 
-    if (changed || page.signal?.aborted || page.guest.isLoadingMainFrame?.() || page.guest.getURL() !== snapshot.url ||
+    if (changed || page.signal?.aborted || page.guest.isLoadingMainFrame?.() || page.guest.getURL() !== original ||
       performance.now() - started >= 5000) { throw new SearchInterrupted(stale) }
   }
 
@@ -107,7 +138,7 @@ export async function openArticleResult(page: LessonPage, recent: SearchResults,
     const deadline = (permit.expires ?? 0) * 1000
 
     if (!Number.isFinite(deadline) || deadline <= Date.now()) { throw new SearchInterrupted(stale) }
-    await boundedRead(() => verifyResultLinks(page, snapshot, recent.ids), deadline - Date.now(), () => new SearchInterrupted(stale))
+    await boundedRead(recheck, deadline - Date.now(), () => new SearchInterrupted(stale))
     check()
 
     if (deadline <= Date.now()) { throw new SearchInterrupted(stale) }
@@ -118,10 +149,11 @@ export async function openArticleResult(page: LessonPage, recent: SearchResults,
 
   try {
     check()
-    const start = await api('article_open', binding)
+    const start = await api(prefix + 'open', binding)
     attempt = start.attempt
     await verify(start, 'check_link')
-    const go = await api('article_go', { ...binding, attempt })
+    consume?.()
+    const go = await api(prefix + 'go', { ...binding, attempt })
     await verify(go, 'open_link')
     await boundedRead(() => {
       check()
@@ -136,7 +168,7 @@ export async function openArticleResult(page: LessonPage, recent: SearchResults,
       throw new SearchInterrupted('打开后的地址与所选结果不同，已停止。')
     }
 
-    const result = await api('article_landed', { ...binding, attempt })
+    const result = await api(prefix + 'landed', { ...binding, attempt })
     checkReply(result, current, 'landed', attempt)
     attempt = undefined
     page.assertCurrent()

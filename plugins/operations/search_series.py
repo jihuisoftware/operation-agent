@@ -21,7 +21,8 @@ def slots(times, info):
 
 def _proof(item, ticket, term):
     # Keep grants distinct from old single-search confirmations, even for the first slot.
-    return identity("search-series", ticket, term, item["review"], item["id"], item["due"], item["remaining"])
+    protocol = "search-reading" if "shortlist" in item else "search-series"
+    return identity(protocol, ticket, term, item["review"], item["id"], item["due"], item["remaining"])
 
 
 def initialize(lesson, item, keyword, ticket, remaining):

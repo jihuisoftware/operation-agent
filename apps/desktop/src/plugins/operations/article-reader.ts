@@ -40,6 +40,7 @@ export interface ArticleLesson {
 }
 
 export interface SearchResults {
+  exactPath?: string
   search: string
   ids: string[]
   options?: OpenOptions
@@ -47,7 +48,10 @@ export interface SearchResults {
 
 export interface ArticleResponse {
   timing?: SearchTiming
-  article_choices?: { index: number; saved?: boolean; shares?: number; added?: boolean }[]
+  article_choices?: { index: number; saved?: boolean; shares?: number; added?: boolean; listed_at?: string }[]
+  reading?: string
+  listed_at?: string
+  cleared?: boolean
   opening?: 'check_link' | 'open_link' | 'landed'
   article_history?: ArticleVersion[]
   phase?: SearchPhase
@@ -96,7 +100,7 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
   const key = articleKey(articleRoutes, url.pathname)
 
   if (!key || url.protocol !== 'https:' || url.href !== page.origin + url.pathname ||
-    !recent.ids.includes(key) || page.guest.isLoadingMainFrame?.()) {
+    (recent.exactPath && recent.exactPath !== url.pathname) || !recent.ids.includes(key) || page.guest.isLoadingMainFrame?.()) {
     throw new SearchInterrupted(invalid)
   }
 

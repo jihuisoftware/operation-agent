@@ -35,6 +35,7 @@ def _path(route, key, flag):
 def choices(store, db, lesson, body, origin, *, booking=None):
     from .article_lessons import _hash
     from .phone_articles import result_markers
+    from . import search_reading
     recent = lesson.get("recent", {})
     article = lesson.get("article", {})
     links = body["links"]
@@ -44,19 +45,22 @@ def choices(store, db, lesson, body, origin, *, booking=None):
     if (not recent or recent["token"] != _hash(lesson, body["attempt"])
             or article.get("passes") != 2 or article.get("blocked")):
         return []
-    urls, hashes = {}, []
+    urls, hashes, paths = {}, [], {}
     for index, key in enumerate(body["ids"]):
         path = _path(article["rule"]["route"], key, links[index])
         if path and not blocked(db, origin + path):
+            paths[index] = path
             urls[index] = origin + path
             hashes.append(_hash(lesson, path))
     recent["opening"] = {"version": article["version"], "paths": hashes}
     markers = result_markers(store, db, body["site"], urls, booking=booking) if urls else {}
-    return [{"index": index, **markers.get(index, {})} for index in urls]
+    result = [{"index": index, **markers.get(index, {})} for index in urls]
+    search_reading.remember(lesson, booking, recent, paths, result)
+    return result
 
 
 def handle(store, db, lesson, body, window, recent, origin):
-    from .article_lessons import STALE, _hash, _pending, _target, claim_step
+    from .article_lessons import STALE, _hash, _target
     route, _ = _target(lesson, recent, body["path"])
     article = lesson.get("article", {})
     opening = recent.get("opening", {})
@@ -65,31 +69,38 @@ def handle(store, db, lesson, body, window, recent, origin):
             or opening.get("version") != article["version"] or path_hash not in opening.get("paths", [])
             or blocked(db, origin + body["path"])):
         raise ValueError(STALE)
+    return navigate(store, db, lesson, body, window, opening, path_hash, recent["expires"], listed=False)
+
+
+def navigate(store, db, lesson, body, window, opening, path_hash, deadline, *, listed):
+    from .article_lessons import STALE, _pending, claim_step
     now = time.time()
     action = body["action"]
-    if action == "article_open":
+    prefix = "list_" if listed else ""
+    if action in ("article_open", "article_list_open"):
         if opening.get("issued"):
             raise ValueError("本次搜索已发放打开许可，请核对原页面或重新搜索")
-        expires = min(now + 15, recent["expires"])
-        lease = claim_step(store, db, lesson, body, recent, expires)
+        expires = min(now + 15, deadline)
+        lease = claim_step(store, db, lesson, body, lesson.get("recent", {}), expires)
         ticket = "link-" + uuid.uuid4().hex
         # Neither the old article reader nor the search gates can consume these phases.
         check_until = min(now + 5, expires)
         lesson["pending"] = dict(id=lease, client_attempt=ticket, window=window, session=body["session"],
-                                 detail="open", next="check_link", expires=expires, check_until=check_until,
+                                 detail="open", next=prefix + "check_link", expires=expires, check_until=check_until,
                                  path_hash=path_hash)
         return {"attempt": ticket, "opening": "check_link", "expires": check_until}
-    step = "check_link" if action == "article_go" else "open_link"
+    dispatch = action in ("article_go", "article_list_go")
+    step = prefix + ("check_link" if dispatch else "open_link")
     pending = _pending(store, db, lesson, body, window, step)
     if pending["path_hash"] != path_hash or pending["expires"] <= now:
         raise ValueError(STALE)
-    if action == "article_go":
+    if dispatch:
         if pending["check_until"] <= now:
             raise ValueError(STALE)
         # The reply can be lost while the browser is already navigating.
         # Ending the lease must not make the same search dispatchable again.
         opening["issued"] = True
-        pending["next"] = "open_link"
+        pending["next"] = prefix + "open_link"
         return {"attempt": body["attempt"], "opening": "open_link", "expires": min(now + 5, pending["expires"])}
     release_account(store, db, pending["id"], body["worker"])
     del lesson["pending"]

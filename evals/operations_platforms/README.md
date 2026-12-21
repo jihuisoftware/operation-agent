@@ -7,8 +7,12 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --series
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --materials
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --reading
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_series_rollback.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_series_rollback.py --reading
 ```
+
+两条 `--reading` 命令各按真实时钟等到第二个预约分钟。Chrome 演练只在本地拦截的 HTTPS 页面运行。第一轮中的文章在第二轮消失，核对完整网址后应只有一次访问。预览后未入库，另行确认后只有一次读取和扣次。双进程演练需要本地 Git 提交 `be72b1d280`，旧版能处理普通分时搜索，却不能接手待读预约。检查同址已有试运营登记时仍能独立预览和入库，不增加作者或试运营核对记录。
 
 `--series` 按真实时钟连续观察四个整分钟。第一轮查到一项，第二轮新增一项，第三轮只对调顺序，第四轮不应发出请求。检查今日计划中的新增数量和停止原因。单独运行[分时预约回退演练](search_series_rollback.py)需要本地 Git 提交 `4bd8b008d8`。两个进程共用临时业务库和实际时钟，旧版尝试按单次预约领取、执行和提交回执，均应拒绝。新版完成两轮且不能重放上一轮凭据。
 

@@ -1,18 +1,19 @@
 """One explicit, same-day search approval. Only its originating foreground window holds the ticket."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import re
 from time import time as now
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import search_materials, search_series, web_control
+from . import search_materials, search_reading, search_series, web_control
 from .operator_memory import identity
 from .policy import stored_policy
 
 FIELDS = {
     **search_materials.FIELDS,
     "schedule_series": {"revision", "keyword", "times", "review"},
+    "schedule_reading": {"revision", "keyword", "times", "review"},
     "schedule_next": {"revision", "keyword", "mode", "ticket", "guard_version"},
     "schedule_create": {"revision", "keyword", "at", "review"},
     "schedule_cancel": {"revision", "id"},
@@ -43,6 +44,9 @@ def public(item, stamp):
         elif item["state"] == "running":
             result["state"] = "unknown"
     search_series.project(item, result)
+    if "shortlist" in item:
+        result["list_group"] = item["batch"]
+        result["list_expires"] = item["list_expires"]
     return result
 
 
@@ -57,7 +61,8 @@ def timing(store, db, session, lesson, revision):
     day = local.date().isoformat()
     item = lesson.get("booking", {})
     context = _review(store, db, session, lesson, revision, day)
-    info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"], series_limit=search_series.MAX_TIMES,
+    info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"],
+                series_limit=search_series.MAX_TIMES, supports_list=search_reading.enabled(lesson),
                 slots=policy["times"]["research"], review=identity(context, item.get("id"), item.get("state")))
     if item and item["day"] == day:
         info["booking"] = public(item, stamp)
@@ -95,7 +100,7 @@ def manage(store, db, body, lesson):
         raise ValueError("已有预约，请先取消或等待结束")
     require_idle(db, (store.scope["id"], body["account"], body["site"]), lesson)
     _input({**body, "mode": "search"}, lesson)
-    if body["action"] == "schedule_series":
+    if body["action"] in ("schedule_series", "schedule_reading"):
         first, *remaining = search_series.slots(body["times"], info)
         at, due = first["at"], first["due"]
     else:
@@ -104,10 +109,17 @@ def manage(store, db, body, lesson):
     context = _review(store, db, body["session"], lesson, body["revision"], info["day"])
     item = dict(id=uuid4().hex, batch=uuid4().hex, day=info["day"], at=at, due=due, until=due + 60,
                 state="waiting", session=body["session"], review=context)
+    if body["action"] == "schedule_reading":
+        if not info["supports_list"]:
+            raise ValueError(STALE)
+        item["shortlist"] = []
+        local = datetime.fromisoformat(info["day"]).replace(tzinfo=ZoneInfo(info["zone"]))
+        item["list_expires"] = int((local + timedelta(days=1)).timestamp())
     if remaining:
         search_series.initialize(lesson, item, body["keyword"], ticket, remaining)
     else:
         item["proof"] = identity(ticket, body["keyword"], context, due)
+    lesson.pop("picked", None)
     lesson["booking"] = item
     return {"ticket": ticket}
 
@@ -134,6 +146,12 @@ def consume(store, db, body, lesson):
     item.update(state="running", until=now() + 30)
 
 
+def _prefix(lesson):
+    if "shortlist" in lesson["booking"]:
+        return "reading_"
+    return "series_" if lesson["pending"].get("series") else "timed_"
+
+
 def recheck(store, db, body, lesson):
     pending = lesson.get("pending", {})
     if not pending.get("scheduled"):
@@ -143,7 +161,7 @@ def recheck(store, db, body, lesson):
     if item["id"] != pending["scheduled"] or item["state"] != "running":
         raise ValueError(STALE)
     # A downgraded client must not consume a scheduled gate as an ordinary one.
-    prefix = "series_" if pending.get("series") else "timed_"
+    prefix = _prefix(lesson)
     if not pending["next"].startswith(prefix):
         raise ValueError(STALE)
     pending["next"] = pending["next"].removeprefix(prefix)
@@ -152,7 +170,7 @@ def recheck(store, db, body, lesson):
 def protect(lesson):
     pending = lesson.get("pending", {})
     if pending.get("scheduled"):
-        prefix = "series_" if pending.get("series") else "timed_"
+        prefix = _prefix(lesson)
         if not pending["next"].startswith(prefix):
             pending["next"] = prefix + pending["next"]
 

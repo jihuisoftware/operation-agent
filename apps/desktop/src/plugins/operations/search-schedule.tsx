@@ -7,6 +7,8 @@ import { SearchTimes, SeriesProgress, validTimes } from './search-series'
 import type { Guest } from './types'
 
 export interface Booking {
+  list_group?: string
+  list_expires?: number
   matched?: boolean
   id: string
   day: string
@@ -26,6 +28,7 @@ export interface SearchTiming {
   end: string
   slots: string[]
   series_limit?: number
+  supports_list?: boolean
   review: string
   booking?: Booking
 }
@@ -60,6 +63,7 @@ interface Props {
 
 interface Review {
   keyword: string
+  keep: boolean
   times: string[]
   page: string
   review: string
@@ -79,6 +83,7 @@ function checkTime(item: Booking, timing: SearchTiming, at: string) {
 
 export function SearchSchedule({ guest, origin, rule, revision, word, busy, timing, api, task, update, run, pause }: Props) {
   const [editing, setEditing] = useState(false)
+  const [keep, setKeep] = useState(false)
   const [times, setTimes] = useState([timing.slots[0] ?? ''])
   const [confirm, setConfirm] = useState<Review>()
   const stop = useRef<((reason: 'leave' | 'withdraw' | 'unmount') => void) | undefined>(undefined)
@@ -123,7 +128,7 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
     const ticket = reply.ticket
     const series = choice.times.length > 1
 
-    if (!booking || !ticket || ticket === previousTicket || !/^[a-f0-9]{32}$/.test(ticket) ||
+    if (!booking || choice.keep !== Boolean(booking.list_group) || !ticket || ticket === previousTicket || !/^[a-f0-9]{32}$/.test(ticket) ||
       booking.state !== 'waiting' || reply.revision !== revision || !checkTime(booking, timing, choice.times[index]) ||
       !matchesSeries(booking, choice.times, index)) {
       if (booking?.state === 'waiting') { abandon(booking.id) }
@@ -177,7 +182,7 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
       const fields = { revision, review: choice.review, keyword: choice.keyword }
 
       const result = choice.times.length > 1
-        ? await api('schedule_series', { ...fields, times: choice.times })
+        ? await api(choice.keep ? 'schedule_reading' : 'schedule_series', { ...fields, times: choice.times })
         : await api('schedule_create', { ...fields, at: choice.times[0] })
 
       try {
@@ -191,6 +196,7 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
 
       arm(choice, result, 0)
       setEditing(false)
+      setKeep(false)
       update(result.timing)
     })
   }
@@ -217,15 +223,21 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
   return <div className="space-y-2">
     <p>{timing.day} · {timing.zone} · 工作时段 {timing.start} 至 {timing.end}，到点前请保持当前页面在前台。</p>
     <SearchTimes busy={busy} change={setTimes} times={times} timing={timing} />
+    {timing.supports_list && times.length > 1 && <label className="flex items-start gap-2">
+      <input checked={keep} disabled={busy} onChange={event => setKeep(event.target.checked)} type="checkbox" />
+      暂存本组未入库的公开链接。原窗口保留到今天结束或收起教学，后台只留核对摘要。打开前仍需逐篇确认。
+    </label>}
     <div className="flex flex-wrap items-center gap-2">
       <Button disabled={busy || !validTimes(timing, times) || !validKeyword(word)}
-        onClick={() => setConfirm({ keyword: word.trim(), times, page: guest.getURL(), review: timing.review })} size="sm">核对预约</Button>
-      <Button disabled={busy} onClick={() => setEditing(false)} size="sm" variant="ghost">收起预约</Button>
+        onClick={() => setConfirm({ keyword: word.trim(), times, keep: Boolean(timing.supports_list && keep && times.length > 1),
+          page: guest.getURL(), review: timing.review })} size="sm">核对预约</Button>
+      <Button disabled={busy} onClick={() => { setEditing(false); setKeep(false) }} size="sm" variant="ghost">收起预约</Button>
     </div>
     {confirm && <ConfirmDialog confirmLabel={confirm.times.length > 1 ? '确认预约 ' + confirm.times.length + ' 次' : '确认预约一次'}
       description={origin + rule.path + '?' + rule.parameter + '=' + confirm.keyword +
         '。每次只访问一个结果页，网站可能保留关键词。不会打开文章、保存资料或调用模型。失焦、错过时间或未确认结果时停止。' +
-        (confirm.times.length > 1 ? '结果为空或没有新增作品编号时也会停止。' : '')}
+        (confirm.times.length > 1 ? '结果为空或没有新增作品编号时也会停止。' : '') +
+        (confirm.keep ? '仅在原窗口暂存本组未入库链接。' : '')}
       dismissOnConfirm onClose={() => setConfirm(undefined)} onConfirm={() => schedule(confirm)} open
       title={`确认在今天 ${confirm.times.join('、')}（${timing.zone}）搜索？`} />}
   </div>

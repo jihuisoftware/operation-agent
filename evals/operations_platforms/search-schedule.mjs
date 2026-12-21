@@ -9,7 +9,8 @@ import { lessonService } from './search-service.mjs'
 
 const origin = 'https://timer.example'
 const materials = process.argv.includes('--materials')
-const series = materials || process.argv.includes('--series')
+const reading = process.argv.includes('--reading')
+const series = reading || materials || process.argv.includes('--series')
 
 async function saveMaterial(service) {
   const call = service.api
@@ -17,6 +18,7 @@ async function saveMaterial(service) {
   for (const phase of ['navigate','observe']) await call('gate',{attempt:search,phase})
   await call('finish',{attempt:search,ids:['post_guide','post_other','post_item','post_tea']})
   for (const [mode, slug] of [['teach','guide'],['trial','other'],['trial','item'],['read','tea']]) {
+    if (reading && mode === 'read') break
     const path = '/post/' + slug
     const {attempt} = await call('article_begin',{search,path,mode,guard_version:1})
     await call('article_observe',{search,path,attempt})
@@ -77,12 +79,15 @@ try {
   const errors = []
   await context.route('**/*', route => {
     const url = new URL(route.request().url())
-    if (url.origin !== origin || route.request().method() !== 'GET' || !['/', '/find'].includes(url.pathname)) {
+    const detail = reading && url.pathname === '/post/tea' && !url.search
+    if (url.origin !== origin || route.request().method() !== 'GET' || !(detail || ['/', '/find'].includes(url.pathname))) {
       errors.push('unexpected request')
       return route.abort()
     }
     requests.push({url:url.href,time:Date.now()})
-    const repeat = materials ? 'other' : 'tea'
+    if (detail) return route.fulfill({contentType:'text/html; charset=utf-8',body:
+      '<main><article><h1>先前出现的茶园</h1><p>这篇公开文章只用于测试定时搜索结束后重新确认阅读与保存。</p></article></main>'})
+    const repeat = materials || reading ? 'other' : 'tea'
     const hits = requests.length < 3 ? ['tea'] : requests.length === 3 ? ['newtea', repeat] : [repeat, 'newtea']
     return route.fulfill({contentType:'text/html; charset=utf-8',body:
       '<form action="/find"><input type="search" name="q"></form><main>' +
@@ -93,7 +98,12 @@ try {
   const panel = await context.newPage()
   panel.setDefaultTimeout(6000)
   panel.on('pageerror', e=>errors.push(e.message))
-  await panel.setContent('<!doctype html><div id="root"></div>')
+  // A secure renderer origin provides the same SubtleCrypto API as the desktop.
+  await panel.route('https://desktop.invalid/', route => route.fulfill({
+    contentType:'text/html; charset=utf-8', body:'<!doctype html><div id="root"></div>'
+  }))
+  await panel.goto('https://desktop.invalid/')
+  assert.equal(await panel.evaluate(() => !!globalThis.crypto.subtle), true)
   const api = service = await lessonService({}, {origin})
   const scope = await api.send({handshake:true})
   await api.api('status')
@@ -103,7 +113,7 @@ try {
     for (const phase of ['navigate','observe']) await api.api('gate',{attempt:permit.attempt,phase})
     await api.api('finish',{attempt:permit.attempt, ids:['post_'+keyword]})
   }
-  if (materials) await saveMaterial(api)
+  if (materials || reading) await saveMaterial(api)
   const dailySchedule = materials ? 'materials' : true
   let approved
   const actions=[]
@@ -112,7 +122,7 @@ try {
     actions.push(body.action)
     const result=await api.send(body)
     if (body.action === 'schedule_pin' && body.enabled) throw new Error('模拟丢失复用回执')
-    if(['schedule_create','schedule_series'].includes(body.action)) approved=result
+    if(['schedule_create','schedule_series','schedule_reading'].includes(body.action)) approved=result
     return result
   })
   await panel.exposeFunction('inspect',code=>guest.evaluate(code))
@@ -130,14 +140,15 @@ try {
     await click('预约今日搜索')
     await panel.getByLabel('预约时间').fill(clock)
     if (multiple) {
-      for (let i = 1; i < 4; i++) {
+      for (let i = 1; i < (reading ? 2 : 4); i++) {
         await click('添加时间')
         await panel.getByLabel('预约时间 ' + (i + 1)).fill(format.format(target + i * 60000))
       }
+      if (reading) await panel.getByRole('checkbox', {name: /暂存本组未入库/}).check()
     }
     await click('核对预约')
     assert.match(await panel.getByRole('dialog').textContent(), /timer.example\/find\?q=山茶/)
-    await click(multiple ? '确认预约 4 次' : '确认预约一次')
+    await click(multiple ? (reading ? '确认预约 2 次' : '确认预约 4 次') : '确认预约一次')
     await panel.getByText(/已预约/).waitFor()
     assert.equal(approved.timing.booking.due*1000,target)
   }
@@ -159,7 +170,30 @@ try {
   assert.ok(requests[1].time>=target)
   assert.equal(new URL(requests[1].url).searchParams.get('q'),'山茶')
   assert.match(JSON.stringify(await api.send({dailySchedule})),/收到 1 条结果/)
-  if (series) {
+  if (reading) {
+    while (Date.now() < target + 57000) {
+      await api.api('status')
+      await wait(Math.min(4000, target + 57000 - Date.now()))
+    }
+    await panel.getByText(/本组新增 2 条/).waitFor({timeout:20000})
+    assert.equal(requests.length, 3)
+    assert.ok(!(await guest.locator('a[href="/post/tea"]').count()))
+    await click('核对待读网址')
+    assert.ok((await panel.getByRole('dialog').textContent()).includes(origin + '/post/tea'))
+    assert.equal(requests.length, 3)
+    await click('确认只打开这篇')
+    await panel.getByText(/已打开待读文章/).waitFor()
+    assert.deepEqual(actions.slice(-3), ['article_list_open','article_list_go','article_list_landed'])
+    assert.equal(requests[3].url, origin + '/post/tea')
+    await click('仅预览当前正文')
+    await panel.getByText('先前出现的茶园').waitFor()
+    await api.send({dailySchedule:true})
+    await click('确认公开并加入资料库')
+    await panel.getByText(/已保存到当前主题/).waitFor()
+    await api.send({dailySchedule:'materials'})
+    assert.equal(requests.length, 4)
+    console.log('first-slot unsaved link recovered, one authorized visit, separate preview and one save')
+  } else if (series) {
     for (let i = 1; i < 4; i++) {
       const due = target + i * 60000
       while (Date.now() < due - 3000) {

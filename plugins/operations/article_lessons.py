@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from . import article_navigation, article_sources, article_versions, phone_control, search_lesson_quality as quality
+from . import article_navigation, article_sources, article_versions, phone_control, search_reading, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
 from .search_lesson_access import client_attempt
@@ -15,6 +15,7 @@ from .web_control import block_reason
 from .workspace_execution import claim_account, release_account
 
 FIELDS = {
+    **search_reading.FIELDS,
     **article_navigation.FIELDS,
     "article_begin": {"revision", "search", "mode", "path"},
     "article_observe": {"revision", "search", "path", "attempt"},
@@ -57,6 +58,7 @@ def remember(store, db, lesson, pending, ids):
     if ids and pending.get("scope") == scope_stamp(store, db, pending["session"]):
         lesson["recent"] = {"scope": pending["scope"], "expires": time.time() + 300, "observed": now_iso(),
                             "token": _hash(lesson, pending["id"]), "items": [_hash(lesson, key) for key in ids]}
+        search_reading.supersede(lesson, lesson["recent"])
 
 
 def view(lesson):
@@ -217,7 +219,7 @@ def _finish(store, db, lesson, body, window, recent, origin):
         decision["digest"] = body["digest"]
         decision["observed"] = now_iso()
     recent["decision"] = decision
-    if pending.get("trial"):
+    if pending.get("trial") and "origin_token" not in recent:
         decision["trial"] = pending["trial"]
         return {"preview": token, "trial_available": True, "byline_available": True}, False
     return {"preview" if mode == "read" else "candidate": token}, False
@@ -259,7 +261,7 @@ def _confirm(store, db, lesson, body, origin, recent, window):
         # Only confirmed previews contribute evidence. The scoped session also
         # binds the originating search to this same endpoint generation.
         attach(db, identity, url,
-               Observation("search-" + recent["token"], window["id"], "search", (url,), recent["observed"]),
+               Observation("search-" + recent.get("origin_token", recent["token"]), window["id"], "search", (url,), recent["observed"]),
                Observation("read-" + decision["token"], window["id"], "read", (url,), decision["observed"]))
         return {"source_id": identity}, False
     if decision["layout"] != body["layout"]:
@@ -301,10 +303,12 @@ def handle(store, db, lesson, body, window, session, origin):
     if action == "article_history":
         key = (store.scope["id"], body["account"], body["site"])
         return {"article_history": article_versions.history(db, key)}, False
+    if action in search_reading.FIELDS:
+        return search_reading.handle(store, db, lesson, body, window, origin), False
     if action in ("article_restore", "article_forget", "article_revert"):
         _manage(store, db, lesson, body)
         return {}, True
-    recent = lesson.get("recent")
+    recent = search_reading.context(store, db, lesson, body)
     if (not recent or not recent.get("observed") or recent["expires"] <= time.time() or not isinstance(body["search"], str)
             or recent["token"] != _hash(lesson, body["search"]) or scope_stamp(store, db, session) != recent["scope"]):
         raise ValueError(STALE)

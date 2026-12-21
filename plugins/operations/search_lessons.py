@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
-from . import article_lessons, article_navigation, article_versions, search_materials, search_schedule, search_series
+from . import article_lessons, article_navigation, article_versions, search_materials, search_reading, search_schedule, search_series
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -88,6 +88,7 @@ def _begin(store, db, body, lesson, window):
         binding["series"] = body["action"] == "schedule_next"
     else:
         search_schedule.stop_waiting(lesson)
+        search_reading.clear(lesson)
     attempt = "lesson-" + uuid.uuid4().hex
     command = {"id": attempt, "kind": "search_lesson", "expires": time.time() + 30}
     try:
@@ -249,7 +250,7 @@ def _apply(store, db, body, lesson, window, key, origin, response):
         search_schedule.recheck(store, db, body, lesson)
     if action in ("begin", "probe", "schedule_begin", "schedule_next"):
         response.update(_begin(store, db, body, lesson, window))
-    elif action in ("schedule_create", "schedule_series", "schedule_cancel"):
+    elif action in ("schedule_create", "schedule_series", "schedule_reading", "schedule_cancel"):
         response.update(search_schedule.manage(store, db, body, lesson))
     elif action == "gate":
         response.update(access.gate(store, db, body, lesson, window))
@@ -292,11 +293,12 @@ def request(store, body):
             revision += int(changed)
             if changed:
                 search_schedule.stop_waiting(lesson)
+                search_reading.clear(lesson)
             if action != "article_history" and action not in search_materials.FIELDS:
                 db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                               ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                            (*key, revision, json.dumps(lesson)))
-        if changed or action in ("status", "finish", "schedule_create", "schedule_series", "schedule_cancel", "history"):
+        if changed or action in ("status", "finish", "schedule_create", "schedule_series", "schedule_reading", "schedule_cancel", "history", "article_list_clear"):
             response.update(search_schedule.timing(store, db, response.get("session"), lesson, revision))
         result = {**response, **versions.public(lesson), **article_lessons.view(lesson), "revision": revision}
     # A valid but unsuccessful trial is terminal. Commit the outcome and release
