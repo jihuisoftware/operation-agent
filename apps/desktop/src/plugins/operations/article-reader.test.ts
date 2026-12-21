@@ -51,6 +51,53 @@ it.each(['teach', 'trial'] as const)('never reads strings during %s', async mode
   expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ layout: 'article', digest: '' }))
 })
 
+it.each(['settle', 'revoke', 'expire', 'navigate', 'changing', 'sensitive'])('waits for a stable article and renews permission before sampling on %s', async kind => {
+  const state = { ...current, article: { ...current.article!, wait_for_body: true } }
+  const { inspect, sample, api, guest } = setup('read', state)
+  const line = document.querySelector('p')!
+  const final = '这是延迟加载完成后才能看到的最终正文，包含完整的公开资料。'
+  vi.useFakeTimers()
+
+  try {
+    const permit = { ...state, mode: 'read' as const, attempt: 'token', expires: Date.now() / 1000 + 5 }
+    api.mockImplementation(async action => {
+      if (action === 'article_begin') { return { ...permit, phase: 'ready' } }
+
+      if (action === 'article_observe') {
+        if (kind === 'revoke') { throw new Error('已停用') }
+
+        if (kind === 'expire') { return { ...permit, phase: 'observe', expires: Date.now() / 1000 } }
+
+        return { ...permit, phase: 'observe' }
+      }
+
+      return { ...state, preview: 'token' }
+    })
+    setTimeout(() => { line.firstChild!.nodeValue = final + '未完成' }, 160)
+    setTimeout(() => { line.firstChild!.nodeValue = final }, 430)
+
+    if (kind === 'navigate') { setTimeout(() => guest.dispatchEvent(new Event('did-navigate-in-page')), 180) }
+
+    if (kind === 'sensitive') { setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<input type="password">'), 220) }
+
+    if (kind === 'changing') { setInterval(() => { line.firstChild!.nodeValue += '改' }, 110) }
+
+    const check = kind === 'settle'
+      ? expect(inspect()).resolves.toMatchObject({ preview: { text: final } })
+      : expect(inspect()).rejects.toThrow()
+
+    await vi.advanceTimersByTimeAsync(3400)
+    await check
+    expect(sample.mock.calls.length).toBe(kind === 'settle' ? 2 : 0)
+    expect(api.mock.calls.at(-1)?.[0]).toBe(kind === 'settle' ? 'article_finish' : 'cancel')
+    expect(api.mock.calls.some(([action]) => action === 'article_observe')).toBe(['settle', 'revoke', 'expire'].includes(kind))
+    expect(JSON.stringify(api.mock.calls)).not.toContain('最终正文')
+  } finally {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  }
+})
+
 it.each(['main', 'article', 'p'])('never reads a stale article when %s is loading', async selector => {
   const { inspect, sample, api } = setup()
   document.querySelector(selector)!.setAttribute('aria-busy', 'true')

@@ -127,6 +127,33 @@ def test_pending_article_is_not_a_search_attempt_and_stop_is_terminal(lesson):
         assert not db.execute("SELECT * FROM account_leases").fetchall()
 
 
+def test_article_wait_cannot_finish_or_switch_pages_before_its_single_observation(lesson):
+    call, store, link = verified(lesson)
+    ready = call("article_begin", **link, mode="read", path=PATH, guard_version=1)
+    assert ready["phase"] == "ready" and ready["article"]["wait_for_body"] is True
+    attempt = ready["attempt"]
+    body = dict(**link, attempt=attempt)
+    call("article_finish", **body, layout="changed", digest="", code=400)
+    call("article_finish", **body, layout="article", digest=digest(PATH), code=400)
+    call("gate", revision=link["revision"], attempt=attempt, phase="observe", code=400)
+    call("article_observe", **body, path="/post/book", code=400)
+    observed = call("article_observe", **body, path=PATH)
+    assert observed["attempt"] == attempt and observed["phase"] == "observe"
+    assert observed["expires"] == ready["expires"]
+    call("article_observe", **body, path=PATH, code=400)
+    assert call("article_finish", **body, layout="article", digest=digest(PATH))["preview"]
+    assert not store.objects("source")
+
+
+def test_forgetting_a_rule_during_article_loading_revokes_its_read(lesson):
+    call, store, link = verified(lesson)
+    ready = call("article_begin", **link, mode="read", path=PATH, guard_version=1)
+    removed = call("article_forget", session=link["session"], revision=link["revision"])
+    link["revision"] = removed["revision"]
+    call("article_observe", **link, path=PATH, attempt=ready["attempt"], code=400)
+    assert not store.objects("source")
+
+
 def test_preview_is_local_until_explicit_save_and_cannot_be_repurposed(lesson):
     call, store, link = verified(lesson)
     result = inspect_page(call, link, PATH, "read")

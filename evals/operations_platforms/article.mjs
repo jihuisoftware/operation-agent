@@ -110,11 +110,35 @@ async function exercise(browser, layout, prefix) {
         if (!sdk) {
           await page.evaluate(() => document.querySelector('main').setAttribute('aria-busy', 'true'))
           await assert.rejects(run('read'), /未找到安全的公开正文/)
-          assert.equal(seen.at(-1), null)
+          assert.equal(seen.at(-1), true)
           await page.evaluate(() => document.querySelector('main').removeAttribute('aria-busy'))
+          const index = seen.length
+          const revoke = async (action, fields) => {
+            if (action === 'article_observe') await api('cancel', { attempt: fields.attempt })
+            return api(action, fields)
+          }
+          await assert.rejects(reader.inspectArticle(session, recent, 'read', await api('status'), revoke), /许可已变化/)
+          assert.deepEqual(seen.slice(index), [false])
+          await page.evaluate(value => {
+            const node = document.querySelector('p')
+            window.earlyReads = 0
+            const get = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText').get
+            Object.defineProperty(node, 'innerText', { configurable: true, get() {
+              if (this.textContent !== value) window.earlyReads++
+              return get.call(this)
+            } })
+            node.textContent = value + '旧文章'
+            setTimeout(() => { node.firstChild.data = value + '中间内容' }, 160)
+            setTimeout(() => { node.firstChild.data = value }, 430)
+          }, text)
           for (const state of ['same', 'different']) {
             if (state === 'different') await page.evaluate(() => { document.querySelector('p').textContent += '修订' })
             const observed = await run('read')
+            if (state === 'same') {
+              assert.equal(await page.evaluate(() => window.earlyReads), 0)
+              assert.equal(observed.preview.text, text)
+              await page.evaluate(() => { delete document.querySelector('p').innerText })
+            }
             assert.equal(observed.result.trial_available, true)
             const { path, preview } = observed.preview
             const fields = { search: recent.search, path, preview }
@@ -143,6 +167,15 @@ async function exercise(browser, layout, prefix) {
             const observed = await run('read')
             assert.equal(observed.result.byline_available, true)
             assert.equal(seen.at(-1).author, undefined)
+            if (state === 'different') await page.evaluate(midnight => {
+              const author = document.querySelector('a[rel="author"]')
+              const time = document.querySelector('time[itemprop="datePublished"]')
+              const changed = time.dateTime
+              author.href = '/profile/demo'
+              time.dateTime = midnight
+              setTimeout(() => { author.href = '/profile/another' }, 160)
+              setTimeout(() => { time.dateTime = changed }, 430)
+            }, midnight)
             const checked = await reader.inspectArticle(session, recent, 'read', await api('status'), api, observed.preview)
             assert.deepEqual(checked.result.web_check.byline, { author: state, day: state })
             assert.deepEqual(checked.result.web_check.disputes ?? [], state === 'same' ? [] : ['author', 'day'])
@@ -197,7 +230,7 @@ async function exercise(browser, layout, prefix) {
     }
     assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 7)
     if (!sdk) console.log(detail, layout, 'measurement preserved, withheld on conflicts and ambiguity, restored without reviving advice')
-    if (!sdk) console.log(detail, layout, 'author and local day: exact, mismatch, ambiguous, no link navigation')
+    if (!sdk) console.log(detail, layout, 'revocation, delayed body, author and local day: exact, mismatch, ambiguous, no link navigation')
     if (!sdk) console.log(detail, layout, 'manual receipt corroborated, changed text distinguished, no source or charge before save')
     console.log(detail, layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')
   } finally {

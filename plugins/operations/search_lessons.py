@@ -215,6 +215,10 @@ def _action(body):
         if body["reason"] not in quality.STOP_REASONS:
             raise ValueError("未知的中断原因")
         extra.add("reason")
+    if action in ("article_begin", "article_byline_begin") and "guard_version" in body:
+        if type(body["guard_version"]) is not int or body["guard_version"] != 1:
+            raise ValueError("请更新正文教学后重新确认")
+        extra.add("guard_version")
     if (not isinstance(action, str) or action not in _FIELDS or body.keys() != _CONTEXT | _FIELDS[action] | extra
             or not all(isinstance(body[k], str) and 0 < len(body[k]) <= 128 for k in ("account", "worker", "site"))):
         raise ValueError("搜索教学参数不完整或包含额外指令")

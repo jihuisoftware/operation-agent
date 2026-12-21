@@ -1,5 +1,5 @@
 import { articleKey, articleRoutes, sitePrefixes } from './article-route'
-import { boundedRead } from './browser-timeouts'
+import { loadingResults, waitForPage } from './lesson-loading'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { runReadSearch } from './read-search'
@@ -230,45 +230,6 @@ function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publ
   return [...ids]
 }
 
-// Serialized into the guest. A busy region may still contain the previous query's links.
-function loadingResults() {
-  const busy = '[aria-busy="true" i]'
-
-  const main = document.querySelector('main,[role="main"]')
-
-  return Boolean(document.documentElement.matches(busy) || document.body?.matches(busy) ||
-    main?.closest(busy) || main?.querySelector(busy))
-}
-
-// A hydrated list can swap its links several times without ever marking itself busy.
-// During the ready phase report activity only. Reading the links needs a separate permit.
-function changingResults(busy: typeof loadingResults, waitForCards: boolean) {
-  if (busy()) { return true }
-
-  const main = () => document.querySelector('main,[role="main"]')
-  const root = main()
-
-  // Allow a client-rendered shell to mount, but still classify a persistent redesign.
-  if (waitForCards && !root?.querySelector('article,li,[role="listitem"],[data-search-empty]')) { return true }
-
-  return new Promise<boolean>(resolve => {
-    const observer = new MutationObserver(() => finish(true))
-
-    const finish = (changed: boolean) => {
-      clearTimeout(timer)
-      observer.disconnect()
-      resolve(changed)
-    }
-
-    const timer = setTimeout(() => finish(main() !== root || busy()), 400)
-
-    observer.observe(root ?? document.documentElement, {
-      childList: true, subtree: true,
-      attributeFilter: ['href', 'role', 'aria-busy', 'aria-label', 'aria-labelledby', 'data-search-empty', 'hidden', 'aria-hidden']
-    })
-  })
-}
-
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
   identify: (path: string) => string | undefined, locate: (main: Element, visible: typeof visibleResult) => Element | null,
@@ -429,28 +390,14 @@ async function waitForResults(page: AuthorizedPage, url: URL, valid: () => numbe
   const allowed = `(${publicContextSource()})(${JSON.stringify(url.origin)},${JSON.stringify(url.pathname)},false)`
   const route = JSON.stringify(url.pathname)
   const risk = `(${formRisk.toString()})(${JSON.stringify(url.origin)},${route},${route})`
-  const deadline = performance.now() + 2600
-  const timeout = () => new SearchInterrupted('搜索结果仍在加载，请稍后再试', 'failed')
 
-  for (let step = 0; step <= 10 && performance.now() < deadline; step++) {
-    const changing = `(${changingResults.toString()})(${loadingResults.toString()},${step < 8})`
-    const script = `${allowed} ? ((risk) => risk === 'safe' ? ${changing} : risk)(${risk}) : null`
+  const loading = await waitForPage(page.guest, 'search', valid,
+    changing => `${allowed} ? ((risk) => risk === 'safe' ? ${changing} : risk)(${risk}) : null`,
+    () => new SearchInterrupted('搜索结果仍在加载，请稍后再试', 'failed'))
 
-    const remaining = Math.min(valid() - Date.now(), deadline - performance.now())
-    const loading: unknown = await boundedRead(() => page.guest.executeJavaScript(script).catch(() => null), remaining, timeout)
+  if (loading === 'method') { throw new SearchDrift('method') }
 
-    valid()
-
-    if (loading === false) { return }
-
-    if (loading === 'method') { throw new SearchDrift('method') }
-
-    if (loading !== true) { throw new SearchInterrupted('搜索页发生变化或存在敏感操作，已停止') }
-
-    if (step < 10) { await new Promise(resolve => setTimeout(resolve, 200)) }
-  }
-
-  throw timeout()
+  if (loading !== false) { throw new SearchInterrupted('搜索页发生变化或存在敏感操作，已停止') }
 }
 
 export async function navigateSearch<T>(page: AuthorizedPage, entry: SearchEntry, keyword: string,

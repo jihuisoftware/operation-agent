@@ -15,6 +15,7 @@ from .workspace_execution import claim_account, release_account
 
 FIELDS = {
     "article_begin": {"revision", "search", "mode", "path"},
+    "article_observe": {"revision", "search", "path", "attempt"},
     "article_finish": {"revision", "search", "attempt", "layout", "digest"},
     "article_adopt": {"revision", "search", "path", "layout", "candidate"},
     "article_save": {"revision", "search", "path", "title", "text", "preview"},
@@ -59,7 +60,7 @@ def view(lesson):
     article = lesson.get("article", {})
     # A protocol-1 renderer would misreport a marked body as layout drift.
     protocol = 2 if article.get("rule", {}).get("layout") == "article-body" else 1
-    return {"article": {"protocol": protocol, "layouts": LAYOUTS, **{key: article[key] for key in (
+    return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True, **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous") if key in article}}}
 
 
@@ -93,9 +94,9 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     if blocked(db, url):
         raise ValueError("该链接已设置为不再采集")
     attempt = "article-" + uuid.uuid4().hex
-    expires = time.time() + 5
+    expires = min(time.time() + 5, recent["expires"])
     if preview:
-        expires = min(expires, preview["expires"], recent["expires"])
+        expires = min(expires, preview["expires"])
     try:
         ok = claim_account(store, db, {"id": attempt, "kind": "search_lesson", "expires": expires}, body["worker"])
     except ExecutionPaused as exc:
@@ -109,6 +110,10 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     permit = {"attempt": attempt, "expires": expires, "mode": mode}
     if mode == "read":
         _bind_trial(db, url, lesson["pending"], permit, preview)
+    if body.get("guard_version") == 1:
+        lesson["pending"].update(next="article_observe", expires=expires)
+        permit["phase"] = "ready"
+        permit.pop("challenge", None)
     return permit, False
 
 
@@ -126,11 +131,35 @@ def _bind_trial(db, url, pending, permit, preview):
         permit["challenge"] = challenge
 
 
-def _consume(store, db, lesson, body, window, recent):
+def _pending(store, db, lesson, body, window, step):
     pending = lesson.get("pending", {})
-    if (not pending.get("detail") or pending["id"] != body["attempt"] or pending["window"] != window
+    if (not pending.get("detail") or pending.get("next") != step or pending["id"] != body["attempt"]
+            or pending["window"] != window or pending["session"] != body["session"]
             or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
         raise ValueError(STALE)
+    return pending
+
+
+def _observe(store, db, lesson, body, window, recent, origin):
+    from .recycle_materials import blocked
+    from .trial_web_check import binding
+
+    pending = _pending(store, db, lesson, body, window, "article_observe")
+    _target(lesson, recent, body["path"])
+    url = origin + body["path"]
+    mode = pending["detail"]
+    if (pending["path_hash"] != _hash(lesson, body["path"]) or pending["expires"] <= time.time()
+            or blocked(db, url) or mode in ("read", "byline") and binding(db, url) != pending.get("trial")):
+        raise ValueError(STALE)
+    pending["next"] = "article"
+    grant = dict(attempt=pending["id"], mode=mode, phase="observe", expires=pending["expires"])
+    if mode == "byline":
+        grant.update(mode="read", challenge=pending["challenge"])
+    return grant, False
+
+
+def _consume(store, db, lesson, body, window, recent):
+    pending = _pending(store, db, lesson, body, window, "article")
     mode, layout = pending["detail"], body["layout"]
     if (mode == "byline") != (body["action"] == "article_byline_finish"):
         raise ValueError(STALE)
@@ -259,6 +288,8 @@ def handle(store, db, lesson, body, window, session, origin):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
+    if action == "article_observe":
+        return _observe(store, db, lesson, body, window, recent, origin)
     if action in ("article_finish", "article_byline_finish"):
         return _finish(store, db, lesson, body, window, recent, origin)
     return _confirm(store, db, lesson, body, origin, recent, window)

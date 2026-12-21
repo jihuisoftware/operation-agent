@@ -1,8 +1,10 @@
 import { type BylineReader, bylineSource } from './article-byline'
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
+import { boundedRead } from './browser-timeouts'
+import { waitForPage } from './lesson-loading'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
-import { type LessonPage, SearchInterrupted } from './search-lesson-reader'
+import { type LessonPage, SearchInterrupted, type SearchPhase } from './search-lesson-reader'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
 export type Layout = 'article' | 'main' | 'article-body'
@@ -13,6 +15,7 @@ export interface ArticleRule {
 
 export interface ArticleLesson {
   protocol: number
+  wait_for_body?: boolean
   layouts?: Layout[]
   version?: number
   rule?: ArticleRule
@@ -27,6 +30,7 @@ export interface SearchResults {
 }
 
 export interface ArticleResponse {
+  phase?: SearchPhase
   byline_available?: boolean
   challenge?: string
   trial_available?: boolean
@@ -216,6 +220,31 @@ async function bylineFields(path: string, preview: Preview, value: Record<string
   return { path, author, published, digest }
 }
 
+async function waitForArticle(page: LessonPage, path: string, valid: () => number) {
+  const origin = JSON.stringify(page.origin)
+  const allowed = `(${publicContextSource()})(${origin},${JSON.stringify(path)}) && location.href === ${JSON.stringify(page.origin + path)}`
+
+  const loading = await waitForPage(page.guest, 'article', valid,
+    changing => `(${allowed}) ? Promise.resolve(${changing}).then(busy => (${allowed}) ? busy : null) : null`,
+    () => new SearchInterrupted('未找到安全的公开正文，页面仍在加载，请稍后再试', 'failed'))
+
+  if (loading !== false) { throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息') }
+}
+
+async function authorizeSample(page: LessonPage, path: string, ready: ArticleResponse,
+  valid: () => number, observe: () => Promise<ArticleResponse>) {
+  if (ready.phase !== 'ready') { throw new SearchInterrupted(stale) }
+  await waitForArticle(page, path, valid)
+  valid()
+  const permit = await observe()
+
+  if (permit.phase !== 'observe' || permit.attempt !== ready.attempt || permit.expires! > ready.expires!) {
+    throw new SearchInterrupted(stale)
+  }
+
+  return permit
+}
+
 async function sampleArticle(page: LessonPage, path: string, approved: string, challenge?: string) {
   const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
     articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString(), markedPlacement.toString()]
@@ -273,26 +302,44 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
   page.signal?.addEventListener('abort', cancel, { once: true })
 
   try {
-    const permit = byline
-      ? await api('article_byline_begin', { ...binding, path, preview: byline.preview })
-      : await api('article_begin', { ...binding, path, mode })
+    const guarded = current.article?.wait_for_body === true
+    const begin = guarded ? { ...binding, path, guard_version: 1 } : { ...binding, path }
+
+    let permit = byline
+      ? await api('article_byline_begin', { ...begin, preview: byline.preview })
+      : await api('article_begin', { ...begin, mode })
 
     active = permit.attempt
-    checkPermit(permit, mode, current, started)
-    check()
+
+    const valid = () => {
+      check()
+      checkPermit(permit, mode, current, started)
+
+      return permit.expires! * 1000
+    }
+
+    valid()
+
+    if (guarded) {
+      permit = await authorizeSample(page, path, permit, valid,
+        () => api('article_observe', { ...binding, path, attempt: active }))
+      valid()
+    }
+
     const approved = approvedLayout(mode, path, current, permit)
 
     if (byline && !/^[a-f0-9]{32}$/.test(permit.challenge ?? '')) {throw new SearchInterrupted(stale)}
-    const value = await sampleArticle(page, path, approved, byline ? permit.challenge : undefined)
 
-    check()
+    const value = await boundedRead(() => sampleArticle(page, path, approved, byline ? permit.challenge : undefined),
+      valid() - Date.now(), () => new SearchInterrupted(stale))
+
+    valid()
 
     validateLayout(value, mode, permit)
 
     if (byline) {
       const fields = await bylineFields(path, byline, value)
-      check()
-      checkPermit(permit, mode, current, started)
+      valid()
       const result = await api('article_byline_finish', { ...binding, attempt: active, layout: value.layout, ...fields })
       active = undefined
       check()
@@ -305,7 +352,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     validateSample(mode, value.layout, value)
     const reading = mode === 'read' && value.layout === approved
     const digest = reading ? await fingerprint(path, value.title, value.text) : ''
-    check()
+    valid()
     const result = await api('article_finish', { ...binding, attempt: active, layout: value.layout, digest })
     active = undefined
     check()

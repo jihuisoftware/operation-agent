@@ -59,6 +59,31 @@ def test_explicit_byline_check_uses_registration_timezone_and_records_only_verdi
     assert not store.objects("source") and not store.objects("metric")
 
 
+def test_author_challenge_only_issued_after_rechecking_the_original_page(lesson):
+    call, store, link, *_ = web.setup(lesson)
+    item = web.preview(call, link)
+    ready = call("article_byline_begin", **link, path=PATH, preview=item["preview"], guard_version=1)
+    assert "challenge" not in ready and ready["phase"] == "ready"
+    grant = call("article_observe", **link, attempt=ready["attempt"], path=PATH)
+    assert len(grant["challenge"]) == 32
+    call("article_observe", code=400, **link, attempt=ready["attempt"], path=PATH)
+    checked = call("article_byline_finish", **link, **reply(grant, "shop", ""))
+    assert checked["web_check"]["byline"]["author"] == "same"
+    assert not store.objects("source")
+
+
+def test_new_measurement_while_waiting_for_author_denies_observation(lesson):
+    call, store, link, ctx, key, receipt = web.setup(lesson)
+    item = web.preview(call, link)
+    ready = call("article_byline_begin", **link, path=PATH, preview=item["preview"], guard_version=1)
+    platform_trials.record(store, key, dict(epoch=ctx["epoch"], action="measure", day=receipt["day"],
+                           name="收藏", definition="新增", value=3, unit="次", window_hours=24, revision=1))
+    call("article_observe", **link, attempt=ready["attempt"], path=PATH, code=400)
+    call("cancel", revision=link["revision"], attempt=ready["attempt"])
+    row, = platform_trials.drafts(store)
+    assert not row.get("web_check") and len(row["measurements"]) == 1
+
+
 def test_cancelled_or_changed_read_cannot_be_substituted_for_a_byline(lesson):
     call, store, link, *_ = web.setup(lesson)
     first = web.preview(call, link)
