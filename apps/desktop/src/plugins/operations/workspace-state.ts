@@ -29,13 +29,30 @@ export function ownerKey(owner: CronBlueprintOwner) { return JSON.stringify([own
 
 export function scopeKey(owner: CronBlueprintOwner, scope: OperationScope) { return JSON.stringify([ownerKey(owner), scope.business_id, scope.topic_id]) }
 
-export function updateTopicName(owner: CronBlueprintOwner, scope: OperationScope, name: string) {
+type CatalogEdit = (catalog: WorkspaceCatalog) => WorkspaceCatalog
+interface CatalogRead {
+  request: Promise<WorkspaceCatalog | undefined>
+  edits: CatalogEdit[]
+}
+const loading = new Map<string, CatalogRead>()
+
+function confirmedEdit(owner: CronBlueprintOwner, edit: CatalogEdit) {
   const key = ownerKey(owner)
   const state = $workspaces.get()[key]
 
+  // An older read can still bring new accounts and status. Replay only the
+  // fields we saved during that read, without making the editor wait for it.
+  loading.get(key)?.edits.push(edit)
+
   if (!state?.catalog) {return}
-  const topics = state.catalog.topics.map(t => t.id === scope.topic_id && t.business_id === scope.business_id ? { ...t, name } : t)
-  $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, topics } } })
+  $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: edit(state.catalog) } })
+}
+
+export function updateTopicName(owner: CronBlueprintOwner, scope: OperationScope, name: string) {
+  confirmedEdit(owner, catalog => ({
+    ...catalog,
+    topics: catalog.topics.map(t => t.id === scope.topic_id && t.business_id === scope.business_id ? { ...t, name } : t)
+  }))
 }
 
 export function scopePath(path: string, scope: OperationScope) {
@@ -70,52 +87,45 @@ export function chooseScope(owner: CronBlueprintOwner, selected: OperationScope,
   })
 }
 
-const loading = new Map<string, Promise<void>>()
-
 export async function savePullPlatforms(ctx: PluginContext, owner: CronBlueprintOwner, platforms: PullPlatforms) {
-  const key = ownerKey(owner)
-
   const result = await ctx.rest<{ pull_platforms: PullPlatforms }>('/workspaces/pull-platforms', {
     owner, method: 'PUT', body: { platforms }
   })
 
-  // A catalog request already in flight may still return the previous selection.
-  await loading.get(key)
-  const state = $workspaces.get()[key]
-
-  if (!state?.catalog) { return }
-  $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, pull_platforms: result.pull_platforms } } })
+  confirmedEdit(owner, catalog => ({ ...catalog, pull_platforms: result.pull_platforms }))
 }
 
-export async function updateManualPlatforms(owner: CronBlueprintOwner, accountId: string, pages: ManualPlatform[]) {
-  const key = ownerKey(owner)
-  // A directory refresh that started before the save may still hold the old list.
-  await loading.get(key)
-  const state = $workspaces.get()[key]
-
-  if (!state?.catalog) {return}
-
-  const accounts = state.catalog.accounts.map(account =>
-    account.id === accountId ? { ...account, manual_platforms: pages.map(displayShortcut) } : account
-  )
-
-  $workspaces.set({ ...$workspaces.get(), [key]: { ...state, catalog: { ...state.catalog, accounts } } })
+export function updateManualPlatforms(owner: CronBlueprintOwner, accountId: string, pages: ManualPlatform[]) {
+  const shortcuts = pages.map(displayShortcut)
+  confirmedEdit(owner, catalog => ({
+    ...catalog,
+    accounts: catalog.accounts.map(account =>
+      account.id === accountId ? { ...account, manual_platforms: shortcuts } : account
+    )
+  }))
 }
 
 const selectionWriters = new Map<string, (scope: OperationScope) => Promise<unknown>>()
 
-export function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
+export async function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
   const key = ownerKey(owner)
   selectionWriters.set(key, scope => ctx.rest('/workspaces/selection', { owner, method: 'PUT', body: scope }))
-  const pending = loading.get(key)
+  await (loading.get(key)?.request ?? reloadWorkspaces(ctx, owner))
+}
 
-  if (pending) { return pending }
+// A receipt check needs a read that began after the write, never a previous poll.
+export function reloadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
+  const key = ownerKey(owner)
+  const edits: CatalogEdit[] = []
+  const currentRead = () => loading.get(key)?.edits === edits
 
   const request = ctx.rest<WorkspaceCatalog>('/workspaces', { owner }).then(raw => {
+    if (!currentRead()) { return }
+
     const accounts = raw.accounts.map(account => account.manual_platforms
       ? { ...account, manual_platforms: account.manual_platforms.map(displayShortcut) } : account)
 
-    const catalog = { ...raw, accounts }
+    const catalog = edits.reduce((value, edit) => edit(value), { ...raw, accounts })
     const current = $workspaces.get()[key]?.selected
 
     const topic = catalog.topics.find(t => t.id === current?.topic_id && t.business_id === current.business_id)
@@ -125,11 +135,17 @@ export function loadWorkspaces(ctx: PluginContext, owner: CronBlueprintOwner) {
 
     const selected = topic && current?.topic_id === topic.id && current.business_id === topic.business_id ? current : topic ? { business_id: topic.business_id, topic_id: topic.id } : undefined
     $workspaces.set({ ...$workspaces.get(), [key]: { catalog, selected } })
-  }).catch(error => {
-    $workspaces.set({ ...$workspaces.get(), [key]: { ...$workspaces.get()[key], error: String(error) } })
-  }).finally(() => { loading.delete(key) })
 
-  loading.set(key, request)
+    return catalog
+  }).catch(error => {
+    if (currentRead()) {
+      $workspaces.set({ ...$workspaces.get(), [key]: { ...$workspaces.get()[key], error: String(error) } })
+    }
+
+    return undefined
+  }).finally(() => { if (currentRead()) { loading.delete(key) } })
+
+  loading.set(key, { request, edits })
 
   return request
 }

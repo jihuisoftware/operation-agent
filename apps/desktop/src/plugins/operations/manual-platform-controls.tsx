@@ -16,7 +16,7 @@ import {
 import { useState } from 'react'
 
 import { $loginNavigation, $loginRequest } from './login-state'
-import { changePlatform, platformAddress, type PlatformOwner, resolvePlatform } from './manual-platforms'
+import { changePlatform, checkPlatform, platformAddress, type PlatformOwner, resolvePlatform } from './manual-platforms'
 import { PlatformAppIcon } from './platform-app-icon'
 import { LOGIN_PAGES } from './platform-pages'
 import { temporaryLink } from './shortcut-privacy'
@@ -51,23 +51,28 @@ function platformDraft(input: string, extra: string | undefined, pages: ManualPl
 function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
   const [input, setInput] = useState('')
   const [extra, setExtra] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'save' | 'check'>()
   const [error, setError] = useState('')
   const { suggestion, byUrl, name, url, match, invalid, privateExtra, canSave } = platformDraft(input, extra, pages)
 
-  async function save() {
-    if (busy || !canSave || !url) {
+  async function submit(action: 'save' | 'check') {
+    if (busy || !url || (action === 'save' ? !canSave : !error)) {
       return
     }
 
-    setBusy(true)
+    setBusy(action)
 
     try {
-      await changePlatform(ctx, owner, { action: 'add_platform', name, url })
+      if (action === 'check') {
+        await checkPlatform(ctx, owner, name, url)
+      } else {
+        await changePlatform(ctx, owner, { action: 'add_platform', name, url })
+      }
+
       close()
     } catch (reason) {
-      setError(String(reason))
-      setBusy(false)
+      setError(reason instanceof Error ? reason.message : String(reason))
+      setBusy(undefined)
     }
   }
 
@@ -89,7 +94,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
           className="space-y-4"
           onSubmit={event => {
             event.preventDefault()
-            void save()
+            void submit('save')
           }}
         >
           <label className="block space-y-2 text-sm">
@@ -97,7 +102,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
             <Input
               autoComplete="off"
               autoFocus
-              disabled={busy}
+              disabled={Boolean(busy)}
               maxLength={2048}
               onChange={event => {
                 setInput(event.target.value)
@@ -119,7 +124,7 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
                 <span>{byUrl ? '显示名称' : '平台网址'}</span>
                 <Input
                   autoComplete="off"
-                  disabled={busy}
+                  disabled={Boolean(busy)}
                   maxLength={byUrl ? 64 : 2048}
                   onChange={event => {
                     setExtra(event.target.value)
@@ -138,17 +143,19 @@ function AddForm({ ctx, owner, pages, close }: Props & { close: () => void }) {
               )}
             </>
           )}
-          {error && (
-            <p className="text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <div className="space-y-2">
+            <p className="text-sm text-destructive" role="alert">{error}</p>
+            <p className="text-xs text-muted-foreground">核对会刷新列表并检查此账号，不会再次添加。</p>
+            <Button disabled={Boolean(busy)} onClick={() => void submit('check')} size="sm" type="button" variant="outline">
+              {busy === 'check' ? '正在核对…' : '核对是否已添加'}
+            </Button>
+          </div>}
           <DialogFooter>
-            <Button disabled={busy} onClick={close} type="button" variant="ghost">
+            <Button disabled={Boolean(busy)} onClick={close} type="button" variant="ghost">
               取消
             </Button>
-            <Button disabled={!canSave || busy} type="submit">
-              {busy ? '正在添加…' : '确认添加'}
+            <Button disabled={!canSave || Boolean(busy)} type="submit">
+              {busy === 'save' ? '正在添加…' : '确认添加'}
             </Button>
           </DialogFooter>
         </form>

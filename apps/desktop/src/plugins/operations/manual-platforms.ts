@@ -2,7 +2,7 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 
 import type { LoginOwner } from './login-state'
 import { temporaryLink } from './shortcut-privacy'
-import { type ManualPlatform, updateManualPlatforms } from './workspace-state'
+import { type ManualPlatform, reloadWorkspaces, updateManualPlatforms } from './workspace-state'
 
 const sites = [
   ['微博', 'weibo.com', '新浪微博', 'weibo'],
@@ -97,5 +97,21 @@ export async function changePlatform(
     body: { ...change, business_id: owner.business_id, account_id: owner.account_id }
   })
 
-  await updateManualPlatforms(owner, owner.account_id, manual_platforms)
+  updateManualPlatforms(owner, owner.account_id, manual_platforms)
+}
+
+export async function checkPlatform(ctx: PluginContext, owner: PlatformOwner, name: string, url: string) {
+  const catalog = await reloadWorkspaces(ctx, owner)
+
+  if (!catalog) { throw new Error('暂时无法读取平台列表，请稍后再核对。') }
+  const business = catalog.businesses.find(item => item.id === owner.business_id && !item.archived)
+  const account = catalog.accounts.find(item => item.id === owner.account_id)
+
+  if (!account || business?.account !== owner.account_id) {
+    throw new Error('业务账号已变化，请返回运营平台核对。')
+  }
+
+  if (!account.manual_platforms?.some(page => !page.needs_home_confirmation && page.name === name && page.url === url)) {
+    throw new Error('此账号未找到名称和网址都一致的平台，请检查平台列表后再决定是否添加。')
+  }
 }

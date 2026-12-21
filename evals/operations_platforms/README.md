@@ -261,6 +261,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 新版桌面连接旧版后端时还会登记一个含合成临时令牌的测试入口。先断言旧版确实返回了测试值，再检查桌面目录只保留首页和待确认标记、界面无原始值、没有打开该网站的嵌入页或发起请求。请勿在演练中使用真实链接和凭据。
 
+## 目录刷新与添加平台回执
+
+在仓库根目录用 Node 22、项目测试 Python 和本机 Chrome 运行[添加演练](platform-recovery.mjs)。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/platform-recovery.mjs
+```
+
+脚本加载开发中的添加表单、平台列表和目录状态，使用临时业务、实际工作区接口和 SQLite。窗口控件、图标及传输层由本地演练提供，拦截网页请求。两次添加前分别扣住一份旧目录。第一次须在旧目录返回前显示已保存的入口。第二次在提交成功后丢弃响应，再点击「核对是否已添加」。最后放回旧目录，检查两次添加各提交一次，窗口和数据库都保留两个新入口，没有打开网页。
+
 ## 在 Mac 安装包内完成网站教学
 
 在[分时搜索预览包](../../docs/architecture/05-acceptance.md#v040-分时搜索与手机试稿迁移)中，`NEW_APP` 指向已验签的新版应用，`OLD_APP` 指向 v0.3.0 原版。保持演练窗口在前台，等待两个相邻的整分钟。此演练独立运行，不与手机、试稿或规则回退合用。

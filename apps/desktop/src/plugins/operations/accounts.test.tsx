@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountsPage } from './accounts'
 import { Assets } from './workbench-widgets'
-import { $workspaces, ownerKey, updateManualPlatforms } from './workspace-state'
+import { $workspaces, loadWorkspaces, ownerKey, updateManualPlatforms } from './workspace-state'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const sdk = await importOriginal<Record<string, unknown>>()
@@ -40,7 +40,7 @@ function setup(url = 'https://example.org/blog', teaching = false) {
     }
   })
 
-  const rest = vi.fn(async (path: string) => {
+  const rest = vi.fn(async (path: string): Promise<unknown> => {
     if (path === '/library/assets') {
       const item = { id: 'a'.repeat(64), sha256: 'a'.repeat(64), name: '海边.png', authorized: true }
 
@@ -502,6 +502,60 @@ it.each(['https://books.example/#access_token=ShortcutCanary', 'books.example?co
   expect(confirm.hasAttribute('disabled')).toBe(true)
   fireEvent.click(confirm)
   expect(JSON.stringify(rest.mock.calls)).not.toContain('ShortcutCanary')
+})
+
+it('checks a lost addition against a new catalog read without posting twice or trusting a stale refresh', async () => {
+  const rest = setup()
+  const ctx = { rest } as unknown as PluginContext
+  const before = $workspaces.get()[ownerKey(initial)].catalog!
+  const page = { id: 'manual-2', name: '我的社区', url: 'https://example.org/forum' }
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: page.url } })
+  fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: page.name } })
+  let release!: () => void
+  const pause = new Promise<void>(resolve => { release = resolve })
+  const read = vi.fn().mockImplementationOnce(() => pause.then(() => before))
+  const pending = loadWorkspaces({ ...ctx, rest: read }, initial)
+
+  try {
+    rest.mockRejectedValueOnce(new Error('请求超时'))
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+    const check = await screen.findByRole('button', { name: '核对是否已添加' })
+    rest.mockResolvedValueOnce({ ...before, accounts: [{ ...before.accounts[0], manual_platforms: [page] }] })
+    fireEvent.click(check)
+    await screen.findByRole('button', { name: '我的社区打开／登录' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally {
+    await act(async () => { release(); await pending })
+  }
+
+  expect(screen.getByRole('button', { name: '我的社区打开／登录' })).toBeTruthy()
+  const calls = rest.mock.calls.filter(([path]) => path === '/workspaces')
+  expect(calls).toEqual([
+    ['/workspaces', expect.objectContaining({ method: 'POST' })],
+    ['/workspaces', { owner: expect.objectContaining(initial) }]
+  ])
+})
+
+it('keeps the form open for a different path or a matching shortcut in another account', async () => {
+  const rest = setup()
+  const before = $workspaces.get()[ownerKey(initial)].catalog!
+  const page = { id: 'manual-1', name: 'example.org', url: 'https://example.org/forum' }
+  fireEvent.click(await screen.findByRole('button', { name: '添加平台' }))
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: page.url } })
+  rest.mockRejectedValueOnce(new Error('请求超时'))
+  fireEvent.click(screen.getByRole('button', { name: '确认添加' }))
+  const check = await screen.findByRole('button', { name: '核对是否已添加' })
+  rest.mockResolvedValueOnce({ ...before, accounts: [
+    { ...before.accounts[0], manual_platforms: [{ ...page, url: 'https://example.org/other' }] },
+    { ...before.accounts[0], id: 'other', manual_platforms: [page] }
+  ] })
+  fireEvent.click(check)
+  await screen.findByText(/未找到名称和网址都一致的平台/)
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认添加' }).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('平台名称或网址'), { target: { value: 'another.example' } })
+  expect(screen.queryByRole('button', { name: '核对是否已添加' })).toBeNull()
 })
 
 it('shows only the origin of an old private shortcut and asks before repairing it', async () => {
