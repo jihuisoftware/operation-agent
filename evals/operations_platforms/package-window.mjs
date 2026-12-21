@@ -43,7 +43,7 @@ const env = {
   HERMES_DISABLE_LAZY_INSTALLS: '1', UV_OFFLINE: '1', npm_config_offline: 'true',
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1'
 }
-if (['--phone-transfer', '--phone-lesson', '--phone-trial'].some(flag => process.argv.includes(flag))) {
+if (['--phone-transfer', '--phone-lesson', '--phone-trial','--phone-reply'].some(flag => process.argv.includes(flag))) {
   env.ANDROID_HOME = path.join(home, 'Library/Android/sdk')
   assert.equal(await realpath(path.join(env.ANDROID_HOME, 'platform-tools/adb')), path.join(env.ANDROID_HOME, 'platform-tools/adb'))
 }
@@ -205,6 +205,8 @@ async function checkCommentInbox(window) {
 }
 
 async function inspect(instance, previous) {
+  const reply = process.argv.includes('--phone-reply') ? await import('./package-reply.mjs') : null
+  const site = reply && await reply.installSite(instance)
   const paths = await instance.evaluate(({ app }) => ({
     packaged: app.isPackaged, exe: app.getPath('exe'), data: app.getPath('userData')
   }))
@@ -226,6 +228,10 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (reply) {
+      await reply.exercise(instance, window, home, site)
+      return
+    }
     if (process.argv.includes('--phone-trial')) {
       const { exerciseTrial } = await import('./package-trial.mjs')
       await exerciseTrial(instance, window, home)

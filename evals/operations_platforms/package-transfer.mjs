@@ -5,7 +5,7 @@ import { expect } from '@playwright/test'
 import { initialObservation } from './package-website.mjs'
 
 export async function installPrompts(instance, home, digest, apk = null) {
-  return instance.evaluateHandle(({ app, dialog, BrowserWindow }, { home, digest, simulateFocus, apk, trial }) => {
+  return instance.evaluateHandle(({ app, dialog, BrowserWindow }, { home, digest, simulateFocus, apk, trial, reply }) => {
     const win = BrowserWindow.getAllWindows()[0]
     // Match the Node homedir() lookup in the main-process transport. On macOS
     // Chromium's app.getPath('home') may report the login directory instead.
@@ -24,7 +24,7 @@ export async function installPrompts(instance, home, digest, apk = null) {
       const choice = options.buttons?.[1]
       const asset = !apk && options.title === '核对手机原图' && ['保存到手机', '仅核对副本'].includes(choice) &&
         options.detail.includes(digest.slice(0, 12)) && options.detail.includes('演练原图.png')
-      const lesson = !trial && apk && options.title === '手机应用教学' &&
+      const lesson = !trial && !reply && apk && options.title === '手机应用教学' &&
         ['关联当前应用', '采集第二次示范', '试跑一次', '存入手机练习板'].includes(choice) &&
         options.detail.includes('https://lesson.invalid') && options.detail.includes(digest.slice(0, 12)) &&
         options.detail.includes('org.operations.lessonlab')
@@ -32,8 +32,13 @@ export async function installPrompts(instance, home, digest, apk = null) {
       const handoff = trial && apk && options.title === '人工试运营' && choice === '交给手机一次' &&
         options.detail.includes('reading.example.org') && options.detail.includes('街角书店') &&
         !/仅供离线核对|周日见面/.test(options.detail)
+      const comment = reply && apk && options.title === '小红书公开评论' && options.detail.includes('收件账号 fixture') &&
+        (choice === '读取一次' || (['登记线索','确认只读核对'].includes(choice) &&
+          options.detail.includes('笔记编号 post1') && options.detail.includes('评论编号 comment1')))
+      const preview = reply && apk && options.title === '手机预览评论回复' && choice === '仅预览一次' &&
+        options.detail.includes('账号 fixture · 评论 comment1') && !options.detail.includes('演示答复')
       if (parent !== win || options.defaultId !== 0 || options.cancelId !== 0 ||
-          !options.detail?.includes('TestPhone') || !(asset || lesson || connect || handoff)) {
+          !options.detail?.includes('TestPhone') || !(asset || lesson || connect || handoff || comment || preview)) {
         prompts.push('denied')
         return { response: 0 }
       }
@@ -45,13 +50,14 @@ export async function installPrompts(instance, home, digest, apk = null) {
       return { response: 1 }
     }
     if (apk) dialog.showOpenDialog = async (parent, options) => {
-      const title = trial ? '选择本次自行构建的营运收件 APK' : '选择本次自行构建的营运教学场 APK'
+      const title = trial || reply ? '选择本次自行构建的营运收件 APK' : '选择本次自行构建的营运教学场 APK'
       if (parent !== win || options.title !== title) return { canceled: true, filePaths: [] }
-      prompts.push(trial ? '选择收件 APK' : '选择教学 APK')
+      prompts.push(trial || reply ? '选择收件 APK' : '选择教学 APK')
       return { canceled: false, filePaths: [apk] }
     }
     return prompts
-  }, { home, digest, apk, simulateFocus: process.argv.includes('--simulate-focus'), trial: process.argv.includes('--phone-trial') })
+  }, { home, digest, apk, simulateFocus: process.argv.includes('--simulate-focus'),
+    trial: process.argv.includes('--phone-trial'), reply: process.argv.includes('--phone-reply') })
 }
 
 export async function act(panel, name) {

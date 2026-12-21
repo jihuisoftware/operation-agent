@@ -1,6 +1,6 @@
 # 营运智能体验收记录
 
-2026-12-21 · 开发分支 `operation` · 最近一次配套构建 `c434aef98d4133d78c41224ec47c1657a7671686`
+2026-12-21 · 开发分支 `operation` · 最近一次配套构建 `061d005e671a09265da04e121cdeec7e687ab126`
 
 **开发版为 v0.4.0，公开下载仍是 v0.3.0。** [交付设计的 T01–T20](04-delivery.md)均有本机验证记录，每项还有待验证或实现的部分。当前尚未达到稳定发行条件。
 
@@ -327,9 +327,29 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 ## 本机打包与升级
 
+### v0.4.0 手机回复联测预览
+
+本地预览构建 `061d005e671a09265da04e121cdeec7e687ab126`。在独立干净副本使用 `--variant bundled --compact` 构建 Apple Silicon 包，应用标识 `com.jihuisoftware.operations.preview`。使用临时签名，未经 Apple 公证。未推送或公开发布。
+
+四个文件和校验清单位于 `apps/desktop/release/validation-061d005e67/`，进入该目录执行 `shasum -a 256 -c SHA256SUMS`。收件应用为第 9 版，试稿箱仅用于离线演练。两份 APK 都使用本地测试签名。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.4.0-061d005e67-local-arm64.dmg | 473196733 | `53b5cfb5e3b44ca7dace3c6a41e71fa0dc947d8ef00e50b417c2e291f93983d9` |
+| Operations-Agent-0.4.0-061d005e67-local-arm64.zip | 479954953 | `92c38862930c4eefd188f25057a8dcbf82b11db1ea03bb199786f223277b05fb` |
+| share.apk | 29089 | `b02a64cd166674200dfcbd1358d8607c9f6b11d9cc29a4aa5a50c710a095e47e` |
+| composer.apk | 8609 | `07a3018678e912346f6c9d18be0f65005591b186e4c1c82d1b42c9dc1b68fb89` |
+
+- DMG 镜像及四份文件的摘要已复核。构建目录与 ZIP 解压应用的版本、提交和严格签名检查通过，退出后再次验签。包内依赖和隔离网关启停正常。
+- [桌面窗口与手机回复](../../evals/operations_platforms/android-lab/README.md#用打包版桌面核对手机回复)经过收件、审核、接手、预览、显示回执及网页只读核对。一次传送，一次原通知读取，零写许可和零回复扣次。重开应用，原通知保持办结，网页与手机来源均可见，无重复执行。独立的包内解释器再次核对了实际存储。
+- [人工交接试稿](../../evals/operations_platforms/android-lab/README.md#在-mac-测试包中交接人工试稿)正常和中断两轮均重开同一临时业务。正常轮仅一次传送并登记，丢失写入的一轮保留待核对。两轮重启均未重发。
+- [网页学习](../../evals/operations_platforms/README.md#在-mac-安装包内完成网站教学)完成 17 次离线页面访问，核对试运营读数、延迟加载、改版冻结及版本回退。确认入库一条，采集扣一次。另与原版 `1992246c0c` 包交替启动四次，默认流程与 18 项附加场景通过，包括迁移中未登记结果的手机样稿。
+
+真实运行打包窗口、包内后台与 Android 11 模拟器应用。输入、网页、USB 枚举、系统确认、焦点和 APK 选择为测试条件。未验证真实平台、物理设备、系统覆盖安装或正式分发。早期长测快照不覆盖此构建。
+
 ### v0.4.0 手机交接与网页复核预览
 
-本机最新构建 `c434aef98d4133d78c41224ec47c1657a7671686` 保留预览版标识和版本号。Apple Silicon 轻量包含本地后台，使用临时签名，未经 Apple 公证。DMG 镜像校验通过，构建目录和 ZIP 解压应用的版本、提交及严格签名均在本机核对，退出后再次验签通过。可在 `apps/desktop/release/validation-c434aef98d/` 执行 `shasum -a 256 -c SHA256SUMS`。没有更新公开下载或覆盖安装。
+上一份本机构建 `c434aef98d4133d78c41224ec47c1657a7671686` 保留预览版标识和版本号。Apple Silicon 轻量包含本地后台，使用临时签名，未经 Apple 公证。DMG 镜像校验通过，构建目录和 ZIP 解压应用的版本、提交及严格签名均在本机核对，退出后再次验签通过。可在 `apps/desktop/release/validation-c434aef98d/` 执行 `shasum -a 256 -c SHA256SUMS`。没有更新公开下载或覆盖安装。
 
 | 文件 | 字节 | SHA-256 |
 | --- | ---: | --- |

@@ -11,7 +11,7 @@ const args = process.argv.slice(2)
 let request = args
 if (args[2] === 'shell') {
   assert.deepEqual(args.slice(0, -1), ['-t', '7', 'shell', '-T', 'content', 'write', '--user', '0', '--uri'])
-  assert.match(args.at(-1), /^content:\/\/org\.operations\.inbox\.reference\/trial\/[a-f0-9-]{36}$/)
+  assert.match(args.at(-1), /^content:\/\/org\.operations\.inbox\.reference\/(trial|reply)\/[a-f0-9-]{36}$/)
   const input = fs.readFileSync(0)
   assert.ok(input.length <= 256)
   request = { args, payload: input.toString('base64') }

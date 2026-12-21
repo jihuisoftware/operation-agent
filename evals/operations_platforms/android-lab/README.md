@@ -251,6 +251,21 @@ node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-to
 
 两条命令都可加 `--editor`。需要本机 Chrome。脚本从临时业务的真实接口取回原稿、素材和建议，使用断网的 Chrome 运行桌面 Tiptap 编辑器、建议面板和提交选项。桌面外壳控件与状态读取使用测试适配。检查点击定位前滚动位置不变，点击后选中对应文字并滚到编辑区，且没有写入、自动保存或外部请求。再核对更新按钮初始禁用，勾选后由浏览器返回建议版本供本机测试进程交审。省略 `--editor` 时由脚本直接传回建议版本。
 
+### 用打包版桌面核对手机回复
+
+在隔离环境启动本页的 `OPLessonATD`，安装[本地联测预览](../../../docs/architecture/05-acceptance.md#v040-手机回复联测预览)中的第 9 版 `share.apk`。设置 `APK` 为这份文件的绝对路径，`NEW_APP` 为已验签的 ZIP 解压应用。使用 Node 22 和项目测试解释器，在仓库根目录运行。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_trial.py \
+  --app "$NEW_APP" --built-from 061d005e671a09265da04e121cdeec7e687ab126 \
+  --desktop-node "$(node -p 'process.execPath')" --adb "$ANDROID_HOME/platform-tools/adb" \
+  --apk "$APK" --simulate-focus --reply-check
+```
+
+[驱动](../package_trial.py)复用测试窗口的网关启停与隔离目录。[本地夹具](../package_reply.py)在包内生成一条合成通知和待人工审核方案。[窗口操作](../package-reply.mjs)只给临时运营分区提供固定页面。先从模拟器接收线索，在原消息审核并交给手机，确认一次传送。手机显示后填写改写的合成回复，电脑用摘要在原通知核对。模拟器只允许固定的设备查询、当前应用读取和一条校验过内容的预览写入。网页不连接真实平台。
+
+完成后检查真实业务存储，再重启同一配置查看原消息。核对唯一的只读命令、两个来源和零回复扣次。试运营样稿仍使用下节的 `--composer` 模式，不能与 `--reply-check` 一起运行。
+
 ### 人工试运营样稿交接
 
 在新的专用 Android 11 模拟器中，使用同一份第 7 版收件 APK 及[离线试稿箱](composer/Composer.java)。用 `bash scripts/build/android-test-apk.sh share` 和 `bash scripts/build/android-test-apk.sh composer` 分别构建，两次输出的 APK 路径分别赋给 `APK`、`COMPOSER`。沿用本页开头的隔离设置及测试 Python，核对模拟器身份后再安装。试稿箱没有网络权限，只核对固定的合成标题和正文。

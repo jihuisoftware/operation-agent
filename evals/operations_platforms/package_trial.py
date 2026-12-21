@@ -12,6 +12,7 @@ from package_upgrade import build_commit, enforce, interpreter, isolated_profile
 from upgrade_probe import offline
 
 INBOX = "999e45a74abb93fca0f5beaa370073afb2fe3e34174dcf9638025ed648b6f1bb"
+INBOX9 = "b02a64cd166674200dfcbd1358d8607c9f6b11d9cc29a4aa5a50c710a095e47e"
 COMPOSER = "07a3018678e912346f6c9d18be0f65005591b186e4c1c82d1b42c9dc1b68fb89"
 URL = "https://reading.example.org/"
 
@@ -45,6 +46,14 @@ def inspect(repo, stage):
     enforce(Path(workspaces.__file__).resolve().is_relative_to(repo), "必须加载构建产物的业务插件")
     store = workspaces.Workspaces().store()
     enforce(store.workspace.root.is_relative_to(Path.cwd()), "必须使用临时配置")
+    if stage in ("seed-reply", "check-reply"):
+        import package_reply
+        if stage == "seed-reply":
+            package_reply.seed(store)
+            Path("lesson-directory").write_text(str(store.workspace.path.relative_to(Path.cwd())))
+        else:
+            package_reply.verify(store)
+        return
     if stage == "setup":
         day = seed(store)
         Path("lesson-directory").write_text(str(store.workspace.path.relative_to(Path.cwd())))
@@ -75,21 +84,33 @@ def run(root, args):
     commit = build_commit(app, args.built_from)
     python, repo, variables = interpreter(app, commit, env)
     node = args.desktop_node.resolve(strict=True)
-    for file, expected in ((args.apk, INBOX), (args.composer, COMPOSER)):
-        enforce(sha256(file.read_bytes()).hexdigest() == expected, "只接受已核验的第 7 版收件和离线试稿箱")
+    allowed = (INBOX9,) if args.reply_check else (INBOX, INBOX9)
+    enforce(sha256(args.apk.read_bytes()).hexdigest() in allowed, "请选择对应演练的已核验收件 APK")
+    if args.reply_check:
+        enforce(not args.interrupt and not args.composer, "回复核对无需试稿箱和样稿交接参数")
+    else:
+        enforce(args.composer and sha256(args.composer.read_bytes()).hexdigest() == COMPOSER, "只接受已核验的离线试稿箱")
     lab = Path(os.environ["ANDROID_AVD_HOME"]).resolve(strict=True).parent
     console = Path(os.environ["HOME"]).resolve(strict=True)
     enforce(console == lab / "user" and (lab / "avds/OPLessonATD.avd/config.ini").is_file(), "需要专用模拟器")
     install_transport(root, node, "package-lesson-device.cjs")
     probe = [*python, "-B", Path(__file__).resolve(), "--probe", repo]
-    subprocess.run([*probe, "setup"], cwd=root, env=variables, check=True, timeout=90)
-    window = [node, Path(__file__).with_name("package-window.mjs").resolve(), app, commit,
-              "return", "--phone-trial", args.adb.resolve(strict=True), args.apk.resolve(strict=True),
-              args.composer.resolve(strict=True), console]
+    subprocess.run([*probe, "seed-reply" if args.reply_check else "setup"], cwd=root, env=variables, check=True, timeout=90)
+    window = [node, Path(__file__).with_name("package-window.mjs").resolve(), app, commit, "return",
+              "--phone-reply" if args.reply_check else "--phone-trial", args.adb.resolve(strict=True),
+              args.apk.resolve(strict=True)]
+    if not args.reply_check:
+        window.append(args.composer.resolve(strict=True))
+    window.append(console)
     if args.simulate_focus:
         window.append("--simulate-focus")
     if args.interrupt:
         window.append("--interrupt-trial")
+    if args.reply_check:
+        for command in (window, [*window, "--reopen-reply"]):
+            subprocess.run(command, cwd=root, env=env, check=True, timeout=310)
+            subprocess.run([*probe, "check-reply"], cwd=root, env=variables, check=True, timeout=90)
+        return
     for reopen in (False, True):
         command = window + (["--reopen-trial"] if reopen else [])
         subprocess.run(command, cwd=root, env=env, check=True, timeout=310)
@@ -105,8 +126,10 @@ if __name__ == "__main__":
         inspect(Path(sys.argv[2]), sys.argv[3])
     else:
         parser = argparse.ArgumentParser(description=__doc__)
-        for key in ("app", "desktop-node", "adb", "apk", "composer"):
+        for key in ("app", "desktop-node", "adb", "apk"):
             parser.add_argument("--" + key, type=Path, required=True)
+        parser.add_argument("--composer", type=Path)
+        parser.add_argument("--reply-check", action="store_true", help="Validate an assigned phone reply in the packaged UI")
         parser.add_argument("--built-from")
         parser.add_argument("--simulate-focus", action="store_true")
         parser.add_argument("--interrupt", action="store_true", help="Drop the transfer after the durable reservation")
