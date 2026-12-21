@@ -26,6 +26,9 @@ def run(root, args):
     if args.trial:
         window.append("--check-trial")
         (root / "test-trial").touch()
+    if args.collection_articles:
+        window.append("--collection-articles")
+        (root / "test-collection").touch()
     subprocess.run([*probe, "setup"], cwd=root, env=variables, timeout=90, check=True)
     try:
         subprocess.run(window, cwd=root, env=env, timeout=310, check=True)
@@ -65,6 +68,8 @@ def inspect(repo, stage):
         diagnose(directory.store())
         return
     store = directory.store()
+    collection = Path("test-collection").exists()
+    detail = "/ja/community/posts/public" if collection else "/ja/post/public"
     if stage == "setup":
         Path("lesson-directory").write_text(str(directory.path.relative_to(Path.cwd())))
         version, policy = store.policy()
@@ -75,7 +80,7 @@ def inspect(repo, stage):
         store.configure(policy, version)
         if Path("test-trial").exists():
             from trial_web import seed
-            midnight = seed(store, "https://classroom.invalid", "/ja/post/public")
+            midnight = seed(store, "https://classroom.invalid", detail)
             Path("trial-midnight").write_text(midnight)
             Path("lesson-topic").write_text(str(store.path.relative_to(Path.cwd())))
         return
@@ -88,9 +93,11 @@ def inspect(repo, stage):
     count = 5 if Path("test-loading").exists() else 4
     enforce([trial[k] for k in ("started", "success", "failed", "same_results", "no_results", "running")]
             == [count, 2, count - 2, 1, 1, 0], "试跑计数不符")
-    enforce(item["template"]["rule"] == dict(path="/ja/find", layout="region-list", parameter="q"), "识别范围不符")
+    expected = dict(path="/ja/community/posts/find", layout="posts-list", parameter="q") if collection else (
+        dict(path="/ja/find", layout="region-list", parameter="q"))
+    enforce(item["template"]["rule"] == expected, "识别范围不符")
     record, = store.objects("source")
-    enforce(record["url"] == "https://classroom.invalid/ja/post/public" and record["title"] == "公开资料 public"
+    enforce(record["url"] == "https://classroom.invalid" + detail and record["title"] == "公开资料 public"
             and record["text"] == "本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。", "保存了错误的原文")
     with store.connection() as db:
         enforce(not db.execute("SELECT 1 FROM directory.account_leases WHERE command_id LIKE 'lesson-%'").fetchone(),
@@ -148,6 +155,7 @@ if __name__ == "__main__":
         parser.add_argument("--built-from")
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--drift", action="store_true", help="Exercise layout drift, rule replacement and rollback")
+        parser.add_argument("--collection-articles", action="store_true", help="Choose posts from a nested public search")
         parser.add_argument("--loading", action="store_true", help="Verify a stuck result and a delayed replacement")
         parser.add_argument("--trial", action="store_true", help="Compare synthetic trial text, author and date in the packaged webview")
         with TemporaryDirectory(prefix="operations-upgrade-") as folder:

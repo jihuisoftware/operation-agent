@@ -262,9 +262,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
               const released = await api('cancel', { revision, attempt })
               reader.assertCurrent()
 
-              if (released.session !== permit.session || released.revision !== revision) {
+              if (released.revision !== revision) {
                 throw new Error('学习窗口或规则已变化，请重新打开学习搜索')
               }
+
+              // Cancellation can finish after a disconnect, so its receipt
+              // has no session. Require a fresh binding before offering choices.
+              await recheck(reader)
             })
           }
 

@@ -1355,7 +1355,7 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   expect(guest.loadURL).toHaveBeenCalledTimes(1)
 })
 
-it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload', 'stale-save'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
+it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
   const origin = 'https://books.example'
   const page = { id: 'manual-explore', name: '站内检索', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1364,7 +1364,7 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
   const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
-  const grouped = ['category', 'cancel-lost', 'cancel-reload', 'stale-save'].includes(mode)
+  const grouped = ['category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save'].includes(mode)
   const rule = { ...entries[1], layout: grouped ? 'notes-article' : 'article' }
   const empty = { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) }
   let permit!: () => void
@@ -1394,7 +1394,11 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
 
         if (mode === 'cancel-reload') { fireEvent(guest, new Event('did-start-navigation')) }
 
-        return empty
+        return { origin, revision: 0, rule: null, passes: 0 }
+
+      case 'status':
+        return mode === 'cancel-switch' && actions.some(item => item.action === 'cancel')
+          ? { ...empty, session: 'b'.repeat(64) } : empty
 
       case 'save': return { ...empty, revision: 1, version: 1, rule }
 
@@ -1449,10 +1453,19 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   }
 
   if (grouped) {
-    expect(actions.at(-1)).toMatchObject({ action: 'cancel', attempt: 'discovery' })
+    expect(actions.filter(item => item.action === 'cancel')).toMatchObject([{ attempt: 'discovery' }])
 
     if (mode === 'cancel-lost' || mode === 'cancel-reload') {
       await panel.findByText(mode === 'cancel-lost' ? /未收到取消回执/ : /结果页已切换/)
+      expect(panel.queryByRole('group', { name: '选择结果分类' })).toBeNull()
+
+      return
+    }
+
+    expect(actions.at(-1)?.action).toBe('status')
+
+    if (mode === 'cancel-switch') {
+      await panel.findByText(/规则或学习窗口已变化/)
       expect(panel.queryByRole('group', { name: '选择结果分类' })).toBeNull()
 
       return

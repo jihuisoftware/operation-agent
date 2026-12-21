@@ -6,22 +6,35 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@playwright/test'
 
 const origin = 'https://classroom.invalid'
-const search = '/ja/find?q='
-const detail = '/ja/post/'
+const collection = process.argv.includes('--collection-articles')
+const detail = collection ? '/ja/community/posts/' : '/ja/post/'
+const search = (collection ? detail : '/ja/') + 'find?q='
 const loading = process.argv.includes('--loading')
 
 function pages() {
   const keywords = { demo: ['sample'], tea: ['a'], coffee: ['a'], none: [], fruit: ['b'], book: ['demo', 'a', 'b', 'public'] }
   const files = {
-    '/': '<form action="/ja/find"><input type="search" name="q"><button>搜索</button></form>',
-    [search + 'drift']: '<section aria-label="搜索结果"><article><a href="/ja/post/new">改版</a></article></section>'
+    '/': '<form action="' + (collection ? 'ja/community/posts/find' : '/ja/find') +
+      '"><input type="search" name="q"><button>搜索</button></form>',
+    [search + 'drift']: '<section aria-label="搜索结果"><article><a href="' + detail + 'revised">改版</a></article></section>'
   }
   for (const [word, items] of Object.entries(keywords)) {
     const cards = items.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
     const paid = '<li data-sponsored><a href="' + detail + 'promo-' + word + '">推广</a></li>'
+    let content = cards ? '<ul>' + paid + cards + '</ul>' : '<p role="status" data-search-empty>无结果</p>'
+    if (collection) {
+      const posts = '<section><h3>帖子</h3>' + content + '</section>'
+      const other = '<section><h3>文章</h3><article><a href="/ja/forum/posts/public">不同栏目</a></article></section>'
+      content = word === 'book' ? posts + other : other + posts
+    }
     files[search + word] = '<ul><li><a href="/ja/post/related">相似文章</a></li></ul>' +
       '<section aria-labelledby="result-' + word + '"><h2 id="result-' + word + '">検索結果</h2>' +
-      (cards ? '<ul>' + paid + cards + '</ul>' : '<p role="status" data-search-empty>无结果</p>') + '</section>'
+      content + '</section>'
+  }
+  if (collection) {
+    for (const key of Object.keys(files)) {
+      if (key.startsWith(search)) files[key] = '<form><input type="search" name="q"></form>' + files[key]
+    }
   }
   if (loading) {
     // A stale, distinct result could falsely pass the second trial. A stale
@@ -122,17 +135,18 @@ async function replaceBusyList(guest) {
        WHERE json_extract(data, '$.pending.next')='observe'
          AND json_extract(data, '$.pending.wait_for_results') IS NULL`)
     await expect.poll(() => pending.get().n, { timeout: 3000, intervals: [40] }).toBe(1)
-    await guest.evaluate((view, current) => {
+    await guest.evaluate((view, {current, base}) => {
       if (view.getURL() !== current) throw new Error('演练页面已切换')
       return view.executeJavaScript(`new Promise(resolve => setTimeout(() => {
         const region = document.querySelector('section[aria-busy="true"]')
-        const link = region?.querySelector('a[href="/ja/post/a"]')
+        const base = ${JSON.stringify(base)}
+        const link = region?.querySelector('a[href="' + base + 'a"]')
         if (!link) return resolve(false)
-        link.setAttribute('href', '/ja/post/b')
+        link.setAttribute('href', base + 'b')
         region.removeAttribute('aria-busy')
         resolve(true)
       }, 300))`)
-    }, origin + search + 'fruit').then(updated => assert.equal(updated, true))
+    }, { current: origin + search + 'fruit', base: detail }).then(updated => assert.equal(updated, true))
   } finally {
     db.close()
   }
@@ -145,7 +159,13 @@ async function teachSearch(area, guest) {
   await button(area, '查找搜索入口').click({ timeout: 10000 })
   await area.getByLabel('探索关键词').fill('demo')
   await button(area, '允许本次探索').click()
-  await expect(area).toContainText('「搜索结果」区的列表')
+  if (collection) {
+    await expect(area.getByRole('group', { name: '选择结果分类' })).toBeVisible()
+    await expect(button(area, '确认步骤')).toHaveCount(0)
+    await button(area, '「帖子」中的列表').click()
+    await expect(area).toContainText('请保持栏目搜索框可见')
+    await expect(area).toContainText('「帖子」中的列表')
+  } else await expect(area).toContainText('「搜索结果」区的列表')
   await expect(area).toContainText('本次发现 1 条')
   await button(area, '确认步骤').click()
   await expect(area).toContainText('试跑已通过 0/2 次')
