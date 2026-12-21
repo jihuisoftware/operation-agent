@@ -1,9 +1,10 @@
-import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
+import { Button } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { attributionWarning, bylineText } from './article-byline'
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
 import { routeOfArticle } from './article-route'
+import { ArticleVersions, layouts } from './article-versions'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
 
@@ -17,8 +18,6 @@ interface Props {
   task: (action: (page: LessonPage) => Promise<void>) => Promise<void>
   update: (result: ArticleResponse, message: string, clear?: boolean) => void
 }
-
-const layouts = { article: '主区域内的唯一文章', main: '页面主区域', 'article-body': '文章页头和单独标记的正文区' }
 
 type Comparison = 'text' | 'byline'
 
@@ -54,7 +53,6 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
   const [candidate, setCandidate] = useState<Candidate>()
   const [preview, setPreview] = useState<Preview>()
   const [comparable, setComparable] = useState<Comparison>()
-  const [confirm, setConfirm] = useState<'forget' | 'restore'>()
   const state = current.article
 
   useEffect(() => {
@@ -143,25 +141,15 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
     })
   }
 
-  function manage() {
-    const restore = confirm === 'restore'
-
-    void task(async page => {
-      const result = await api(restore ? 'article_restore' : 'article_forget', { revision: current.revision })
-      page.assertCurrent()
-      update(result, restore ? '已恢复正文步骤。请重新搜索并试跑两次。' : '已删除正文规则，保留搜索技能和已保存资料。', true)
-    })
-  }
-
   return (
     <section aria-label="学习读取公开正文" className="space-y-2 border-t pt-2">
       <div className="flex flex-wrap items-center gap-2">
         <strong>公开正文{state.rule && ' · 版本 ' + state.version}</strong>
         {state.rule && <span>{state.blocked ? '版式变化，读取已冻结' : state.passes === 2 ? '已验证，每次单独确认' : '试跑 ' + state.passes + '/2'}</span>}
-        {state.previous && <Button disabled={busy} onClick={() => setConfirm('restore')} size="sm" variant="ghost">回退正文步骤</Button>}
-        {state.rule && <Button disabled={busy} onClick={() => setConfirm('forget')} size="sm" variant="ghost">删除正文规则</Button>}
       </div>
       {state.rule && <p>/{state.rule.route}/作品编号 · {layouts[state.rule.layout]} · 标题和纯文字段落</p>}
+      {state.rule && <ArticleVersions api={api} busy={busy} key={current.session + ':' + current.revision}
+        revision={current.revision} state={state} task={task} update={update} />}
       {!recent ? <p>请先「仅搜索一次」，再手动打开一条公开结果。</p> : <>
         <p>请在 5 分钟内手动打开本次搜索的公开文章。示范与试跑仅检查版式和作品编号。请避开登录、私信、支付等页面。</p>
         <div className="flex flex-wrap gap-2">
@@ -182,10 +170,6 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
         {preview && <ArticlePreview busy={busy} comparable={comparable} compare={compare} discard={() => setPreview(undefined)}
           item={preview} save={accept} topic={topic} />}
       </>}
-      {confirm && <ConfirmDialog confirmLabel={confirm === 'restore' ? '恢复并重新验证' : '删除正文规则'}
-        description="保留搜索步骤和已经保存的资料。本次搜索结果将失效，正文需要重新验证。"
-        dismissOnConfirm onClose={() => setConfirm(undefined)} onConfirm={manage} open
-        title={confirm === 'restore' ? '恢复上一份已验证的正文步骤？' : '删除正文规则及历史步骤？'} />}
     </section>
   )
 }

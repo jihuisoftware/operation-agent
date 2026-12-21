@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from . import article_sources, phone_control, search_lesson_quality as quality
+from . import article_sources, article_versions, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
 from .search_lesson_access import client_attempt
@@ -24,6 +24,7 @@ FIELDS = {
     "article_byline_begin": {"revision", "search", "path", "preview"},
     "article_byline_finish": {"revision", "search", "path", "attempt", "layout", "digest", "author", "published"},
     "article_restore": {"revision"}, "article_forget": {"revision"},
+    "article_history": {"revision"}, "article_revert": {"revision", "version"},
 }
 PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
                   + rf"(?:{PUBLIC_SITE}/)?(?:article|post|item|note|story|p|{PUBLIC_COLLECTION}))/"
@@ -63,8 +64,9 @@ def view(lesson):
     article = lesson.get("article", {})
     # A protocol-1 renderer would misreport a marked body as layout drift.
     protocol = 2 if article.get("rule", {}).get("layout") == "article-body" else 1
-    return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True, **{key: article[key] for key in (
-        "rule", "version", "passes", "blocked", "previous") if key in article}}}
+    return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True,
+                        "supports_history": True, **{key: article[key] for key in (
+        "rule", "version", "passes", "blocked", "previous", "restored_from", "verified_at") if key in article}}}
 
 
 def _target(lesson, recent, path):
@@ -196,6 +198,7 @@ def _finish(store, db, lesson, body, window, recent, origin):
         article["examples"].append(pending["item"])
         if article["passes"] == 2:
             del article["examples"]
+            article["verified_at"] = now_iso()
         return {}, True
     if layout == "changed":
         raise ValueError("未识别到唯一的公开正文")
@@ -273,6 +276,11 @@ def _manage(store, db, lesson, body):
     if body["action"] == "article_forget":
         lesson.pop("article", None)
         return
+    if body["action"] == "article_revert":
+        rule = article_versions.prior(db, key, body["version"])
+        _replace(lesson, rule, [])
+        lesson["article"]["restored_from"] = body["version"]
+        return
     old = lesson.get("article", {}).get("previous")
     if not old:
         raise ValueError("没有可恢复的正文版本")
@@ -284,7 +292,10 @@ def handle(store, db, lesson, body, window, session, origin):
     if (not lesson.get("rule") or lesson.get("passes") != 2 or lesson.get("blocked")
             or session != body["session"] or block_reason(db)):
         raise ValueError(STALE)
-    if action in ("article_restore", "article_forget"):
+    if action == "article_history":
+        key = (store.scope["id"], body["account"], body["site"])
+        return {"article_history": article_versions.history(db, key)}, False
+    if action in ("article_restore", "article_forget", "article_revert"):
         _manage(store, db, lesson, body)
         return {}, True
     recent = lesson.get("recent")

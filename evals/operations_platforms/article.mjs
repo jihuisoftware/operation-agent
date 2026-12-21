@@ -26,6 +26,48 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
 
+async function verifyHistory(page, session, service, rule, requests) {
+  const { api } = service
+  const inspect = async mode => reader.inspectArticle(session, service.results(), mode, await api('status'), api)
+  const before = requests.length
+  const original = service.results().search
+  for (const layout of ['main', 'article']) {
+    await page.evaluate(({layout, title, text}) => {
+      const body = '<h1>' + title + '</h1><p>' + text + '</p>'
+      document.querySelector('main').innerHTML = layout === 'main' ? body : '<article>' + body + '</article>'
+    }, {layout, title, text})
+    const demo = await inspect('teach')
+    assert.equal(demo.candidate.layout, layout)
+    await api('article_adopt', { search: original, ...demo.candidate })
+  }
+  const history = (await api('article_history')).article_history
+  assert.deepEqual(history.map(row => [row.version, row.rule.layout, row.passes]),
+    [[2, 'main', 0], [1, 'article-body', 2]])
+  assert.equal(history[1].blocked, true)
+  assert.equal(history[1].rule.route, 'ja/community/posts')
+  await assert.rejects(api('article_revert', {version: 2}), /两次试跑/)
+  const restored = await api('article_revert', {version: 1})
+  assert.equal(restored.article.version, 4)
+  assert.equal(restored.article.passes, 0)
+  await assert.rejects(api('article_begin', {mode: 'trial', search: original, path: '/ja/community/posts/public'}), /重新搜索/)
+  assert.equal(requests.length, before)
+  await page.goBack()
+  await service.search(rule, '选集')
+  for (const id of ['a', 'b', 'public']) {
+    await page.getByRole('link', {name: id, exact: true}).click()
+    const count = requests.length
+    const result = await inspect(id === 'public' ? 'read' : 'trial')
+    assert.equal(requests.length, count)
+    if (id === 'public') {
+      assert.equal(result.preview.text, text)
+    } else {
+      assert.equal(result.result.article.passes, id === 'a' ? 1 : 2)
+      await page.goBack()
+    }
+  }
+  console.log('article history: frozen layout, two replacements, explicit v1 restore, fresh search and two trials passed')
+}
+
 async function exercise(browser, layout, prefix, scope = 'region-list') {
   const origin = 'https://' + layout + '.example'
   const directory = prefix === '/ja/community/posts'
@@ -245,6 +287,7 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
       if (id !== 'public') await page.goBack()
     }
     assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 7)
+    if (!sdk && directory) await verifyHistory(page, session, service, rule, requests)
     if (!sdk) console.log(detail, layout, 'measurement preserved, withheld on conflicts and ambiguity, restored without reviving advice')
     if (!sdk) console.log(detail, layout, 'revocation, delayed body, author and local day: exact, mismatch, ambiguous, no link navigation')
     if (!sdk) console.log(detail, layout, 'manual receipt corroborated, changed text distinguished, no source or charge before save')

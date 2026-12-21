@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
-from . import article_lessons
+from . import article_lessons, article_versions
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS search_lessons(
 CREATE TRIGGER IF NOT EXISTS lesson_remove AFTER DELETE ON search_lessons BEGIN
     DELETE FROM account_leases WHERE account_id=OLD.account AND topic_id=OLD.topic
         AND command_id=json_extract(OLD.data,'$.pending.id'); END;
-""" + versions.SCHEMA
+""" + versions.SCHEMA + article_versions.SCHEMA
 _FIELDS = {
     **article_lessons.FIELDS,
     "status": set(), "save": {"revision", "rule"}, "disable": {"revision"},
@@ -257,9 +257,10 @@ def request(store, body):
                 revision += int(changed)
             if action == "suggest":
                 response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
-            db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
-                          ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
-                       (*key, revision, json.dumps(lesson)))
+            if action != "article_history":
+                db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
+                              ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
+                           (*key, revision, json.dumps(lesson)))
         result = {**response, **versions.public(lesson), **article_lessons.view(lesson), "revision": revision}
     # A valid but unsuccessful trial is terminal. Commit the outcome and release
     # before reporting the negative result to the existing HTTP caller.

@@ -58,12 +58,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sigh
 
 ### 正文许可跨版本回读
 
+普通离线 [Chrome 正文演练](article.mjs)最后一组还会在日文社区栏目模拟两次改版。预期只有完成过验证的历史步骤可以恢复。选择最早的分区正文后，旧搜索结果失效，重新搜索并在原栏目验证两篇文章后可预览。
+
 在仓库根目录使用项目测试解释器运行[双进程演练](article_rollback.py)。默认提取本地 `c434aef98d` 的运营插件。若已解压且核验该提交构建的 v0.4.0 Mac 预览包，可将 `OLD_APP` 设为其中的应用路径，第二条命令会使用包内解释器与后台。
 
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --legacy-app "$OLD_APP"
 ```
+
+演练还会让旧程序重新示范版式，检查新版能读取被替换的已验证步骤。旧版拒绝按编号回退。新版回退后旧程序也不能复用旧搜索结果。最后由旧版删除正文规则，新版检查历史已清空，原有资料和额度记录保持不变。
 
 两个读取器在申请五秒许可前都已启动，共用临时业务、合成登记和同一个执行窗口。让旧后台分别在新版复核前后提交正文结果，再提交未复核的署名结果。三次都应拒绝。回到新版完成核对，确认没有产生资料、采集扣次、外发命令或写入许可。最后在旧版重新预览并明确确认，回到新版只应有一条资料和一次扣次。只运行插件和本地存储，不启动桌面或网关。
 

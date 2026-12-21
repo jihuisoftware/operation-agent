@@ -118,6 +118,32 @@ def exercise(current, legacy):
     preview = legacy("article_finish", **dict(body, attempt=old["attempt"]))["preview"]
     enforce("source_id" in legacy("article_save", **ctx, **sample, preview=preview), "旧版独立预览未能确认")
     enforce(current("audit") == dict(sources=1, charges=1, checked=True), "独立确认没有恰好保存一条并扣一次额度")
+    version_changes(current, legacy, ctx)
+
+
+def version_changes(current, legacy, ctx):
+    # A rule taught in the older interpreter must archive the validated layout
+    # it replaced, even though the older code has no history API.
+    permit = legacy("article_begin", **ctx, mode="teach", path=PATH)
+    proposal = legacy("article_finish", **ctx, attempt=permit["attempt"], layout="main", digest="")
+    revised = legacy("article_adopt", **ctx, path=PATH, layout="main", candidate=proposal["candidate"])
+    manage = {**ctx, "revision": revised["revision"]}
+    del manage["search"]
+    archived, = current("article_history", **manage)["article_history"]
+    enforce(archived["version"] == 1 and archived["passes"] == 2 and archived["rule"]["layout"] == "article",
+            "旧版重新示范时丢失了已验证步骤")
+    enforce("rejected" in legacy("article_revert", **manage, version=1), "旧版误接受了编号回退")
+    restored = current("article_revert", **manage, version=1)
+    manage["revision"] = restored["revision"]
+    enforce(restored["article"]["passes"] == 0 and restored["article"]["restored_from"] == 1,
+            "回退错误恢复了试跑进度")
+    enforce("rejected" in legacy("article_begin", **manage, search=ctx["search"], path=PATH, mode="read"),
+            "旧版保留了旧结果读取权")
+    cleared = legacy("article_forget", **manage)
+    manage["revision"] = cleared["revision"]
+    enforce(current("article_history", **manage)["article_history"] == [], "旧版删除后仍有历史版本")
+    enforce(current("audit") == dict(sources=1, charges=1, checked=True), "回退改变了已有资料、费用或核对结果")
+    print("legacy revision archived, new restore unverified, legacy read rejected, history erased")
 
 
 def run(root, app):

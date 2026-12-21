@@ -80,6 +80,7 @@ def test_purge_removes_web_teaching_and_phone_urls_without_reusing_an_event(arti
     call, store, old = articles.setup(article)
     searches._verify(call, call("replace", revision=old["revision"], rule={**searches.RULE, "path": "/find"}))
     link = articles.search(call)
+    articles.teach(call, link, "main")
     articles.teach(call, link)
     for path in ("/post/book", "/post/tea"):
         articles.inspect_page(call, link, path, "trial")
@@ -90,7 +91,7 @@ def test_purge_removes_web_teaching_and_phone_urls_without_reusing_an_event(arti
     body = target(store, kind=kind)
     if kind == "business":
         del body["topic_id"]
-    tables = ("search_lessons", "search_lesson_versions", "approved_web_articles", "phone_article_refs",
+    tables = ("search_lessons", "search_lesson_versions", "article_lesson_versions", "approved_web_articles", "phone_article_refs",
               "phone_article_labels")
     receipt = move(store.workspace, **body)
     with store.workspace.connection() as db:

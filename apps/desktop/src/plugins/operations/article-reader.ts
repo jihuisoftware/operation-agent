@@ -13,8 +13,20 @@ export interface ArticleRule {
   layout: Layout
 }
 
+export interface ArticleVersion {
+  version: number
+  rule: ArticleRule
+  passes: number
+  blocked: boolean
+  restored_from?: number
+  verified_at?: string
+}
+
 export interface ArticleLesson {
   protocol: number
+  supports_history?: boolean
+  restored_from?: number
+  verified_at?: string
   wait_for_body?: boolean
   layouts?: Layout[]
   version?: number
@@ -30,6 +42,7 @@ export interface SearchResults {
 }
 
 export interface ArticleResponse {
+  article_history?: ArticleVersion[]
   phase?: SearchPhase
   byline_available?: boolean
   challenge?: string
