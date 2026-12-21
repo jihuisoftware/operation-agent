@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from package_upgrade import build_commit, enforce, interpreter, isolated_profile
+from package_upgrade import BASE, build_commit, enforce, interpreter, isolated_profile
 from upgrade_probe import offline
 
 
@@ -18,6 +18,15 @@ def run(root, args):
     probe = [*python, "-B", Path(__file__).resolve(), "--probe", repo]
     window = [args.desktop_node.resolve(strict=True), Path(__file__).with_name("package-window.mjs").resolve(),
               args.app.resolve(strict=True), commit, "return", "--lesson-site"]
+    phone = None
+    if args.adb or args.apk or args.simulate_focus:
+        from package_trial import INBOX10, prepare_inbox
+        enforce(args.adb and args.apk and args.collection_articles and not args.drift,
+                "手机核对需要栏目教学、专用 ADB 和收件应用，不能同时回退规则")
+        console = prepare_inbox(root, window[0], args.apk, (INBOX10,))
+        phone = [*window[:-1], "--phone-article", args.adb.resolve(strict=True), args.apk.resolve(strict=True), console]
+        if args.simulate_focus:
+            phone.append("--simulate-focus")
     if args.drift:
         window.append("--drift")
     if args.loading:
@@ -35,7 +44,17 @@ def run(root, args):
     except subprocess.CalledProcessError:
         subprocess.run([*probe, "diagnose"], cwd=root, env=variables, timeout=90, check=True)
         raise
-    subprocess.run([*probe, "drift" if args.drift else "verify"], cwd=root, env=variables, timeout=90, check=True)
+    stage = "drift" if args.drift else "verify"
+    subprocess.run([*probe, stage], cwd=root, env=variables, timeout=90, check=True)
+    if phone:
+        subprocess.run(phone, cwd=root, env=env, timeout=310, check=True)
+        stage = "linked"
+        subprocess.run([*probe, stage], cwd=root, env=variables, timeout=90, check=True)
+    if args.legacy_app:
+        old, source, legacy = interpreter(args.legacy_app, BASE, env)
+        subprocess.run([*old, "-B", Path(__file__).resolve(), "--probe", source, "legacy"],
+                       cwd=root, env=legacy, timeout=90, check=True)
+        subprocess.run([*probe, stage], cwd=root, env=variables, timeout=90, check=True)
 
 
 def verify_restore(store, item):
@@ -55,7 +74,7 @@ def verify_restore(store, item):
 
 
 def inspect(repo, stage):
-    from plugins.operations import search_lessons, workspaces
+    from plugins.operations import workspaces
 
     enforce(Path(workspaces.__file__).resolve().is_relative_to(repo), "未使用包内插件")
     directory = workspaces.Workspaces()
@@ -84,6 +103,18 @@ def inspect(repo, stage):
             Path("trial-midnight").write_text(midnight)
             Path("lesson-topic").write_text(str(store.path.relative_to(Path.cwd())))
         return
+    record, = store.objects("source")
+    enforce(record["url"] == "https://classroom.invalid" + detail and record["title"] == "公开资料 public"
+            and record["text"] == "本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。", "保存了错误的原文")
+    marker = Path("approved-source")
+    if not marker.exists():
+        enforce(stage in ("verify", "drift"), "缺少新版确认的原始资料")
+        marker.write_text(record["id"])
+    enforce(marker.read_text() == record["id"], "重启或回退后资料编号变化")
+    if stage == "legacy":
+        print("v0.3.0 packaged storage reopened the original approved article with the same ID and text")
+        return
+    from plugins.operations import search_lessons
     item, = search_lessons.catalog(store)["items"]
     if stage == "drift":
         trial = verify_restore(store, item)
@@ -96,9 +127,6 @@ def inspect(repo, stage):
     expected = dict(path="/ja/community/posts/find", layout="posts-list", parameter="q") if collection else (
         dict(path="/ja/find", layout="region-list", parameter="q"))
     enforce(item["template"]["rule"] == expected, "识别范围不符")
-    record, = store.objects("source")
-    enforce(record["url"] == "https://classroom.invalid" + detail and record["title"] == "公开资料 public"
-            and record["text"] == "本机模拟文章，用于核对在手机和网页共享信息之前的确认步骤。", "保存了错误的原文")
     with store.connection() as db:
         enforce(not db.execute("SELECT 1 FROM directory.account_leases WHERE command_id LIKE 'lesson-%'").fetchone(),
                 "教学已结束但仍持有搜索许可")
@@ -108,7 +136,20 @@ def inspect(repo, stage):
         enforce(not db.execute("SELECT 1 FROM commands WHERE kind!='account'").fetchone(), "生成额外命令")
     if Path("test-trial").exists():
         verify_attribution(store)
+    if stage == "linked":
+        verify_phone(store, record, item)
     print(f"packaged storage verified: {count} trials, two passes, one source, one charge, no write permit")
+
+
+def verify_phone(store, record, item):
+    from plugins.operations import source_library
+    phone = source_library.detail(store, record["id"])["phone_links"]
+    enforce((phone["shares"], phone["devices"]) == (1, 1), "重放不应增加份数")
+    with store.connection() as db:
+        row, = db.execute("""SELECT r.source_id,r.site,l.route,l.phone,l.sequence FROM directory.phone_article_refs r
+                             JOIN directory.phone_article_labels l ON r.id=l.id WHERE r.withdrawn=0""")
+        enforce(tuple(row) == (record["id"], item["site"], "ja/community/posts", 1, 1), "关联到了其他文章或栏目")
+    print("packaged storage verified: one phone receipt, same site, collection, and approved source after restart")
 
 
 def verify_attribution(store):
@@ -152,10 +193,14 @@ if __name__ == "__main__":
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--app", type=Path, required=True)
+        parser.add_argument("--legacy-app", type=Path, help="Reopen this exact article with the original v0.3.0 runtime")
         parser.add_argument("--built-from")
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--drift", action="store_true", help="Exercise layout drift, rule replacement and rollback")
         parser.add_argument("--collection-articles", action="store_true", help="Choose posts from a nested public search")
+        parser.add_argument("--adb", type=Path)
+        parser.add_argument("--apk", type=Path)
+        parser.add_argument("--simulate-focus", action="store_true")
         parser.add_argument("--loading", action="store_true", help="Verify a stuck result and a delayed replacement")
         parser.add_argument("--trial", action="store_true", help="Compare synthetic trial text, author and date in the packaged webview")
         with TemporaryDirectory(prefix="operations-upgrade-") as folder:

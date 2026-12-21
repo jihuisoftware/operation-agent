@@ -265,6 +265,19 @@ node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-to
 
 两条命令都可加 `--editor`。需要本机 Chrome。脚本从临时业务的真实接口取回原稿、素材和建议，使用断网的 Chrome 运行桌面 Tiptap 编辑器、建议面板和提交选项。桌面外壳控件与状态读取使用测试适配。检查点击定位前滚动位置不变，点击后选中对应文字并滚到编辑区，且没有写入、自动保存或外部请求。再核对更新按钮初始禁用，勾选后由浏览器返回建议版本供本机测试进程交审。省略 `--editor` 时由脚本直接传回建议版本。
 
+### 用打包版桌面核对手机文章
+
+按上文启动专用模拟器 `OPLessonATD`，只在该模拟器安装第 10 版收件 APK。使用[配套预览包](../../../docs/architecture/05-acceptance.md#v040-栏目教学与手机文章预览)留存的同一份 `share.apk`，重新编译的测试包签名不同。设置 `NEW_APP`、`OLD_APP`、`INBOX` 为验签后的新应用、原始 v0.3.0 应用及 APK 的绝对路径。
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from 3e7c0b0f8e7a8843771e1d965288fc9059a08d88 \
+  --desktop-node "$(node -p 'process.execPath')" --collection-articles --loading --trial \
+  --adb "$ANDROID_HOME/platform-tools/adb" --apk "$INBOX" --simulate-focus --legacy-app "$OLD_APP"
+```
+
+首次启动在隔离网页上完成栏目搜索和正文教学。重启后核对 Android 分享的同编号论坛文章，桌面应拒绝并断开。重新连接并再次验证 APK，接收社区文章，再核对一次。要求只有一条手机线索、一份原文和一次资料扣费，旧版和新版运行时都能读回原文。不要同时选择 `--drift`，回退规则将清除正文验证。USB 枚举、窗口焦点、系统确认和网页数据由测试脚本提供，未接入真实平台。
+
 ### 用打包版桌面核对手机回复
 
 在隔离环境启动本页的 `OPLessonATD`，安装[本地联测预览](../../../docs/architecture/05-acceptance.md#v040-手机回复联测预览)中的第 9 版 `share.apk`。设置 `APK` 为这份文件的绝对路径，`NEW_APP` 为已验签的 ZIP 解压应用。使用 Node 22 和项目测试解释器，在仓库根目录运行。

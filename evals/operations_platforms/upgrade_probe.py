@@ -193,6 +193,8 @@ def exercise(stage, base):
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(Path.cwd().resolve()), "数据目录不在临时业务空间中")
     if stage == "seed":
+        if "--desktop-window" in sys.argv[3:]:
+            Path("lesson-directory").write_text(str(directory.path.relative_to(Path.cwd())))
         seed(directory.store())
     expected = json.loads(Path("expected.json").read_text())
     store = directory.store(expected["business"], expected["topic"])

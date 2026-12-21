@@ -9,7 +9,7 @@ import {expect} from '@playwright/test'
 import {emulator} from './android-lab/emulator.mjs'
 import {shareComment} from './android-lab/share-comment.mjs'
 import {deviceChecks,servePhone} from './package-phone.mjs'
-import {act,installPrompts} from './package-transfer.mjs'
+import {act,connect,installPrompts} from './package-transfer.mjs'
 
 const active = 'org.operations.inbox'
 const draft = 'content://org.operations.inbox.reference/draft'
@@ -90,17 +90,6 @@ async function transport(phone) {
     return phone.runner(args,signal,4 * 1024 * 1024)
   }
   return servePhone(forward,events)
-}
-
-async function connect(window) {
-  await window.locator('[data-tour="sidebar-nav-operations:accounts-nav"]').click({timeout:15000})
-  await act(window,'连接手机')
-  const panel = window.getByRole('dialog')
-  await act(panel,'检查 USB 设备')
-  await expect(panel).toContainText('TestPhone')
-  await act(panel,'只读连接')
-  await expect(panel).toContainText('已只读连接',{timeout:15000})
-  return panel
 }
 
 async function original(window) {

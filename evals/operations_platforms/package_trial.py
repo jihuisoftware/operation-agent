@@ -13,6 +13,7 @@ from upgrade_probe import offline
 
 INBOX = "999e45a74abb93fca0f5beaa370073afb2fe3e34174dcf9638025ed648b6f1bb"
 INBOX9 = "b02a64cd166674200dfcbd1358d8607c9f6b11d9cc29a4aa5a50c710a095e47e"
+INBOX10 = "aad4965f6e70f2b328b05eb393672169d840d875027ef0853938268e3104a556"
 COMPOSER = "07a3018678e912346f6c9d18be0f65005591b186e4c1c82d1b42c9dc1b68fb89"
 URL = "https://reading.example.org/"
 
@@ -78,22 +79,27 @@ def inspect(repo, stage):
     print("independent packaged check:", stage, "no external action, metric or permit", flush=True)
 
 
+def prepare_inbox(root, node, apk, allowed):
+    enforce(sha256(apk.read_bytes()).hexdigest() in allowed, "请选择对应演练的已核验收件 APK")
+    lab = Path(os.environ["ANDROID_AVD_HOME"]).resolve(strict=True).parent
+    console = Path(os.environ["HOME"]).resolve(strict=True)
+    enforce(console == lab / "user" and (lab / "avds/OPLessonATD.avd/config.ini").is_file(), "需要专用模拟器")
+    install_transport(root, node, "package-lesson-device.cjs")
+    return console
+
+
 def run(root, args):
     app = args.app.resolve(strict=True)
     env = isolated_profile(root)
     commit = build_commit(app, args.built_from)
     python, repo, variables = interpreter(app, commit, env)
     node = args.desktop_node.resolve(strict=True)
-    allowed = (INBOX9,) if args.reply_check else (INBOX, INBOX9)
-    enforce(sha256(args.apk.read_bytes()).hexdigest() in allowed, "请选择对应演练的已核验收件 APK")
+    allowed = (INBOX9, INBOX10) if args.reply_check else (INBOX, INBOX9, INBOX10)
     if args.reply_check:
         enforce(not args.interrupt and not args.composer, "回复核对无需试稿箱和样稿交接参数")
     else:
         enforce(args.composer and sha256(args.composer.read_bytes()).hexdigest() == COMPOSER, "只接受已核验的离线试稿箱")
-    lab = Path(os.environ["ANDROID_AVD_HOME"]).resolve(strict=True).parent
-    console = Path(os.environ["HOME"]).resolve(strict=True)
-    enforce(console == lab / "user" and (lab / "avds/OPLessonATD.avd/config.ini").is_file(), "需要专用模拟器")
-    install_transport(root, node, "package-lesson-device.cjs")
+    console = prepare_inbox(root, node, args.apk, allowed)
     probe = [*python, "-B", Path(__file__).resolve(), "--probe", repo]
     subprocess.run([*probe, "seed-reply" if args.reply_check else "setup"], cwd=root, env=variables, check=True, timeout=90)
     window = [node, Path(__file__).with_name("package-window.mjs").resolve(), app, commit, "return",

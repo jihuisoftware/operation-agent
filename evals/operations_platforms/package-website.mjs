@@ -80,13 +80,27 @@ function button(area, name) {
 }
 
 async function open(window) {
+  await window.bringToFront()
   await window.locator('[data-tour="sidebar-nav-operations:accounts-nav"]').click({ timeout: 15000 })
   await button(window, '添加平台').click({ timeout: 15000 })
   const dialog = window.getByRole('dialog')
   await dialog.getByLabel('平台名称或网址').fill(origin + '/')
   await dialog.getByLabel('显示名称').fill('教学站')
-  await button(dialog, '确认添加').click()
-  await button(window, '教学站打开／登录').click({ timeout: 15000 })
+  await expect(dialog.getByLabel('显示名称')).toHaveValue('教学站')
+  const submit = button(dialog, '确认添加')
+  await expect(submit).toBeEnabled()
+  await submit.focus()
+  await expect(submit).toBeFocused()
+  await submit.press('Enter')
+  try {
+    await expect(dialog).toBeHidden({timeout: 15000})
+    await button(window, '教学站打开／登录').click({timeout: 15000})
+  } catch (error) {
+    console.error('site registration', await dialog.getByRole('button').allTextContents(),
+      (await window.getByRole('alert').allTextContents()).join(' ').slice(-180),
+      await window.getByRole('button', {name: /打开／登录/}).count())
+    throw error
+  }
   const area = window.getByRole('region', { name: '教学站页面' })
   await expect(area).toBeVisible({ timeout: 15000 })
   return area
@@ -122,6 +136,29 @@ export async function initialObservation() {
   try {
     const probe = db.prepare("SELECT count(*) AS n FROM account_logins WHERE platform='xiaohongshu'")
     await expect.poll(() => probe.get().n, { timeout: 30000 }).toBe(1)
+  } finally {
+    db.close()
+  }
+}
+
+export async function waitForRelease(stage) {
+  // Let the real worker finish any foreground lease before closing the
+  // application. Never delete a lease to make the next version's probe pass.
+  const db = await lessonDatabase()
+  try {
+    const leases = db.prepare('SELECT count(*) AS n FROM account_leases WHERE expires > unixepoch()')
+    let idleSince = null
+    let occupied = false
+    await expect.poll(() => {
+      if (leases.get().n) {
+        occupied = true
+        idleSince = null
+        return false
+      }
+      idleSince ??= Date.now()
+      return Date.now() - idleSince >= 2500
+    }, { timeout: 65000, intervals: [250] }).toBe(true)
+    console.log(stage, 'account free before closing packaged window, observed lease:', occupied)
   } finally {
     db.close()
   }

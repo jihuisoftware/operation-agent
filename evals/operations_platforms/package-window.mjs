@@ -43,7 +43,7 @@ const env = {
   HERMES_DISABLE_LAZY_INSTALLS: '1', UV_OFFLINE: '1', npm_config_offline: 'true',
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1'
 }
-if (['--phone-transfer', '--phone-lesson', '--phone-trial','--phone-reply'].some(flag => process.argv.includes(flag))) {
+if (['--phone-transfer', '--phone-lesson', '--phone-trial','--phone-reply','--phone-article'].some(flag => process.argv.includes(flag))) {
   env.ANDROID_HOME = path.join(home, 'Library/Android/sdk')
   assert.equal(await realpath(path.join(env.ANDROID_HOME, 'platform-tools/adb')), path.join(env.ANDROID_HOME, 'platform-tools/adb'))
 }
@@ -228,6 +228,11 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (process.argv.includes('--phone-article')) {
+      const { exercise } = await import('./package-article.mjs')
+      await exercise(instance, window, home)
+      return
+    }
     if (reply) {
       await reply.exercise(instance, window, home, site)
       return
@@ -265,6 +270,11 @@ async function inspect(instance, previous) {
     }
     if (stage !== 'seed' && process.argv.includes('--draft-sources')) await checkDraft(window)
     if (stage === 'return' && process.argv.includes('--teaching-retention')) await checkPendingTopic(window)
+    if (['seed', 'upgrade'].includes(stage) && process.argv.includes('--shortcut-privacy') &&
+        process.argv.includes('--region-articles')) {
+      const {waitForRelease} = await import('./package-website.mjs')
+      await waitForRelease(stage)
+    }
   } catch (error) {
     console.error(stage, 'packaged operations screen unavailable')
     throw error

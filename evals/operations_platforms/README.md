@@ -217,6 +217,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 ## 在 Mac 安装包内完成网站教学
 
+[栏目教学本地预览包](../../docs/architecture/05-acceptance.md#v040-栏目教学与手机文章预览)支持从相对路径识别搜索入口。在已验签的新旧 ZIP 解压应用之间进行以下演练。将 `NEW_APP` 指向当前包，`OLD_APP` 指向原始提交 `1992246c0c` 构建的 v0.3.0 应用。使用 Node 22 和项目测试 Python。
+
+```sh
+BUILD=3e7c0b0f8e7a8843771e1d965288fc9059a08d88
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/package_website.py \
+  --app "$NEW_APP" --built-from "$BUILD" --desktop-node "$(node -p 'process.execPath')" \
+  --collection-articles --loading --trial --drift --legacy-app "$OLD_APP"
+```
+
+首次探索必须等取消回执并重新核对当前窗口，选择「帖子」前不能出现确认步骤。试跑包含重复、空结果和加载超时。调换栏目次序后只应取到四个帖子。确认原文后换版、回退，旧步骤应以零次试跑恢复。可选的 `--legacy-app` 用旧版包内运行时只读核对同一份正文的地址、编号和内容，再由新版复查。另见[从包内重启接收手机文章](android-lab/README.md#用打包版桌面核对手机文章)。
+
 对[手机交接与网页复核预览包](../../docs/architecture/05-acceptance.md#v040-手机交接与网页复核预览)，还可叠加试运营登记、署名和日期核对。将 `NEW_APP` 指向已在本机验签的 ZIP 解压应用。
 
 ```sh
@@ -425,6 +436,8 @@ codesign --verify --deep --strict "$NEW_APP"
 旧版先创建合成主题。之后每次切换都先启动目标包，退出窗口后再用同一版本的独立进程核对记录。渲染器和后台均在临时目录中使用独立用户数据，关闭系统协议注册，使用测试钥匙串和仅放行本地连接的代理设置。每次启动前和退出后均停止该临时配置的网关。演练检查可执行文件、用户目录、包内后台启动记录、原主题和实际加载后的计划内容。四轮通过时 `desktop_windows` 和 `gateway_starts` 均为 4。此项不验证覆盖安装、系统重启或登录凭据迁移。
 
 同时选择 `--shortcut-privacy` 和 `--region-articles` 时，首次升级会用包内接口在修复后的入口上登记一组分区规则。回退原版再升级后，窗口进入「搜索技能」，核对日语搜索路径、结果范围和正文状态，停用该技能并重新打开目录。必须看到「恢复此技能」，正文随搜索暂停，独立进程核对原站点编号、停用状态与两次验证记录。未启动窗口时，程序只核对已保存的规则，不主动停用。
+
+组合演练在初始窗口和首次升级窗口退出前观察账号占用表，持续 2.5 秒无有效占用才关闭。遇到占用时保持真实窗口运行，最多等待 65 秒。超时会停止演练，不改写租约。
 
 ## 业务备份中断与旧版读取
 
