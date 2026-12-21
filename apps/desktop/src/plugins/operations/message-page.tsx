@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router'
 import { ActionManager } from './management'
 import { type BatchOperation, MessageBatchActions } from './message-batch-actions'
 import { type FlowState, MessageReview, type Proposal, reviewStates } from './message-review'
-import { type Observation, ObservationList, PhoneObservations, PhoneReply, type PhoneReplyOffer, recordPhoneReply } from './phone-observations'
+import { type Observation, ObservationList, PhoneObservations, PhoneReply, type PhoneReplyOffer, type PhoneReplyRequest, recordPhoneReply } from './phone-observations'
 import { PlatformAppIcon } from './platform-app-icon'
 import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
 import { SourcePagination } from './source-pagination'
@@ -320,6 +320,10 @@ function statusFilter(value: string | null) {
 }
 
 function messageStatus(row: Message) {
+  if (row.state === 'phone_assigned') {return '手机处理中'}
+
+  if (row.state === 'phone_returned') {return '手机已交还'}
+
   if (row.platform === 'weibo') {return '仅接收'}
 
   if (row.kind === 'reaction') {return ''}
@@ -338,7 +342,7 @@ function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; chang
   const working = row.state === 'working'
 
   const takeover = !row.read_only && row.kind === 'reply' &&
-    ['manual','auto','review_generate','review_pending','review_approved','working','needs_answer','follow_up'].includes(row.state)
+    ['manual','auto','review_generate','review_pending','review_approved','working','needs_answer','follow_up','phone_returned'].includes(row.state)
 
   return <>
     {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} handover={row.phone_recheck || row.web_recheck}
@@ -370,14 +374,16 @@ interface NotificationActionsProps {
   row: Message
   ctx: PluginContext
   busy: boolean
-  change: (operation: string, reply?: string) => Promise<void>
+  change: (operation: string | PhoneReplyRequest, reply?: string) => Promise<void>
 }
 
 function NotificationActions({row,ctx,busy,change}: NotificationActionsProps) {
   return <>
     <ObservationList items={row.observations} />
+    {(row.state === 'phone_assigned' || row.history?.some(h => h.event === 'phone_reply')) &&
+      <p className="text-xs text-muted-foreground">迁移核对编号 · {row.id.slice(0, 16)}</p>}
     {row.phone_reply && !row.read_only && <PhoneReply account={row.account} busy={busy}
-      confirm={() => void change('phone_reply')} key={row.phone_reply.review} offer={row.phone_reply} text={row.text}/>}
+      confirm={request => void change(request)} key={row.phone_reply.review} offer={row.phone_reply} text={row.text}/>}
     {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
     {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
     {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
@@ -425,15 +431,15 @@ function MessageDetail({
     return () => controller.abort()
   }, [ctx, id, revision])
 
-  const change = async (operation: string, reply?:string) => {
+  const change = async (operation: string | PhoneReplyRequest, reply?:string) => {
     if (!row || busy) {return}
     const request = new AbortController()
     pending.current = request
     setBusy(true)
 
     try {
-      if (operation === 'phone_reply') {
-        await recordPhoneReply(ctx, row.id, row.phone_reply)
+      if (typeof operation !== 'string') {
+        await recordPhoneReply(ctx, row.id, operation)
 
         if (!request.signal.aborted) { setRecord(undefined) }
       } else {
@@ -449,7 +455,7 @@ function MessageDetail({
     } catch (e) {
       if (request.signal.aborted) {return}
 
-      if (operation === 'phone_reply') {
+      if (typeof operation !== 'string') {
         setRecord(undefined)
         setError('手机回复登记结果未确认，请重新读取原消息，勿重复回复。')
       } else {setError(String(e))}
@@ -483,7 +489,8 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
+                      { phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
+                        phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
                         string
                       >

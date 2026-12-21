@@ -134,6 +134,51 @@ it.each([true, false])('records a phone reply only after checking the original c
   expect(screen.queryByRole('button', {name:'登记手机已回复'})).toBeNull()
 })
 
+it('assigns one exact phone and requires another confirmation before returning to the web', async () => {
+  const first = {phone:1,sequence:7,review:'first'}
+  const second = {phone:2,sequence:8,review:'second'}
+  const writes: unknown[] = []
+  let state = 'review_approved'
+
+  const row = () => ({
+    id:'native', platform:'xiaohongshu', kind:'reply', target:'abc', account:'shop', text:'几号上新？',
+    revision:state, state, created:entry.received,
+    flow_state:state === 'review_approved' ? 'execute' : state === 'phone_assigned' ? 'tracking' : 'generate',
+    phone_reply: { post:'post123', comment:'abc', review:'done-' + state,
+      ...(state === 'phone_assigned' ? {assigned:{...second,review:'release'}} : {choices:[first,second]}) }
+  })
+
+  const rest = vi.fn(async (path:string, request?:{method?:string; body?:{action:string}}) => {
+    if (request?.method === 'POST') {
+      writes.push([path,request.body])
+      state = request.body?.action === 'assign_reply' ? 'phone_assigned' : 'phone_returned'
+
+      return {state,message:'native'}
+    }
+
+    return path === '/messages/native' ? row() : {total:1,items:[row()],next:null}
+  })
+
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages&source=reply&record=native']}>
+    <MessagePage ctx={{rest,storage:{get:() => null}} as unknown as PluginContext} /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'交给手机 2 回复'}))
+  expect(screen.getByRole('dialog').textContent).toContain('线索 8')
+  fireEvent.click(screen.getByRole('button',{name:'取消'}))
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button',{name:'交给手机 2 回复'}))
+  fireEvent.click(screen.getByRole('button',{name:'确认交给手机 2'}))
+  fireEvent.click(await screen.findByRole('button',{name:'确认未发并交还网页'}))
+  expect(screen.queryByRole('button',{name:'立刻执行'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'交给手机 1 回复'})).toBeNull()
+  expect(screen.getByRole('dialog').textContent).toContain('手机 2')
+  fireEvent.click(screen.getByRole('button',{name:'确认已核实未回复'}))
+  await screen.findByRole('button',{name:'生成 AI 方案'})
+  expect(writes).toEqual([
+    ['/messages/phone-observations',{action:'assign_reply',message:'native',review:'second'}],
+    ['/messages/phone-observations',{action:'return_reply',message:'native',review:'release'}]
+  ])
+})
+
 it('shows the same reported phone reply on both linked leads', async () => {
   const items = [1, 2].map(phone => ({ ...entry, id:String(phone), state:'linked', comment:'123', message:'comment',
     phone, sequence:phone, reply_state:'phone' }))

@@ -4,7 +4,7 @@ import json
 
 from .message_storage import initialize, message_id, owner, table
 from .policy import now_iso
-from . import shared_inbox
+from . import phone_replies, shared_inbox
 
 KINDS = ("reply", "dm", "follow")
 STATE = """CASE WHEN status!='action' THEN status
@@ -13,7 +13,8 @@ STATE = """CASE WHEN status!='action' THEN status
  WHEN delivery IN ('queued','executing') THEN 'sending'
  WHEN delivery IN ('unknown','submitted') OR delivery IS NULL THEN 'verify'
  ELSE 'manual' END"""
-STATES = ("auto", "manual", "working", "sending", "verify", "replied", "handled", "archived", "followed", "ignored")
+STATES = ("auto", "manual", "working", "phone_assigned", "phone_returned", "sending", "verify",
+          "replied", "handled", "archived", "followed", "ignored")
 
 
 class Conflict(ValueError):
@@ -263,7 +264,7 @@ def filters(kind, state, platform=""):
         where.append("(" + DISPLAY + ")=?")
         args.append(state[5:])
     elif state == "attention":
-        where.append("state IN ('manual','working')")
+        where.append("state IN ('manual','working','phone_assigned','phone_returned')")
     elif state:
         where.append("state=?")
         args.append(state)
@@ -372,7 +373,7 @@ def detail(store, ident, *, account_view=False):
             return result
         if store.workspace and row["kind"] == "reply":
             result["observations"] = shared_inbox.sources(db, row)
-            offer = shared_inbox.reply_offer(store, db, row, result["observations"])
+            offer = phone_replies.offer(store, db, row, result["observations"])
             if offer:
                 result["phone_reply"] = offer
         if row['kind'] == 'follow':
@@ -443,7 +444,7 @@ def inbox_records(store, day=None, limit=None):
         ).fetchall()
     result = [{**json.loads(r["data"]), "id": r["id"], "created": r["created"]} for r in others]
     for row in rows:
-        state = "needs_review" if row["state"] in ("manual", "working") else row["state"]
+        state = "needs_review" if row["state"] in ("manual", "working", "phone_assigned", "phone_returned") else row["state"]
         result.append(
             {
                 **json.loads(row["item"]),

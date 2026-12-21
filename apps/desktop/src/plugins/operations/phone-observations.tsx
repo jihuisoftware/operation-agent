@@ -27,7 +27,8 @@ const labels = {
 
 interface Reference extends PhoneLabel {
   comparison?: Comparison
-  reply_state?: 'phone' | 'done' | 'check'
+  reply_state?: 'phone' | 'done' | 'check' | 'assigned'
+  reply_phone?: number
   id: string
   message?: string
   post: string
@@ -123,6 +124,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
           <p>{item.comparison?.comment ? '缺少评论编号' : labels[item.state]} · {label(item)} · {formatTimestamp(item.received)}</p>
           <p className="text-xs text-muted-foreground">笔记 {item.post} · 评论 {item.comment || '未提供'}</p>
           {item.reply_state && <p className="text-xs">{{
+            assigned: `手机 ${item.reply_phone} 正在处理 · 网页已暂停此条通知`,
             phone: '已登记手机回复 · 原通知已办结', done: '原通知已处理', check: '已有处理记录，请先核对原消息'
           }[item.reply_state]}</p>}
         </div>
@@ -144,20 +146,35 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
   </details>
 }
 
+interface ReplyDevice {
+  phone: number
+  sequence: number
+  review: string
+}
+
 export interface PhoneReplyOffer {
   post: string
   comment: string
   review: string
+  choices?: ReplyDevice[]
+  assigned?: ReplyDevice
 }
 
-export async function recordPhoneReply(ctx: PluginContext, message: string, offer?: PhoneReplyOffer) {
-  if (!offer?.review) { throw new Error('请重新读取原消息') }
+const outcomes = {record_reply: 'handled', assign_reply: 'phone_assigned', return_reply: 'phone_returned'}
+
+export interface PhoneReplyRequest {
+  action: keyof typeof outcomes
+  review: string
+}
+
+export async function recordPhoneReply(ctx: PluginContext, message: string, request: PhoneReplyRequest) {
+  if (!request.review) { throw new Error('请重新读取原消息') }
 
   const result = await ctx.rest<{state: string; message: string}>('/messages/phone-observations', {
-    method: 'POST', body: { action: 'record_reply', message, review: offer.review }
+    method: 'POST', body: { action: request.action, message, review: request.review }
   })
 
-  if (result?.state !== 'handled' || result.message !== message) { throw new Error('未确认登记') }
+  if (result?.state !== outcomes[request.action] || result.message !== message) { throw new Error('未确认登记') }
 }
 
 interface PhoneReplyProps {
@@ -165,18 +182,31 @@ interface PhoneReplyProps {
   text: string
   offer: PhoneReplyOffer
   busy: boolean
-  confirm: () => void
+  confirm: (request: PhoneReplyRequest) => void
 }
 
 export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyProps) {
-  const [open, setOpen] = useState(false)
+  const [choice, setChoice] = useState<{request: PhoneReplyRequest; label: string; title: string; note: string}>()
+  const assigned = offer.assigned
+  const target = `账号 ${account} · 笔记 ${offer.post} · 原评论 ${offer.comment}「${text}」。`
 
-  return <>
-    <Button disabled={busy} onClick={() => setOpen(true)} size="sm" variant="outline">登记手机已回复</Button>
-    {open && <ConfirmDialog confirmLabel="确认已回复并办结" description={`请先在手机核实账号 ${account} 的回复已出现在笔记 ${offer.post} 下。原评论 ${offer.comment}「${text}」。确认后本地办结，网页不再执行这条通知的方案，也不会代发回复。结果不确定时请取消。`} dismissOnConfirm
-      onClose={() => setOpen(false)} onConfirm={confirm} open
-      title="已用手机回复这条评论？" />}
-  </>
+  return <div className="flex flex-wrap items-center gap-2">
+    {assigned && <p className="basis-full text-sm">{label(assigned)} 已接手。请在原手机核对结果，不确定时保留接手状态。</p>}
+    {!assigned && offer.choices?.map(item => <Button disabled={busy} key={item.sequence} onClick={() => setChoice({
+      request:{action:'assign_reply',review:item.review}, label:`确认交给手机 ${item.phone}`, title:`由手机 ${item.phone} 人工回复？`,
+      note:`${label(item)}。确认成功后网页会停止执行这条通知的方案。请等电脑显示已接手，再去手机操作。不会自动发消息或传送文字。`
+    })} size="sm" variant="outline">交给手机 {item.phone} 回复</Button>)}
+    <Button disabled={busy} onClick={() => setChoice({
+      request:{action:'record_reply',review:offer.review}, label:'确认已回复并办结', title:'已用手机回复这条评论？',
+      note:'请先在手机核实回复已出现。确认后本地办结，网页不再执行这条通知的方案，也不会代发回复。结果不确定时请取消。'
+    })} size="sm" variant="outline">登记手机已回复</Button>
+    {assigned && <Button disabled={busy} onClick={() => setChoice({
+      request:{action:'return_reply',review:assigned.review}, label:'确认已核实未回复', title:'交还网页重新审核？',
+      note:`请核实手机 ${assigned.phone} 已停止处理，平台没有发出或等待发送的回复。原方案作废，交还后请重新生成并审核。结果不确定时请取消。`
+    })} size="sm" variant="ghost">确认未发并交还网页</Button>}
+    {choice && <ConfirmDialog confirmLabel={choice.label} description={target + choice.note} dismissOnConfirm
+      onClose={() => setChoice(undefined)} onConfirm={() => confirm(choice.request)} open title={choice.title} />}
+  </div>
 }
 
 export function ObservationList({ items }: { items?: Observation[] }) {

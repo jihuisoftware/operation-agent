@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import comment_comparison, comment_labels, phone_review
+from . import comment_comparison, comment_labels, phone_replies, phone_review
 from .policy import now_iso
 
 SCHEMA = """
@@ -142,7 +142,8 @@ def _view(db, row, *, handling=False):
     if not row["native"]:
         return result
     identity = message_id(row["slot"], row["principal"], "reply", row["native"])
-    match = db.execute("""SELECT e.post,m.status,m.action_id,json_extract(m.history,'$[#-1].event') AS event
+    match = db.execute("""SELECT e.post,m.status,m.action_id,json_extract(m.history,'$[#-1].event') AS event,
+                              json_extract(m.history,'$[#-1].phone') AS assigned
                        FROM directory.web_comment_evidence e
                        JOIN directory.inbound_messages m ON m.id=e.message
                        WHERE e.message=? AND e.native=? AND m.topic=? AND m.kind='reply'
@@ -156,48 +157,11 @@ def _view(db, row, *, handling=False):
         result.update(state="linked", message=identity)
         if handling and match["status"] == "handled":
             result["reply_state"] = "phone" if match["event"] == "phone_reply" else "done"
+        elif handling and match["status"] == "phone_assigned":
+            result.update(reply_state="assigned", reply_phone=match["assigned"])
         elif handling and (match["action_id"] or match["status"] in ("review_queued", "review_verify")):
             result["reply_state"] = "check"
     return result
-
-
-def reply_offer(store, db, row, observations):
-    from . import web_control
-
-    # Only a native web comment can be closed. A hand-matched hint is not a source.
-    if (row["kind"] != "reply" or row["action_id"] or row["phone_recheck"]
-            or row["status"] not in ("auto", "manual", "working", "review_generate", "review_pending",
-                                     "review_approved", "needs_answer")
-            or not any(item["surface"] == "android" for item in observations)):
-        return None
-    try:
-        topic, slot, principal, version = _live_owner(store, db)
-    except ValueError:
-        return None
-    if (row["topic"], row["slot"], row["account"]) != (topic, slot, principal):
-        return None
-    evidence = db.execute("SELECT post,native FROM directory.web_comment_evidence WHERE message=?",
-                          (row["id"],)).fetchone()
-    if not evidence or evidence["native"] != row["target"] or not json.loads(row["item"]).get("text"):
-        return None
-    review = phone_review.stamp(store, db, "phone-reply", principal, version, web_control.revision(store, db),
-                                row["id"], row["revision"], row["status"], row["item"], *evidence, observations)
-    return {"post": evidence["post"], "comment": evidence["native"], "review": review}
-
-
-def _record_reply(store, db, body):
-    from . import message_review, messages
-
-    if set(body) != {"action", "message", "review"} or not isinstance(body["message"], str):
-        raise ValueError("请在网页原通知核对手机回复")
-    row = messages.lookup(store, db, body["message"])
-    offer = reply_offer(store, db, row, sources(db, row))
-    if not offer:
-        raise ValueError("原通知已变化或需要核验，请刷新并核对平台结果")
-    phone_review.require(body, offer["review"])
-    reason = "用户登记已在手机回复，原通知已办结，未核验平台结果"
-    message_review.update(store, db, row, "handled", {"event": "phone_reply", "actor": "operator"}, reason)
-    return {"state": "handled", "message": row["id"]}
 
 
 def _withdraw(store, db, body):
@@ -226,8 +190,8 @@ def handle(store, body):
         initialize(store)
     with store.connection() as db:
         db.execute("BEGIN" if action in ("receipt", "compare_options") else "BEGIN IMMEDIATE")
-        if action == "record_reply":
-            return _record_reply(store, db, body)
+        if action in phone_replies.ACTIONS:
+            return phone_replies.handle(store, db, body)
         if action in comment_comparison.ACTIONS:
             if action == "clear_comparison":
                 keys, _ = _owner(store, db)

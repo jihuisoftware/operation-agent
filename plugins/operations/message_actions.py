@@ -39,7 +39,7 @@ def change(store, ident, body):
                 raise Conflict("业务或私信账号已变化，请刷新")
         allowed = {"manual", "working", "auto"}
         if operation == "take":
-            allowed.update(("review_pending","review_generate","review_approved","needs_answer","follow_up"))
+            allowed.update(("review_pending","review_generate","review_approved","needs_answer","follow_up","phone_returned"))
         if operation == "handle":
             allowed.add("follow_up")
         if present(row)["revision"] != revision or row["state"] not in allowed:

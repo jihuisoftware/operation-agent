@@ -38,7 +38,8 @@ def pending_messages(db, scope):
         return []
     rows = db.execute(
         """SELECT id,kind,reason,status,history FROM directory.inbound_messages
-                       WHERE topic=? AND status IN ('needs_answer','working','follow_up') AND kind IN ('reply','zhihu:reply')
+                       WHERE topic=? AND status IN ('needs_answer','working','follow_up','phone_assigned','phone_returned')
+                       AND kind IN ('reply','zhihu:reply')
                        ORDER BY updated DESC LIMIT 30""",
         (scope["id"],),
     )
@@ -59,7 +60,7 @@ def pending_messages(db, scope):
                 "business_id": scope["business_id"],
                 "status": row["status"],
                 "topic": scope["name"],
-                "detail": last.get("question") or row["reason"],
+                "detail": row["reason"] if row["status"].startswith("phone_") else last.get("question") or row["reason"],
             }
         )
     return pending

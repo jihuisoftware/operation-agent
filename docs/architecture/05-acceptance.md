@@ -167,6 +167,12 @@ T07 的[双机演练](../../evals/operations_platforms/android-lab/README.md#手
 
 [后台测试](../../tests/plugins/test_operations_phone_replies.py)覆盖并发登记、失效审批、原消息编辑、切换主题、来源变更、接管、排队和未知结果。[桌面测试](../../apps/desktop/src/plugins/operations/phone-observations.test.tsx)验证确认、取消、关联状态及登记响应中断后只读查询。桌面和两台模拟器分开验证，模拟器使用合成 USB 枚举、窗口焦点、原生确认及网页通知。登记表示用户确认，不证明手机已向第三方平台发送。
 
+### 评论分工、交还与迁移
+
+T01、T07 和 T15 的[后台用例](../../tests/plugins/test_operations_phone_assignment.py)检查两部手机竞争、手机与网页同时操作、交还后授权问答重审、清空来源、重新打开业务、同账号其他位置及迁移恢复。确认接手后旧审批无效，计划跟进仍可打开原通知。明确交还后不自动执行。已办结与待核对的手机回复均保留对应的防重记录。
+
+[两轮双机演练](../../evals/operations_platforms/android-lab/README.md#手机回复登记与网页防重)使用两台 Android 11 模拟器和第 7 版收件应用。首次接手、拒绝竞争、核实未发、交还和改派均符合预期。撤回接手手机的来源后保留分工，重新同步仍只登记一次。另一条独立评论在离线页面经审批回复一次。分工与办结由私有接口模拟人工确认，未验证真机、真实回复或自动传送。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

@@ -17,7 +17,7 @@ DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reactio
  WHEN phone_recheck>0 THEN 'verify'
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
  WHEN state='needs_answer' THEN 'question'
- WHEN state IN ('working','follow_up') THEN 'tracking'
+ WHEN state IN ('working','follow_up','phone_assigned') THEN 'tracking'
  WHEN state='review_pending' THEN 'review'
  WHEN state='review_approved' THEN 'execute'
  WHEN state='review_queued' THEN 'executing'
@@ -79,7 +79,7 @@ def display_state(kind, state, action_id):
         return "done"
     if state == "needs_answer":
         return "question"
-    if state in ("working","follow_up"):
+    if state in ("working","follow_up","phone_assigned"):
         return "tracking"
     if state == "review_pending":
         return "review"
@@ -177,7 +177,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
     initialize(store)
     with store.connection() as db:
         row = expected(
-            store, db, ident, revision, ("auto", "manual", "working", "review_generate")
+            store, db, ident, revision, ("auto", "manual", "working", "review_generate", "phone_returned")
         )
         from .conversation_owner import require_agent
         require_agent(store,db,row)
@@ -204,7 +204,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
     if answer and not conflict:
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = expected(store, ident=ident, db=db, revision=revision, statuses=("auto","manual","review_generate"))
+            row = expected(store, ident=ident, db=db, revision=revision, statuses=("auto","manual","review_generate","phone_returned"))
             require_agent(store,db,row)
             if store.policy()[0] != version or faq(store, db, item, policy, row) != answer:
                 raise messages.Conflict('回复依据已变化，请刷新')
@@ -213,7 +213,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
                 raise messages.Conflict('业务已停止')
             proposal = {'actions':['reply'],'reply':answer['statement'],'reason':'使用运营人员授权的问答'}
             update(store,db,row,'review_pending',{'event':'proposal',**proposal,'version':version},proposal['reason'])
-            if draft_only or policy.get('manual_confirmation'):
+            if draft_only or policy.get('manual_confirmation') or row["status"] == "phone_returned":
                 return {"ok": True}
             approved = messages.lookup(store,db,ident)
             update(store,db,approved,'review_approved',{'event':'approved','faq_id':answer['id'],'revision':answer['revision']},proposal['reason'])
@@ -232,7 +232,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
         if thread_note(db,row)['revision']!=note['revision']:
             raise messages.Conflict('跟进记录已变化，请重新生成')
         row = expected(
-            store, db, ident, revision, ("auto", "manual", "working", "review_generate")
+            store, db, ident, revision, ("auto", "manual", "working", "review_generate", "phone_returned")
         )
         require_agent(store,db,row)
         from .business_run import active

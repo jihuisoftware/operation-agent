@@ -90,6 +90,19 @@ def _notifications(db):
             yield _record(row["id"], payload, operation, state, payload.get("day"))
 
 
+def _phone_replies(db, topic):
+    from .phone_replies import target
+
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='inbound_messages'").fetchone():
+        return
+    rows = db.execute("""SELECT id,account,target,status,updated FROM inbound_messages
+                      WHERE topic=? AND kind='reply' AND (status='phone_assigned' OR
+                      (status='handled' AND json_extract(history,'$[#-1].event')='phone_reply'))""", (topic,))
+    for row in rows:
+        state = "pending" if row["status"] == "phone_assigned" else "applied"
+        yield _record(row["id"], target(row), "reply", state, row["updated"])
+
+
 def capture(directory_db, db, scope):
     rows = [dict(row) for row in directory_db.execute(
         "SELECT " + ",".join(FIELDS) + " FROM transfer_effects WHERE business=? AND topic=?",
@@ -99,6 +112,7 @@ def capture(directory_db, db, scope):
         if state:
             rows.append(_record(row["id"], json.loads(row["data"]), row["kind"], state, row["day"]))
     rows.extend(_notifications(db))
+    rows.extend(_phone_replies(directory_db, scope["id"]))
     rows.extend(portable_layouts.capture(db))
     return rows
 

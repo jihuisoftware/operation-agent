@@ -13,6 +13,8 @@ import { lostReceipts } from './lost-receipts.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const reportPhoneReply = process.argv.includes('--phone-reply')
+const assignPhoneReply = process.argv.includes('--assign-reply')
+if (assignPhoneReply) assert.ok(reportPhoneReply, 'Use --phone-reply with --assign-reply')
 if (reportPhoneReply) assert.ok(process.argv.includes('--dual-phone'), 'Use two test phones for the shared reply')
 const active = 'org.operations.inbox'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -175,6 +177,25 @@ function checkLabel(response, row) {
   assert.ok(response.message.includes('手机 ' + row.phone + ' · 线索 ' + row.sequence))
 }
 
+async function assign(path, message, offer, keep, remove) {
+  const send = (action, review, code = 200) => request({ path, body: { action, message, review } }, code)
+  const choice = (current, ref) => current.choices.find(item => item.sequence === ref.sequence && item.phone === ref.phone)
+  const original = () => request({ original: message })
+  await send('assign_reply', choice(offer, keep).review)
+  await send('assign_reply', choice(offer, remove).review, 400)
+  const held = await original()
+  assert.equal(held.phone_reply.assigned.phone, keep.phone)
+  assert.equal(held.flow_state, 'tracking')
+  await send('return_reply', held.phone_reply.assigned.review)
+  const returned = await original()
+  assert.equal(returned.state, 'phone_returned')
+  assert.equal(returned.flow_state, 'generate')
+  await send('assign_reply', choice(returned.phone_reply, remove).review)
+  const linked = (await request({ leads: true })).items
+  assert.deepEqual(linked.map(item => item.reply_phone), [remove.phone, remove.phone])
+  console.log('Competing assignment denied, returned without dispatch, both sources show the new phone')
+}
+
 async function checkPair(scope, ticket, web) {
   const devices = (await invoke('list')).devices
   assert.deepEqual(devices.map(item => item.state), ['occupied', 'device'])
@@ -199,10 +220,14 @@ async function checkPair(scope, ticket, web) {
     assert.equal(linked[1].message, message)
     const { phone_reply: offer } = await request({ original: message })
     assert.equal(offer.comment, 'comment1')
-    const report = { path, body: { action: 'record_reply', message, review: offer.review } }
-    assert.deepEqual(await request(report), { state: 'handled', message })
-    await request(report, 400)
-    assert.deepEqual((await request({ leads: true })).items.map(item => item.reply_state), ['phone', 'phone'])
+    if (assignPhoneReply) {
+      await assign(path, message, offer, keep, remove)
+    } else {
+      const report = { path, body: { action: 'record_reply', message, review: offer.review } }
+      assert.deepEqual(await request(report), { state: 'handled', message })
+      await request(report, 400)
+      assert.deepEqual((await request({ leads: true })).items.map(item => item.reply_state), ['phone', 'phone'])
+    }
   }
   const body = { action: 'withdraw', id: remove.id, review }
   await request({ switch: 'withdraw' })
@@ -219,7 +244,16 @@ async function checkPair(scope, ticket, web) {
   assert.equal(remaining[0].id, keep.id)
   if (reportPhoneReply) {
     await request({ web })
-    assert.equal(remaining[0].reply_state, 'phone')
+    if (assignPhoneReply) {
+      const message = remaining[0].message
+      assert.equal(remaining[0].reply_phone, remove.phone)
+      const { phone_reply: offer } = await request({ original: message })
+      assert.equal(offer.assigned.phone, remove.phone)
+      const report = { path, body: { action: 'record_reply', message, review: offer.review } }
+      assert.deepEqual(await request(report), { state: 'handled', message })
+      await request(report, 400)
+    }
+    assert.equal((await request({ leads: true })).items[0].reply_state, 'phone')
     await request({ closed: remaining[0].message })
     console.log('Two phone sources, one operator report, repeat sync and withdrawal, zero web commands or charges')
   }

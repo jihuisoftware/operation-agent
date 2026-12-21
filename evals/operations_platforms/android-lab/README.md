@@ -139,6 +139,14 @@ node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-to
 
 两台模拟器分别分享同一条完整评论。测试端在原通知模拟人工确认，重复确认须拒绝。两条线索都要显示已登记，撤回第二台线索和重新同步网页后仍保持办结。检查无法重新生成回复方案，命令、许可和回复扣次均为零。另一条独立评论仍在离线页面按审核结果回复一次。手机回复本身由测试输入声明，未操作真实平台。
 
+若要在办结前先分配给一部手机并交还，使用同一环境运行下面的命令。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --phone-reply --assign-reply --switch-review --lose-receipts --compare
+```
+
+第一部手机接手后，另一份旧确认应被拒绝。明确未发后交还网页，确认没有恢复原审批，再指定第二部手机。两条线索需同时显示新分工。撤回接手手机的来源后，仍需在原消息核对结果。测试通过私有接口模拟用户确认分工及回复结果，手机没有收到待发送文字。
+
 ### 评论和计数的登记响应中断
 
 使用上文的两台模拟器和第 4 版收件应用。以下命令都从仓库根目录运行，仅在测试进程内丢弃成功响应。
