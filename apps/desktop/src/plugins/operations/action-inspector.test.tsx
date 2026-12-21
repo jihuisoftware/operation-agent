@@ -22,6 +22,43 @@ const detail = {
   manual_history: [{ id: 'human', actor: '本机操作员', at: '2026-11-01T10:00:00Z', state: 'published', evidence: '人工核对证据', previous_result: { url: 'https://example.org/note' } }]
 }
 
+it.each(['publish', 'comment'])('requires a fresh operator confirmation to stop a lost %s preparation', async kind => {
+  let stopped = false
+
+  const rest = vi.fn(async (path: string, options: {method?: string; body?: unknown}) => {
+    if (options.method === 'POST') {
+      expect(path).toBe('/actions/a/stop-preparation')
+      expect(options.body).toEqual({review: 'original'})
+      stopped = true
+
+      return {result: true}
+    }
+
+    return {...detail, state: stopped ? 'blocked' : 'executing', lost_window: stopped ? null : {fence: 42, review: 'original'},
+      write_attempts: [{ generation: 1, fence: 42, operator_stopped: stopped, permits: [], receipts: [] }]}
+  })
+
+  const refresh = vi.fn(async () => {})
+  render(<ActionInspector ctx={{ rest } as unknown as PluginContext} refresh={refresh} row={{id:'a', kind, state:'executing'}} />)
+  fireEvent.click(await screen.findByRole('button', {name:'结束本次准备'}))
+  expect(screen.getByRole('dialog').textContent).toContain('42')
+  expect(stopped).toBe(false)
+  fireEvent.click(screen.getByRole('button', {name:'确认结束准备'}))
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  await waitFor(() => expect(screen.queryByRole('button', {name:'结束本次准备'})).toBeNull())
+  fireEvent.click(screen.getByText(/提交许可与回执/))
+  expect(screen.getByText(/操作员已结束准备/)).toBeTruthy()
+  expect(screen.queryByText('尚未收到执行回执')).toBeNull()
+})
+
+it('keeps the submission barrier visible without a stop button when the result is uncertain', async () => {
+  const rest = vi.fn(async () => ({...detail, state:'executing', lost_window:{fence:31, review:null}}))
+  render(<ActionInspector ctx={{rest} as unknown as PluginContext} refresh={async () => {}} row={{id:'a', kind:'publish', state:'executing'}} />)
+  await screen.findByText(/无法排除已经提交/)
+  expect(screen.queryByRole('button', {name:'结束本次准备'})).toBeNull()
+  expect(screen.queryByRole('button', {name:'重新发布'})).toBeNull()
+})
+
 it('keeps phone shares separate from web counts and withdraws just the selected share', async () => {
   const observed_at = '2026-12-19T08:20:00Z'
 

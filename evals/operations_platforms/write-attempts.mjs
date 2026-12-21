@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
@@ -214,6 +215,11 @@ async function race(loss, kind = 'publish') {
     const guest = { getURL: () => location.href, isLoadingMainFrame: () => false }
     const execution = new BrowserExecution(command, guest)
     execution.beforeSubmission = async () => journal.phase(command.id, entry.epoch, 'submission_started')
+    if (loss === 'stop-preparation') {
+      await stopPreparation({ command, execution, worker, guest, send, receiver, account, action, kind })
+      execution.finish()
+      return
+    }
     if (kind === 'comment') {
       await commentRace({ command, execution, worker, guest, send, receiver, loss, account })
       execution.finish()
@@ -571,6 +577,53 @@ async function readBack(send, account, firstWorker, expected) {
   }
 }
 
+async function stopPreparation({ command, execution, worker, guest, send, receiver, account, action, kind }) {
+  let denied = false
+  const api = async (path, raw) => {
+    const [status, reply] = await send({path, body: withAttempt(command, path, raw)})
+    if (path === '/worker/submit-permit') {
+      assert.equal(status, 400)
+      denied = true
+      throw new Error('stopped preparation')
+    }
+    assert.equal(status, 200)
+    return reply
+  }
+  if (kind === 'comment') {
+    const trace = createBrowserTrace(command, guest, api, worker, execution)
+    const prepared = await trace.step('prepare_interaction', async () =>
+      xhsPage({operation:'prepare-interaction', payload:command.payload}))
+    command.payload.comment_baseline = prepared.comment_baseline
+  }
+  assert.ok(!(await send({detail:true})).lost_window)
+  await delay(16000)
+  const poll = { path:'/workspaces/worker/poll',
+    body:{account_id:account, worker:'replacement', read_protocol:2, write_protocol:1} }
+  const [status, held] = await send(poll)
+  assert.equal(status, 200)
+  assert.ok(held.write_block && !held.command)
+  const lost = (await send({detail:true})).lost_window
+  assert.equal(lost.fence, command.write_attempt.fence)
+  const stop = {path:'/actions/' + action + '/stop-preparation', body:{review:lost.review}}
+  assert.equal((await send(stop))[0], 200)
+  const stopped = await send({detail:true})
+  assert.equal(stopped.write_attempts[0].operator_stopped, true)
+  assert.equal(stopped.issue.kind, 'not_executed')
+  assert.equal((await send(stop))[0], 400)
+  const commit = () => pageScript(guest, execution, async () => kind === 'comment'
+    ? xhsPage({operation:'commit-interaction',payload:command.payload})
+    : xhsPage({operation:'commit-post',payload:command.payload.content}), '失联窗口', undefined,
+  async () => {}, () => consumeWrite(execution, api, worker))
+  await assert.rejects(commit())
+  assert.ok(denied)
+  assert.deepEqual(receiver.events, [])
+  const [code, after] = await send(poll)
+  assert.equal(code, 200)
+  assert.ok(!after.write_block && !after.command)
+  assert.deepEqual(await send({inspect:true}), {state:'blocked', permits:0, receipts:0, charges:1, active:0, writes:1})
+  console.log(kind, 'stopped before permit, original worker denied, no click, new claim or additional charge')
+}
+
 async function commentRace({ command, execution, worker, guest, send, receiver, loss, account }) {
   assert.equal(command.comment_protocol, 1)
   let permit
@@ -639,6 +692,9 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
 
 for (const loss of ['before-click', 'after-click']) await race(loss)
 for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict']) await race(loss, 'comment')
+if (process.argv.includes('--lost-preparation')) {
+  for (const kind of ['publish', 'comment']) await race('stop-preparation', kind)
+}
 if (process.argv.includes('--chrome-comment-drift')) {
   for (const loss of ['layout-before', 'layout-after']) await race(loss, 'comment')
 }

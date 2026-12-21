@@ -1,6 +1,7 @@
 """Operator-facing reasons and suggested recovery actions from durable facts."""
 import json
 from .review_queue import load
+from .execution import lost_window
 
 
 def issue(row):
@@ -114,6 +115,8 @@ def detail(store, identity):
         pending_comment = row["kind"] == "comment" and row["state"] in {"unknown", "submitted"}
         can_check_comment = pending_comment and baseline(db, row) is not None
         attempts = write_history(db, identity)
+        lost = lost_window.offer(store, db, row)
+        stopped = lost_window.stopped_current(db, row, attempts)
         hold = review(store, db, row)
         publish_pause = warning(db, "publish") if row["kind"] == "publish" else None
         samples = web_metrics(store, db, identity) if row["kind"] == "publish" else None
@@ -122,6 +125,9 @@ def detail(store, identity):
                      and retryable(db, dict(row), operator=True))
     explanation = comment_issue(tracking, can_check_comment) if pending_comment else issue(dict(row))
     explanation = disconnected_review(row, tracking, can_check_comment, explanation)
+    if stopped:
+        explanation = {"kind": "not_executed", "title": "已在提交前结束准备",
+                       "help": "未发放提交许可，原窗口无法再提交本次任务。没有自动重发。"}
     if can_retry and row['state'] in ('submitted', 'unknown'):
         explanation = {'kind': 'failed', 'title': '未发布：未找到目标笔记', 'help': '本次已检查已发布、审核中和未通过列表，可直接重新发布。'}
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
@@ -141,7 +147,7 @@ def detail(store, identity):
             elif not unsubmitted(db, dict(row)):
                 explanation = {'kind': 'pending', 'title': '已取消，但此前提交结果仍需核对', 'help': '取消状态不代表此前一定未提交。请核对原稿后保存人工结论，再决定是否重新发布。'}
     return {'state': row['state'], 'can_retry': can_retry, 'can_check_comment': can_check_comment,
-            'issue': explanation, 'tracking': tracking, 'web_metrics': samples,
+            'issue': explanation, 'tracking': tracking, 'web_metrics': samples, 'lost_window': lost,
             'comment_hold': hold if row['kind'] == 'comment' else None,
             'publish_hold': hold if row['kind'] == 'publish' else None, 'publish_pause': publish_pause,
             'write_attempts': attempts, 'snapshot': read(store, identity) if row["kind"] == "publish" else None,

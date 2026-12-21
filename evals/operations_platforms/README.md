@@ -471,6 +471,7 @@ scripts/run_tests.sh tests/plugins/test_operations_portable_effects.py
 
 ```sh
 node evals/operations_platforms/write-attempts.mjs
+node evals/operations_platforms/write-attempts.mjs --lost-preparation
 node evals/operations_platforms/write-attempts.mjs --chrome-metrics
 node evals/operations_platforms/write-attempts.mjs --chrome-comment-drift --chrome-publish-drift
 node evals/operations_platforms/notification-handover.mjs
@@ -480,6 +481,8 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 ```
 
 [联测脚本](write-attempts.mjs)在临时工作区创建已审批的测试稿。两个模拟客户端并发调用实际账号轮询，服务端只交付一个写入尝试，另一个客户端能看到占用原因。运行生产版桌面许可校验、主进程持久日志和发布页面脚本。记录 JSDOM 合成发布控件接收的事件数量，不访问外部平台。
+
+`--lost-preparation` 增加发布和主动评论各一轮。领取后停止原窗口的心跳，实际等待 16 秒。其他窗口先核对仍被占用，确认结束原准备，再尝试重复确认及让原窗口申请许可。两轮均应零许可、零点击、没有执行回执或新任务，保留原来的一次扣费和人工结束记录。配套接口测试使用 `scripts/run_tests.sh tests/plugins/test_operations_stop_preparation.py`。
 
 `--chrome-comment-drift` 另启本地离线 Chrome，使用合成账号、搜索列表和原帖。每次只响应两个本地 GET 请求。先让发送控件的文字与用途冲突，要求零许可、零点击。原动作独立确认恢复后，换一个目标和写入尝试，核对新许可、一次本地点击和唯一回执。再在返回许可前改变控件角色，要求不点击、只允许核对原结果。每次向实际私有接口提交回执后，用独立的数据库查询核对许可、扣次、动作与租约数量。
 

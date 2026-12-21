@@ -312,10 +312,18 @@ def record_receipt(db, attempt, result):
 
 def history(db, action_id):
     """Operator-facing facts omit transferable credentials, worker identities and message bodies."""
-    rows = db.execute("""SELECT a.id,a.generation,a.fence FROM write_attempts a
+    from .lost_window import STOPPED
+    # A worker error code alone is never proof that an operator ended the attempt.
+    rows = db.execute("""SELECT a.id,a.generation,a.fence,
+                      CASE WHEN c.state='done' AND json_extract(c.result,'$.error_code')=? THEN
+                        EXISTS(SELECT 1 FROM events e WHERE e.kind='preparation_stopped'
+                              AND json_extract(e.data,'$.command_id')=c.id
+                              AND json_extract(e.data,'$.fence')=a.fence)
+                      END AS stopped FROM write_attempts a
                       JOIN commands c ON c.id=a.command_id
-                      WHERE c.action_id=? ORDER BY a.fence DESC LIMIT 10""", (action_id,)).fetchall()
+                      WHERE c.action_id=? ORDER BY a.fence DESC LIMIT 10""", (STOPPED, action_id)).fetchall()
     return [{"generation": row["generation"], "fence": row["fence"],
+             **({"operator_stopped": True} if row["stopped"] else {}),
              "permits": [dict(p) for p in db.execute(
                  "SELECT operation,consumed FROM write_permits WHERE attempt=? ORDER BY consumed", (row["id"],))],
              "receipts": [dict(r) for r in db.execute(

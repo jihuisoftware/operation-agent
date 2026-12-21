@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { PublicationSamples, readingMetrics, type WebMetrics } from './publication-samples'
 import type { RecordRow } from './types'
-import { WriteHistory, type WriteHistoryItem } from './write-history'
+import { LostPreparation, type LostWindow, WriteHistory, type WriteHistoryItem } from './write-history'
 
 interface ImageComparison {
   asset_id: string
@@ -48,6 +48,7 @@ interface Detail {
   publish_pause?: string | null
   web_metrics?: WebMetrics | null
   write_attempts?: WriteHistoryItem[]
+  lost_window?: LostWindow | null
   state?: string
   can_retry?: boolean
   can_check_comment?: boolean
@@ -82,6 +83,16 @@ interface LayoutRecoveryProps {
   detail: Detail
   busy: boolean
   resume: (review: string, operation: string) => Promise<void>
+}
+
+function RecoveryControls({ detail, busy, resume, publication }: LayoutRecoveryProps & { publication: boolean }) {
+  const lost = detail.lost_window
+
+  return <>
+    {lost && <LostPreparation busy={busy} key={lost.review} lost={lost}
+      publication={publication} stop={review => void resume(review, 'stop-preparation')} />}
+    <LayoutRecovery busy={busy} detail={detail} resume={resume} />
+  </>
 }
 
 function LayoutRecovery({ detail, busy, resume }: LayoutRecoveryProps) {
@@ -194,7 +205,11 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
 
       setRevision(value => value + 1)
       await refresh()
-    } catch (reason) { setError(String(reason)) }
+    } catch (reason) {
+      setError(String(reason))
+
+      if (operation === 'stop-preparation') { setRevision(value => value + 1) }
+    }
     finally { setBusy(false) }
   }
 
@@ -227,7 +242,7 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {detail && <>
       <IssueSummary detail={detail} queueLabel={publicationQueueLabel} />
-      <LayoutRecovery busy={busy || !!loadError} detail={detail} resume={reviewAction} />
+      <RecoveryControls busy={busy || !!loadError} detail={detail} publication={row.kind === 'publish'} resume={reviewAction} />
       {detail.web_metrics && <PublicationSamples ctx={ctx} identity={row.id} metrics={detail.web_metrics} owner={owner}
         reload={() => setRevision(value => value + 1)} />}
       <WriteHistory items={detail.write_attempts} />
