@@ -1,10 +1,9 @@
 """One manual Android handoff per pilot manuscript until the operator reconciles it."""
-import json
 import re
 from time import time as now
 from uuid import uuid4
 
-from . import phone_review, platform_trials
+from . import phone_review, platform_trials, trial_reports
 from .operator_memory import identity
 from .phone_drafts import CHANGED, public_text
 from .policy import local_day, now_iso
@@ -18,7 +17,7 @@ def _key(key):
 def _card(store, db, key, body, day, scope):
     draft, candidate = platform_trials.target(store, db, key, body)
     if (draft.get("account") != "人工发布" or draft.get("visibility", "public") != "public"
-            or candidate.get("awaiting_renewal") or not draft.get("day", "") <= day < candidate.get("review_on", "")
+            or not draft.get("day") or day < draft["day"]
             or draft["platform"] == "xiaohongshu" or not draft.get("trial_started")
             or not re.fullmatch(r"[a-zA-Z0-9.-]{1,160}", draft["platform"])
             or key != "trial:" + draft["candidate_id"] + ":" + draft["day"]):
@@ -26,12 +25,16 @@ def _card(store, db, key, body, day, scope):
     if db.execute("SELECT 1 FROM objects WHERE id=? AND kind='platform_receipt'", ("receipt:" + key,)).fetchone():
         raise ValueError("已登记发布，不能再传送")
     title, text, size = public_text(draft)
-    old = db.execute("SELECT data FROM objects WHERE kind='trial_handoff' AND id=?", (_key(key),)).fetchone()
-    mark = json.loads(old[0]) if old else {}
+    mark = trial_reports.mark(db, key)
     held = mark.get("held", False)
+    # A review date stops new transfers, but the user may still need to reconcile a previous one.
+    if not held and (candidate.get("awaiting_renewal") or day >= candidate.get("review_on", "")):
+        raise ValueError(CHANGED)
     revision = identity(scope, key, draft, candidate["revision"], mark.get("generation"))
     card = dict(id=key, title=title, day=draft["day"], platform=draft["platform"], revision=revision, held=held,
                 can_clear=held and now() >= mark["at"] + 120)
+    if held:
+        card["handoff"] = trial_reports.confirmation(store, db, key, draft, mark["generation"])
     return card, text, size
 
 
@@ -57,6 +60,8 @@ def _save(db, key, held):
                        WHERE kind='trial_handoff'""", (_key(key), encoded(value), now_iso()))
     if not saved.rowcount:
         raise ValueError(CHANGED)
+    # Existing plan triggers predate handoffs. Invalidate both transfers and explicit resets.
+    db.execute("UPDATE plan_revision SET version=version+1 WHERE id=1")
 
 
 def handoff(store, db, body, policy, version):
@@ -65,7 +70,7 @@ def handoff(store, db, body, policy, version):
     day = local_day(policy)
     scope = phone_review.stamp(store, db, "trial-handoff", version)
     if body["action"] == "trial_list":
-        return {"items": list(_available(store, db, body, day, scope))}
+        return {"items": list(_available(store, db, body, day, scope)), "reported": trial_reports.reported(db)}
     key = body["id"]
     card, text, size = _card(store, db, key, body, day, scope)
     if card["revision"] != body["revision"]:

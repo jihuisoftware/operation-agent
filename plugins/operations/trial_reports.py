@@ -1,0 +1,88 @@
+"""A reported URL is a manual observation, never authority to submit or resend a pilot."""
+from datetime import date
+import json
+from urllib.parse import urlsplit
+
+from . import phone_review
+from .manual_platforms import private_link
+from .metric_basis import publication_key
+from .operator_memory import identity
+from .policy import local_day, now_iso, public_url
+
+CHANGED = "手机交接已变化，请刷新试运营样稿，核对平台后再登记"
+
+
+def mark(db, key):
+    row = db.execute("SELECT data FROM objects WHERE kind='trial_handoff' AND id=?",
+                     ("trial-handoff:" + key,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def confirmation(store, db, key, draft, generation):
+    version, policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    review = phone_review.stamp(store, db, "trial-report", key, identity(draft), generation, version)
+    return {"version": review, "today": local_day(json.loads(policy))}
+
+
+def published_day(store, db, key, draft, body, today, account):
+    held = mark(db, key)
+    if not held.get("held"):
+        if "handoff_version" in body or "published_day" in body:
+            raise ValueError(CHANGED)
+        return today, False
+    live = confirmation(store, db, key, draft, held["generation"])
+    if body.get("handoff_version") != live["version"]:
+        raise ValueError(CHANGED)
+    if not account:
+        raise ValueError("请核对实际发布账号")
+    day = body.get("published_day")
+    if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day or not draft["day"] <= day <= today:
+        raise ValueError("实际发布日期须在样稿生成日与今天之间")
+    return day, True
+
+
+def post_link(value, candidate, platform):
+    from .collection_validation import canonical_url
+    from .platform_discovery import KNOWN
+
+    if not isinstance(value, str) or not value.isprintable() or len(value) > 1200 or private_link(value):
+        raise ValueError("请使用不含登录凭据或临时口令的公开作品链接")
+    url = public_url(value.strip())
+    parsed = urlsplit(url)
+    domain = urlsplit(candidate["url"]).hostname.removeprefix("www.")
+    domain = next((k for k, v in KNOWN.items() if v[0] == platform), domain)
+    if not (parsed.hostname == domain or parsed.hostname.endswith("." + domain)):
+        raise ValueError("请填写试运营平台上的公开作品链接")
+    if not parsed.path.strip("/") and not urlsplit(canonical_url(url)).query and not parsed.fragment.startswith(("/", "!/")):
+        raise ValueError("请填写具体作品链接，不能使用平台首页")
+    return url
+
+
+def require_new_post(db, platform, url):
+    # The topic write lock serializes competing registrations, including old receipts.
+    post = publication_key(url)
+    for prior, in db.execute("""SELECT json_extract(data,'$.url') FROM objects
+                             WHERE kind='platform_receipt' AND json_extract(data,'$.platform')=?""", (platform,)):
+        if prior and publication_key(prior) == post:
+            raise ValueError("本主题已有样稿登记了同一作品，请核对原记录")
+    return post
+
+
+def release(store, db, key, draft, candidate, body, today, account):
+    day, handed = published_day(store, db, key, draft, body, today, account)
+    url = post_link(body.get("url"), candidate, draft["platform"])
+    post = require_new_post(db, draft["platform"], url)
+    return dict(url=url, publication_key=post, day=day, platform=draft["platform"],
+                candidate_id=draft["candidate_id"], content_id=key, origin="operator",
+                reported_at=now_iso(), after_handoff=handed)
+
+
+def reported(db):
+    rows = db.execute("""SELECT d.id, json_extract(d.data,'$.title') AS title,
+                         json_extract(r.data,'$.platform') AS platform, json_extract(r.data,'$.day') AS published_day,
+                         json_extract(r.data,'$.account_id') AS account, json_extract(r.data,'$.url') AS url
+                         FROM objects r JOIN objects d ON d.id=json_extract(r.data,'$.content_id')
+                         WHERE r.kind='platform_receipt' AND d.kind='platform_draft'
+                         AND r.id='receipt:'||d.id AND json_extract(r.data,'$.after_handoff')=1
+                         ORDER BY r.created DESC LIMIT 10""")
+    return [dict(row) for row in rows]

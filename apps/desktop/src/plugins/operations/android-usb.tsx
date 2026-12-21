@@ -394,7 +394,7 @@ function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, p
         send={draft => void perform('draft', phone.ticket, { scope: owner, draft })} />
       <AndroidTrial account={account} busy={!!busy} ctx={ctx} epoch={owner.epoch}
         key={[phone.ticket, owner.business, owner.topic, owner.epoch, account].join(':')}
-        send={draft => perform('draft', phone.ticket, { scope: owner, draft })} />
+        send={draft => perform('draft', phone.ticket, { scope: owner, draft })} topic={owner.topic} />
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>

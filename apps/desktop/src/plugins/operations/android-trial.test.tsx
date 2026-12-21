@@ -22,7 +22,7 @@ it('hands off only the selected identity and requires explicit reconciliation be
     return { items: [{...card, held, can_clear: canClear}] }
   })
 
-  render(<AndroidTrial account="shop" busy={false} ctx={{ rest } as unknown as PluginContext} epoch={9} send={send} />)
+  render(<AndroidTrial account="shop" busy={false} ctx={{ rest } as unknown as PluginContext} epoch={9} send={send} topic="book" />)
   expect(rest).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('交接试运营样稿'))
   fireEvent.click(await screen.findByText('交给这部手机'))
@@ -48,7 +48,7 @@ it('hands off only the selected identity and requires explicit reconciliation be
 it('requires a fresh check on delivery uncertainty', async () => {
   const send = vi.fn(async () => {throw new Error('unknown')})
   const rest = vi.fn(async () => ({items:[card]}))
-  render(<AndroidTrial account="shop" busy={false} ctx={{rest} as unknown as PluginContext} epoch={1} send={send} />)
+  render(<AndroidTrial account="shop" busy={false} ctx={{rest} as unknown as PluginContext} epoch={1} send={send} topic="book" />)
   fireEvent.click(screen.getByText('交接试运营样稿'))
   fireEvent.click(await screen.findByText('交给这部手机'))
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('交接结果未确认'))

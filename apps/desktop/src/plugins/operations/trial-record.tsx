@@ -2,6 +2,7 @@ import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
+import { type Handoff, TrialReport } from './trial-report'
 
 export interface TrialDraft {
   id: string
@@ -17,6 +18,9 @@ export interface TrialDraft {
   account?: string
   publication_account?: string
   publication_url?: string
+  handoff?: Handoff | null
+  after_handoff?: boolean
+  publication_day?: string
   revision: number
   measurements?: Measurement[]
 }
@@ -55,10 +59,13 @@ export function TrialRecord({ row, change }: Props) {
     <details className="space-y-2 border-t pt-2">
       <summary className="cursor-pointer">
         {row.day} · {row.platform} · {row.title}
+        {row.handoff && ' · 手机交接待核对'}
+        {row.after_handoff && ' · 交接后已人工登记'}
       </summary>
       <p className="whitespace-pre-wrap">{row.body}</p>
       <p>
-        {row.content_id ? '已进入稿件审核流程' : row.publication_url ? '人工登记发布' : '请人工核实稿件并在平台发布'} ·{' '}
+        {row.handoff ? '请先核对原手机和平台，避免重复发布' :
+          row.content_id ? '已进入稿件审核流程' : row.publication_url ? '人工登记发布' : '请先核对平台是否已发布，已有作品请直接登记'} ·{' '}
         {row.metric}
         {row.review_on && ' · 复盘 ' + row.review_on}
       </p>
@@ -66,6 +73,7 @@ export function TrialRecord({ row, change }: Props) {
         row.trial_started &&
         (row.publication_url ? (
           <div className="space-y-2">
+            {row.after_handoff && <p>实际发布日期 · {row.publication_day}</p>}
             <p className="break-all text-sm">{row.publication_url}</p>
             {row.measurements?.map(m => (
               <p key={m.id}>
@@ -116,6 +124,8 @@ export function TrialRecord({ row, change }: Props) {
               </Button>
             </form>
           </div>
+        ) : row.handoff ? (
+          <TrialReport day={row.day} handoff={row.handoff} key={row.handoff.version} submit={fields => change('release', fields)} />
         ) : (
           <form
             className="flex flex-wrap gap-2"

@@ -2,6 +2,7 @@ import { Button, ConfirmDialog, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { DraftChoice } from './android-draft'
+import { type Handoff, ReportedTrials, type TrialReceipt, TrialReport } from './trial-report'
 
 interface Trial extends DraftChoice {
   day: string
@@ -9,11 +10,18 @@ interface Trial extends DraftChoice {
   platform: string
   held: boolean
   can_clear: boolean
+  handoff?: Handoff
+}
+
+interface Trials {
+  items: Trial[]
+  reported?: TrialReceipt[]
 }
 
 interface Props {
   ctx: PluginContext
   account: string
+  topic: string
   epoch: number
   busy: boolean
   send: (choice: DraftChoice) => Promise<void>
@@ -21,9 +29,9 @@ interface Props {
 
 const endpoint = '/workspaces/phone-draft'
 
-export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
+export function AndroidTrial({ ctx, account, epoch, topic, busy, send }: Props) {
   const [query, setQuery] = useState(0)
-  const [page, setPage] = useState<{ items: Trial[]; ctx: PluginContext; signal: AbortSignal }>()
+  const [page, setPage] = useState<Trials & { ctx: PluginContext; signal: AbortSignal }>()
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Trial>()
   const [saving, setSaving] = useState(false)
@@ -38,18 +46,18 @@ export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
     setSelected(undefined)
     setError('')
     setSaving(false)
-    void ctx.rest<{ items: Trial[] }>(endpoint, {
+    void ctx.rest<Trials>(endpoint, {
       method: 'POST', body: { action: 'trial_list', account, epoch }
     }).then(result => {
-      if (!signal.aborted) { setPage({ ctx, signal, items: result.items }) }
+      if (!signal.aborted) { setPage({ ctx, signal, items: result.items, reported: result.reported }) }
     }).catch(() => {
       if (!signal.aborted) { setError('无法读取试运营样稿，请检查业务、写稿权限和后台版本后刷新。') }
     })
 
     return () => controller.abort()
-  }, [ctx, account, epoch, query])
+  }, [ctx, account, epoch, topic, query])
 
-  async function act(row: Trial) {
+  async function act(row: Trial, report?: Record<string, string>) {
     if (busy || saving || !page || page.signal.aborted || !items?.includes(row)) {return}
     const { signal } = page
     const { id, revision } = row
@@ -57,7 +65,12 @@ export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
     setSelected(undefined)
 
     try {
-      if (row.held) {
+      if (report && row.held && row.handoff) {
+        const body = { ...report, action: 'release', target_topic: topic, revision: 0, epoch }
+        const receipt = await ctx.rest<{ content_id: string; after_handoff: boolean }>('/operator/trials/' + id, {method:'POST',body})
+
+        if (receipt.content_id !== id || !receipt.after_handoff) {throw new Error('登记未确认')}
+      } else if (row.held) {
         const body = { action: 'trial_clear', account, epoch, id, revision }
         const result = await ctx.rest<{ state: string }>(endpoint, { method: 'POST', body })
 
@@ -70,7 +83,8 @@ export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
     } catch {
       if (!signal.aborted) {
         setPage(undefined)
-        setError('交接结果未确认，请刷新后核对原手机和平台。')
+        setError(report ? '登记未确认。请刷新试运营样稿，检查已登记记录、作品链接和账号。不要再次发布。' :
+          '交接结果未确认，请刷新后核对原手机和平台。')
         setSaving(false)
       }
     }
@@ -88,12 +102,19 @@ export function AndroidTrial({ ctx, account, epoch, busy, send }: Props) {
     {items?.map(row => <div className="space-y-1" key={row.id}>
       <p className="break-all">{row.day} · {row.platform} · {row.title} · {row.revision.slice(0, 8)}</p>
       {row.held ? <>
-        <p>待核对。若已发布，请到试运营样稿登记公开作品链接。结果不明时不要重发。</p>
+        <p>手机交接待核对。请先查看原手机和平台，结果不明时不要重发。</p>
+        {row.handoff ? <details key={row.handoff.version}>
+          <summary className="cursor-pointer font-medium">登记已发布作品</summary>
+          <fieldset disabled={busy || saving}>
+            <TrialReport day={row.day} handoff={row.handoff} submit={fields => act(row, fields)} />
+          </fieldset>
+        </details> : <p>若已发布，请到试运营样稿登记公开作品链接。</p>}
         {row.can_clear ? <Button disabled={busy || saving} onClick={() => setSelected(row)} size="sm" variant="outline">
           核对未发并解除交接
         </Button> : <p>交接满两分钟后刷新，确认未发且已清空才能解除。</p>}
       </> : <Button disabled={busy || saving} onClick={() => void act(row)} size="sm">交给这部手机</Button>}
     </div>)}
+    {items && page?.reported && <ReportedTrials items={page.reported} />}
     <Button disabled={busy || saving} onClick={refresh} size="sm" variant="outline">刷新试运营样稿</Button>
     <Button disabled={busy || saving} onClick={() => setQuery(0)} size="sm" variant="ghost">收起样稿</Button>
     {selected && items?.includes(selected) && <ConfirmDialog

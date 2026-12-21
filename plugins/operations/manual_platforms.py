@@ -20,7 +20,7 @@ _CREDENTIAL = re.compile(
 _QUERY = re.compile(r"(?:[?&#;])(?:q|query|keyword|search|kw|s)=([^&#;]+)")
 
 
-def _private_link(value):
+def private_link(value):
     # OAuth responses can be nested in a return URL or a fragment.
     for _ in range(3):
         text = unicodedata.normalize("NFKC", value).casefold()
@@ -35,8 +35,8 @@ def _private_link(value):
 
 
 def _display(page):
-    hide_name = _private_link(page["name"])
-    if not hide_name and not _private_link(page["url"]):
+    hide_name = private_link(page["name"])
+    if not hide_name and not private_link(page["url"]):
         return page
     parsed = urlsplit(page["url"])
     port = parsed.port
@@ -88,7 +88,7 @@ def _page(body, existing):
         raise ValueError("请填写 1 到 64 个字符的平台名称")
     if not isinstance(url, str) or len(url) > 2048 or re.search(r"[\s\\\x00-\x1f]", url):
         raise ValueError("请填写有效的平台网址")
-    if _private_link(url) or _private_link(name):
+    if private_link(url) or private_link(name):
         raise ValueError(PRIVATE_LINK)
     try:
         parsed = urlsplit(url)

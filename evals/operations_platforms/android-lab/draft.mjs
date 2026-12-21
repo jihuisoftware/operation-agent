@@ -31,13 +31,13 @@ import json, sys
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard.workspace_api import scope_dependency, router
-from plugins.operations.dashboard import asset_api, content_api, writing_api
+from plugins.operations.dashboard import asset_api, content_api, operator_api, writing_api
 from plugins.operations.workspaces import Workspaces
 from plugins.operations import content_library, content_release
 from io import BytesIO
 from PIL import Image
 app = FastAPI()
-for endpoint in (router, content_api.router, writing_api.router, asset_api.router):
+for endpoint in (router, content_api.router, writing_api.router, asset_api.router, operator_api.router):
     app.include_router(endpoint, prefix="/api/plugins/operations", dependencies=[Depends(scope_dependency)])
 store = Workspaces().store()
 version, policy = store.policy()
@@ -61,7 +61,7 @@ with TestClient(app) as client:
             print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
                 epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
         elif "trial" in request:
-            from plugins.operations import platform_discovery, operator_memory, platform_trials
+            from plugins.operations import platform_discovery, operator_memory
             from plugins.operations.policy import local_day
             day = local_day(policy)
             if request["trial"] == "seed":
@@ -77,13 +77,23 @@ with TestClient(app) as client:
                     trial_started=candidate["started"],title="街角书店",body="周日见面。",day=day,metric="不可发送")
                 trial_key = "trial:" + candidate["id"] + ":" + day
                 store.put("platform_draft",data,trial_key)
-            if request["trial"] == "reported":
-                platform_trials.record(store,trial_key,dict(action="release",account_id="demo",revision=0,
-                    url=url+"book",epoch=scope["run_epoch"]))
+            if request["trial"] == "plan":
+                result = client.get("/api/plugins/operations/operator",params=owner)
+                assert result.status_code == 200
+                draft, = result.json()["drafts"]
+                assert draft["id"] == trial_key
+                print(json.dumps(draft))
+                continue
             response = client.post("/api/plugins/operations/workspaces/phone-draft",params=owner,
                 json=dict(action="trial_list",epoch=scope["run_epoch"],account=scope["account"]))
             assert response.status_code == 200, response.text
-            print(json.dumps(response.json()["items"]))
+            if request["trial"] == "reported":
+                assert len(store.objects("platform_receipt")) == 1
+                assert not store.objects("metric")
+                assert not response.json()["items"]
+                print(json.dumps(response.json()["reported"]))
+            else:
+                print(json.dumps(response.json()["items"]))
         elif "editor" in request or "change" in request:
             start = client.get(base + "/from-content/" + key, params=owner)
             assert start.status_code == 200
@@ -246,8 +256,31 @@ async function trialHandoff(scope) {
   await adb('shell', 'input', 'keyevent', 'BACK')
   await delay(500)
   assert.doesNotMatch(await controls(), /街角书店|周日见面|确认将全文交给该应用/)
-  assert.equal((await request({ trial: 'check' }))[0].held, true)
-  assert.deepEqual(await request({ trial: 'reported' }), [])
+  const [pending] = await request({ trial: 'check' })
+  assert.equal(pending.held, true)
+  const plan = await request({ trial: 'plan' })
+  assert.deepEqual(plan.handoff, pending.handoff)
+  const url = 'https://reading.example.org/book'
+  const params = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
+  const post = async (path, body) => {
+    const [code, result] = await request({ path: '/api/plugins/operations' + path + '?' + params, body })
+    assert.equal(code, 200)
+    return result
+  }
+  if (process.argv.includes('--editor')) {
+    const { report } = await import('./trial-report.mjs')
+    await report(root, scope, plan, url, post, process.argv.includes('--lose-response'))
+  } else {
+    await post('/operator/trials/' + row.id, { action: 'release', account_id: 'demo', target_topic: scope.topic,
+      revision: 0, epoch: scope.epoch, url, published_day: pending.day, handoff_version: pending.handoff.version })
+  }
+  const [saved] = await request({ trial: 'reported' })
+  assert.equal(saved.url, url)
+  assert.equal(saved.account, 'demo')
+  const recorded = await request({ trial: 'plan' })
+  assert.equal(recorded.after_handoff, true)
+  assert.equal(recorded.publication_day, pending.day)
+  assert.equal(recorded.revision, 1)
   assert.equal(await request({ verify: true }), true)
   await invoke('close', { ticket })
   console.log('Manual pilot: one transfer, explicit offline recipient, exact text, hold retained until synthetic report')

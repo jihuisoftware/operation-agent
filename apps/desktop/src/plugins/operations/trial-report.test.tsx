@@ -1,0 +1,75 @@
+import type { PluginContext } from '@hermes/plugin-sdk'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { AndroidTrial } from './android-trial'
+import { TrialRecord } from './trial-record'
+
+afterEach(cleanup)
+
+const draft = { id: 'trial:one', day: '2026-12-19', topic_id: 'book', title: '读书日', platform: 'book.example',
+  trial_started: '2026-12-18T10:00:00Z', account: '人工发布', body: '阅读课', revision: 0,
+  handoff: { version: 'check1', today: '2026-12-21' } }
+
+const account = 'bookshop'
+const url = 'https://book.example/post/coffee'
+
+function fill() {
+  const date = screen.getByLabelText('实际发布日期') as HTMLInputElement
+  expect(date.min).toBe(draft.day)
+  expect(date.max).toBe(draft.handoff.today)
+  fireEvent.change(date, {target:{value:'2026-12-20'}})
+  fireEvent.change(screen.getByLabelText('发布账号标识'), {target:{value:account}})
+  fireEvent.change(screen.getByLabelText('公开作品链接'), {target:{value:url}})
+}
+
+it('warns about a phone handoff on the plan and clears acknowledgement on a newer handoff', () => {
+  const change = vi.fn()
+  const view = render(<TrialRecord change={change} row={draft} />)
+  expect(screen.getByText(/读书日/).textContent).toContain('手机交接待核对')
+  fireEvent.click(screen.getByText(/读书日/))
+  expect(screen.queryByText(/请人工核实稿件并在平台发布/)).toBeNull()
+  fill()
+  const button = () => screen.getByRole('button', {name:'登记已人工发布'}) as HTMLButtonElement
+  expect(button().disabled).toBe(true)
+  fireEvent.click(screen.getByLabelText('已在平台核对账号、日期和作品'))
+  expect(button().disabled).toBe(false)
+  view.rerender(<TrialRecord change={change} row={{...draft, handoff:{...draft.handoff,version:'check2'}}} />)
+  expect(button().disabled).toBe(true)
+  fill()
+  fireEvent.click(screen.getByLabelText('已在平台核对账号、日期和作品'))
+  fireEvent.click(button())
+  expect(change).toHaveBeenCalledExactlyOnceWith('release', {
+    account_id:account,url,published_day:'2026-12-20',handoff_version:'check2'
+  })
+})
+
+it('recovers the receipt from the phone panel after a lost response without another report or transfer', async () => {
+  const send = vi.fn()
+  const writes: unknown[] = []
+
+  const rest = vi.fn(async (path:string, options:{body:Record<string, unknown>}) => {
+    if (path === '/operator/trials/trial:one') {
+      writes.push(options.body)
+      throw new Error('response lost')
+    }
+
+    return writes.length ? {items:[],reported:[{ title:draft.title,platform:draft.platform,id:draft.id,
+      account,url,published_day:'2026-12-20'}]} : {items:[{...draft, revision:'f'.repeat(64), held:true, can_clear:false}]}
+  })
+
+  render(<AndroidTrial account="slot" busy={false} ctx={{rest} as unknown as PluginContext} epoch={17} send={send} topic="book"/>)
+  fireEvent.click(screen.getByText('交接试运营样稿'))
+  fireEvent.click(await screen.findByText('登记已发布作品'))
+  fill()
+  fireEvent.click(screen.getByLabelText('已在平台核对账号、日期和作品'))
+  fireEvent.click(screen.getByRole('button', { name: '登记已人工发布' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('刷新')
+  fireEvent.click(screen.getByText('刷新试运营样稿'))
+  await screen.findByText(url)
+  expect(screen.getByText(/2026-12-20/).textContent).toContain(account)
+  expect(screen.queryByText('登记已发布作品')).toBeNull()
+  expect(writes).toEqual([{ action:'release',epoch:17,revision:0,target_topic:'book',account_id:account,
+    url, published_day:'2026-12-20', handoff_version:'check1' }])
+  expect(send).not.toHaveBeenCalled()
+})

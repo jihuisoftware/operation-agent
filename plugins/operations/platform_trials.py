@@ -3,26 +3,35 @@
 from datetime import date
 import json
 from math import isfinite
-from urllib.parse import urlsplit
 
+from . import trial_reports
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
 from .operator_memory import identity
-from .policy import now_iso, local_day, public_url
+from .policy import now_iso, local_day
 from .store import encoded
 
 
 def drafts(store, day=None):
     with store.connection() as db:
+        db.execute("BEGIN")
         rows = db.execute(
-            """SELECT d.id,d.data,r.data AS receipt FROM objects d
+            """SELECT d.id,d.data,r.data AS receipt,h.data AS handoff FROM objects d
             LEFT JOIN objects r ON r.kind='platform_receipt' AND r.id='receipt:'||d.id
+            LEFT JOIN objects h ON h.kind='trial_handoff' AND h.id='trial-handoff:'||d.id
             WHERE d.kind='platform_draft' AND (? IS NULL OR json_extract(d.data,'$.day')=?)
             AND json_extract(d.data,'$.debug_id') IS NULL
-            ORDER BY d.created DESC LIMIT 30""",
+            ORDER BY (r.id IS NULL AND coalesce(json_extract(h.data,'$.held'),0)=1) DESC,d.created DESC LIMIT 30""",
             (day, day),
         ).fetchall()
+        pending = {}
+        for raw in rows:
+            if raw["handoff"] and not raw["receipt"]:
+                mark = json.loads(raw["handoff"])
+                if mark.get("held"):
+                    pending[raw["id"]] = trial_reports.confirmation(
+                        store, db, raw["id"], json.loads(raw["data"]), mark["generation"])
     for raw in rows:
         row = json.loads(raw["data"])
         receipt = json.loads(raw["receipt"]) if raw["receipt"] else {}
@@ -33,6 +42,9 @@ def drafts(store, day=None):
             "revision": receipt.get("revision", 0),
             "publication_url": receipt.get("url", ""),
             "publication_account": receipt.get("account_id", ""),
+            "publication_day": receipt.get("day"),
+            "after_handoff": receipt.get("after_handoff", False),
+            "handoff": pending.get(raw["id"]),
             "measurements": receipt.get("measurements", []),
         }
 
@@ -112,25 +124,7 @@ def record(store, key, body):
             raise ValueError("登记记录已变化，请刷新")
         receipt["account_id"] = _account(draft, receipt, body)
         if body.get("action") == "release" and not old:
-            url = public_url(body["url"].strip())
-            host = urlsplit(url).hostname
-            domain = urlsplit(candidate["url"]).hostname.removeprefix("www.")
-            from .platform_discovery import KNOWN
-
-            domain = next(
-                (k for k, v in KNOWN.items() if v[0] == draft["platform"]), domain
-            )
-            if len(url) > 1200 or not (host == domain or host.endswith("." + domain)):
-                raise ValueError("请填写试运营平台上的公开作品链接")
-            receipt.update(
-                url=url,
-                day=day,
-                platform=draft["platform"],
-                candidate_id=draft["candidate_id"],
-                content_id=key,
-                origin="operator",
-                reported_at=now_iso(),
-            )
+            receipt.update(trial_reports.release(store, db, key, draft, candidate, body, day, receipt["account_id"]))
         elif body.get("action") == "measure" and old:
             sample = measurement(body, day, receipt)
             dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]
