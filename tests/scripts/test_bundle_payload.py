@@ -9,9 +9,7 @@ import sys
 
 import pytest
 
-from scripts.bundles.payload import relativize_links, snapshot
-from scripts.build.inputs import project_entries
-from scripts.build.agent import plant_surfaces
+from scripts.bundles.payload import relativize_links
 from scripts.build.launchers import posix_launcher
 from scripts.bundles.desktop import release_version
 
