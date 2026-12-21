@@ -1,6 +1,7 @@
 """Opt-in browser reads are fenced at claim, handoff and receipt, including after restart."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import time
 
 import pytest
 
@@ -123,6 +124,67 @@ def test_waiter_detects_a_disconnected_window_even_without_another_poll(topic):
     assert outcome["state"] == "done" and outcome["result"]["error_code"] == "READ_SESSION_ENDED"
     with topic.workspace.connection() as db:
         assert not db.execute("SELECT * FROM account_leases").fetchall()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_replacement_window_frees_only_a_lost_login_read_then_rejects_the_old_receipt(topic, legacy, monkeypatch):
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    clock = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    first = topic.enqueue("account", {})
+    directory, account = topic.workspace, topic.scope["account"]
+    old = workspace_broker.poll(directory, account, "lost", False, read_protocol=None if legacy else 2)
+    assert old["command"]["id"] == first
+    second = topic.enqueue("account", {})
+    clock[0] += HEARTBEAT_SECONDS - 1
+    assert not poll(topic, "new")["command"]
+    assert topic.command(first)["state"] == "running"
+    clock[0] += 2
+    assert not workspace_broker.poll(directory, account, "recovering", True, wake_only=True, read_protocol=2)["command"]
+    assert topic.command(first)["state"] == "running"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda worker: poll(topic, worker), ("new", "other")))
+    assert [r["command"]["id"] for r in replies if r["command"]] == [second]
+    result = topic.command(first)["result"]
+    assert result["error_code"] == "READ_SESSION_ENDED" and result["submitted"] is False
+    with pytest.raises(ValueError):
+        topic.acknowledge(first, "lost", {"state": "logged_in", "account_id": "other"})
+    with directory.connection() as db:
+        assert db.execute("SELECT command_id FROM account_leases").fetchone()[0] == second
+
+
+def test_a_live_owner_keeps_its_login_read_when_another_window_would_be_ready(topic, monkeypatch):
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    clock = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    key = topic.enqueue("account", {})
+    assert poll(topic, "owner")["command"]["id"] == key
+    for _ in range(3):
+        clock[0] += HEARTBEAT_SECONDS - 1
+        workspace_broker.poll(topic.workspace, topic.scope["account"], "owner", True, read_protocol=2)
+        clock[0] += 2
+        assert not poll(topic, "other")["command"]
+        assert topic.command(key)["state"] == "running"
+
+
+def test_unnegotiated_or_replaced_account_binding_cannot_retire_the_old_login_check(topic, monkeypatch):
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    key = topic.enqueue("account", {})
+    assert poll(topic, "owner")["command"]["id"] == key
+    now = time.time() + HEARTBEAT_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: now)
+    account = topic.scope["account"]
+    workspace_broker.poll(topic.workspace, account, "legacy", True)
+    assert topic.command(key)["state"] == "running"
+    with topic.workspace.connection() as db:
+        db.execute("UPDATE account_leases SET command_id='replacement' WHERE account_id=?", (account,))
+    poll(topic, "new")
+    assert topic.command(key)["state"] == "running"
+    with topic.workspace.connection() as db:
+        assert db.execute("SELECT command_id FROM account_leases").fetchone()[0] == "replacement"
 
 
 def test_login_change_prevents_accepting_a_previously_claimed_observation(topic):

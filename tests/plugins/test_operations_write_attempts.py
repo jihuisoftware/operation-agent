@@ -112,6 +112,59 @@ def test_changed_owner_cannot_consume_a_write(topic, change):
         assert not db.execute("SELECT 1 FROM write_permits").fetchone()
 
 
+@pytest.mark.parametrize("granted", [False, True])
+def test_replacement_window_never_retires_an_inflight_write_as_a_read(topic, granted, monkeypatch):
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    command = poll(topic)["command"]
+    if granted:
+        grant(topic, command)
+    later = time.time() + HEARTBEAT_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: later)
+    reply = poll(topic, "replacement")
+    assert not reply["command"] and reply["write_block"]
+    assert topic.command(command["id"])["state"] == "running"
+    with topic.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == int(granted)
+        for table in ("principal_leases", "account_leases"):
+            assert db.execute(f"SELECT command_id FROM directory.{table}").fetchone()[0] == command["id"]
+
+
+def test_lost_verification_releases_account_without_changing_the_original_or_scheduling_a_write(topic, monkeypatch):
+    from plugins.operations import action_details, review_queue
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    command = poll(topic)["command"]
+    grant(topic, command)
+    topic.acknowledge(command["id"], "web", {"state": "submitted", "submitted": True,
+                      "url": REFERENCE["url"], "evidence": "已提交待核对",
+                      "publication": {"execution": "submitted", "platform": "unknown", "content": "unknown"}},
+                      write_attempt=command["write_attempt"])
+    verification = poll(topic)["command"]
+    assert verification["kind"] == "verify"
+    action = verification["payload"]["verification_action_id"]
+    with topic.connection() as db:
+        original = tuple(db.execute("SELECT state,result FROM actions WHERE id=?", (action,)).fetchone())
+    later = time.time() + HEARTBEAT_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: later)
+    reply = workspace_broker.poll(topic.workspace, topic.scope["account"], "replacement", True, read_protocol=2)
+    assert not reply["command"]
+    assert topic.command(verification["id"])["state"] == "done"
+    detail = action_details.detail(topic, action)
+    assert detail["tracking"]["state"] == "needs_attention" and not detail["can_retry"]
+    assert "断开" in detail["issue"]["help"] and "不重发" in detail["issue"]["help"]
+    with topic.connection() as db:
+        assert tuple(db.execute("SELECT state,result FROM actions WHERE id=?", (action,)).fetchone()) == original
+        assert not db.execute("SELECT * FROM directory.account_leases").fetchone()
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+    assert not poll(topic, "replacement")["command"]
+    retry = review_queue.request_check(topic, action)["command_id"]
+    assert retry != verification["id"] and poll(topic, "replacement")["command"]["id"] == retry
+    with pytest.raises(ValueError):
+        topic.acknowledge(verification["id"], "web", {"state": "published", "evidence": "旧回执"})
+    assert topic.command(retry)["state"] == "running"
+
+
 def test_lost_grant_response_is_unknown_and_cannot_be_downgraded_or_reissued(topic):
     command = poll(topic)["command"]
     grant(topic, command)

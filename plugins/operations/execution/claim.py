@@ -133,8 +133,10 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None)
         heartbeat(store, db, worker, takeover)
         store._expire(db)
         if store.workspace:
-            from .endpoints import retire_disconnected
+            from .endpoints import retire_disconnected, retire_offline_check
             retire_disconnected(store, db)
+            if read_endpoint and read_endpoint.get("ready"):
+                retire_offline_check(store, db, worker, read_endpoint)
         if busy or block_reason(db, login_check=True):
             return None
         if turn is not None and cursor(db, store.scope["account"], prefix="directory.")[1] != turn:

@@ -147,6 +147,43 @@ def retire_disconnected(store, db, command=None):
     return True
 
 
+def retire_offline_check(store, db, worker, endpoint):
+    """A replacement window can settle an abandoned check, including a legacy one.
+
+    Unlike inventory reads these commands have no endpoint generation. Require
+    loss of the previous worker heartbeat AND a live replacement under the
+    account claim lock. Never infer anything about an external submission.
+    """
+    from ..store import encoded
+    from ..worker_heartbeat import connected
+    from ..workspace_execution import release_account
+    from .intents import intent_of
+
+    row = db.execute(
+        """SELECT c.* FROM directory.account_leases l JOIN commands c
+           ON c.id=l.command_id AND c.worker=l.worker
+           WHERE l.account_id=? AND l.topic_id=? AND l.expires>? AND l.worker!=?
+             AND c.state='running' AND c.action_id IS NULL AND c.kind IN ('account','verify')
+             AND NOT EXISTS (SELECT 1 FROM directory.principal_leases p WHERE p.command_id=c.id)""",
+        (store.scope["account"], store.scope["id"], time.time(), worker),
+    ).fetchone()
+    if not row or connected(db, row["worker"]):
+        return
+    payload = json.loads(row["payload"])
+    intent = intent_of(row["kind"], payload)
+    if not intent or intent.name not in ("account.check", "action.verify"):
+        return
+    if not _current(store, db, worker, endpoint["id"], endpoint["generation"]):
+        return
+    result = {"state": "blocked", "submitted": False, "dispatch_state": "read_only",
+              "error_code": "READ_SESSION_ENDED", "error": "原窗口已断开，本次只读检查未取得结果"}
+    db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), row["id"]))
+    if row["kind"] == "verify":
+        from ..review_queue import disconnected
+        disconnected(db, row["id"], payload)
+    release_account(store, db, row["id"], row["worker"])
+
+
 def _check_failure(result):
     if (result.get("state") != "blocked" or result.get("submitted") is not False
             or not isinstance(result.get("error"), str) or not result["error"]

@@ -238,6 +238,16 @@ def request_check(store, identity):
         return {'command_id': queue(db, row, cfg['version'], force=True, store=store)}
 
 
+def disconnected(db, command, payload):
+    """Stop only the pending verification. A lost window is not a platform observation."""
+    identity = payload.get("verification_action_id")
+    if not identity:
+        return
+    tracking = load(db, identity)
+    if tracking.get("command_id") == command and tracking.get("state") in ("queued", "checking"):
+        save(db, identity, {**tracking, "state": "needs_attention", "reason": "window_lost", "next_check_at": None})
+
+
 def mark_running(db, command):
     identity = json.loads(command['payload']).get('verification_action_id')
     if identity:

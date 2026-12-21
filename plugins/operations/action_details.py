@@ -85,6 +85,16 @@ def comment_issue(tracking, available):
     return {"kind": "pending", "title": "等待核对原评论", "help": "只读查找原帖下当前账号的同文评论，不会重新发送。"}
 
 
+def disconnected_review(row, tracking, can_check_comment, explanation):
+    if (tracking.get("state") != "needs_attention" or tracking.get("reason") != "window_lost"
+            or row["state"] not in {"submitted", "unknown"}):
+        return explanation
+    if row["kind"] == "comment" and (not can_check_comment or tracking.get("evidence_conflict")):
+        return {**explanation, "help": "核对窗口已断开。" + explanation["help"]}
+    return {"kind": "pending", "title": "只读核对中断",
+            "help": "原窗口已断开，未取得新结果。请选择「立即核对（不重发）」或人工核对原记录，切勿重复提交。"}
+
+
 def detail(store, identity):
     from .execution.layout_holds import review, warning
     from .execution.publication_metrics import view as web_metrics
@@ -111,6 +121,7 @@ def detail(store, identity):
         can_retry = (row['kind'] == 'publish' and not publish_pause and row['state'] != 'confirmed_not_published'
                      and retryable(db, dict(row), operator=True))
     explanation = comment_issue(tracking, can_check_comment) if pending_comment else issue(dict(row))
+    explanation = disconnected_review(row, tracking, can_check_comment, explanation)
     if can_retry and row['state'] in ('submitted', 'unknown'):
         explanation = {'kind': 'failed', 'title': '未发布：未找到目标笔记', 'help': '本次已检查已发布、审核中和未通过列表，可直接重新发布。'}
     if row['kind'] == 'publish' and row['state'] == 'cancelled':
