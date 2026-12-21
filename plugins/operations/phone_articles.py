@@ -5,7 +5,7 @@ import re
 import time
 from uuid import UUID, uuid4
 
-from . import phone_review
+from . import phone_review, search_materials
 from .business_run import active
 from .manual_platforms import learning_origin, selected_topic
 from .policy import now_iso, stored_policy
@@ -61,7 +61,7 @@ WHEN json_type(OLD.data,'$.article') IS NOT NULL AND json_type(NEW.data,'$.artic
  DELETE FROM phone_article_refs WHERE topic=OLD.topic AND account=OLD.account AND site=OLD.site;
  DELETE FROM approved_web_articles WHERE topic=OLD.topic AND account=OLD.account AND site=OLD.site;
 END;
-"""
+""" + search_materials.SCHEMA
 BASE = {"action", "account", "epoch"}
 SHARE = {"site", "event", "binding", "device", "origin", "route", "address", "review"}
 EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"}, "withdraw_expired": {"snapshot"},
@@ -132,7 +132,7 @@ def _receipt(db, identity):
     return {"state": state, "phone": row["phone"], "sequence": row["sequence"]}
 
 
-def result_markers(store, db, site, urls):
+def result_markers(store, db, site, urls, *, booking=None):
     """Read local matches for an approved result set, without sharing device or source IDs."""
     try:
         ready = _prepare(store, db, site)
@@ -142,6 +142,8 @@ def result_markers(store, db, site, urls):
     for index, url in urls.items():
         address = _digest(url)
         linked = _match(store, db, {"address": address, "site": site}, ready)
+        if linked and booking:
+            search_materials.record(store, db, site, address, ready["binding"], booking)
         shares = db.execute("""SELECT count(*) FROM directory.phone_article_refs
             WHERE topic=? AND account=? AND site=? AND address=? AND binding=? AND withdrawn=0
             AND (source_id=? OR (source_id IS NULL AND expires>?))""",

@@ -39,6 +39,10 @@
 
 ## 手动平台的前台预约
 
+开发分支支持[跨轮复用已确认入库的同址资料](../../tests/plugins/test_operations_search_materials.py)。按首次入库内容标识、当前账号、主题、网站和本组复核，不把新入库版本替换进旧记录。撤销手机线索或更改复用状态后，旧确认失效。每次只操作一份资料，取消复用不会删除资料。
+
+[离线窗口演练](../../evals/operations_platforms/search-schedule.mjs)中第一轮的同址资料没有出现在后两轮，仍可在本组查看。丢失加入长期素材的响应后重新读取状态，再取消复用。全程只有最初入库的一次正文读取和一次采集扣次。[跨版本核对](../../evals/operations_platforms/article_rollback.py)分别用 `c434aef98d` 源码归档和核对摘要、签名后的原包后台保存文章。新版确认复用并取消，旧版不能代为确认。未覆盖真实网站、真机或正式发行。
+
 开发分支增加[当日分时预约](../../tests/plugins/test_operations_search_series.py)。原窗口确认全部时段，前一轮有有效回执且仍有新增结果时才取得下一个时段的凭据。按本组出现过的作品编号去重，支持识别新增的可打开链接。[窗口测试](../../apps/desktop/src/plugins/operations/search-series.test.tsx)覆盖缺少回执、下一时刻被替换和退出窗口。没有跨日、静默后台或自动入库权限。
 
 离线 Chrome 在真实时钟下确认四个时段。第二轮新增一条，第三轮调换顺序后识别为零新增，第四个时段无搜索请求。[双进程回退](../../evals/operations_platforms/search_series_rollback.py)使用上一个支持单次预约的版本 `4bd8b008d8` 的源码归档。两轮均拒绝旧版领取、三个阶段的许可和最终回执。真实站点列表变化、真机及外部网络仍待验。

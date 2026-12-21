@@ -2,10 +2,12 @@ import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
 import { type LessonPage, locationOf, type SearchRule, validKeyword } from './search-lesson-reader'
+import { type SearchMaterial, SearchMaterials } from './search-materials'
 import { SearchTimes, SeriesProgress, validTimes } from './search-series'
 import type { Guest } from './types'
 
 export interface Booking {
+  matched?: boolean
   id: string
   day: string
   at: string
@@ -35,6 +37,7 @@ export interface ScheduledSearch {
 }
 
 interface Reply {
+  materials?: SearchMaterial[]
   revision: number
   timing?: SearchTiming
   ticket?: string
@@ -205,6 +208,8 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
   if (!editing) {
     return <>
       <SeriesProgress item={item} />
+      {item?.matched && item.state !== 'running' && <SearchMaterials api={api} busy={busy} guest={guest}
+        id={item.id} key={item.id} revision={revision} task={task} />}
       <Button disabled={busy || !validKeyword(word)} onClick={() => setEditing(true)} size="sm" variant="outline">预约今日搜索</Button>
     </>
   }

@@ -1,5 +1,6 @@
 /** Real wall clock, renderer and private API. No external requests, accounts or saved terms. */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -7,7 +8,26 @@ import { chromium } from '@playwright/test'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://timer.example'
-const series = process.argv.includes('--series')
+const materials = process.argv.includes('--materials')
+const series = materials || process.argv.includes('--series')
+
+async function saveMaterial(service) {
+  const call = service.api
+  const {attempt:search} = await call('begin',{mode:'search',keyword:'茶',guard_version:1})
+  for (const phase of ['navigate','observe']) await call('gate',{attempt:search,phase})
+  await call('finish',{attempt:search,ids:['post_guide','post_other','post_item','post_tea']})
+  for (const [mode, slug] of [['teach','guide'],['trial','other'],['trial','item'],['read','tea']]) {
+    const path = '/post/' + slug
+    const {attempt} = await call('article_begin',{search,path,mode,guard_version:1})
+    await call('article_observe',{search,path,attempt})
+    const title = '已保存的山茶资料'
+    const text = '这段合成文字用于确认以前保存过的资料能从本次搜索中重复找到。'
+    const digest = mode === 'read' ? createHash('sha256').update(JSON.stringify([path,title,text])).digest('hex') : ''
+    const sample = await call('article_finish',{search,attempt,layout:'article',digest})
+    if (mode === 'teach') await call('article_adopt',{search,path,layout:'article',candidate:sample.candidate})
+    if (mode === 'read') await call('article_save',{search,path,title,text,preview:sample.preview})
+  }
+}
 const resolveDir = fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/', import.meta.url))
 const bundle = await build({
   stdin: {contents: `
@@ -62,7 +82,8 @@ try {
       return route.abort()
     }
     requests.push({url:url.href,time:Date.now()})
-    const hits = requests.length < 3 ? ['tea'] : requests.length === 3 ? ['newtea', 'tea'] : ['tea', 'newtea']
+    const repeat = materials ? 'other' : 'tea'
+    const hits = requests.length < 3 ? ['tea'] : requests.length === 3 ? ['newtea', repeat] : [repeat, 'newtea']
     return route.fulfill({contentType:'text/html; charset=utf-8',body:
       '<form action="/find"><input type="search" name="q"></form><main>' +
       hits.map(id => '<article><a href="/post/' + id + '">公开资料</a></article>').join('') + '</main>'})
@@ -82,12 +103,15 @@ try {
     for (const phase of ['navigate','observe']) await api.api('gate',{attempt:permit.attempt,phase})
     await api.api('finish',{attempt:permit.attempt, ids:['post_'+keyword]})
   }
+  if (materials) await saveMaterial(api)
+  const dailySchedule = materials ? 'materials' : true
   let approved
   const actions=[]
   await panel.exposeFunction('localRequest',async (path,{body})=>{
     assert.equal(path,'/workspaces/search-lesson')
     actions.push(body.action)
     const result=await api.send(body)
+    if (body.action === 'schedule_pin' && body.enabled) throw new Error('模拟丢失复用回执')
     if(['schedule_create','schedule_series'].includes(body.action)) approved=result
     return result
   })
@@ -121,7 +145,7 @@ try {
   await click('取消预约')
   await panel.getByRole('button',{name:'预约今日搜索'}).waitFor()
   await book(series)
-  const plan=JSON.stringify(await api.send({dailySchedule:true}))
+  const plan=JSON.stringify(await api.send({dailySchedule}))
   assert.ok(plan.includes(clock) && plan.includes('预约搜索') && !plan.includes('山茶'))
   while (Date.now()<target-3000) {
     await api.api('status')
@@ -134,7 +158,7 @@ try {
   assert.equal(requests.length,2)
   assert.ok(requests[1].time>=target)
   assert.equal(new URL(requests[1].url).searchParams.get('q'),'山茶')
-  assert.match(JSON.stringify(await api.send({dailySchedule:true})),/收到 1 条结果/)
+  assert.match(JSON.stringify(await api.send({dailySchedule})),/收到 1 条结果/)
   if (series) {
     for (let i = 1; i < 4; i++) {
       const due = target + i * 60000
@@ -148,14 +172,29 @@ try {
         assert.equal(requests.length, 4)
         break
       }
-      await panel.getByText('本组新增 ' + (i === 1 ? 1 : 0) + ' 条', {exact:false}).waitFor({timeout:20000})
+      await panel.getByText('本组新增 ' + (i === 1 ? materials ? 2 : 1 : 0) + ' 条', {exact:false}).waitFor({timeout:20000})
       assert.equal(requests.length, i + 2)
       assert.ok(requests.at(-1).time >= due)
       assert.equal(new URL(requests.at(-1).url).searchParams.get('q'), '山茶')
     }
     assert.equal(actions.filter(action=>action===dispatch).length,3)
-    assert.match(JSON.stringify(await api.send({dailySchedule:true})),/新增 1 条.*没有新增/)
-    console.log('four times approved, three searches, one new ID, reordering did not dispatch the fourth')
+    assert.match(JSON.stringify(await api.send({dailySchedule})),materials ? /新增 2 条.*没有新增/ : /新增 1 条.*没有新增/)
+    if (materials) {
+      await click('查看本组已入库资料')
+      await panel.getByText('已保存的山茶资料').waitFor()
+      await panel.getByText('命中时段 ' + clock).waitFor()
+      await click('加入长期素材')
+      await click('确认长期复用')
+      await panel.getByRole('alert').waitFor()
+      await click('查看本组已入库资料')
+      await click('取消长期复用')
+      await click('确认移除复用标记')
+      await panel.getByRole('button',{name:'加入长期素材'}).waitFor()
+      assert.deepEqual(actions.filter(a => a.startsWith('schedule_p')), ['schedule_pin','schedule_pin'])
+      assert.equal(requests.length,4)
+      console.log('first-slot source survived later results, lost pin response reconciled, no additional site navigation')
+    }
+    console.log('four times approved, three searches, reordering did not dispatch the fourth')
   } else console.log('one cancellation, one scheduled GET after deadline, one result in today’s plan, no article read')
   assert.deepEqual(errors,[])
 } catch (error) {

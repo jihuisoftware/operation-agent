@@ -133,8 +133,7 @@ def exercise(current, legacy):
     preview = legacy("article_finish", **dict(body, attempt=old["attempt"]))["preview"]
     enforce("source_id" in legacy("article_save", **ctx, **sample, preview=preview), "旧版独立预览未能确认")
     enforce(current("audit") == dict(sources=1, charges=1, checked=True), "独立确认没有恰好保存一条并扣一次额度")
-    version_changes(current, legacy, navigation(current, legacy, ctx))
-    return {k: ctx[k] for k in ("site", "account", "epoch", "worker")}
+    return navigation(current, legacy, ctx)
 
 
 def navigation(current, legacy, ctx):
@@ -186,7 +185,22 @@ def version_changes(current, legacy, ctx):
     print("legacy revision archived, new restore unverified, legacy read rejected, history erased")
 
 
-def scheduled(current, legacy, scope):
+def approved_materials(current, legacy, ctx, result):
+    review = dict(ctx, id=result["timing"]["booking"]["id"])
+    enforce("rejected" in legacy("schedule_sources", **review), "旧版误返回预约资料")
+    row, = current("schedule_sources", **review)["materials"]
+    request = dict(review, source=row["id"], enabled=True, review=row["review"])
+    enforce(not row["selected"] and "rejected" in legacy("schedule_pin", **request), "旧版误确认复用")
+    saved, = current("schedule_pin", **request)["materials"]
+    enforce(saved["selected"] and "rejected" in current("schedule_pin", **request), "复用确认可以重放")
+    released, = current("schedule_pin", **dict(request, enabled=False, review=saved["review"]))["materials"]
+    enforce(not released["selected"], "无法取消复用")
+    enforce(current("audit") == dict(sources=1, charges=1, checked=True), "历史复用改变了原有资料或扣次")
+    print("scheduled source from previous desktop selected and removed once, old confirmation rejected")
+
+
+def scheduled(current, legacy, fresh):
+    scope = {key: fresh[key] for key in ("site", "account", "epoch", "worker")}
     zone = ZoneInfo(current("shift"))
     current("heartbeat")
     status = current("status", **scope)
@@ -206,9 +220,11 @@ def scheduled(current, legacy, scope):
         enforce("rejected" in legacy("gate", **binding, phase=phase), "旧版放行了预约步骤")
         enforce(current("gate", **binding, phase=phase)["phase"] == phase, "新版没有核对预约步骤")
     enforce("rejected" in legacy("finish", **binding, ids=["post_first"]), "旧版接收了预约回执")
-    result = current("finish", **binding, ids=["post_first"])
+    result = current("finish", **binding, ids=["post_first"], links=["plain"])
     enforce(result["timing"]["booking"]["state"] == "success", "预约回执未确认")
+    approved_materials(current, legacy, ctx, result)
     print("scheduled search: previous runtime denied all three gates and receipt, current reader completed once")
+    return dict(ctx, search=permit["attempt"])
 
 
 def run(root, app, check_schedule):
@@ -217,9 +233,10 @@ def run(root, app, check_schedule):
     prior = interpreter(app, PREVIEW, env) if app else archived_plugin(root, active, PREVIEW)
     # Start both interpreters before the five-second lease. Never extend the deadline or fake the clock.
     with client(root, active) as current, client(root, prior) as legacy:
-        scope = exercise(current, legacy)
+        fresh = exercise(current, legacy)
         if check_schedule:
-            scheduled(current, legacy, scope)
+            fresh = scheduled(current, legacy, fresh)
+        version_changes(current, legacy, fresh)
     print("packaged" if app else "archived", PREVIEW, "three receipts denied, one check, one separate save and charge")
 
 

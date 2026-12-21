@@ -6,11 +6,12 @@ from time import time as now
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import search_series, web_control
+from . import search_materials, search_series, web_control
 from .operator_memory import identity
 from .policy import stored_policy
 
 FIELDS = {
+    **search_materials.FIELDS,
     "schedule_series": {"revision", "keyword", "times", "review"},
     "schedule_next": {"revision", "keyword", "mode", "ticket", "guard_version"},
     "schedule_create": {"revision", "keyword", "at", "review"},
@@ -35,7 +36,7 @@ def _review(store, db, session, lesson, revision, day):
 
 
 def public(item, stamp):
-    result = {key: item[key] for key in ("id", "day", "at", "due", "state", "count") if key in item}
+    result = {key: item[key] for key in ("id", "day", "at", "due", "state", "count", "matched") if key in item}
     if stamp >= item["until"]:
         if item["state"] == "waiting":
             result["state"] = "expired"
@@ -101,7 +102,7 @@ def manage(store, db, body, lesson):
         at, due, remaining = body["at"], _due(info, body["at"]), []
     ticket = uuid4().hex
     context = _review(store, db, body["session"], lesson, body["revision"], info["day"])
-    item = dict(id=uuid4().hex, day=info["day"], at=at, due=due, until=due + 60,
+    item = dict(id=uuid4().hex, batch=uuid4().hex, day=info["day"], at=at, due=due, until=due + 60,
                 state="waiting", session=body["session"], review=context)
     if remaining:
         search_series.initialize(lesson, item, body["keyword"], ticket, remaining)

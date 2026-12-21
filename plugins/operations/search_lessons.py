@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
-from . import article_lessons, article_navigation, article_versions, search_schedule, search_series
+from . import article_lessons, article_navigation, article_versions, search_materials, search_schedule, search_series
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -238,6 +238,9 @@ def _action(body):
 
 def _apply(store, db, body, lesson, window, key, origin, response):
     action = body["action"]
+    if action in search_materials.FIELDS:
+        response.update(search_materials.handle(store, db, body, lesson))
+        return False, None
     if action in article_lessons.FIELDS:
         extra, changed = article_lessons.handle(store, db, lesson, body, window, response["session"], origin)
         response.update(extra)
@@ -251,11 +254,12 @@ def _apply(store, db, body, lesson, window, key, origin, response):
     elif action == "gate":
         response.update(access.gate(store, db, body, lesson, window))
     else:
-        advance = action == "finish" and lesson.get("pending", {}).get("series")
+        pending = lesson.get("pending", {})
+        booking = lesson.get("booking") if pending.get("scheduled") else None
         changed, rejected = _change(store, db, body, lesson, window, key)
         if action == "finish" and "links" in body:
-            response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin)
-        if advance:
+            response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin, booking=booking)
+        if action == "finish" and pending.get("series"):
             response.update(search_series.advance(lesson, body["ids"], search_schedule.now(), response.get("article_choices", [])))
         if action == "suggest":
             response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
@@ -288,7 +292,7 @@ def request(store, body):
             revision += int(changed)
             if changed:
                 search_schedule.stop_waiting(lesson)
-            if action != "article_history":
+            if action != "article_history" and action not in search_materials.FIELDS:
                 db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                               ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                            (*key, revision, json.dumps(lesson)))

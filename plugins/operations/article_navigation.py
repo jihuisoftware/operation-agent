@@ -32,7 +32,7 @@ def _path(route, key, flag):
     return None
 
 
-def choices(store, db, lesson, body, origin):
+def choices(store, db, lesson, body, origin, *, booking=None):
     from .article_lessons import _hash
     from .phone_articles import result_markers
     recent = lesson.get("recent", {})
@@ -51,7 +51,7 @@ def choices(store, db, lesson, body, origin):
             urls[index] = origin + path
             hashes.append(_hash(lesson, path))
     recent["opening"] = {"version": article["version"], "paths": hashes}
-    markers = result_markers(store, db, body["site"], urls) if urls else {}
+    markers = result_markers(store, db, body["site"], urls, booking=booking) if urls else {}
     return [{"index": index, **markers.get(index, {})} for index in urls]
 
 

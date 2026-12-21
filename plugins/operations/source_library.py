@@ -29,23 +29,32 @@ def available_sources(store, policy, day, *, include_history=False):
     return rows
 
 
+def pin_key(db, topic, identity):
+    canonical = db.execute('SELECT ops_topic_key(?)', (topic,)).fetchone()[0]
+    return "source-pin:" + hashlib.sha256(encoded([canonical, identity]).encode()).hexdigest()
+
+
 def reuse(store, identity, body):
-    if type(body.get("enabled")) is not bool:
-        raise ValueError("请选择加入或移除")
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        setting = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-        if setting["version"] != body.get("version"):
-            raise ValueError("运营规则已变更，请刷新素材库")
-        topic = json.loads(setting["data"])["topic"]
-        if not topic:
-            raise ValueError("请先设置运营主题")
-        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
-        if not row or not json.loads(row[0]).get("text"):
-            raise ValueError("来源不存在或未取得正文，不能用于选题")
-        key = "source-pin:" + hashlib.sha256(encoded([db.execute('SELECT ops_topic_key(?)',(topic,)).fetchone()[0], identity]).encode()).hexdigest()
-        data = {"source_id": identity, "scope_topic": topic, "enabled": body["enabled"], "updated": now_iso()}
-        db.execute("INSERT OR REPLACE INTO objects VALUES (?, 'source_pin', ?, ?)", (key, encoded(data), now_iso()))
+        return reuse_locked(db, identity, body)
+
+
+def reuse_locked(db, identity, body):
+    if type(body.get("enabled")) is not bool:
+        raise ValueError("请选择加入或移除")
+    setting = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    if setting["version"] != body.get("version"):
+        raise ValueError("运营规则已变更，请刷新素材库")
+    topic = json.loads(setting["data"])["topic"]
+    if not topic:
+        raise ValueError("请先设置运营主题")
+    row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
+    if not row or not json.loads(row[0]).get("text"):
+        raise ValueError("来源不存在或未取得正文，不能用于选题")
+    key = pin_key(db, topic, identity)
+    data = {"source_id": identity, "scope_topic": topic, "enabled": body["enabled"], "updated": now_iso()}
+    db.execute("INSERT OR REPLACE INTO objects VALUES (?, 'source_pin', ?, ?)", (key, encoded(data), now_iso()))
     return data
 
 

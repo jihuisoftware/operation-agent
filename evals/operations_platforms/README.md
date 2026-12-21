@@ -6,10 +6,13 @@
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --series
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --materials
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_series_rollback.py
 ```
 
 `--series` 按真实时钟连续观察四个整分钟。第一轮查到一项，第二轮新增一项，第三轮只对调顺序，第四轮不应发出请求。检查今日计划中的新增数量和停止原因。单独运行[分时预约回退演练](search_series_rollback.py)需要本地 Git 提交 `4bd8b008d8`。两个进程共用临时业务库和实际时钟，旧版尝试按单次预约领取、执行和提交回执，均应拒绝。新版完成两轮且不能重放上一轮凭据。
+
+`--materials` 先用合成正文执行一次教学、验证和入库。头一轮命中该网址，第二轮换成另外两个结果，第三轮只对调顺序。完成后从原面板核对头一轮的资料。故意丢失复用响应，重新查询后取消复用。预期两次标记操作都只提交一次，没有另外的站点请求，仍只有一条正文读取和一次扣次。
 
 [前台预约](search-schedule.mjs)在离线 Chrome 中加载真实搜索面板，使用本地控件替身、合成网页和临时业务库。先登记两次不同结果的试跑，再由面板取消一次预约、重新预约。按真实时钟等到下一个至少还有 12 秒的整分钟。到点前不能发起搜索，之后只能发送一次指定关键词的 GET，今日计划显示一条结果，未读取正文或保存资料。无需账号，不发送外部请求。
 
@@ -78,7 +81,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sigh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --scheduled
 ```
 
-追加 `--scheduled` 后会按真实时钟再等一个预约时间，期间保持原测试窗口心跳。旧程序应拒绝导航、等待、观察和最后回执。新版使用原许可逐步核对并且只完成一次。可与 `--legacy-app` 同用，该项只核对接口与旧版数据兼容性。
+追加 `--scheduled` 后会按真实时钟再等一个预约时间，期间保持原测试窗口心跳。旧程序应拒绝导航、等待、观察和最后回执。新版使用原许可逐步核对并且只完成一次。可与 `--legacy-app` 同用，该项只核对接口与旧版数据兼容性。 新版还要从这次结果找到旧版已保存的文章，分别确认加入、撤销长期复用，同时拒绝由旧版代为提交和重放原确认。
 
 在新版搜索中选择已入库的结果，检查旧版不能发放单篇打开许可，许可发放前后均不能把打开编号当成正文读取编号。新版确认到达后，原搜索不能再取得打开许可，资料数和扣次不变。
 
