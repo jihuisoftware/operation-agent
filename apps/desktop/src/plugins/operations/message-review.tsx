@@ -12,6 +12,27 @@ export const reviewStates = {
 }
 export type FlowState = keyof typeof reviewStates
 const names = { like: '点赞评论', reply: '回复评论', follow: '回关' }
+
+const progress = {
+  queued: '等待领取', preparing: '准备中，尚未取得许可', executing: '执行中，等待回执',
+  permitted: '已取得许可，等待回执', checking: '正在只读核对', pending: '结果待核对',
+  confirmed: '已核验', absent: '已核实未生效', blocked: '已停止', cancelled: '已取消'
+}
+
+export type ReviewSteps = Partial<Record<keyof typeof names, keyof typeof progress>>
+
+function StepProgress({ steps }: {steps: ReviewSteps}) {
+  return <ul aria-label="本次审批的执行进度" className="flex flex-wrap gap-2 text-sm">
+    {(Object.keys(names) as (keyof typeof names)[]).map(key => {
+      const state = steps[key]
+
+      if (!state || !Object.hasOwn(progress, state)) { return null }
+
+      return <li className="rounded border px-2 py-1" key={key}>{names[key]} · {progress[state]}</li>
+    })}
+  </ul>
+}
+
 export interface Proposal {
   question?:string
   follow_up?:string
@@ -20,6 +41,7 @@ export interface Proposal {
   reason: string
 }
 interface ReviewProps {
+  steps?: ReviewSteps
   handover?: boolean
   canRetry?: boolean
   stage: FlowState
@@ -29,7 +51,7 @@ interface ReviewProps {
   change: (operation: string) => Promise<void>
 }
 
-export function MessageReview({ canRetry, stage, proposal, busy, readOnly, handover, change }: ReviewProps) {
+export function MessageReview({ canRetry, stage, proposal, busy, readOnly, handover, change, steps }: ReviewProps) {
   return (
     <section className="space-y-2">
       {proposal && (
@@ -44,6 +66,7 @@ export function MessageReview({ canRetry, stage, proposal, busy, readOnly, hando
           <p className="text-muted-foreground">{proposal.reason}</p>
         </>
       )}
+      {!readOnly && steps && <StepProgress steps={steps} />}
       {!readOnly && (
         <div className="flex flex-wrap gap-2">
           {stage === 'generate' && (

@@ -57,9 +57,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
                 continue
             report, events, pending, writer = _refresh(store, worker, wake_only, cancellations)
             if writer:
-                writers[(topic["id"], writer["worker"], writer["id"])] = {
-                    "scope": scope, "kind": writer["kind"], "action_id": writer["action_id"], "epoch": epoch,
-                }
+                writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
             if pending and not command:
                 claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
                                       read_endpoint=endpoint, turn=turn)
@@ -81,6 +79,12 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
     return {**({"read_endpoint": endpoint} if endpoint else {}), **write_status,
             'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
             'publication_notices': notices, 'takeover': control}
+
+
+def _reference(scope, epoch, writer):
+    if writer["message_id"]:
+        return {"scope": scope, "epoch": epoch, "kind": "notification", "message_id": writer["message_id"]}
+    return {"scope": scope, "epoch": epoch, "kind": writer["kind"], "action_id": writer["action_id"]}
 
 
 def _refresh(store, worker, wake_only, cancellations):

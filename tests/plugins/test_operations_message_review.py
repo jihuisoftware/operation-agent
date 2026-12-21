@@ -100,6 +100,56 @@ def test_disconnect_only_releases_notification_verification_and_never_replays_a_
         assert db.execute("SELECT count(*) FROM directory.charges WHERE kind='reply'").fetchone()[0] == 1
 
 
+def test_locate_approved_notification_and_follow_only_the_unconfirmed_step(tmp_path, monkeypatch):
+    from plugins.operations import login_status, workspace_broker
+    from plugins.operations.workspaces import Workspaces
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    directory = Workspaces()
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like", "reply"], store=directory.store())
+    store.claim("desktop", busy=True)
+    login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", account_id="me", worker="desktop"))
+    account = store.scope["account"]
+
+    def poll(worker):
+        return workspace_broker.poll(directory, account, worker, False, read_protocol=2, write_protocol=1)
+
+    def progress():
+        return messages.detail(store, ident)["review_steps"]
+
+    for op in ("generate", "approve", "execute"):
+        decide(store, ident, op)
+    assert progress() == {"like": "queued", "reply": "queued"}
+    command = poll("desktop")["command"]
+    attempt = command["write_attempt"]
+    other = poll("watcher")
+    assert other["write_owner"] == {"scope": command["scope"], "message_id": ident,
+                                    "kind": "notification", "epoch": store.scope["run_epoch"]}
+    assert not other["command"] and other["write_block"]
+    assert progress() == {"like": "preparing", "reply": "preparing"}
+    for step in ("like", "reply"):
+        message_review.check_execution(store, command["id"], "desktop", submitting=True,
+                                       step=step, write_attempt=attempt)
+        if step == "like":
+            assert progress() == {"like": "permitted", "reply": "preparing"}
+    assert progress() == {"like": "permitted", "reply": "permitted"}
+    store.acknowledge(command["id"], "desktop", {"state": "unknown", "verified": {"like": "合成点赞证据"}},
+                      write_attempt=attempt)
+    assert "write_owner" not in poll("watcher")
+    assert progress() == {"like": "confirmed", "reply": "pending"}
+    assert not messages.detail(store, ident)["can_retry"]
+    decide(store, ident, "verify_review")
+    read = poll("desktop")["command"]
+    assert read["payload"]["verify_only"] is True and "write_attempt" not in read
+    assert "write_owner" not in poll("watcher")
+    assert progress() == {"like": "confirmed", "reply": "checking"}
+    store.acknowledge(read["id"], "desktop", {"state": "confirmed", "verified": {"reply": "合成核对证据"}})
+    assert progress() == {"like": "confirmed", "reply": "confirmed"}
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM directory.charges WHERE kind='reply'").fetchone()[0] == 1
+
+
 def test_each_approved_step_gets_one_non_interchangeable_write_grant(tmp_path, monkeypatch):
     from plugins.operations import login_status, workspace_broker
     from plugins.operations.business_run import permit_submit
@@ -132,6 +182,23 @@ def test_each_approved_step_gets_one_non_interchangeable_write_grant(tmp_path, m
     second = consume("reply")
     assert first["id"] != second["id"]
     assert second["fence"] == first["fence"] == attempt["fence"]
+
+
+def test_notification_reference_tracks_the_same_worker_as_the_principal_lease(tmp_path, monkeypatch):
+    from plugins.operations import login_status
+    from plugins.operations.workspaces import Workspaces
+    from tests.plugins.test_operations_write_attempts import poll
+
+    store, ident = prepare(tmp_path, monkeypatch, "follow", ["follow"], store=Workspaces(tmp_path).store())
+    store.claim("web", busy=True)
+    login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", account_id="me", worker="web"))
+    for op in ("generate", "approve", "execute"):
+        decide(store, ident, op)
+    assert poll(store)["command"]["intent"] == "message.apply"
+    assert poll(store, "other")["write_owner"]["message_id"] == ident
+    with store.connection() as db:
+        db.execute("UPDATE directory.principal_leases SET worker='replacement'")
+    assert "write_owner" not in poll(store, "other")
 
 
 @pytest.mark.parametrize(

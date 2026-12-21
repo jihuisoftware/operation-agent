@@ -477,6 +477,7 @@ node evals/operations_platforms/write-attempts.mjs --chrome-comment-drift --chro
 node evals/operations_platforms/notification-handover.mjs
 node evals/operations_platforms/notification-handover.mjs --web
 node evals/operations_platforms/notification-handover.mjs --reply-check
+node evals/operations_platforms/notification-handover.mjs --step-progress
 scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugins/test_operations_comment_receipts.py tests/plugins/test_operations_message_review.py
 ```
 
@@ -495,6 +496,8 @@ scripts/run_tests.sh tests/plugins/test_operations_write_attempts.py tests/plugi
 第 3 或第 4 版[收件应用联测](../../apps/android-share/README.md#离线联测)可追加 `--phone-metrics` 和 ADB、APK 的绝对路径。在专用模拟器用系统分享传递合成文本，核对手机与网页的不同计数、旧接口隔离、失焦、重复读取和撤回。模拟 USB 枚举与确认框答复，实际调用前台应用、内容提供程序、桌面会话及私有接口。
 
 [交还后的通知核验](notification-handover.mjs)需要本机 Chrome。脚本先用合成通知走私有接口生成、批准并排队一条回复。默认通过手机接管接口暂停账号，加 `--web` 则先验证网页接管的空闲检查不会改变原请求，再明确接管。两组均在离线页面加入人工回复，再交还账号并重新打开主题。定时任务、直接执行和旧重试都不能发出写入。桌面只读核验应找到原回复，检查输入、点击、提交、许可均为零，额度记录只有最初排队的一次。接管请求与人工回复为测试输入，不依赖实体设备，不连接第三方平台。
+
+`--step-progress` 在离线通知中批准点赞和回复。另一个窗口从占用提示取得原消息编号。桌面在合成页面点一次赞，回复许可响应丢失后停止，发送按钮点击次数为零。平台证据仅确认点赞，回复留在待核对。先验证不能直接重试，再由网页服务登录检查，模拟原评论出现人工回复，通过一次只读核对办结。核对结束时应有两次独立许可、一次额度消耗。
 
 使用 `--reply-check` 测试已交给手机的回复。从临时业务的实际收件、审核和预览接口创建原通知及显示回执，手机来源与显示结果为合成输入。离线 Chrome 依次展示未找到回复、作者不符、嵌套在其他评论下、两个相同候选和唯一匹配。前四轮应保留手机接手状态，最后一轮才办结。每轮重新打开通知页，核对无输入、点击、提交、写许可及互动扣次。执行调度后不得出现第二条回复命令。
 

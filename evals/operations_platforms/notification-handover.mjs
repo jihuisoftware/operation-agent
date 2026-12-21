@@ -11,21 +11,24 @@ import { chromium } from '@playwright/test'
 import { build } from 'esbuild'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const steps = process.argv.includes('--step-progress')
 const desktop = path.join(root, 'apps/desktop')
 const bundle = await build({
   stdin: { contents: [
     "export * from './src/plugins/operations/browser-execution'",
+    "export * from './src/plugins/operations/login-page'",
     "export * from './src/plugins/operations/notification-row'",
     "export * from './src/plugins/operations/reviewed-notification'"
   ].join('\n'), resolveDir: desktop },
   alias: { '@hermes/plugin-sdk': path.join(desktop, 'electron/login-diagnostic-data.ts') },
   bundle: true, format: 'esm', platform: 'node', target: 'node22', write: false
 })
-const { BrowserExecution, executeReviewed, readNotificationRow } =
+const { BrowserExecution, executeReviewed, readNotificationRow, inspectLoginPage } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 
 const setup = `
 import json,sys
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Depends
 from starlette.testclient import TestClient
 from plugins.operations.dashboard import workspace_api, worker_api, browser_api, message_api
@@ -45,10 +48,11 @@ version=store.configure(policy,version)
 store.claim('web',busy=True)
 login=dict(platform='xiaohongshu',state='logged_in',account_id='fixture',worker='web')
 login_status.observe(store,login)
-workflow.generate=lambda *a,**k: dict(actions=['reply'],reply='离线答复',reason='合成通知')
+workflow.generate=lambda *a,**k: dict(actions=['like','reply'] if sys.argv[1]=='steps' else ['reply'],reply='离线答复',reason='合成通知')
 day=local_day(policy)
 print(json.dumps(dict(business=scope['business_id'],topic=scope['id'],account=scope['account'],epoch=scope['run_epoch'])))
-with TestClient(app) as client:
+with TestClient(app) as client, ThreadPoolExecutor(1) as checks:
+    pending=None
     for line in sys.stdin:
         request=json.loads(line)
         if 'seed' in request:
@@ -69,7 +73,15 @@ with TestClient(app) as client:
                     checks=db.execute("SELECT count(*) FROM commands WHERE json_extract(payload,'$.verify_only')=1").fetchone()[0])]))
         else:
             params=dict(business_id=scope['business_id'],topic_id=scope['id'])
-            if request.get('get'):
+            if request.get('start_check'):
+                assert pending is None and request['body']['operation']=='verify_review'
+                pending=checks.submit(client.post,request['path'],params=params,json=request['body'])
+                print(json.dumps([200,True]))
+                continue
+            if request.get('finish_check'):
+                response=pending.result(timeout=15)
+                pending=None
+            elif request.get('get'):
                 response=client.get(request['path'],params={**params,**request['get']})
             else:
                 response=client.post(request['path'],params=params,json=request['body'])
@@ -85,7 +97,7 @@ const html = `<nav><a href="/user/profile/fixture">我</a></nav>
     <div class="interaction-content">可以介绍一下吗</div>
     <button>回复</button><textarea></textarea><button class="send-btn">发送</button>`
 const home = await mkdtemp(path.join(tmpdir(), 'operations-handover-'))
-const child = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup], {
+const child = spawn(process.env.HERMES_PYTHON, ['-u', '-c', setup, steps ? 'steps' : 'handover'], {
   cwd: root, env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
   stdio: ['pipe', 'pipe', 'inherit']
 })
@@ -109,11 +121,20 @@ try {
     if (route.request().method() !== 'GET' || route.request().url() !== url) return route.abort()
     requests.push(url)
     return route.fulfill({ contentType: 'text/html;charset=utf-8',
-      body: html + (manual ? '<div class="my-reply">离线答复</div>' : visibleReply) + '</div></div>' })
+      body: html + (steps ? '<button class="like-btn" aria-pressed="false">点赞</button>' : '') +
+        (manual ? '<div class="my-reply">离线答复</div>' : visibleReply) + '</div></div>' })
   })
   const page = await context.newPage()
   await page.addInitScript(() => {
     window.mutations = 0
+    window.likes = window.sends = 0
+    document.addEventListener('click', event => {
+      if (event.target.matches('.send-btn')) window.sends++
+      if (event.target.matches('.like-btn')) {
+        window.likes++
+        event.target.setAttribute('aria-pressed', 'true')
+      }
+    })
     for (const event of ['click', 'input', 'submit']) document.addEventListener(event, () => window.mutations++)
   })
   await page.goto(url)
@@ -127,10 +148,22 @@ try {
   const poll = () => send({ path: '/workspaces/worker/poll', body: {
     worker, account_id: scope.account, read_protocol: 2, write_protocol: 1
   } })
-  async function readBack() {
+  async function execute(reading) {
     const { command } = await poll()
-    assert.equal(command.payload.verify_only, true)
-    assert.equal(command.write_attempt, undefined)
+    assert.equal(command.payload.verify_only, reading)
+    assert.equal(Boolean(command.write_attempt), !reading)
+    if (steps) {
+      const other = await send({path:'/workspaces/worker/poll',body:{
+        worker:'observer',account_id:scope.account,read_protocol:2,write_protocol:1,busy:true
+      }})
+      if (reading) {
+        assert.ok(!other.write_owner)
+        assert.deepEqual((await detail()).review_steps, {like:'confirmed',reply:'checking'})
+      } else {
+        assert.deepEqual(other.write_owner,{kind:'notification',message_id:item.id,epoch:scope.epoch,scope:command.scope})
+        assert.deepEqual((await detail()).review_steps,{like:'preparing',reply:'preparing'})
+      }
+    }
     const events = new EventTarget()
     const guest = {
       getURL: () => page.url(), isLoadingMainFrame: () => false,
@@ -141,17 +174,51 @@ try {
     const execution = new BrowserExecution(command, guest)
     const api = async (path, body) => {
       assert.equal(path, '/worker/message-review-check')
-      assert.equal(body.submitting, false)
-      return send({ path, body })
+      if (reading) assert.equal(body.submitting, false)
+      const response = await send({ path, body })
+      if (!reading && body.submitting) {
+        assert.deepEqual((await detail()).review_steps,{like:'permitted',reply:body.step==='like'?'preparing':'permitted'})
+        if (body.step === 'reply') throw new Error('模拟丢失回复许可响应')
+      }
+      return response
     }
     const result = await executeReviewed(command, guest, api, worker, execution, ms => new Promise(resolve => setTimeout(resolve, ms)))
     execution.finish()
-    assert.equal(await page.evaluate(() => window.mutations), 0)
-    await send({ path: '/worker/ack', body: { id: command.id, worker, result } })
+    if (reading) assert.equal(await page.evaluate(() => window.mutations), 0)
+    else assert.deepEqual(await page.evaluate(() => [window.likes, window.sends]), [1, 0])
+    await send({ path: '/worker/ack', body: { id: command.id, worker, result, write_attempt: command.write_attempt } })
     return result
   }
+  const readBack = () => execute(true)
 
-  if (process.argv.includes('--reply-check')) {
+  if (steps) {
+    for (const action of ['generate','approve','execute']) await act(action)
+    assert.deepEqual((await detail()).review_steps, {like:'queued',reply:'queued'})
+    await execute(false)
+    const pending = await detail()
+    assert.deepEqual(pending.review_steps, {like:'confirmed',reply:'pending'})
+    assert.equal(pending.can_retry, false)
+    await send({path,body:{operation:'retry_review',revision:pending.revision}},409)
+    // Recovery after a transport failure must service the real account probe
+    // while the manual check request is waiting for it.
+    await send({path,start_check:true,body:{operation:'verify_review',revision:pending.revision}})
+    let probe
+    for (let i = 0; i < 60 && !probe; i++) {
+      probe = (await poll()).command
+      if (!probe) await new Promise(resolve => setTimeout(resolve,100))
+    }
+    assert.equal(probe?.kind,'account')
+    assert.equal(probe.payload.resume_probe,true)
+    const login = await page.evaluate('(' + inspectLoginPage.toString() + ')("xiaohongshu")')
+    assert.equal(login.account_id,'fixture')
+    await send({path:'/worker/ack',body:{id:probe.id,worker,result:login}})
+    await send({finish_check:true})
+    manual = true
+    await readBack()
+    assert.deepEqual((await detail()).review_steps, {like:'confirmed',reply:'confirmed'})
+    assert.deepEqual(await send({inspect:true}),{permits:2,charges:1,checks:1})
+    console.log('Notification: linked by ID, one like, lost reply permit response, one read-only match, no reply click')
+  } else if (process.argv.includes('--reply-check')) {
     const {account, epoch} = scope
     const phone = (action, fields) => send({path:'/messages/phone-observations',body:{action,...fields}})
     const link = await phone('prepare', {account,epoch})

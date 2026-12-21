@@ -4,11 +4,24 @@ import { useEffect, useRef } from 'react'
 import { $pendingLeave, guardWorkspaceChange } from './workspace-navigation'
 import { $workspaces, type OperationScope, ownerKey, scopePath, showAccount, type WorkspaceCatalog } from './workspace-state'
 
-export interface WriteOwner {
+interface Reference {
   scope: OperationScope
-  action_id: string
-  kind: 'publish' | 'comment'
   epoch: number
+}
+
+export type WriteOwner = Reference & (
+  { kind: 'publish' | 'comment'; action_id: string } |
+  { kind: 'notification'; message_id: string }
+)
+
+const destinations = {
+  publish: ['图文发布', '/content?tab=published'],
+  comment: ['主动评论', '/interactions?tab=comment'],
+  notification: ['通知处理', '/interactions?tab=messages']
+} as const
+
+function record(writer: WriteOwner) {
+  return writer.kind === 'notification' ? writer.message_id : writer.action_id
 }
 
 interface HeaderProps {
@@ -19,10 +32,12 @@ interface HeaderProps {
 }
 
 export function currentWriter(previous: WriteOwner | undefined, next?: WriteOwner) {
-  if (!next?.scope || typeof next.action_id !== 'string' || !/^[a-f0-9]{64}$/.test(next.action_id) ||
-    !['publish', 'comment'].includes(next.kind) || !Number.isSafeInteger(next.epoch)) { return }
+  if (!next?.scope || !Object.hasOwn(destinations, next.kind) || !Number.isSafeInteger(next.epoch)) { return }
+  const id = record(next)
 
-  return previous?.action_id === next.action_id && previous.epoch === next.epoch && previous.kind === next.kind &&
+  if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) { return }
+
+  return previous && record(previous) === id && previous.epoch === next.epoch && previous.kind === next.kind &&
     previous.scope.business_id === next.scope.business_id && previous.scope.topic_id === next.scope.topic_id ? previous : next
 }
 
@@ -45,17 +60,16 @@ function OccupyingAction({ scope, writer, topic }: { scope: CronBlueprintOwner; 
     if (deferred.current && $pendingLeave.get()?.proceed === deferred.current) { $pendingLeave.set(null) }
   }, [])
 
-  const publish = writer.kind === 'publish'
+  const [label, destination] = destinations[writer.kind]
 
   function open() {
-    const destination = publish ? '/content?tab=published' : '/interactions?tab=comment'
-    const go = () => host.navigate(scopePath(destination + '&record=' + writer.action_id, writer.scope))
+    const go = () => host.navigate(scopePath(destination + '&record=' + record(writer), writer.scope))
     deferred.current = go
     guardWorkspaceChange(scope, go)
   }
 
   return <div className="flex flex-wrap items-center gap-2">
-    <span className="min-w-0 break-all">账号占用中 · {topic} · {publish ? '图文发布' : '主动评论'}</span>
+    <span className="min-w-0 break-all">账号占用中 · {topic} · {label}</span>
     <Button onClick={open} size="sm" variant="outline">查看占用任务</Button>
   </div>
 }
@@ -71,7 +85,7 @@ export function AccountViewHeader({ scope, taskLabel, writer, windowKey }: Heade
     <label>查看账号 <select aria-label="运营画面账号" className="rounded border bg-background p-1" onChange={e => showAccount(scope, e.target.value)} value={scope.account_id}>
       {state.catalog.accounts.filter(a => state.catalog!.businesses.some(b => !b.archived && b.account === a.id)).map(a => <option key={a.id} value={a.id}>{state.catalog!.businesses.filter(b => b.account === a.id).map(b => b.name).join('、')} · {a.identity || '待登录'}</option>)}
     </select></label>
-    {topic && writer && <OccupyingAction key={JSON.stringify([windowKey, writer.epoch, writer.scope.topic_id, writer.action_id])}
+    {topic && writer && <OccupyingAction key={JSON.stringify([windowKey, writer.epoch, writer.scope.topic_id, writer.kind, record(writer)])}
       scope={scope} topic={topic} writer={writer} />}
     {!topic && taskLabel && <p>最近执行主题：{taskLabel}</p>}
   </div>

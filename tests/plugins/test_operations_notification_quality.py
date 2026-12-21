@@ -26,6 +26,7 @@ def test_independent_steps_and_readonly_recheck_keep_the_original_denominators(t
     decide(store, key, "approve")
     assert not groups(store)
     command = request(store, key, "execute")
+    assert messages.detail(store, key)["review_steps"] == {"like": "executing", "reply": "executing"}
     store.acknowledge(command["id"], "worker", {"state": "confirmed", "verified": {"reply": "private evidence"}})
     current = groups(store)
     assert current["like"]["pending"] == current["reply"]["confirmed"] == 1
@@ -56,6 +57,7 @@ def test_retry_after_confirmed_absence_does_not_duplicate_the_already_verified_s
     store.acknowledge(probe["id"], "worker", {"state": "failed", "not_applied": ["like"]})
     assert groups(store)["like"]["absent"] == 1 and summary(store)["pending"]["total"] == 0
     retry = request(store, key, "retry_review")
+    assert messages.detail(store, key)["review_steps"] == {"reply": "confirmed", "like": "executing"}
     store.acknowledge(retry["id"], "worker", {"state": "confirmed", "verified": {"like": "ok"}})
     observed = groups(store)
     assert observed["reply"]["attempts"] == 1 and observed["like"]["attempts"] == 2
@@ -65,14 +67,21 @@ def test_retry_after_confirmed_absence_does_not_duplicate_the_already_verified_s
 
 
 def test_scope_and_unsubmitted_follow_do_not_leak_or_create_commands(tmp_path, monkeypatch):
+    from tests.plugins.test_operations_principal_ledger import login
+
     directory = Workspaces(tmp_path)
     store, key = prepare(tmp_path, monkeypatch, "follow", ["follow"], store=directory.store())
+    login(store, "me")
     for operation in ("generate", "approve", "execute"):
         decide(store, key, operation)
     queued = groups(store)["follow"]
     assert queued["queued"] == 1 and queued["claimed"] == 0 and queued["success_ratio"] is None
     other = directory.create("独立主题", business=store.scope["business_id"])
-    assert not groups(directory.store(other["business_id"], other["topic_id"]))
+    sibling = directory.store(other["business_id"], other["topic_id"])
+    assert not groups(sibling)
+    assert messages.detail(store, key)["review_steps"] == {"follow": "queued"}
+    other_view = messages.detail(sibling, key, account_view=True)
+    assert other_view["read_only"] and "review_steps" not in other_view
     command = store.claim("worker")
     store.acknowledge(command["id"], "worker", {"state": "blocked", "submitted": False})
     item = groups(store)["follow"]

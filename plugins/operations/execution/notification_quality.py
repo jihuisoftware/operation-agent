@@ -13,6 +13,13 @@ from ..messages import handover_revision
 FIELDS = ("requested", "attempts", "checks", "claimed", "confirmed", "verified_by_check",
           "queued", "executing", "pending", "absent", "blocked", "cancelled")
 REQUESTS = {"execution_requested", "retry_requested", "verify_requested"}
+_FIELDS = """c.id, c.state, c.worker IS NOT NULL AS claimed,
+          json_extract(c.payload,'$.verify_only') AS checking,
+          json_extract(c.payload,'$.proposal.actions') AS steps,
+          (SELECT json_group_array(key) FROM json_each(c.payload,'$.previously_verified')) AS already_done,
+          json_extract(c.payload,'$.day') AS day, json_extract(c.result,'$.submitted') AS submitted,
+          CASE WHEN json_type(c.result,'$.not_applied')='array'
+               THEN json_extract(c.result,'$.not_applied') END AS not_applied"""
 
 
 def _commands(store, db, day):
@@ -23,14 +30,7 @@ def _commands(store, db, day):
     # day, plus unresolved notifications from any earlier day. Include all
     # attempts for these messages so later read-only checks can close old work.
     return db.execute(f"""
-        SELECT c.id, c.state, c.worker IS NOT NULL AS claimed, m.id AS message,
-          m.kind, m.history, m.status, {handover_revision(store)} AS phone_recheck,
-          json_extract(c.payload,'$.verify_only') AS checking,
-          json_extract(c.payload,'$.proposal.actions') AS steps,
-          (SELECT json_group_array(key) FROM json_each(c.payload,'$.previously_verified')) AS already_done,
-          json_extract(c.payload,'$.day') AS day, json_extract(c.result,'$.submitted') AS submitted,
-          CASE WHEN json_type(c.result,'$.not_applied')='array'
-               THEN json_extract(c.result,'$.not_applied') END AS not_applied
+        SELECT {_FIELDS}, m.id AS message, m.kind, m.history, m.status, {handover_revision(store)} AS phone_recheck
         FROM commands c JOIN {table(store)} m ON m.id=json_extract(c.payload,'$.message_id')
         WHERE c.kind='message_review' AND m.topic=? AND m.action_id=''
           AND m.kind IN (SELECT value FROM json_each(?))
@@ -139,6 +139,70 @@ def _reopen(db, revision, web_recheck, step):
     elif web_recheck:
         step.state = "pending"
         step.since = web_recheck
+
+
+def _step_label(name, step, latest, permits):
+    if step.state == "confirmed":
+        return "confirmed"
+    if latest["checking"] and latest["state"] in ("queued", "running"):
+        return "checking"
+    if step.state == "executing" and permits is not None:
+        return "permitted" if name in permits else "preparing"
+    return step.state
+
+
+def _latest_request(history):
+    for event in reversed(history):
+        if event.get("event") in ("approved", "proposal"):
+            return None
+        if event.get("event") in REQUESTS:
+            return event.get("command")
+    return None
+
+
+def _permits(db, latest):
+    if latest["checking"] or latest["state"] != "running":
+        return None
+    # Legacy clients did not bind a permit to a named step.
+    rows = db.execute("""SELECT p.operation FROM write_attempts a LEFT JOIN write_permits p ON p.attempt=a.id
+                         WHERE a.command_id=?""", (latest["id"],)).fetchall()
+    return {entry["operation"] for entry in rows} if rows else None
+
+
+def progress(store, db, row):
+    """Show steps already done by hand without counting them as automated work."""
+    from ..message_review import verified_since_approval
+
+    if row["kind"] not in SOURCES or row["action_id"] or row["topic"] != owner(store):
+        return {}
+    history = json.loads(row["history"])
+    key = _latest_request(history)
+    if not key:
+        return {}
+    latest = db.execute(f"""SELECT {_FIELDS} FROM commands c WHERE c.id=? AND c.kind='message_review'
+                            AND json_extract(c.payload,'$.message_id')=? AND json_extract(c.payload,'$.account_id')=?
+                            AND json_extract(c.payload,'$.phone_check') IS NULL""",
+                        (key, row["id"], row["account"])).fetchone()
+    if not latest:
+        return {}
+    receipt = next((event for event in reversed(history)
+                    if event.get("event") == "checked" and event.get("command") == key), None)
+    confirmed = verified_since_approval(row)
+    permits = _permits(db, latest)
+    result = {}
+    for name in json.loads(latest["steps"] or "[]"):
+        if name not in ("like", "reply", "follow"):
+            continue
+        if confirmed.get(name):
+            result[name] = "confirmed"
+            continue
+        step = Step(state="pending")
+        step.apply(name, latest, receipt)
+        if row["phone_recheck"] or history[-1].get("web_recheck_at"):
+            result[name] = "pending"
+        else:
+            result[name] = _step_label(name, step, latest, permits)
+    return result
 
 
 def report(store, db, day, now):

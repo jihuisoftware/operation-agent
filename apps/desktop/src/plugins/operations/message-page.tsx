@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router'
 
 import { ActionManager } from './management'
 import { type BatchOperation, MessageBatchActions } from './message-batch-actions'
-import { type FlowState, MessageReview, type Proposal, reviewStates } from './message-review'
+import { type FlowState, MessageReview, type Proposal, reviewStates, type ReviewSteps } from './message-review'
 import { type Observation, ObservationList, PhoneObservations, PhoneReply, type PhoneReplyOffer, type PhoneReplyRequest, recordPhoneReply } from './phone-observations'
 import { PlatformAppIcon } from './platform-app-icon'
 import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
@@ -72,6 +72,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
 }
 
 interface Message {
+  review_steps?: ReviewSteps
   phone_reply?: PhoneReplyOffer
   phone_recheck?: boolean
   web_recheck?: boolean
@@ -265,7 +266,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p role="status">正在读取消息…</p>}
-      {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} revision={revision} saved={refresh} /> : null} items={page.items} selected={selected}
+      {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} listPolling={waiting} revision={revision} saved={refresh} /> : null} items={page.items} selected={selected}
         toggle={id => navigate('record', id)} />}
       {page && <SourcePagination key={page.page} label="互动消息分页" onPageChange={value => navigate('page', String(value))} page={page.page}
         totalPages={page.total_pages} />}
@@ -346,7 +347,7 @@ function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; chang
 
   return <>
     {!working && <MessageReview busy={busy} canRetry={row.can_retry} change={change} handover={row.phone_recheck || row.web_recheck}
-      proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} />}
+      proposal={row.proposal} readOnly={row.read_only} stage={row.flow_state} steps={row.review_steps} />}
     {takeover && <Button disabled={busy} onClick={()=>void change(working ? 'handle' : 'take')} variant="outline">
       {working ? '办结跟进' : '人工接手对话'}</Button>}
   </>
@@ -397,9 +398,11 @@ function MessageDetail({
   embedded,
   ctx,
   id,
+  listPolling,
   revision,
   saved
 }: {
+  listPolling?: boolean
   embedded: boolean
   ctx: PluginContext
   id: string
@@ -411,6 +414,18 @@ function MessageDetail({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef<AbortController | null>(null)
+  const [progressRevision, refreshProgress] = useState(0)
+
+  // A scoped link can target a notification outside the current list page.
+  useEffect(() => {
+    if (listPolling || row?.flow_state !== 'executing' || row.read_only || busy) { return }
+
+    const timer = window.setInterval(() => {
+      if (!document.hidden) { refreshProgress(value => value + 1) }
+    }, 5000)
+
+    return () => window.clearInterval(timer)
+  }, [listPolling, row?.flow_state, row?.read_only, busy])
   useEffect(() => {
     setBusy(false)
 
@@ -430,7 +445,7 @@ function MessageDetail({
     )
 
     return () => controller.abort()
-  }, [ctx, id, revision])
+  }, [ctx, id, revision, progressRevision])
 
   const change = async (operation: string | PhoneReplyRequest, reply?:string) => {
     if (!row || busy) {return}

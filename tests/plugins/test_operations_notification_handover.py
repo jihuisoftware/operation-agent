@@ -114,15 +114,18 @@ def test_read_only_handover_does_not_claim_credit_for_a_step_already_done(approv
     assert old["phone_recheck"] is True
     decide(store, ident, "verify_review")
     check = store.claim("web")
+    assert messages.detail(store, ident)["review_steps"] == {"like": "checking", "reply": "checking"}
     store.acknowledge(check["id"], "web", {"state": "failed", "not_applied": ["reply"],
                                             "verified": {"like": "人工已赞"}})
     assert not groups(store)
+    assert messages.detail(store, ident)["review_steps"] == {"like": "confirmed", "reply": "absent"}
     decide(store, ident, "retry_review")
     fresh = store.claim("web")
     assert fresh["payload"]["previously_verified"] == {"like": "人工已赞"}
     store.acknowledge(fresh["id"], "web", {"state": "confirmed", "verified": {"reply": "回复确认"}})
     result = groups(store)
     assert list(result) == ["reply"]
+    assert messages.detail(store, ident)["review_steps"] == {"like": "confirmed", "reply": "confirmed"}
     assert result["reply"]["attempts"] == result["reply"]["confirmed"] == 1
 
 

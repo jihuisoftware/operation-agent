@@ -64,13 +64,34 @@ def negotiate(db, endpoint, version):
     return endpoint
 
 
-def _visible_owner(directory, db, account, endpoint, owner):
+def _notification_owner(db, account, lease, owner):
+    from ..message_review import SOURCES
+    from ..message_storage import exists
+
+    if not exists(db, "inbound_messages"):
+        return False
+    # The shared inbox can move to another topic or be handed back between
+    # the command lookup and this snapshot. Never expose a stale reference.
+    return db.execute("""SELECT 1 FROM inbound_messages m JOIN principal_leases p
+                         ON p.account=m.slot AND p.topic=m.topic AND p.principal=m.account
+                         WHERE m.id=? AND m.topic=? AND m.slot=? AND m.action_id=''
+                           AND m.kind IN (SELECT value FROM json_each(?)) AND m.status='review_queued'
+                           AND json_extract(m.history,'$[#-1].command')=p.command_id
+                           AND p.platform=CASE WHEN m.kind LIKE 'zhihu:%' THEN 'zhihu' ELSE 'xiaohongshu' END
+                           AND p.command_id=? AND p.worker=? AND p.expires>?""",
+                      (owner["message_id"], owner["scope"]["topic_id"], account,
+                       json.dumps(SOURCES), lease["command_id"], lease["worker"], time.time())).fetchone() is not None
+
+
+def _visible_owner(directory, db, account, endpoint, owner, lease):
     from ..business_run import current
 
     if not owner or not endpoint or not endpoint["ready"]:
         return False
     scope = owner["scope"]
     if current(directory, db) != (scope["business_id"], owner["epoch"]):
+        return False
+    if owner["kind"] == "notification" and not _notification_owner(db, account, lease, owner):
         return False
     now = time.time()
     return db.execute("""SELECT 1 FROM topics t JOIN businesses b ON b.id=t.business_id
@@ -90,7 +111,7 @@ def busy_status(directory, db, account, worker, endpoint, writers):
         # Recheck the exact lease in the final directory snapshot, after all
         # topic transactions. A write may have settled or moved in between.
         owner = writers.get((lease["topic_id"], lease["worker"], lease["command_id"]))
-        if _visible_owner(directory, db, account, endpoint, owner):
+        if _visible_owner(directory, db, account, endpoint, owner, lease):
             result["write_owner"] = owner
         return result
     if db.execute("""SELECT 1 FROM principal_leases l JOIN accounts a ON a.identity=l.principal

@@ -68,7 +68,8 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=comment']])(
+it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=comment'],
+  ['notification', '/interactions?tab=messages']])(
   'locates the exact %s action in a sibling topic and drops a deferred link after the lease ends', async (kind, path) => {
     vi.useFakeTimers()
     const scope = { business_id: 'b', topic_id: 'other' }
@@ -86,7 +87,7 @@ it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=c
 
       return { command: null, read_endpoint: { id: 'ep', generation: 1, ready: true },
         write_block: held ? '该账号由其他终端占用，等待原任务结束' : '',
-        write_owner: held ? {scope, kind, action_id: id, epoch: 3} : undefined }
+        write_owner: held ? {scope, kind, [kind === 'notification' ? 'message_id' : 'action_id']: id, epoch: 3} : undefined }
     })
 
     render(<OperationsWorker ctx={{rest} as unknown as PluginContext} />)

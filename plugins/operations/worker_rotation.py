@@ -102,15 +102,20 @@ def plan(db, account, worker, business, epoch, wake):
 def remember(store, db, report, notices):
     # Project the owning action while the topic is already open. Never reopen
     # all sibling topics on an idle poll just to resolve a busy account.
-    running = db.execute("""SELECT c.id,c.worker,a.id AS action_id,a.kind
+    running = db.execute("""SELECT c.id,c.worker,a.id AS action_id,a.kind,
+                              CASE WHEN c.kind='message_review' AND c.action_id IS NULL
+                                AND json_type(c.payload,'$.verify_only')='false'
+                                AND json_extract(c.payload,'$.run_epoch')=?
+                                AND json_extract(c.payload,'$.source') IN ('reply','follow')
+                                THEN json_extract(c.payload,'$.message_id') END AS message_id
                             FROM commands c LEFT JOIN actions a ON a.id=c.action_id
                               AND a.state='executing' AND json_extract(c.payload,'$.run_epoch')=?
                               AND ((c.kind='publish' AND a.kind='publish') OR
                                    (c.kind='interact' AND a.kind='comment'))
-                            WHERE c.state='running' LIMIT 1""", (store.scope["run_epoch"],)).fetchone()
+                            WHERE c.state='running' LIMIT 1""", (store.scope["run_epoch"],) * 2).fetchone()
     if running:
         db.execute("DELETE FROM directory.broker_topics WHERE topic=?", (store.scope["id"],))
-        return True, running if running["action_id"] else None
+        return True, running if running["action_id"] or running["message_id"] else None
     queued = db.execute("SELECT 1 FROM commands WHERE state='queued' LIMIT 1").fetchone()
     db.execute("INSERT OR REPLACE INTO directory.broker_topics VALUES (?,?,?,?,?,?,?)",
                (store.scope["id"], store.scope["account"], store.scope["run_epoch"], time.time(),

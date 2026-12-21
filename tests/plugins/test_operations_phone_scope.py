@@ -193,13 +193,16 @@ def test_takeover_between_notification_steps_keeps_prior_proof_and_never_auto_re
     command = poll(store)["command"]
     attempt = command["write_attempt"]
     message_review.check_execution(store, command["id"], "web", submitting=True, write_attempt=attempt, step="like")
+    assert poll(store, "other")["write_owner"]["message_id"] == ident
     body = request(store)
     assert phone_control.control(directory, body)["state"] == "waiting"
+    assert "write_owner" not in poll(store, "other")
     with pytest.raises(ValueError, match="手机"):
         message_review.check_execution(store, command["id"], "web", submitting=True, write_attempt=attempt, step="reply")
     assert release(directory, body) == "waiting"
     outcome = {"state": "blocked", "verified": {"like": "核对到点赞"}, "submitted": False}
     store.acknowledge(command["id"], "web", outcome, write_attempt=attempt)
+    assert messages.detail(store, ident)["review_steps"] == {"like": "confirmed", "reply": "pending"}
     assert release(directory, body) == "released"
     reopened = Workspaces(tmp_path).store()
     login(reopened)
