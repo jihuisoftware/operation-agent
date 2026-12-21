@@ -1,0 +1,48 @@
+"""Synthetic manual reports for the offline article reader, without a platform account."""
+from uuid import uuid4
+
+from plugins.operations import operator_memory, phone_drafts, platform_discovery, platform_trials
+from plugins.operations.policy import local_day
+
+
+def seed(store, origin, path):
+    assert origin in ("https://article.example", "https://article-body.example", "https://main.example")
+    assert path in ("/post/public", "/ja/post/public")
+    scope = store.scope
+    day = local_day(store.policy()[1])
+    ctx = dict(account=scope["account"], epoch=scope["run_epoch"])
+    url = origin + "/"
+    platform_discovery.discover(store, day, [{"source_id": "s", "url": url, "reason": "演练资料"}],
+                                [{"id": "s", "url": url}])
+    with store.workspace.connection() as db:
+        candidate, = operator_memory.records(db, scope["business_id"], "candidate")
+    for action in ("enroll", "manual"):
+        candidate = operator_memory.decide(store, "candidate", candidate["id"],
+                                           dict(epoch=ctx["epoch"], revision=candidate["revision"], action=action))
+    key = "trial:" + candidate["id"] + ":" + day
+    draft = dict(platform=candidate["platform"], account=candidate["account"], candidate_id=candidate["id"],
+                 trial_started=candidate["started"], day=day, title="演练文章",
+                 body="演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。")
+    store.put("platform_draft", draft, key)
+    card, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
+    fields = dict(ctx, event=str(uuid4()), device="a" * 64, id=key, revision=card["revision"])
+    approval = phone_drafts.handle(store, dict(fields, action="trial_prepare"))
+    phone_drafts.handle(store, dict(fields, action="trial_read", review=approval["review"]))
+    held, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
+    platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
+                                            url=origin + path, account_id="demo", published_day=day,
+                                            handoff_version=held["handoff"]["version"]))
+
+
+def verify(store, state):
+    trial, = platform_trials.drafts(store)
+    ctx = dict(epoch=store.scope["run_epoch"], account=store.scope["account"])
+    listing = phone_drafts.handle(store, dict(ctx, action="trial_list"))
+    assert not listing["items"]
+    card, = listing["reported"]
+    assert card["web_check"] == trial["web_check"] and card["web_check"]["state"] == state
+    assert trial["publication_account"] == "demo" and not trial["measurements"]
+    assert not store.objects("source")
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
+        assert not db.execute("SELECT 1 FROM directory.charges WHERE kind='source'").fetchone()

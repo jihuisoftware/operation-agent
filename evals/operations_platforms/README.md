@@ -32,6 +32,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mj
 
 [正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库。在 Chrome 中验证主区域、普通文章、页头与正文分区三种布局，分别走 `/post/` 和 `/ja/post/`。分区样本的标题在 `article > header > h1`，段落在同一文章中唯一的 `section[itemprop="articleBody"]`，桌面测试另覆盖 `div`。手机联测仍使用前两种布局。
 
+不带 Android 参数运行时，六组演练还会在临时主题中[登记试运营样稿](trial_web.py)。加载中的旧内容不能返回预览。先核对同文，再在本地页面修改一个段落重新核对。检查两次结果都能从工作台样稿和手机连接面板读回，重放相同确认会被拒绝。此时资料、采集扣次和发布许可都为零。最后单独预览并确认入库。该流程以合成手机请求准备记录，不要求连接手机。
+
 每站从搜索开始，使用一篇文章示范、两篇文章试跑、第四篇文章预览并确认入库。检查示范和试跑只返回结构、保存前请求体不含标题或正文、读取没有产生网页请求。敏感内容返回空结果，版式变化冻结正文且保留搜索。所有站点请求在本地拦截。更多换页、撤权及额度用例见[桌面读取测试](../../apps/desktop/src/plugins/operations/article-reader.test.ts)和[私有接口测试](../../tests/plugins/test_operations_article_lessons.py)。
 
 ## 连续运行与中断对账

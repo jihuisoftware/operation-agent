@@ -41,11 +41,11 @@ def change_draft(store, key, fields):
                           (encoded(fields), key)).rowcount == 1
 
 
-def prepare(store, ctx, device="a"):
+def prepare(store, ctx, device="a", *, platform="community.example.org"):
     card, = listing(store, ctx)
     fields = dict(ctx, revision=card["revision"], id=card["id"], device=device * 64, event=str(uuid4()))
     review = phone_drafts.handle(store, dict(fields, action="trial_prepare"))
-    assert review["platform"] == "community.example.org"
+    assert review["platform"] == card["platform"] == platform
     assert "body" not in review and "内部目标" not in str(review)
     return dict(fields, action="trial_read", review=review["review"])
 

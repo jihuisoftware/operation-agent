@@ -26,6 +26,8 @@ export interface SearchResults {
 }
 
 export interface ArticleResponse {
+  trial_available?: boolean
+  web_check?: TrialWebCheck
   revision: number
   article?: ArticleLesson
   session?: string
@@ -35,6 +37,11 @@ export interface ArticleResponse {
   candidate?: string
   preview?: string
   source_id?: string
+}
+
+export interface TrialWebCheck {
+  state: 'same' | 'different'
+  observed_at: string
 }
 
 export interface Preview {
@@ -78,7 +85,9 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
 
   const roots = document.querySelectorAll('main,[role="main"]')
 
-  if (roots.length !== 1 || roots[0].querySelector('form,button,input,[role="textbox"]')) { return null }
+  if (roots.length !== 1 || roots[0].closest('[aria-busy="true" i]') ||
+      roots[0].querySelector('form,button,input,[role="textbox"],[aria-busy="true" i]')) { return null }
+
   const match = blocks(roots[0], approved)
 
   if (!match) { return { layout: 'changed' } }

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { AndroidTrial } from './android-trial'
 import { TrialRecord } from './trial-record'
+import { ReportedTrials } from './trial-report'
 
 afterEach(cleanup)
 
@@ -13,6 +14,24 @@ const draft = { id: 'trial:one', day: '2026-12-19', topic_id: 'book', title: '�
 
 const account = 'bookshop'
 const url = 'https://book.example/post/coffee'
+
+it.each(['same', 'different'] as const)('shows dated %s evidence without inferring identity or asking to repost', state => {
+  const web_check = {state, observed_at: '2026-12-21T04:00:00Z'}
+
+  const row = { ...draft, handoff: null, revision: 2, after_handoff: true, publication_day: draft.day,
+    publication_url: url, publication_account: account, web_check }
+
+  const {container} = render(<>
+    <TrialRecord change={vi.fn()} row={row} />
+    <ReportedTrials items={[{id:row.id, title:row.title, platform:row.platform, published_day:row.day, url, account, web_check}]} />
+  </>)
+
+  fireEvent.click(screen.getByText(/交接后已人工登记/, {selector:'summary'}))
+  expect(screen.getAllByText(state === 'same' ? /网页标题和正文与样稿一致/ : /有差异，请核对原文/)).toHaveLength(2)
+  expect(screen.getAllByText(/未核验账号和发布日期/)).toHaveLength(2)
+  expect(container.querySelectorAll('time[datetime="' + web_check.observed_at + '"]')).toHaveLength(2)
+  expect(screen.queryByRole('button', {name:'登记已人工发布'})).toBeNull()
+})
 
 function fill() {
   const date = screen.getByLabelText('实际发布日期') as HTMLInputElement

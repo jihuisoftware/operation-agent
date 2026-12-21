@@ -18,6 +18,7 @@ FIELDS = {
     "article_finish": {"revision", "search", "attempt", "layout", "digest"},
     "article_adopt": {"revision", "search", "path", "layout", "candidate"},
     "article_save": {"revision", "search", "path", "title", "text", "preview"},
+    "article_compare": {"revision", "search", "path", "preview"},
     "article_restore": {"revision"}, "article_forget": {"revision"},
 }
 PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
@@ -86,7 +87,8 @@ def _begin(store, db, lesson, body, window, recent):
             raise ValueError("请核对正文路径并按顺序完成示范和试跑")
         if mode == "trial" and item in article.get("examples", []):
             raise ValueError("请选择不同于示范和之前试跑的另一篇文章")
-    if blocked(db, learning_origin(db, body["site"], body["account"]) + body["path"]):
+    url = learning_origin(db, body["site"], body["account"]) + body["path"]
+    if blocked(db, url):
         raise ValueError("该链接已设置为不再采集")
     attempt = "article-" + uuid.uuid4().hex
     expires = time.time() + 5
@@ -100,6 +102,10 @@ def _begin(store, db, lesson, body, window, recent):
     recent.pop("decision", None)
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
                          "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
+    if mode == "read":
+        from .trial_web_check import binding
+        if trial := binding(db, url):
+            lesson["pending"]["trial"] = trial
     return {"attempt": attempt, "expires": expires, "mode": mode}, False
 
 
@@ -134,6 +140,9 @@ def _finish(store, db, lesson, body, window, recent):
         decision["digest"] = body["digest"]
         decision["observed"] = now_iso()
     recent["decision"] = decision
+    if pending.get("trial"):
+        decision["trial"] = pending["trial"]
+        return {"preview": token, "trial_available": True}, False
     return {"preview" if mode == "read" else "candidate": token}, False
 
 
@@ -149,14 +158,17 @@ def _replace(lesson, rule, examples):
 
 def _confirm(store, db, lesson, body, origin, recent, window):
     route, item = _target(lesson, recent, body["path"])
-    save = body["action"] == "article_save"
-    token = body["preview" if save else "candidate"]
+    reading = body["action"] in ("article_save", "article_compare")
+    token = body["preview" if reading else "candidate"]
     decision = recent.pop("decision", {})
-    if (decision.get("mode") != ("read" if save else "teach") or decision["expires"] <= time.time()
+    if (decision.get("mode") != ("read" if reading else "teach") or decision["expires"] <= time.time()
             or decision["path_hash"] != _hash(lesson, body["path"]) or not isinstance(token, str)
             or _hash(lesson, token) != decision["token"]):
         raise ValueError(STALE)
-    if save:
+    if body["action"] == "article_compare":
+        from .trial_web_check import compare
+        return {"web_check": compare(db, origin + body["path"], decision)}, False
+    if body["action"] == "article_save":
         from .execution.observations import Observation, attach
         from .phone_articles import link
 

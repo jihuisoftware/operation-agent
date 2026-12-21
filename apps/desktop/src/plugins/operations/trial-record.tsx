@@ -1,8 +1,9 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import type { TrialWebCheck } from './article-reader'
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
-import { type Handoff, TrialReport } from './trial-report'
+import { type Handoff, TrialReport, WebCheck } from './trial-report'
 
 export interface TrialDraft {
   id: string
@@ -20,6 +21,7 @@ export interface TrialDraft {
   publication_url?: string
   handoff?: Handoff | null
   after_handoff?: boolean
+  web_check?: TrialWebCheck | null
   publication_day?: string
   revision: number
   measurements?: Measurement[]
@@ -75,6 +77,9 @@ export function TrialRecord({ row, change }: Props) {
           <div className="space-y-2">
             {row.after_handoff && <p>实际发布日期 · {row.publication_day}</p>}
             <p className="break-all text-sm">{row.publication_url}</p>
+            {row.web_check ? <WebCheck check={row.web_check} /> : <p className="text-xs text-muted-foreground">
+              尚未核对网页文字。若该站已学会读取正文，可在本主题搜索并打开这篇作品，预览后核对。
+            </p>}
             {row.measurements?.map(m => (
               <p key={m.id}>
                 {m.day} · {m.name} {m.value}

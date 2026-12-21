@@ -1,12 +1,15 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import type { TrialWebCheck } from './article-reader'
+
 export interface Handoff {
   version: string
   today: string
 }
 
 export interface TrialReceipt {
+  web_check?: TrialWebCheck
   id: string
   title: string
   platform: string
@@ -55,6 +58,16 @@ export function TrialReport({ day, handoff, submit }: Props) {
   </form>
 }
 
+export function WebCheck({ check }: { check?: TrialWebCheck | null }) {
+  if (!check) {return null}
+  const result = check.state === 'same' ? '网页标题和正文与样稿一致' : '网页文字与样稿有差异，请核对原文，勿重复发布'
+
+  return <p className="text-sm">
+    {result} · <time dateTime={check.observed_at}>{new Date(check.observed_at).toLocaleString('zh-CN')}</time>
+    <span className="block text-xs text-muted-foreground">仅反映当时的公开正文预览，未核验账号和发布日期。</span>
+  </p>
+}
+
 export function ReportedTrials({ items }: { items: TrialReceipt[] }) {
   if (!items.length) {return null}
 
@@ -64,6 +77,7 @@ export function ReportedTrials({ items }: { items: TrialReceipt[] }) {
       <p>{item.platform} · {item.title}</p>
       <p>{item.published_day} · 发布账号 {item.account}</p>
       <p className="text-muted-foreground">{item.url}</p>
+      <WebCheck check={item.web_check} />
     </div>)}
   </section>
 }

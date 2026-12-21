@@ -1138,7 +1138,11 @@ it.each([
       return { ...saved, attempt: 'read', expires: Date.now() / 1000 + 5, mode: body.mode }
     }
 
-    if (body.action === 'article_finish') { return { ...saved, preview: 'review-this' } }
+    if (body.action === 'article_finish') { return { ...saved, preview: 'review-this', trial_available: protocol === 2 } }
+
+    if (body.action === 'article_compare') {
+      return { ...saved, web_check: { state: 'same', observed_at: '2026-12-21T04:00:00Z' } }
+    }
 
     if (body.action === 'article_save') { return { ...saved, source_id: 'article-id' } }
 
@@ -1173,7 +1177,26 @@ it.each([
   expect(JSON.stringify(events)).not.toContain(text)
   fireEvent(guest, new Event('did-navigate-in-page'))
   expect(panel.queryByText(text)).toBeNull()
+  expect(panel.queryByRole('button', { name: '与已登记样稿核对' })).toBeNull()
   fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
+  await panel.findByText(text)
+
+  if (protocol === 2) {
+    fireEvent.click(panel.getByRole('button', { name: '与已登记样稿核对' }))
+    await panel.findByText(/标题和正文与登记样稿一致/)
+    expect(panel.queryByText(text)).toBeNull()
+    const comparisons = events.filter(event => event.action === 'article_compare')
+    expect(comparisons).toEqual([expect.objectContaining({
+      session: saved.session, preview: 'review-this', path: articlePath, search: 'one-search'
+    })])
+    expect(JSON.stringify(comparisons)).not.toContain(text)
+    expect(comparisons[0]).not.toHaveProperty('title')
+    expect(events.some(event => event.action === 'article_save')).toBe(false)
+    fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
+  } else {
+    expect(panel.queryByRole('button', { name: '与已登记样稿核对' })).toBeNull()
+  }
+
   fireEvent.click(await panel.findByRole('button', { name: '确认公开并加入资料库' }))
   await panel.findByText(/已保存到当前主题的资料库/)
   expect(events.filter(event => event.text)).toEqual([expect.objectContaining({

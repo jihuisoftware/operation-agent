@@ -50,6 +50,14 @@ it.each(['teach', 'trial'] as const)('never reads strings during %s', async mode
   expect(api).toHaveBeenCalledWith('article_finish', expect.objectContaining({ layout: 'article', digest: '' }))
 })
 
+it.each(['main', 'article', 'p'])('never reads a stale article when %s is loading', async selector => {
+  const { inspect, sample, api } = setup()
+  document.querySelector(selector)!.setAttribute('aria-busy', 'true')
+  await expect(inspect()).rejects.toThrow(/公开正文/)
+  expect(sample).not.toHaveBeenCalled()
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_begin', 'cancel'])
+})
+
 function wrapArticle() {
   const article = document.querySelector('article')!
   const header = document.createElement('header')

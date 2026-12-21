@@ -78,11 +78,18 @@ def release(store, db, key, draft, candidate, body, today, account):
 
 
 def reported(db):
-    rows = db.execute("""SELECT d.id, json_extract(d.data,'$.title') AS title,
-                         json_extract(r.data,'$.platform') AS platform, json_extract(r.data,'$.day') AS published_day,
-                         json_extract(r.data,'$.account_id') AS account, json_extract(r.data,'$.url') AS url
+    from .trial_web_check import display
+    rows = db.execute("""SELECT d.id,d.data,r.data
                          FROM objects r JOIN objects d ON d.id=json_extract(r.data,'$.content_id')
                          WHERE r.kind='platform_receipt' AND d.kind='platform_draft'
                          AND r.id='receipt:'||d.id AND json_extract(r.data,'$.after_handoff')=1
                          ORDER BY r.created DESC LIMIT 10""")
-    return [dict(row) for row in rows]
+    items = []
+    for key, raw, saved in rows:
+        draft, receipt = json.loads(raw), json.loads(saved)
+        item = dict(id=key, title=draft["title"], platform=receipt["platform"], published_day=receipt["day"],
+                    account=receipt["account_id"], url=receipt["url"])
+        if check := display(draft, receipt):
+            item["web_check"] = check
+        items.append(item)
+    return items

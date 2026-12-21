@@ -4,7 +4,7 @@ from datetime import date
 import json
 from math import isfinite
 
-from . import trial_reports
+from . import trial_reports, trial_web_check
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -44,6 +44,7 @@ def drafts(store, day=None):
             "publication_account": receipt.get("account_id", ""),
             "publication_day": receipt.get("day"),
             "after_handoff": receipt.get("after_handoff", False),
+            "web_check": trial_web_check.display(row, receipt),
             "handoff": pending.get(raw["id"]),
             "measurements": receipt.get("measurements", []),
         }

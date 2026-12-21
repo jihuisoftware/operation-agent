@@ -70,6 +70,7 @@ async function exercise(browser, layout, prefix) {
   const { api } = service
   try {
     await page.goto(origin + searchPath + '?q=demo')
+    if (!sdk) await service.send({ trialReport: detail + 'public' })
     await api('status')
     const { rule } = await reader.demonstrateSearch(session)
     await service.save(rule)
@@ -106,6 +107,24 @@ async function exercise(browser, layout, prefix) {
         await assert.rejects(run('read'), /未找到安全的公开正文/)
         assert.equal(seen.at(-1), null)
         await page.evaluate(() => document.querySelector('main').removeAttribute('data-promoted'))
+        if (!sdk) {
+          await page.evaluate(() => document.querySelector('main').setAttribute('aria-busy', 'true'))
+          await assert.rejects(run('read'), /未找到安全的公开正文/)
+          assert.equal(seen.at(-1), null)
+          await page.evaluate(() => document.querySelector('main').removeAttribute('aria-busy'))
+          for (const state of ['same', 'different']) {
+            if (state === 'different') await page.evaluate(() => { document.querySelector('p').textContent += '修订' })
+            const observed = await run('read')
+            assert.equal(observed.result.trial_available, true)
+            const { path, preview } = observed.preview
+            const fields = { search: recent.search, path, preview }
+            const result = await api('article_compare', fields)
+            assert.equal(result.web_check.state, state)
+            await assert.rejects(api('article_compare', fields), /许可已变化/)
+            assert.equal(requests.length, before)
+          }
+          await page.evaluate(value => { document.querySelector('p').textContent = value }, text)
+        }
         let sample = await run('read')
         assert.deepEqual(sample.preview.text, text)
         assert.equal(sample.preview.title, title)
@@ -149,7 +168,8 @@ async function exercise(browser, layout, prefix) {
       assert.equal(requests.length, before, 'reading must never navigate or send a request to the platform')
       if (id !== 'public') await page.goBack()
     }
-    assert.equal(seen.filter(sample => sample?.text).length, 1)
+    assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 3)
+    if (!sdk) console.log(detail, layout, 'manual receipt corroborated, changed text distinguished, no source or charge before save')
     console.log(detail, layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')
   } finally {
     await service.close()
