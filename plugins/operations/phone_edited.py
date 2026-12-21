@@ -38,7 +38,7 @@ def _reserve(store, db, row, ref, previous, version, body):
     event = dict(event="phone_edited", phone=ref["phone"], sequence=ref["sequence"], binding=binding)
     if "reserved" in previous:
         event.update(reserved=previous["reserved"], displayed=previous.get("displayed") is True)
-    message_review.update(store, db, row, "phone_assigned", event, "正在核对手机提供的实际回复，网页不会发送")
+    message_review.update(store, db, row, "phone_assigned", event, "已收到手机提供的实际回复摘要，网页不会发送")
     edited = {"salt": hashlib.sha256(body["event"].encode()).hexdigest(), "digest": body["reply_digest"]}
     plan = {"actions": ["reply"], "reply": "", "reason": "只读核对实际回复"}
     message_review.command_for(store, db, row, plan, True, phone_check=binding, edited=edited)

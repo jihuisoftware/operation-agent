@@ -148,7 +148,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
 }
 
 interface ReplyDevice {
-  web_check?: {state:'ready' | 'unknown'; review:string; edited?:boolean} | {state:'checking'}
+  web_check?: {state:'ready' | 'unknown'; review:string; edited?:boolean; disconnected?: boolean} | {state:'checking'}
   edited?: boolean
   can_return?: boolean
   previewed?: boolean
@@ -208,8 +208,10 @@ export function PhoneReply({ account, text, offer, busy, confirm, refresh }: Pho
 
   return <div className="flex flex-wrap items-center gap-2">
     {assigned && <p className="basis-full text-sm">{label(assigned)} 已接手。请在原手机核对结果，不确定时保留接手状态。</p>}
-    {check?.state === 'unknown' && <p>网页尚未确认相同回复。请在原手机核对，未找到不代表未发送。</p>}
-    {assigned?.edited && <p>已使用手机填写的实际回复摘要。若回复有变化，请在接手手机重新填写并核对。</p>}
+    {check?.state === 'unknown' && <p>{check.disconnected
+      ? '上次核对窗口已断开。请保留手机接手状态，重新核对原评论，切勿重复回复。'
+      : '网页尚未确认相同回复。请在原手机核对，未找到不代表未发送。'}</p>}
+    {assigned?.edited && check && <p>已使用手机填写的实际回复摘要。若回复有变化，请在接手手机重新填写并核对。</p>}
     {check && <Button disabled={busy} onClick={() => setChoice({
       request:{action:'verify_reply',review:check.review}, label:'确认只读核对', title:'在网页核对这条回复？',
       note:`将打开网页通知，只检查本账号在原评论下是否已有与${check.edited ? '手机填写的文字' : '预览'}一致的回复。匹配后办结，不匹配时保留手机接手状态。不会发送、点赞或重试。`

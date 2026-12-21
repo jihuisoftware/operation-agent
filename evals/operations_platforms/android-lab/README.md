@@ -178,6 +178,18 @@ node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-to
 
 [核对脚本](edited-reply.mjs)使用独立只读执行窗口。先在原通知显示先前的方案文字，应保留手机接手。再次核对时显示手机实际输入的文字，应办结。检查收件接口、命令、回执及原通知不含手机输入的文字，五次丢失登记响应各只查一次，另一个评论仍可独立审批。
 
+### 回复核对窗口中断
+
+使用两台隔离的 Android 11 模拟器和第 10 版收件应用，沿用上文的 `ANDROID_HOME`、`INBOX` 及测试 Python 配置。
+
+```sh
+node evals/operations_platforms/android-lab/inbox.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" \
+  --dual-phone --phone-reply --assign-reply --reply-preview --edited-reply --switch-review \
+  --lose-receipts --compare --lost-web-check --daily-reply-report
+```
+
+再去掉 `--reply-preview`、`--daily-reply-report` 复测手机直接接手。两轮均在离线 Chrome 已匹配实际回复、尚未交付结果时关闭页面。新执行窗口先检查原窗口仍有心跳时保持等待，再等待 16 秒。确认系统没有自动领取新任务后，使用新确认再次只读核对。新读取期间提交旧回执必须被拒绝。检查原分工持续有效、无写入许可、无回复扣费。带日报时还要核对整条评论只计算一次并且只增加一条补充记录。
+
 ### 手机回复的日报与补充记录
 
 在本节的双机配置中使用第 9 版收件应用。运行上方带 `--reply-preview` 的命令并加 `--daily-reply-report`，再移除 `--edited-reply` 跑一轮。两轮都在手机显示预览后生成日报，检查两个来源、一轮改派仍只统计一条评论。第一轮通过离线网页核实手机填写的实际回复，第二轮直接登记人工办结。撤回一条来源并重新同步，检查原日报不变，重新读取时出现一份补充，重算结果和当前主题统计一致。

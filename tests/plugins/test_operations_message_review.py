@@ -57,6 +57,49 @@ def test_phone_control_returns_a_stale_unstarted_review_to_the_operator(tmp_path
     assert view["state"] == "review_verify" and view["phone_recheck"] and not view["can_retry"]
 
 
+@pytest.mark.parametrize("checking", [True, False])
+def test_disconnect_only_releases_notification_verification_and_never_replays_a_step(tmp_path, monkeypatch, checking):
+    import time
+    from plugins.operations import login_status, workspace_broker
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+    from plugins.operations.workspaces import Workspaces
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    directory = Workspaces()
+    store, ident = prepare(tmp_path, monkeypatch, "reply", ["like", "reply"], store=directory.store())
+    store.claim("viewer", busy=True)
+    login_status.observe(store, dict(platform="xiaohongshu", state="logged_in", account_id="me", worker="viewer"))
+    for op in ("generate", "approve", "execute"):
+        decide(store, ident, op)
+    command = store.claim("viewer")
+    if checking:
+        store.acknowledge(command["id"], "viewer", {"state": "unknown", "verified": {"reply": "回复成功"}})
+        decide(store, ident, "verify_review")
+        command = store.claim("viewer")
+    assert command["payload"]["verify_only"] is checking
+    now = time.time() + HEARTBEAT_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: now)
+    reply = workspace_broker.poll(directory, store.scope["account"], "replacement", False,
+                                  read_protocol=2, write_protocol=1)
+    assert not reply["command"]
+    current = messages.detail(store, ident)
+    assert not current["can_retry"]
+    if not checking:
+        assert reply["write_block"] and store.command(command["id"])["state"] == "running"
+        return
+    assert not reply["write_block"] and current["state"] == "review_verify"
+    assert current["history"][-1]["evidence"] == {"reply": "回复成功"}
+    assert "断开" in current["reason"]
+    with pytest.raises(messages.Conflict):
+        decide(store, ident, "retry_review")
+    decide(store, ident, "verify_review")
+    next_check = store.claim("replacement")
+    assert next_check["payload"]["verify_only"] and next_check["id"] != command["id"]
+    assert next_check["payload"]["previously_verified"] == {"reply": "回复成功"}
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM directory.charges WHERE kind='reply'").fetchone()[0] == 1
+
+
 def test_each_approved_step_gets_one_non_interchangeable_write_grant(tmp_path, monkeypatch):
     from plugins.operations import login_status, workspace_broker
     from plugins.operations.business_run import permit_submit

@@ -163,7 +163,7 @@ def retire_offline_check(store, db, worker, endpoint):
         """SELECT c.* FROM directory.account_leases l JOIN commands c
            ON c.id=l.command_id AND c.worker=l.worker
            WHERE l.account_id=? AND l.topic_id=? AND l.expires>? AND l.worker!=?
-             AND c.state='running' AND c.action_id IS NULL AND c.kind IN ('account','verify')
+             AND c.state='running' AND c.action_id IS NULL AND c.kind IN ('account','verify','message_review')
              AND NOT EXISTS (SELECT 1 FROM directory.principal_leases p WHERE p.command_id=c.id)""",
         (store.scope["account"], store.scope["id"], time.time(), worker),
     ).fetchone()
@@ -171,7 +171,7 @@ def retire_offline_check(store, db, worker, endpoint):
         return
     payload = json.loads(row["payload"])
     intent = intent_of(row["kind"], payload)
-    if not intent or intent.name not in ("account.check", "action.verify"):
+    if not intent or intent.name not in ("account.check", "action.verify", "message.verify"):
         return
     if not _current(store, db, worker, endpoint["id"], endpoint["generation"]):
         return
@@ -181,6 +181,11 @@ def retire_offline_check(store, db, worker, endpoint):
     if row["kind"] == "verify":
         from ..review_queue import disconnected
         disconnected(db, row["id"], payload)
+    elif row["kind"] == "message_review":
+        from ..message_review import accept_receipt
+        # Settle only the read. Preserve previously verified steps, and keep
+        # phone ownership until a fresh comparison or an operator decision.
+        accept_receipt(store, db, row, result)
     release_account(store, db, row["id"], row["worker"])
 
 

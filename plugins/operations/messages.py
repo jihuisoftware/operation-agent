@@ -386,7 +386,9 @@ def detail(store, ident, *, account_view=False):
             result["observations"] = shared_inbox.sources(db, row)
             offer = phone_replies.offer(store, db, row, result["observations"])
             if offer:
+                from . import phone_reply_checks
                 result["phone_reply"] = offer
+                result["reason"] = phone_reply_checks.reason(offer, result["reason"])
         if row['kind'] == 'follow':
             from .follower_messages import eligibility
             result['matching_terms'], result['follow_disabled_reason'] = eligibility(store, db, row, store.policy()[1])

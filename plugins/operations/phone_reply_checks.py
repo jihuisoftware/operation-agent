@@ -9,7 +9,8 @@ STALE = "接手状态、回复内容或网页账号已变化，请刷新原通�
 
 
 def _latest(db, message, stamp):
-    return db.execute("""SELECT id,state,expires,json_extract(payload,'$.edited') AS edited
+    return db.execute("""SELECT id,state,expires,json_extract(payload,'$.edited') AS edited,
+                              json_extract(result,'$.error_code') AS error_code
                        FROM commands WHERE kind='message_review'
                        AND json_extract(payload,'$.message_id')=? AND json_extract(payload,'$.phone_check')=?
                        ORDER BY rowid DESC LIMIT 1""", (message, stamp)).fetchone()
@@ -48,8 +49,26 @@ def offer(store, db, row):
         return {"state": "checking"}
     if not target[1] and not (last and last["edited"]):
         return None
+    disconnected = last and last["error_code"] == "READ_SESSION_ENDED"
     return {"state": "unknown" if last else "ready", "review": identity(stamp, last["id"] if last else ""),
+            **({"disconnected": True} if disconnected else {}),
             **({"edited": True} if not target[1] else {})}
+
+
+def reason(offer, original):
+    # An old assignment can still say "checking" even after the last check
+    # stopped or the account binding changed. Derive the live status here.
+    assigned = offer.get("assigned", {})
+    check = assigned.get("web_check", {})
+    if check.get("disconnected"):
+        return "核对窗口已断开，仍由原手机接手，未确认回复结果"
+    if not assigned.get("edited"):
+        return original
+    if not check:
+        return "原回复摘要已失效，请在接手手机重新核对并分享"
+    if check["state"] == "checking":
+        return "正在核对手机提供的实际回复，网页不会发送"
+    return "尚未核实手机填写的实际回复，保留接手状态"
 
 
 def request(store, db, row, body, check):
