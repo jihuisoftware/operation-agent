@@ -6,6 +6,7 @@ import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
+import { searchRoute } from './search-form'
 import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
 import { releaseBeforeChoice, SectionChoices, useSearchSample } from './search-lesson-sections'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
@@ -80,7 +81,7 @@ function lessonLabel(lesson: Lesson) {
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
   const [recent, setRecent] = useState<SearchResults>()
-  const { sample, setSample, offer, discard, inspect, request } = useSearchSample(guest)
+  const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -189,7 +190,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
   function change(action: Change, version?: number) {
     void task(async reader => {
-      if (offer && sample && (action === 'save' || action === 'replace')) {
+      if (needsRecheck && sample && (action === 'save' || action === 'replace')) {
         await recheck(reader)
         await inspect(reader, sample.rule.layout)
       }
@@ -411,6 +412,8 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, disco
     </>}
     {sample && lesson.rule && <p>原步骤 · {describeRule(lesson.rule)}</p>}
     {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{resultLayouts[rule.layout]}中的公开链接，最多 5 条。</p>}
+    {rule && searchRoute(rule.path) === 'collection' &&
+      <p>请保持栏目搜索框可见。保存和每次搜索时都会核对入口，换页后请返回原栏目。</p>}
     {sample && <>
       <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
       {lesson.rule

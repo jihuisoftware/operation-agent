@@ -1,5 +1,6 @@
 """Immutable, topic-local web search steps. Restoring steps never restores a grant."""
 import json
+import re
 import time
 import uuid
 
@@ -16,11 +17,12 @@ LOCALES = ("zh", "zh-CN", "zh-TW", "zh-Hans", "zh-Hant", "ja", "ja-JP", "ko", "k
            "en", "en-US", "en-GB", "fr", "de", "es", "pt", "pt-BR", "it")
 # Only complete, literal paths are accepted. Never normalize an arbitrary prefix
 # from a page or template into a trusted destination.
-SEARCH_PATHS = {
-    prefix + route
-    for prefix in ("", *("/" + language for language in LOCALES))
-    for route in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
-}
+_SITE = r"(?:community|forum|blog|library|resources|help-center|knowledge-base)"
+_COLLECTION = r"(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)"
+_NAMESPACE = rf"(?:{_SITE}(?:/{_COLLECTION})?|{_COLLECTION})"
+_SEARCH = r"(?:search|search/|find|search/results)"
+_SEARCH_PATH = re.compile(r"/(?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
+                          + rf"(?:{_SEARCH}|s|results|{_NAMESPACE}/{_SEARCH})")
 SEARCH_LAYOUTS = {
     prefix + shape
     for prefix in ("", "region-", "heading-", "articles-", "posts-", "notes-")
@@ -30,7 +32,7 @@ SEARCH_LAYOUTS = {
 
 def validate_entry(entry):
     if (not isinstance(entry, dict) or entry.keys() != {"path", "parameter"}
-            or not isinstance(entry["path"], str) or entry["path"] not in SEARCH_PATHS
+            or not isinstance(entry["path"], str) or not _SEARCH_PATH.fullmatch(entry["path"])
             or entry["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")):
         raise ValueError("仅支持单参数公开搜索入口")
     return entry

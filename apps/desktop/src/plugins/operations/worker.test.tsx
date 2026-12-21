@@ -1022,7 +1022,9 @@ it('keeps manual browsing available while waiting for the first ready heartbeat 
   expect(guest.isConnected).toBe(true)
 })
 
-it.each(['list', 'posts-list'])('teaches only the selected topic, validates twice and revokes %s without closing the manual page', async layout => {
+it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the selected topic, validates twice and revokes %s without closing the manual page', async mode => {
+  const collection = mode === 'directory' || mode === 'changed-form'
+  const layout = collection ? 'list' : mode
   const page = { id: 'manual-library', name: '公开书库', url: 'https://books.example/' }
   const selected = { business_id: 'b', topic_id: 'topic2' }
 
@@ -1033,7 +1035,7 @@ it.each(['list', 'posts-list'])('teaches only the selected topic, validates twic
   }
 
   const origin = 'https://books.example'
-  const rule = { path: '/find', parameter: 'q', layout }
+  const rule = { path: collection ? '/forum/posts/find' : '/find', parameter: 'q', layout }
   let passes = 0
   const actions: string[] = []
 
@@ -1065,7 +1067,7 @@ it.each(['list', 'posts-list'])('teaches only the selected topic, validates twic
   const frame = await screen.findByRole('region', { name: '公开书库页面' })
   await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
   const guest = frame.querySelector('webview') as Guest
-  let url = origin + '/find?q=demo'
+  let url = origin + rule.path + '?q=demo'
   guest.getURL = () => url
   const observation = () => ({ layout, ids: ['post_' + passes] })
   const grouped = layout === 'posts-list'
@@ -1078,6 +1080,10 @@ it.each(['list', 'posts-list'])('teaches only the selected topic, validates twic
   }
 
   vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(observation())
+
+  if (collection) {
+    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(mode === 'changed-form' ? { missingEntry: true } : observation())
+  }
 
   for (let trial = 0; trial < 3; trial++) {
     vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
@@ -1102,8 +1108,19 @@ it.each(['list', 'posts-list'])('teaches only the selected topic, validates twic
     expect(actions).not.toContain('save')
   }
 
-  fireEvent.click(await panel.findByRole('button', { name: '确认步骤' }))
+  const approve = await panel.findByRole('button', { name: '确认步骤' })
+
+  if (collection) { expect(panel.getByText(/请保持栏目搜索框可见/)).toBeTruthy() }
+  fireEvent.click(approve)
   expect(guest.loadURL).not.toHaveBeenCalled()
+
+  if (mode === 'changed-form') {
+    await panel.findByRole('alert')
+    expect(actions).not.toContain('save')
+    expect(panel.queryByRole('button', { name: '确认步骤' })).toBeNull()
+
+    return
+  }
 
   for (const [index, word] of ['coffee', 'tea', 'milk'].entries()) {
     const input = await panel.findByLabelText('搜索关键词')
@@ -1115,14 +1132,14 @@ it.each(['list', 'posts-list'])('teaches only the selected topic, validates twic
     expect(input.getAttribute('autocomplete')).toBe('off')
     fireEvent.change(input, { target: { value: word } })
     fireEvent.click(panel.getByRole('button', { name: index < 2 ? '允许本次试跑' : '仅搜索一次' }))
-    await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(origin + '/find?q=' + word))
+    await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(origin + rule.path + '?q=' + word))
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''))
   }
 
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
-  expect(actions).toEqual([...Array(grouped ? 5 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
+  expect(actions).toEqual([...Array(grouped ? 5 : collection ? 3 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
 })

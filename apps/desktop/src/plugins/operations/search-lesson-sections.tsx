@@ -1,7 +1,8 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { demonstrateSearch, type LessonPage, resultLayouts, type SearchRule, type SearchSections } from './search-lesson-reader'
+import { searchRoute } from './search-form'
+import { demonstrateSearch, type LessonPage, recheckSearchSample, resultLayouts, type SearchRule, type SearchSections } from './search-lesson-reader'
 import type { Guest } from './types'
 
 type Sample = Awaited<ReturnType<typeof demonstrateSearch>>
@@ -26,19 +27,20 @@ export async function releaseBeforeChoice(guest: Guest, release: () => Promise<u
 }
 
 export function useSearchSample(guest: Guest) {
-  const [sample, setSample] = useState<Sample>()
+  const [sample, updateSample] = useState<Sample>()
   const [offer, setOffer] = useState<SearchSections>()
-  const pending = useRef<SearchSections | undefined>(undefined)
+  const pending = useRef<SearchSections | Sample | undefined>(undefined)
+  const current = offer ?? (sample && searchRoute(sample.rule.path) === 'collection' ? sample : undefined)
 
   const discard = useCallback(() => {
     pending.current = undefined
     setOffer(undefined)
-    setSample(undefined)
+    updateSample(undefined)
   }, [])
 
   useEffect(() => {
-    if (!offer) { return }
-    const timer = setTimeout(discard, offer.expires - performance.now())
+    if (!current) { return }
+    const timer = offer ? setTimeout(discard, offer.expires - performance.now()) : undefined
     guest.addEventListener('did-start-navigation', discard)
     guest.addEventListener('did-navigate-in-page', discard)
 
@@ -47,40 +49,47 @@ export function useSearchSample(guest: Guest) {
       guest.removeEventListener('did-start-navigation', discard)
       guest.removeEventListener('did-navigate-in-page', discard)
     }
-  }, [discard, guest, offer])
+  }, [current, discard, guest, offer])
+
+  function setSample(result: Sample) {
+    pending.current = result
+    updateSample(result)
+  }
 
   function request(options: SearchSections) {
     pending.current = options
     setOffer(options)
-    setSample(undefined)
+    updateSample(undefined)
   }
 
   function check() {
-    if (!offer || pending.current !== offer || guest.isLoadingMainFrame?.() || performance.now() >= offer.expires) {
+    if (!current || pending.current !== current || guest.isLoadingMainFrame?.() || (offer && performance.now() >= offer.expires)) {
       throw new Error('当前页面或分类已变，请重新识别')
     }
 
-    return offer
+    return current
   }
 
   async function inspect(reader: LessonPage, layout: SearchRule['layout']) {
-    const result = await demonstrateSearch(reader, { offer: check(), layout }).catch(error => {
-      if (pending.current === offer) { discard() }
+    const held = check()
+
+    try {
+      const result = 'choices' in held ? await demonstrateSearch(reader, { offer: held, layout })
+        : await recheckSearchSample(reader, held.rule)
+
+      reader.assertCurrent()
+      check()
+
+      if (sample && sample.count !== result.count) { throw new Error('结果数量已变化，请重新识别') }
+
+      if (!sample) { updateSample(result) }
+    } catch (error) {
+      if (pending.current === held) { discard() }
       throw error
-    })
-
-    reader.assertCurrent()
-    check()
-
-    if (sample && sample.count !== result.count) {
-      discard()
-      throw new Error('分类中的结果数量已变化，请重新识别')
     }
-
-    setSample(result)
   }
 
-  return { sample, setSample, offer, discard, request, inspect }
+  return { sample, setSample, offer, discard, request, inspect, needsRecheck: Boolean(current) }
 }
 
 interface SectionProps {

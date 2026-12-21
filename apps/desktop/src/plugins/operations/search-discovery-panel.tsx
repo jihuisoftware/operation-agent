@@ -72,7 +72,7 @@ export function SearchDiscoveryPanel({ busy, guest, origin, scan, probe }: Disco
 
   if (!options) {
     return <>
-      <p>在公开首页查找站内搜索框。只检查入口，不读取输入内容，不访问结果页。</p>
+      <p>在网站首页或公开栏目中查找搜索框。只检查入口，不读取输入内容，不访问结果页。</p>
       <Button disabled={busy} onClick={inspectHome} size="sm" variant="outline">查找搜索入口</Button>
     </>
   }

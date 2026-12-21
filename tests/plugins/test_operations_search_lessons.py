@@ -68,6 +68,36 @@ def test_localized_routes_are_exact_and_language_switch_requires_revalidation(le
     assert back["passes"] == 0 and back["rule"] == japanese
 
 
+@pytest.mark.parametrize("path", ["/forum/search", "/ja/community/posts/find", "/en-US/docs/search/",
+                                  "/library/guides/search/results"])
+def test_collection_rules_bind_the_full_public_directory_through_probe_and_restore(lesson, path):
+    call, *_ = lesson
+    entry = {"path": path, "parameter": "q"}
+    rule = {**entry, "layout": "list"}
+    probe = call("probe", revision=0, keyword="公开资料", entry=entry)
+    reply = {"revision": 0, "attempt": probe["attempt"], "count": 1}
+    call("suggest", **reply, rule={**rule, "path": "/search"}, code=400)
+    assert call("suggest", **reply, rule=rule)["suggestion"]["rule"] == rule
+    verified = _verify(call, call("save", revision=0, rule=rule))
+    changed = call("replace", revision=verified["revision"], rule={**rule, "path": "/blog/search"})
+    assert changed["passes"] == 0
+    restored = call("restore", revision=changed["revision"], version=1)
+    assert restored["passes"] == 0 and restored["rule"] == rule
+
+
+def test_public_directory_never_interprets_an_unknown_segment_as_a_search_permission(lesson):
+    call, *_ = lesson
+    for path in ("/forum/login/search", "/payment/search", "/en/account/search", "/forum/send",
+                 "/en/../docs/search", "/forum/%2Fsearch", "/docs//search", "/forum/search?submit=1",
+                 "/forum/posts/search#pay", "/forum/posts/messages/search", "/docs/docs/search",
+                 "/posts/blog/search", "/forum/s", "/forum/results", "/ja/ja/docs/search",
+                 "/forum/search\n", "/forum/secret123/search"):
+        entry = {"path": path, "parameter": "q"}
+        call("probe", revision=0, keyword="普通词", entry=entry, code=400)
+        call("save", revision=0, rule={**entry, "layout": "list"}, code=400)
+    assert call("status")["revision"] == 0
+
+
 def test_accents_use_a_single_trial_identity_without_admitting_url_or_control_syntax(lesson):
     call, *_ = lesson
     call("save", revision=0, rule=RULE)

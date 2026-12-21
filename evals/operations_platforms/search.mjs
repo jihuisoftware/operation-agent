@@ -23,12 +23,17 @@ const fixtures = [
   { origin: 'https://press.example', path: '/ja/find', home: '/ja/', parameter: 'q', layout: 'region-list', heading: true },
   { origin: 'https://reviews.example', path: '/search', parameter: 'q', layout: 'heading-list' },
   { origin: 'https://journal.example', path: '/find', parameter: 'query', layout: 'heading-article' },
-  { origin: 'https://community.example', path: '/search/results', parameter: 'keyword', layout: 'posts-list', sections: true }
+  { origin: 'https://community.example', path: '/search/results', parameter: 'keyword', layout: 'posts-list', sections: true },
+  { origin: 'https://topics.example', home: '/ja/community/posts/', path: '/ja/community/posts/find',
+    relative: 'find', parameter: 'keyword', layout: 'posts-list', sections: true },
+  { origin: 'https://guides.example', home: '/library/', path: '/library/guides/search/results',
+    relative: 'guides/search/results', parameter: 'query', layout: 'heading-article' }
 ]
 
 function html(fixture, keyword) {
   const key = { '手冲': 'coffee', '咖啡': 'coffee', '清茶': 'tea', '示范': 'example', 'コーヒー': 'coffee', '緑茶': 'tea' }[keyword]
-  const form = `<form action="${fixture.path}"><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
+  const action = fixture.relative && keyword ? '' : ` action="${fixture.relative ?? fixture.path}"`
+  const form = `<form${action}><input type="search" name="${fixture.parameter}"><button>搜索</button></form>`
   const link = `<a href="/post/${key}">公开帖子</a><a hidden href="/post/hidden">隐藏</a>
     <span style="opacity:0"><a href="/post/transparent">不可见内容</a></span>`
   const card = fixture.layout.endsWith('article')
@@ -68,10 +73,12 @@ try {
     const page = await browser.newPage({ serviceWorkers: 'block' })
     const { origin, home = '/', path, layout, parameter } = fixture
     const requests = []
+    const attempted = []
     let active = fixture
     await page.route('**/*', route => {
       const request = route.request()
       const url = new URL(request.url())
+      attempted.push(url.pathname)
       if (request.method() !== 'GET' || url.origin !== origin || ![home, path].includes(url.pathname)) {
         return route.abort()
       }
@@ -81,6 +88,7 @@ try {
     await page.goto(origin + home)
     let reads = 0
     let interrupt = false
+    let changeEntry = false
     let loading = ''
     let waiting = 0
     let lists = 0
@@ -156,6 +164,10 @@ try {
           interrupt = false
           await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div role="log">私信</div>'))
         }
+        if (changeEntry) {
+          changeEntry = false
+          await page.evaluate(() => document.querySelector('form').setAttribute('action', '/account/login'))
+        }
         return result
       }
     })
@@ -220,8 +232,26 @@ try {
     const { rule, count } = await choose(reader.demonstrateSearch(session))
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
+    if (fixture.relative && !fixture.sections) {
+      const before = { requests: attempted.length, lists }
+      await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="token">'))
+      await assert.rejects(reader.recheckSearchSample(session, rule), { reason: 'target' })
+      assert.deepEqual({ requests: attempted.length, lists }, before)
+      assert.equal((await service.api('status')).rule, null)
+      await page.evaluate(() => document.querySelector('input[type="hidden"]').remove())
+      assert.deepEqual(await reader.recheckSearchSample(session, rule), { rule, count })
+    }
     await service.save(rule)
     assert.equal((await service.api('status')).passes, 0)
+    if (fixture.relative) {
+      const before = { requests: attempted.length, lists }
+      changeEntry = true
+      await assert.rejects(service.search(rule, '不可发送'), /原搜索框/)
+      assert.deepEqual({ requests: attempted.length, lists }, before)
+      assert.equal((await service.api('status')).passes, 0)
+      await page.evaluate(() => document.querySelector('form').removeAttribute('action'))
+      console.log(path, 'form changed during permission, no navigation or result read')
+    }
     const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
     loading = 'settle'
     assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])
@@ -273,8 +303,9 @@ try {
     await service.replace(replacement.rule)
     const [prior] = (await service.api('history')).history
     const { trial, search } = prior.quality
-    assert.deepEqual([trial.started, trial.success, trial.failed, trial.no_results, trial.same_results],
-      timeout ? [5, 2, 3, 1, 1] : [4, 2, 2, 1, 1])
+    const blocked = fixture.relative ? 1 : 0
+    assert.deepEqual([trial.started, trial.success, trial.failed, trial.blocked, trial.no_results, trial.same_results],
+      [4 + Number(timeout) + blocked, 2, 2 + Number(timeout), blocked, 1, 1])
     assert.equal(trial.empty, 0)
     assert.equal(search.empty, 1)
     assert.equal(search.success, 1)

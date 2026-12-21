@@ -6,7 +6,7 @@
 
 | 用户目标 | 本机已有证据 | 距离实际使用还缺什么 |
 | --- | --- | --- |
-| 自主学习新平台 | 九站搜索演练、人工选择分类、正文示范、换词验证和回退 | 未内置网站仅支持部分公开只读页面。登录后流程、更多布局和真实写入需要独立验证及授权 |
+| 自主学习新平台 | 十一站搜索演练、栏目入口识别、人工选择分类、正文示范、换词验证和回退 | 未内置网站仅支持部分公开只读页面。登录后流程、更多布局和真实写入需要独立验证及授权 |
 | 持续调整运营计划 | 按来源、观察期和预算提出建议，证据变化后撤回 | 真实运营效果、人工纠正次数、服务商账单与缓存命中 |
 | 手机经 USB 或 Wi-Fi 与电脑协作 | Android 模拟器已验证素材、线索、稿件建议和受控应用教学 | 真机双通道切换、锁屏、接管、撤权和不同厂商系统差异 |
 | 网页和多手机共同发帖、评论 | 练习板三端互斥、合成网页提交、丢失回执后核对 | 真实手机平台的发布与评论执行、结果核对、同账号防重和多账号试点 |
@@ -25,7 +25,7 @@
 | T07 | [共享收件](../../tests/plugins/test_operations_shared_inbox.py)覆盖相反到达顺序、并发、弱匹配、单次回复和主题隔离。[双机联测](#手机评论编号与撤回确认)核对同一通知下两部手机各自的回执、撤回和网页处理记录。[无编号评论](../../tests/plugins/test_operations_comment_comparison.py)仅保留可撤销的人工对照，无法增加网页来源或授权回复。 | 真实设备上的平台分享字段缺失及多账号误关联率。 |
 | T08 | [素材撤回](../../tests/plugins/test_operations_asset_consent.py)、[搜索撤权](../../tests/plugins/test_operations_search_lessons.py)与[写入准入](../../tests/plugins/test_operations_write_attempts.py)覆盖许可前撤回与已提交事实保留。[提交前复核](../../tests/plugins/test_operations_submission_authority.py)覆盖新旧执行器中切回原账号、网页交还、旧许可重放与断线后回执。 | 跨端切换、撤销与平台实际提交之间的竞态。不能撤回已发生的外部动作。 |
 | T09 | [原图传输](../../apps/desktop/electron/android-export.test.ts)和[本地文件演练](../../evals/operations_platforms/android-files.mjs)验证摘要、碰撞、中断、文件已变化及局部清理。[授权复核](../../tests/plugins/test_operations_phone_export.py)覆盖账号、主题、接管和共享素材撤回。[Android 11 模拟器](../../evals/operations_platforms/android-lab/README.md#素材传输与换线)在确认期间切换账号或主题再切回，均未开始写入。[手机预览](../../evals/operations_platforms/android-lab/README.md#待审核稿件的单次预览)验证合成待审核稿件、写入响应中断、页面失焦、过期编号和摘要错误。仅传文字，未生成发布命令或许可。[第 6 版手机反馈](../../evals/operations_platforms/android-lab/README.md#手机标记稿件修改建议)验证标题与正文第 2 行建议只登记一次。登记响应中断后只读回执。[后台测试](../../tests/plugins/test_operations_draft_feedback.py)覆盖多条建议、重新核对、修改和回收。[编辑器定位](../../evals/operations_platforms/android-lab/marked-editor.mjs)从同一主题的私有接口取得标记，在离线 Chrome 中分别选中原稿标题和第二行正文，末尾有图时定位也未触发写入。[交审复核](../../tests/plugins/test_operations_feedback_submission.py)验证并发建议、正文不变时保留建议及旧确认失效。模拟器两轮均由写稿接口拒绝未确认的更新，核对后各替换一次，未授权发布。 | 预览使用合成 USB 枚举和桌面确认，需验证真实设备和无线环境。真机相册、系统授权、存储空间不足与不同文件系统。 |
-| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在九个合成站点、七种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。九站均覆盖明确加载标记与[动态搜索列表](#动态搜索列表)。检查加载状态后、读取结果前撤权均停止。首站持续加载时保留已通过的试跑。明确标记的推广卡片、透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖结果区变化、跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 长时间静止后才更新的动态网页、更多真实平台、恶意页面以及需要登录的流程。 |
+| T10 | [受限读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)与[浏览器演练](../../evals/operations_platforms/search.mjs)在十一个合成站点、七种布局检查入口、敏感页、语言路径、改版和 POST 冻结。核对许可期间即使网址未变，也会在访问前复查表单及页面风险。十一站均覆盖明确加载标记与[动态搜索列表](#动态搜索列表)。检查加载状态后、读取结果前撤权均停止。首站持续加载时保留已通过的试跑。明确标记的推广卡片、透明链接和隐藏的空状态不作有效证据。[规则回退](../../tests/plugins/test_operations_search_lessons.py)覆盖结果区变化、跨语言改版、重音等价和重新验证。[公开正文](../../evals/operations_platforms/article.mjs)核验同号不同语言的识别与隔离。 | 长时间静止后才更新的动态网页、更多真实平台、恶意页面以及需要登录的流程。 |
 | T11 | [字段检查](../../apps/desktop/src/plugins/operations/search-discovery.test.ts)与[离线 Chrome](../../evals/operations_platforms/search.mjs)发现伪装成搜索的验证码框时没有读取输入值。多语言敏感正文不离开嵌入页，[桌面复核](../../apps/desktop/src/plugins/operations/article-reader.test.ts)未调用截图。[隔离接口测试](../../tests/plugins/test_operations_lesson_privacy.py)用合成标记检查主题、目录、日志、业务备份与动作诊断，并阻止模型调用。[手机教学](../../tests/plugins/test_operations_phone_lessons.py)拒绝原始字段。 | 更多语言、无标签敏感内容、真实设备及系统日志和缓存仍待验。 |
 | T12 | [版本回退](../../tests/plugins/test_operations_search_lessons.py)验证漂移冻结、恢复后重新试跑和许可失效。[主动评论](../../tests/plugins/test_operations_comment_receipts.py)在控件不明时持久暂停，原结果未知时只允许核对。[离线 Chrome 联测](../../evals/operations_platforms/README.md#写入领取与断线验证)许可前和许可后改版均零点击。前者经单独确认，换目标并新领许可后一次本地点击和一条匹配回执。[图文发布](../../tests/plugins/test_operations_publish_layout.py)与评论独立暂停，图文编辑页用一张本地图片验证，许可前后两次改版均零点击。[普通与视觉路径](../../apps/desktop/src/plugins/operations/browser-simulation.test.ts)覆盖控件移除和角色变化。[按原记录核对](../../tests/plugins/test_operations_layout_navigation.py)验证跨筛选与分页查找、主题隔离、立即发布和排期保护，恢复后未开始的稿件按原审批版本仅执行一次。[中断恢复](../../tests/plugins/test_operations_publication_recovery.py)验证暂停时不消耗一次恢复机会。 | 仅覆盖内置主动评论与图文发布的合成页面，视觉坐标使用受控输入。未验证真实平台、其他写入流程或旧客户端。新网站仍只读，不能由搜索教学获得写权限。 |
 | T13 | [交叉演练](../../evals/operations_platforms/worker-versions.mjs)在四组新旧执行组件和后端上验证登录与采集。旧组件连接新后端另跑两组通知回复，确认正常只提交一次、接管后零发送和零重复调度。另见[命令协议](../../tests/plugins/test_operations_execution_contract.py)和[网页读取](../../apps/desktop/src/plugins/operations/read-search.test.ts)。[改版暂停回退](../../evals/operations_platforms/README.md#页面暂停期间回退)分别以 v0.3.0 插件归档和原测试包内运行时回读同一临时主题库。图文和主动评论在改规则前后均不能新增，已有排队稿件不能领取，只读账号检查仍可用。 | 两个完整安装包的原生宿主跨版本写入和真实系统授权。v0.3.0 的多步骤通知只能按剩余次数复核。 |
@@ -67,7 +67,7 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ### 搜索结果区、推荐内容与手机分享
 
-开发分支使用[网页读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.ts)识别唯一的搜索结果区。本次在[九个离线站点](../../evals/operations_platforms/search.mjs)上运行真实 Chrome，六个分区站点都把同类推荐内容放在结果区外。推荐内容前后移动不影响试跑，结果区显式为空时也不会取区外编号。分区变成普通页面后，助手在提取编号前停止，重新示范和验证后才可继续。后台接受固定的布局名，不保存区域标题、选择器或网页脚本。
+开发分支使用[网页读取器](../../apps/desktop/src/plugins/operations/search-lesson-reader.ts)识别唯一的搜索结果区。本次在[十一个离线站点](../../evals/operations_platforms/search.mjs)上运行真实 Chrome，八个分区站点都把同类推荐内容放在结果区外。推荐内容前后移动不影响试跑，结果区显式为空时也不会取区外编号。分区变成普通页面后，助手在提取编号前停止，重新示范和验证后才可继续。后台接受固定的布局名，不保存区域标题、选择器或网页脚本。
 
 [正文演练](../../evals/operations_platforms/article.mjs)核对区外文章没有进入最近结果，也无法直接取得后台的正文示范许可。使用两个隔离的 Android 11 模拟器、收件 0.4 和日语路径，按[双机步骤](../../evals/operations_platforms/android-lab/README.md#同一窗口连接两台模拟器)运行普通分享和争用最后一个名额两轮。核对同址关联、分别编号、单条撤回和另一台重放。第二轮预置 99 条，丢失一次回执后核对原编号，清理后下一份为 101。USB 枚举和确认由测试程序提供，未使用真实设备。
 
@@ -75,21 +75,23 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 结果区识别目前只接受固定的中、英、日、韩文区域标签。一个主区域内最多检查 64 个分区，其中带名称或直接子标题的分区最多 16 个，目标区超过 256 个候选链接时停止，最多查看前 50 个链接并返回 5 个不同的公开作品编号。可直接标记、引用当前区域内唯一可见的纯文字标题，或单独使用分区开头的纯文字标题。引用失效、标题重复或引用区外节点时停止。
 
-[推广标记检查](../../apps/desktop/src/plugins/operations/lesson-placement.ts)在读取链接前排除显式标记的广告、赞助或推荐卡片，含同一卡片上未单独标记的其他链接。九站各换词一次，只改变推广链接，后台均拒绝将其算作第二次成功。八组正文演练另检查推广编号不能取得示范许可，详情页临时标出推广时不生成预览。未标记的推荐仍可能混入，未知标记和真实网站待验证。标题引用与推广识别为 `9441363579` 构建后的新增能力。
+[推广标记检查](../../apps/desktop/src/plugins/operations/lesson-placement.ts)在读取链接前排除显式标记的广告、赞助或推荐卡片，含同一卡片上未单独标记的其他链接。十一站各换词一次，只改变推广链接，后台均拒绝将其算作第二次成功。八组正文演练另检查推广编号不能取得示范许可，详情页临时标出推广时不生成预览。未标记的推荐仍可能混入，未知标记和真实网站待验证。标题引用与推广识别为 `9441363579` 构建后的新增能力。
 
 ### 动态搜索列表
 
 [桌面读取器测试](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)覆盖原链接连续变化、整块主区域替换、延迟出现的列表、持续更新、页面无响应和取消。等待阶段只判断页面是否仍在更新，观察链接前重新取得许可。结果区需连续 400 毫秒未检测到相关结构、文字或属性变化。单次等待受 2.6 秒预算和当前许可限制。持续无法识别的页面仍按原有规则检查布局。
 
-[离线 Chrome 演练](../../evals/operations_platforms/search.mjs)用九个合成站点检查没有加载标记的换词和空结果。连续更换两次链接后，旧链接和中间链接均不应被读取。若站点保持旧列表不动超过观察窗口才开始更新，仍可能误判。受控案例不能覆盖所有动态站点。
+[离线 Chrome 演练](../../evals/operations_platforms/search.mjs)用十一个合成站点检查没有加载标记的换词和空结果。连续更换两次链接后，旧链接和中间链接均不应被读取。若站点保持旧列表不动超过观察窗口才开始更新，仍可能误判。受控案例不能覆盖所有动态站点。
 
 **按可见标题识别分区**　仅在开发分支源码验证。两个新增站点复用同一对分区，交换推荐与搜索标题后仅更新文字节点。中英文标题分别带全角和半角括号数量，试跑只取当前分区的结果。撤权后未读取列表。结果区消失时冻结，重新示范和两次试跑通过后才恢复。标题重复、隐藏、与无障碍名称矛盾和分区嵌套由桌面测试覆盖。第七组[正文联测](../../evals/operations_platforms/article.mjs)使用日文标题，推荐文章未取得教学许可，区内文章完成两次试跑并确认入库。未验证真实站点或此前构建的安装包。
 
 **用户选择分类**　[第九站](../../evals/operations_platforms/search.mjs)用两种方式识别同一结果页，用户选择帖子后，文章换序不影响结果，帖子为空时未借用文章。第八组[正文演练](../../evals/operations_platforms/article.mjs)验证选择日文笔记后拒绝其他分类里的文章链接。[窗口测试](../../apps/desktop/src/plugins/operations/worker.test.tsx)覆盖手动识别、探索后取消、取消响应丢失、切页、确认前复核、试跑和删除。候选仅支持已标出结果区的直接子分区及固定标题，未识别任意标签页、无限滚动或登录后内容。使用合成网站和本地私有接口，未验证打包版和真实平台。
 
+**公开栏目入口**　[栏目表单测试](../../apps/desktop/src/plugins/operations/search-discovery.test.ts)验证站内目录、相对地址、隐式表单、重复目标、隐藏字段与跨站拒绝。第十、十一站在 Chrome 中分别使用日语社区帖子和指南目录。首页探索和手动搜索识别到同一完整路径。等待许可时将目标换成登录页，两站均零新增请求、零新增结果读取，原验证进度保持不变。确认前临时增加隐藏字段也阻止保存。[窗口用例](../../apps/desktop/src/plugins/operations/worker.test.tsx)另测正常确认、试跑和删除。仅覆盖明确的公开目录和同站单参数搜索，未验证真实平台、登录或需要脚本交互的搜索。
+
 ### 试跑反馈与今日安排
 
-九站都完成四次常规试跑，首站另做一次持续加载超时测试。首次成功后，第二次只换推广链接，第三次网页明确显示没有结果，进度仍为 1/2。第四次获得不同作品后通过。改版后从[历史版本](../../evals/operations_platforms/search.mjs)读回四次常规试跑，两次成功、两次失败。失败中重复和无结果各计一次。验证后另有一次成功的空搜索。
+十一站都完成四次常规试跑，首站另做一次持续加载超时测试，两个栏目站点各增加一次入口变更拦截。首次成功后，第二次只换推广链接，第三次网页明确显示没有结果，进度仍为 1/2。第四次获得不同作品后通过。改版后从[历史版本](../../evals/operations_platforms/search.mjs)读回四次常规试跑，两次成功、两次失败。失败中重复和无结果各计一次。验证后另有一次成功的空搜索。
 
 [接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 

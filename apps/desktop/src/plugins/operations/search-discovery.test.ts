@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { discoverEntries, probeEntry } from './search-discovery'
+import { demonstrateSearch, replaySearch } from './search-lesson-reader'
 import type { Guest } from './types'
 
 const origin = 'https://books.example'
@@ -41,6 +42,95 @@ it('observes the visible search structure without reading values, submitting for
   expect(JSON.stringify(scan)).not.toContain('private')
   expect(read).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+const results = '<main><article><a href="/post/sample">示例</a></article></main>'
+const scoped = '/ja/community/posts/find'
+const scopedForm = search.replace('/search', scoped)
+const scopedRule = { path: scoped, parameter: 'q', layout: 'article' as const }
+
+it.each([
+  ['/ja/community/posts/', 'find', scoped],
+  ['/forum/', 'search', '/forum/search'],
+  ['/library/', 'guides/search/results', '/library/guides/search/results'],
+  ['/en-US/docs/search/', '', '/en-US/docs/search/'],
+  ['/', origin + '/blog/search', '/blog/search']
+])('learns an exact GET form from %s with action %s and verifies it again on the result page', async (home, action, path) => {
+  const page = fixture(search.replace('/search', action))
+  vi.stubGlobal('location', new URL(origin + home))
+  const value = vi.spyOn(HTMLInputElement.prototype, 'value', 'get')
+  const scan = await discoverEntries(page)
+  expect(scan.entries).toEqual([{ path, parameter: 'q' }])
+  page.loadURL.mockImplementation(async url => {
+    vi.stubGlobal('location', new URL(url))
+    document.body.innerHTML = search.replace('action="/search"', '') + results
+  })
+  const { rule } = await probeEntry(page, scan, scan.entries[0], '手冲')
+  expect(rule).toEqual({ ...scopedRule, path })
+  expect((await demonstrateSearch(page)).rule).toEqual(rule)
+  expect((await replaySearch(page, rule, '绿茶')).ids).toEqual(['post_sample'])
+  expect(page.loadURL).toHaveBeenLastCalledWith(origin + path + '?q=' + encodeURIComponent('绿茶'))
+  expect(value).not.toHaveBeenCalled()
+})
+
+it.each(['../search', '/ja/community/login/search', '/community/pay/search', '/forum/posts/publish',
+  '/forum/posts/search?submit=1', '/forum/search#payment', '/posts/blog/search', '/docs/docs/search',
+  '/forum/s', '/forum/results', '//books.example/forum/search', 'https://other.example/docs/search',
+  '/forum/../search', '/forum//search', '/forum/%2Fsearch', 'search\n', 'private/search'])(
+  'does not normalize a suspicious collection form into a search action %s', async action => {
+    const page = fixture(search.replace('/search', action))
+    vi.stubGlobal('location', new URL(origin + '/forum/'))
+    await expect(discoverEntries(page)).rejects.toThrow()
+    expect(page.loadURL).not.toHaveBeenCalled()
+  })
+
+it.each(['', scopedForm + scopedForm, scopedForm.replace('name="q"', 'name="kw"'),
+  scopedForm.replace('<button>', '<input type="hidden" name="token"><button>'),
+  scopedForm.replace(scoped, '/forum/search'), scopedForm.replace(scoped, 'https://other.example' + scoped),
+  scopedForm.replace('<button>', '<button formaction="/pay">')])(
+  'stops before navigation when a collection form changes during permission %#', async html => {
+    const page = fixture(scopedForm)
+    page.authorize.mockImplementationOnce(async () => {
+      document.body.innerHTML = html
+
+      return Date.now() + 5000
+    })
+    await expect(replaySearch(page, scopedRule, '茶')).rejects.toThrow()
+    expect(page.authorize).toHaveBeenCalledTimes(1)
+    expect(page.loadURL).not.toHaveBeenCalled()
+  })
+
+it('rejects a missing result form before reading any link or treating a copied collection URL as a lesson', async () => {
+  const page = fixture(scopedForm)
+  let get!: ReturnType<typeof vi.spyOn>
+  page.loadURL.mockImplementationOnce(async url => {
+    vi.stubGlobal('location', new URL(url))
+    document.body.innerHTML = results
+    get = vi.spyOn(document.querySelector('a')!, 'getAttribute')
+  })
+  await expect(replaySearch(page, scopedRule, '茶')).rejects.toMatchObject({ reason: 'target' })
+  await expect(demonstrateSearch(page)).rejects.toThrow()
+  expect(get).not.toHaveBeenCalledWith('href')
+  expect(page.loadURL).toHaveBeenCalledTimes(1)
+})
+
+it('freezes an implicit or relative POST on a collection instead of following the saved GET', async () => {
+  const page = fixture(scopedForm.replace(scoped, 'find').replace('<form', '<form method="POST"'))
+  vi.stubGlobal('location', new URL(origin + '/ja/community/posts/'))
+  await expect(replaySearch(page, scopedRule, '茶')).rejects.toMatchObject({ reason: 'method' })
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+it('counts even an ineligible second form for the same collection during exploration', async () => {
+  const page = fixture(scopedForm)
+  const scan = await discoverEntries(page)
+  page.authorize.mockImplementationOnce(async () => {
+    document.body.insertAdjacentHTML('beforeend', scopedForm.replace('<button>', '<input type="hidden" name="token"><button>'))
+
+    return Date.now() + 5000
+  })
+  await expect(probeEntry(page, scan, scan.entries[0], '公开词')).rejects.toThrow()
   expect(page.loadURL).not.toHaveBeenCalled()
 })
 
