@@ -18,7 +18,10 @@ export interface SearchRule extends SearchEntry {
 export const resultLayouts = {
   article: '文章卡片', list: '列表',
   'region-article': '「搜索结果」区的文章卡片', 'region-list': '「搜索结果」区的列表',
-  'heading-article': '「搜索结果」标题下的文章卡片', 'heading-list': '「搜索结果」标题下的列表'
+  'heading-article': '「搜索结果」标题下的文章卡片', 'heading-list': '「搜索结果」标题下的列表',
+  'articles-article': '「文章」中的文章卡片', 'articles-list': '「文章」中的列表',
+  'posts-article': '「帖子」中的文章卡片', 'posts-list': '「帖子」中的列表',
+  'notes-article': '「笔记」中的文章卡片', 'notes-list': '「笔记」中的列表'
 }
 
 export interface LessonPage {
@@ -67,6 +70,18 @@ export class SearchInterrupted extends Error {
 }
 
 class UnexpectedPage extends SearchInterrupted {}
+
+export class SearchSections extends Error {
+  readonly expires = performance.now() + 60000
+  constructor(readonly entry: SearchEntry, readonly choices: SearchRule['layout'][]) {
+    super('请在当前结果页选择要学习的分类')
+  }
+}
+
+export interface SectionSelection {
+  offer: SearchSections
+  layout: SearchRule['layout']
+}
 
 export function authorizedPage(reader: LessonPage, permit: SearchPermit,
   api: (action: 'gate', fields: Record<string, unknown>) => Promise<SearchPermit>): AuthorizedPage {
@@ -231,12 +246,52 @@ function readLinks(links: Iterable<Element>, visible: typeof visibleResult, publ
   return [...ids]
 }
 
+interface ResultScope {
+  prefix: string
+  root: Element
+  sectionsByName: Map<string, Element>
+}
+
+// Only return canonical choices to the host. Never read an address from
+// another category, even while the user is choosing what to teach.
+function chooseGroup(scope: ResultScope, group: (root: Element) => ReturnType<typeof resultGroup>,
+  expected: string, offered: string[]) {
+  const prefix = expected.slice(0, expected.lastIndexOf('-') + 1)
+
+  if (!scope.sectionsByName.size) {
+    if (expected && prefix !== scope.prefix) { return { changed: true } }
+
+    return { prefix: scope.prefix, match: group(scope.root) }
+  }
+
+  const choices: string[] = []
+  let match: ReturnType<typeof resultGroup> = null
+
+  for (const [name, root] of scope.sectionsByName) {
+    const candidate = group(root)
+
+    if (!candidate) { return { ambiguous: true } }
+
+    if (candidate.layout !== 'empty' && candidate.links.length) { choices.push(name + '-' + candidate.layout) }
+
+    if (prefix === name + '-') { match = candidate }
+  }
+
+  choices.sort()
+
+  if (!expected) { return choices.length ? { choices } : { ambiguous: true } }
+
+  if (!match || (offered.length && choices.join() !== offered.join())) { return { changed: true } }
+
+  return { prefix, match }
+}
+
 function publicResults(expectedOrigin: string, path: string, inspect: boolean, publicLink: typeof visibleLink,
   allowed: PublicContext, route: string, classify: typeof formRisk, visible: typeof visibleResult,
   identify: (path: string) => string | undefined,
-  locate: (main: Element, visible: typeof visibleResult) => { root: Element; prefix: string } | null,
+  locate: (main: Element, visible: typeof visibleResult) => ResultScope | null,
   group: (root: Element) => ReturnType<typeof resultGroup>,
-  read: typeof readLinks, expected: string, loading: typeof loadingResults) {
+  read: typeof readLinks, expected: string, loading: typeof loadingResults, choose: typeof chooseGroup, offered: string[]) {
   if (!allowed(expectedOrigin, path, false)) { return null }
   const risk = classify(expectedOrigin, path, route)
 
@@ -254,10 +309,10 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   const scope = locate(roots[0], visible)
 
   if (!scope) { return { ambiguous: true } }
-  const { root, prefix } = scope
+  const selection = choose(scope, group, expected, offered)
 
-  if (expected && expected.slice(0, expected.lastIndexOf('-') + 1) !== prefix) { return { changed: true } }
-  const match = group(root)
+  if (!('match' in selection)) { return selection }
+  const { match, prefix } = selection
 
   if (!match) { return { ambiguous: true } }
   const { links } = match
@@ -274,14 +329,14 @@ function publicResults(expectedOrigin: string, path: string, inspect: boolean, p
   return ids.length ? { layout, ids } : { ambiguous: true }
 }
 
-async function observe(page: LessonPage, inspect: boolean, route = '', expected = '') {
+async function observe(page: LessonPage, inspect: boolean, route = '', expected = '', offered: string[] = []) {
   const url = locationOf(page, !inspect)
 
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
     publicContextSource(), JSON.stringify(route), formRisk.toString(), visibleResult.toString(),
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
     resultRegionSource(), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
-    readLinks.toString(), JSON.stringify(expected), loadingResults.toString()]
+    readLinks.toString(), JSON.stringify(expected), loadingResults.toString(), chooseGroup.toString(), JSON.stringify(offered)]
 
   const result = await page.guest.executeJavaScript(`(${publicResults.toString()})(${args.join(',')})`).catch(() => {
     throw new SearchInterrupted('当前页面无法读取，请返回公开搜索页再试', 'failed')
@@ -312,11 +367,40 @@ function resultIds(result: unknown) {
   return sample.ids as string[]
 }
 
-export async function demonstrateSearch(page: LessonPage) {
-  const { url, result } = await observe(page, true)
+function sectionOffer(entry: SearchEntry, choices: unknown) {
+  if (!Array.isArray(choices) || !choices.length || choices.length > 3 ||
+    choices.some(value => typeof value !== 'string' || !/^(articles|posts|notes)-(article|list)$/.test(value)) ||
+    new Set(choices.map(value => value.split('-')[0])).size !== choices.length) {
+    throw new SearchInterrupted('分类格式异常，请重新识别', 'failed')
+  }
+
+  return new SearchSections(entry, choices)
+}
+
+export async function demonstrateSearch(page: LessonPage, selection?: SectionSelection) {
+  const current = locationOf(page)
+  const entry = { path: current.pathname, parameter: [...current.searchParams.keys()][0] }
+  const offer = selection?.offer
+
+  if (selection && (!offer || performance.now() >= offer.expires || offer.entry.path !== entry.path ||
+    offer.entry.parameter !== entry.parameter || !offer.choices.includes(selection.layout))) {
+    throw new SearchInterrupted('分类选择已失效，请重新识别当前页')
+  }
+
+  const { result } = await observe(page, true, entry.path, selection?.layout, offer?.choices)
+
+  if (!selection && result.choices) { throw sectionOffer(entry, result.choices) }
+
+  if (!selection && /^(articles|posts|notes)-/.test(result.layout)) {
+    throw new SearchInterrupted('请先选择分类')
+  }
+
+  if (selection && (selection.layout !== result.layout || performance.now() >= selection.offer.expires)) {
+    throw new SearchDrift('layout')
+  }
 
   if (result.layout === 'empty') { throw new Error('没有可用于学习的结果，请换一个公开关键词后再试') }
-  const rule: SearchRule = { path: url.pathname, parameter: [...url.searchParams.keys()][0], layout: result.layout }
+  const rule: SearchRule = { ...entry, layout: result.layout }
   validateRule(rule)
 
   return { rule, count: resultIds(result).length }

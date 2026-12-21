@@ -8,8 +8,19 @@ function regionName(node: Element, visible: Visible) {
   const headings = node.querySelectorAll(':scope > :is(h1,h2,h3,h4,h5,h6)')
   const heading = headings[0]
 
-  const isResults = (label: string) => ['搜索结果', '搜尋結果', '搜索結果', '検索結果', '검색 결과', 'search results']
-    .includes(label.trim().toLowerCase().replace(/\s*(?:\([0-9]{1,7}\)|（[0-9]{1,7}）)$/, ''))
+  function meaning(label: string) {
+    const value = label.trim().toLowerCase().replace(/\s*(?:\([0-9]{1,7}\)|（[0-9]{1,7}）)$/, '')
+
+    if (['搜索结果', '搜尋結果', '搜索結果', '検索結果', '검색 결과', 'search results'].includes(value)) { return 'results' }
+
+    if (['文章', '文章列表', '記事', 'articles', '기사'].includes(value)) { return 'articles' }
+
+    if (['帖子', '貼文', '帖子列表', '投稿', 'posts', '게시물'].includes(value)) { return 'posts' }
+
+    if (['笔记', '筆記', 'ノート', 'notes', '노트'].includes(value)) { return 'notes' }
+
+    return ''
+  }
 
   if (!heading && ref === null && direct === null) { return }
 
@@ -18,7 +29,7 @@ function regionName(node: Element, visible: Visible) {
   if (direct !== null && (!direct.trim() || direct.length > 48)) { return null }
 
   if (!heading) {
-    return direct !== null && ref === null ? { prefix: 'region-', result: isResults(direct) } : null
+    return direct !== null && ref === null ? { prefix: 'region-', result: meaning(direct), titled: false } : null
   }
 
   function readHeading() {
@@ -34,24 +45,24 @@ function regionName(node: Element, visible: Visible) {
 
     if (!(text instanceof Text) || text.nextSibling || text.length > 48 || !text.data.trim()) { return null }
 
-    return isResults(text.data)
+    return meaning(text.data)
   }
 
   const result = readHeading()
 
-  if (result === null || (direct !== null && isResults(direct) !== result)) { return null }
+  if (result === null || (direct !== null && meaning(direct) !== result)) { return null }
   const implicit = ref === null && direct === null
 
   if (implicit && node.firstElementChild !== heading) { return null }
 
-  return { prefix: implicit ? 'heading-' : 'region-', result }
+  return { prefix: implicit ? 'heading-' : 'region-', result, titled: true }
 }
 
 function resultRegion(name: typeof regionName, main: Element, visible: Visible) {
   const sections = main.querySelectorAll('section,[role="region"]')
 
   if (sections.length > 64) { return null }
-  const regions: Element[] = []
+  const regions = new Map<Element, { result: string; titled: boolean }>()
   let match: { root: Element; prefix: string } | undefined
 
   for (const node of sections) {
@@ -59,26 +70,42 @@ function resultRegion(name: typeof regionName, main: Element, visible: Visible) 
 
     if (label === undefined) { continue }
 
-    if (!label || regions.length >= 16) { return null }
-    regions.push(node)
+    if (!label || regions.size >= 16) { return null }
+    regions.set(node, label)
 
-    if (!label.result) { continue }
+    if (label.result !== 'results') { continue }
 
     if (match || !visible(node) || node.closest('aside,nav,[role="navigation"],[role="complementary"]')) { return null }
     match = { root: node, prefix: label.prefix }
   }
 
-  // Don't treat a nested list with a different heading as ordinary results,
-  // or widen the search to the whole page when only a related section remains.
   const scope = match ?? { root: main, prefix: '' }
 
-  for (const region of regions) {
-    if (region === scope.root) { continue }
+  function namedSections() {
+    const sectionsByName = new Map<string, Element>()
 
-    if (region.contains(scope.root) || (scope.root.contains(region) && region.querySelector('a[href],[data-search-empty]'))) { return null }
+    for (const [region, label] of regions) {
+      if (region === scope.root) { continue }
+
+      if (region.contains(scope.root)) { return null }
+
+      if (!scope.root.contains(region)) { continue }
+
+      if (!label.result && !region.querySelector('a[href],[data-search-empty]')) { continue }
+
+      // Only direct, visibly titled children of an explicit results region can be taught.
+      if (!match || region.parentElement !== match.root || !label.titled || !label.result ||
+          sectionsByName.has(label.result) || !visible(region)) { return null }
+
+      sectionsByName.set(label.result, region)
+    }
+
+    return sectionsByName
   }
 
-  return scope
+  const sectionsByName = namedSections()
+
+  return sectionsByName ? { ...scope, sectionsByName } : null
 }
 
 export function resultRegionSource() {

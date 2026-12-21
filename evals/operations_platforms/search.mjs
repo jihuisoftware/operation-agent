@@ -22,7 +22,8 @@ const fixtures = [
   { origin: 'https://reading.example', path: '/s', parameter: 'kw', layout: 'region-article' },
   { origin: 'https://press.example', path: '/ja/find', home: '/ja/', parameter: 'q', layout: 'region-list', heading: true },
   { origin: 'https://reviews.example', path: '/search', parameter: 'q', layout: 'heading-list' },
-  { origin: 'https://journal.example', path: '/find', parameter: 'query', layout: 'heading-article' }
+  { origin: 'https://journal.example', path: '/find', parameter: 'query', layout: 'heading-article' },
+  { origin: 'https://community.example', path: '/search/results', parameter: 'keyword', layout: 'posts-list', sections: true }
 ]
 
 function html(fixture, keyword) {
@@ -49,6 +50,11 @@ function html(fixture, keyword) {
       const title = card ? 'Search results (' + (key ? 2 : 0) + ')' : '搜索结果（' + (key ? 2 : 0) + '）'
       region = `<section><h2>${title}</h2>${content}</section>`
       sidebar = `<section><h2>推荐阅读</h2>${sidebar}</section>`
+    }
+    if (fixture.sections) {
+      const posts = `<section><h3>帖子</h3>${content}</section>`
+      const articles = '<section><h3>文章</h3><article><a href="/article/other">文章</a></article></section>'
+      region = '<section><h2>搜索结果</h2>' + (key === 'tea' ? posts + articles : articles + posts) + '</section>'
     }
     content = key === 'tea' ? region + sidebar : sidebar + region
   }
@@ -194,17 +200,28 @@ try {
     assert.deepEqual(requests, [home])
     await page.evaluate(() => document.querySelector('[role=log]').remove())
     loading = 'settle'
-    const proposed = await service.probe(confirmed, entry, '示范')
+    async function choose(task) {
+      if (!fixture.sections) return task
+      const before = lists
+      const offer = await task.catch(error => error)
+      assert.ok(offer instanceof reader.SearchSections)
+      assert.deepEqual(offer.choices, ['articles-article', 'posts-list'])
+      assert.equal(lists, before)
+      assert.equal((await service.api('status')).passes, 0)
+      return reader.demonstrateSearch(session, { offer, layout })
+    }
+    const proposed = await choose(service.probe(confirmed, entry, '示范'))
     assert.equal(await page.evaluate(() => window.staleReads), 0)
     assert.ok(waiting > 0)
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
     await page.goto(origin + home)
     await page.getByRole('searchbox').fill('示范')
     await Promise.all([page.waitForURL(url => url.pathname === path), page.getByRole('button').click()])
-    const { rule, count } = await reader.demonstrateSearch(session)
+    const { rule, count } = await choose(reader.demonstrateSearch(session))
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
     await service.save(rule)
+    assert.equal((await service.api('status')).passes, 0)
     const [coffee, tea] = home === '/ja/' ? ['コーヒー', '緑茶'] : ['手冲', '清茶']
     loading = 'settle'
     assert.deepEqual((await service.search(rule, coffee)).ids, ['post_coffee'])

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { articlePath } from './article-reader'
-import { authorizedPage, demonstrateSearch, replaySearch } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, replaySearch, SearchSections } from './search-lesson-reader'
 import type { Guest } from './types'
 
 afterEach(() => {
@@ -57,6 +57,74 @@ const region = '<section aria-label="搜索结果">' + hits + '</section>'
 const headingRegion = '<section aria-labelledby="hits"><h2 id="hits">検索結果</h2>' + hits + '</section>'
 const titled = '<section><h2>搜索结果（12）</h2>' + hits + '</section>'
 const suggestions = '<section><h2>推荐阅读</h2>' + related + '</section>'
+const posts = '<section><h3>帖子（3）</h3>' + hits + '</section>'
+const articles = '<section><h3>Articles</h3><article><a href="/article/story">故事</a></article></section>'
+const divided = (inside: string) => region.replace(hits, inside)
+
+it('waits for a section choice without reading links, then follows meaning after a reorder and refuses a substitute', async () => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = suggestions + divided(posts + articles)
+  const reads = Array.from(document.querySelectorAll('a')).map(link => vi.spyOn(link, 'getAttribute'))
+  const offer = await demonstrateSearch(page).catch(error => error)
+  expect(offer).toBeInstanceOf(SearchSections)
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ choices: ['articles-article', 'posts-list'] })
+
+  for (const read of reads) { expect(read).not.toHaveBeenCalledWith('href') }
+  const { rule } = await demonstrateSearch(page, { offer, layout: 'posts-list' })
+  expect(rule).toEqual({ path: '/search', parameter: 'q', layout: 'posts-list' })
+  expect(reads[0]).not.toHaveBeenCalledWith('href')
+  expect(reads[2]).not.toHaveBeenCalledWith('href')
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ layout: 'posts-list', ids: ['post_target'] })
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = divided(articles + posts.replace('（3）', '')) + suggestions
+  })
+  expect((await replaySearch(page, rule, '茶')).ids).toEqual(['post_target'])
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('main')!.innerHTML = divided(articles)
+  })
+  await expect(replaySearch(page, rule, '咖啡')).rejects.toMatchObject({ reason: 'layout' })
+  expect(await page.executeJavaScript.mock.results.at(-1)!.value).toEqual({ changed: true })
+})
+
+it('rechecks all candidates before reading a section choice and binds empty evidence to the selected section', async () => {
+  const page = fixture()
+  const main = document.querySelector('main')!
+  main.innerHTML = divided(posts + articles)
+  const offer = await demonstrateSearch(page).catch(error => error)
+  main.innerHTML = divided(posts + articles.replace('Articles', '笔记'))
+  const read = vi.spyOn(main.querySelector('a')!, 'getAttribute')
+  await expect(demonstrateSearch(page, { offer, layout: 'posts-list' })).rejects.toMatchObject({ reason: 'layout' })
+  expect(read).not.toHaveBeenCalledWith('href')
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    const root = document.querySelector('main')!
+    root.innerHTML = divided(articles + posts.replace(hits, root.innerHTML))
+  })
+  const rule = { path: '/search', parameter: 'q', layout: 'posts-list' as const }
+  expect((await replaySearch(page, rule, '没有')).ids).toEqual([])
+  await expect(replaySearch(page, rule, '没有')).rejects.toMatchObject({ reason: 'layout' })
+})
+
+it.each([posts + posts, posts + posts.replace(hits, ''), posts + articles.replace('Articles', 'Posts'), posts.replace('<h3', '<h3 hidden'),
+  posts.replace(hits, articles), posts.replace('<section>', '<section aria-label="广告">'),
+  posts + suggestions, posts + articles.replace('Articles', 'Articles for you')])(
+  'does not offer a section choice for duplicate, hidden or unrecognized nested labels %#', async markup => {
+    const page = fixture()
+    document.querySelector('main')!.innerHTML = divided(markup)
+    await expect(demonstrateSearch(page)).rejects.toMatchObject({ reason: 'ambiguous' })
+  })
+
+it('expires the section choice and rejects an invented category before re-reading the guest', async () => {
+  const page = fixture()
+  document.querySelector('main')!.innerHTML = divided(posts + articles)
+  const offer = await demonstrateSearch(page).catch(error => error)
+  await expect(demonstrateSearch(page, { offer, layout: 'notes-list' })).rejects.toThrow(/已失效/)
+  vi.spyOn(performance, 'now').mockReturnValue(offer.expires)
+  await expect(demonstrateSearch(page, { offer, layout: 'posts-list' })).rejects.toThrow(/已失效/)
+  expect(page.executeJavaScript).toHaveBeenCalledTimes(1)
+})
 
 it.each([
   ['heading-list', hits],

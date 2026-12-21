@@ -6,7 +6,8 @@ import type { ArticleResponse, SearchResults } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
-import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, validateRule, validKeyword } from './search-lesson-reader'
+import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
+import { releaseBeforeChoice, SectionChoices, useSearchSample } from './search-lesson-sections'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
@@ -79,7 +80,7 @@ function lessonLabel(lesson: Lesson) {
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
   const [recent, setRecent] = useState<SearchResults>()
-  const [sample, setSample] = useState<Awaited<ReturnType<typeof demonstrateSearch>>>()
+  const { sample, setSample, offer, discard, inspect, request } = useSearchSample(guest)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -98,11 +99,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     setBusy(false)
     setLesson(undefined)
     setRecent(undefined)
-    setSample(undefined)
+    discard()
     setWord('')
     setError('')
     setMessage('')
-  }, [cancelActive])
+  }, [cancelActive, discard])
 
   useEffect(() => {
     const hidden = () => { if (document.hidden) { pause('unknown') } }
@@ -170,7 +171,12 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       assertCurrent()
       await action({ origin, site: page.id, guest, assertCurrent, signal: work.controller.signal }, work)
     } catch (reason) {
-      if (active.current === work) { setError(reason instanceof Error ? reason.message : '学习失败，请检查页面后重试') }
+      if (active.current !== work) { return }
+
+      if (reason instanceof SearchSections) {
+        setRecent(undefined)
+        request(reason)
+      } else { setError(reason instanceof Error ? reason.message : '学习失败，请检查页面后重试') }
     } finally {
       clearTimeout(deadline)
 
@@ -183,6 +189,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
   function change(action: Change, version?: number) {
     void task(async reader => {
+      if (offer && sample && (action === 'save' || action === 'replace')) {
+        await recheck(reader)
+        await inspect(reader, sample.rule.layout)
+      }
+
       const data = action === 'status' || action === 'history' ? {} : {
         revision: lesson!.revision,
         ...(action === 'save' || action === 'replace' ? { rule: sample!.rule } : {}),
@@ -193,7 +204,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       reader.assertCurrent()
       setLesson(action === 'disable' ? undefined : result)
       setRecent(undefined)
-      setSample(undefined)
+      discard()
       setWord('')
 
       if (action === 'disable') { setMessage('规则已删除，可以继续手动浏览。') }
@@ -243,7 +254,22 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
           throw new Error('搜索入口已变化，请重新查找')
         }
 
-        const result = await probeEntry(authorizedPage(reader, permit, api), found, entry, keyword, checkHome)
+        const result = await probeEntry(authorizedPage(reader, permit, api), found, entry, keyword, checkHome).catch(async error => {
+          if (error instanceof SearchSections && work.cancel) {
+            work.cancel = undefined
+            await releaseBeforeChoice(guest, async () => {
+              const released = await api('cancel', { revision, attempt })
+              reader.assertCurrent()
+
+              if (released.session !== permit.session || released.revision !== revision) {
+                throw new Error('学习窗口或规则已变化，请重新打开学习搜索')
+              }
+            })
+          }
+
+          throw error
+        })
+
         reader.assertCurrent()
         const reply = await api('suggest', { revision, attempt, ...result })
         work.cancel = undefined
@@ -328,11 +354,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         {!lesson.paused && (lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
         {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
       </div>
-      {lesson.paused ? <p role="status">搜索技能已停用。手动浏览仍可用。可在「运营平台 → 搜索技能」恢复。</p> :
-        <LessonSteps busy={busy} change={change} demonstrate={demonstrate} discard={() => setSample(undefined)}
+      <LessonSteps busy={busy} change={change} choose={layout => void task(async reader => {
+          await recheck(reader)
+          await inspect(reader, layout)
+        })} demonstrate={demonstrate} discard={discard}
         discovery={{ busy, guest, origin, scan, probe }}
-        lesson={lesson} sample={sample} />}
-      {lesson.rule && !sample && !lesson.blocked && !lesson.paused && <>
+        lesson={lesson} offer={offer} sample={sample} />
+      {lesson.rule && !sample && !offer && !lesson.blocked && !lesson.paused && <>
         <p>每次仅访问一页。关键词会发送给当前网站和运营后端，后端核对结果编号。请勿输入敏感信息。</p>
         <div className="flex flex-wrap items-center gap-2">
           <LessonKeyword busy={busy} change={setWord} label="搜索关键词"
@@ -356,6 +384,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 }
 
 interface StepsProps {
+  offer?: SearchSections
+  choose: (layout: SearchRule['layout']) => void
   discovery: DiscoveryProps
   busy: boolean
   lesson: Lesson
@@ -365,7 +395,10 @@ interface StepsProps {
   demonstrate: () => void
 }
 
-function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, discovery }: StepsProps) {
+function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, discovery, offer, choose }: StepsProps) {
+  if (lesson.paused) { return <p role="status">搜索技能已停用。手动浏览仍可用。可在「运营平台 → 搜索技能」恢复。</p> }
+
+  if (offer && !sample) { return <SectionChoices busy={busy} choose={choose} discard={discard} offer={offer} /> }
   const rule = sample?.rule || lesson.rule
 
   return <>

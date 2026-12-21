@@ -1022,7 +1022,7 @@ it('keeps manual browsing available while waiting for the first ready heartbeat 
   expect(guest.isConnected).toBe(true)
 })
 
-it('teaches only the selected topic, validates twice and revokes without closing the manual page', async () => {
+it.each(['list', 'posts-list'])('teaches only the selected topic, validates twice and revokes %s without closing the manual page', async layout => {
   const page = { id: 'manual-library', name: '公开书库', url: 'https://books.example/' }
   const selected = { business_id: 'b', topic_id: 'topic2' }
 
@@ -1033,7 +1033,7 @@ it('teaches only the selected topic, validates twice and revokes without closing
   }
 
   const origin = 'https://books.example'
-  const rule = { path: '/find', parameter: 'q', layout: 'list' }
+  const rule = { path: '/find', parameter: 'q', layout }
   let passes = 0
   const actions: string[] = []
 
@@ -1067,8 +1067,17 @@ it('teaches only the selected topic, validates twice and revokes without closing
   const guest = frame.querySelector('webview') as Guest
   let url = origin + '/find?q=demo'
   guest.getURL = () => url
-  const observation = () => ({ layout: 'list', ids: ['post_' + passes] })
-  guest.executeJavaScript = vi.fn().mockResolvedValueOnce(observation())
+  const observation = () => ({ layout, ids: ['post_' + passes] })
+  const grouped = layout === 'posts-list'
+  guest.executeJavaScript = vi.fn()
+
+  if (grouped) {
+    const choices = { choices: ['articles-article', 'posts-list'] }
+    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(choices).mockResolvedValueOnce(choices)
+      .mockResolvedValueOnce(observation())
+  }
+
+  vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(observation())
 
   for (let trial = 0; trial < 3; trial++) {
     vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
@@ -1082,6 +1091,17 @@ it('teaches only the selected topic, validates twice and revokes without closing
   const inspect = await panel.findByRole('button', { name: '识别当前结果页' })
   expect(guest.executeJavaScript).not.toHaveBeenCalled()
   fireEvent.click(inspect)
+
+  if (grouped) {
+    await panel.findByRole('button', { name: '「文章」中的文章卡片' })
+    expect(panel.queryByRole('button', { name: '确认步骤' })).toBeNull()
+    fireEvent(guest, new Event('did-navigate-in-page'))
+    expect(panel.queryByRole('button', { name: '「帖子」中的列表' })).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: '识别当前结果页' }))
+    fireEvent.click(await panel.findByRole('button', { name: '「帖子」中的列表' }))
+    expect(actions).not.toContain('save')
+  }
+
   fireEvent.click(await panel.findByRole('button', { name: '确认步骤' }))
   expect(guest.loadURL).not.toHaveBeenCalled()
 
@@ -1102,7 +1122,7 @@ it('teaches only the selected topic, validates twice and revokes without closing
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
-  expect(actions).toEqual(['status', 'status', 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
+  expect(actions).toEqual([...Array(grouped ? 5 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
 })
@@ -1318,7 +1338,7 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   expect(guest.loadURL).toHaveBeenCalledTimes(1)
 })
 
-it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
+it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload', 'stale-save'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
   const origin = 'https://books.example'
   const page = { id: 'manual-explore', name: '站内检索', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1327,7 +1347,8 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
   const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
-  const rule = { ...entries[1], layout: 'article' }
+  const grouped = ['category', 'cancel-lost', 'cancel-reload', 'stale-save'].includes(mode)
+  const rule = { ...entries[1], layout: grouped ? 'notes-article' : 'article' }
   const empty = { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) }
   let permit!: () => void
   const actions: Record<string, unknown>[] = []
@@ -1351,6 +1372,13 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
 
       case 'suggest': return { ...empty, suggestion: { rule, count: 1 } }
 
+      case 'cancel':
+        if (mode === 'cancel-lost') { throw new Error('未收到取消回执') }
+
+        if (mode === 'cancel-reload') { fireEvent(guest, new Event('did-start-navigation')) }
+
+        return empty
+
       case 'save': return { ...empty, revision: 1, version: 1, rule }
 
       default: return empty
@@ -1368,7 +1396,9 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
-    .mockResolvedValueOnce({ layout: 'article', ids: ['post_test'] })
+    .mockResolvedValueOnce(grouped ? { choices: ['notes-article', 'posts-list'] } : { layout: 'article', ids: ['post_test'] })
+    .mockResolvedValueOnce({ layout: 'notes-article', ids: ['post_test'] })
+    .mockResolvedValueOnce(mode === 'stale-save' ? { changed: true } : { layout: 'notes-article', ids: ['post_test'] })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
   fireEvent.click(await panel.findByRole('button', { name: '查找搜索入口' }))
@@ -1393,7 +1423,7 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
   if (mode === 'pause') { fireEvent.click(panel.getByRole('button', { name: '丢弃示范' })) }
   await act(async () => permit())
 
-  if (mode !== 'confirm') {
+  if (mode === 'reload' || mode === 'pause') {
     expect(guest.loadURL).not.toHaveBeenCalled()
     expect(actions.at(-1)).toMatchObject({ action: 'cancel', attempt: 'discovery' })
     expect(panel.queryByRole('button', { name: '确认步骤' })).toBeNull()
@@ -1401,12 +1431,35 @@ it.each(['confirm', 'reload', 'pause'])('requires a choice and fresh permission 
     return
   }
 
+  if (grouped) {
+    expect(actions.at(-1)).toMatchObject({ action: 'cancel', attempt: 'discovery' })
+
+    if (mode === 'cancel-lost' || mode === 'cancel-reload') {
+      await panel.findByText(mode === 'cancel-lost' ? /未收到取消回执/ : /结果页已切换/)
+      expect(panel.queryByRole('group', { name: '选择结果分类' })).toBeNull()
+
+      return
+    }
+
+    fireEvent.click(await panel.findByRole('button', { name: '「笔记」中的文章卡片' }))
+  }
+
   const approve = await panel.findByRole('button', { name: '确认步骤' })
   expect(guest.loadURL).toHaveBeenCalledExactlyOnceWith(origin + '/find?keyword=books')
-  expect(actions.at(-1)).toMatchObject({ action: 'suggest', rule, count: 1 })
+
+  if (!grouped) { expect(actions.at(-1)).toMatchObject({ action: 'suggest', rule, count: 1 }) }
   expect(JSON.stringify(actions)).not.toContain('post_test')
   expect(panel.queryByLabelText('搜索关键词')).toBeNull()
   fireEvent.click(approve)
+
+  if (mode === 'stale-save') {
+    await panel.findByText(/结果布局变化/)
+    expect(actions.some(item => item.action === 'save')).toBe(false)
+    expect(panel.queryByRole('button', { name: '确认步骤' })).toBeNull()
+
+    return
+  }
+
   await panel.findByText(/版本 1 · 试跑已通过 0\/2 次/)
   expect(actions.at(-1)).toMatchObject({ action: 'save', rule })
 })

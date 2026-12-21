@@ -21,6 +21,11 @@ SEARCH_PATHS = {
     for prefix in ("", *("/" + language for language in LOCALES))
     for route in ("/search", "/search/", "/find", "/results", "/s", "/search/results")
 }
+SEARCH_LAYOUTS = {
+    prefix + shape
+    for prefix in ("", "region-", "heading-", "articles-", "posts-", "notes-")
+    for shape in ("article", "list")
+}
 
 
 def validate_entry(entry):
@@ -33,8 +38,7 @@ def validate_entry(entry):
 
 def validate_rule(rule):
     if (not isinstance(rule, dict) or rule.keys() != {"path", "parameter", "layout"}
-            or rule["layout"] not in ("article", "list", "region-article", "region-list",
-                                      "heading-article", "heading-list")):
+            or not isinstance(rule["layout"], str) or rule["layout"] not in SEARCH_LAYOUTS):
         raise ValueError("仅支持已示范的单参数公开搜索页和明确的结果列表")
     validate_entry({"path": rule["path"], "parameter": rule["parameter"]})
     return rule

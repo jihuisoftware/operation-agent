@@ -229,12 +229,16 @@ def _verify(call, rule):
     return rule
 
 
-@pytest.mark.parametrize("layout", ["region-list", "region-article", "heading-list", "heading-article"])
+@pytest.mark.parametrize("layout", [
+    "region-list", "region-article", "heading-list", "heading-article",
+    "articles-list", "posts-article", "notes-list", "articles-article", "posts-list", "notes-article",
+])
 def test_result_region_survives_rule_history_but_never_restores_a_read_grant(lesson, layout):
     call, *_ = lesson
     rule = {**RULE, "layout": layout}
     call("save", revision=0, rule={**rule, "selector": "#arbitrary"}, code=400)
     call("save", revision=0, rule={**rule, "layout": "region-anything"}, code=400)
+    call("save", revision=0, rule={**rule, "layout": "recommended-list"}, code=400)
     verified = _verify(call, call("save", revision=0, rule=rule))
     assert verified["rule"] == rule and verified["passes"] == 2
     changed = call("replace", revision=verified["revision"], rule=RULE)

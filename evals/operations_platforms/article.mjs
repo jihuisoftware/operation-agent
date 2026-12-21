@@ -25,7 +25,7 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
 
-async function exercise(browser, layout, prefix, titled = false) {
+async function exercise(browser, layout, prefix, scope = 'region-list') {
   const origin = 'https://' + layout + '.example'
   const searchPath = prefix + '/find'
   const detail = prefix + '/post/'
@@ -54,9 +54,13 @@ async function exercise(browser, layout, prefix, titled = false) {
       if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
       if (layout === 'article-body') {
         const related = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>'
-        html = titled
-          ? '<section><h2>推荐阅读</h2>' + related + '</section><section><h2>検索結果</h2><ul>' + html + '</ul></section>'
-          : related + '<section aria-label="検索結果"><ul>' + html + '</ul></section>'
+        const list = '<ul>' + html + '</ul>'
+        html = {
+          'region-list': related + '<section aria-label="検索結果">' + list + '</section>',
+          'heading-list': '<section><h2>推荐阅读</h2>' + related + '</section><section><h2>検索結果</h2>' + list + '</section>',
+          'notes-list': '<section aria-label="検索結果"><section><h2>Posts</h2>' + related +
+            '</section><section><h2>ノート</h2>' + list + '</section></section>'
+        }[scope]
       }
     } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
@@ -74,7 +78,11 @@ async function exercise(browser, layout, prefix, titled = false) {
     await page.goto(origin + searchPath + '?q=demo')
     const midnight = !sdk && await service.send({ trialReport: detail + 'public' })
     await api('status')
-    const { rule } = await reader.demonstrateSearch(session)
+    const { rule } = await reader.demonstrateSearch(session).catch(error => {
+      if (scope !== 'notes-list' || !(error instanceof reader.SearchSections)) throw error
+      assert.deepEqual(error.choices, ['notes-list', 'posts-list'])
+      return reader.demonstrateSearch(session, { offer: error, layout: scope })
+    })
     await service.save(rule)
     for (const keyword of ['abc', 'def', '选集']) await service.search(rule, keyword)
     let recent = service.results()
@@ -82,7 +90,7 @@ async function exercise(browser, layout, prefix, titled = false) {
     await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'promo', mode: 'teach' }),
       /仅可选择最近一次搜索返回的公开结果/)
     if (layout === 'article-body') {
-      assert.equal(rule.layout, titled ? 'heading-list' : 'region-list')
+      assert.equal(rule.layout, scope)
       assert.equal(recent.ids.some(id => id.endsWith('_extra')), false)
       await assert.rejects(api('article_begin', { search: recent.search, path: detail + 'extra', mode: 'teach' }),
         /仅可选择最近一次搜索返回的公开结果/)
@@ -249,8 +257,10 @@ try {
     for (const layout of layouts) await exercise(browser, layout, prefix)
   }
   if (!sdk) {
-    await exercise(browser, 'article-body', '/ja', true)
+    await exercise(browser, 'article-body', '/ja', 'heading-list')
     console.log('heading-list article teaching and related link rejection passed')
+    await exercise(browser, 'article-body', '/ja', 'notes-list')
+    console.log('notes-list article teaching and cross-category link rejection passed')
   }
 } finally {
   await browser.close()
