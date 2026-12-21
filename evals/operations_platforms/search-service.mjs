@@ -22,6 +22,9 @@ const fixture = [
   's=store.scope',
   'version,policy=store.policy()',
   'policy.update(enabled=True,topic="茶",goal="阅读公开文章")',
+  'if sys.argv[1]=="https://timer.example":',
+  '    from datetime import datetime, UTC',
+  '    policy.update(work_start="00:00",work_end="23:59",timezone="UTC" if datetime.now(UTC).hour<22 else "Asia/Shanghai")',
   'policy["modules"]["research"]=True',
   'policy["modules"]["content"]=True',
   'store.configure(policy,version)',
@@ -31,6 +34,12 @@ const fixture = [
   'with TestClient(app) as client:',
   '    for line in sys.stdin:',
   '        data=json.loads(line)',
+  '        if "dailySchedule" in data and sys.argv[1]=="https://timer.example":',
+  '            from plugins.operations.operator_plan import snapshot',
+  '            notes=snapshot(directory,s["business_id"])["planning_limits"]',
+  '            assert not store.objects("source")',
+  '            print(json.dumps([200,notes]))',
+  '            continue',
   '        if "trialReport" in data:',
   '            from evals.operations_platforms.trial_web import seed',
   '            print(json.dumps([200,seed(store,sys.argv[1],data["trialReport"])]))',
@@ -81,7 +90,7 @@ export async function lessonService(reader, page) {
   const child = spawn(process.env.HERMES_PYTHON || process.env.__HERMES_TEST_PYTHON || 'python3',
     ['-u', '-c', fixture, page.origin], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
       env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
-      stdio: ['pipe', 'pipe', 'inherit'], timeout: 90000 })
+      stdio: ['pipe', 'pipe', 'inherit'], timeout: page.origin === 'https://timer.example' ? 150000 : 90000 })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   const exited = new Promise(resolve => child.once('close', resolve))
   let revision = 0

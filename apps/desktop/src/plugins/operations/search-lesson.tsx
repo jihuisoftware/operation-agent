@@ -11,6 +11,7 @@ import { searchRoute } from './search-form'
 import { authorizedPage, demonstrateSearch, driftLabels, type LessonPage, type LinkSnapshot, replaySearch, resultLayouts, SearchDrift, type SearchEntry, SearchInterrupted, type SearchPermit, type SearchRule, SearchSections, validateRule, validKeyword } from './search-lesson-reader'
 import { releaseBeforeChoice, SectionChoices, useSearchSample } from './search-lesson-sections'
 import { describeRule, PreviousVersions, type SavedVersion } from './search-lesson-versions'
+import { type ScheduledSearch, SearchSchedule } from './search-schedule'
 import type { Guest } from './types'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
 
@@ -29,6 +30,7 @@ interface Session extends LessonProps {
 }
 
 interface Lesson extends SearchPermit, ArticleResponse {
+  ticket?: string
   rule: SearchRule | null
   origin: string
   passes: number
@@ -77,6 +79,25 @@ function lessonLabel(lesson: Lesson) {
   if (lesson.blocked) { return version }
 
   return version + (lesson.passes === 2 ? ' · 搜索已验证' : ` · 试跑已通过 ${lesson.passes}/2 次`)
+}
+
+interface HeadingProps {
+  lesson: Lesson
+  topic: string
+  origin: string
+  locked: boolean
+  pause: () => void
+  change: (action: Change) => void
+}
+
+function LessonHeading({ lesson, topic, origin, locked, pause, change }: HeadingProps) {
+  return <div className="flex flex-wrap items-center gap-2">
+    <strong>{lessonLabel(lesson)} · {topic}</strong>
+    <span className="break-all">{origin}</span>
+    <Button onClick={pause} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
+    {!lesson.paused && (lesson.version ?? 1) > 1 && <Button disabled={locked} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
+    {lesson.rule && <DeleteLesson busy={locked} onDelete={() => change('disable')} topic={topic} />}
+  </div>
 }
 
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
@@ -133,7 +154,8 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }, [guest, recent])
 
   const api = async (action: string, fields: Record<string, unknown> = {}) => {
-    const confirmation = action.startsWith('article_') || ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
+    const confirmation = action.startsWith('article_') || action.startsWith('schedule_') ||
+      ['begin', 'probe', 'save', 'replace', 'restore'].includes(action)
 
     if (confirmation && !lesson?.session) { throw new Error('请更新运营后端并重新打开学习搜索') }
 
@@ -317,13 +339,36 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     })
   }
 
-  function run() {
-    if (!lesson?.rule || lesson.blocked || !validKeyword(word)) { return }
+  function run(planned?: ScheduledSearch) {
+    const keyword = planned?.keyword ?? word.trim()
+
+    if (!lesson?.rule || lesson.blocked || !validKeyword(keyword)) { return }
+    const current = lesson
     const { revision, passes, rule: saved } = lesson
     const mode = passes === 2 ? 'search' : 'trial'
     setRecent(undefined)
     void task(async (reader, work) => {
-      const permit = await api('begin', { revision, mode, keyword: word.trim(), guard_version: 1 })
+      if (planned) {
+        setLesson({ ...lesson, timing: undefined })
+        globalThis.addEventListener('blur', stopScheduled)
+      }
+
+      function stopScheduled() {
+        pause('unknown')
+      }
+
+      try {
+        await dispatch(reader, work)
+      } finally {
+        if (planned) {globalThis.removeEventListener('blur', stopScheduled)}
+      }
+    })
+
+    async function dispatch(reader: LessonPage, work: Work) {
+      const permit = await api(planned ? 'schedule_begin' : 'begin', {
+        revision, mode, keyword, guard_version: 1, ...(planned && { ticket: planned.ticket })
+      })
+
       const attempt = permit.attempt
 
       if (!attempt || !permit.rule) { throw new Error('未取得本次搜索许可') }
@@ -342,12 +387,12 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
           ? (value: LinkSnapshot) => { snapshot = value }
           : undefined
 
-        const observation = await replaySearch(authorizedPage(reader, permit, api), saved, word, capture).catch(async error => {
+        const observation = await replaySearch(authorizedPage(reader, permit, api), saved, keyword, capture).catch(async error => {
           if (!work.controller.signal.aborted && error instanceof SearchInterrupted) { work.reason = error.reason }
 
           if (!(error instanceof SearchDrift)) { throw error }
           reader.assertCurrent()
-          setLesson({ ...lesson, blocked: error.reason })
+          setLesson({ ...current, blocked: error.reason })
           setWord('')
           const stopped = await api('drift', { revision, attempt, reason: error.reason })
           work.cancel = undefined
@@ -371,20 +416,17 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       } finally {
         work.cancel?.()
       }
-    })
+    }
   }
+
+  const waiting = lesson?.timing?.booking?.state === 'waiting'
+  const locked = busy || waiting
 
   return <div className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto px-3 py-2 text-xs">
     {!lesson && <Button disabled={busy} onClick={() => change('status')} size="sm" variant="outline">学习搜索</Button>}
     {lesson && <>
-      <div className="flex flex-wrap items-center gap-2">
-        <strong>{lessonLabel(lesson)} · {topic}</strong>
-        <span className="break-all">{origin}</span>
-        <Button onClick={() => pause('paused')} size="sm" variant="ghost">{lesson.rule ? '暂停并收起' : '丢弃示范'}</Button>
-        {!lesson.paused && (lesson.version ?? 1) > 1 && <Button disabled={busy} onClick={() => change('history')} size="sm" variant="ghost">历史版本</Button>}
-        {lesson.rule && <DeleteLesson busy={busy} onDelete={() => change('disable')} topic={topic} />}
-      </div>
-      <LessonSteps busy={busy} change={change} choose={layout => void task(async reader => {
+      <LessonHeading change={change} lesson={lesson} locked={locked} origin={origin} pause={() => pause('paused')} topic={topic} />
+      <LessonSteps busy={locked} change={change} choose={layout => void task(async reader => {
           await recheck(reader)
           await inspect(reader, layout)
         })} demonstrate={demonstrate} discard={discard}
@@ -395,14 +437,21 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         {articleLinksEnabled(lesson) &&
           <p>本机将核对可打开的链接、手机分享和已入库网址。打开文章前会另行确认。</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <LessonKeyword busy={busy} change={setWord} label="搜索关键词"
+          <LessonKeyword busy={locked} change={setWord} label="搜索关键词"
             placeholder={lesson.passes === 1 ? '换一个公开关键词' : '输入公开关键词'} value={word} />
-          <Button disabled={busy || !validKeyword(word)} onClick={run} size="sm">{lesson.passes === 2 ? '仅搜索一次' : '允许本次试跑'}</Button>
+          <Button disabled={locked || !validKeyword(word)} onClick={() => run()} size="sm">{lesson.passes === 2 ? '仅搜索一次' : '允许本次试跑'}</Button>
         </div>
-        <ArticleLessonPanel api={api} busy={busy} current={lesson} guest={guest}
+        {lesson.timing && <SearchSchedule api={api} busy={busy} guest={guest} key={lesson.session + ':' + lesson.revision}
+          origin={origin} pause={() => pause('unknown')} revision={lesson.revision} rule={lesson.rule} run={run}
+          task={task} timing={lesson.timing} update={timing => {
+            setLesson({ ...lesson, timing })
+            setRecent(undefined)
+          }} word={word} />}
+        <ArticleLessonPanel api={api} busy={locked} current={lesson} guest={guest}
           key={recent?.search} recent={recent} task={task} topic={topic}
           update={(result, text, clear) => {
-            setLesson({ ...lesson, article: result.article, revision: result.revision })
+            const timing = result.revision === lesson.revision ? lesson.timing : result.timing
+            setLesson({ ...lesson, timing, article: result.article, revision: result.revision })
             setMessage(text)
 
             if (clear) {setRecent(undefined)}

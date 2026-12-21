@@ -1,0 +1,162 @@
+"""One explicit, same-day search approval. Only its originating foreground window holds the ticket."""
+from datetime import UTC, datetime
+import json
+import re
+from time import time as now
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from . import web_control
+from .operator_memory import identity
+from .policy import stored_policy
+
+FIELDS = {
+    "schedule_create": {"revision", "keyword", "at", "review"},
+    "schedule_cancel": {"revision", "id"},
+    "schedule_begin": {"revision", "keyword", "mode", "ticket", "guard_version"},
+}
+STALE = "预约或授权条件已变化，请重新核对今日搜索"
+LABELS = {"waiting": "等待原窗口执行", "running": "执行中", "expired": "已过期，未补跑",
+          "cancelled": "已取消", "failed": "未完成", "blocked": "条件变化，已停止", "takeover": "已接管",
+          "paused": "已暂停", "unknown": "结果未确认，请勿重复执行"}
+
+
+def _settings(db):
+    raw = db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]
+    return stored_policy(json.loads(raw))
+
+
+def _review(store, db, session, lesson, revision, day):
+    from .article_lessons import scope_stamp
+    return identity(scope_stamp(store, db, session), web_control.revision(store, db),
+                    revision, lesson["rule"], lesson.get("version", 1), day)
+
+
+def public(item, stamp):
+    result = {key: item[key] for key in ("id", "day", "at", "due", "state", "count") if key in item}
+    if stamp >= item["until"]:
+        if item["state"] == "waiting":
+            result["state"] = "expired"
+        elif item["state"] == "running":
+            result["state"] = "unknown"
+    return result
+
+
+def timing(store, db, session, lesson, revision):
+    if not session or lesson.get("passes") != 2 or not lesson.get("rule"):
+        return {}
+    policy = _settings(db)
+    if not policy["enabled"] or policy["paused"] or not policy["modules"]["research"]:
+        return {}
+    stamp = now()
+    local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+    day = local.date().isoformat()
+    item = lesson.get("booking", {})
+    context = _review(store, db, session, lesson, revision, day)
+    info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"],
+                slots=policy["times"]["research"], review=identity(context, item.get("id"), item.get("state")))
+    if item and item["day"] == day:
+        info["booking"] = public(item, stamp)
+        if info["booking"]["state"] == "waiting" and item["review"] != context and item["session"] == session:
+            info["booking"]["state"] = "blocked"
+    return {"timing": info}
+
+
+def _due(info, at):
+    if (not isinstance(at, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", at)
+            or not info["start"] <= at < info["end"]):
+        raise ValueError("请选择主题工作时段内的时间")
+    zone = ZoneInfo(info["zone"])
+    planned = datetime.fromisoformat(info["day"] + "T" + at).replace(tzinfo=zone)
+    # A missing or repeated local minute does not identify a unique dispatch.
+    if planned.utcoffset() != planned.replace(fold=1).utcoffset() or planned.timestamp() <= now():
+        raise ValueError("请选择今天尚未到达且明确的时间")
+    return int(planned.timestamp())
+
+
+def manage(store, db, body, lesson):
+    from .search_lessons import _input
+    from .search_lesson_versions import require_idle
+
+    if body["action"] == "schedule_cancel":
+        item = lesson.get("booking")
+        if not item or item["id"] != body["id"] or item["state"] != "waiting":
+            raise ValueError(STALE)
+        item.update(state="cancelled")
+        item.pop("proof", None)
+        return {}
+    info = timing(store, db, body["session"], lesson, body["revision"]).get("timing")
+    if not info or body["review"] != info["review"] or web_control.block_reason(db):
+        raise ValueError(STALE)
+    if info.get("booking", {}).get("state") in ("waiting", "running"):
+        raise ValueError("已有预约，请先取消或等待结束")
+    require_idle(db, (store.scope["id"], body["account"], body["site"]), lesson)
+    _input({**body, "mode": "search"}, lesson)
+    due = _due(info, body["at"])
+    ticket = uuid4().hex
+    context = _review(store, db, body["session"], lesson, body["revision"], info["day"])
+    lesson["booking"] = dict(id=uuid4().hex, day=info["day"], at=body["at"], due=due, until=due + 60,
+                             state="waiting", session=body["session"], review=context,
+                             proof=identity(ticket, body["keyword"], context, due))
+    return {"ticket": ticket}
+
+
+def _current(store, db, item, lesson, revision, session):
+    from .daily_tasks import period
+    policy = _settings(db)
+    local, working = period(policy, datetime.fromtimestamp(now(), UTC))
+    if (not working or not policy["enabled"] or policy["paused"] or not policy["modules"]["research"]
+            or web_control.block_reason(db) or not item or item["session"] != session
+            or not item["due"] <= now() < item["until"] or not lesson.get("rule")
+            or item["review"] != _review(store, db, session, lesson, revision, local.date().isoformat())):
+        raise ValueError(STALE)
+
+
+def consume(store, db, body, lesson):
+    item = lesson.get("booking")
+    _current(store, db, item, lesson, body["revision"], body["session"])
+    if (item["state"] != "waiting" or body["mode"] != "search"
+            or not isinstance(body["ticket"], str) or len(body["ticket"]) != 32
+            or item["proof"] != identity(body["ticket"], body["keyword"], item["review"], item["due"])):
+        raise ValueError(STALE)
+    item.pop("proof")
+    item.update(state="running", until=now() + 30)
+
+
+def recheck(store, db, body, lesson):
+    pending = lesson.get("pending", {})
+    if not pending.get("scheduled"):
+        return
+    item = lesson.get("booking")
+    _current(store, db, item, lesson, body["revision"], pending["session"])
+    if item["id"] != pending["scheduled"] or item["state"] != "running":
+        raise ValueError(STALE)
+    # A downgraded client must not consume a scheduled gate as an ordinary one.
+    pending["next"] = pending["next"].removeprefix("timed_")
+
+
+def protect(lesson):
+    pending = lesson.get("pending", {})
+    if pending.get("scheduled") and not pending["next"].startswith("timed_"):
+        pending["next"] = "timed_" + pending["next"]
+
+
+def stop_waiting(lesson):
+    item = lesson.get("booking")
+    if item and item["state"] == "waiting":
+        item.update(state="cancelled")
+        item.pop("proof", None)
+
+
+def notes(store, db, day):
+    scope = store.scope
+    rows = db.execute("""SELECT json_extract(data,'$.booking') FROM directory.search_lessons
+        WHERE topic=? AND account=? AND json_extract(data,'$.booking.day')=?
+        ORDER BY json_extract(data,'$.booking.due')""", (scope["id"], scope["account"], day))
+    lines = []
+    for row in rows:
+        item = public(json.loads(row[0]), now())
+        state = item["state"]
+        label = f"收到 {item['count']} 条结果" if state == "success" else LABELS[state]
+        lines.append(f"预约搜索 · {item['at']} · {label}。")
+    return lines

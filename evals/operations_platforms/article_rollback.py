@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 from tempfile import TemporaryDirectory
 
 from package_upgrade import archived_plugin, enforce, interpreter, isolated_profile
@@ -44,6 +47,19 @@ def audit(store):
     return dict(sources=len(store.objects("source")), charges=charges, checked=bool(receipt.get("web_check")))
 
 
+def shift(store):
+    version, policy = store.policy()
+    zone = "UTC" if datetime.now(UTC).hour < 22 else "Asia/Shanghai"
+    policy.update(work_start="00:00", work_end="23:59", timezone=zone)
+    store.configure(policy, version)
+    return zone
+
+
+def heartbeat(store):
+    from plugins.operations.workspace_broker import poll
+    return poll(store.workspace, store.scope["account"], "local-fixture", True, read_protocol=2)["read_endpoint"]
+
+
 def reader(source):
     root = Path.cwd()
     enforce(root.name.startswith("operations-article-rollback-") and Path(os.environ["HOME"]) == root / "home"
@@ -58,13 +74,12 @@ def reader(source):
     workspace = workspaces.Workspaces()
     enforce(workspace.root.is_relative_to(Path.cwd().resolve()), "演练数据必须隔离")
     store = workspace.store()
+    commands = {"seed": seed, "shift": shift, "heartbeat": heartbeat, "audit": audit}
     print("ready", flush=True)
     for line in sys.stdin:
         body = json.loads(line)
-        if body["action"] == "seed":
-            result = seed(store)
-        elif body["action"] == "audit":
-            result = audit(store)
+        if command := commands.get(body["action"]):
+            result = command(store)
         else:
             try:
                 result = search_lessons.request(store, body)
@@ -119,6 +134,7 @@ def exercise(current, legacy):
     enforce("source_id" in legacy("article_save", **ctx, **sample, preview=preview), "旧版独立预览未能确认")
     enforce(current("audit") == dict(sources=1, charges=1, checked=True), "独立确认没有恰好保存一条并扣一次额度")
     version_changes(current, legacy, navigation(current, legacy, ctx))
+    return {k: ctx[k] for k in ("site", "account", "epoch", "worker")}
 
 
 def navigation(current, legacy, ctx):
@@ -170,23 +186,51 @@ def version_changes(current, legacy, ctx):
     print("legacy revision archived, new restore unverified, legacy read rejected, history erased")
 
 
-def run(root, app):
+def scheduled(current, legacy, scope):
+    zone = ZoneInfo(current("shift"))
+    current("heartbeat")
+    status = current("status", **scope)
+    revision = status["revision"]
+    ctx = dict(scope, session=status["session"], revision=revision)
+    target = (int(time.time() + 8) // 60 + 1) * 60
+    at = datetime.fromtimestamp(target, zone).strftime("%H:%M")
+    reservation = current("schedule_create", **ctx, at=at, keyword="茶",
+                          review=status["timing"]["review"])
+    enforce(reservation["timing"]["booking"]["due"] == target, "时区或预约时间不符")
+    while time.time() < target:
+        current("heartbeat")
+        time.sleep(max(0, min(4, target - time.time())))
+    permit = current("schedule_begin", **ctx, ticket=reservation["ticket"], mode="search", keyword="茶", guard_version=1)
+    binding = dict(scope, revision=revision, attempt=permit["attempt"])
+    for phase in ("navigate", "ready", "observe"):
+        enforce("rejected" in legacy("gate", **binding, phase=phase), "旧版放行了预约步骤")
+        enforce(current("gate", **binding, phase=phase)["phase"] == phase, "新版没有核对预约步骤")
+    enforce("rejected" in legacy("finish", **binding, ids=["post_first"]), "旧版接收了预约回执")
+    result = current("finish", **binding, ids=["post_first"])
+    enforce(result["timing"]["booking"]["state"] == "success", "预约回执未确认")
+    print("scheduled search: previous runtime denied all three gates and receipt, current reader completed once")
+
+
+def run(root, app, check_schedule):
     env = isolated_profile(root)
     active = interpreter(None, None, env)
     prior = interpreter(app, PREVIEW, env) if app else archived_plugin(root, active, PREVIEW)
     # Start both interpreters before the five-second lease. Never extend the deadline or fake the clock.
     with client(root, active) as current, client(root, prior) as legacy:
-        exercise(current, legacy)
+        scope = exercise(current, legacy)
+        if check_schedule:
+            scheduled(current, legacy, scope)
     print("packaged" if app else "archived", PREVIEW, "three receipts denied, one check, one separate save and charge")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--legacy-app", type=Path)
+    parser.add_argument("--scheduled", action="store_true")
     parser.add_argument("--reader", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.reader:
         reader(args.reader)
     else:
         with TemporaryDirectory(prefix="operations-article-rollback-") as folder:
-            run(Path(folder).resolve(), args.legacy_app)
+            run(Path(folder).resolve(), args.legacy_app, args.scheduled)

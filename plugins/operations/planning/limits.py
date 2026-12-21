@@ -76,7 +76,9 @@ def stamp(db, business):
     slot = row[0]
     # A rejected trial keeps its rule revision. Only a changed diagnostic
     # affects today's plan, not another failed attempt or a live lease.
-    changes = db.execute("""SELECT l.topic,l.site,l.revision,json_extract(l.data,'$.trial_issue') FROM search_lessons l
+    changes = db.execute("""SELECT l.topic,l.site,l.revision,json_extract(l.data,'$.trial_issue'),
+        json_extract(l.data,'$.booking.id'),json_extract(l.data,'$.booking.state'),
+        json_extract(l.data,'$.booking.until')<=unixepoch() FROM search_lessons l
         JOIN topics t ON t.id=l.topic WHERE l.account=? AND t.business_id=? AND t.archived=0
         ORDER BY l.topic,l.site""", (slot, business))
     return (_changes(db, slot, business, ""), _account(db, slot, ""),
@@ -106,7 +108,7 @@ class Limits:
 
     def question(self, proposal, task):
         if proposal.needs == "manual_search":
-            return "手动平台不能自动搜索。是否先由你核对资料，再决定如何调整？"
+            return "手动平台搜索需要你单独确认。是否先核对资料，再决定如何调整？"
         accounts = task["target"].get("accounts", {})
         if proposal.needs == "platform_account" or "xiaohongshu" in accounts:
             if self.issue or accounts.get("xiaohongshu", self.account) != self.account:

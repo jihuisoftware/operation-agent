@@ -4,7 +4,10 @@
 
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs
 ```
+
+[前台预约](search-schedule.mjs)在离线 Chrome 中加载真实搜索面板，使用本地控件替身、合成网页和临时业务库。先登记两次不同结果的试跑，再由面板取消一次预约、重新预约。按真实时钟等到下一个至少还有 12 秒的整分钟。到点前不能发起搜索，之后只能发送一次指定关键词的 GET，今日计划显示一条结果，未读取正文或保存资料。无需账号，不发送外部请求。
 
 [脚本](search.mjs)用 esbuild 打包并压缩实际桌面读取器，在 Playwright 新建的无头 Chrome 实例中执行。十一个演示域名使用本地拦截返回 HTML。页面只接受本站首页与搜索页的 GET 请求，其余请求一律中止。不需要登录、模型凭据或正在运行的 Gateway。
 
@@ -68,7 +71,10 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/trial-sigh
 ```sh
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py
 "$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --legacy-app "$OLD_APP"
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/article_rollback.py --scheduled
 ```
+
+追加 `--scheduled` 后会按真实时钟再等一个预约时间，期间保持原测试窗口心跳。旧程序应拒绝导航、等待、观察和最后回执。新版使用原许可逐步核对并且只完成一次。可与 `--legacy-app` 同用，该项只核对接口与旧版数据兼容性。
 
 在新版搜索中选择已入库的结果，检查旧版不能发放单篇打开许可，许可发放前后均不能把打开编号当成正文读取编号。新版确认到达后，原搜索不能再取得打开许可，资料数和扣次不变。
 

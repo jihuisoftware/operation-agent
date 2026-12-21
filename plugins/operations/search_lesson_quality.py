@@ -16,6 +16,8 @@ TRIAL_ISSUES = {
 def complete(lesson, outcome, *, empty=False):
     """Consume the only pending attempt, even on interruption or supersession."""
     pending = lesson.pop("pending", {})
+    if pending.get("scheduled") and pending["scheduled"] == lesson.get("booking", {}).get("id"):
+        lesson["booking"]["state"] = outcome
     mode = pending.get("mode")
     if mode not in MODES:
         # Discovery and attempts admitted before counters existed are unmeasured.

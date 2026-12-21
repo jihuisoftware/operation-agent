@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 
 from . import search_lesson_quality as quality
-from . import article_lessons, article_navigation, article_versions
+from . import article_lessons, article_navigation, article_versions, search_schedule
 from . import search_lesson_access as access
 from . import search_lesson_versions as versions
 from .business_run import active
@@ -29,6 +29,7 @@ CREATE TRIGGER IF NOT EXISTS lesson_remove AFTER DELETE ON search_lessons BEGIN
         AND command_id=json_extract(OLD.data,'$.pending.id'); END;
 """ + versions.SCHEMA + article_versions.SCHEMA
 _FIELDS = {
+    **search_schedule.FIELDS,
     **article_lessons.FIELDS,
     "status": set(), "save": {"revision", "rule"}, "disable": {"revision"},
     "begin": {"revision", "mode", "keyword", "guard_version"}, "finish": {"revision", "attempt", "ids"},
@@ -81,6 +82,11 @@ def _begin(store, db, body, lesson, window):
     if type(body.get("guard_version")) is not int or body["guard_version"] != 1:
         raise ValueError("请更新桌面端后再使用单次搜索许可")
     binding = _input(body, lesson)
+    if body["action"] == "schedule_begin":
+        search_schedule.consume(store, db, body, lesson)
+        binding["scheduled"] = lesson["booking"]["id"]
+    else:
+        search_schedule.stop_waiting(lesson)
     attempt = "lesson-" + uuid.uuid4().hex
     command = {"id": attempt, "kind": "search_lesson", "expires": time.time() + 30}
     try:
@@ -130,6 +136,8 @@ def _finish(store, db, body, lesson, window) -> str | None:
         outcome = _outcome(body, lesson, pending)
         if outcome == "success" and pending.get("mode") == "search":
             article_lessons.remember(store, db, lesson, pending, body["ids"])
+            if pending.get("scheduled"):
+                lesson["booking"]["count"] = len(body["ids"])
     release_account(store, db, pending["id"], body["worker"])
     quality.complete(lesson, outcome, empty=outcome == "success" and body.get("ids") == [])
     if outcome in quality.TRIAL_ISSUES:
@@ -227,8 +235,34 @@ def _action(body):
     return action
 
 
+def _apply(store, db, body, lesson, window, key, origin, response):
+    action = body["action"]
+    if action in article_lessons.FIELDS:
+        extra, changed = article_lessons.handle(store, db, lesson, body, window, response["session"], origin)
+        response.update(extra)
+        return changed, None
+    if action in ("gate", "finish"):
+        search_schedule.recheck(store, db, body, lesson)
+    if action in ("begin", "probe", "schedule_begin"):
+        response.update(_begin(store, db, body, lesson, window))
+    elif action in ("schedule_create", "schedule_cancel"):
+        response.update(search_schedule.manage(store, db, body, lesson))
+    elif action == "gate":
+        response.update(access.gate(store, db, body, lesson, window))
+    else:
+        changed, rejected = _change(store, db, body, lesson, window, key)
+        if action == "finish" and "links" in body:
+            response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin)
+        if action == "suggest":
+            response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
+        return changed, rejected
+    search_schedule.protect(lesson)
+    return False, None
+
+
 def request(store, body):
     action = _action(body)
+    changed = False
     rejected = None
     key = (store.scope["id"], body["account"], body["site"])
     with store.connection() as db:
@@ -246,25 +280,16 @@ def request(store, body):
         elif action != "status":
             if type(body["revision"]) is not int or body["revision"] != revision:
                 raise ValueError("搜索规则已变化，请重新打开学习搜索")
-            if action in article_lessons.FIELDS:
-                extra, changed = article_lessons.handle(store, db, lesson, body, window, response["session"], origin)
-                response.update(extra)
-                revision += int(changed)
-            elif action in ("begin", "probe"):
-                response.update(_begin(store, db, body, lesson, window))
-            elif action == "gate":
-                response.update(access.gate(store, db, body, lesson, window))
-            else:
-                changed, rejected = _change(store, db, body, lesson, window, key)
-                revision += int(changed)
-                if action == "finish" and "links" in body:
-                    response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin)
-            if action == "suggest":
-                response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
+            changed, rejected = _apply(store, db, body, lesson, window, key, origin, response)
+            revision += int(changed)
+            if changed:
+                search_schedule.stop_waiting(lesson)
             if action != "article_history":
                 db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                               ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                            (*key, revision, json.dumps(lesson)))
+        if changed or action in ("status", "finish", "schedule_create", "schedule_cancel", "history"):
+            response.update(search_schedule.timing(store, db, response.get("session"), lesson, revision))
         result = {**response, **versions.public(lesson), **article_lessons.view(lesson), "revision": revision}
     # A valid but unsuccessful trial is terminal. Commit the outcome and release
     # before reporting the negative result to the existing HTTP caller.

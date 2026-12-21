@@ -254,7 +254,9 @@ def snapshot(directory, business, day=None, *, card_only=False):
                 followups.extend(pending_messages(db, store.scope))
                 if not topic["archived"]:
                     from .planning import limits
+                    from . import search_schedule
                     notes = limits.read(store, db).summary()
+                    notes.extend(search_schedule.notes(store, db, date))
                     if notes:
                         planning_limits.append({"topic_id": topic["id"], "topic": topic["name"], "notes": notes})
             changes = history(db, date)

@@ -6,6 +6,7 @@ import { waitForPage } from './lesson-loading'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { type LessonPage, SearchInterrupted, type SearchPhase } from './search-lesson-reader'
+import type { SearchTiming } from './search-schedule'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
 export type Layout = 'article' | 'main' | 'article-body'
@@ -45,6 +46,7 @@ export interface SearchResults {
 }
 
 export interface ArticleResponse {
+  timing?: SearchTiming
   article_choices?: { index: number; saved?: boolean; shares?: number }[]
   opening?: 'check_link' | 'open_link' | 'landed'
   article_history?: ArticleVersion[]
