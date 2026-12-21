@@ -9,8 +9,10 @@ from .manual import LABELS
 def _budget_receipts(scope, identities):
     from .model_budget_ledger import prefix, topic_id
     with scope.store.connection() as db:
-        rows = db.execute(f"SELECT id,state,tokens FROM {prefix(scope.store)}model_budget_usage "
-                          "WHERE topic_id=? AND id IN (SELECT value FROM json_each(?))",
+        name = prefix(scope.store)
+        rows = db.execute(f"SELECT u.id,u.state,u.tokens,c.amount,c.currency,c.attempts FROM {name}model_budget_usage u "
+                          f"LEFT JOIN {name}model_budget_checks c ON c.id=u.id "
+                          "WHERE u.topic_id=? AND u.id IN (SELECT value FROM json_each(?))",
                           (topic_id(scope.store), json.dumps(list(identities)))).fetchall()
     return {row['id']: row for row in rows}
 
@@ -20,6 +22,7 @@ def _group(groups, stage):
 
 
 def consumption(scope):
+    from .task_consumption import lines
     stages = {row['id']: row['stage'] for row in scope.runs}
     groups, budgets = {}, {}
     followups = Counter()
@@ -45,7 +48,7 @@ def consumption(scope):
         group['receipts'] += 1
         tokens = known_tokens(data.get('tokens'))
         group['unknown'] += int(tokens is None)
-        group['tokens'] += tokens or 0
+        group['tokens'] += tokens if tokens is not None else data.get('known_tokens', 0)
     receipts = _budget_receipts(scope, budgets)
     for identity, data in budgets.items():
         group = _group(groups, data['stage'])
@@ -62,7 +65,7 @@ def consumption(scope):
         rows.append(f"- {LABELS.get(stage, stage)}：调用 {max(group['calls'], group['receipts']) + followups[stage]} 次，已知 Token {group['tokens']:,}" +
                     (f"，另有 {missing} 次用量待核对" if missing else ''))
     total = sum(row['tokens'] for row in groups.values())
-    return [f'已知 Token 合计：{total:,}；缺失回执不按零用量处理。', *rows]
+    return [f'已知 Token 合计：{total:,}；缺失回执不按零用量处理。', *rows, *lines(scope, receipts)]
 
 
 def findings(scope):
@@ -104,9 +107,6 @@ def summarize(scope, markdown, *, execution=None):
                 omitted = True
                 continue
         output.append(line[:600])
-    lines = ['## Token 用量', '', *consumption(scope), '']
-    location = next((i for i, value in enumerate(output) if value == '## 异常与明日建议'), len(output))
-    output[location:location] = lines
     blockers = [row for row in execution['runs'] if row['state'] in {'failed', 'paused', 'interrupted', 'needs_attention'}
                 and not row.get('historical_pause')]
     blocker_lines = (['', '## 当前阻塞', *[f"- {row.get('title', LABELS.get(row['stage'], row['stage']))}：{row['detail'][:350]}"

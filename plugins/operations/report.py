@@ -116,6 +116,8 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     phones, phone_cursor = phone_quality.snapshot(scope, policy)
     lines.extend(phone_quality.lines(phones))
     lines.extend(_consumption(scope, source_count, len(actions)))
+    from .report_summary import consumption, summarize
+    lines.extend(["", "## Token 用量", "", *consumption(scope)])
     lines.extend(["", "## 异常与明日建议", ""])
     lines.extend(f"- 核对动作 {a['id']}：{a['state']}，未经核对不重复执行。" for a in actions if a["state"] in {"unknown", "blocked", "failed", "submitted"})
     lines.extend(f"- {json.loads(e['data']).get('error', '')}" for e in events if e["kind"].endswith("error"))
@@ -135,7 +137,6 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     store.put('report_detail', {'day': day, 'report_id': identity, 'markdown': full_markdown,
                                'created': now_iso(), 'resume_attempt': attempt, 'phase': phase,
                                'pause_observations': execution['pause_observations']}, details_id)
-    from .report_summary import summarize
     markdown = summarize(scope, full_markdown, execution=execution)
     data = {"day": day, "markdown": markdown, "delayed": delayed, "created": now_iso(),
             "format_version": 2, "details_id": details_id, "resume_attempt": attempt, "phase": phase,
@@ -179,7 +180,7 @@ def _consumption(scope, source_count, action_count):
                   for r in runs if r["ended"])
     calls = call_count(events)
     lines = ["", "## 数据与消耗", "", f"来源 {source_count} 条；外部动作记录 {action_count} 条。",
-             f"模型调用 {calls} 次；费用未知，不记为零。", f"已结束任务耗时合计 {seconds:.1f} 秒。"]
+             f"模型调用 {calls} 次。未提供回执的费用未知，不记为零。", f"已结束任务耗时合计 {seconds:.1f} 秒。"]
     for event in events:
         if event["kind"] == "usage":
             usage = json.loads(event["data"])

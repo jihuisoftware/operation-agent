@@ -1,0 +1,164 @@
+"""Attribute model spend to scoped operations runs. Never infer ownership from timestamps."""
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass, field
+from decimal import Decimal
+import json
+from pathlib import Path
+import sqlite3
+
+from .manual import LABELS
+from .model_budget_ledger import known_tokens, topic_id
+from .model_budget_receipts import price
+
+
+def _attempts(store, ids):
+    if not ids or not store.usage_db_path:
+        return {}
+    # The detailed runtime ledger is optional after a restore. Don't create it or
+    # follow a path from archived evidence when rendering a historical report.
+    uri = Path(store.usage_db_path).resolve().as_uri() + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("""
+                SELECT t.id,t.run_id,count(*) AS attempts,
+                       sum(c.error_type!='') AS errors,
+                       sum(c.total_tokens) AS tokens,sum(c.prompt_tokens) AS prompt,
+                       sum(c.cache_read_tokens) AS reads,sum(c.cache_write_tokens) AS writes,
+                       sum(c.output_tokens) AS output
+                FROM token_usage_tasks t JOIN token_usage_calls c ON c.task_id=t.id
+                WHERE t.business_id=? AND t.topic_id=? AND t.id IN (SELECT value FROM json_each(?))
+                GROUP BY t.id""", ((store.scope or {}).get("business_id", ""), topic_id(store),
+                                   json.dumps(list(ids))))
+            return {row["id"]: row for row in rows}
+    except sqlite3.Error:
+        return {}
+
+
+def _amounts(costs, divisor=1):
+    return "、".join(f"{_number(amount / divisor)} {unit}" for unit, amount in sorted(costs.items()))
+
+
+def _number(value):
+    if value.as_tuple().exponent < -8:
+        return format(value, ".8g")
+    return format(value.normalize(), "f")
+
+
+@dataclass
+class Stage:
+    runs: set = field(default_factory=set)
+    costs: dict = field(default_factory=lambda: defaultdict(Decimal))
+    tokens: int = 0
+    incomplete: bool = False
+    unpriced: bool = False
+    images: int = 0
+    attempts: int = 0
+    errors: int = 0
+    prompt: int = 0
+    reads: int = 0
+    writes: int = 0
+    output: int = 0
+    missing_details: bool = False
+
+    def charge(self, tokens, complete, amount, currency, attempts):
+        self.tokens += tokens
+        self.incomplete |= not complete
+        if amount is not None:
+            self.costs[currency] += Decimal(str(amount))
+        # The returned price only covers the last response, even if every
+        # provider attempt left a token receipt.
+        self.unpriced |= amount is None or attempts > 1
+
+    def model(self, run, receipt, details):
+        if receipt is None:
+            self.incomplete = self.unpriced = self.missing_details = True
+            return
+        count = receipt["attempts"] or 0
+        tokens = receipt["tokens"]
+        self.charge(tokens, receipt["state"] == "confirmed", receipt["amount"], receipt["currency"], count)
+        if (not details or details["run_id"] != run or details["attempts"] != count
+                or (details["tokens"] or 0) != tokens):
+            self.missing_details = True
+            return
+        self.attempts += count
+        self.errors += details["errors"]
+        if (details["prompt"] or 0) + (details["output"] or 0) != tokens:
+            self.missing_details = True
+            return
+        self.prompt += details["prompt"] or 0
+        self.reads += details["reads"] or 0
+        self.writes += details["writes"] or 0
+        self.output += details["output"] or 0
+
+    def image(self, data):
+        self.images += 1
+        tokens = known_tokens(data.get("tokens"))
+        self.charge(tokens if tokens is not None else data.get("known_tokens", 0),
+                    tokens is not None, *price(data), data.get("attempts", 1))
+
+    def line(self, label, completed):
+        parts = [f"{label} · 完成 {completed}/{len(self.runs)} 次"]
+        if self.tokens or not self.incomplete:
+            parts.append(f"已知 {self.tokens:,} Token")
+        if self.attempts:
+            parts.append(f"已记录文字与视觉请求 {self.attempts} 次，其中报错 {self.errors} 次")
+        if self.missing_details:
+            parts.append("请求明细不全")
+        elif self.attempts and not self.incomplete:
+            parts.append(f"输入 {self.prompt:,}（含缓存读取 {self.reads:,}、写入 {self.writes:,}），输出 {self.output:,}")
+        if self.images:
+            parts.append(f"图像生成 {self.images} 次")
+        if self.costs:
+            parts.append("已知费用 " + _amounts(self.costs))
+        if self.unpriced:
+            parts.append("费用待核对")
+        if self.incomplete:
+            parts.append("用量待核对")
+        elif completed:
+            mean = f"每次完成平均 {_number(Decimal(self.tokens) / completed)} Token"
+            if not self.unpriced:
+                mean += "，" + _amounts(self.costs, completed)
+            parts.append(mean)
+        return "- " + "，".join(parts)
+
+
+def lines(scope, receipts):
+    runs = {row["id"]: row for row in scope.runs}
+    groups = defaultdict(Stage)
+    details = _attempts(scope.store, receipts)
+    seen, images = set(), {}
+    for event in scope.events:
+        kind = event["kind"]
+        if kind not in {"model_call", "usage", "image_call", "image_usage"}:
+            continue
+        data = json.loads(event["data"])
+        run = data.get("run_id")
+        if run not in runs:
+            continue
+        stage = groups[runs[run]["stage"]]
+        stage.runs.add(run)
+        if kind.startswith("image_") and data.get("attempt_id"):
+            key = (run, data.get("visual_set_id"), data["attempt_id"])
+            if key not in images or kind == "image_usage":
+                images[key] = data
+        elif identity := data.get("budget_id"):
+            if identity not in seen:
+                seen.add(identity)
+                stage.model(run, receipts.get(identity), details.get(identity))
+        else:
+            # Legacy events cannot safely be paired by their order in a batch.
+            stage.incomplete = stage.unpriced = True
+    for (run, _, _), data in images.items():
+        groups[runs[run]["stage"]].image(data)
+    if not groups:
+        return []
+    output = ["", "## 每次完成任务的模型消耗", "",
+              "按有调用记录的运营步骤统计。总消耗含失败、中断和图像生成，除以完成次数得到平均值。输入和输出只统计文字与视觉请求。", ""]
+    for key, stage in groups.items():
+        completed = sum(runs[run]["state"] == "completed" for run in stage.runs)
+        if any(not runs[run]["ended"] for run in stage.runs):
+            stage.incomplete = stage.unpriced = True
+        output.append(stage.line(LABELS.get(key, "其他步骤"), completed))
+    return output

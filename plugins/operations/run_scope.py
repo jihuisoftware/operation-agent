@@ -30,9 +30,14 @@ class ReportScope:
         with store.connection() as db:
             self.runs = runs_for_batch(db, day, self.batch)
             self.run_ids = {row['id'] for row in self.runs}
+            # Images are stamped on the actual generation day. A delayed job or
+            # midnight completion belongs to the original run in both reports.
             self.events = [dict(row) for row in db.execute(
-                "SELECT * FROM events WHERE json_extract(data,'$.day')=? "
-                "OR (? IS NOT NULL AND json_extract(data,'$.day') IS NULL) ORDER BY id", (day, self.batch))
+                """SELECT e.* FROM events e LEFT JOIN runs r
+                   ON e.kind IN ('image_call','image_usage') AND r.id=json_extract(e.data,'$.run_id')
+                   WHERE coalesce(r.day,json_extract(e.data,'$.day'))=?
+                   OR (? IS NOT NULL AND r.day IS NULL AND json_extract(e.data,'$.day') IS NULL)
+                   ORDER BY e.id""", (day, self.batch))
                 if belongs(json.loads(row['data']), self.batch, self.run_ids)]
             self.actions = [dict(row) for row in db.execute('SELECT * FROM actions WHERE day=? ORDER BY created', (day,))
                             if belongs(json.loads(row['data']), self.batch, self.run_ids)]
