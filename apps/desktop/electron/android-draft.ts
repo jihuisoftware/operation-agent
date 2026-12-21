@@ -6,7 +6,7 @@ import type { Run, UsbTransport } from './android-usb-adb'
 import { type DraftChoice, UsbError, type UsbReply } from './android-usb-types'
 
 const channel = 'content://org.operations.inbox.reference/draft'
-const unavailable = '请在第 5 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
+const unavailable = '请在第 5 或第 6 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
 const changed = '稿件、主题或手机状态变化，或内容不适合传输。请重新检查待审核稿件。'
 const uncertain = '未核对到本次稿件的显示回执，请先查看手机。本次不会自动重发。'
 const nonce = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
@@ -31,6 +31,21 @@ export function draftChoice(raw: unknown): DraftChoice | null {
 
 export function draftChannel(run: Run) {
   return {
+    async feedback(device: UsbTransport, signal: AbortSignal) {
+      signal.throwIfAborted()
+      const raw = await run(['-t', device.transport, 'exec-out', 'content', 'query', '--user', '0', '--uri', channel + '-feedback'], signal, 512)
+
+      try {
+        const value = raw.toString().trim()
+
+        if (value === 'Row: 0 reference=closed') {return null}
+        const match = /^Row: 0 reference=mark1\.([a-f0-9-]{36})\.([0-9a-f]{64})\.(0|[1-9]\d{0,4})\.(verify|shorten|tone)$/.exec(value)
+
+        if (!match || !nonce.test(match[1])) {throw new UsbError(changed)}
+
+        return { event: match[1], digest: match[2], line: match[3], reason: match[4] as 'verify' | 'shorten' | 'tone' }
+      } finally {raw.fill(0)}
+    },
     async inspect(device: UsbTransport, signal: AbortSignal) {
       signal.throwIfAborted()
       const raw = await run(['-t', device.transport, 'exec-out', 'content', 'query', '--user', '0', '--uri', channel], signal, 512)
@@ -85,7 +100,7 @@ async function deliver(ctx: PhoneAppContext, first: Awaited<ReturnType<typeof fo
       if (latest.state === digest) {
         await ensure(ctx, first)
 
-        return
+        return digest
       }
 
       if (latest.state !== 'reading') {break}
@@ -105,7 +120,7 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   if (!confirmDraft || !dispatch) {throw new UsbError(unavailable)}
   const first = await foreground(ctx)
 
-  if (first.app.package !== 'org.operations.inbox' || first.app.version !== '5') {throw new UsbError(unavailable)}
+  if (first.app.package !== 'org.operations.inbox' || !['5', '6'].includes(first.app.version)) {throw new UsbError(unavailable)}
   const initial = await adb.drafts.inspect(device, signal)
 
   if (initial.state !== 'ready') {throw new UsbError(unavailable)}
@@ -152,7 +167,13 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   if (Buffer.byteLength(text) !== info.bytes) {throw new UsbError(changed)}
   // The local read may have waited for a lock while the foreground app changed.
   await ensure(ctx, first)
-  await deliver(ctx, first, initial.event, text)
+  const digest = await deliver(ctx, first, initial.event, text)
+
+  if (first.app.version === '6') {
+    ctx.trust.draft = { scope, fields, first, digest, review, lines: draft.body.split('\n').length }
+
+    return { kind: 'reference', feedback: 'ready', message: '已在手机显示标题和正文，90 秒后清空。可在手机标记一处修改建议。' }
+  }
 
   return { kind: 'reference', message: '已在手机显示标题和正文，90 秒后清空。没有审核或发布。' }
 }

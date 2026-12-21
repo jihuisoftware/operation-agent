@@ -86,7 +86,7 @@ export interface PhoneLessonState {
 }
 
 export type CopyAction = 'export' | 'copies' | 'recheckCopy'
-export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article' | 'metrics' | 'draft'
+export type UsbAction = CopyAction | 'wifi' | 'pair' | 'forget' | 'list' | 'open' | 'check' | 'frame' | 'close' | 'verify' | 'pause' | 'resume' | 'lesson' | 'recoveries' | 'reference' | 'article' | 'metrics' | 'draft' | 'draftFeedback'
 
 export interface UsbRequest {
   action: UsbAction
@@ -105,7 +105,7 @@ export interface UsbRequest {
 
 export type UsbReply =
   | { kind: 'recoveries'; pending: PhoneRecovery[] }
-  | { kind: 'reference'; message: string }
+  | { kind: 'reference'; message: string; feedback?: 'ready' | 'saved' }
   | { kind: 'lesson'; site: string; state: PhoneLessonState; message: string }
   | { kind: 'copies'; copies: PhoneCopyView[] }
   | {

@@ -1,4 +1,5 @@
 import type { AndroidBindings } from './android-bindings'
+import type { DisplayedDraft } from './android-draft-feedback'
 import type { PhoneApp } from './android-lesson-adb'
 import type { usbAdb, UsbTransport } from './android-usb-adb'
 import type { UsbCaller } from './android-usb-session'
@@ -14,7 +15,7 @@ export interface PhoneAppContext {
   scope: PhoneScope
   signal: AbortSignal
   check: () => void
-  trust: { digest?: string }
+  trust: { digest?: string; draft?: DisplayedDraft }
 }
 
 export const changed = '前台应用、版本或安装来源已变化。已停止操作，请在手机上核对。'

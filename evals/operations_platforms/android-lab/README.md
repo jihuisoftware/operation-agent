@@ -179,7 +179,7 @@ done
 
 ## 待审核稿件的单次预览
 
-按上方专用模拟器步骤启动 Android 11，安装[第 5 版营运收件](../../../apps/android-share/README.md#离线联测)。使用绑定到模拟器的独立 ADB 服务，不使用真实用户资料。
+按上方专用模拟器步骤启动 Android 11，安装[第 5 或第 6 版营运收件](../../../apps/android-share/README.md#离线联测)。使用绑定到模拟器的独立 ADB 服务，不使用真实用户资料。
 
 ```sh
 node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK"
@@ -187,6 +187,17 @@ node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-to
 ```
 
 脚本用隔离业务库创建合成稿件，运行桌面 USB 会话和私有接口，在手机端真实打开一次写入管道。检查取消、同一许可重用、切后台清空、下一次授权拒绝旧编号、确认过程中改稿和摘要错误。第二条还丢弃写入响应，要求只查回执，实等 91 秒核对前台自动清空。仅在测试模拟器用控件树读取合成文字。USB 枚举和桌面确认由测试输入，未验证原生确认框、真机或真实无线连接。
+
+### 手机标记稿件修改建议
+
+安装第 6 版「营运收件」，在同一专用模拟器运行下面两轮。第 5 版仍使用上方纯预览流程。
+
+```sh
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback
+node evals/operations_platforms/android-lab/draft.mjs "$ANDROID_HOME/platform-tools/adb" "$APK" --feedback --body-mark --lose-response --expire
+```
+
+第一轮在标题上标记「核对事实」，第二轮在正文第 2 行做同样的标记。先检查手机未主动共享时无法读到建议，再在桌面取消一次、同意一次。核对列表中每版每次仅登记一条，第二轮丢弃登记响应后只读回执。重新连接测试会话，模拟电脑确认框打开时修改正文，要求旧版本读取返回 400，新版本没有旧标记。预览结束后原共享关闭，两轮均无发布命令和许可。
 
 ## 从 Mac 测试包操作离线教学场
 

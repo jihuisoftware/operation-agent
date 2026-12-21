@@ -19,11 +19,13 @@ public final class ShareProvider extends ContentProvider {
     @Override public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
         if (Binder.getCallingUid() != 2000) throw new SecurityException();
         String route = uri.getLastPathSegment();
-        if (!("article".equals(route) || "current".equals(route) || "metrics".equals(route) || "draft".equals(route)) ||
+        if (!("article".equals(route) || "current".equals(route) || "metrics".equals(route)
+                || "draft".equals(route) || "draft-feedback".equals(route)) ||
             !("content://org.operations.inbox.reference/" + route).equals(uri.toString()) ||
             columns != null || selection != null || args != null || order != null) throw new IllegalArgumentException();
         FutureTask<String> task = new FutureTask<>(() -> {
             if ("draft".equals(route)) return DraftActivity.snapshot();
+            if ("draft-feedback".equals(route)) return DraftActivity.feedback();
             ShareActivity activity = ShareActivity.current;
             return activity == null ? "closed" : activity.snapshot(route);
         });

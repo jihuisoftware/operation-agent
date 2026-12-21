@@ -8,6 +8,8 @@ CREATE INDEX IF NOT EXISTS operator_evidence_runs ON events(json_extract(data,'$
  WHERE kind IN ('operator_evidence','content_reused');
 CREATE INDEX IF NOT EXISTS operator_manuscript_runs ON objects(json_extract(data,'$.run_id'))
  WHERE kind='content';
+CREATE INDEX IF NOT EXISTS phone_feedback_by_content ON objects(json_extract(data,'$.content_id'))
+ WHERE kind='phone_feedback';
 CREATE INDEX IF NOT EXISTS operator_changes_by_day ON events(json_extract(data,'$.day'),id)
  WHERE kind='operator_plan_change';
 """

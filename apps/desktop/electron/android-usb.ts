@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerMoni
 import { androidBindings } from './android-bindings'
 import type { DeviceDispatch } from './android-control'
 import type { ExportReview } from './android-export'
-import { confirmArticle, confirmDraft, confirmLesson, confirmMetrics, confirmReference } from './android-lesson-confirm'
+import { confirmArticle, confirmDraft, confirmLesson, confirmMark, confirmMetrics, confirmReference } from './android-lesson-confirm'
 import { createUsbSession, usbRequest } from './android-usb-session'
 import type { UsbReply, UsbRequest } from './android-usb-types'
 import type { WindowConnectionRoute } from './window-connection-route'
@@ -183,6 +183,7 @@ export function installAndroidUsb(host: UsbHost) {
       id: event.sender.id, current,
       dispatch: host.dispatch,
       confirmDraft: (review, signal) => confirmDraft(win, request.profile, review, signal),
+      confirmMark: (review, signal) => confirmMark(win, request.profile, review, signal),
       confirmArticle: (review, signal) => confirmArticle(win, request.profile, review, signal),
       confirmMetrics: (review, signal) => confirmMetrics(win, request.profile, review, signal),
       confirmLesson: (review, signal) => confirmLesson(win, request.profile, review, signal),

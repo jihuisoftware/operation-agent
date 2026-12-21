@@ -24,6 +24,19 @@ interface Props {
   send: (choice: DraftChoice) => void
 }
 
+interface ReceiveProps {
+  busy: boolean
+  version: string
+  receive: () => void
+}
+
+export function ReceiveMark({ busy, version, receive }: ReceiveProps) {
+  return <section aria-label="手机审稿反馈" className="space-y-2">
+    <p>稿件版本 {version} · 在手机上轻点标题或正文中的一行，选择一项建议，再点「允许电脑接收这条建议」。</p>
+    <Button disabled={busy} onClick={receive} size="sm" variant="outline">接收手机修改建议</Button>
+  </section>
+}
+
 export function AndroidDraft({ ctx, busy, send }: Props) {
   const [query, setQuery] = useState<{ before?: string }>()
   const [page, setPage] = useState<Page>()
@@ -61,7 +74,7 @@ export function AndroidDraft({ ctx, busy, send }: Props) {
   }
 
   return <section aria-label="手机预览稿件" className="space-y-2">
-    <p>打开第 5 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。</p>
+    <p>打开第 5 或第 6 版「营运收件」，点「在手机预览电脑稿件」并允许接收一次。仅发送标题和正文，失焦或显示 90 秒后清空。第 6 版支持标记修改建议。</p>
     <p>请先核对原稿，不要传输私密信息。预览不会审核或发布。</p>
     {error && <p role="alert">未能读取待审核稿件，请刷新。</p>}
     {!page && !error && <p role="status">正在读取稿件…</p>}

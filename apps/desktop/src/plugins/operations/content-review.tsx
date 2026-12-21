@@ -15,8 +15,31 @@ interface Props {
   refresh: () => Promise<unknown>
 }
 
+interface Feedback {
+  version: string
+  items: { line: number; reason: string }[]
+}
+
+function PhoneMarks({ row }: { row: RecordRow }) {
+  const feedback = row.phone_feedback as Feedback | undefined
+
+  if (!feedback) {return null}
+  const lines = typeof row.body === 'string' ? row.body.split('\n') : []
+
+  return <section aria-label="手机修改建议" className="space-y-1 text-left text-sm">
+    <p className="font-medium">手机修改建议 · {feedback.items.length} 条</p>
+    {feedback.items.map(({ line, reason }, index) => <div key={index}>
+      <p>{line ? '正文第 ' + line + ' 行' : '标题'} · {reason}</p>
+      {line > 0 && lines[line - 1] && <p className="break-words text-muted-foreground">{lines[line - 1]}</p>}
+    </div>)}
+  </section>
+}
+
 export function ApproveContent({ctx, row, refresh, onHold}: Props & { onHold?: (value: VerificationHold) => void }) {
   const held = (row.release as VerificationHold | undefined)?.state === 'awaiting_verification'
+  const feedback = row.phone_feedback as Feedback | undefined
+  const [readVersion, setReadVersion] = useState<string>()
+  const acknowledged = !feedback || readVersion === feedback.version
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -31,6 +54,7 @@ export function ApproveContent({ctx, row, refresh, onHold}: Props & { onHold?: (
 
       const result = await ctx.rest<VerificationHold | {state: string}>(`/content/${encodeURIComponent(row.id)}/approve`, {method:'POST', body:{
         expected_revision: release?.revision ?? 0, version: row.policy_version, content_revision: row.content_revision,
+        ...(feedback ? { feedback_version: readVersion } : {}),
         ...(row.asset_consent ? { confirmed_assets: row.asset_consent } : {})
       }})
 
@@ -45,7 +69,15 @@ export function ApproveContent({ctx, row, refresh, onHold}: Props & { onHold?: (
   }
 
   return <div className="space-y-1 text-right">
-    <Button disabled={busy || !row.content_revision || !(row.asset_ids as string[] | undefined)?.length}
+    {feedback && <>
+      <PhoneMarks row={row} />
+      <label className="flex items-center gap-2 text-sm">
+        <input checked={acknowledged} disabled={busy}
+          onChange={event => setReadVersion(event.target.checked ? feedback.version : undefined)} type="checkbox" />
+        已核对本版手机修改建议
+      </label>
+    </>}
+    <Button disabled={busy || !acknowledged || !row.content_revision || !(row.asset_ids as string[] | undefined)?.length}
       onClick={() => void approve()} size="sm">{busy ? '正在检查…' : held ? '重新检查并排期' : '审核通过'}</Button>
     {notice && <p className="text-sm" role="status">{notice}</p>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
@@ -79,6 +111,7 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: Props &
       {visual.issues?.map((issue, index) => <p key={index}>{String(issue)}</p>)}</details>}
     <DraftCosts ctx={ctx} id={row.id} key={row.id}/>
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
+    {!showApprove && <PhoneMarks row={row} />}
     {release && ['scheduled','waiting_slot'].includes(release.state)
       ? <><p>{release.reviewer === 'automatic' ? '自动审核通过' : '人工审核通过'} · {release.publish_at ? formatTimestamp(release.publish_at) : '等待账号自动排期'}</p>
           <div className="flex flex-wrap items-center gap-2">

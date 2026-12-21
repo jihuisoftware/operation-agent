@@ -81,6 +81,8 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         require_current(db, identity)
         if fingerprint(current) != body['content_revision']:
             raise ValueError('稿件已变化，请重新审核')
+        from .draft_feedback import require_review
+        require_review(db, identity, body, automatic)
         if current.get('kanban_target'):
             from .execution.xhs_account import account_problem
             problem = account_problem(db, store.scope['business_id'], current['kanban_target'], who)

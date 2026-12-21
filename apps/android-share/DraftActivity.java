@@ -11,6 +11,7 @@ import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -38,6 +39,7 @@ public final class DraftActivity extends Activity {
     private boolean reading;
     private long deadline;
     private Button arm;
+    private DraftMark mark;
     private TextView status, title, body;
     private final Runnable expire = () -> clear("时间已到，稿件已清空。");
 
@@ -77,8 +79,20 @@ public final class DraftActivity extends Activity {
         exit.setOnClickListener(v -> { clear("已清空"); finish(); });
         panel.addView(exit);
         status = label(panel, 15, "尚未开放接收");
+        mark = new DraftMark(panel, scroll, status, () -> live() && receipt != null);
         title = label(panel, 22, "");
         body = label(panel, 18, "");
+        title.setFilterTouchesWhenObscured(true);
+        body.setFilterTouchesWhenObscured(true);
+        title.setOnClickListener(v -> mark.select(0));
+        body.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP && receipt != null) {
+                int offset = body.getOffsetForPosition(event.getX(), event.getY());
+                if (offset >= 0) mark.selectLine(body.getText().toString(), offset);
+            }
+            return false;
+        });
+        body.setClickable(true);
     }
 
     private boolean ready() {
@@ -104,6 +118,12 @@ public final class DraftActivity extends Activity {
         if (owner == null || !owner.live()) return "closed";
         String state = owner.receipt != null ? owner.receipt : owner.reading ? "reading" : "ready";
         return "draft1." + owner.ticket + "." + state;
+    }
+
+    static String feedback() {
+        DraftActivity owner = current;
+        if (owner == null || !owner.live() || owner.receipt == null || owner.mark.shared() == null) return "closed";
+        return "mark1." + owner.ticket + "." + owner.receipt + "." + owner.mark.shared();
     }
 
     static ParcelFileDescriptor accept(String nonce) throws FileNotFoundException {
@@ -160,7 +180,7 @@ public final class DraftActivity extends Activity {
                 owner.title.setText(text.substring(0, split));
                 owner.body.setText(text.substring(split + 1));
                 owner.receipt = hex.toString();
-                owner.status.setText("已显示 · 90 秒后清空，本次不能再接收");
+                owner.status.setText("已显示 · 90 秒后清空。轻点标题或正文中的一行，可标记一条修改建议。");
                 owner.deadline = SystemClock.elapsedRealtime() + 90000;
                 main.removeCallbacks(owner.expire);
                 main.postDelayed(owner.expire, 90000);
@@ -178,6 +198,7 @@ public final class DraftActivity extends Activity {
         main.removeCallbacks(expire);
         ticket = null;
         receipt = null;
+        mark.clear();
         reading = false;
         title.setText("");
         body.setText("");

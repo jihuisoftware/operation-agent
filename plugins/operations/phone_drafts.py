@@ -3,7 +3,7 @@
 import json
 import re
 
-from . import business_run, phone_review, web_control
+from . import business_run, draft_feedback, phone_review, web_control
 from .content_library import FILTERS, JOIN
 from .content_release import fingerprint
 from .lesson_privacy import sensitive
@@ -14,8 +14,11 @@ CHANGED = "稿件、主题或设备状态已变化，请刷新后重新核对"
 
 
 def _validate(body):
-    reading = body.get("action") == "read"
-    if (body.get("action") not in ("prepare", "read") or set(body) != FIELDS | ({"review"} if reading else set())
+    action = body.get("action")
+    if not isinstance(action, str) or action not in {"prepare", "read"} | draft_feedback.ACTIONS:
+        raise ValueError(CHANGED)
+    extra = draft_feedback.FIELDS if action in draft_feedback.ACTIONS else {"review"} if action == "read" else set()
+    if (set(body) != FIELDS | extra
             or type(body["epoch"]) is not int
             or any(not isinstance(body[k], str) for k in body.keys() - {"epoch"})
             or not 1 <= len(body["id"]) <= 160 or not body["id"].isprintable()
@@ -25,7 +28,8 @@ def _validate(body):
 
 
 def _text(db, body):
-    row = db.execute("SELECT c.data " + JOIN + " AND c.id=? AND " + FILTERS["drafts"], (body["id"],)).fetchone()
+    row = db.execute("SELECT c.data,json_extract(r.data,'$.revision') " + JOIN +
+                     " AND c.id=? AND " + FILTERS["drafts"], (body["id"],)).fetchone()
     if not row:
         raise ValueError(CHANGED)
     draft = json.loads(row[0])
@@ -40,23 +44,26 @@ def _text(db, body):
     size = len(plain.encode("utf-8"))
     if size > 24576 or sensitive(plain):
         raise ValueError("内容过长或含敏感标记，不能在手机预览")
-    return title, text, size
+    return title, text, size, (draft.get("review_control_revision", 0), row[1])
 
 
 def handle(store, body):
     _validate(body)
     scope = store.scope
     with store.connection() as db:
-        db.execute("BEGIN")
+        db.execute("BEGIN IMMEDIATE" if body["action"] == "feedback" else "BEGIN")
         version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         policy = json.loads(raw)
         if (not store.workspace or not business_run.active(store, db) or not selected_topic(store, db)
                 or body["account"] != scope["account"] or body["epoch"] != scope["run_epoch"]
                 or policy["paused"] or web_control.block_reason(db)):
             raise ValueError(CHANGED)
-        title, text, size = _text(db, body)
-        review = phone_review.stamp(store, db, "draft", version, body["id"], body["revision"], body["event"], body["device"])
+        title, text, size, control = _text(db, body)
+        review = phone_review.stamp(store, db, "draft", version, body["id"], body["revision"],
+                                    body["event"], body["device"], control)
         if body["action"] == "prepare":
             return {"topic": scope["name"], "title": title, "bytes": size, "review": review}
         phone_review.require(body, review)
+        if body["action"] in draft_feedback.ACTIONS:
+            return draft_feedback.receive(db, body, title, text)
         return {"title": title, "body": text}

@@ -152,6 +152,7 @@ def finish(db, info, restore):
             if kind == "content":
                 data.pop("automatic_review", None)
                 data["require_operator_release"] = True
+                data["review_control_revision"] = data.get("review_control_revision", 0) + 1
             else:
                 data["revision"] += 1
             db.execute(
@@ -172,7 +173,7 @@ def finish(db, info, restore):
                 ("content-release:" + key,),
             )
             db.execute(
-                "DELETE FROM child.objects WHERE kind='content_edit_history' AND json_extract(data,'$.content_id')=?",
+                "DELETE FROM child.objects WHERE kind IN ('content_edit_history','phone_feedback') AND json_extract(data,'$.content_id')=?",
                 (key,),
             )
         else:

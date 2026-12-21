@@ -5,6 +5,7 @@ import { type BrowserWindow, dialog } from 'electron'
 
 import type { ArticleReview } from './android-article'
 import type { DraftReview } from './android-draft'
+import type { MarkReview } from './android-draft-feedback'
 import type { LessonReview } from './android-lesson'
 import { lab } from './android-lesson-adb'
 import type { MetricsReview } from './android-metrics'
@@ -95,6 +96,20 @@ async function verifyApk(win: BrowserWindow, name: string, digest: string | unde
   }
 
   return !signal.aborted
+}
+
+export async function confirmMark(win: BrowserWindow, profile: string, review: MarkReview, signal: AbortSignal) {
+  const result = await dialog.showMessageBox(win, {
+    signal, type: 'question', title: '手机修改建议', message: '将这条建议记录到电脑上的原稿？',
+    detail: [
+      review.phone + ' · 配置 ' + profile + ' · 稿件版本 ' + review.version,
+      review.where + ' · ' + review.reason,
+      '仅记录位置和修改建议。这一版将等待人工审核，不会改写正文、排期或发布。'
+    ].join('\n'),
+    buttons: ['取消', '记录建议'], defaultId: 0, cancelId: 0, noLink: true
+  })
+
+  return result.response === 1 && !signal.aborted
 }
 
 export async function confirmDraft(win: BrowserWindow, profile: string, review: DraftReview, signal: AbortSignal) {

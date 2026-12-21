@@ -4,6 +4,7 @@ import { type ArticleReview, phoneArticle } from './android-article'
 import type { AndroidBindings, PhoneBinding } from './android-bindings'
 import { controlScope, type DeviceDispatch, pausePhone, refreshControl, resumePhone } from './android-control'
 import { draftChoice, type DraftReview, showDraft } from './android-draft'
+import { type DisplayedDraft, type MarkReview, receiveMark } from './android-draft-feedback'
 import { assetInput, copyHistory, type ExportReview, locationOf, transferAsset } from './android-export'
 import { lessonInput, type LessonReview, phoneLesson } from './android-lesson'
 import { recoveries, recoverySites } from './android-lesson-recovery'
@@ -24,7 +25,7 @@ interface Session {
   history: boolean
   lastCheck?: number
   invalidatedDuringScan?: Set<string>
-  trust?: { digest?: string }
+  trust?: { digest?: string; draft?: DisplayedDraft }
   profile: string
   expires: number
   choices: Selection[]
@@ -37,6 +38,7 @@ interface Session {
 
 export interface UsbCaller {
   confirmDraft?: (review: DraftReview, signal: AbortSignal) => Promise<boolean>
+  confirmMark?: (review: MarkReview, signal: AbortSignal) => Promise<boolean>
   confirmMetrics?: (review: MetricsReview, signal: AbortSignal) => Promise<boolean>
   confirmArticle?: (review: ArticleReview, signal: AbortSignal) => Promise<boolean>
   confirmReference?: (review: ReferenceReview, signal: AbortSignal) => Promise<boolean>
@@ -112,7 +114,7 @@ function ticketRequest(body: Record<string, unknown>, action: unknown, size: num
   profile: string, connectionId: 'local'): UsbRequest | null {
   if (size === 6) {return scopedRequest(body, action, ticket, profile, connectionId)}
 
-  if ((action === 'pause' || action === 'reference' || action === 'metrics') && size === 5) {
+  if ((action === 'pause' || action === 'reference' || action === 'metrics' || action === 'draftFeedback') && size === 5) {
     const scope = controlScope(body.scope)
 
     return scope && { action, profile, connectionId, ticket, scope }
@@ -394,6 +396,8 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
 
     if (request.action === 'draft' && request.draft) {return showDraft(ctx, request.draft)}
 
+    if (request.action === 'draftFeedback') {return receiveMark(ctx)}
+
     if (request.action === 'article' && request.site) { return phoneArticle(ctx, request.site) }
 
     if (request.action === 'recoveries' && request.sites) { return recoveries(ctx, request.sites) }
@@ -427,7 +431,7 @@ export function createUsbSession(adb = usbAdb(), now: () => number = Date.now, r
       return manual(caller, request, session, signal)
     }
 
-    if (['lesson', 'recoveries', 'reference', 'article', 'metrics', 'draft'].includes(request.action)) { return appAction(caller, request, session, signal) }
+    if (['lesson', 'recoveries', 'reference', 'article', 'metrics', 'draft', 'draftFeedback'].includes(request.action)) { return appAction(caller, request, session, signal) }
 
     if (request.action === 'verify' || copyAction(request.action)) {
       if (!registry || (request.action !== 'verify' && !request.asset)) { throw new UsbError(invalid) }

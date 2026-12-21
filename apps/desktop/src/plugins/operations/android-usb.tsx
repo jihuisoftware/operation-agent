@@ -2,7 +2,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogT
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AndroidAsset, type CopyHistory } from './android-asset'
-import { AndroidDraft, type DraftChoice } from './android-draft'
+import { AndroidDraft, type DraftChoice, ReceiveMark } from './android-draft'
 import { AndroidLesson, type Lesson, type LessonResult } from './android-lesson'
 import { AndroidWifi, cleanupMessage, type PairFields } from './android-wifi'
 import { ArticlePicker } from './phone-article-links'
@@ -108,10 +108,21 @@ function PhoneConnections(props: Props) {
   )
 }
 
+function displayedDraft(fields?: PhoneFields) {
+  if (fields && 'draft' in fields && fields.draft) {return { version: fields.draft.revision.slice(0, 8) }}
+}
+
 function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, changed }: PanelProps) {
   const [lesson, setLesson] = useState<LessonResult>()
   const [pending, setPending] = useState<Recoveries>()
   const [history, setHistory] = useState<CopyHistory>()
+  const [displayed, setDisplayed] = useState<{ version: string }>()
+  useEffect(() => {
+    if (!displayed) {return}
+    const timer = setTimeout(() => setDisplayed(undefined), 90000)
+
+    return () => clearTimeout(timer)
+  }, [displayed])
   const [wifi, setWifi] = useState(false)
   const [message, setMessage] = useState('')
   const [devices, setDevices] = useState<UsbChoice[]>()
@@ -138,6 +149,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
     setSnapshot(undefined)
     setPhone(undefined)
     setLesson(undefined)
+    setDisplayed(undefined)
     setPending(undefined)
     setHistory(undefined)
     setDevices(undefined)
@@ -179,6 +191,10 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
 
       case 'reference':
         setMessage(result.message)
+
+        if (result.feedback === 'ready') { setDisplayed(displayedDraft(fields)) }
+
+        if (result.feedback === 'saved') {setDisplayed(undefined)}
 
         break
 
@@ -332,7 +348,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
         })} size="sm" variant="secondary">{busy === 'pause' ? '正在停止操作…' : '接管手机并暂停账号'}</Button>}
         <Button onClick={disconnect} size="sm" variant="outline">断开手机</Button>
       </div>
-      <PhoneActions account={account} busy={busy} ctx={ctx} epoch={epoch} history={history} lesson={lesson} pages={pages}
+      <PhoneActions account={account} busy={busy} ctx={ctx} displayed={displayed?.version} epoch={epoch} history={history} lesson={lesson} pages={pages}
         pending={pending} perform={perform} phone={phone} preview={!!snapshot} scope={scope} />
     </>}
     {snapshot && <div className="space-y-1">
@@ -345,6 +361,7 @@ function UsbPanel({ api, profile, ctx, scope, account, epoch, pages, panel, chan
 }
 
 interface ActionProps extends Omit<Props, 'api' | 'profile'> {
+  displayed?: string
   history?: CopyHistory
   busy?: UsbAction
   phone: UsbPhone
@@ -354,7 +371,7 @@ interface ActionProps extends Omit<Props, 'api' | 'profile'> {
   perform: (action: UsbAction, ticket?: string, fields?: PhoneFields) => Promise<void>
 }
 
-function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pending, perform, phone, preview, scope }: ActionProps) {
+function PhoneActions({ account, busy, ctx, displayed, epoch, history, lesson, pages, pending, perform, phone, preview, scope }: ActionProps) {
   const owner = scope && epoch !== undefined && phone.apiLevel >= 30 && !preview && !phone.pending
     ? { business: scope.business_id, topic: scope.topic_id, account, epoch } : undefined
 
@@ -370,12 +387,14 @@ function PhoneActions({ account, busy, ctx, epoch, history, lesson, pages, pendi
     {busy === 'recheckCopy' && <p role="status">正在检查原副本，不会发送图片…</p>}
     {busy === 'lesson' && <p role="status">正在核对应用和教学进度…</p>}
     {owner && <>
+      {displayed && <ReceiveMark busy={!!busy} receive={() => void perform('draftFeedback', phone.ticket, { scope: owner })}
+        version={displayed} />}
       <AndroidDraft busy={!!busy} ctx={ctx} key={owner.topic + ':' + owner.epoch}
         send={draft => void perform('draft', phone.ticket, { scope: owner, draft })} />
       <ArticlePicker busy={!!busy} pages={pages} receive={site => void perform('article', phone.ticket, { scope: owner, site })} />
       <details className="space-y-2">
         <summary className="cursor-pointer font-medium">接收手机作品计数</summary>
-        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 5 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
+        <p>把含小红书原帖长链接和精确计数的纯文本分享给第 3 至 6 版「营运收件」。链接单独一行，计数另起一行，例如「点赞 0 收藏 12 评论 9」。</p>
         <p>在手机上点「允许电脑核对作品计数」。仅关联当前主题已核对的原帖，分享值单独展示，不计入网页统计。</p>
         <Button disabled={!!busy} onClick={() => void perform('metrics', phone.ticket, { scope: owner })} size="sm">
           {busy === 'metrics' ? '正在核对作品计数…' : '核对本条计数'}

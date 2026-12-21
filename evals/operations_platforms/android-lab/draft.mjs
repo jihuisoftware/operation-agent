@@ -49,6 +49,9 @@ with TestClient(app) as client:
             card, = content_library.listing(store, filter="drafts", compact=True)["content"]
             print(json.dumps(dict(scope=dict(business=scope["business_id"],topic=scope["id"],account=scope["account"],
                 epoch=scope["run_epoch"]), draft=dict(id=key,revision=card["content_revision"]))))
+        elif "marks" in request:
+            card, = content_library.listing(store, filter="drafts", compact=True)["content"]
+            print(json.dumps(card.get("phone_feedback",{}).get("items",[])))
         elif "change" in request:
             current=content_release.manuscript(store, key)
             with store.connection() as db:
@@ -71,6 +74,9 @@ async function request(data) {
 }
 
 let mode = 'cancel'
+let rejectedEdit = false
+const feedbackCalls = []
+const line = process.argv.includes('--body-mark') ? 2 : 0
 const caller = {
   id: 105, current: () => true, confirm: async () => true,
   confirmDraft: async review => {
@@ -80,15 +86,25 @@ const caller = {
     if (mode === 'edit') await request({ change: true })
     return mode !== 'cancel'
   },
+  confirmMark: async review => {
+    assert.equal(review.where, line ? '正文第 2 行' : '标题')
+    assert.equal(review.reason, '核对事实')
+    return mode === 'accept-mark'
+  },
   dispatch: async (data, connection) => {
     assert.equal(connection, 'local')
     assert.doesNotMatch(JSON.stringify(data), /街角书店|见面|不可发送/)
     const [code, result] = await request(data)
     if (mode === 'edit' && data.body.action === 'read') {
       assert.equal(code, 400)
+      rejectedEdit = true
       throw new Error('stale draft')
     }
     assert.equal(code, 200)
+    if (data.body.action.startsWith('feedback')) feedbackCalls.push(data.body.action)
+    if (data.body.action === 'feedback' && process.argv.includes('--lose-response')) {
+      throw new Error('lost mark acknowledgement')
+    }
     assert.doesNotMatch(JSON.stringify(result), /不可发送/)
     return result
   }
@@ -123,13 +139,49 @@ async function rejectInvalid(ticket) {
   }
 }
 
+async function connect() {
+  const list = await invoke('list')
+  const ticket = list.devices[0].ticket
+  assert.equal((await invoke('open', { ticket })).kind, 'connected')
+  return ticket
+}
+
+const markQuery = () => adb('exec-out', 'content', 'query', '--user', '0', '--uri',
+  'content://org.operations.inbox.reference/draft-feedback')
+
+async function feedback(ticket, scope, shown) {
+  assert.equal(await markQuery(), 'Row: 0 reference=closed')
+  if (line) {
+    const node = shown.match(/<node [^>]*周日见面[^>]*>/)?.[0]
+    const [x1, y1, x2, y2] = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).slice(1).map(Number)
+    await adb('shell', 'input', 'tap', String((x1+x2)>>1), String(Math.floor(y1 + 0.67*(y2-y1))))
+  } else {
+    await tap('街角书店')
+  }
+  assert.match(await controls(), line ? /正文第 2 行/ : /标题 · 选择/)
+  await tap('核对事实')
+  assert.equal(await markQuery(), 'Row: 0 reference=closed')
+  await controls()
+  await tap('允许电脑接收这条建议')
+  await delay(300)
+  const marker = await markQuery()
+  assert.match(marker, /mark1\.[a-f0-9-]{36}\.[a-f0-9]{64}\.[02]\.verify$/)
+  assert.doesNotMatch(marker, /街角书店|见面/)
+  mode = 'cancel-mark'
+  assert.match((await invoke('draftFeedback', { ticket, scope })).message, /取消/)
+  assert.deepEqual(await request({ marks: true }), [])
+  mode = 'accept-mark'
+  assert.equal((await invoke('draftFeedback', { ticket, scope })).feedback, 'saved')
+  assert.deepEqual(await request({ marks: true }), [{ line, reason: '核对事实' }])
+  assert.deepEqual(feedbackCalls, process.argv.includes('--lose-response') ? ['feedback', 'feedback_receipt'] : ['feedback'])
+  console.log('Phone mark: field', line, 'cancelled once, then saved once, host calls', feedbackCalls)
+}
+
 try {
   await adb('shell', 'wm', 'density', '160')
   await arm()
   const oldTicket = (await query()).split('.')[1]
-  const list = await invoke('list')
-  const ticket = list.devices[0].ticket
-  assert.equal((await invoke('open', { ticket })).kind, 'connected')
+  let ticket = await connect()
   const selected = await request({ select: true })
   const preview = () => invoke('draft', { ticket, ...selected })
   assert.match((await preview()).message, /取消/)
@@ -142,6 +194,10 @@ try {
   assert.match(shown, /街角书店/)
   assert.match(shown, /周日见面/)
   assert.doesNotMatch(shown, /不可发送/)
+  if (process.argv.includes('--feedback')) {
+    assert.equal(answer.feedback, 'ready')
+    await feedback(ticket, selected.scope, shown)
+  }
   assert.equal((await preview()).kind, 'error')
   assert.equal(writes, 1)
   if (process.argv.includes('--expire')) {
@@ -155,7 +211,9 @@ try {
   await adb('shell', 'input', 'keyevent', 'HOME')
   await delay(400)
   assert.equal(await query(), 'Row: 0 reference=closed')
+  if (process.argv.includes('--feedback')) assert.equal(await markQuery(), 'Row: 0 reference=closed')
   await arm()
+  ticket = await connect()
   const current = await query()
   assert.match(current, /\.ready$/)
   assert.notEqual(current.split('.')[1], oldTicket)
@@ -163,6 +221,8 @@ try {
   assert.equal(await query(), current)
   mode = 'edit'
   assert.equal((await preview()).kind, 'error')
+  assert.equal(rejectedEdit, true)
+  assert.deepEqual(await request({ marks: true }), [])
   assert.equal(writes, 1)
   assert.doesNotMatch(await controls(), /刚修订|街角书店/)
   await rejectInvalid(current.split('.')[1])

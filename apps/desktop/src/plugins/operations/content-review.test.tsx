@@ -6,6 +6,33 @@ import { ContentReview, GenerateContent } from './content-review'
 
 afterEach(cleanup)
 
+it('requires the displayed phone suggestions again when another phone marks a line', async () => {
+  const rest = vi.fn().mockResolvedValue({})
+  const ctx = { rest } as unknown as PluginContext
+
+  const row = { id: 'draft', asset_ids: ['cover'], content_revision: 'current', policy_version: 5,
+    body: '第一行\n需要核实的时间', phone_feedback: { version: 'one', items: [{ line: 0, reason: '调整语气' }] } }
+
+  const refresh = vi.fn().mockResolvedValue(undefined)
+  const { rerender } = render(<ContentReview ctx={ctx} refresh={refresh} row={row} />)
+  const approve = () => screen.getByRole('button', { name: '审核通过' }) as HTMLButtonElement
+  expect(approve().disabled).toBe(true)
+  expect(screen.getByText('标题 · 调整语气')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('已核对本版手机修改建议'))
+  expect(approve().disabled).toBe(false)
+  const next = { ...row, phone_feedback: { version: 'two', items: [...row.phone_feedback.items, { line: 2, reason: '核对事实' }] } }
+  rerender(<ContentReview ctx={ctx} refresh={refresh} row={next} />)
+  expect(screen.getByText('正文第 2 行 · 核对事实')).toBeTruthy()
+  expect(screen.getByText('需要核实的时间')).toBeTruthy()
+  expect(approve().disabled).toBe(true)
+  expect(rest).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('已核对本版手机修改建议'))
+  fireEvent.click(approve())
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/draft/approve', {
+    method: 'POST', body: { expected_revision: 0, version: 5, content_revision: 'current', feedback_version: 'two' }
+  }))
+})
+
 it('approves the displayed version for the account scheduler', async () => {
   const rest = vi.fn().mockResolvedValue({})
   const refresh = vi.fn().mockResolvedValue(undefined)

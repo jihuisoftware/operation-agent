@@ -8,6 +8,7 @@ from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
 from .execution import layout_holds
+from . import draft_feedback
 from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
@@ -66,6 +67,7 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
             result['content'] = summaries(page)
+            draft_feedback.annotate(db, result['content'])
             if filter == 'pending':
                 result['layout_review'] = layout_holds.summary(db, 'publish')
             from .asset_consent import annotate as annotate_consent
@@ -157,6 +159,7 @@ def detail(store, identity, *, publication=False):
                    'publication_action_id': action['id'] if action else None}
         from .asset_consent import annotate as annotate_consent
         annotate_consent(db, [content])
+        draft_feedback.annotate(db, [content])
         decision = content.get('automatic_review') or {}
         if not publication and decision.get('content_revision') == content['content_revision']:
             from .visual_review import evidence

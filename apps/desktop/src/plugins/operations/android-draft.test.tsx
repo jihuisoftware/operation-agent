@@ -2,9 +2,18 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AndroidDraft } from './android-draft'
+import { AndroidDraft, ReceiveMark } from './android-draft'
 
 afterEach(cleanup)
+
+it('only reads a shared mark on request and shows the original preview version', () => {
+  const receive = vi.fn()
+  render(<ReceiveMark busy={false} receive={receive} version="abc12345" />)
+  expect(screen.getByText(/abc12345/)).toBeTruthy()
+  expect(receive).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '接收手机修改建议' }))
+  expect(receive).toHaveBeenCalledOnce()
+})
 
 it('selects a revision on demand and sends no manuscript or attachment over renderer IPC', async () => {
   const send = vi.fn()

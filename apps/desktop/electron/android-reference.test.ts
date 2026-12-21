@@ -29,6 +29,7 @@ async function fixture(article = false) {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
     preview: 'ready', writes: 0, lostDraft: false, match: true,
+    mark: '2.shorten', lostFeedback: false,
     counters: '0.x.14', shared: Date.now(),
     route: 'post', expectedRoute: 'post', articleProtocol: 'a1',
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
@@ -52,6 +53,13 @@ async function fixture(article = false) {
 
     if (cmd === '-t 9 exec-out dumpsys window displays') {
       return Buffer.from('mCurrentFocus=Window{' + state.window + ' u0 ' + state.app + '/.Main}\nmFocusedApp=ActivityRecord{a u0 ' + state.app + '/.Main t1}')
+    }
+
+    if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/draft-feedback') {
+      const result = Buffer.from('Row: 0 reference=' + (state.mark ? ['mark1', state.event, state.preview, state.mark].join('.') : 'closed'))
+      buffers.push(result)
+
+      return result
     }
 
     if (cmd === '-t 9 exec-out content query --user 0 --uri content://org.operations.inbox.reference/draft') {
@@ -106,6 +114,10 @@ async function fixture(article = false) {
 
   const dispatch = vi.fn<NonNullable<UsbCaller['dispatch']>>(async request => {
     if (request.path.includes('/phone-draft?')) {
+      if (request.body?.action === 'feedback' && state.lostFeedback) { throw new Error('模拟丢失') }
+
+      if (request.body?.action.startsWith('feedback')) { return { state: 'saved' } }
+
       return request.body?.action === 'prepare'
         ? { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题' }
         : { title: '乔木', body: '周日见。\n📚' }
@@ -129,7 +141,8 @@ async function fixture(article = false) {
   const confirmArticle = vi.fn(async () => true)
   const confirmMetrics = vi.fn(async () => true)
   const confirmDraft = vi.fn(async () => true)
-  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle, confirmMetrics, confirmDraft }
+  const confirmMark = vi.fn(async () => true)
+  const caller = { id: 3, confirm: async () => true, current: () => state.active, dispatch, confirmReference, confirmArticle, confirmMetrics, confirmDraft, confirmMark }
   const list = await manager.invoke(caller, { ...base, action: 'list' })
 
   if (list.kind !== 'devices') { throw new Error('no device') }
@@ -143,8 +156,53 @@ async function fixture(article = false) {
 
   const draft = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: 'one', revision: hash('one') } })
 
-  return { state, draft, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
+  const feedback = (owner = scope) => manager.invoke(caller, { action: 'draftFeedback', ...base, ticket, scope: owner })
+
+  return { state, draft, feedback, confirmMark, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
+
+it.each([false, true])('saves one mark for the displayed draft with separate consent, lost=%s', async lost => {
+  const { state, draft, feedback, confirmMark, dispatch, buffers } = await fixture()
+  Object.assign(state, { version: '6', lostFeedback: lost })
+  expect(await draft()).toMatchObject({ kind: 'reference', feedback: 'ready' })
+  expect(await feedback()).toMatchObject({ kind: 'reference', feedback: 'saved' })
+  expect(confirmMark).toHaveBeenCalledOnce()
+  expect(dispatch.mock.calls[2][0].body).toMatchObject({
+    action: 'feedback', event: state.event, review: reviewKey, digest: state.preview, line: '2', reason: 'shorten'
+  })
+  expect(dispatch.mock.calls.map(([r]) => r.body?.action)).toEqual(
+    ['prepare', 'read', 'feedback', ...(lost ? ['feedback_receipt'] : [])])
+  expect(JSON.stringify([dispatch.mock.calls, confirmMark.mock.calls])).not.toContain('周日见')
+  await feedback()
+  expect(dispatch.mock.calls.filter(([r]) => r.body?.action === 'feedback')).toHaveLength(1)
+  expect(buffers.every(buffer => buffer.every(byte => byte === 0))).toBe(true)
+})
+
+it.each(['event', 'digest', 'scope', 'cancel', 'reason', 'line', 'closed', 'window', 'swap'])('stops mismatched draft feedback %s', async change => {
+  const { state, draft, feedback, confirmMark, dispatch } = await fixture()
+  state.version = '6'
+  expect(await draft()).toMatchObject({ feedback: 'ready' })
+
+  if (change === 'event') {state.event = randomUUID()}
+
+  if (change === 'digest') {state.preview = 'a'.repeat(64)}
+
+  if (change === 'reason') {state.mark = '0.approve'}
+
+  if (change === 'line') {state.mark = '3.verify'}
+
+  if (change === 'closed') {state.mark = ''}
+  confirmMark.mockImplementationOnce(async () => {
+    if (change === 'window') {state.window = 'de'}
+
+    if (change === 'swap') {state.mark = '1.verify'}
+
+    return change !== 'cancel'
+  })
+  const result = await feedback(change === 'scope' ? { ...scope, topic: 'f'.repeat(32) } : scope)
+  expect(result).not.toMatchObject({ feedback: 'saved' })
+  expect(dispatch.mock.calls.map(([r]) => r.body?.action)).toEqual(['prepare', 'read'])
+})
 
 it.each([false, true])('streams one preview via stdin and verifies only the matching receipt, lost reply=%s', async lost => {
   const { state, draft, dispatch, confirmDraft, buffers } = await fixture()
@@ -203,7 +261,7 @@ it('accepts only a local existing draft and rejects renderer-supplied text', () 
   expect(usbRequest({ ...request, connectionId: 'remote' })).toBeNull()
 })
 
-it.each(['3', '4', '5'])('rechecks phone counters from version %s after native confirmation', async version => {
+it.each(['3', '4', '5', '6'])('rechecks phone counters from version %s after native confirmation', async version => {
   const { state, metrics, confirmMetrics, dispatch, buffers } = await fixture()
   state.version = version
   expect((await metrics()).kind).toBe('reference')
