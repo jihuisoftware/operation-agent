@@ -213,6 +213,14 @@ try {
       '<div class="user-info"><a href="/user/profile/user">访客</a></div><div class="interaction-hint"><span>评论了你的笔记</span></div>' +
       '<div class="interaction-content">可以介绍一下吗</div></div></div>')
     const web = readNotificationRow(dom.window.document.querySelector('.container'), 'reply')
+    if (order === 'manual' && process.argv.includes('--compare')) {
+      const row = dom.window.document.querySelector('.container')
+      for (const [id, text] of [['choice1', '周日营业吗？'], ['choice2', '晚上几点关门？']]) {
+        row.dataset.commentId = id
+        row.querySelector('.interaction-content').textContent = text
+        await request({ web: readNotificationRow(row, 'reply') })
+      }
+    }
     if (comment) sourcePages.set(comment, dom.window)
     if (order === 'web') await request({ web })
     const paired = peer && order === 'phone'
@@ -233,9 +241,16 @@ try {
     assert.equal(await adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/current'), 'Row: 0 reference=closed')
   }
   receipts.verify(peer ? 4 : 3)
+  if (process.argv.includes('--compare')) {
+    const { compare } = await import('./compare.mjs')
+    await compare(root, request, scope)
+  }
   const rows = await request({ results: true })
-  assert.equal(rows.length, 2)
-  for (const row of rows) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])
+  const linked = rows.filter(row => row.length > 1)
+  assert.equal(linked.length, 2)
+  for (const row of linked) assert.deepEqual(row.map(item => item.surface), ['web', 'android'])
+  assert.deepEqual(rows.filter(row => row.length <= 1).map(row => row.map(item => item.surface)),
+    process.argv.includes('--compare') ? [['web'], ['web']] : [])
   console.log('Two orders, two messages with two sources each, weak reference isolated; no action before approval.')
   for (const [comment, win] of sourcePages) {
     const { id, payload } = await request({ approve: comment })

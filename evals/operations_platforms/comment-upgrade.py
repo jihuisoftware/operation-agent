@@ -18,6 +18,8 @@ PRIOR_PACKAGE = "9441363579c3906a55edb7267cec3247ef39cebe"
 
 def run(root, args):
     env = isolated_profile(root)
+    if args.compare:
+        (root / "compare").touch()
     commit = build_commit(args.app, args.built_from)
     current = interpreter(args.app, commit, env)
     previous = (interpreter(args.legacy_app, PRIOR_PACKAGE, env) if args.legacy_app
@@ -33,6 +35,28 @@ def run(root, args):
                             commit, "return", "--comment-inbox"], cwd=root, env=env, check=True, timeout=310)
         subprocess.run([*python, "-B", Path(__file__).resolve(), "--probe", stage, str(repo)],
                        env=variables, cwd=root, check=True, timeout=60)
+
+
+def compare_weak_lead(store, stage, rows):
+    from plugins.operations import shared_inbox
+
+    if stage == "upgrade":
+        lead = rows[0]
+        options = shared_inbox.handle(store, dict(action="compare_options", id=lead["id"],
+                                                  review=lead["comparison"]["review"]))
+        item, = options["items"]
+        shared_inbox.handle(store, dict(action="remember_comparison", id=lead["id"],
+                                        message=item["message"], review=item["review"]))
+        saved = shared_inbox.listing(store)["items"][0]
+        enforce(saved["state"] == "manual" and saved["comparison"]["comment"] == "fixturecomment",
+                "旧线索不能升级为平台来源")
+    elif stage == "rollback":
+        enforce(rows[0]["state"] == "manual" and not rows[0]["comment"], "回退改变了线索的原始证据")
+    else:
+        with store.connection() as db:
+            enforce(not db.execute("SELECT 1 FROM directory.phone_comment_checks").fetchone(),
+                    "旧版撤回后仍保留人工对照")
+        print("old withdrawal removed the manual comparison")
 
 
 def exercise(stage, base):
@@ -63,6 +87,8 @@ def exercise(stage, base):
         return
     other = json.loads(peer.read_text())
     rows = shared_inbox.listing(store)["items"]
+    if Path("compare").is_file():
+        compare_weak_lead(store, stage, rows)
     if stage == "rollback":
         # This code imports the original writer, including its positional INSERT.
         shared_inbox.handle(store, {"action": "withdraw", "id": rows[0]["id"]})
@@ -91,6 +117,7 @@ if __name__ == "__main__":
         exercise(sys.argv[2], Path(sys.argv[3]))
     else:
         parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--compare", action="store_true", help="升级后人工对照无编号的线索，回退后用旧版撤回")
         parser.add_argument("--app", type=Path)
         parser.add_argument("--built-from")
         parser.add_argument("--legacy-app", type=Path, help="Unnumbered Mac build 9441363579")

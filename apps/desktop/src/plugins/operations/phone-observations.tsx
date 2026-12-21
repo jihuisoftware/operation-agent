@@ -1,6 +1,8 @@
 import { Button, ConfirmDialog, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { type Comparison, PhoneComparison } from './phone-comparison'
+
 interface PhoneLabel {
   source?: string
   phone?: number
@@ -24,6 +26,7 @@ const labels = {
 }
 
 interface Reference extends PhoneLabel {
+  comparison?: Comparison
   id: string
   message?: string
   post: string
@@ -116,7 +119,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
       {data && !data.items.length && <p>当前页暂无手机线索。</p>}
       {data?.items.map(item => <div className="flex flex-wrap items-center justify-between gap-2" key={item.id}>
         <div className="min-w-0 break-all">
-          <p>{labels[item.state]} · {label(item)} · {formatTimestamp(item.received)}</p>
+          <p>{item.comparison?.comment ? '缺少评论编号' : labels[item.state]} · {label(item)} · {formatTimestamp(item.received)}</p>
           <p className="text-xs text-muted-foreground">笔记 {item.post} · 评论 {item.comment || '未提供'}</p>
         </div>
         <div className="flex gap-2">
@@ -124,6 +127,10 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
           <Button aria-label={'撤回线索 · ' + label(item)} disabled={!!removing}
             onClick={() => setSelection(item)} size="sm" variant="ghost">撤回线索</Button>
         </div>
+        {page && item.state === 'manual' && item.comparison && (
+          <PhoneComparison ctx={ctx} id={item.id} key={item.comparison.review} label={label(item)}
+            note={item.comparison} post={item.post} refresh={refresh} signal={page.signal} />
+        )}
       </div>)}
       {data?.next && <Button disabled={!!removing} onClick={() => setBefore(data.next!)} size="sm" variant="ghost">更早的手机线索</Button>}
       {selected && <ConfirmDialog confirmLabel="确认撤回" description={`${label(selected)} · 笔记 ${selected.post} · 评论 ${selected.comment || '未提供'}。保留其他手机线索和网页原通知。`} dismissOnConfirm onClose={() => setSelection(undefined)}

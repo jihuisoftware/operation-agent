@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import comment_labels, phone_review
+from . import comment_comparison, comment_labels, phone_review
 from .policy import now_iso
 
 SCHEMA = """
@@ -21,7 +21,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS phone_comment_source
 CREATE INDEX IF NOT EXISTS phone_comment_target ON phone_comment_refs(topic,slot,principal,native);
 CREATE TABLE IF NOT EXISTS phone_comment_events(
  event TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, ref TEXT NOT NULL);
-""" + comment_labels.SCHEMA
+""" + comment_labels.SCHEMA + comment_comparison.SCHEMA
 
 _CONTEXT = {"action", "account", "epoch"}
 _REFERENCE = {"version", "principal", "device", "event", "post", "comment"}
@@ -74,15 +74,14 @@ def _owner(store, db):
     return (store.scope["id"], row["account"], row["identity"]), login
 
 
-def _authorize(store, db, body):
+def _live_owner(store, db):
     from .business_run import active
     from .interaction.authorization import live
     from .manual_platforms import selected_topic
     from .web_control import block_reason
 
     (topic, slot, principal), login = _owner(store, db)
-    if (not active(store, db) or not selected_topic(store, db) or body["account"] != slot
-            or type(body["epoch"]) is not int or body["epoch"] != store.scope["run_epoch"] or block_reason(db)):
+    if not active(store, db) or not selected_topic(store, db) or block_reason(db):
         raise ValueError("当前业务、接管状态或账号已变化")
     live(db, "reply")
     version, policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
@@ -91,6 +90,13 @@ def _authorize(store, db, body):
     now = time.time()
     if not now - 900 < checked <= now or (expected and expected != principal):
         raise ValueError("请在运营平台重新检查小红书登录账号")
+    return topic, slot, principal, version
+
+
+def _authorize(store, db, body):
+    topic, slot, principal, version = _live_owner(store, db)
+    if body["account"] != slot or type(body["epoch"]) is not int or body["epoch"] != store.scope["run_epoch"]:
+        raise ValueError("当前业务、接管状态或账号已变化")
     return topic, slot, principal, version
 
 
@@ -164,13 +170,25 @@ def _withdraw(store, db, body):
     return {"state": "withdrawn"}
 
 
+def _comparison_scope(store, db, keys):
+    version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
+    return phone_review.stamp(store, db, "compare-comment", *keys, version)
+
+
 def handle(store, body):
     from .message_storage import initialize
     action = body.get("action")
     if action != "receipt":
         initialize(store)
     with store.connection() as db:
-        db.execute("BEGIN" if action == "receipt" else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action in ("receipt", "compare_options") else "BEGIN IMMEDIATE")
+        if action in comment_comparison.ACTIONS:
+            if action == "clear_comparison":
+                keys, _ = _owner(store, db)
+            else:
+                keys = _live_owner(store, db)[:3]
+            scope = _comparison_scope(store, db, keys)
+            return comment_comparison.handle(db, body, keys, scope)
         if action == "withdraw":
             return _withdraw(store, db, body)
         fields = _CONTEXT if action == "prepare" else _CONTEXT | _REFERENCE | {"review"}
@@ -208,11 +226,18 @@ def listing(store, before=0):
     with store.connection() as db:
         db.execute("BEGIN")
         keys, _ = _owner(store, db)
-        rows = db.execute("""SELECT r.rowid AS cursor,r.*,l.phone,l.sequence FROM directory.phone_comment_refs r
+        rows = db.execute("""SELECT r.rowid AS cursor,r.*,l.phone,l.sequence,c.generation,
+                          c.message AS checked_message,c.evidence FROM directory.phone_comment_refs r
                           JOIN directory.phone_comment_labels l USING(id)
+                          LEFT JOIN directory.phone_comment_checks c ON c.ref=r.id
                           WHERE topic=? AND slot=? AND principal=? AND (?=0 OR r.rowid<?)
                           ORDER BY r.rowid DESC LIMIT 31""", (*keys, before, before)).fetchall()
-        return {"items": [_view(db, row) for row in rows[:30]], "next": rows[29]["cursor"] if len(rows) > 30 else None,
+        items = [_view(db, row) for row in rows[:30]]
+        scope = _comparison_scope(store, db, keys)
+        for row, item in zip(rows, items):
+            if not row["native"]:
+                item["comparison"] = comment_comparison.describe(db, scope, row)
+        return {"items": items, "next": rows[29]["cursor"] if len(rows) > 30 else None,
                 "review": phone_review.stamp(store, db, "withdraw-comment", *keys)}
 
 
