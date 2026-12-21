@@ -29,6 +29,7 @@ export interface DraftChoice {
   revision: string
   trial?: true
   reply?: true
+  receipt?: true
 }
 
 export interface PhoneCopyView {

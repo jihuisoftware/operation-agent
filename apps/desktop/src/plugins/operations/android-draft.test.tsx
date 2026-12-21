@@ -18,6 +18,19 @@ it('shows only approved reply metadata, then refreshes the list without dispatch
   expect(send).toHaveBeenCalledExactlyOnceWith({id:item.id,revision:item.revision,reply:true})
 })
 
+it('offers a receipt-only check for a pending reply, without reopening the original send button', async () => {
+  const item = {id:'d'.repeat(64),revision:'a'.repeat(64),phone:2,sequence:7,post:'note',title:'小红书 · 账号 shop · 评论 c1'}
+  const rest = vi.fn().mockResolvedValueOnce({items:[], pending:[item]}).mockResolvedValueOnce({items:[]})
+  const send = vi.fn(async () => undefined)
+  render(<AndroidReplyDraft account="slot" busy={false} ctx={{rest} as unknown as PluginContext} epoch={4} send={send}/>)
+  fireEvent.click(screen.getByRole('button',{name:'预览已审核的评论回复'}))
+  const check = await screen.findByRole('button',{name:'只核对手机显示回执'})
+  expect(screen.queryByRole('button',{name:'传到接手手机预览一次'})).toBeNull()
+  fireEvent.click(check)
+  await screen.findByText(/暂无可预览的回复/)
+  expect(send).toHaveBeenCalledExactlyOnceWith({id:item.id,revision:item.revision,reply:true,receipt:true})
+})
+
 afterEach(cleanup)
 
 it('only reads a shared mark on request and shows the original preview version', () => {

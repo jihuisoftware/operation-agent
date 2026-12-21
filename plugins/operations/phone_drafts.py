@@ -11,6 +11,12 @@ from .manual_platforms import selected_topic
 
 FIELDS = {"action", "account", "epoch", "id", "revision", "event", "device"}
 CHANGED = "稿件、主题或设备状态已变化，请刷新后重新核对"
+EXTRA = {
+    "prepare": set(), "trial_prepare": set(), "reply_prepare": set(),
+    "read": {"review"}, "trial_read": {"review"}, "reply_read": {"review"},
+    "reply_probe": {"digest"}, "reply_receipt": {"digest"},
+    **{action: draft_feedback.FIELDS for action in draft_feedback.ACTIONS},
+}
 
 
 def _validate(body):
@@ -23,11 +29,9 @@ def _validate(body):
                 or any(not isinstance(body[k], str) for k in fields - {"epoch"})):
             raise ValueError(CHANGED)
         return
-    if not isinstance(action, str) or action not in {"prepare", "read", "trial_prepare", "trial_read",
-                                                   "reply_prepare", "reply_read"} | draft_feedback.ACTIONS:
+    if not isinstance(action, str) or action not in EXTRA:
         raise ValueError(CHANGED)
-    extra = draft_feedback.FIELDS if action in draft_feedback.ACTIONS else {"review"} if action in ("read", "trial_read", "reply_read") else set()
-    if (set(body) != FIELDS | extra
+    if (set(body) != FIELDS | EXTRA[action]
             or type(body["epoch"]) is not int
             or any(not isinstance(body[k], str) for k in body.keys() - {"epoch"})
             or not 1 <= len(body["id"]) <= 160 or not body["id"].isprintable()
@@ -64,7 +68,8 @@ def handle(store, body):
     _validate(body)
     scope = store.scope
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE" if body["action"] in ("feedback", "trial_read", "trial_clear", "reply_read") else "BEGIN")
+        writes = ("feedback", "trial_read", "trial_clear", "reply_read", "reply_receipt")
+        db.execute("BEGIN IMMEDIATE" if body["action"] in writes else "BEGIN")
         version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
         policy = json.loads(raw)
         if (not store.workspace or not business_run.active(store, db) or not selected_topic(store, db)

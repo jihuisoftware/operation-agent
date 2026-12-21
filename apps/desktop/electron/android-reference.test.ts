@@ -29,7 +29,7 @@ async function fixture(article = false) {
     app: 'org.operations.inbox', digest: 'a'.repeat(64), serial: 'physicalDevice', window: 'bc', login: 'owner',
     event: randomUUID() as string, comment: 'original', active: true, queries: 0,
     preview: 'ready', writes: 0, lostDraft: false, match: true,
-    mark: '2.shorten', lostFeedback: false, trial: false, reply: false,
+    mark: '2.shorten', lostFeedback: false, trial: false, reply: false, receipts: false, recorded: false,
     counters: '0.x.14', shared: Date.now(),
     route: 'post', expectedRoute: 'post', articleProtocol: 'a1',
     version: article ? '2' : '1', address: hash(origin + '/post/demo')
@@ -123,8 +123,17 @@ async function fixture(article = false) {
         return { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题', platform: 'book.example' }
       }
 
+      if (request.body?.action === 'reply_probe') {
+        return {state:state.recorded ? 'displayed' : 'pending',title:'乔木',topic:'主题'}
+      }
+
+      if (request.body?.action === 'reply_receipt') {
+        state.recorded = true
+        throw new Error('丢失显示登记响应')
+      }
+
       return request.body?.action === 'prepare' || request.body?.action === 'reply_prepare'
-        ? { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题' }
+        ? { review: reviewKey, title: '乔木', bytes: Buffer.byteLength('乔木\n周日见。\n📚'), topic: '主题', receipt:state.receipts }
         : { title: '乔木', body: '周日见。\n📚' }
     }
 
@@ -167,8 +176,39 @@ async function fixture(article = false) {
 
   const reply = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: hash('reply'), revision: hash('one'), reply: true } })
 
-  return { state, draft, trial, reply, feedback, confirmMark, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
+  const checkReply = () => manager.invoke(caller, { action: 'draft', ...base, ticket, scope, draft: { id: hash('reply'), revision: hash('one'), reply: true, receipt:true } })
+
+  return { state, draft, trial, reply, checkReply, feedback, confirmMark, confirmDraft, receive, share, metrics, confirmMetrics, confirmArticle, confirmReference, buffers, dispatch }
 }
+
+it('recovers a lost acknowledgement without a second phone write or second receipt write', async () => {
+  const { state, reply, dispatch } = await fixture()
+  Object.assign(state, {version:'8',reply:true,receipts:true,lostDraft:true})
+  expect((await reply()).kind).toBe('reference')
+  expect(dispatch.mock.calls.map(([r]) => r.body?.action)).toEqual(['reply_prepare','reply_read','reply_receipt','reply_probe'])
+  expect(dispatch.mock.calls[2][0].body).toMatchObject({digest:state.preview, event:state.event})
+  expect(JSON.stringify(dispatch.mock.calls)).not.toContain('周日见')
+  expect(state.writes).toBe(1)
+})
+
+it.each(['recover','cancel','replaced','empty'])('checks only the original displayed reply on %s', async kind => {
+  const { state, checkReply, dispatch, confirmDraft } = await fixture()
+  Object.assign(state, {version:'8',reply:true,preview:kind === 'empty' ? 'ready' : hash('shown')})
+  confirmDraft.mockImplementationOnce(async () => {
+    if (kind === 'replaced') {state.event = randomUUID()}
+
+    return kind !== 'cancel'
+  })
+  const result = await checkReply()
+  expect(state.writes).toBe(0)
+  expect(state.recorded).toBe(kind === 'recover')
+  expect(dispatch.mock.calls.every(([r]) => ['reply_probe','reply_receipt'].includes(r.body?.action))).toBe(true)
+
+  if (kind === 'recover') {
+    expect(confirmDraft.mock.calls[0][0]).toMatchObject({receipt:true})
+    expect(result).toMatchObject({kind:'reference',message:expect.stringContaining('显示回执')})
+  }
+})
 
 it('binds an approved reply to its reference phone and never retries a lost screen receipt', async () => {
   for (const action of ['trial', 'draft', 'reply'] as const) {
@@ -321,6 +361,10 @@ it('accepts only a local existing draft and rejects renderer-supplied text', () 
   const draft = {id:hash('message'), revision:hash('one'), reply:true}
   expect(usbRequest({...request,draft})).toEqual({...request,draft})
   expect(usbRequest({...request,draft:{...draft,trial:true}})).toBeNull()
+  const receipt = {...request,draft:{...draft,receipt:true}}
+  expect(usbRequest(receipt)).toEqual(receipt)
+  expect(usbRequest({...request,draft:{...request.draft,receipt:true}})).toBeNull()
+  expect(usbRequest({...request,draft:{...draft,receipt:true,digest:hash('shown')}})).toBeNull()
   expect(usbRequest({...request,draft:{...draft,body:'任意回复'}})).toBeNull()
 })
 

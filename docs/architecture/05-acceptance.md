@@ -179,6 +179,12 @@ T01、T07 和 T15 的[后台用例](../../tests/plugins/test_operations_phone_as
 
 [私有接口回归](../../tests/plugins/test_operations_phone_reply_drafts.py)覆盖并发读取、来源撤回、运营计划变更、评论变化、重新分工和两分钟交还限制。两分钟边界用测试时钟验证。桌面选稿界面单独测试，USB 枚举和系统确认使用测试输入。未验证真机、真实 Wi-Fi 传输、第三方平台发送或旧桌面与新 APK 混用。此能力需要配套桌面源码，不在此前 Mac 预览包内。
 
+### 回复预览的显示回执
+
+[双机中断演练](../../evals/operations_platforms/android-lab/README.md#核对手机显示回执)以第 8 版收件 APK 显示已审核的合成回复。登记前丢失请求时，保留原手机预览，取消一次再核对后成功登记。登记后丢失响应时，查询一次即可恢复。两种情况都只交出一次回复文字，保留原接手状态。未使用真实账号。
+
+[接口回归](../../tests/plugins/test_operations_phone_reply_receipts.py)覆盖并发回执、设备或编号不符、摘要错误、过期、撤回来源与切换主题后再切回。失效不能推断手机未显示，核对成功也不能推断平台收到回复。界面、主进程和模拟器分别验证，USB 枚举、焦点与确认操作使用测试输入。
+
 ## 人工试运营样稿的手机交接
 
 本项从 `c434aef98d` 本机预览包开始提供。需使用配套桌面版本和[第 7 版收件应用](../../apps/android-share/README.md#交接人工试运营样稿)。两份 Android 测试 APK 在本机 `apps/desktop/release/validation-android-share-7-LobnOQRz/`，只供本地核验，不能用其他临时签名覆盖安装。

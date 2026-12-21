@@ -292,6 +292,15 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
     return {**info, "items": [present(r) for r in rows]}
 
 
+def _history(row):
+    events = json.loads(row["history"])
+    for event in events:
+        if event.get("event") == "phone_preview":
+            event.pop("display_proof", None)
+            event.pop("display_revision", None)
+    return events
+
+
 def present(row, detailed=False):
     item = json.loads(row["item"])
     result = {
@@ -342,7 +351,7 @@ def present(row, detailed=False):
     if row["kind"] == "follow":
         result.update(follows_me=item.get("follows_me"), already_following=item.get("already_following"))
     if detailed:
-        result.update(history=json.loads(row["history"]), receipt=json.loads(row["receipt"] or "{}"))
+        result.update(history=_history(row), receipt=json.loads(row["receipt"] or "{}"))
     return result
 
 

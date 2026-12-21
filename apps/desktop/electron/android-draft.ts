@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { ensure, foreground, type PhoneAppContext, phoneReview } from './android-app'
+import { checkReplyReceipt, saveReplyReceipt } from './android-reply-receipt'
 import type { Run, UsbTransport } from './android-usb-adb'
 import { type DraftChoice, UsbError, type UsbReply } from './android-usb-types'
 
@@ -22,6 +23,7 @@ const uncertain = '未核对到本次稿件的显示回执，请先查看手机�
 const nonce = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
 export interface DraftReview {
+  receipt?: true
   reply?: true
   platform?: string
   phone: string
@@ -35,13 +37,15 @@ export interface DraftReview {
 
 export function draftChoice(raw: unknown): DraftChoice | null {
   if (!raw || typeof raw !== 'object') {return null}
-  const { id, revision, trial, reply } = raw as DraftChoice
+  const { id, revision, trial, reply, receipt } = raw as DraftChoice
 
-  if (Object.keys(raw).length !== (trial === true || reply === true ? 3 : 2)) {return null}
+  const size = reply === true && receipt === true ? 4 : trial === true || reply === true ? 3 : 2
+
+  if (Object.keys(raw).length !== size) {return null}
 
   if (reply === true) {
     return typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) &&
-      typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) ? {id,revision,reply} : null
+      typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) ? {id,revision,reply,...(receipt ? {receipt} : {})} : null
   }
 
   return typeof id === 'string' && /^[a-zA-Z0-9:_-]{1,160}$/.test(id) &&
@@ -143,6 +147,12 @@ function previewDetails(info: Record<string, unknown>, trial: boolean) {
   return { title: info.title, topic: info.topic, bytes: info.bytes, ...(trial ? { platform: String(info.platform) } : {}) }
 }
 
+function channelFor(choice: DraftChoice): Channel {
+  if ((choice.receipt && !choice.reply) || (choice.reply && choice.trial)) {throw new UsbError(changed)}
+
+  return choice.reply ? 'reply' : choice.trial ? 'trial' : 'draft'
+}
+
 export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Promise<UsbReply> {
   const { caller, device, adb, signal, scope, profile, phone } = ctx
   const { confirmDraft, dispatch } = caller
@@ -150,23 +160,28 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   if (!confirmDraft || !dispatch) {throw new UsbError(unavailable)}
   const first = await foreground(ctx)
 
-  const kind = choice.reply ? 'reply' : choice.trial ? 'trial' : 'draft'
+  const kind = channelFor(choice)
   const spec = transfer[kind]
 
   if (first.app.package !== 'org.operations.inbox' || !spec.versions.includes(first.app.version)) { throw new UsbError(spec.hint) }
   const initial = await adb.drafts.inspect(device, signal, kind)
 
-  if (initial.state !== 'ready') {throw new UsbError(spec.hint)}
-
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
+  const path = '/api/plugins/operations/workspaces/phone-draft?' + query
 
   const fields = { id: choice.id, revision: choice.revision, account: scope.account, epoch: scope.epoch, event: initial.event,
     device: ctx.registry.deviceAlias(profile, device.serial, spec.alias) }
 
+  if (choice.receipt) {
+    return checkReplyReceipt(ctx, first, path, {...fields,digest:initial.state})
+  }
+
+  if (initial.state !== 'ready') {throw new UsbError(spec.hint)}
+
   const request = async (action: 'prepare' | 'read', review?: string) => {
     ctx.check()
 
-    const result = await dispatch({ method: 'POST', profile, path: '/api/plugins/operations/workspaces/phone-draft?' + query,
+    const result = await dispatch({ method: 'POST', profile, path,
       body: { ...fields, action: spec.prefix + action, ...(review ? { review } : {}) }, timeoutMs: 5000 }, 'local').catch(() => null)
 
     ctx.check()
@@ -207,6 +222,8 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
     delete ctx.trust.draft
 
     if (kind === 'reply') {
+      if (prepared.receipt === true) {return saveReplyReceipt(ctx, path, {...fields,digest})}
+
       return {kind:'reference', message:'已在接手手机显示回复，尚未发送。请在手机核对账号和评论，操作后到网页原通知登记结果。'}
     }
 

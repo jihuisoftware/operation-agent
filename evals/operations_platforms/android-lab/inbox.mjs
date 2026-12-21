@@ -16,6 +16,9 @@ const [sdk, apk] = process.argv.slice(2)
 const reportPhoneReply = process.argv.includes('--phone-reply')
 const assignPhoneReply = process.argv.includes('--assign-reply')
 const previewReply = process.argv.includes('--reply-preview')
+const dropReceipt = process.argv.includes('--drop-display-receipt')
+const loseReceiptAck = process.argv.includes('--lose-display-ack')
+if (dropReceipt || loseReceiptAck) assert.ok(previewReply && dropReceipt !== loseReceiptAck, 'Use one display fault with --reply-preview')
 if (previewReply) assert.ok(assignPhoneReply, 'Select an original phone first')
 if (assignPhoneReply) assert.ok(reportPhoneReply, 'Use --phone-reply with --assign-reply')
 if (reportPhoneReply) assert.ok(process.argv.includes('--dual-phone'), 'Use two test phones for the shared reply')
@@ -164,6 +167,13 @@ const caller = {
         await request({...req,body:{...req.body,device:other}},400)
       }
       replyCalls.push(req.body.action)
+      if (req.body.action === 'reply_receipt' && replyCalls.filter(a => a === 'reply_receipt').length === 1) {
+        if (dropReceipt) throw new Error('Simulated interruption before delivery of the receipt')
+        if (loseReceiptAck) {
+          assert.equal((await request(req)).state, 'displayed')
+          throw new Error('Simulated loss of an accepted receipt response')
+        }
+      }
       return request(req)
     }
     if (switching && req.body.action !== 'prepare') {
@@ -248,14 +258,34 @@ async function displayReply(scope, ticket, message) {
   assert.match((await send()).message, /取消/)
   assert.match(await slot(), /\.ready$/)
   allowPreview = true
-  assert.match((await send()).message, /尚未发送/)
-  assert.deepEqual(replyCalls, ['reply_prepare','reply_prepare','reply_read'])
+  assert.match((await send()).message, dropReceipt ? /未确认显示回执/ : /已核对.*显示回执/)
+  const expected = ['reply_prepare','reply_prepare','reply_read','reply_receipt']
+  if (dropReceipt || loseReceiptAck) expected.push('reply_probe')
+  assert.deepEqual(replyCalls, expected)
+  const displayed = await slot()
+  assert.match(displayed, /\.([0-9a-f]{64})$/)
+  if (dropReceipt) {
+    const [pending] = (await list()).pending
+    assert.equal(pending.id, card.id)
+    assert.equal((await request({original:message})).phone_reply.assigned.displayed, false)
+    const check = () => invoke('draft',{ticket,scope,draft:{id:pending.id,revision:pending.revision,reply:true,receipt:true}})
+    allowPreview = false
+    assert.match((await check()).message, /取消/)
+    allowPreview = true
+    assert.match((await check()).message, /已核对.*显示回执/)
+    assert.deepEqual(replyCalls, [...expected, 'reply_probe','reply_probe','reply_receipt'])
+    assert.equal(await slot(), displayed)
+  }
   const view = await controls()
   assert.match(view, /演示答复/)
   assert.doesNotMatch(view, /确认将全文|修改建议|合成通知/)
   assert.equal((await list()).items.length, 0)
   const assigned = (await request({original:message})).phone_reply.assigned
   assert.equal(assigned.previewed, true)
+  assert.equal(assigned.displayed, true)
+  assert.deepEqual((await list()).pending, [])
+  assert.equal(replyCalls.filter(a => a === 'reply_read').length, 1)
+  console.log('Display receipt confirmed; reply text released once', dropReceipt ? 'after a fresh check' : loseReceiptAck ? 'after lost ack' : 'directly')
   assert.equal(assigned.can_return, false)
   await adb('shell','input','keyevent','HOME')
   await delay(450)

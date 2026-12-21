@@ -1,4 +1,5 @@
 """Single-use local display of a manually approved reply on its assigned source phone."""
+import hashlib
 import json
 from time import time as now
 
@@ -25,14 +26,18 @@ def assignment_view(store, db, row, event, version):
     if event.get("event") != "phone_preview":
         return {"preview_available": bool(_material(store, db, row, version))}
     # The phone can still accept or display the original bytes after a lost response.
-    return {"previewed": True, "can_return": now() >= event["reserved"] + 120}
+    return {"previewed": True, "can_return": now() >= event["reserved"] + 120,
+            "displayed": event.get("displayed") is True}
 
 
-def _material(store, db, row, version):
+def _material(store, db, row, version, offset=0):
     from .message_review import review_record
 
-    event = json.loads(row["history"])[-1]
-    if (event.get("event") != "phone_assigned" or event.get("assigned_revision") != row["revision"]
+    history = json.loads(row["history"])
+    if len(history) <= offset:
+        return None
+    event = history[-1-offset]
+    if (event.get("event") != "phone_assigned" or event.get("assigned_revision") != row["revision"] - offset
             or event.get("reply_source") != approval(row)):
         return None
     proposal = review_record(row)
@@ -57,8 +62,63 @@ def _material(store, db, row, version):
     return card, text, ref["device"]
 
 
-def preview(store, db, body, policy, version):
+def _display(store, db, row, version):
+    history = json.loads(row["history"])
+    if not history or history[-1].get("event") != "phone_preview":
+        return None
+    displayed = history[-1].get("displayed") is True
+    offset = 2 if displayed else 1
+    receipt = history[-offset]
+    if not receipt.get("display_proof") or not 0 <= now() - receipt["reserved"] < 120:
+        return None
+    material = _material(store, db, row, version, offset)
+    if not material or identity(material[0]["revision"]) != receipt["display_revision"]:
+        return None
+    return material[0], receipt, displayed
+
+
+def _proof(body, digest):
+    return identity("reply-display", body["id"], body["revision"], body["device"], body["event"], digest)
+
+
+def _confirm(store, db, row, version, body):
     from . import message_review
+
+    current = _display(store, db, row, version)
+    if not current:
+        raise ValueError(CHANGED)
+    card, receipt, displayed = current
+    if (card["revision"] != body["revision"] or len(body["digest"]) != 64
+            or receipt["display_proof"] != _proof(body, body["digest"])):
+        raise ValueError(CHANGED)
+    if body["action"] == "reply_probe":
+        return {"state": "displayed" if displayed else "pending", "title": card["title"], "topic": store.scope["name"]}
+    if not displayed:
+        event = dict(event="phone_preview", text="已核对显示回执", phone=card["phone"], sequence=card["sequence"],
+                     reserved=receipt["reserved"], displayed=True)
+        message_review.update(store, db, row, "phone_assigned", event, "已核对手机显示回执，平台回复结果仍需人工核对")
+    return {"state": "displayed"}
+
+
+def _release(store, db, row, body, material):
+    from . import message_review
+
+    card, text, device = material
+    if body["device"] != device or body["revision"] != card["revision"]:
+        raise ValueError(CHANGED)
+    review = identity("reply-preview", card, body["event"], device)
+    data = (card["title"] + "\n" + text).encode()
+    if body["action"] == "reply_prepare":
+        return dict(title=card["title"], topic=store.scope["name"], bytes=len(data), review=review, receipt=True)
+    phone_review.require(body, review)
+    # A lost response may be reconciled against the original display, never by sending it again.
+    event = dict(event="phone_preview", text="已登记传送请求", phone=card["phone"], sequence=card["sequence"], reserved=now(),
+                 display_proof=_proof(body, hashlib.sha256(data).hexdigest()), display_revision=identity(card["revision"]))
+    message_review.update(store, db, row, "phone_assigned", event, "已登记手机预览请求，显示和回复结果请在原手机核对")
+    return dict(title=card["title"], body=text)
+
+
+def preview(store, db, body, policy, version):
     from .shared_inbox import _live_owner
 
     listing = body["action"] == "reply_list"
@@ -74,26 +134,19 @@ def preview(store, db, body, policy, version):
     args = (topic, slot, principal) if listing else (topic, slot, principal, body["id"])
     rows = db.execute("""SELECT * FROM directory.inbound_messages WHERE topic=? AND slot=? AND account=?
                       AND kind='reply' AND status='phone_assigned' AND action_id=''""" + where + " ORDER BY updated DESC", args)
-    items = []
+    items, pending = [], []
     for row in rows:
+        if body["action"] in ("reply_probe", "reply_receipt"):
+            return _confirm(store, db, row, version, body)
         material = _material(store, db, row, version)
-        if not material:
-            continue
-        card, text, device = material
-        if listing:
-            items.append(card)
-            continue
-        if body["device"] != device or body["revision"] != card["revision"]:
-            raise ValueError(CHANGED)
-        review = identity("reply-preview", card, body["event"], device)
-        if body["action"] == "reply_prepare":
-            return dict(title=card["title"], topic=store.scope["name"], bytes=len((card["title"] + "\n" + text).encode()),
-                        review=review)
-        phone_review.require(body, review)
-        # Reserve before returning any bytes. A lost display receipt must not reopen delivery.
-        event = dict(event="phone_preview", phone=card["phone"], sequence=card["sequence"], reserved=now())
-        message_review.update(store, db, row, "phone_assigned", event, "已登记手机预览请求，显示和回复结果请在原手机核对")
-        return dict(title=card["title"], body=text)
+        if material and not listing:
+            return _release(store, db, row, body, material)
+        if material:
+            items.append(material[0])
+        elif listing:
+            display = _display(store, db, row, version)
+            if display and not display[2]:
+                pending.append(display[0])
     if not listing:
         raise ValueError(CHANGED)
-    return {"items": items}
+    return {"items": items, "pending": pending}

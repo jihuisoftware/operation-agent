@@ -6,6 +6,7 @@ export interface DraftChoice {
   revision: string
   trial?: true
   reply?: true
+  receipt?: true
 }
 
 interface Card {
@@ -27,6 +28,7 @@ interface Props {
 }
 
 interface ReplyCard {
+  checkOnly?: boolean
   id: string
   revision: string
   phone: number
@@ -56,10 +58,13 @@ export function AndroidReplyDraft({ctx, account, epoch, busy, send}: ReplyProps)
     const {signal} = controller
     setPage(undefined)
     setError('')
-    void ctx.rest<{items: ReplyCard[]}>('/workspaces/phone-draft', {
+    void ctx.rest<{items: ReplyCard[]; pending?: ReplyCard[]}>('/workspaces/phone-draft', {
       method:'POST', body:{action:'reply_list',account,epoch}
     }).then(result => {
-      if (!signal.aborted) {setPage({ctx,signal,items:result.items})}
+      if (!signal.aborted) {
+        const checks = (result.pending ?? []).map(row => ({...row, checkOnly:true}))
+        setPage({ctx,signal,items:[...checks, ...result.items]})
+      }
     }).catch(() => {
       if (!signal.aborted) {setError('无法读取回复列表，请检查当前业务、登录和评论收件权限。')}
     })
@@ -72,7 +77,7 @@ export function AndroidReplyDraft({ctx, account, epoch, busy, send}: ReplyProps)
     setPage(undefined)
 
     try {
-      await send({id:item.id,revision:item.revision,reply:true})
+      await send({id:item.id,revision:item.revision,reply:true,...(item.checkOnly ? {receipt:true} : {})})
 
       if (!page.signal.aborted) {refresh()}
     } catch {
@@ -83,13 +88,16 @@ export function AndroidReplyDraft({ctx, account, epoch, busy, send}: ReplyProps)
   if (!query) {return <Button disabled={busy} onClick={refresh} size="sm" variant="outline">预览已审核的评论回复</Button>}
 
   return <section aria-label="手机预览已审核回复" className="space-y-2">
-    <p>仅列出先人工审核通过、再交给手机的公开回复。请在接手手机的第 8 版「营运收件」打开稿件预览，点「仅预览评论回复」。</p>
+    <p>只处理人工审核后交给手机的公开回复。首次传送时，在接手手机的第 8 版「营运收件」打开稿件预览，点「仅预览评论回复」。</p>
     {error && <p role="alert">{error}</p>}
     {!items && !error && <p role="status">正在核对回复和手机…</p>}
     {items?.length === 0 && <p>暂无可预览的回复。已请求传送的回复请在原通知核对。</p>}
     {items?.map(item => <div className="space-y-1" key={item.id}>
       <p className="break-all">手机 {item.phone} · 线索 {item.sequence} · 笔记 {item.post} · {item.title}</p>
-      <Button disabled={busy} onClick={() => void preview(item)} size="sm" variant="outline">传到接手手机预览一次</Button>
+      {item.checkOnly && <p>请保持原预览在前台。若已关闭，请直接核对手机和平台，不要重新开一次预览。</p>}
+      <Button disabled={busy} onClick={() => void preview(item)} size="sm" variant="outline">
+        {item.checkOnly ? '只核对手机显示回执' : '传到接手手机预览一次'}
+      </Button>
     </div>)}
     <Button disabled={busy} onClick={refresh} size="sm" variant="ghost">刷新回复列表</Button>
   </section>

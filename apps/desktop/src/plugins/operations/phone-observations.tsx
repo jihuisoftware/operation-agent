@@ -149,6 +149,7 @@ function PhoneList({ ctx, revision, openMessage, refresh }: Props) {
 interface ReplyDevice {
   can_return?: boolean
   previewed?: boolean
+  displayed?: boolean
   preview_available?: boolean
   phone: number
   sequence: number
@@ -196,7 +197,9 @@ export function PhoneReply({ account, text, offer, busy, confirm }: PhoneReplyPr
   return <div className="flex flex-wrap items-center gap-2">
     {assigned && <p className="basis-full text-sm">{label(assigned)} 已接手。请在原手机核对结果，不确定时保留接手状态。</p>}
     {assigned?.preview_available && <p>可在「连接手机」选择接手手机，单独确认预览已审核回复。</p>}
-    {assigned?.previewed && <p>已登记一次传送请求。请检查手机，预览不会自动发送。</p>}
+    {assigned?.previewed && <p>{assigned.displayed
+      ? '已核对手机显示回执。请另行核对平台是否已回复。'
+      : '仅登记了传送请求，尚未确认显示。原预览仍在前台时，可在「连接手机」只核对回执。'}</p>}
     {assigned?.can_return === false && <p>两分钟后重新打开原消息，确认手机预览已清空再交还。</p>}
     {!assigned && offer.choices?.map(item => <Button disabled={busy} key={item.sequence} onClick={() => setChoice({
       request:{action:'assign_reply',review:item.review}, label:`确认交给手机 ${item.phone}`, title:`由手机 ${item.phone} 人工回复？`,
