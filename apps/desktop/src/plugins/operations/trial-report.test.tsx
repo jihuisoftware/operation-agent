@@ -33,6 +33,14 @@ it.each(['same', 'different'] as const)('shows dated %s evidence without inferri
   expect(screen.queryByRole('button', {name:'登记已人工发布'})).toBeNull()
 })
 
+it('shows independent author and publication day checks without presenting either as account ownership', () => {
+  const web_check = {state:'same' as const, observed_at:'2026-12-21T04:00:00Z',
+    byline:{author:'different' as const, day:'unknown' as const}}
+
+  render(<ReportedTrials items={[{id:draft.id, title:draft.title, platform:draft.platform, published_day:draft.day, url, account, web_check}]} />)
+  expect(screen.getByText(/公开署名标识有差异，发布日期无法核对/).textContent).toContain('不能证明账号归属')
+})
+
 function fill() {
   const date = screen.getByLabelText('实际发布日期') as HTMLInputElement
   expect(date.min).toBe(draft.day)

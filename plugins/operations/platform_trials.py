@@ -112,9 +112,10 @@ def _account(draft, receipt, body):
 
 
 def record(store, key, body):
-    day = local_day(store.policy()[1])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        policy = json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0])
+        day = local_day(policy)
         draft, candidate = target(store, db, key, body)
         old = db.execute(
             "SELECT data FROM objects WHERE kind='platform_receipt' AND id=?",
@@ -126,6 +127,8 @@ def record(store, key, body):
         receipt["account_id"] = _account(draft, receipt, body)
         if body.get("action") == "release" and not old:
             receipt.update(trial_reports.release(store, db, key, draft, candidate, body, day, receipt["account_id"]))
+            if receipt["after_handoff"]:
+                receipt["publication_timezone"] = policy["timezone"]
         elif body.get("action") == "measure" and old:
             sample = measurement(body, day, receipt)
             dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]

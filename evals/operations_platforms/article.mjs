@@ -70,7 +70,7 @@ async function exercise(browser, layout, prefix) {
   const { api } = service
   try {
     await page.goto(origin + searchPath + '?q=demo')
-    if (!sdk) await service.send({ trialReport: detail + 'public' })
+    const midnight = !sdk && await service.send({ trialReport: detail + 'public' })
     await api('status')
     const { rule } = await reader.demonstrateSearch(session)
     await service.save(rule)
@@ -124,6 +124,31 @@ async function exercise(browser, layout, prefix) {
             assert.equal(requests.length, before)
           }
           await page.evaluate(value => { document.querySelector('p').textContent = value }, text)
+          for (const state of ['same', 'different', 'unknown']) {
+            await page.evaluate(({ state, midnight }) => {
+              const container = document.querySelector('article > header') ?? document.querySelector('article') ?? document.querySelector('main')
+              container.querySelectorAll('a,time').forEach(node => node.remove())
+              const author = document.createElement('a')
+              author.rel = 'author'
+              author.href = '/profile/' + (state === 'different' ? 'another' : 'demo')
+              author.textContent = '公开作者'
+              const time = document.createElement('time')
+              time.setAttribute('itemprop', 'datePublished')
+              time.dateTime = state === 'different' ? new Date(Date.parse(midnight) - 1000).toISOString() : midnight
+              time.textContent = '发布时间'
+              container.append(author, time)
+              if (state === 'unknown') container.append(author.cloneNode(true), time.cloneNode(true))
+            }, { state, midnight })
+            const observed = await run('read')
+            assert.equal(observed.result.byline_available, true)
+            assert.equal(seen.at(-1).author, undefined)
+            const checked = await reader.inspectArticle(session, recent, 'read', await api('status'), api, observed.preview)
+            assert.deepEqual(checked.result.web_check.byline, { author: state, day: state })
+            assert.equal(checked.result.web_check.state, 'same')
+            assert.deepEqual(Object.keys(seen.at(-1)).sort(), ['author', 'digest', 'layout', 'published'])
+            assert.doesNotMatch(JSON.stringify(seen.at(-1)), /demo|another|公开作者|演练资料|profile/)
+            assert.equal(requests.length, before)
+          }
         }
         let sample = await run('read')
         assert.deepEqual(sample.preview.text, text)
@@ -168,7 +193,8 @@ async function exercise(browser, layout, prefix) {
       assert.equal(requests.length, before, 'reading must never navigate or send a request to the platform')
       if (id !== 'public') await page.goBack()
     }
-    assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 3)
+    assert.equal(seen.filter(sample => sample?.text).length, sdk ? 1 : 6)
+    if (!sdk) console.log(detail, layout, 'author and local day: exact, mismatch, ambiguous, no link navigation')
     if (!sdk) console.log(detail, layout, 'manual receipt corroborated, changed text distinguished, no source or charge before save')
     console.log(detail, layout, '1 structural demonstration, 2 independent trials, 1 preview and save, sensitive denial and drift freeze passed')
   } finally {

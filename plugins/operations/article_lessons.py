@@ -19,6 +19,8 @@ FIELDS = {
     "article_adopt": {"revision", "search", "path", "layout", "candidate"},
     "article_save": {"revision", "search", "path", "title", "text", "preview"},
     "article_compare": {"revision", "search", "path", "preview"},
+    "article_byline_begin": {"revision", "search", "path", "preview"},
+    "article_byline_finish": {"revision", "search", "path", "attempt", "layout", "digest", "author", "published"},
     "article_restore": {"revision"}, "article_forget": {"revision"},
 }
 PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
@@ -74,13 +76,13 @@ def _target(lesson, recent, path):
     return route, digest
 
 
-def _begin(store, db, lesson, body, window, recent):
+def _begin(store, db, lesson, body, window, recent, preview=None):
     from .recycle_materials import blocked
     from .manual_platforms import learning_origin
 
     route, item = _target(lesson, recent, body["path"])
     article = lesson.get("article", {})
-    mode = body["mode"]
+    mode = "read" if preview else body["mode"]
     if mode != "teach":
         if (article.get("blocked") or article.get("rule", {}).get("route") != route
                 or mode != ("read" if article.get("passes") == 2 else "trial")):
@@ -92,6 +94,8 @@ def _begin(store, db, lesson, body, window, recent):
         raise ValueError("该链接已设置为不再采集")
     attempt = "article-" + uuid.uuid4().hex
     expires = time.time() + 5
+    if preview:
+        expires = min(expires, preview["expires"], recent["expires"])
     try:
         ok = claim_account(store, db, {"id": attempt, "kind": "search_lesson", "expires": expires}, body["worker"])
     except ExecutionPaused as exc:
@@ -102,27 +106,57 @@ def _begin(store, db, lesson, body, window, recent):
     recent.pop("decision", None)
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
                          "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
+    permit = {"attempt": attempt, "expires": expires, "mode": mode}
     if mode == "read":
-        from .trial_web_check import binding
-        if trial := binding(db, url):
-            lesson["pending"]["trial"] = trial
-    return {"attempt": attempt, "expires": expires, "mode": mode}, False
+        _bind_trial(db, url, lesson["pending"], permit, preview)
+    return permit, False
 
 
-def _finish(store, db, lesson, body, window, recent):
+def _bind_trial(db, url, pending, permit, preview):
+    from .trial_web_check import binding
+
+    trial = binding(db, url)
+    if trial:
+        pending["trial"] = trial
+    if preview:
+        if not trial or trial != preview.get("trial"):
+            raise ValueError(STALE)
+        challenge = uuid.uuid4().hex
+        pending.update(detail="byline", digest=preview["digest"], challenge=challenge)
+        permit["challenge"] = challenge
+
+
+def _consume(store, db, lesson, body, window, recent):
     pending = lesson.get("pending", {})
     if (not pending.get("detail") or pending["id"] != body["attempt"] or pending["window"] != window
             or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
         raise ValueError(STALE)
     mode, layout = pending["detail"], body["layout"]
-    if layout not in (*LAYOUTS, "changed") or (mode != "read" and body["digest"] != ""):
+    if (mode == "byline") != (body["action"] == "article_byline_finish"):
+        raise ValueError(STALE)
+    if mode == "byline":
+        _target(lesson, recent, body["path"])
+        if pending["path_hash"] != _hash(lesson, body["path"]):
+            raise ValueError(STALE)
+    if layout not in (*LAYOUTS, "changed") or (mode not in ("read", "byline") and body["digest"] != ""):
         raise ValueError("无法识别文章布局")
     release_account(store, db, pending["id"], body["worker"])
-    del lesson["pending"]
+    return lesson.pop("pending")
+
+
+def _finish(store, db, lesson, body, window, recent, origin):
+    pending = _consume(store, db, lesson, body, window, recent)
+    mode, layout = pending["detail"], body["layout"]
     article = lesson.get("article", {})
     if mode != "teach" and layout != article["rule"]["layout"]:
         article["blocked"] = True
         return {}, True
+    if mode == "byline":
+        from .trial_web_check import compare
+        if pending["digest"] != body["digest"]:
+            raise ValueError("正文已变化，请重新预览")
+        pending["observed"] = now_iso()
+        return {"web_check": compare(db, origin + body["path"], pending, byline=body)}, False
     if mode == "trial":
         article["passes"] += 1
         article["examples"].append(pending["item"])
@@ -142,7 +176,7 @@ def _finish(store, db, lesson, body, window, recent):
     recent["decision"] = decision
     if pending.get("trial"):
         decision["trial"] = pending["trial"]
-        return {"preview": token, "trial_available": True}, False
+        return {"preview": token, "trial_available": True, "byline_available": True}, False
     return {"preview" if mode == "read" else "candidate": token}, False
 
 
@@ -158,13 +192,15 @@ def _replace(lesson, rule, examples):
 
 def _confirm(store, db, lesson, body, origin, recent, window):
     route, item = _target(lesson, recent, body["path"])
-    reading = body["action"] in ("article_save", "article_compare")
+    reading = body["action"] in ("article_save", "article_compare", "article_byline_begin")
     token = body["preview" if reading else "candidate"]
     decision = recent.pop("decision", {})
     if (decision.get("mode") != ("read" if reading else "teach") or decision["expires"] <= time.time()
             or decision["path_hash"] != _hash(lesson, body["path"]) or not isinstance(token, str)
             or _hash(lesson, token) != decision["token"]):
         raise ValueError(STALE)
+    if body["action"] == "article_byline_begin":
+        return _begin(store, db, lesson, body, window, recent, decision)
     if body["action"] == "article_compare":
         from .trial_web_check import compare
         return {"web_check": compare(db, origin + body["path"], decision)}, False
@@ -223,6 +259,6 @@ def handle(store, db, lesson, body, window, session, origin):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
-    if action == "article_finish":
-        return _finish(store, db, lesson, body, window, recent)
+    if action in ("article_finish", "article_byline_finish"):
+        return _finish(store, db, lesson, body, window, recent, origin)
     return _confirm(store, db, lesson, body, origin, recent, window)

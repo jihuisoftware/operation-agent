@@ -1,3 +1,4 @@
+import { type BylineReader, bylineSource } from './article-byline'
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
@@ -26,6 +27,8 @@ export interface SearchResults {
 }
 
 export interface ArticleResponse {
+  byline_available?: boolean
+  challenge?: string
   trial_available?: boolean
   web_check?: TrialWebCheck
   revision: number
@@ -42,6 +45,7 @@ export interface ArticleResponse {
 export interface TrialWebCheck {
   state: 'same' | 'different'
   observed_at: string
+  byline?: { author: 'same' | 'different' | 'unknown'; day: 'same' | 'different' | 'unknown' }
 }
 
 export interface Preview {
@@ -78,7 +82,7 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 // strings leave it on demonstration, trial, structural drift or a sensitive page.
 function publicArticle(origin: string, path: string, approved: string, allowed: PublicContext,
   blocks: typeof articleBlocks, visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText,
-  placed: typeof markedPlacement) {
+  placed: typeof markedPlacement, byline?: BylineReader) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
     'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
@@ -94,7 +98,10 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
 
   if (placed(match.root) || !visible(match.nodes)) { return null }
 
-  return approved ? extract(match.nodes, match.layout, privateText) : { layout: match.layout }
+  if (!approved) { return { layout: match.layout } }
+  const words = extract(match.nodes, match.layout, privateText)
+
+  return words && byline ? byline(match.root, words, path, visible, privateText) : words
 }
 
 function articleBlocks(main: Element, approved: string): { root: Element; layout: Layout; nodes: HTMLElement[] } | null {
@@ -195,9 +202,51 @@ function validateSample(mode: ArticleMode, layout: string, value: { title?: unkn
   }
 }
 
+async function bylineFields(path: string, preview: Preview, value: Record<string, unknown>) {
+  if (value.layout === 'changed') {return {path, author: '', published: '', digest: ''}}
+  const { author, published, digest } = value
+
+  if (typeof author !== 'string' || author && !/^[a-f0-9]{64}$/.test(author) ||
+      typeof published !== 'string' || published && !/^\d{4}-\d\d-\d\dT[\d:.+-]{5,21}Z?$/.test(published) ||
+      digest !== await fingerprint(path, preview.title, preview.text)) {
+    throw new SearchInterrupted('正文或页面信息已变化，请重新预览')
+  }
+
+  return { path, author, published, digest }
+}
+
+async function sampleArticle(page: LessonPage, path: string, approved: string, challenge?: string) {
+  const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
+    articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString(), markedPlacement.toString()]
+
+  if (challenge) { args.push(bylineSource(challenge, fingerprint)) }
+
+  return page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')').catch(() => null)
+}
+
+function validateLayout(value: { layout: string } | null, mode: ArticleMode, permit: ArticleResponse) {
+  if (!value || !['main', 'article', 'article-body', 'changed'].includes(value.layout)) {
+    throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
+  }
+
+  if (mode === 'teach' && value.layout === 'article-body' && !permit.article?.layouts?.includes('article-body')) {
+    throw new SearchInterrupted('当前后台不支持分区正文，请更新后再示范')
+  }
+}
+
+function validResult(result: ArticleResponse, current: ArticleResponse, byline?: Preview) {
+  if (result.session !== current.session || !supportedArticle(result.article)) { throw new SearchInterrupted(stale) }
+
+  if (byline && !result.article.blocked && !result.web_check?.byline) {throw new SearchInterrupted(stale)}
+
+  return result.article
+}
+
 export async function inspectArticle(page: LessonPage, recent: SearchResults, mode: ArticleMode,
-  current: ArticleResponse, api: ArticleApi) {
+  current: ArticleResponse, api: ArticleApi, byline?: Preview) {
   const path = articlePath(page, recent)
+
+  if (byline && (byline.path !== path || mode !== 'read')) {throw new SearchInterrupted(stale)}
   const binding = { search: recent.search, revision: current.revision }
   const started = performance.now()
   let changed = false
@@ -223,26 +272,33 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
   page.signal?.addEventListener('abort', cancel, { once: true })
 
   try {
-    const permit = await api('article_begin', { ...binding, path, mode })
+    const permit = byline
+      ? await api('article_byline_begin', { ...binding, path, preview: byline.preview })
+      : await api('article_begin', { ...binding, path, mode })
+
     active = permit.attempt
     checkPermit(permit, mode, current, started)
     check()
     const approved = approvedLayout(mode, path, current, permit)
 
-    const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
-      articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString(), markedPlacement.toString()]
-
-    const value = await page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')')
-      .catch(() => null)
+    if (byline && !/^[a-f0-9]{32}$/.test(permit.challenge ?? '')) {throw new SearchInterrupted(stale)}
+    const value = await sampleArticle(page, path, approved, byline ? permit.challenge : undefined)
 
     check()
 
-    if (!value || !['main', 'article', 'article-body', 'changed'].includes(value.layout)) {
-      throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
-    }
+    validateLayout(value, mode, permit)
 
-    if (mode === 'teach' && value.layout === 'article-body' && !permit.article?.layouts?.includes(value.layout)) {
-      throw new SearchInterrupted('当前后台不支持分区正文，请更新后再示范')
+    if (byline) {
+      const fields = await bylineFields(path, byline, value)
+      check()
+      checkPermit(permit, mode, current, started)
+      const result = await api('article_byline_finish', { ...binding, attempt: active, layout: value.layout, ...fields })
+      active = undefined
+      check()
+
+      validResult(result, current, byline)
+
+      return { result }
     }
 
     validateSample(mode, value.layout, value)
@@ -253,12 +309,12 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     active = undefined
     check()
 
-    if (result.session !== current.session || !supportedArticle(result.article)) { throw new SearchInterrupted(stale) }
+    const article = validResult(result, current)
 
     const candidate: Candidate | undefined = mode === 'teach' && result.candidate
       ? { candidate: result.candidate, path, layout: value.layout } : undefined
 
-    const preview: Preview | undefined = reading && result.preview && !result.article.blocked
+    const preview: Preview | undefined = reading && result.preview && !article.blocked
       ? { preview: result.preview, path, title: value.title, text: value.text } : undefined
 
     return { result, candidate, preview }

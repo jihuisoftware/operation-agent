@@ -1,5 +1,7 @@
 """Synthetic manual reports for the offline article reader, without a platform account."""
+from datetime import UTC, datetime
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from plugins.operations import operator_memory, phone_drafts, platform_discovery, platform_trials
 from plugins.operations.policy import local_day
@@ -29,9 +31,11 @@ def seed(store, origin, path):
     approval = phone_drafts.handle(store, dict(fields, action="trial_prepare"))
     phone_drafts.handle(store, dict(fields, action="trial_read", review=approval["review"]))
     held, = phone_drafts.handle(store, dict(ctx, action="trial_list"))["items"]
-    platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
-                                            url=origin + path, account_id="demo", published_day=day,
-                                            handoff_version=held["handoff"]["version"]))
+    saved = platform_trials.record(store, key, dict(epoch=ctx["epoch"], revision=0, action="release",
+                                                    url=origin + path, account_id="demo", published_day=day,
+                                                    handoff_version=held["handoff"]["version"]))
+    local = datetime.fromisoformat(day).replace(tzinfo=ZoneInfo(saved["publication_timezone"]))
+    return local.astimezone(UTC).isoformat()
 
 
 def verify(store, state):

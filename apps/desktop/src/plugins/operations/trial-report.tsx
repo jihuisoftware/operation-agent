@@ -1,6 +1,7 @@
 import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { bylineText } from './article-byline'
 import type { TrialWebCheck } from './article-reader'
 
 export interface Handoff {
@@ -64,7 +65,9 @@ export function WebCheck({ check }: { check?: TrialWebCheck | null }) {
 
   return <p className="text-sm">
     {result} · <time dateTime={check.observed_at}>{new Date(check.observed_at).toLocaleString('zh-CN')}</time>
-    <span className="block text-xs text-muted-foreground">仅反映当时的公开正文预览，未核验账号和发布日期。</span>
+    <span className="block text-xs text-muted-foreground">
+      {check.byline ? bylineText(check) : '仅反映当时的公开正文预览，未核验账号和发布日期。'}
+    </span>
   </p>
 }
 

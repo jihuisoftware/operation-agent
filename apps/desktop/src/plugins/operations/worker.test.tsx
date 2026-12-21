@@ -1138,7 +1138,17 @@ it.each([
       return { ...saved, attempt: 'read', expires: Date.now() / 1000 + 5, mode: body.mode }
     }
 
-    if (body.action === 'article_finish') { return { ...saved, preview: 'review-this', trial_available: protocol === 2 } }
+    if (body.action === 'article_finish') {
+      return { ...saved, preview: 'review-this', trial_available: protocol === 2, byline_available: protocol === 2 }
+    }
+
+    if (body.action === 'article_byline_begin') {
+      return { ...saved, attempt: 'byline', expires: Date.now() / 1000 + 5, mode: 'read', challenge: 'a'.repeat(32) }
+    }
+
+    if (body.action === 'article_byline_finish') {
+      return { ...saved, web_check: {state:'same', observed_at:'2026-12-21T04:00:00Z', byline:{author:'different',day:'same'}} }
+    }
 
     if (body.action === 'article_compare') {
       return { ...saved, web_check: { state: 'same', observed_at: '2026-12-21T04:00:00Z' } }
@@ -1182,6 +1192,7 @@ it.each([
   await panel.findByText(text)
 
   if (protocol === 2) {
+    expect(panel.getByRole('button', { name: '同时核对公开署名和日期' })).toBeTruthy()
     fireEvent.click(panel.getByRole('button', { name: '与已登记样稿核对' }))
     await panel.findByText(/标题和正文与登记样稿一致/)
     expect(panel.queryByText(text)).toBeNull()
@@ -1192,9 +1203,24 @@ it.each([
     expect(JSON.stringify(comparisons)).not.toContain(text)
     expect(comparisons[0]).not.toHaveProperty('title')
     expect(events.some(event => event.action === 'article_save')).toBe(false)
+    expect(events.some(event => event.action === 'article_byline_begin')).toBe(false)
+    fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
+    await panel.findByText(text)
+    const digest = events.find(event => event.action === 'article_finish')!.digest
+    vi.mocked(guest.executeJavaScript).mockResolvedValueOnce({
+      layout, digest, author: 'd'.repeat(64), published: '2026-01-10T08:00:00Z'
+    })
+    fireEvent.click(panel.getByRole('button', { name: '同时核对公开署名和日期' }))
+    await panel.findByText(/公开署名标识有差异，发布日期一致/)
+    expect(panel.queryByText(text)).toBeNull()
+    expect(JSON.stringify(events)).not.toContain(text)
+    expect(events.filter(e => e.action === 'article_byline_finish')).toEqual([
+      expect.objectContaining({attempt: 'byline', path: articlePath, digest, author: 'd'.repeat(64)})
+    ])
     fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
   } else {
     expect(panel.queryByRole('button', { name: '与已登记样稿核对' })).toBeNull()
+    expect(panel.queryByRole('button', { name: '同时核对公开署名和日期' })).toBeNull()
   }
 
   fireEvent.click(await panel.findByRole('button', { name: '确认公开并加入资料库' }))

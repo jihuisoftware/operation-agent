@@ -16,9 +16,11 @@ STALE = "试运营样稿、登记或读取范围已变化，请重新预览后�
 
 def _reference(draft, receipt):
     # Later metric samples do not change which manuscript and report were checked.
-    return identity(draft.get("title"), draft.get("body"), draft.get("trial_started"),
+    original = identity(draft.get("title"), draft.get("body"), draft.get("trial_started"),
                     receipt.get("content_id"), receipt.get("url"), receipt.get("account_id"),
                     receipt.get("day"), receipt.get("platform"), receipt.get("reported_at"))
+    zone = receipt.get("publication_timezone")
+    return identity(original, zone) if zone else original
 
 
 def display(draft, receipt):
@@ -26,7 +28,10 @@ def display(draft, receipt):
     if (not check or check.get("state") not in ("same", "different")
             or check.get("reference") != _reference(draft, receipt)):
         return None
-    return {key: check[key] for key in ("state", "observed_at")}
+    result = {key: check[key] for key in ("state", "observed_at")}
+    if metadata := check.get("byline"):
+        result["byline"] = {key: metadata[key] for key in ("author", "day")}
+    return result
 
 
 def _matches(db, url):
@@ -80,7 +85,7 @@ def binding(db, url):
     return None
 
 
-def compare(db, url, decision):
+def compare(db, url, decision, *, byline=None):
     target = _target(db, url)
     if not target:
         raise ValueError(STALE)
@@ -89,6 +94,9 @@ def compare(db, url, decision):
         raise ValueError(STALE)
     check = {"state": "same" if expected == decision["digest"] else "different",
              "observed_at": decision["observed"]}
+    if byline is not None:
+        from .trial_byline import verdicts
+        check["byline"] = verdicts(receipt, decision["challenge"], byline)
     receipt["web_check"] = {**check, "reference": reference}
     receipt["revision"] += 1
     db.execute("UPDATE objects SET data=? WHERE id=? AND kind='platform_receipt'",

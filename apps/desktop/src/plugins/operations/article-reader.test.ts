@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { type ArticleMode, type ArticleResponse, inspectArticle } from './article-reader'
+import { type ArticleMode, type ArticleResponse, inspectArticle, type Preview } from './article-reader'
 import type { Guest } from './types'
 
 const origin = 'https://news.example'
@@ -38,7 +38,8 @@ function setup(mode: ArticleMode = 'read', state = current) {
     return { ...state, preview: 'saved' }
   })
 
-  const inspect = () => inspectArticle({ guest, origin, site: 'news', assertCurrent }, recent, mode, state, api)
+  const inspect = (preview?: Preview) =>
+    inspectArticle({ guest, origin, site: 'news', assertCurrent }, recent, mode, state, api, preview)
 
   return { inspect, sample, guest, api, executeJavaScript, assertCurrent }
 }
@@ -69,6 +70,47 @@ function wrapArticle() {
 
   return article
 }
+
+const author = '<a rel="author" href="/profile/shop">咖啡工作室</a>'
+const stamp = '<time itemprop="datePublished" datetime="2026-01-10T23:30:00-07:00">1 月 10 日</time>'
+
+it.each([
+  ['public', author + stamp, true, true],
+  ['conflicting', author + author + stamp + stamp, false, false],
+  ['unmarked nickname', '<span>shop</span>' + stamp, false, true],
+  ['off site', author.replace('/profile/', 'https://other.example/profile/') + stamp, false, true],
+  ['private data', author.replace('shop', '123456') + stamp.replace('-07:00', ''), false, false],
+  ['hidden', '<div hidden>' + author + '</div>' + stamp.replace('<time', '<time hidden'), false, false],
+  ['modified only', author + stamp.replace('datePublished', 'dateModified'), true, false],
+  ['unrelated header', '<header>' + author + stamp + '</header>', false, false],
+  ['unrelated', '<aside>' + author + stamp + '</aside>', false, false]
+] as const)('rechecks %s metadata only after a separate grant and never sends raw author or text', async (_, html, account, day) => {
+  const { inspect, api, executeJavaScript } = setup()
+  document.querySelector('article')!.insertAdjacentHTML('beforeend', html)
+  const result = await inspect()
+  expect(result.preview).toBeDefined()
+  expect(await executeJavaScript.mock.results[0].value).not.toHaveProperty('author')
+  api.mockClear()
+  api.mockImplementation(async action => action === 'article_byline_begin'
+    ? { ...current, mode: 'read', attempt: 'new-attempt', challenge: 'a'.repeat(32), expires:Date.now()/1000+5 }
+    : { ...current, web_check: {state:'same', observed_at:'2026-02-02T00:00:00Z', byline:{author:'unknown',day:'unknown'}} })
+  await inspect(result.preview)
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_byline_begin', 'article_byline_finish'])
+  const fields = api.mock.calls[1][1]
+  expect(fields.author).toEqual(account ? expect.stringMatching(/^[0-9a-f]{64}$/) : '')
+  expect(fields.published).toBe(day ? '2026-01-10T23:30:00-07:00' : '')
+  expect(JSON.stringify([api.mock.calls, await executeJavaScript.mock.results[1].value])).not.toMatch(/shop|咖啡工作室|冲泡|"123456"/)
+})
+
+it('drops a byline response if the page words were replaced after the preview', async () => {
+  const { inspect, api } = setup()
+  const { preview } = await inspect()
+  api.mockClear()
+  api.mockImplementation(async () => ({...current, mode:'read', attempt:'again', challenge:'a'.repeat(32), expires:Date.now()/1000+5}))
+  document.querySelector('p')!.textContent = '这是另外一篇文章，截取的标题相同也不能沿用前一次核对。'
+  await expect(inspect(preview)).rejects.toThrow()
+  expect(api.mock.calls.map(([action]) => action)).toEqual(['article_byline_begin', 'cancel'])
+})
 
 const structured: ArticleResponse = {
   ...current, article: { protocol: 2, rule: { route: 'post', layout: 'article-body' }, passes: 2 }

@@ -1,6 +1,7 @@
 import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { bylineText } from './article-byline'
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
 import { routeOfArticle } from './article-route'
 import type { LessonPage } from './search-lesson-reader'
@@ -19,12 +20,14 @@ interface Props {
 
 const layouts = { article: '主区域内的唯一文章', main: '页面主区域', 'article-body': '文章页头和单独标记的正文区' }
 
+type Comparison = 'text' | 'byline'
+
 interface PreviewProps {
   item: Preview
   busy: boolean
   topic: string
-  comparable: boolean
-  compare: (item: Preview) => void
+  comparable?: Comparison
+  compare: (item: Preview, fields?: boolean) => void
   save: (item: Preview) => void
   discard: () => void
 }
@@ -35,8 +38,12 @@ function ArticlePreview({ item, busy, topic, comparable, compare, save, discard 
     <p className="max-h-36 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
     <p>预览暂留本机 90 秒。确认内容公开且可使用后，保存会占用 1 条采集额度，原文和网址可用于「{topic}」后续分析和模型写稿。</p>
     {comparable && <>
-      <p>本主题有一份样稿登记了这个网址。核对只记录本次预览的文字是否一致和时间，不加入资料库。如需入库请重新预览。</p>
+      <p>本主题有一份样稿登记了这个网址。核对仅记录结果和时间，不加入资料库。如需入库请重新预览。</p>
       <Button disabled={busy} onClick={() => compare(item)} size="sm" variant="outline">与已登记样稿核对</Button>
+      {comparable === 'byline' && <>
+        <p>也可以重新读取当前页，用公开作者链接的标识摘要和带时区的发布时间核对登记信息。不会打开作者主页。</p>
+        <Button disabled={busy} onClick={() => compare(item, true)} size="sm" variant="outline">同时核对公开署名和日期</Button>
+      </>}
     </>}
     <Button disabled={busy} onClick={() => save(item)} size="sm">确认公开并加入资料库</Button>
     <Button disabled={busy} onClick={discard} size="sm" variant="ghost">丢弃预览</Button>
@@ -46,7 +53,7 @@ function ArticlePreview({ item, busy, topic, comparable, compare, save, discard 
 export function ArticleLessonPanel({ busy, current, recent, api, guest, task, topic, update }: Props) {
   const [candidate, setCandidate] = useState<Candidate>()
   const [preview, setPreview] = useState<Preview>()
-  const [comparable, setComparable] = useState(false)
+  const [comparable, setComparable] = useState<Comparison>()
   const [confirm, setConfirm] = useState<'forget' | 'restore'>()
   const state = current.article
 
@@ -84,7 +91,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
       page.assertCurrent()
       setCandidate(result.candidate)
       setPreview(result.preview)
-      setComparable(result.result.trial_available === true)
+      setComparable(result.result.trial_available === true ? result.result.byline_available === true ? 'byline' : 'text' : undefined)
       update(result.result, result.result.article?.blocked ? '停止读取，请重新示范正文。' : '')
     })
   }
@@ -108,25 +115,31 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
     })
   }
 
-  function compare(item: Preview) {
-    if (!recent || !comparable) {return}
+  function compare(item: Preview, fields = false) {
+    if (!recent || !comparable || (fields && comparable !== 'byline')) {return}
 
     void task(async page => {
       setPreview(undefined)
 
       if (articlePath(page, recent) !== item.path) {throw new Error('已离开原文，请重新预览')}
 
-      // Only the capability and path travel back. Saving text needs a separate confirmation.
-      const result = await api('article_compare', {
+      const result = fields ? (await inspectArticle(page, recent, 'read', current, api, item)).result : await api('article_compare', {
         revision: current.revision, search: recent.search, path: item.path, preview: item.preview
       })
 
       page.assertCurrent()
+
+      if (result.article?.blocked) {
+        update(result, '正文版式已变化，核对已停止，请重新示范正文。')
+
+        return
+      }
+
       const state = result.web_check?.state
 
-      if (state !== 'same' && state !== 'different') {throw new Error('核对结果未确认，请在试运营样稿查看')}
+      if (!result.web_check || (state !== 'same' && state !== 'different')) {throw new Error('核对结果未确认，请在试运营样稿查看')}
       const outcome = state === 'same' ? '本次预览的标题和正文与登记样稿一致。' : '本次预览文字与登记样稿有差异，请核对原文，勿重复发布。'
-      update(result, outcome + '未核验发布账号和日期。')
+      update(result, outcome + bylineText(result.web_check))
     })
   }
 
