@@ -6,7 +6,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dualSession, emulator } from './emulator.mjs'
 
-export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix, paired = false, lastSlot = false) {
+export async function phoneArticle(sdk, apk, service, origin, beforeSave, expectedRoute, paired = false, lastSlot = false) {
   const temp = await mkdtemp(path.join(tmpdir(), 'ops-article-'))
   const app = 'org.operations.inbox'
   const first = await emulator(sdk, apk, app, temp)
@@ -15,7 +15,7 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
   const session = peer ? await dualSession(first, peer, temp) : first.session
   const { site, scope } = await service.send({ handshake: true })
   const route = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })
-  const expectedRoute = prefix ? 'ja/post' : 'post'
+  const collection = expectedRoute === 'ja/community/posts'
   let received = 0
   const race = lastSlot ? lastSlotRace(service) : null
   const caller = {
@@ -28,6 +28,7 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
       assert.ok(!JSON.stringify(request.body).includes(serial))
       if (peer) assert.ok(!JSON.stringify(request.body).includes(peer.serial))
       assert.doesNotMatch(JSON.stringify(request.body), /https:|SECRET|\/post\/public/)
+      assert.ok(!JSON.stringify(request.body).includes('/' + expectedRoute + '/public'))
       if (request.body.action === 'receive') {
         assert.equal(request.body.route, expectedRoute)
         received++
@@ -41,9 +42,9 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
     const input = usbRequest({ connectionId: 'local', profile: 'lab', action, ...fields })
     assert.ok(input)
     let result = await session.invoke(caller, input)
-    // Only the extra replay after cleanup can exceed the local burst limit.
-    // retryAfterMs means admission failed before the phone was read.
-    if (race && action === 'article' && received === 6 && result.kind === 'error' && result.retryAfterMs) {
+    // Cross-collection rejection and last-slot cleanup can each add a read.
+    // Only retry an explicit pre-admission rejection, never a missing receipt.
+    if ((collection || race) && action === 'article' && result.kind === 'error' && result.retryAfterMs) {
       assert.match(result.message, /本次未执行/)
       await delay(result.retryAfterMs + 100)
       result = await session.invoke(caller, input)
@@ -59,7 +60,26 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
   const query = kind => adb('exec-out', 'content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/' + kind)
   try {
     await adb('shell', 'wm', 'density', '160')
-    const url = origin + prefix + '/post/public'
+    const url = origin + '/' + expectedRoute + '/public'
+    if (collection) {
+      for (const path of ['/ja/community/posts/edit', '/docs/search', '/ja/private/posts/public', '/ja/community/posts/public?token=SECRET']) {
+        assert.doesNotMatch(await share(origin + path), /SECRET|允许电脑核对公开文章/)
+        assert.equal(await query('article'), 'Row: 0 reference=closed')
+      }
+      assert.ok((await share(origin + '/ja/forum/posts/public')).includes('/ja/forum/posts/public'))
+      await tap('允许电脑核对公开文章')
+      assert.match(await query('article'), /^Row: 0 reference=a3\./)
+      const [device] = (await invoke('list')).devices
+      await invoke('open', { ticket: device.ticket })
+      const mismatch = await session.invoke(caller, usbRequest({ connectionId: 'local', profile: 'lab',
+        action: 'article', ticket: device.ticket, site, scope }))
+      assert.equal(mismatch.kind, 'error')
+      assert.match(mismatch.message, /路径类型/)
+      assert.equal(received, 0)
+      await invoke('close', { ticket: device.ticket })
+      await tap('停止并清空')
+      console.log('a3 rejected navigation, private paths and same ID under another collection, zero receipts')
+    }
     if (peer) {
       if (race) assert.equal(await service.send({ lastSlot: 'prepare' }), 'prepared')
       await peer.adb('shell', 'wm', 'density', '160')
@@ -75,7 +95,7 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
     const invalid = await share(url + '?token=SECRET')
     assert.doesNotMatch(invalid, /SECRET|允许电脑核对公开文章/)
     assert.equal(await query('article'), 'Row: 0 reference=closed')
-    if (prefix) {
+    if (expectedRoute === 'ja/post') {
       const unknown = await share(origin + '/dm/post/public')
       assert.doesNotMatch(unknown, /允许电脑核对公开文章/)
       assert.equal(await query('article'), 'Row: 0 reference=closed')
@@ -99,7 +119,7 @@ export async function phoneArticle(sdk, apk, service, origin, beforeSave, prefix
     assert.equal(await query('current'), 'Row: 0 reference=closed')
     const output = await query('article')
     assert.doesNotMatch(output, /https:|public|SECRET/)
-    assert.match(output, prefix ? /^Row: 0 reference=a2\./ : /^Row: 0 reference=a1\./)
+    assert.match(output, collection ? /^Row: 0 reference=a3\./ : expectedRoute === 'ja/post' ? /^Row: 0 reference=a2\./ : /^Row: 0 reference=a1\./)
     const [choice] = (await invoke('list')).devices
     await invoke('open', { ticket: choice.ticket })
     for (let repeat = 0; repeat < 2; repeat++) {

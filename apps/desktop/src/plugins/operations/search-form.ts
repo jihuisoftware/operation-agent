@@ -1,15 +1,15 @@
-import { sitePrefixes } from './article-route'
+import { directories } from './article-route'
 import type { SearchEntry } from './search-lesson-reader'
 
 export const parameters = ['q', 'query', 'keyword', 'search', 'kw', 's']
 
 // Keep the segments literal, including case and trailing slashes. An opaque
 // directory, account name or encoded separator is never a search namespace.
-function classify(prefixes: string[], path: string) {
+function classify({ languages, sites, collections }: typeof directories, path: string) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.length > 100 || path.includes('//')) { return }
   const parts = path.slice(1).split('/')
 
-  if (prefixes.includes('/' + parts[0])) { parts.shift() }
+  if (languages.includes(parts[0])) { parts.shift() }
 
   const base = parts.join('/')
 
@@ -17,8 +17,6 @@ function classify(prefixes: string[], path: string) {
 
   if (parts.length && (!base || base === 'home')) { return 'home' }
 
-  const sites = ['community', 'forum', 'blog', 'library', 'resources', 'help-center', 'knowledge-base']
-  const collections = ['articles', 'posts', 'notes', 'stories', 'docs', 'guides', 'topics', 'questions', 'discussions', 'tutorials']
   const start = parts.length
 
   if (sites.includes(parts[0])) { parts.shift() }
@@ -33,7 +31,7 @@ function classify(prefixes: string[], path: string) {
   if (['search', 'search/', 'find', 'search/results'].includes(tail)) { return 'collection' }
 }
 
-export const searchRoute = classify.bind(null, sitePrefixes)
+export const searchRoute = classify.bind(null, directories)
 
 export function searchHome(path: string) {
   return Boolean(searchRoute(path))
@@ -125,7 +123,7 @@ function searchForms(field: typeof control, eligible: typeof inputIsPublic, reso
 export type FormScan = (origin: string, current: string) => SearchEntry[] | null
 
 export function searchFormsSource() {
-  const route = '(' + classify.toString() + ').bind(null,' + JSON.stringify(sitePrefixes) + ')'
+  const route = '(' + classify.toString() + ').bind(null,' + JSON.stringify(directories) + ')'
   const args = [control.toString(), inputIsPublic.toString(), formTarget.toString(), route, JSON.stringify(parameters)]
 
   return '(' + searchForms.toString() + ').bind(null,' + args.join(',') + ')'

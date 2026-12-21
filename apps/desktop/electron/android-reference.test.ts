@@ -584,6 +584,25 @@ it.each([
   expect(dispatch.mock.calls.some(([call]) => call.body?.action === 'receive')).toBe(false)
 })
 
+it.each(['ja/community/posts', 'library/guides', 'articles', 'zh-Hant/knowledge-base/discussions'])(
+  'accepts an exact collection route %s only from the new article receipt', async route => {
+    const { state, share, dispatch } = await fixture(true)
+    Object.assign(state, { version: '10', route, expectedRoute: route, articleProtocol: 'a3',
+      address: hash(origin + '/' + route + '/demo') })
+    expect(await share()).toMatchObject({ kind: 'reference', message: expect.stringContaining('已在资料库关联') })
+    expect(dispatch.mock.calls[1][0].body).toMatchObject({ route, address: state.address })
+  })
+
+it.each([
+  ['9', 'a3', 'ja/community/posts'], ['10', 'a2', 'ja/community/posts'], ['10', 'a3', 'ja/post'],
+  ['10', 'a3', 'forum/settings'], ['10', 'a3', 'private/posts'], ['11', 'a3', 'posts']
+])('refuses an incompatible collection receipt %s %s %s', async (version, articleProtocol, route) => {
+  const { state, share, dispatch } = await fixture(true)
+  Object.assign(state, { version, articleProtocol, route, expectedRoute: route })
+  expect((await share()).kind).toBe('error')
+  expect(dispatch.mock.calls.some(([call]) => call.body?.action === 'receive')).toBe(false)
+})
+
 it('requires the second app version for articles and still accepts comment handoff from it', async () => {
   const old = await fixture()
   expect((await old.share()).kind).toBe('error')

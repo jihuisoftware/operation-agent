@@ -1,4 +1,5 @@
 import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { supportsInbox } from './android-inbox-version'
 import { phoneShareApi, shareMessage } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
@@ -48,7 +49,7 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
 
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(initial.app.version)) {
+  if (!supportsInbox(initial.app, 1)) {
     throw new UsbError('请在手机前台打开兼容的「营运收件」，再选择读取本条线索。')
   }
 
@@ -69,8 +70,8 @@ export async function phoneReference(ctx: PhoneAppContext): Promise<UsbReply> {
   const payload = {...first,device:key,version:account.version}
   const compare = Boolean(first.reply_digest)
 
-  if (compare && initial.app.version !== '9') {
-    throw new UsbError('核对实际回复需要第 9 版「营运收件」与配套后台。')
+  if (compare && !supportsInbox(initial.app, 9)) {
+    throw new UsbError('核对实际回复需要第 9 或 10 版「营运收件」与配套后台。')
   }
 
   const check = compare ? await api.reviewReply(payload).catch(() => {

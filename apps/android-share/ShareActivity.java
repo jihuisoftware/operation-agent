@@ -28,10 +28,16 @@ import java.util.regex.Pattern;
 public final class ShareActivity extends Activity {
     private static final Pattern LINK = Pattern.compile(
         "(?:^|\\s)https://www\\.xiaohongshu\\.com/(?:explore|discovery/item)/([A-Za-z0-9_-]{1,80})(?=[?#\\s]|$)");
+    private static final String LOCALE = "(?:(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)/)?";
+    private static final String SITE = "(?:(?:community|forum|blog|library|resources|help-center|knowledge-base)/)?";
+    private static final String TYPE = "(?:article|post|item|note|story|docs|p)";
+    private static final String COLLECTION = "(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)";
+    private static final Pattern LEGACY = Pattern.compile(LOCALE + TYPE);
     private static final Pattern ARTICLE = Pattern.compile(
         "(https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})"
-        + "/((?:(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)/)?"
-        + "(?:article|post|item|note|story|docs|p))/[A-Za-z0-9_-]{1,80}/?");
+        + "/(" + LOCALE + SITE + "(?:" + TYPE + "|" + COLLECTION + "))/"
+        + "(?!(?i:search|find|results|new|create|edit|delete|publish|submit|reply|login|logout|register|pay|checkout|settings|messages)/?$)"
+        + "[A-Za-z0-9_-]{1,80}/?");
     static ShareActivity current;
     private LinearLayout form;
     private EditText account, post, comment, sent;
@@ -206,7 +212,8 @@ public final class ShareActivity extends Activity {
             Matcher match = ARTICLE.matcher(article);
             if (!match.matches()) return;
             String route = match.group(2);
-            display(String.join(".", route.contains("/") ? "a2" : "a1", UUID.randomUUID().toString(),
+            String protocol = LEGACY.matcher(route).matches() ? (route.contains("/") ? "a2" : "a1") : "a3";
+            display(String.join(".", protocol, UUID.randomUUID().toString(),
                 digest(match.group(1)), route, digest(article)));
             return;
         }

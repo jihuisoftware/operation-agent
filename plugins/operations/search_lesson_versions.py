@@ -17,9 +17,9 @@ LOCALES = ("zh", "zh-CN", "zh-TW", "zh-Hans", "zh-Hant", "ja", "ja-JP", "ko", "k
            "en", "en-US", "en-GB", "fr", "de", "es", "pt", "pt-BR", "it")
 # Only complete, literal paths are accepted. Never normalize an arbitrary prefix
 # from a page or template into a trusted destination.
-_SITE = r"(?:community|forum|blog|library|resources|help-center|knowledge-base)"
-_COLLECTION = r"(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)"
-_NAMESPACE = rf"(?:{_SITE}(?:/{_COLLECTION})?|{_COLLECTION})"
+PUBLIC_SITE = r"(?:community|forum|blog|library|resources|help-center|knowledge-base)"
+PUBLIC_COLLECTION = r"(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)"
+_NAMESPACE = rf"(?:{PUBLIC_SITE}(?:/{PUBLIC_COLLECTION})?|{PUBLIC_COLLECTION})"
 _SEARCH = r"(?:search|search/|find|search/results)"
 _SEARCH_PATH = re.compile(r"/(?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
                           + rf"(?:{_SEARCH}|s|results|{_NAMESPACE}/{_SEARCH})")

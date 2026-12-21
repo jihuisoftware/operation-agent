@@ -129,6 +129,16 @@ node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "
 
 第二条使用日语搜索结果区和单独标记的正文区。实际接收分享前，先验证结果区外的推荐链接无法获得正文许可。此用例也可追加 `--last-slot` 演练两个终端争用最后一个名额。
 
+### 栏目文章与双机分享
+
+在两台测试模拟器中安装同一份第 10 版「营运收件」。沿用上面的隔离环境和测试 Python，执行以下命令。
+
+```sh
+node evals/operations_platforms/article.mjs "$ANDROID_HOME/platform-tools/adb" "$INBOX" --dual-phone --collection-articles
+```
+
+离线 Chrome 的社区与论坛都提供同编号的作品。仅社区完成正文教学与入库。手机先拒绝编辑、搜索、私有目录及带查询参数的链接。接着允许核对论坛文章，桌面应在登记前拒绝。最后用两台手机分享同一社区文章，检查两条独立回执、同一来源、重放和单独撤回。只有明确收到限流且本次未执行的响应，脚本才按返回的等待时间再读一次。真实 USB、无线网络、平台账号和真人点击待验。
+
 ### 手机回复登记与网页防重
 
 启动上文两台专用模拟器，分别安装同一份测试收件 APK。本轮使用第 7 版。从项目根目录运行下列命令。

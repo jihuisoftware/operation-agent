@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { ensure, foreground, type PhoneAppContext } from './android-app'
+import { supportsInbox } from './android-inbox-version'
 import { phoneShareApi, shareMessage } from './android-share-api'
 import { UsbError, type UsbReply } from './android-usb-types'
 
@@ -33,15 +34,31 @@ const cancelled = { kind: 'reference' as const, message: '已取消，未登记�
 const unavailable = '请先选中当前主题并验证网站的搜索与正文规则，确认资料采集已开启。'
 
 // Validate both the backend's binding and the independent phone receipt.
-export function articleRoute(value: unknown) {
-  return typeof value === 'string' &&
-    /^(?:(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)\/)?(?:article|post|item|note|story|docs|p)$/.test(value)
+export function articleProtocol(value: unknown) {
+  if (typeof value !== 'string') { return }
+  const parts = value.split('/')
+  const localized = /^(?:zh|zh-CN|zh-TW|zh-Hans|zh-Hant|ja|ja-JP|ko|ko-KR|en|en-US|en-GB|fr|de|es|pt|pt-BR|it)$/.test(parts[0])
+
+  if (localized) { parts.shift() }
+  const site = /^(?:community|forum|blog|library|resources|help-center|knowledge-base)$/.test(parts[0])
+
+  if (site) { parts.shift() }
+
+  if (parts.length !== 1) { return }
+
+  if (/^(?:article|post|item|note|story|docs|p)$/.test(parts[0])) {
+    if (site) { return 'a3' }
+
+    return localized ? 'a2' : 'a1'
+  }
+
+  if (/^(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)$/.test(parts[0])) { return 'a3' }
 }
 
 function valid(value: Binding | null): value is Binding {
   return Boolean(value && typeof value.topic === 'string' && value.topic.length <= 160 &&
     !/[\r\n]/.test(value.topic) && /^https:\/\/[a-z0-9.-]+$/.test(value.origin) &&
-    articleRoute(value.route) && /^[0-9a-f]{64}$/.test(value.binding))
+    articleProtocol(value.route) && /^[0-9a-f]{64}$/.test(value.binding))
 }
 
 export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<UsbReply> {
@@ -51,8 +68,8 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
   if (!dispatch || !confirmArticle) {throw new UsbError(unavailable)}
   const initial = await foreground(ctx)
 
-  if (initial.app.package !== 'org.operations.inbox' || !['2', '3', '4', '5', '6', '7', '8', '9'].includes(initial.app.version)) {
-    throw new UsbError('请把单个公开文章网址分享给第 2 至 9 版「营运收件」，并保持该应用在前台。')
+  if (!supportsInbox(initial.app, 2)) {
+    throw new UsbError('请把单个公开文章网址分享给第 2 至 10 版「营运收件」，并保持该应用在前台。')
   }
 
   const api = phoneShareApi(ctx, dispatch, 'article', { site })
@@ -60,8 +77,14 @@ export async function phoneArticle(ctx: PhoneAppContext, site: string): Promise<
 
   if (!valid(binding)) {throw new UsbError(unavailable)}
 
-  if (binding.route.includes('/') && !['4', '5', '6', '7', '8', '9'].includes(initial.app.version)) {
-    throw new UsbError('带语言目录的文章需要第 4 至 9 版「营运收件」。')
+  const protocol = articleProtocol(binding.route)
+
+  if (protocol === 'a3' && !supportsInbox(initial.app, 10)) {
+    throw new UsbError('栏目文章需要第 10 版「营运收件」。')
+  }
+
+  if (protocol === 'a2' && !supportsInbox(initial.app, 4)) {
+    throw new UsbError('带语言目录的文章需要第 4 至 10 版「营运收件」。')
   }
 
   const review = { phone: phone.name, origin: binding.origin, route: binding.route, topic: binding.topic, digest: initial.app.digest,

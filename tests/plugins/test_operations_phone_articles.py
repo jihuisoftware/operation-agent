@@ -36,22 +36,25 @@ def record(lesson, **values):
             "origin": digest(ORIGIN), "route": "post", "address": digest(ORIGIN + articles.PATH), **values}
 
 
-def test_same_article_number_in_another_language_never_confirms_or_links(lesson):
+@pytest.mark.parametrize("route", ["ja/post", "ja/community/posts", "library/guides", "articles"])
+def test_same_article_number_in_another_language_never_confirms_or_links(lesson, route):
     call, store, _ = articles.setup(lesson)
-    link = articles.search(call, ids=["ja-post_demo", "ja-post_book", "ja-post_tea", "ko-post_book", "post_tea"])
-    path = "/ja/post/demo"
-    for invalid in ("/ko/post/demo", "/post/demo", "/dm/post/demo", "/ja/post/demo?q=token", "/ja/../post/demo"):
+    prefix = route.replace("/", "-") + "_"
+    link = articles.search(call, ids=[prefix + item for item in ("demo", "book", "tea")] + ["ko-post_book", "post_tea"])
+    path = f"/{route}/demo"
+    for invalid in ("/ko/post/demo", "/post/demo", "/dm/post/demo", "/ja/forum/posts/demo",
+                    path + "?token=secret", "/ja/../post/demo", "/library/messages/demo"):
         call("article_begin", **link, mode="teach", path=invalid, code=400)
     candidate = articles.inspect_page(call, link, path)
     saved = call("article_adopt", **link, candidate=candidate["candidate"], path=path, layout="article")
     link["revision"] = saved["revision"]
-    assert saved["article"]["rule"]["route"] == "ja/post"
+    assert saved["article"]["rule"]["route"] == route
     for other in ("/ko/post/book", "/post/tea"):
         call("article_begin", **link, mode="trial", path=other, code=400)
     for item in ("book", "tea"):
-        articles.inspect_page(call, link, "/ja/post/" + item, mode="trial")
+        articles.inspect_page(call, link, f"/{route}/" + item, mode="trial")
     grant = api(lesson, "prepare")
-    assert grant["route"] == "ja/post"
+    assert grant["route"] == route
     body = {"event": str(uuid4()), "binding": grant["binding"], "review": grant["review"], "origin": digest(ORIGIN),
             "address": digest(ORIGIN + path), "device": "c" * 64, "route": grant["route"]}
     api(lesson, "receive", code=400, **{**body, "route": "ko/post"})
@@ -62,6 +65,16 @@ def test_same_article_number_in_another_language_never_confirms_or_links(lesson)
     item = source_library.detail(store, result["source_id"])
     assert item["phone_links"]["shares"] == 1
     assert store.objects("source")[0]["url"] == ORIGIN + path
+
+
+def test_article_collections_keep_long_identifiers_separate_from_navigation_and_actions(lesson):
+    call, *_ = articles.setup(lesson)
+    slug = "a" * 80
+    link = articles.search(call, ids=["zh-Hant-knowledge-base-discussions_" + slug,
+                                     "docs_search", "community-posts_edit", "library-guides_login", "posts_publish"])
+    for invalid in ("/docs/search", "/community/posts/edit", "/library/guides/login", "/posts/publish"):
+        call("article_begin", **link, mode="teach", path=invalid, code=400)
+    assert articles.inspect_page(call, link, "/zh-Hant/knowledge-base/discussions/" + slug)["candidate"]
 
 
 @pytest.mark.parametrize("phone_first", [False, True])

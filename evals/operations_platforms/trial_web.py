@@ -12,7 +12,7 @@ from plugins.operations.policy import local_day
 def seed(store, origin, path):
     assert origin in ("https://article.example", "https://article-body.example", "https://main.example",
                       "https://library.example", "https://classroom.invalid")
-    assert path in ("/post/public", "/ja/post/public", "/post/first")
+    assert path in ("/post/public", "/ja/post/public", "/ja/community/posts/public", "/post/first")
     scope = store.scope
     day = local_day(store.policy()[1])
     ctx = dict(account=scope["account"], epoch=scope["run_epoch"])

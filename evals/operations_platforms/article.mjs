@@ -8,6 +8,7 @@ import { phoneArticle } from './android-lab/article.mjs'
 
 const [sdk, apk] = process.argv.slice(2)
 const paired = process.argv.includes('--dual-phone')
+const collection = process.argv.includes('--collection-articles')
 const region = process.argv.includes('--region-articles')
 const lastSlot = process.argv.includes('--last-slot')
 if (region) assert.ok(paired, 'The mobile region rehearsal uses two emulators')
@@ -27,8 +28,11 @@ const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录
 
 async function exercise(browser, layout, prefix, scope = 'region-list') {
   const origin = 'https://' + layout + '.example'
+  const directory = prefix === '/ja/community/posts'
   const searchPath = prefix + '/find'
-  const detail = prefix + '/post/'
+  const detail = directory ? prefix + '/' : prefix + '/post/'
+  const route = detail.slice(1, -1)
+  const other = directory ? '/ja/forum/posts/public' : '/ko/post/public'
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const seen = []
   const requests = []
@@ -51,7 +55,7 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
       const values = url.searchParams.get('q') === '选集' ? ['demo', 'a', 'b', 'public'] : [url.searchParams.get('q')]
       html = values.map(id => '<li><a href="' + detail + id + '">' + id + '</a></li>').join('')
       html = '<li data-sponsored><a href="' + detail + 'promo">推广</a></li>' + html
-      if (prefix) html += '<li><a href="/ko/post/public">另一语言</a></li>'
+      if (prefix) html += '<li><a href="' + other + '">另一分区</a></li>'
       if (layout === 'article-body') {
         const related = '<ul><li><a href="' + detail + 'extra">推荐文章</a></li></ul>'
         const list = '<ul>' + html + '</ul>'
@@ -62,7 +66,8 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
             '</section><section><h2>ノート</h2>' + list + '</section></section>'
         }[scope]
       }
-    } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === '/ko/post/public') {
+      if (directory) html = '<form><input type="search" name="q"></form>' + html
+    } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === other) {
       const body = '<h1>' + title + '</h1><p>' + text + '</p>'
       html = layout === 'main' ? body : '<article>' + body + '</article>'
       if (layout === 'article-body') {
@@ -98,15 +103,16 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
     const run = async mode => reader.inspectArticle(session, recent, mode, await api('status'), api)
     for (const id of ['demo', 'a', 'b', 'public']) {
       if (prefix && id === 'public') {
-        assert.deepEqual(recent.ids.slice(-2), ['ja-post_public', 'ko-post_public'])
-        await page.getByRole('link', { name: '另一语言' }).click()
+        assert.deepEqual(recent.ids.slice(-2), directory
+          ? ['ja-community-posts_public', 'ja-forum-posts_public'] : ['ja-post_public', 'ko-post_public'])
+        await page.getByRole('link', { name: '另一分区' }).click()
         const count = seen.length
         await assert.rejects(run('read'), /正文路径/)
         assert.equal(seen.length, count)
         await page.goBack()
       }
       if (sdk && id === 'public' && layout === 'article') {
-        await phoneArticle(sdk, apk, service, origin, true, prefix)
+        await phoneArticle(sdk, apk, service, origin, true, route)
         await service.search(rule, '选集')
         recent = service.results()
       }
@@ -202,7 +208,7 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
         if (sdk) {
-          if (layout !== 'article') await phoneArticle(sdk, apk, service, origin, false, prefix, paired, lastSlot)
+          if (layout !== 'article') await phoneArticle(sdk, apk, service, origin, false, route, paired, lastSlot)
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)
@@ -251,7 +257,8 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  if (paired) await exercise(browser, region ? 'article-body' : 'main', '/ja')
+  if (collection) await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
+  else if (paired) await exercise(browser, region ? 'article-body' : 'main', '/ja')
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
     for (const layout of layouts) await exercise(browser, layout, prefix)
@@ -261,6 +268,7 @@ try {
     console.log('heading-list article teaching and related link rejection passed')
     await exercise(browser, 'article-body', '/ja', 'notes-list')
     console.log('notes-list article teaching and cross-category link rejection passed')
+    await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
   }
 } finally {
   await browser.close()

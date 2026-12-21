@@ -1,4 +1,4 @@
-import { articleRoute } from './android-article'
+import { articleProtocol } from './android-article'
 import { parseMetrics } from './android-metrics'
 import type { Run, UsbTransport } from './android-usb-adb'
 import { UsbError } from './android-usb-types'
@@ -37,10 +37,9 @@ export function phoneLessonReader(run: Run) {
     },
     async article(device: UsbTransport, signal: AbortSignal) {
       const value = await text(device, signal, ['content', 'query', '--user', '0', '--uri', 'content://org.operations.inbox.reference/article'], 512)
-      const match = /^Row: 0 reference=(a[12])\.([a-f0-9-]{36})\.([0-9a-f]{64})\.([a-zA-Z/-]{1,15})\.([0-9a-f]{64})$/.exec(value)
+      const match = /^Row: 0 reference=(a[123])\.([a-f0-9-]{36})\.([0-9a-f]{64})\.([a-zA-Z/-]{1,36})\.([0-9a-f]{64})$/.exec(value)
 
-      if (!match || !nonce.test(match[2]) || !articleRoute(match[4]) ||
-        (match[1] === 'a2') !== match[4].includes('/')) {
+      if (!match || !nonce.test(match[2]) || articleProtocol(match[4]) !== match[1]) {
         throw new UsbError('没有可用的文章线索。请在手机上允许核对，并保持营运收件在前台。')
       }
 

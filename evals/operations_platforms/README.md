@@ -38,7 +38,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs
 ```
 
-[正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库。在 Chrome 中验证主区域、普通文章、页头与正文分区三种布局，分别走 `/post/` 和 `/ja/post/`。分区样本的标题在 `article > header > h1`，段落在同一文章中唯一的 `section[itemprop="articleBody"]`，桌面测试另覆盖 `div`。第七轮改用日文纯文字分区标题，验证相邻推荐链接无法获得正文教学许可，结果区文章仍能示范、试跑和确认入库。第八轮在「帖子」和「笔记」两个列表中选择笔记，检查帖子中的链接没有取得正文示范许可。
+[正文演练](article.mjs)将压缩后的桌面读取器连接到独立的 FastAPI 和临时资料库。在 Chrome 中验证主区域、普通文章、页头与正文分区三种布局，分别走 `/post/` 和 `/ja/post/`。分区样本的标题在 `article > header > h1`，段落在同一文章中唯一的 `section[itemprop="articleBody"]`，桌面测试另覆盖 `div`。第七轮改用日文纯文字分区标题，验证相邻推荐链接无法获得正文教学许可，结果区文章仍能示范、试跑和确认入库。第八轮在「帖子」和「笔记」两个列表中选择笔记，检查帖子中的链接没有取得正文示范许可。第九轮从 `/ja/community/posts/find` 的可见搜索表单进入栏目结果。社区与论坛各有一个编号为 `public` 的结果，检查打开论坛链接时不能复用社区正文规则，返回社区后能读取、确认入库并核对试运营记录。
 
 默认离线模式另在准备阶段结束时取消原许可，确认嵌入页只返回了状态。之后在不标记加载状态的页面替换段落，分别于 160、430 毫秒更新文字，检查旧正文被读取的次数为零。核对署名时也延迟替换作者链接和发布时间，要求能核实两项差异，且没有打开作者链接。
 

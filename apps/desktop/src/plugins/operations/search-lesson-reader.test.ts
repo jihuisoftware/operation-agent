@@ -302,6 +302,29 @@ it('keeps empty results in the approved region and freezes if only a page-wide s
   await expect(replaySearch(page, rule, '没有')).rejects.toMatchObject({ reason: 'layout' })
 })
 
+it('keeps collection identity through search and article selection without treating controls as articles', async () => {
+  const page = fixture()
+  const { rule } = await demonstrateSearch(page)
+  const long = 'a'.repeat(80)
+
+  const paths = ['/docs/search', '/community/posts/edit', '/library/guides/login', '/posts/publish',
+    '/admin/posts/demo', '/ja/forum/posts/demo?token=secret', '/ja/forum/posts/demo',
+    '/ja/community/posts/demo', '/library/guides/demo', '/articles/demo', '/zh-Hant/knowledge-base/discussions/' + long]
+
+  page.loadURL.mockImplementationOnce(async url => {
+    page.open(url)
+    document.querySelector('article')!.innerHTML = paths.map(path => '<a href="' + path + '">文章</a>').join('')
+  })
+  const { ids } = await replaySearch(page, rule, '茶')
+  expect(ids).toEqual(['ja-forum-posts_demo', 'ja-community-posts_demo', 'library-guides_demo', 'articles_demo',
+    'zh-Hant-knowledge-base-discussions_' + long])
+  const recent = { ids, search: 'recent' }
+  page.open(page.origin + '/ja/community/posts/demo')
+  expect(articlePath(page, recent)).toBe('/ja/community/posts/demo')
+  page.open(page.origin + '/ko/community/posts/demo')
+  expect(() => articlePath(page, recent)).toThrow()
+})
+
 it('keeps the language and article type bound to each visible link even when the identifier is identical', async () => {
   const page = fixture()
   const { rule } = await demonstrateSearch(page)

@@ -9,7 +9,7 @@ from . import article_sources, phone_control, search_lesson_quality as quality
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
 from .search_lesson_access import client_attempt
-from .search_lesson_versions import LOCALES
+from .search_lesson_versions import LOCALES, PUBLIC_COLLECTION, PUBLIC_SITE
 from .session_authority import revision
 from .web_control import block_reason
 from .workspace_execution import claim_account, release_account
@@ -26,7 +26,9 @@ FIELDS = {
     "article_restore": {"revision"}, "article_forget": {"revision"},
 }
 PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
-                  r"(?:article|post|item|note|story|docs|p))/([a-zA-Z0-9_-]{1,80})/?")
+                  + rf"(?:{PUBLIC_SITE}/)?(?:article|post|item|note|story|p|{PUBLIC_COLLECTION}))/"
+                  + r"([a-zA-Z0-9_-]{1,80})/?")
+CONTROL_NAMES = frozenset("search|find|results|new|create|edit|delete|publish|submit|reply|login|logout|register|pay|checkout|settings|messages".split("|"))
 STALE = "结果、页面或许可已变化，请重新搜索后再确认"
 LAYOUTS = ("article", "main", "article-body")
 
@@ -70,8 +72,9 @@ def _target(lesson, recent, path):
     if not match:
         raise ValueError(STALE)
     route, item = match.groups()
-    # Search IDs cannot contain slashes. The fixed article types contain no
-    # hyphens, so a language prefix stays distinct from an unprefixed type.
+    if item.lower() in CONTROL_NAMES:
+        raise ValueError(STALE)
+    # Keep the exact language and collection in the key, even for identical slugs.
     digest = _hash(lesson, route.replace("/", "-") + "_" + item)
     if digest not in recent["items"]:
         raise ValueError("仅可选择最近一次搜索返回的公开结果")

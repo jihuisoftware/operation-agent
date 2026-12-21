@@ -368,7 +368,7 @@ function resultIds(result: unknown) {
   const sample = result as { layout?: unknown; ids?: unknown }
 
   if (!Array.isArray(sample.ids) || sample.ids.length > 5 ||
-    sample.ids.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) ||
+    sample.ids.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,120}$/.test(id)) ||
     (sample.layout === 'empty') !== (sample.ids.length === 0)) { throw new SearchInterrupted('搜索结果格式异常', 'failed') }
 
   return sample.ids as string[]

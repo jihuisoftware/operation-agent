@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { ensure, foreground, type PhoneAppContext, phoneReview } from './android-app'
+import { supportsInbox } from './android-inbox-version'
 import { checkReplyReceipt, saveReplyReceipt } from './android-reply-receipt'
 import type { Run, UsbTransport } from './android-usb-adb'
 import { type DraftChoice, UsbError, type UsbReply } from './android-usb-types'
 
 const channel = 'content://org.operations.inbox.reference/draft'
-const unavailable = '请在第 5 至 9 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
-const trialSlot = '请用第 7 至 9 版「营运收件」打开稿件预览，点「接收人工试运营样稿」并保持前台。'
-const replySlot = '请在接手手机的第 8 或 9 版「营运收件」打开稿件预览，点「仅预览评论回复」并保持前台。'
+const unavailable = '请在第 5 至 10 版「营运收件」里点「在手机预览电脑稿件」，允许接收一次并保持前台。'
+const trialSlot = '请用第 7 至 10 版「营运收件」打开稿件预览，点「接收人工试运营样稿」并保持前台。'
+const replySlot = '请在接手手机的第 8 至 10 版「营运收件」打开稿件预览，点「仅预览评论回复」并保持前台。'
 
 const transfer = {
-  draft: { hint: unavailable, versions: ['5','6','7','8', '9'], alias: 'draft:preview', prefix: '' },
-  trial: { hint: trialSlot, versions: ['7','8', '9'], alias: 'draft:trial', prefix: 'trial_' },
-  reply: { hint: replySlot, versions: ['8', '9'], alias: 'inbox:xhs:reply', prefix: 'reply_' }
+  draft: { hint: unavailable, minimum: 5, alias: 'draft:preview', prefix: '' },
+  trial: { hint: trialSlot, minimum: 7, alias: 'draft:trial', prefix: 'trial_' },
+  reply: { hint: replySlot, minimum: 8, alias: 'inbox:xhs:reply', prefix: 'reply_' }
 }
 
 type Channel = keyof typeof transfer
@@ -163,7 +164,7 @@ export async function showDraft(ctx: PhoneAppContext, choice: DraftChoice): Prom
   const kind = channelFor(choice)
   const spec = transfer[kind]
 
-  if (first.app.package !== 'org.operations.inbox' || !spec.versions.includes(first.app.version)) { throw new UsbError(spec.hint) }
+  if (!supportsInbox(first.app, spec.minimum)) { throw new UsbError(spec.hint) }
   const initial = await adb.drafts.inspect(device, signal, kind)
 
   const query = new URLSearchParams({ business_id: scope.business, topic_id: scope.topic })

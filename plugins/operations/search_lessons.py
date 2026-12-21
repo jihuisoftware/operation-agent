@@ -161,7 +161,7 @@ def _check_suggestion(body, entry):
 
 def _record(lesson, ids, pending):
     if (not isinstance(ids, list) or len(ids) > 5
-            or any(not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", item) for item in ids)
+            or any(not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}", item) for item in ids)
             or len(set(ids)) != len(ids)):
         raise ValueError("结果标识无效")
     if lesson["passes"] == 2:
