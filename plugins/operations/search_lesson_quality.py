@@ -18,6 +18,9 @@ def complete(lesson, outcome, *, empty=False):
     pending = lesson.pop("pending", {})
     if pending.get("scheduled") and pending["scheduled"] == lesson.get("booking", {}).get("id"):
         lesson["booking"]["state"] = outcome
+        if outcome != "success":
+            from .search_series import clear
+            clear(lesson["booking"])
     mode = pending.get("mode")
     if mode not in MODES:
         # Discovery and attempts admitted before counters existed are unmeasured.

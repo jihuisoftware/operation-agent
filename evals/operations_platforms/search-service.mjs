@@ -90,7 +90,7 @@ export async function lessonService(reader, page) {
   const child = spawn(process.env.HERMES_PYTHON || process.env.__HERMES_TEST_PYTHON || 'python3',
     ['-u', '-c', fixture, page.origin], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
       env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
-      stdio: ['pipe', 'pipe', 'inherit'], timeout: page.origin === 'https://timer.example' ? 150000 : 90000 })
+      stdio: ['pipe', 'pipe', 'inherit'], timeout: page.origin === 'https://timer.example' ? 330000 : 90000 })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   const exited = new Promise(resolve => child.once('close', resolve))
   let revision = 0

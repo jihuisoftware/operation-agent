@@ -7,6 +7,7 @@ import { chromium } from '@playwright/test'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://timer.example'
+const series = process.argv.includes('--series')
 const resolveDir = fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/', import.meta.url))
 const bundle = await build({
   stdin: {contents: `
@@ -61,8 +62,10 @@ try {
       return route.abort()
     }
     requests.push({url:url.href,time:Date.now()})
+    const hits = requests.length < 3 ? ['tea'] : requests.length === 3 ? ['newtea', 'tea'] : ['tea', 'newtea']
     return route.fulfill({contentType:'text/html; charset=utf-8',body:
-      '<form action="/find"><input type="search" name="q"></form><main><article><a href="/post/tea">公开资料</a></article></main>'})
+      '<form action="/find"><input type="search" name="q"></form><main>' +
+      hits.map(id => '<article><a href="/post/' + id + '">公开资料</a></article>').join('') + '</main>'})
   })
   const guest = await context.newPage()
   await guest.goto(origin)
@@ -85,7 +88,7 @@ try {
     assert.equal(path,'/workspaces/search-lesson')
     actions.push(body.action)
     const result=await api.send(body)
-    if(body.action==='schedule_create') approved=result
+    if(['schedule_create','schedule_series'].includes(body.action)) approved=result
     return result
   })
   await panel.exposeFunction('inspect',code=>guest.evaluate(code))
@@ -97,20 +100,27 @@ try {
   await panel.getByLabel('搜索关键词').fill('山茶')
   const settings = (await api.api('status')).timing
   const target = Math.ceil((Date.now()+12000)/60000)*60000
-  const clock = new Intl.DateTimeFormat('sv-SE',{timeZone:settings.zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(target)
-  async function book() {
+  const format = new Intl.DateTimeFormat('sv-SE',{timeZone:settings.zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const clock = format.format(target)
+  async function book(multiple = false) {
     await click('预约今日搜索')
     await panel.getByLabel('预约时间').fill(clock)
+    if (multiple) {
+      for (let i = 1; i < 4; i++) {
+        await click('添加时间')
+        await panel.getByLabel('预约时间 ' + (i + 1)).fill(format.format(target + i * 60000))
+      }
+    }
     await click('核对预约')
     assert.match(await panel.getByRole('dialog').textContent(), /timer.example\/find\?q=山茶/)
-    await click('确认预约一次')
+    await click(multiple ? '确认预约 4 次' : '确认预约一次')
     await panel.getByText(/已预约/).waitFor()
     assert.equal(approved.timing.booking.due*1000,target)
   }
   await book()
   await click('取消预约')
   await panel.getByRole('button',{name:'预约今日搜索'}).waitFor()
-  await book()
+  await book(series)
   const plan=JSON.stringify(await api.send({dailySchedule:true}))
   assert.ok(plan.includes(clock) && plan.includes('预约搜索') && !plan.includes('山茶'))
   while (Date.now()<target-3000) {
@@ -119,13 +129,35 @@ try {
   }
   assert.equal(requests.length,1)
   await panel.getByText('已核对 1 条结果。',{exact:true}).waitFor({timeout:20000})
-  assert.equal(actions.filter(action=>action==='schedule_begin').length,1)
+  const dispatch = series ? 'schedule_next' : 'schedule_begin'
+  assert.equal(actions.filter(action=>action===dispatch).length,1)
   assert.equal(requests.length,2)
   assert.ok(requests[1].time>=target)
   assert.equal(new URL(requests[1].url).searchParams.get('q'),'山茶')
   assert.match(JSON.stringify(await api.send({dailySchedule:true})),/收到 1 条结果/)
+  if (series) {
+    for (let i = 1; i < 4; i++) {
+      const due = target + i * 60000
+      while (Date.now() < due - 3000) {
+        await api.api('status')
+        await wait(Math.min(4000, due - 3000 - Date.now()))
+      }
+      assert.equal(requests.length, i + 1)
+      if (i === 3) {
+        await wait(Math.max(0, due + 2000 - Date.now()))
+        assert.equal(requests.length, 4)
+        break
+      }
+      await panel.getByText('本组新增 ' + (i === 1 ? 1 : 0) + ' 条', {exact:false}).waitFor({timeout:20000})
+      assert.equal(requests.length, i + 2)
+      assert.ok(requests.at(-1).time >= due)
+      assert.equal(new URL(requests.at(-1).url).searchParams.get('q'), '山茶')
+    }
+    assert.equal(actions.filter(action=>action===dispatch).length,3)
+    assert.match(JSON.stringify(await api.send({dailySchedule:true})),/新增 1 条.*没有新增/)
+    console.log('four times approved, three searches, one new ID, reordering did not dispatch the fourth')
+  } else console.log('one cancellation, one scheduled GET after deadline, one result in today’s plan, no article read')
   assert.deepEqual(errors,[])
-  console.log('one cancellation, one scheduled GET after deadline, one result in today’s plan, no article read')
 } catch (error) {
   console.error((await browser.contexts()[0]?.pages().at(-1)?.locator('body').innerText())?.slice(0,500))
   throw error

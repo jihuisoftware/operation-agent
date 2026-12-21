@@ -22,7 +22,7 @@ const rule = { path: '/search', parameter: 'q', layout: 'list' as const }
 const current: ArticleResponse = {
   session: 'fixed', revision: 8,
   article: { protocol: 1, version: 3, rule: { route: 'post', layout: 'main' }, supports_open: true, passes: 2 },
-  article_choices: [{ index: 0, shares: 2, saved: false }]
+  article_choices: [{ index: 0, shares: 2, saved: false, added: true }]
 }
 
 async function fixture(html = link) {
@@ -55,6 +55,7 @@ it('presents the exact link and independently confirms one navigation without re
   render(<ArticleResults api={api} busy={false} current={current} guest={page.guest} recent={recent}
     task={action => action(page)} update={update} />)
   expect(screen.getByText(/手机分享 2 次/)).toBeTruthy()
+  expect(screen.getByText('本组新增')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '打开结果 1' }))
   expect(screen.getByRole('dialog').textContent).toContain(origin + path)
   fireEvent.click(screen.getByRole('button', { name: '取消' }))

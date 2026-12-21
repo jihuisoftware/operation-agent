@@ -38,6 +38,7 @@ export function ArticleResults({ busy, current, guest, recent, api, task, update
     <p>以下结果符合已验证的正文路径。分享和入库记录只核对网址。</p>
     {options.items.map(item => <div className="flex flex-wrap items-center gap-2" key={item.index}>
       <span className="break-all">{item.path}</span>
+      {item.added && <span>本组新增</span>}
       {item.shares ? <span>手机分享 {item.shares} 次</span> : null}
       {item.saved && <span>已入库同址文章</span>}
       <Button disabled={busy} onClick={() => select(item)} size="sm" variant="outline">打开结果 {item.index + 1}</Button>

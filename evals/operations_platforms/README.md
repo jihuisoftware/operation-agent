@@ -5,7 +5,11 @@
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --series
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_series_rollback.py
 ```
+
+`--series` 按真实时钟连续观察四个整分钟。第一轮查到一项，第二轮新增一项，第三轮只对调顺序，第四轮不应发出请求。检查今日计划中的新增数量和停止原因。单独运行[分时预约回退演练](search_series_rollback.py)需要本地 Git 提交 `4bd8b008d8`。两个进程共用临时业务库和实际时钟，旧版尝试按单次预约领取、执行和提交回执，均应拒绝。新版完成两轮且不能重放上一轮凭据。
 
 [前台预约](search-schedule.mjs)在离线 Chrome 中加载真实搜索面板，使用本地控件替身、合成网页和临时业务库。先登记两次不同结果的试跑，再由面板取消一次预约、重新预约。按真实时钟等到下一个至少还有 12 秒的整分钟。到点前不能发起搜索，之后只能发送一次指定关键词的 GET，今日计划显示一条结果，未读取正文或保存资料。无需账号，不发送外部请求。
 

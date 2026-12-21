@@ -37,7 +37,11 @@
 | T19 | [跨端读数](../../tests/plugins/test_operations_metric_samples.py)按身份、口径、窗口和采样时刻去重，同刻冲突排除出均值。[网页采样](../../tests/plugins/test_operations_publication_metrics.py)与[手机分享](../../tests/plugins/test_operations_phone_metrics.py)分别保存。[离线 Chrome 与 Android 11 联测](../../evals/operations_platforms/android-lab/metrics.mjs)同一作品网页 27 条评论、手机文本 31 条，分别保留。缺失、精确零值、重复接收、撤回、失焦和时钟偏差有独立检查。[试验复盘](../../tests/plugins/test_operations_operator_acceptance.py)验证两个 168 小时观察期只重叠一秒也不能产生改排建议。[跨时区与重启验证](../../tests/plugins/test_operations_metric_windows.py)覆盖恰好满期、时刻不全、旧记录缺字段和保留人工选择。[补录与后续建议](../../tests/plugins/test_operations_metric_corrections.py)验证同一作品跨稿件补录、引用超出展示范围、相同时间读数冲突时停用旧周判断，其他账号和口径保持独立。 | 使用合成页面和文本，手机端核对了系统分享，来源未经平台认证。实际平台布局、受限链接、第三方原生 App 自动采样、真实设备时钟与口径仍待验。 |
 | T20 | [解绑与重连](../../apps/desktop/electron/android-wifi.test.ts)覆盖失效扫描、续租、清理摘要、配置隔离以及保留待核对传输和接管。 | 真机撤销系统调试授权、应用重装、旧系统备份恢复及跨电脑验证。 |
 
-## 手动平台的单次前台预约
+## 手动平台的前台预约
+
+开发分支增加[当日分时预约](../../tests/plugins/test_operations_search_series.py)。原窗口确认全部时段，前一轮有有效回执且仍有新增结果时才取得下一个时段的凭据。按本组出现过的作品编号去重，支持识别新增的可打开链接。[窗口测试](../../apps/desktop/src/plugins/operations/search-series.test.tsx)覆盖缺少回执、下一时刻被替换和退出窗口。没有跨日、静默后台或自动入库权限。
+
+离线 Chrome 在真实时钟下确认四个时段。第二轮新增一条，第三轮调换顺序后识别为零新增，第四个时段无搜索请求。[双进程回退](../../evals/operations_platforms/search_series_rollback.py)使用上一个支持单次预约的版本 `4bd8b008d8` 的源码归档。两轮均拒绝旧版领取、三个阶段的许可和最终回执。真实站点列表变化、真机及外部网络仍待验。
 
 开发分支提供[今日预约](../../plugins/operations/search_schedule.py)。仅限启用资料采集的主题、已验证规则和明确指定的一次关键词搜索。[定时与授权测试](../../tests/plugins/test_operations_search_schedule.py)覆盖开始过早、跨分钟、规则或主题变化、撤销后旧确认、窗口重连、两个计时回调同时触发、夏令时切换和派发前复核。只有原窗口保有本次执行凭据。等待期间没有账号占用，今日安排只呈现最近一次预约的时间、状态和数量。
 

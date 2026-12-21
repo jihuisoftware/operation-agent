@@ -6,11 +6,13 @@ from time import time as now
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import web_control
+from . import search_series, web_control
 from .operator_memory import identity
 from .policy import stored_policy
 
 FIELDS = {
+    "schedule_series": {"revision", "keyword", "times", "review"},
+    "schedule_next": {"revision", "keyword", "mode", "ticket", "guard_version"},
     "schedule_create": {"revision", "keyword", "at", "review"},
     "schedule_cancel": {"revision", "id"},
     "schedule_begin": {"revision", "keyword", "mode", "ticket", "guard_version"},
@@ -39,6 +41,7 @@ def public(item, stamp):
             result["state"] = "expired"
         elif item["state"] == "running":
             result["state"] = "unknown"
+    search_series.project(item, result)
     return result
 
 
@@ -53,7 +56,7 @@ def timing(store, db, session, lesson, revision):
     day = local.date().isoformat()
     item = lesson.get("booking", {})
     context = _review(store, db, session, lesson, revision, day)
-    info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"],
+    info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"], series_limit=search_series.MAX_TIMES,
                 slots=policy["times"]["research"], review=identity(context, item.get("id"), item.get("state")))
     if item and item["day"] == day:
         info["booking"] = public(item, stamp)
@@ -82,8 +85,7 @@ def manage(store, db, body, lesson):
         item = lesson.get("booking")
         if not item or item["id"] != body["id"] or item["state"] != "waiting":
             raise ValueError(STALE)
-        item.update(state="cancelled")
-        item.pop("proof", None)
+        stop_waiting(lesson)
         return {}
     info = timing(store, db, body["session"], lesson, body["revision"]).get("timing")
     if not info or body["review"] != info["review"] or web_control.block_reason(db):
@@ -92,12 +94,20 @@ def manage(store, db, body, lesson):
         raise ValueError("已有预约，请先取消或等待结束")
     require_idle(db, (store.scope["id"], body["account"], body["site"]), lesson)
     _input({**body, "mode": "search"}, lesson)
-    due = _due(info, body["at"])
+    if body["action"] == "schedule_series":
+        first, *remaining = search_series.slots(body["times"], info)
+        at, due = first["at"], first["due"]
+    else:
+        at, due, remaining = body["at"], _due(info, body["at"]), []
     ticket = uuid4().hex
     context = _review(store, db, body["session"], lesson, body["revision"], info["day"])
-    lesson["booking"] = dict(id=uuid4().hex, day=info["day"], at=body["at"], due=due, until=due + 60,
-                             state="waiting", session=body["session"], review=context,
-                             proof=identity(ticket, body["keyword"], context, due))
+    item = dict(id=uuid4().hex, day=info["day"], at=at, due=due, until=due + 60,
+                state="waiting", session=body["session"], review=context)
+    if remaining:
+        search_series.initialize(lesson, item, body["keyword"], ticket, remaining)
+    else:
+        item["proof"] = identity(ticket, body["keyword"], context, due)
+    lesson["booking"] = item
     return {"ticket": ticket}
 
 
@@ -117,7 +127,7 @@ def consume(store, db, body, lesson):
     _current(store, db, item, lesson, body["revision"], body["session"])
     if (item["state"] != "waiting" or body["mode"] != "search"
             or not isinstance(body["ticket"], str) or len(body["ticket"]) != 32
-            or item["proof"] != identity(body["ticket"], body["keyword"], item["review"], item["due"])):
+            or not search_series.valid(lesson, item, body)):
         raise ValueError(STALE)
     item.pop("proof")
     item.update(state="running", until=now() + 30)
@@ -132,20 +142,25 @@ def recheck(store, db, body, lesson):
     if item["id"] != pending["scheduled"] or item["state"] != "running":
         raise ValueError(STALE)
     # A downgraded client must not consume a scheduled gate as an ordinary one.
-    pending["next"] = pending["next"].removeprefix("timed_")
+    prefix = "series_" if pending.get("series") else "timed_"
+    if not pending["next"].startswith(prefix):
+        raise ValueError(STALE)
+    pending["next"] = pending["next"].removeprefix(prefix)
 
 
 def protect(lesson):
     pending = lesson.get("pending", {})
-    if pending.get("scheduled") and not pending["next"].startswith("timed_"):
-        pending["next"] = "timed_" + pending["next"]
+    if pending.get("scheduled"):
+        prefix = "series_" if pending.get("series") else "timed_"
+        if not pending["next"].startswith(prefix):
+            pending["next"] = prefix + pending["next"]
 
 
 def stop_waiting(lesson):
     item = lesson.get("booking")
     if item and item["state"] == "waiting":
         item.update(state="cancelled")
-        item.pop("proof", None)
+        search_series.clear(item)
 
 
 def notes(store, db, day):
@@ -157,6 +172,12 @@ def notes(store, db, day):
     for row in rows:
         item = public(json.loads(row[0]), now())
         state = item["state"]
-        label = f"收到 {item['count']} 条结果" if state == "success" else LABELS[state]
-        lines.append(f"预约搜索 · {item['at']} · {label}。")
+        if "completed" in item:
+            parts = search_series.summary(item)
+            if state != "success":
+                parts.insert(len(item["completed"]), item["at"] + " " + LABELS[state])
+            lines.append("分时预约搜索 · " + "。".join(parts) + "。")
+        else:
+            label = f"收到 {item['count']} 条结果" if state == "success" else LABELS[state]
+            lines.append(f"预约搜索 · {item['at']} · {label}。")
     return lines

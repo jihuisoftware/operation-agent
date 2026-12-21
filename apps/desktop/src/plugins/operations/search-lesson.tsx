@@ -349,7 +349,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     setRecent(undefined)
     void task(async (reader, work) => {
       if (planned) {
-        setLesson({ ...lesson, timing: undefined })
+        if (!planned.accept) { setLesson({ ...lesson, timing: undefined }) }
         globalThis.addEventListener('blur', stopScheduled)
       }
 
@@ -359,13 +359,16 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
       try {
         await dispatch(reader, work)
+      } catch (failure) {
+        if (planned?.accept && !work.controller.signal.aborted) { setLesson(undefined) }
+        throw failure
       } finally {
         if (planned) {globalThis.removeEventListener('blur', stopScheduled)}
       }
     })
 
     async function dispatch(reader: LessonPage, work: Work) {
-      const permit = await api(planned ? 'schedule_begin' : 'begin', {
+      const permit = await api(planned?.accept ? 'schedule_next' : planned ? 'schedule_begin' : 'begin', {
         revision, mode, keyword, guard_version: 1, ...(planned && { ticket: planned.ticket })
       })
 
@@ -402,16 +405,17 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
         if (!observation) { return }
         reader.assertCurrent()
-        const result = await api('finish', { revision, attempt, ids: observation.ids, ...(snapshot && { links: snapshot.links }) })
+        const { ticket, ...result } = await api('finish', { revision, attempt, ids: observation.ids, ...(snapshot && { links: snapshot.links }) })
         work.cancel = undefined
         reader.assertCurrent()
+        planned?.accept?.({ ...result, ticket })
 
         if (mode === 'search' && observation.ids.length) {
           setRecent({ search: attempt, ids: [...observation.ids], options: choicesFromSearch(result, observation.ids, snapshot) })
         }
 
         setLesson(result)
-        setWord('')
+        setWord(result.timing?.booking?.state === 'waiting' ? keyword : '')
         setMessage(`已核对 ${observation.ids.length} 条结果。${result.passes === 1 ? '请更换关键词再试一次。' : ''}`)
       } finally {
         work.cancel?.()
@@ -443,9 +447,10 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         </div>
         {lesson.timing && <SearchSchedule api={api} busy={busy} guest={guest} key={lesson.session + ':' + lesson.revision}
           origin={origin} pause={() => pause('unknown')} revision={lesson.revision} rule={lesson.rule} run={run}
-          task={task} timing={lesson.timing} update={timing => {
+          task={task} timing={lesson.timing} update={(timing, keepResults) => {
             setLesson({ ...lesson, timing })
-            setRecent(undefined)
+
+            if (!keepResults) {setRecent(undefined)}
           }} word={word} />}
         <ArticleLessonPanel api={api} busy={locked} current={lesson} guest={guest}
           key={recent?.search} recent={recent} task={task} topic={topic}

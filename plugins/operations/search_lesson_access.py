@@ -103,7 +103,8 @@ def deselect(db, selected):
     if not previous or previous[0] != selected:
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('lesson-selection',?)", (uuid.uuid4().hex,))
         db.execute("""UPDATE search_lessons SET data=json_remove(
-            json_set(data,'$.booking.state','cancelled'),'$.booking.proof')
+            json_set(data,'$.booking.state','cancelled'),'$.booking.proof','$.booking.seen',
+            '$.booking.remaining','$.booking.term')
             WHERE topic!=? AND json_extract(data,'$.booking.state')='waiting'""", (selected,))
 
     rows = db.execute("""SELECT l.topic,l.account,l.site,l.data,a.worker,a.command_id

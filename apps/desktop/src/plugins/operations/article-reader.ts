@@ -47,7 +47,7 @@ export interface SearchResults {
 
 export interface ArticleResponse {
   timing?: SearchTiming
-  article_choices?: { index: number; saved?: boolean; shares?: number }[]
+  article_choices?: { index: number; saved?: boolean; shares?: number; added?: boolean }[]
   opening?: 'check_link' | 'open_link' | 'landed'
   article_history?: ArticleVersion[]
   phase?: SearchPhase

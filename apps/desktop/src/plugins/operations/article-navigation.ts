@@ -9,6 +9,7 @@ export interface ArticleChoice {
   index: number
   shares?: number
   saved?: boolean
+  added?: boolean
 }
 
 export interface OpenOptions {
@@ -45,7 +46,7 @@ export function choicesFromSearch(result: ArticleResponse, ids: string[], snapsh
     const path = '/' + route + '/' + slug + (flag === 'slash' ? '/' : '')
 
     if (articleKey(articleRoutes, path) !== id || sensitiveLessonText(slug, 'keyword') || unsafe.test(slug)) { return }
-    items.push({ path, index, shares: row.shares, saved: row.saved })
+    items.push({ path, index, shares: row.shares, saved: row.saved, ...(row.added === true && {added: true}) })
   }
 
   if (items.length && new Set(items.map(item => item.path)).size === items.length) {
