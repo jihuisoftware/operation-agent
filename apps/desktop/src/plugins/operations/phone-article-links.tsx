@@ -1,6 +1,7 @@
 import { Button, ConfirmDialog, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { PhoneArticleMaterial } from './phone-article-material'
 import type { ManualPlatform } from './workspace-state'
 
 interface PickerProps {
@@ -35,6 +36,7 @@ export function ArticlePicker({ busy, pages, receive }: PickerProps) {
 }
 
 export interface ArticleSummary {
+  supports_reuse?: boolean
   account: string
   topic?: string
   epoch: number
@@ -104,6 +106,7 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
   const [review, setReview] = useState<Review>()
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<Entry | ExpiredSelection>()
+  const [material, setMaterial] = useState<{ ctx: PluginContext; item: Entry }>()
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const { account, count, epoch } = info
@@ -124,6 +127,12 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
 
     return () => { current = false }
   }, [account, count, ctx, epoch, open, revision])
+
+  function closeMaterial(changed: boolean) {
+    setMaterial(undefined)
+
+    if (changed) { refresh() }
+  }
 
   async function withdraw(selection: Entry | ExpiredSelection) {
     setBusy(true)
@@ -159,10 +168,17 @@ export function PhoneArticleLinks({ ctx, info, select, refresh }: Props) {
           {item.state === 'linked' && item.source_id && (
             <Button disabled={busy} onClick={() => select(item.source_id!)} size="sm" variant="link">查看匹配资料</Button>
           )}
+          {info.supports_reuse && item.state === 'linked' && item.source_id && item.route &&
+            <Button aria-label={'核对长期复用 · ' + shareLabel(item)} disabled={busy}
+              onClick={() => setMaterial({ctx, item})} size="sm" variant="outline">核对长期复用</Button>}
           <Button aria-label={item.sequence ? '撤回线索 · ' + shareLabel(item) : undefined}
             disabled={busy} onClick={() => setConfirm(item)} size="sm" variant="ghost">撤回线索</Button>
         </div>
       ))}
+      {open && material?.ctx === ctx && material.item.source_id && review?.items.includes(material.item) &&
+        <PhoneArticleMaterial account={account} close={closeMaterial} ctx={ctx} epoch={epoch}
+          id={material.item.id} key={material.item.id} label={shareLabel(material.item)}
+          source={material.item.source_id} />}
       {confirm && <ConfirmDialog {...withdrawalPrompt(confirm)} dismissOnConfirm
         onClose={() => setConfirm(undefined)} onConfirm={() => void withdraw(confirm)} open />}
     </details>

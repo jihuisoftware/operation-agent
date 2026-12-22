@@ -1,6 +1,7 @@
 """Save a separately approved, bounded public excerpt without fetching a page."""
 import hashlib
 import json
+from urllib.parse import urlsplit
 
 from . import collection_ledger
 from .lesson_privacy import sensitive
@@ -19,6 +20,23 @@ def fingerprint(body):
 
 def source_id(topic, day, url, body):
     return hashlib.sha256(json.dumps([topic, day, url, fingerprint(body)]).encode()).hexdigest()
+
+
+def intact(db, row, source, ready):
+    """Compare the approved edition, not just its address or mutable source fields."""
+    from .recycle_materials import blocked
+    url = source.get("url")
+    prefix = ready["origin"] + "/" + ready["route"] + "/"
+    if (not isinstance(url, str) or not url.startswith(prefix) or hashlib.sha256(url.encode()).hexdigest() != row["address"]
+            or source.get("visibility") != "public" or source.get("revoked") or source.get("truncated")
+            or blocked(db, url)):
+        return False
+    try:
+        expected = source_id(source.get("scope_topic"), source.get("day"), url,
+                             {"path": urlsplit(url).path, "title": source.get("title"), "text": source.get("text")})
+    except ValueError:
+        return False
+    return expected == row["id"]
 
 
 def save(store, db, url, body, version):

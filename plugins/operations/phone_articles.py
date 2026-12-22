@@ -64,8 +64,10 @@ END;
 """ + search_materials.SCHEMA
 BASE = {"action", "account", "epoch"}
 SHARE = {"site", "event", "binding", "device", "origin", "route", "address", "review"}
+MATERIALS = {"review_material": {"id", "source"}, "pin_material": {"id", "source", "review"},
+             "unpin_material": {"id", "source", "review"}}
 EXTRA = {"prepare": {"site"}, "list": set(), "withdraw": {"id"}, "withdraw_expired": {"snapshot"},
-         "receive": SHARE, "receipt": SHARE}
+         "receive": SHARE, "receipt": SHARE, **MATERIALS}
 STALE = "业务、账号或正文规则已变化，请重新核对"
 ERASE = " SET withdrawn=1,device='',address='',binding='',received='',expires=0,source_id=NULL "
 
@@ -263,7 +265,7 @@ def catalog(store, db):
     count = db.execute("""SELECT count(*) FROM directory.phone_article_refs
                          WHERE topic=? AND account=? AND withdrawn=0""", _owner(store, db)).fetchone()[0]
     return {"phone_articles": {"count": count, "account": store.scope["account"], "topic": store.scope["id"],
-                               "epoch": store.scope["run_epoch"]}} if count else {}
+                               "epoch": store.scope["run_epoch"], "supports_reuse": True}} if count else {}
 
 
 def _entries(store, db):
@@ -315,6 +317,40 @@ def _withdraw_expired(store, db, snapshot):
     return {"withdrawn": len(expired)}
 
 
+def _material(store, db, body):
+    from . import article_sources, source_library
+    stale = "手机线索、网站授权或网页资料已变化，请刷新线索后核对原文"
+    row = db.execute("""SELECT r.site,r.binding,r.address,n.route,o.id,o.data
+        FROM directory.phone_article_refs r
+        JOIN directory.phone_article_labels n ON n.id=r.id
+        JOIN directory.approved_web_articles a USING(topic,account,site,address,source_id)
+        JOIN objects o ON o.id=r.source_id AND o.kind='source'
+        WHERE r.topic=? AND r.account=? AND r.id=? AND r.source_id=? AND r.withdrawn=0""",
+        (*_owner(store, db), body["id"], body["source"])).fetchone()
+    if not row:
+        raise ValueError(stale)
+    ready = _prepare(store, db, row["site"])
+    source = json.loads(row["data"])
+    if (row["binding"] != ready["binding"] or row["route"] != ready["route"]
+            or source.get("state") != "read" or not article_sources.intact(db, row, source, ready)):
+        raise ValueError(stale)
+    version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    topic = json.loads(raw)["topic"]
+    state = source_library.reuse_state(db, topic, row["id"])
+
+    def review(pin):
+        return phone_review.stamp(store, db, "article-material", body["id"], row["id"], row["binding"], pin)
+
+    if body["action"] != "review_material":
+        phone_review.require(body, review(state))
+        enabled = body["action"] == "pin_material"
+        if bool(state.get("enabled")) == enabled:
+            raise ValueError("复用状态已变化，请重新核对")
+        state = source_library.reuse_locked(db, row["id"], dict(version=version, enabled=enabled))
+    return dict(id=body["id"], source=row["id"], selected=bool(state.get("enabled")), review=review(state),
+                topic=topic, title=source["title"], excerpt=source["text"][:240], day=source["day"], url=source["url"])
+
+
 def handle(store, body):
     action = body.get("action")
     if (not isinstance(action, str) or action not in EXTRA or body.keys() != BASE | EXTRA[action]
@@ -323,7 +359,9 @@ def handle(store, body):
             or body["account"] != store.scope["account"]):
         raise ValueError(STALE)
     with store.connection() as db:
-        db.execute("BEGIN" if action in ("prepare", "list", "receipt") else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action in ("prepare", "list", "receipt", "review_material") else "BEGIN IMMEDIATE")
+        if action in MATERIALS:
+            return _material(store, db, body)
         if action == "prepare":
             return _prepare(store, db, body["site"])
         if action in ("receive", "receipt"):

@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import { chromium } from '@playwright/test'
 import { lessonService } from './search-service.mjs'
 import { phoneArticle } from './android-lab/article.mjs'
+import { verifyPhoneMaterial } from './phone-material.mjs'
 
 const opening = process.argv[2] === '--article-open'
 const positions = process.argv[2] === '--positions'
@@ -51,6 +52,7 @@ async function verifyOpening(page, session, service, rule, requests) {
     review: grant.review, binding: grant.binding, device: hash('test-phone'), event: randomUUID(),
     address: hash(session.origin + path)}
   assert.equal((await send({phone})).state, 'linked')
+  await verifyPhoneMaterial(page, service, title, text)
   await page.goBack()
   const permit = await api('begin', {mode: 'search', keyword: '选集', guard_version: 1})
   let snapshot
@@ -315,6 +317,7 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
           const linked = await service.send({ linked: saved.source_id })
           assert.equal(linked.shares, 1)
           assert.equal(linked.devices, 1)
+          if (collection && !lastSlot) await verifyPhoneMaterial(page, service, title, text)
           // There is no periodic renderer heartbeat in this fixture. A slow
           // emulator can outlast the web session. Never reuse its old grant.
           const active = await api('status')

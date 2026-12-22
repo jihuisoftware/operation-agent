@@ -1,12 +1,10 @@
 """Recall approved local sources matched during an appointment, never grant a new web read."""
 from datetime import UTC, datetime
 import json
-from urllib.parse import urlsplit
 
 from . import article_sources, phone_review, source_library
 from .operator_memory import identity
 from .policy import local_day
-from .recycle_materials import blocked
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scheduled_source_hits(
@@ -43,22 +41,6 @@ def record(store, db, site, address, binding, booking):
     booking["matched"] = True
 
 
-def _intact(db, row, source, ready):
-    from .phone_articles import _digest
-    url = source.get("url")
-    prefix = ready["origin"] + "/" + ready["route"] + "/"
-    if (not isinstance(url, str) or not url.startswith(prefix) or _digest(url) != row["address"]
-            or source.get("visibility") != "public" or source.get("revoked") or source.get("truncated")
-            or blocked(db, url)):
-        return False
-    try:
-        expected = article_sources.source_id(source.get("scope_topic"), source.get("day"), url,
-            {"path": urlsplit(url).path, "title": source.get("title"), "text": source.get("text")})
-    except ValueError:
-        return False
-    return expected == row["id"]
-
-
 def _matches(store, db, body, booking, ready):
     key = (store.scope["id"], store.scope["account"], body["site"])
     rows = db.execute("""SELECT o.id,o.data,h.address,group_concat(h.at) AS times,
@@ -71,16 +53,14 @@ def _matches(store, db, body, booking, ready):
         GROUP BY h.address ORDER BY min(h.at),h.address""", (*key, booking["batch"], ready["binding"]))
     for row in rows:
         source = json.loads(row["data"])
-        if _intact(db, row, source, ready):
+        if article_sources.intact(db, row, source, ready):
             yield row, source
 
 
 def _list(store, db, body, booking, ready, topic):
     items = []
     for row, source in _matches(store, db, body, booking, ready):
-        pin = db.execute("SELECT data FROM objects WHERE kind='source_pin' AND id=?",
-                         (source_library.pin_key(db, topic, row["id"]),)).fetchone()
-        state = json.loads(pin[0]) if pin else {}
+        state = source_library.reuse_state(db, topic, row["id"])
         times = sorted(row["times"].split(","))
         review = identity(ready["review"], ready["binding"], body["session"], booking["id"], row["id"],
                           times, state, row["shares"])

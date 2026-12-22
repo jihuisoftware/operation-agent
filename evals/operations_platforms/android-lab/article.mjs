@@ -214,7 +214,17 @@ async function checkPair(service, scope, site, invoke, expectedRoute, race) {
   assert.ok(matches[0] && matches[1] && matches[0].id !== matches[1].id)
   assert.deepEqual(await Promise.all([first, second].map(read)), replies)
   assert.deepEqual(await service.send({ linked: rows[0].source_id }).then(value => [value.shares, value.devices]), [2, 2])
+  const edition = { id: matches[0].id, source: matches[0].source_id }
+  const review = !race && expectedRoute === 'ja/community/posts' && await call('review_material', edition)
+  if (review) {
+    assert.equal(review.selected, false)
+    await assert.rejects(call('pin_material', { ...edition, id: matches[1].id, review: review.review }), /重新核对/)
+  }
   assert.equal((await call('withdraw', { id: matches[0].id })).state, 'withdrawn')
+  if (review) {
+    await assert.rejects(call('pin_material', { ...edition, review: review.review }), /线索/)
+    console.log('same source on two Android devices, swapped and withdrawn confirmation rejected')
+  }
   assert.match((await read(first)).message, /已撤回/)
   await invoke('close', { ticket: first })
   assert.deepEqual(await read(second), replies[1])

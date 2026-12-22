@@ -34,6 +34,12 @@ def pin_key(db, topic, identity):
     return "source-pin:" + hashlib.sha256(encoded([canonical, identity]).encode()).hexdigest()
 
 
+def reuse_state(db, topic, identity):
+    row = db.execute("SELECT data FROM objects WHERE kind='source_pin' AND id=?",
+                     (pin_key(db, topic, identity),)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
 def reuse(store, identity, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
