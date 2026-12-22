@@ -254,6 +254,8 @@
 
 ## 源码运行
 
+[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。公开安装包仍为 v0.3.0。
+
 想了解业务交接、每日计划和平台试运营的设计目标，可以查阅[自主运营升级计划](docs/operations-agent-upgrade-plan.md)。
 
 [macOS 本地运行](docs/desktop-development.md#本地开发) · [Windows x64 开发与验证](docs/windows-development.md) · [跨平台打包](docs/desktop-development.md#跨平台测试包) · [Mac 签名与公证](docs/desktop-development.md#打包并分发-macos-应用) · [运行参考](docs/operations-reference.md) · [代码地图](docs/code-map.md) · [贡献指南](CONTRIBUTING.md)
