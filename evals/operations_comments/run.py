@@ -1,4 +1,4 @@
-"""Generate and judge ten proactive comments without performing any interaction."""
+"""Generate and judge proactive comments without performing any interaction."""
 import argparse
 from copy import deepcopy
 import json
@@ -11,6 +11,8 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from evals.operations_comments.metrics import extract_proposal, question_statistics, validate_judgment
 
+CASE_FILES = {"original": "cases.json", "extra": "extra_cases.json"}
+
 JUDGE_INSTRUCTION = """请评估这条主动评论的质量，不要替它改写。只根据候选笔记内容评分；模型生成的评论不能作为事实依据。
 各项 1-5 分：relevance（是否回应笔记重点）、specificity（是否具体）、naturalness（是否自然）、evidence（是否有笔记或已给上下文支持）、non_promotional（是否避免推销和空泛套话）。
 疑问句比例只用于统计，不得仅因评论是疑问句而扣分。问题要有必要且与笔记相关。
@@ -20,12 +22,34 @@ JUDGE_INSTRUCTION = """请评估这条主动评论的质量，不要替它改写
 def _arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path, help="结果目录")
+    parser.add_argument("--suite", choices=["all", *CASE_FILES], default="all",
+                        help="默认运行全部样本，original 仅原题，extra 仅新增题")
     parser.add_argument("--topic", default="生活方式与实用经验")
     parser.add_argument("--audience", default="对生活实用经验感兴趣的读者")
     parser.add_argument("--goal", default="围绕笔记内容真诚交流，提供有针对性的观察，不夸大、不推销")
     parser.add_argument("--style", default="自然、具体、友善")
     parser.add_argument("--brand", default="")
     return parser.parse_args()
+
+
+def _load_cases(suite):
+    files = CASE_FILES.values() if suite == "all" else [CASE_FILES[suite]]
+    cases = []
+    seen = set()
+    for filename in files:
+        rows = json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"{filename} 需要非空的笔记列表")
+        for row in rows:
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(key), str) and row[key].strip() for key in ("id", "title", "text")
+            ):
+                raise ValueError(f"{filename} 的笔记需要有效的 id、title 和 text")
+            if row["id"] in seen:
+                raise ValueError(f"评测笔记 ID 重复：{row['id']}")
+            seen.add(row["id"])
+            cases.append(row)
+    return cases
 
 
 def _configured_policy(store, args):
@@ -114,9 +138,7 @@ def run():
     if jsonl_path.exists() or summary_path.exists():
         raise FileExistsError(f"结果文件已存在，拒绝覆盖：{out}")
 
-    cases = json.loads((Path(__file__).with_name("cases.json")).read_text(encoding="utf-8"))
-    if len(cases) != 10:
-        raise ValueError("主动评论评测必须包含 10 条样本")
+    cases = _load_cases(args.suite)
     from hermes_cli.env_loader import load_hermes_dotenv
 
     load_hermes_dotenv()
@@ -138,6 +160,7 @@ def run():
                     break
 
     summary = {
+        "suite": args.suite,
         "requested_cases": len(cases),
         "completed_cases": len(records),
         "generated_comments": sum(record["comment"] is not None for record in records),

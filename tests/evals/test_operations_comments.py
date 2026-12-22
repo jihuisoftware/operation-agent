@@ -40,8 +40,9 @@ def test_eval_policy_uses_isolated_comment_only_authorization(tmp_path):
     assert DEFAULT["enabled"] is False
 
 
-def test_runner_writes_ten_generation_and_review_records_without_live_models(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("suite", ["all", "original", "extra"])
+def test_runner_writes_selected_generation_and_review_records_without_live_models(
+    tmp_path, monkeypatch, suite
 ):
     from agent.auxiliary_client import _scoped_key_env
 
@@ -74,7 +75,10 @@ def test_runner_writes_ten_generation_and_review_records_without_live_models(
         "plugins.operations.comment_generation.generate_proposals", generate
     )
     monkeypatch.setattr(comment_eval, "_judge", lambda *_args: judgment)
-    monkeypatch.setattr("sys.argv", ["run.py", "--out", str(out)])
+    argv = ["run.py", "--out", str(out)]
+    if suite != "all":
+        argv.extend(["--suite", suite])
+    monkeypatch.setattr("sys.argv", argv)
 
     assert comment_eval.run() == 0
 
@@ -83,12 +87,25 @@ def test_runner_writes_ten_generation_and_review_records_without_live_models(
         for line in (out / "comments.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert len(records) == 10
+    folder = Path(comment_eval.__file__).parent
+    original = json.loads((folder / "cases.json").read_text(encoding="utf-8"))
+    extra = json.loads((folder / "extra_cases.json").read_text(encoding="utf-8"))
+    expected = {"all": original + extra, "original": original, "extra": extra}[suite]
+    assert [record["case"] for record in records] == expected
     assert all(record["comment"] and record["judge"] for record in records)
     assert all(record["human_review"]["scores"] is None for record in records)
-    assert summary["completed_cases"] == 10
-    assert summary["generated_comments"] == summary["judged_comments"] == 10
+    assert summary["suite"] == suite
+    assert summary["requested_cases"] == summary["completed_cases"] == len(expected)
+    assert summary["generated_comments"] == summary["judged_comments"] == len(expected)
     with pytest.raises(FileExistsError, match="拒绝覆盖"):
+        comment_eval.run()
+
+
+def test_duplicate_ids_across_suites_stop_before_model_calls(tmp_path, monkeypatch):
+    monkeypatch.setitem(comment_eval.CASE_FILES, "extra", comment_eval.CASE_FILES["original"])
+    monkeypatch.setattr("sys.argv", ["run.py", "--out", str(tmp_path)])
+    monkeypatch.setattr(comment_eval, "_evaluate_case", lambda *_: pytest.fail("不应生成评论"))
+    with pytest.raises(ValueError, match="ID 重复"):
         comment_eval.run()
 
 
@@ -126,13 +143,13 @@ def test_comment_must_fit_platform_and_reference_confirmed_knowledge(text, ids, 
         assert comment is None and error
 
 
-@pytest.mark.parametrize(("scenario", "exit_code", "skipped", "generation_errors", "judge_errors"), [
-    ("skip", 0, 10, 0, 0),
-    ("invalid_json", 1, 0, 10, 0),
-    ("invalid_judge", 1, 0, 0, 10),
+@pytest.mark.parametrize(("scenario", "exit_code", "outcome"), [
+    ("skip", 0, "skipped_cases"),
+    ("invalid_json", 1, "generation_errors"),
+    ("invalid_judge", 1, "judge_errors"),
 ])
 def test_model_failures_and_skips_use_isolated_usage_ledger(
-    tmp_path, monkeypatch, scenario, exit_code, skipped, generation_errors, judge_errors
+    tmp_path, monkeypatch, scenario, exit_code, outcome
 ):
     from agent import token_ledger
 
@@ -163,10 +180,10 @@ def test_model_failures_and_skips_use_isolated_usage_ledger(
     assert len(usage_paths) == 1 and not next(iter(usage_paths)).exists()
     assert result == exit_code
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert summary["skipped_cases"] == skipped
-    assert summary["generation_errors"] == generation_errors
-    assert summary["judge_errors"] == judge_errors
-    assert len((out / "comments.jsonl").read_text(encoding="utf-8").splitlines()) == 10
+    count = len(comment_eval._load_cases("all"))
+    for field in ("skipped_cases", "generation_errors", "judge_errors"):
+        assert summary[field] == (count if field == outcome else 0)
+    assert len((out / "comments.jsonl").read_text(encoding="utf-8").splitlines()) == count
 
 
 @pytest.mark.parametrize("stage", ["generation", "judge"])
