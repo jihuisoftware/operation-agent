@@ -1,7 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { searchRoute } from './search-form'
+import { requiresForm } from './search-form'
 import { demonstrateSearch, type LessonPage, recheckSearchSample, resultLayouts, type SearchRule, type SearchSections } from './search-lesson-reader'
 import type { Guest } from './types'
 
@@ -30,7 +30,7 @@ export function useSearchSample(guest: Guest) {
   const [sample, updateSample] = useState<Sample>()
   const [offer, setOffer] = useState<SearchSections>()
   const pending = useRef<SearchSections | Sample | undefined>(undefined)
-  const current = offer ?? (sample && searchRoute(sample.rule.path) === 'collection' ? sample : undefined)
+  const current = offer ?? (sample && requiresForm(sample.rule.path) ? sample : undefined)
 
   const discard = useCallback(() => {
     pending.current = undefined

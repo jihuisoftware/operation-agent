@@ -21,6 +21,7 @@ PUBLIC_SITE = r"(?:community|forum|blog|library|resources|help-center|knowledge-
 PUBLIC_COLLECTION = r"(?:articles|posts|notes|stories|docs|guides|topics|questions|discussions|tutorials)"
 _NAMESPACE = rf"(?:{PUBLIC_SITE}(?:/{PUBLIC_COLLECTION})?|{PUBLIC_COLLECTION})"
 _SEARCH = r"(?:search|search/|find|search/results)"
+_HOME_SEARCH = {"/", *(f"/{locale}/" for locale in LOCALES)}
 _SEARCH_PATH = re.compile(r"/(?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
                           + rf"(?:{_SEARCH}|s|results|{_NAMESPACE}/{_SEARCH})")
 SEARCH_LAYOUTS = {
@@ -32,7 +33,9 @@ SEARCH_LAYOUTS = {
 
 def validate_entry(entry):
     if (not isinstance(entry, dict) or entry.keys() != {"path", "parameter"}
-            or not isinstance(entry["path"], str) or not _SEARCH_PATH.fullmatch(entry["path"])
+            or not isinstance(entry["path"], str)
+            or not (_SEARCH_PATH.fullmatch(entry["path"]) or
+                    (entry["path"] in _HOME_SEARCH and entry["parameter"] == "s"))
             or entry["parameter"] not in ("q", "query", "keyword", "search", "kw", "s")):
         raise ValueError("仅支持单参数公开搜索入口")
     return entry
@@ -43,6 +46,8 @@ def validate_rule(rule):
             or not isinstance(rule["layout"], str) or rule["layout"] not in SEARCH_LAYOUTS):
         raise ValueError("仅支持已示范的单参数公开搜索页和明确的结果列表")
     validate_entry({"path": rule["path"], "parameter": rule["parameter"]})
+    if rule["path"] in _HOME_SEARCH and rule["layout"] in ("article", "list"):
+        raise ValueError("首页搜索需要明确标注的搜索结果区")
     return rule
 
 

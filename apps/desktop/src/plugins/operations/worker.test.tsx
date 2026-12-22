@@ -1116,9 +1116,13 @@ it('keeps manual browsing available while waiting for the first ready heartbeat 
   expect(guest.isConnected).toBe(true)
 })
 
-it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the selected topic, validates twice and revokes %s without closing the manual page', async mode => {
-  const collection = mode === 'directory' || mode === 'changed-form'
-  const layout = collection ? 'list' : mode
+it.each([
+  { mode: 'list', path: '/find', parameter: 'q', layout: 'list' },
+  { mode: 'posts-list', path: '/find', parameter: 'q', layout: 'posts-list' },
+  { mode: 'directory', path: '/forum/posts/find', parameter: 'q', layout: 'list', hint: /请保持栏目搜索框可见/ },
+  { mode: 'changed-form', path: '/forum/posts/find', parameter: 'q', layout: 'list', hint: /请保持栏目搜索框可见/ },
+  { mode: 'home-search', path: '/', parameter: 's', layout: 'region-list', hint: /请保持首页搜索框可见/ }
+])('teaches only the selected topic, validates twice and revokes $mode without closing the manual page', async ({ mode, path, parameter, layout, hint }) => {
   const page = { id: 'manual-library', name: '公开书库', url: 'https://books.example/' }
   const selected = { business_id: 'b', topic_id: 'topic2' }
 
@@ -1129,7 +1133,8 @@ it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the s
   }
 
   const origin = 'https://books.example'
-  const rule = { path: collection ? '/forum/posts/find' : '/find', parameter: 'q', layout }
+  const rule = { path, parameter, layout }
+  const destination = origin + rule.path + '?' + rule.parameter + '='
   let passes = 0
   const actions: string[] = []
 
@@ -1161,7 +1166,7 @@ it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the s
   const frame = await screen.findByRole('region', { name: '公开书库页面' })
   await waitFor(() => expect(frame.querySelector('webview')).toBeTruthy())
   const guest = frame.querySelector('webview') as Guest
-  let url = origin + rule.path + '?q=demo'
+  let url = destination + 'demo'
   guest.getURL = () => url
   const observation = () => ({ layout, ids: ['post_' + passes] })
   const grouped = layout === 'posts-list'
@@ -1175,7 +1180,7 @@ it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the s
 
   vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(observation())
 
-  if (collection) {
+  if (hint) {
     vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(mode === 'changed-form' ? { missingEntry: true } : observation())
   }
 
@@ -1204,7 +1209,7 @@ it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the s
 
   const approve = await panel.findByRole('button', { name: '确认步骤' })
 
-  if (collection) { expect(panel.getByText(/请保持栏目搜索框可见/)).toBeTruthy() }
+  if (hint) { expect(panel.getByText(hint)).toBeTruthy() }
   fireEvent.click(approve)
   expect(guest.loadURL).not.toHaveBeenCalled()
 
@@ -1226,14 +1231,14 @@ it.each(['list', 'posts-list', 'directory', 'changed-form'])('teaches only the s
     expect(input.getAttribute('autocomplete')).toBe('off')
     fireEvent.change(input, { target: { value: word } })
     fireEvent.click(panel.getByRole('button', { name: index < 2 ? '允许本次试跑' : '仅搜索一次' }))
-    await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(origin + rule.path + '?q=' + word))
+    await waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith(destination + word))
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''))
   }
 
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
-  expect(actions).toEqual([...Array(grouped ? 5 : collection ? 3 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
+  expect(actions).toEqual([...Array(grouped ? 5 : hint ? 3 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
 })

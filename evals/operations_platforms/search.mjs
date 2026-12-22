@@ -27,7 +27,9 @@ const fixtures = [
   { origin: 'https://topics.example', home: '/ja/community/posts/', path: '/ja/community/posts/find',
     relative: 'find', parameter: 'keyword', layout: 'posts-list', sections: true },
   { origin: 'https://guides.example', home: '/library/', path: '/library/guides/search/results',
-    relative: 'guides/search/results', parameter: 'query', layout: 'heading-article' }
+    relative: 'guides/search/results', parameter: 'query', layout: 'heading-article' },
+  { origin: 'https://index.example', home: '/', path: '/', relative: '/', parameter: 's', layout: 'region-list' },
+  { origin: 'https://digest.example', home: '/ja/', path: '/ja/', relative: '/ja/', parameter: 's', layout: 'heading-article' }
 ]
 
 function html(fixture, keyword) {
@@ -228,7 +230,19 @@ try {
     assert.deepEqual(proposed, { rule: { path, parameter, layout }, count: 1 })
     await page.goto(origin + home)
     await page.getByRole('searchbox').fill('示范')
-    await Promise.all([page.waitForURL(url => url.pathname === path), page.getByRole('button').click()])
+    await Promise.all([page.waitForURL(url => url.pathname === path && url.searchParams.get(parameter) === '示范'),
+      page.getByRole('button').click()])
+    if (home === path) {
+      const before = lists
+      await page.evaluate(() => {
+        const main = document.querySelector('main')
+        window.results = main.innerHTML
+        main.innerHTML = '<article><a href="/post/recommended">推荐阅读</a></article>'
+      })
+      await assert.rejects(reader.demonstrateSearch(session), {reason:'ambiguous'})
+      assert.equal(lists, before)
+      await page.evaluate(() => { document.querySelector('main').innerHTML = window.results })
+    }
     const { rule, count } = await choose(reader.demonstrateSearch(session))
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
@@ -296,7 +310,8 @@ try {
       assert.equal(requests.length - before.requests, phase === 'navigate' ? 0 : 1)
       console.log(layout, 'revoked before', phase, 'GETs:', requests.length - before.requests, 'result reads: 0')
     }
-    active = { ...fixture, layout: layout.includes('-') ? layout.split('-')[1] : layout === 'article' ? 'list' : 'article' }
+    const ungrouped = layout.includes('-') ? layout.split('-')[1] : layout === 'article' ? 'list' : 'article'
+    active = { ...fixture, layout: home === path ? (layout === 'region-list' ? 'region-article' : 'region-list') : ungrouped }
     await assert.rejects(service.search(rule, '手冲'), { reason: 'layout' })
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })

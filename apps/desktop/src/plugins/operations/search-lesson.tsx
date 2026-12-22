@@ -508,6 +508,8 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, disco
     {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{resultLayouts[rule.layout]}中的公开链接，最多 5 条。</p>}
     {rule && searchRoute(rule.path) === 'collection' &&
       <p>请保持栏目搜索框可见。保存和每次搜索时都会核对入口，换页后请返回原栏目。</p>}
+    {rule && searchRoute(rule.path) === 'root' &&
+      <p>请保持首页搜索框可见。只读取明确标注的搜索结果区，保存和每次搜索时都会核对入口。</p>}
     {sample && <>
       <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
       {lesson.rule

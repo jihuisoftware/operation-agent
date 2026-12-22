@@ -3,7 +3,7 @@ import { loadingResults, waitForPage } from './lesson-loading'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
 import { runReadSearch } from './read-search'
-import { formConfirmationSource, formTarget, parameters, searchDestination, searchHome } from './search-form'
+import { formConfirmationSource, formTarget, searchDestination, searchHome, searchRoute } from './search-form'
 import { resultRegionSource } from './search-result-region'
 import type { Guest } from './types'
 
@@ -120,7 +120,8 @@ export function validKeyword(value: string) {
 }
 
 export function validateRule(rule: SearchRule) {
-  if (!rule || !searchDestination(rule.path) || !parameters.includes(rule.parameter) ||
+  if (!rule || !searchDestination(rule.path, rule.parameter) ||
+    (searchRoute(rule.path) === 'root' && ['article', 'list'].includes(rule.layout)) ||
     !Object.keys(resultLayouts).includes(rule.layout) || Object.keys(rule).length !== 3) {
     throw new Error('搜索规则无效，请停用后重新示范')
   }
@@ -137,7 +138,7 @@ export function locationOf(page: LessonPage, home = false) {
   if (home && searchHome(url.pathname) && !url.search) { return url }
   const entries = [...url.searchParams]
 
-  if (!searchDestination(url.pathname) || entries.length !== 1 || !parameters.includes(entries[0][0]) || !validKeyword(entries[0][1])) {
+  if (entries.length !== 1 || !searchDestination(url.pathname, entries[0][0]) || !validKeyword(entries[0][1])) {
     throw new UnexpectedPage('请在平台内搜索普通词语，结果页需使用单个公开搜索参数')
   }
 
@@ -356,7 +357,7 @@ async function observe(page: LessonPage, inspect: boolean, entry: SearchEntry, e
   const args = [JSON.stringify(page.origin), JSON.stringify(url.pathname), inspect, visibleLink.toString(),
     publicContextSource(), JSON.stringify(entry.path), riskSource, visibleResult.toString(),
     `(${articleKey.toString()}).bind(null,${JSON.stringify(articleRoutes)})`,
-    resultRegionSource(), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
+    resultRegionSource(searchRoute(entry.path) === 'root'), `(${resultGroup.toString()}).bind(null,${markedPlacement.toString()})`,
     readLinks.toString(), JSON.stringify(expected), loadingResults.toString(), chooseGroup.toString(), JSON.stringify(offered),
     formConfirmationSource(entry), capture]
 
@@ -374,7 +375,8 @@ async function observe(page: LessonPage, inspect: boolean, entry: SearchEntry, e
 
   if (result.missingEntry) {
     if (inspect && expected && !offered.length) { throw new SearchDrift('target') }
-    throw new SearchInterrupted('请返回对应栏目，让原搜索框出现在画面中，再核对搜索入口')
+    const source = searchRoute(entry.path) === 'root' ? '首页' : '栏目'
+    throw new SearchInterrupted(`请返回对应${source}，让原搜索框出现在画面中，再核对搜索入口`)
   }
 
   if (result.changed) { throw new SearchDrift('layout') }
@@ -561,7 +563,7 @@ async function waitForResults(page: AuthorizedPage, url: URL, valid: () => numbe
 
 export async function navigateSearch<T>(page: AuthorizedPage, entry: SearchEntry, keyword: string,
   recheck: () => Promise<void>, read: () => Promise<T>) {
-  if (!searchDestination(entry.path) || !parameters.includes(entry.parameter) || !validKeyword(keyword)) {
+  if (!searchDestination(entry.path, entry.parameter) || !validKeyword(keyword)) {
     throw new Error('搜索路径或关键词无效')
   }
 

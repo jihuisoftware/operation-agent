@@ -58,7 +58,7 @@ function regionName(node: Element, visible: Visible) {
   return { prefix: implicit ? 'heading-' : 'region-', result, titled: true }
 }
 
-function resultRegion(name: typeof regionName, main: Element, visible: Visible) {
+function resultRegion(name: typeof regionName, requireLabel: boolean, main: Element, visible: Visible) {
   const sections = main.querySelectorAll('section,[role="region"]')
 
   if (sections.length > 64) { return null }
@@ -79,6 +79,8 @@ function resultRegion(name: typeof regionName, main: Element, visible: Visible) 
     match = { root: node, prefix: label.prefix }
   }
 
+  // A homepage may simply ignore the query and show its ordinary feed.
+  if (requireLabel && !match) { return null }
   const scope = match ?? { root: main, prefix: '' }
 
   function namedSections() {
@@ -108,6 +110,6 @@ function resultRegion(name: typeof regionName, main: Element, visible: Visible) 
   return sectionsByName ? { ...scope, sectionsByName } : null
 }
 
-export function resultRegionSource() {
-  return `(${resultRegion.toString()}).bind(null,${regionName.toString()})`
+export function resultRegionSource(requireLabel: boolean) {
+  return `(${resultRegion.toString()}).bind(null,${regionName.toString()},${requireLabel})`
 }

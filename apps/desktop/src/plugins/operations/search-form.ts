@@ -15,7 +15,9 @@ function classify({ languages, sites, collections }: typeof directories, path: s
 
   if (['search', 'search/', 'find', 'search/results', 's', 'results'].includes(base)) { return 'standard' }
 
-  if (parts.length && (!base || base === 'home')) { return 'home' }
+  if (parts.length === 1 && !base) { return 'root' }
+
+  if (base === 'home') { return 'home' }
 
   const start = parts.length
 
@@ -37,10 +39,18 @@ export function searchHome(path: string) {
   return Boolean(searchRoute(path))
 }
 
-export function searchDestination(path: string) {
+export function requiresForm(path: string) {
   const kind = searchRoute(path)
 
-  return kind === 'standard' || kind === 'collection'
+  return kind === 'collection' || kind === 'root'
+}
+
+export function searchDestination(path: string, parameter: string) {
+  const kind = searchRoute(path)
+
+  if (kind === 'root') { return parameter === 's' }
+
+  return (kind === 'standard' || kind === 'collection') && parameters.includes(parameter)
 }
 
 // Resolve only literal actions. URL parsing would collapse dot segments and strip
@@ -99,20 +109,22 @@ function searchForms(field: typeof control, eligible: typeof inputIsPublic, reso
 
   if (forms.length > 8 || document.querySelector('[form]')) { return null }
   const entries: SearchEntry[] = []
-  const collections = new Set<string>()
+  const uniquePaths = new Set<string>()
 
   for (const form of forms) {
     const path = resolve(origin, current, form.getAttribute('action'))
     const kind = route(path)
 
-    if (kind !== 'standard' && kind !== 'collection') { continue }
+    if (!kind || kind === 'home') { continue }
 
     // A second form with hidden fields or an override must not vanish from
     // the evidence when checking the same destination after permission.
-    if (collections.has(path)) { return null }
+    if (uniquePaths.has(path)) { return null }
 
-    if (kind === 'collection') { collections.add(path) }
+    if (kind !== 'standard') { uniquePaths.add(path) }
     const parameter = field(form, eligible)
+
+    if (kind === 'root' && parameter !== 's') { continue }
 
     if (parameter && names.includes(parameter)) { entries.push({ path, parameter }) }
   }
@@ -136,7 +148,7 @@ function confirmEntry(scan: FormScan, expected: SearchEntry, origin: string, pat
 }
 
 export function formConfirmationSource(entry: SearchEntry) {
-  if (searchRoute(entry.path) !== 'collection') { return 'null' }
+  if (!requiresForm(entry.path)) { return 'null' }
   const target = { path: entry.path, parameter: entry.parameter }
 
   return '(' + confirmEntry.toString() + ').bind(null,' + searchFormsSource() + ',' + JSON.stringify(target) + ')'

@@ -85,6 +85,27 @@ def test_collection_rules_bind_the_full_public_directory_through_probe_and_resto
     assert restored["passes"] == 0 and restored["rule"] == rule
 
 
+@pytest.mark.parametrize("path", ["/", "/ja/", "/zh-CN/"])
+def test_home_search_requires_the_single_search_field_and_explicit_results_even_after_restore(lesson, path):
+    call, *_ = lesson
+    entry = {"path": path, "parameter": "s"}
+    rule = {**entry, "layout": "region-list"}
+    for invalid in ({**entry, "parameter": "q"}, {"path": "/home", "parameter": "s"},
+                    {"path": "/account/", "parameter": "s"}, {"path": "/ja", "parameter": "s"}):
+        call("probe", revision=0, keyword="普通词", entry=invalid, code=400)
+        call("save", revision=0, rule={**invalid, "layout": "region-list"}, code=400)
+    for layout in ("article", "list"):
+        call("save", revision=0, rule={**entry, "layout": layout}, code=400)
+    permit = call("probe", revision=0, keyword="普通词", entry=entry)
+    reply = dict(revision=0, attempt=permit["attempt"], count=1)
+    call("suggest", **reply, rule={**entry, "layout": "list"}, code=400)
+    assert call("suggest", **reply, rule=rule)["suggestion"]["rule"] == rule
+    saved = _verify(call, call("save", revision=0, rule=rule))
+    changed = call("replace", revision=saved["revision"], rule=RULE)
+    restored = call("restore", revision=changed["revision"], version=1)
+    assert restored["rule"] == rule and restored["passes"] == 0
+
+
 def test_public_directory_never_interprets_an_unknown_segment_as_a_search_permission(lesson):
     call, *_ = lesson
     for path in ("/forum/login/search", "/payment/search", "/en/account/search", "/forum/send",

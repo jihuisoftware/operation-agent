@@ -50,6 +50,46 @@ const scoped = '/ja/community/posts/find'
 const scopedForm = search.replace('/search', scoped)
 const scopedRule = { path: scoped, parameter: 'q', layout: 'article' as const }
 
+const homeForm = '<form role="search"><input name="s" value="private"></form>'
+const homeResults = '<main><section aria-label="搜索结果"><ul><li><a href="/post/a">示例</a></li></ul></section></main>'
+
+it.each(['/', '/ja/', '/zh-CN/'])('rechecks an explicit home search before replaying %s', async path => {
+  const page = fixture(homeForm)
+  vi.stubGlobal('location', new URL(origin + path))
+  const read = vi.spyOn(HTMLInputElement.prototype, 'value', 'get')
+  const scan = await discoverEntries(page)
+  expect(scan.entries).toEqual([{ path, parameter: 's' }])
+  page.loadURL.mockImplementation(async url => {
+    vi.stubGlobal('location', new URL(url))
+    document.body.innerHTML = homeForm + homeResults
+  })
+  const {rule} = await probeEntry(page, scan, scan.entries[0], '选书')
+  expect(rule).toEqual({path, parameter:'s', layout:'region-list'})
+  expect((await replaySearch(page, rule, '历史')).ids).toEqual(['post_a'])
+  expect(page.loadURL).toHaveBeenLastCalledWith(origin + path + '?s=' + encodeURIComponent('历史'))
+  expect(read).not.toHaveBeenCalled()
+  document.querySelector('form')!.insertAdjacentHTML('beforeend', '<input type="hidden" name="token">')
+  await expect(replaySearch(page, rule, '下一本')).rejects.toThrow()
+  expect(page.loadURL).toHaveBeenCalledTimes(2)
+})
+
+it('ignores unlabelled home recommendations even at a search address', async () => {
+  const page = fixture(homeForm + results)
+  vi.stubGlobal('location', new URL(origin + '/?s=book'))
+  const link = vi.spyOn(document.querySelector('a')!, 'getAttribute')
+  await expect(demonstrateSearch(page)).rejects.toThrow()
+  expect(link).not.toHaveBeenCalledWith('href')
+  expect(page.loadURL).not.toHaveBeenCalled()
+})
+
+it.each([homeForm.replace('name="s"', 'name="q"'), homeForm + '<form method="post"></form>',
+  homeForm.replace('role="search"', 'action="/account/" role="search"')])(
+  'does not offer ambiguous or unrelated home forms %#', async markup => {
+    const page = fixture(markup)
+    await expect(discoverEntries(page)).rejects.toThrow()
+    expect(page.loadURL).not.toHaveBeenCalled()
+  })
+
 it.each([
   ['/ja/community/posts/', 'find', scoped],
   ['/forum/', 'search', '/forum/search'],

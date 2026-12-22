@@ -1,5 +1,5 @@
 import { type PublicContext, publicContextSource } from './lesson-privacy'
-import { type FormScan, parameters, searchDestination, searchFormsSource, searchHome } from './search-form'
+import { type FormScan, searchDestination, searchFormsSource, searchHome } from './search-form'
 import {
   type AuthorizedPage, demonstrateSearch, type LessonPage, locationOf, navigateSearch,
   type SearchEntry, validKeyword
@@ -28,8 +28,8 @@ function validated(value: unknown): SearchEntry[] {
   const accepted: SearchEntry[] = []
 
   for (const entry of value) {
-    if (!entry || Object.keys(entry).length !== 2 || !searchDestination(entry.path) ||
-      !parameters.includes(entry.parameter) || accepted.some(item => sameEntry(item, entry))) {
+    if (!entry || Object.keys(entry).length !== 2 || !searchDestination(entry.path, entry.parameter) ||
+      accepted.some(item => sameEntry(item, entry))) {
       throw new Error('搜索入口重复或无法确认，请手动示范')
     }
 
