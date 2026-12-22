@@ -1,10 +1,17 @@
 import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import type { ArticleApi, ArticleLesson, ArticleResponse, ArticleRule, ArticleVersion } from './article-reader'
+import type { ArticleApi, ArticleLesson, ArticleResponse, ArticleRule, ArticleVersion, Layout } from './article-reader'
 import type { LessonPage } from './search-lesson-reader'
 
-export const layouts = { article: '主区域内的唯一文章', main: '页面主区域', 'article-body': '文章页头和单独标记的正文区' }
+export const layouts: Record<Layout, string> = {
+  article: '主区域内的唯一文章', main: '页面主区域', 'article-body': '文章页头和单独标记的正文区',
+  'article-header': '文章页头和文章内的直属段落',
+  'article-title-body': '文章标题和单独标记的正文区',
+  'main-header': '主区域页头和主区域内的直属段落',
+  'main-title-body': '主区域标题和单独标记的正文区',
+  'main-header-body': '主区域页头和单独标记的正文区'
+}
 
 interface Props {
   api: ArticleApi

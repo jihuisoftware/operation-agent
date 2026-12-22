@@ -33,7 +33,12 @@ PATH = re.compile(r"/((?:(?:" + "|".join(map(re.escape, LOCALES)) + r")/)?"
                   + r"([a-zA-Z0-9_-]{1,80})/?")
 CONTROL_NAMES = frozenset("search|find|results|new|create|edit|delete|publish|submit|reply|login|logout|register|pay|checkout|settings|messages".split("|"))
 STALE = "结果、页面或许可已变化，请重新搜索后再确认"
-LAYOUTS = ("article", "main", "article-body")
+LAYOUT_PROTOCOLS = {
+    "article": 1, "main": 1, "article-body": 2,
+    "article-header": 3, "article-title-body": 3,
+    "main-header": 3, "main-title-body": 3, "main-header-body": 3,
+}
+LAYOUTS = tuple(LAYOUT_PROTOCOLS)
 
 
 def _hash(lesson, value):
@@ -65,8 +70,8 @@ def view(lesson):
     if not lesson.get("rule") or lesson.get("passes") != 2:
         return {}
     article = lesson.get("article", {})
-    # A protocol-1 renderer would misreport a marked body as layout drift.
-    protocol = 2 if article.get("rule", {}).get("layout") == "article-body" else 1
+    # Earlier renderers must not mistake an unsupported combination for drift.
+    protocol = LAYOUT_PROTOCOLS.get(article["rule"]["layout"], 0) if article.get("rule") else 1
     return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True,
                         "supports_history": True, "supports_open": True, **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous", "restored_from", "verified_at") if key in article}}}

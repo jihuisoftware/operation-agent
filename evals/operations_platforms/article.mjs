@@ -8,7 +8,8 @@ import { lessonService } from './search-service.mjs'
 import { phoneArticle } from './android-lab/article.mjs'
 
 const opening = process.argv[2] === '--article-open'
-const [sdk, apk] = opening ? [] : process.argv.slice(2)
+const positions = process.argv[2] === '--positions'
+const [sdk, apk] = opening || positions ? [] : process.argv.slice(2)
 const paired = process.argv.includes('--dual-phone')
 const collection = process.argv.includes('--collection-articles')
 const region = process.argv.includes('--region-articles')
@@ -27,6 +28,17 @@ const bundle = await build({
 const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const title = '演练文章'
 const text = '演练资料仅在本地使用，先温杯再加入茶叶，记录不同水温与浸泡时间。'
+const heading = '<h1>' + title + '</h1>'
+const header = '<header>' + heading + '</header>'
+const paragraph = '<p>' + text + '</p>'
+const marked = '<div itemprop="articleBody">' + paragraph + '</div>'
+const variants = {
+  'article-header': '<article>' + header + paragraph + '</article>',
+  'article-title-body': '<article>' + heading + marked + '</article>',
+  'main-header': header + paragraph,
+  'main-title-body': heading + marked,
+  'main-header-body': header + marked
+}
 
 async function verifyOpening(page, session, service, rule, requests) {
   const { api, send } = service
@@ -161,12 +173,10 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
       }
       if (directory) html = '<form><input type="search" name="q"></form>' + html
     } else if (['demo', 'a', 'b', 'public'].some(id => detail + id === url.pathname) || url.pathname === other) {
-      const body = '<h1>' + title + '</h1><p>' + text + '</p>'
-      html = layout === 'main' ? body : '<article>' + body + '</article>'
-      if (layout === 'article-body') {
-        html = '<article><header><h1>' + title + '</h1></header><section itemprop="articleBody"><p>' +
-          text + '</p></section></article>'
-      }
+      html = {
+        ...variants, main: heading + paragraph, article: '<article>' + heading + paragraph + '</article>',
+        'article-body': '<article>' + header + '<section itemprop="articleBody">' + paragraph + '</section></article>'
+      }[layout]
     } else return route.abort()
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><main>' + html + '</main>' })
   })
@@ -260,7 +270,7 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
           await page.evaluate(value => { document.querySelector('p').textContent = value }, text)
           for (const state of ['same', 'different', 'unknown', 'same']) {
             await page.evaluate(({ state, midnight }) => {
-              const container = document.querySelector('article > header') ?? document.querySelector('article') ?? document.querySelector('main')
+              const container = document.querySelector('article > header,main > header') ?? document.querySelector('article') ?? document.querySelector('main')
               container.querySelectorAll('a,time').forEach(node => node.remove())
               const author = document.createElement('a')
               author.rel = 'author'
@@ -323,8 +333,10 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
           await assert.rejects(run('read'), /敏感/)
           assert.equal(seen.at(-1), null)
         }
-        await page.evaluate(() => { document.querySelector('main').innerHTML = '<section>页面更新</section>' })
+        const changed = positions ? variants[layout.endsWith('body') ? 'main-header' : 'main-header-body'] : '<section>页面更新</section>'
+        await page.evaluate(html => { document.querySelector('main').innerHTML = html }, changed)
         sample = await run('read')
+        assert.deepEqual(seen.at(-1), { layout: 'changed' })
         assert.equal(sample.result.article.blocked, true)
         assert.equal(sample.preview, undefined)
         assert.equal(sample.result.passes, 2)
@@ -351,13 +363,17 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  if (opening || collection) await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
+  if (positions) {
+    for (const layout of Object.keys(variants)) {
+      for (const prefix of ['', '/ja']) await exercise(browser, layout, prefix)
+    }
+  } else if (opening || collection) await exercise(browser, 'article-body', '/ja/community/posts', 'notes-list')
   else if (paired) await exercise(browser, region ? 'article-body' : 'main', '/ja')
   else for (const prefix of (sdk && !process.argv.includes('--localized') ? [''] : ['', '/ja'])) {
     const layouts = sdk ? ['article', 'main'] : ['article', 'main', 'article-body']
     for (const layout of layouts) await exercise(browser, layout, prefix)
   }
-  if (!sdk && !opening) {
+  if (!sdk && !opening && !positions) {
     await exercise(browser, 'article-body', '/ja', 'heading-list')
     console.log('heading-list article teaching and related link rejection passed')
     await exercise(browser, 'article-body', '/ja', 'notes-list')

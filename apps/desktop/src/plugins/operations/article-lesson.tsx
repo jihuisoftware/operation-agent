@@ -78,7 +78,11 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
     return () => clearTimeout(timeout)
   }, [preview, candidate])
 
-  if (!supportedArticle(state)) {return null}
+  if (!state) {return null}
+
+  if (!supportedArticle(state)) {
+    return <p role="status">当前桌面和后台无法共同识别此正文版式。请换用配套版本后再核对，原规则仍保留。</p>
+  }
 
   function inspect(mode: ArticleMode) {
     if (!recent) {return}

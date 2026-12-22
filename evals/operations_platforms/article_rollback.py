@@ -16,6 +16,7 @@ from upgrade_articles import ORIGIN, PATH, learn
 from upgrade_probe import offline
 
 PREVIEW = "c434aef98d4133d78c41224ec47c1657a7671686"
+BEFORE_POSITIONS = "13b077351c94604c590e6269f52b393208c4fe1c"
 
 
 def seed(store):
@@ -227,12 +228,50 @@ def scheduled(current, legacy, fresh):
     return dict(ctx, search=permit["attempt"])
 
 
-def run(root, app, check_schedule):
+def position_changes(current, legacy):
+    fixture = current("seed")
+    ctx = fixture["context"]
+    layout = "main-header-body"
+    for mode, path in (("teach", PATH), ("trial", "/post/middle"), ("trial", "/post/last")):
+        ready = current("article_begin", **ctx, mode=mode, path=path, guard_version=1)
+        ticket = ready["attempt"]
+        grant = current("article_observe", **ctx, attempt=ticket, path=path)
+        enforce(grant["phase"] == "observe", "未复核原页面")
+        result = current("article_finish", **ctx, attempt=ticket, layout=layout, digest="")
+        ctx["revision"] = result["revision"]
+        if mode == "teach":
+            adopted = current("article_adopt", **ctx, candidate=result["candidate"], path=path, layout=layout)
+            ctx["revision"] = adopted["revision"]
+    enforce(result["article"]["protocol"] == 3 and result["article"]["passes"] == 2, "新版式未完成验证")
+    scope = {key: ctx[key] for key in ("site", "account", "epoch", "worker")}
+    old = legacy("status", **scope)["article"]
+    enforce(old["rule"]["layout"] == layout and layout not in old["layouts"] and old["protocol"] != 3,
+            "旧后台错误声明支持新版式")
+    manage = dict(scope, session=ctx["session"], revision=ctx["revision"])
+    rollback = legacy("article_revert", **manage, version=1)
+    enforce(rollback["article"]["passes"] == 0 and rollback["article"]["rule"]["layout"] == "article",
+            "旧版回退未清空进度")
+    manage["revision"] = rollback["revision"]
+    enforce("rejected" in legacy("article_revert", **manage, version=2), "旧版错误恢复不支持的步骤")
+    restored = current("article_revert", **manage, version=2)
+    rule = restored["article"]
+    enforce(rule["protocol"] == 3 and rule["rule"]["layout"] == layout and rule["passes"] == 0,
+            "新版未恢复原步骤或错误恢复了授权")
+    ctx["revision"] = restored["revision"]
+    enforce("rejected" in current("article_begin", **ctx, mode="read", path=PATH), "错误复用旧页面")
+    enforce(current("audit") == dict(sources=0, charges=0, checked=False), "回退期间产生了保存或核对")
+    print("protocol 3 preserved across rollback, unsupported restore rejected, zero passes, no stale read")
+
+
+def run(root, app, check_schedule, positions):
     env = isolated_profile(root)
     active = interpreter(None, None, env)
-    prior = interpreter(app, PREVIEW, env) if app else archived_plugin(root, active, PREVIEW)
+    commit = BEFORE_POSITIONS if positions else PREVIEW
+    prior = interpreter(app, commit, env) if app else archived_plugin(root, active, commit)
     # Start both interpreters before the five-second lease. Never extend the deadline or fake the clock.
     with client(root, active) as current, client(root, prior) as legacy:
+        if positions:
+            return position_changes(current, legacy)
         fresh = exercise(current, legacy)
         if check_schedule:
             fresh = scheduled(current, legacy, fresh)
@@ -243,11 +282,13 @@ def run(root, app, check_schedule):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--legacy-app", type=Path)
-    parser.add_argument("--scheduled", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scheduled", action="store_true")
+    mode.add_argument("--positions", action="store_true", help="Round-trip the new article layouts via 13b077351c")
     parser.add_argument("--reader", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.reader:
         reader(args.reader)
     else:
         with TemporaryDirectory(prefix="operations-article-rollback-") as folder:
-            run(Path(folder).resolve(), args.legacy_app, args.scheduled)
+            run(Path(folder).resolve(), args.legacy_app, args.scheduled, args.positions)

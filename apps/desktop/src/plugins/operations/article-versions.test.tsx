@@ -46,6 +46,20 @@ function setup() {
   return { guest, api, update, panel, restored }
 }
 
+it('explains a saved layout requiring a newer backend without offering unsupported actions', () => {
+  const { panel, api, guest } = setup()
+  const rule = { route: 'post', layout: 'main-header-body' as const }
+  const state = { ...current.article, rule }
+  const view = render(panel({ ...current, article: state }))
+
+  expect(screen.getByRole('status').textContent).toContain('正文版式')
+  expect(screen.queryByRole('button')).toBeNull()
+  view.rerender(panel({ ...current, article: { ...state, protocol: 3, layouts: [rule.layout] } }))
+  expect(screen.getByText(/主区域页头和单独标记的正文区/)).toBeTruthy()
+  expect(api).not.toHaveBeenCalled()
+  expect(guest.executeJavaScript).not.toHaveBeenCalled()
+})
+
 it('compares earlier layouts and requires an explicit version choice without reading a page', async () => {
   const { panel, guest, update, api, restored } = setup()
   const view = render(panel(current))

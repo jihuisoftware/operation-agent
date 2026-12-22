@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { type ArticleMode, type ArticleResponse, inspectArticle, type Preview } from './article-reader'
+import { type ArticleMode, type ArticleResponse, inspectArticle, type Preview, supportedArticle } from './article-reader'
 import type { Guest } from './types'
 
 const origin = 'https://news.example'
@@ -162,6 +162,63 @@ it('drops a byline response if the page words were replaced after the preview', 
 const structured: ArticleResponse = {
   ...current, article: { protocol: 2, rule: { route: 'post', layout: 'article-body' }, passes: 2 }
 }
+
+const variants = ['article-header', 'article-title-body', 'main-header', 'main-title-body', 'main-header-body'] as const
+
+function positionBlocks(layout: typeof variants[number]) {
+  const article = wrapArticle()
+
+  if (!layout.includes('header')) { article.querySelector('header')!.replaceWith(article.querySelector('h1')!) }
+
+  if (!layout.endsWith('body')) { article.querySelector('div')!.replaceWith(article.querySelector('p')!) }
+
+  if (layout.startsWith('main')) { article.replaceWith(...article.children) }
+}
+
+it.each(variants)('learns %s without exporting text until the matching new layout is verified', async layout => {
+  const state = { ...current, article: { protocol: 3, rule: { route: 'post', layout }, passes: 2, layouts: [layout] } }
+  expect(supportedArticle({ ...state.article, protocol: 2 })).toBe(false)
+  const demo = setup('teach', { ...current, article: { protocol: 1, layouts: [layout] } })
+  positionBlocks(layout)
+  await demo.inspect()
+  expect(demo.sample).not.toHaveBeenCalled()
+  expect(demo.api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout, digest: '' }))
+  const read = setup('read', state)
+  positionBlocks(layout)
+  expect((await read.inspect()).preview?.text).toContain('浸泡时间')
+  expect(read.sample).toHaveBeenCalledTimes(2)
+  expect(JSON.stringify(read.api.mock.calls)).not.toContain('浸泡时间')
+})
+
+it('never offers a new header layout to an older service or reads it on a previous grant', async () => {
+  const demo = setup('teach', structured)
+  positionBlocks('article-header')
+  await expect(demo.inspect()).rejects.toThrow(/更新/)
+  expect(demo.api.mock.calls.map(([action]) => action)).toEqual(['article_begin', 'cancel'])
+  const read = setup('read', structured)
+  positionBlocks('article-title-body')
+  await read.inspect()
+  expect(read.sample).not.toHaveBeenCalled()
+  expect(read.api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout: 'changed', digest: '' }))
+})
+
+it('reports drift in the older vocabulary if a trial now finds a new header layout', async () => {
+  const { inspect, api, sample } = setup('trial', { ...current, article: { ...current.article!, passes: 1 } })
+  positionBlocks('article-header')
+  await inspect()
+  expect(sample).not.toHaveBeenCalled()
+  expect(api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout: 'changed', digest: '' }))
+})
+
+it.each(['<header>旁注</header>', '<aside itemprop="articleBody"></aside>', '<div><p>另一篇</p></div>'])(
+  'does not learn a main header with conflicting structure %s', async extra => {
+    const demo = setup('teach', { ...current, article: { protocol: 1, layouts: ['main-header'] } })
+    positionBlocks('main-header')
+    document.querySelector('main')!.insertAdjacentHTML('beforeend', extra)
+    await demo.inspect()
+    expect(demo.sample).not.toHaveBeenCalled()
+    expect(demo.api).toHaveBeenLastCalledWith('article_finish', expect.objectContaining({ layout: 'changed', digest: '' }))
+  })
 
 it.each(['teach', 'trial', 'read'] as const)('stops before %s when the selected article now carries a promotion', async mode => {
   const { inspect, sample, api, executeJavaScript } = setup(mode, structured)

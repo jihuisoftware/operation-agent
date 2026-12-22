@@ -9,7 +9,14 @@ import { type LessonPage, SearchInterrupted, type SearchPhase } from './search-l
 import type { SearchTiming } from './search-schedule'
 
 export type ArticleMode = 'teach' | 'trial' | 'read'
-export type Layout = 'article' | 'main' | 'article-body'
+
+const layoutProtocols = {
+  article: 1, main: 1, 'article-body': 2,
+  'article-header': 3, 'article-title-body': 3,
+  'main-header': 3, 'main-title-body': 3, 'main-header-body': 3
+}
+
+export type Layout = keyof typeof layoutProtocols
 export interface ArticleRule {
   route: string
   layout: Layout
@@ -138,17 +145,24 @@ function articleBlocks(main: Element, approved: string): { root: Element; layout
 
   if (articles.length > 1) { return null }
   const root = articles[0] ?? main
-  const marked = main.querySelectorAll('[itemprop~="articleBody"]')
   const body = root.querySelector(':scope > :is(div,section)[itemprop~="articleBody"]')
-  const layout = body ? 'article-body' : articles.length ? 'article' : 'main'
+  const header = root.querySelector(':scope > header:has(> h1)')
+
+  // Pin all three positions. Moving just the title must not widen an old grant.
+  const shapes: Layout[] = articles.length
+    ? ['article', 'article-title-body', 'article-header', 'article-body']
+    : ['main', 'main-title-body', 'main-header', 'main-header-body']
+
+  const layout = shapes[(header ? 2 : 0) + (body ? 1 : 0)]
 
   if (approved && approved !== layout) { return null }
 
-  if (body && (marked.length !== 1 || !articles.length || root.querySelectorAll('header').length !== 1)) {
-    return null
+  if (header || body) {
+    if (main.querySelectorAll('[itemprop~="articleBody"]').length !== Number(Boolean(body)) ||
+        root.querySelectorAll('header').length !== Number(Boolean(header))) { return null }
   }
 
-  const titles = root.querySelectorAll(body ? ':scope > header > h1' : ':scope > h1')
+  const titles = (header ?? root).querySelectorAll(':scope > h1')
   const paragraphs = (body ?? root).querySelectorAll(':scope > p')
 
   if (titles.length !== 1 || root.querySelectorAll('h1').length !== 1 ||
@@ -191,9 +205,10 @@ async function fingerprint(path: string, title: string, text: string) {
 }
 
 export function supportedArticle(article?: ArticleLesson): article is ArticleLesson {
-  if (article?.rule?.layout === 'article-body') {return article.protocol === 2}
+  if (!article?.rule) {return article?.protocol === 1}
+  const layout = article.rule.layout
 
-  return article?.protocol === 1 && (!article.rule || ['article', 'main'].includes(article.rule.layout))
+  return Object.hasOwn(layoutProtocols, layout) && article.protocol === layoutProtocols[layout]
 }
 
 function checkPermit(permit: ArticleResponse, mode: ArticleMode, current: ArticleResponse, started: number) {
@@ -278,14 +293,20 @@ async function sampleArticle(page: LessonPage, path: string, approved: string, c
   return page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')').catch(() => null)
 }
 
-function validateLayout(value: { layout: string } | null, mode: ArticleMode, permit: ArticleResponse) {
-  if (!value || !['main', 'article', 'article-body', 'changed'].includes(value.layout)) {
+function reportedLayout(value: { layout: string } | null, mode: ArticleMode, permit: ArticleResponse): Layout | 'changed' {
+  if (!value || typeof value.layout !== 'string' || (value.layout !== 'changed' && !Object.hasOwn(layoutProtocols, value.layout))) {
     throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
   }
 
-  if (mode === 'teach' && value.layout === 'article-body' && !permit.article?.layouts?.includes('article-body')) {
-    throw new SearchInterrupted('当前后台不支持分区正文，请更新后再示范')
+  if (value.layout === 'changed') { return 'changed' }
+  const layout = value.layout as Layout
+
+  if (mode === 'teach' && layoutProtocols[layout] > 1 && !permit.article?.layouts?.includes(layout)) {
+    throw new SearchInterrupted('当前后台不支持分区正文的这种版式，请更新后再示范')
   }
+
+  // Earlier backends understand drift, but cannot accept newer layout names.
+  return mode === 'trial' && layout !== permit.article?.rule?.layout ? 'changed' : layout
 }
 
 function validResult(result: ArticleResponse, current: ArticleResponse, byline?: Preview) {
@@ -359,12 +380,12 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
 
     valid()
 
-    validateLayout(value, mode, permit)
+    const layout = reportedLayout(value, mode, permit)
 
     if (byline) {
       const fields = await bylineFields(path, byline, value)
       valid()
-      const result = await api('article_byline_finish', { ...binding, attempt: active, layout: value.layout, ...fields })
+      const result = await api('article_byline_finish', { ...binding, attempt: active, layout, ...fields })
       active = undefined
       check()
 
@@ -373,11 +394,11 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
       return { result }
     }
 
-    validateSample(mode, value.layout, value)
-    const reading = mode === 'read' && value.layout === approved
+    validateSample(mode, layout, value)
+    const reading = mode === 'read' && layout === approved
     const digest = reading ? await fingerprint(path, value.title, value.text) : ''
     valid()
-    const result = await api('article_finish', { ...binding, attempt: active, layout: value.layout, digest })
+    const result = await api('article_finish', { ...binding, attempt: active, layout, digest })
     active = undefined
     check()
 

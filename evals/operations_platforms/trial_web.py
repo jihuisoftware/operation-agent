@@ -11,6 +11,8 @@ from plugins.operations.policy import local_day
 
 def handoff(store, origin, path, *, manuscript=None):
     assert origin in ("https://article.example", "https://article-body.example", "https://main.example",
+                      "https://article-header.example", "https://article-title-body.example", "https://main-header.example",
+                      "https://main-title-body.example", "https://main-header-body.example",
                       "https://library.example", "https://classroom.invalid")
     assert path in ("/post/public", "/ja/post/public", "/ja/community/posts/public", "/post/first")
     scope = store.scope

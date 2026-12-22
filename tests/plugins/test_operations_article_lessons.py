@@ -63,6 +63,30 @@ def verified(lesson):
     return call, store, link
 
 
+@pytest.mark.parametrize("layout", [
+    "article-header", "article-title-body", "main-header", "main-title-body", "main-header-body",
+])
+def test_distinct_header_and_body_positions_need_new_trials_and_survive_history(lesson, layout):
+    call, store, link = verified(lesson)
+    assert layout in call("status")["article"]["layouts"]
+    frozen = inspect_page(call, link, mode="read", layout="changed", checksum="")
+    assert frozen["article"]["blocked"] and "preview" not in frozen
+    link = search(call)
+    state = teach(call, link, layout)["article"]
+    assert state["protocol"] == 3 and state["rule"] == {"layout": layout, "route": "post"}
+    inspect_page(call, link, "/post/book", "trial", layout)
+    call("article_begin", code=400, **link, mode="read", path=PATH)
+    inspect_page(call, link, "/post/tea", "trial", layout)
+    preview = inspect_page(call, link, mode="read", layout=layout)
+    assert preview["preview"] and not store.objects("source")
+    manage = dict(session=link["session"], revision=link["revision"])
+    prior = call("article_restore", **manage)
+    assert prior["article"]["protocol"] == 1 and prior["article"]["passes"] == 0
+    manage["revision"] = prior["revision"]
+    restored = call("article_revert", version=2, **manage)["article"]
+    assert restored["protocol"] == 3 and restored["rule"] == state["rule"] and restored["passes"] == 0
+
+
 def test_structured_body_must_be_relearned_and_rollback_requires_new_trials(lesson):
     call, store, link = verified(lesson)
     frozen = inspect_page(call, link, mode="read", layout="changed", checksum="")
