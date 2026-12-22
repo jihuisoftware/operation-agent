@@ -101,6 +101,8 @@ export interface BrowserCommand {
 }
 
 export interface Guest extends HTMLElement {
+  getZoomFactor: () => number
+  sendInputEvent: (event: { type: 'mouseMove' | 'mouseDown' | 'mouseUp'; x: number; y: number; button?: 'left'; clickCount?: number }) => Promise<void>
   getWebContentsId?: () => number
   capturePage?: () => Promise<{ resize: (options: { width: number }) => { toDataURL: () => string } }>
   executeJavaScript: (code: string) => Promise<any>

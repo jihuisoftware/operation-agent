@@ -44,10 +44,27 @@ def test_old_writer_cannot_enqueue_or_take_a_queued_action_until_review(tmp_path
         assert db.execute("SELECT count(*) FROM commands WHERE state='running'").fetchone()[0] == 3
 
 
+def test_reopening_scopes_a_linked_legacy_comment_hold_without_replaying_it(claimed):
+    from plugins.operations.workspaces import Workspaces
+
+    store, identity, command = claimed
+    comments.ack(store, command, {"state": "blocked", "error_code": "COMMENT_LAYOUT_CHANGED",
+                                 "submitted": False, "dispatch_state": "read_only"})
+    store.put("block", {"kind": "comment", "version": 1, "error_code": "COMMENT_LAYOUT_CHANGED",
+                        "action_id": identity, "command_id": command["id"]}, "comment-layout:" + command["id"])
+    store = Workspaces().store()
+    assert not store.blocked("comment", 1)
+    assert store.enqueue("inbox", {"kind": "comment", "account_id": "me"})
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='interact'").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM write_permits").fetchone()
+        assert db.execute("SELECT state FROM actions WHERE id=?", (identity,)).fetchone()[0] == "blocked"
+
+
 def test_old_automatic_recovery_cannot_discard_review_and_explicit_confirmation_still_works(claimed):
     store, identity, command = claimed
     comments.ack(store, command, {"state": "blocked", "error": "页面变化", "error_code": "COMMENT_LAYOUT_CHANGED",
-                                 "submitted": False, "dispatch_state": "read_only"})
+                                 "submitted": False})
     with sqlite3.connect(store.path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="暂停"):
             db.execute("""UPDATE objects SET kind='block_recovered',

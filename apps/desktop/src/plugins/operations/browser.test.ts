@@ -64,11 +64,11 @@ function fixture(account = 'me', configured = 'me') {
   return { guest, api: api as unknown as Api }
 }
 
-it('returns a candidate on a separate comment check without entering the submission path', async () => {
+it.each([true, false])('checks a comment without sending again, recorded submission %s', async after_submit => {
   const { guest, api } = fixture()
 
   const payload = { kind: 'comment', account_id: 'me', target: 'note:one', text: '谢谢分享',
-    policy_version: 3, comment_baseline: { target: 'note:one', ids: ['old'] } }
+    policy_version: 3, comment_baseline: { target: 'note:one', ids: ['old'], after_submit } }
 
   const operations: string[] = []
   vi.mocked(guest.executeJavaScript).mockImplementation(async code => {
@@ -78,13 +78,14 @@ it('returns a candidate on a separate comment check without entering the submiss
     operations.push(request.operation)
 
     if (request.operation === 'interaction-result') {
-      return { state: 'confirmed', note_id: 'one', account_id: 'me', comment_id: 'seen' }
+      return { state: 'confirmed', note_id: 'one', account_id: 'me', comment_id: 'seen', matched_text: payload.text }
     }
 
     return { ready: true, opened: payload.target }
   })
   const result = await executeBrowser({ ...command, kind: 'verify', payload }, guest, api)
-  expect(result).toMatchObject({ state: 'unknown', comment_candidate: { note_id: 'one', comment_id: 'seen', account_id: 'me' } })
+  expect(result).toMatchObject(after_submit ? { state: 'confirmed', matched_text: payload.text } :
+    { state: 'unknown', comment_candidate: { note_id: 'one', comment_id: 'seen', account_id: 'me' } })
   expect(operations).toContain('interaction-result')
   expect(operations).not.toContain('prepare-interaction')
   expect(operations).not.toContain('commit-interaction')

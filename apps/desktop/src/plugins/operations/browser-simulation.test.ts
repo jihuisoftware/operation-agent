@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import { executeBrowser } from './browser'
 import type { Api, BrowserCommand, Guest } from './types'
@@ -249,39 +249,106 @@ it.each([false, true])('acts on screenshot coordinates and rejects premature sub
   if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) } else { Reflect.deleteProperty(document, 'elementFromPoint') }
 })
 
-it.each(['confirmed', 'unknown', 'before', 'after'] as const)('checks comment controls on both sides of permission %s', async mode => {
+it.each(['confirmed', 'unknown', 'before', 'after', 'late', 'missing', 'fade', 'hidden', 'replaced', 'detail', 'edited', 'closed', 'covered'] as const)('checks comment controls on both sides of permission %s', async mode => {
   let url = 'about:blank'
   let sent = 0
   let permits = 0
+  const steps: string[] = []
   const events = new EventTarget()
+  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  onTestFinished(() => {
+    if (previous) { Object.defineProperty(document, 'elementFromPoint', previous) } else { Reflect.deleteProperty(document, 'elementFromPoint') }
+  })
+  const mouse: string[] = []
 
   const guest = {
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
     getURL: () => url,
+    getZoomFactor: () => 1.25,
+    sendInputEvent: async ({ type, x, y }: { type: string; x: number; y: number }) => {
+      mouse.push(type)
+      document.elementFromPoint(x / 1.25, y / 1.25)?.dispatchEvent(new MouseEvent(type.toLowerCase(), { bubbles: true }))
+    },
     loadURL: vi.fn(async (next: string) => {
       url = next
       vi.stubGlobal('location', new URL(next))
       document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav>'
 
       if (next.includes('/search_result')) {
-        document.body.innerHTML += '<section class="note-item"><a id="card" href="https://www.xiaohongshu.com/explore/target?xsec_token=kept">目标笔记</a></section>'
-        document.querySelector('#card')!.addEventListener('click', event => {
+        document.body.innerHTML += '<section class="note-item"><a href="https://www.xiaohongshu.com/explore/other">其他笔记</a></section>'
+        const card = document.createElement('section')
+        card.className = 'note-item'
+        card.innerHTML = '<a href="https://www.xiaohongshu.com/explore/target?xsec_token=kept">目标笔记</a>'
+
+        if (mode === 'late') { setTimeout(() => document.body.append(card), 1500) }
+        else if (mode !== 'missing') { document.body.append(card) }
+
+        card.querySelector('a')!.addEventListener('click', event => {
           event.preventDefault()
           url = 'https://www.xiaohongshu.com/explore/target?xsec_token=kept'
           vi.stubGlobal('location', new URL(url))
           document.body.innerHTML = '<nav><a href="https://www.xiaohongshu.com/user/profile/me">我</a></nav><div class="note-detail"><div id="detail-desc">目标笔记</div><div class="interaction-container"><div class="comments-container"></div></div></div>'
+          document.querySelector('.note-detail')!.insertAdjacentHTML('afterbegin', '<h1 id="detail-title">标题</h1><div class="swiper-slide"><img src="https://img.xhscdn.com/photo"></div><img src="https://example.org/avatar">')
+          document.querySelector('.comments-container')!.innerHTML = '<div class="comment-item" data-comment-id="old"><a href="/user/profile/other">其他用户</a><div class="content">已有评论</div></div>'
           setTimeout(() => {
-            document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><div class="submit" aria-disabled="true">发送</div></div>')
+            const area = document.createElement('div')
+            area.className = 'undertake-comment'
+            document.querySelector('.interaction-container')!.append(area)
+            const controls = '<div class="submit" aria-disabled="true">发送</div><button class="cancel">取消</button>'
+
+            if (mode === 'detail' || mode === 'closed' || mode === 'covered') {
+              area.innerHTML = '<p contenteditable="true"></p><span class="inner-when-not-active">说点什么...</span>' + controls
+              const entry = area.querySelector('span')!
+              entry.getBoundingClientRect = () => new DOMRect(20, 100, 200, 40)
+              Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x: number, y: number) =>
+                mode === 'covered' && mouse.length ? area.querySelector('.submit') : x === 120 && y === 120 ? entry : null })
+              area.addEventListener('input', event => {
+                const editor = event.target as HTMLElement
+                steps.push(`input:${editor.textContent}:${editor.childElementCount}`)
+                area.querySelector('.submit')?.removeAttribute('aria-disabled')
+              })
+              area.addEventListener('mousedown', event => {
+                if (event.target === area.querySelector('.submit')) { return }
+                steps.push('open')
+
+                if (mode === 'closed') { return }
+                setTimeout(() => {
+                  area.innerHTML = '<p contenteditable="true"></p>' + controls
+                  const cancel = area.querySelector<HTMLElement>('.cancel')!
+                  cancel.style.opacity = '0'
+                  setTimeout(() => { cancel.style.opacity = '1'; steps.push('expanded') }, 750)
+                  area.querySelector('.submit')!.addEventListener('click', () => {
+                    sent++
+                    document.querySelector('.comments-container')!.insertAdjacentHTML('beforeend', '<div class="comment-item" data-comment-id="new"><a href="/user/profile/me">我</a><div class="content">有依据的回复</div></div>')
+                  })
+                }, 250)
+              })
+
+              return
+            }
+
+            area.innerHTML = '<textarea class="comment-input"></textarea>' + controls
             const submit = document.querySelector<HTMLElement>('.submit')!
 
             if (mode === 'before') {submit.setAttribute('aria-label', '私信')}
+
             document.querySelector('textarea')!.addEventListener('input', () => {
+              if (mode === 'fade' || mode === 'hidden' || mode === 'replaced') { submit.style.opacity = '0' }
+
+              if (mode === 'fade' || mode === 'replaced') {
+                setTimeout(() => {
+                  submit.style.opacity = '1'
+
+                  if (mode === 'replaced') { submit.setAttribute('role', 'button') }
+                }, 250)
+              }
+
               setTimeout(() => submit.removeAttribute('aria-disabled'), 500)
             })
             submit.addEventListener('click', () => {
               sent += 1
 
-              if (mode === 'confirmed') {
+              if (mode === 'confirmed' || mode === 'late' || mode === 'fade') {
                 document.querySelector('.comments-container')!.insertAdjacentHTML('beforeend', '<div class="comment-item" data-comment-id="new"><a href="https://www.xiaohongshu.com/user/profile/me">我</a><div class="content">有依据的回复</div></div>')
               }
             })
@@ -309,23 +376,71 @@ it.each(['confirmed', 'unknown', 'before', 'after'] as const)('checks comment co
     return { version: 1, policy: { enabled: true, paused: false, account_id: 'me', topic: '测试' } }
   }) as Api
 
+  const payload = { kind: 'comment', run_epoch: 1, policy_version: 1, account_id: 'me', target: 'note:target',
+    inventory_url: 'https://www.xiaohongshu.com/search_result?keyword=test' }
+
+  let context
+
+  if (['detail', 'edited', 'closed', 'covered'].includes(mode)) {
+    const reading = executeBrowser({ id: 'read', kind: 'inbox', expires: Date.now() / 1000 + 120,
+      payload: { ...payload, read_comment: true } }, guest, api, undefined, undefined, 'web')
+
+    await vi.runAllTimersAsync()
+    const read = await reading
+    expect(read).toMatchObject({ target: payload.target, account_id: 'me', title: '标题', body: '目标笔记',
+      comments: ['已有评论'], images: ['https://img.xhscdn.com/photo'] })
+    expect(permits).toBe(0)
+    expect(steps).toEqual([])
+    context = { title: read.title, body: read.body, images: read.images }
+    vi.mocked(guest.loadURL).mockClear()
+
+    if (mode === 'edited') { document.querySelector('#detail-desc')!.textContent = '正文已变化' }
+  }
+
   const result = executeBrowser({ id: 'comment', kind: 'interact', expires: Date.now() / 1000 + 120,
     write_attempt: attempt, comment_protocol: 1, intent: 'comment.create',
-    payload: { kind: 'comment', run_epoch: 1, policy_version: 1, account_id: 'me', target: 'note:target', text: '有依据的回复',
-      inventory_url: 'https://www.xiaohongshu.com/search_result?keyword=test', item: { url: 'https://www.xiaohongshu.com/explore/target' } } }, guest, api, undefined, undefined, 'web')
+    payload: { ...payload, comment_context: context, text: '有依据的回复',
+      item: { url: 'https://www.xiaohongshu.com/explore/target' } } }, guest, api, undefined, undefined, 'web')
 
   await vi.runAllTimersAsync()
 
-  if (mode === 'before' || mode === 'after') {
+  if (context) { expect(guest.loadURL).not.toHaveBeenCalled() }
+
+  if (mode === 'covered') {
+    expect(mouse).toEqual(['mouseMove'])
+    expect(steps).toEqual([])
+    expect(await result).toMatchObject({ submitted: false, error_code: 'COMMENT_EDITOR_NOT_OPEN' })
+    expect(sent).toBe(0)
+  } else if (mode === 'closed') {
+    expect(steps).toEqual(['open'])
+    expect(document.querySelector('[contenteditable]')!.textContent).toBe('')
+    expect(await result).toMatchObject({ submitted: false, error_code: 'COMMENT_EDITOR_NOT_OPEN' })
+    expect(sent).toBe(0)
+  } else if (mode === 'edited') {
+    expect(await result).toMatchObject({ submitted: false, error_code: 'COMMENT_CONTEXT_CHANGED' })
+    expect(sent).toBe(0)
+    expect(document.querySelector('textarea')!.value).toBe('')
+  } else if (mode === 'missing') {
+    expect(await result).toMatchObject({ submitted: false, error_code: 'PAGE_NOT_READY', error: expect.stringContaining('目标笔记') })
+    expect(sent).toBe(0)
+  } else if (['before', 'after', 'hidden', 'replaced'].includes(mode)) {
     expect(await result).toMatchObject({ state: mode === 'after' ? 'unknown' : 'blocked',
       submitted: mode === 'after', error_code: 'COMMENT_LAYOUT_CHANGED' })
+    expect((await result).error).toContain(mode === 'after' ? '核对这篇笔记' : '已跳过这篇笔记')
+
+    if (mode === 'hidden') { expect((await result).error).toContain('不可见') }
+
+    if (mode === 'before') { expect((await result).error).toContain('标签') }
     expect(sent).toBe(0)
   } else {
-    expect(await result).toMatchObject({ state: mode })
+    expect(await result).toMatchObject({ state: mode === 'unknown' ? 'unknown' : 'confirmed' })
     expect(sent).toBe(1)
   }
 
-  expect(permits).toBe(mode === 'before' ? 0 : 1)
+  if (mode === 'detail') { expect(steps).toEqual(['open', 'expanded', 'input:有依据的回复:0']) }
+
+  if (mode === 'detail' || mode === 'closed') { expect(mouse).toEqual(['mouseMove', 'mouseDown', 'mouseUp']) }
+  expect(permits).toBe(['before', 'hidden', 'missing', 'replaced', 'edited', 'closed', 'covered'].includes(mode) ? 0 : 1)
   expect(guest.loadURL).not.toHaveBeenCalledWith('https://www.xiaohongshu.com/explore/target')
 })
 

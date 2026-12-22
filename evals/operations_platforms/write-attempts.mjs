@@ -172,7 +172,7 @@ function comments() {
   const row = id => `<div data-comment-id="${id}"><a href="/user/profile/fixture">作者</a><div class="content">谢谢分享</div></div>`
   const { window } = new JSDOM(`<div class="note-detail"><div id="detail-desc">正文</div>
     <div class="interaction-container"><div class="comments-container">${row('old')}</div>
-    <div class="undertake-comment"><textarea class="comment-input"></textarea><button>发送</button></div></div></div>`,
+    <div class="undertake-comment"><textarea class="comment-input"></textarea><button>发送</button><button>取消</button></div></div></div>`,
   { url: 'https://www.xiaohongshu.com/explore/' + 'a'.repeat(24) + '?xsec_token=private' })
   expose(window)
   const events = []
@@ -213,7 +213,7 @@ async function race(loss, kind = 'publish') {
     }
     receiver = kind === 'comment' ? comments() : platform(command.payload.content)
     if (loss.startsWith('layout-')) {
-      await chromeCommentDrift(command, worker, send, action, loss, journal, entry)
+      await chromeCommentDrift(command, worker, send, loss, journal, entry)
       journal.finish(command.id, entry.epoch)
       if (loss === 'layout-before') {
         const fresh = await send({ fresh_comment: worker })
@@ -222,7 +222,7 @@ async function race(loss, kind = 'publish') {
         assert.notEqual(fresh.command.write_attempt.id, command.write_attempt.id)
         const next = journal.begin({ ...owner, command_id: fresh.command.id, worker,
           expires: fresh.command.expires, guest_id: 2 }, journal.state().epoch)
-        await chromeCommentDrift(fresh.command, worker, send, fresh.action, 'layout-recovered', journal, next)
+        await chromeCommentDrift(fresh.command, worker, send, 'layout-recovered', journal, next)
         journal.finish(fresh.command.id, next.epoch)
       }
       return
@@ -342,6 +342,11 @@ function chromeGuest(page) {
   return {
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
     getURL: () => page.url(), isLoadingMainFrame: () => false,
+    getZoomFactor: () => 1,
+    sendInputEvent: ({ type, x, y, button, clickCount }) => {
+      if (type === 'mouseMove') return page.mouse.move(x, y)
+      return type === 'mouseDown' ? page.mouse.down({ button, clickCount }) : page.mouse.up({ button, clickCount })
+    },
     executeJavaScript: source => page.evaluate(source),
     loadURL: async url => {
       await page.goto(url)
@@ -424,7 +429,7 @@ async function chromeEditor(command, worker, send, identity, loss, journal, entr
   }
 }
 
-async function chromeCommentDrift(command, worker, send, identity, loss, journal, entry) {
+async function chromeCommentDrift(command, worker, send, loss, journal, entry) {
   const { chromium } = await import('@playwright/test')
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   const after = loss === 'layout-after'
@@ -439,13 +444,28 @@ async function chromeCommentDrift(command, worker, send, identity, loss, journal
         history.pushState({}, '', event.currentTarget.href)
         document.querySelector('section').innerHTML = '<div class="note-detail"><div id="detail-desc">正文</div>' +
           '<div class="interaction-container"><div class="comments-container"></div><div class="undertake-comment">' +
-          '<textarea class="comment-input"></textarea><button aria-label="${after || recovered ? '发送' : '私信'}">发送</button></div></div></div>'
+          '<p contenteditable="true"></p><span class="inner-when-not-active">说点什么...</span></div></div></div>'
         window.received = 0
-        document.querySelector('button').onclick = () => {
-          window.received++
-          document.querySelector('.comments-container').innerHTML =
-            '<div data-comment-id="received"><a href="/user/profile/fixture">作者</a><div class="content"></div></div>'
-          document.querySelector('.content').textContent = document.querySelector('textarea').value
+        window.steps = []
+        const area = document.querySelector('.undertake-comment')
+        area.oninput = event => {
+          window.steps.push('input:' + (document.activeElement === event.target) + ':' + event.target.childElementCount + ':' + event.target.textContent)
+          area.querySelector('button').disabled = false
+        }
+        area.querySelector('span').onmousedown = event => {
+          if (!event.isTrusted || event.button !== 0) return
+          window.steps.push('open')
+          setTimeout(() => {
+            window.steps.push('expanded')
+            area.innerHTML = '<p contenteditable="true"></p><button disabled aria-label="${after || recovered ? '发送' : '私信'}">发送</button><button>取消</button>'
+            area.querySelector('button').onclick = () => {
+              window.received++
+              document.querySelector('.comments-container').innerHTML =
+                '<div class="comment-item"><a class="avatar" href="/user/profile/fixture">头像</a>' +
+                '<a class="name" href="/user/profile/fixture">作者</a><div class="content"></div></div>'
+              document.querySelector('.content').textContent = area.querySelector('p').textContent
+            }
+          }, 150)
         }
       }</script>`
     await context.route('**/*', async route => {
@@ -475,9 +495,12 @@ async function chromeCommentDrift(command, worker, send, identity, loss, journal
     const result = await executeBrowser(command, guest, api, undefined, trace, worker, execution)
     execution.finish()
     assert.deepEqual(requests, ['/explore', '/search_result'])
+    assert.deepEqual(await page.evaluate(() => window.steps),
+      after || recovered ? ['open', 'expanded', 'input:true:0:谢谢分享'] : ['open', 'expanded'], JSON.stringify(result))
     if (recovered) {
       assert.equal(result.state, 'confirmed', JSON.stringify(result))
-      assert.equal(result.comment_id, 'received')
+      assert.equal(result.comment_id, undefined)
+      assert.equal(result.matched_text, '谢谢分享')
       assert.equal(await page.evaluate(() => window.received), 1)
       await api('/worker/ack', { id: command.id, worker, result })
       assert.deepEqual(await send({ inspect: true }),
@@ -492,17 +515,11 @@ async function chromeCommentDrift(command, worker, send, identity, loss, journal
     const expected = { state: after ? 'unknown' : 'blocked', permits: Number(after), receipts: 1, charges: 1, active: 0, writes: 1 }
     assert.deepEqual(await send({ inspect: true }), expected)
     const { comment_hold } = await send({ detail: true })
-    assert.equal(comment_hold.pending, after)
-    const notice = await send({ layout_review: true })
-    assert.equal(notice.action_id, identity)
-    assert.equal(notice.pending, after)
-    const resume = { path: '/actions/' + identity + '/resume-comments', body: { review: comment_hold.review } }
-    assert.equal((await send(resume))[0], after ? 400 : 200)
-    assert.equal((await send(resume))[0], 400)
-    assert.deepEqual(await send({ layout_review: true }), after ? notice : null)
+    assert.equal(comment_hold, null)
+    assert.equal(await send({ layout_review: true }), null)
     assert.deepEqual(await send({ inspect: true }), expected)
     console.log(loss + ': offline Chrome, 2 local GETs, ' + expected.permits + ' permit(s), zero clicks, ' +
-      (after ? 'only reconciliation allowed' : 'reviewed hold released once'))
+      (after ? 'only reconciliation allowed' : 'skipped without blocking other notes'))
   } finally {
     await browser.close()
   }

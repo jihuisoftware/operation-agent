@@ -5,14 +5,21 @@ from .execution import lost_window
 
 
 def issue(row):
+    from .browser_failures import comment_outcome
+
     result = json.loads(row['result']) if isinstance(row['result'], str) else row['result']
     status = result.get('publication', {})
     error = str(result.get('error', ''))
     kind = row['kind'] if 'kind' in row.keys() else ('publish' if status else None)
-    if kind == "comment" and row["state"] == "confirmed" and result.get("comment_id") and result.get("note_id"):
+    if kind == "comment" and row["state"] == "blocked":
+        outcome = comment_outcome(result)
+        if outcome and outcome["state"] == "skipped":
+            return {"kind": "not_executed", "title": "已跳过这篇笔记", "help": outcome["reason"]}
+    if kind == "comment" and row["state"] == "confirmed" and result.get("note_id"):
         title = "原评论已核对，迟到回执已归档" if result.get("late_receipt") else "原评论已核对"
+        detail = f"评论 {result['comment_id']}" if result.get("comment_id") else "账号和评论正文一致"
         return {"kind": "resolved", "title": title,
-                "help": f"原帖 {result['note_id']} · 评论 {result['comment_id']}。无需再次提交。"}
+                "help": f"原帖 {result['note_id']} · {detail}。无需再次提交。"}
     if kind == 'publish':
         conclusion = publication_conclusion(row['state'], result)
         if conclusion:

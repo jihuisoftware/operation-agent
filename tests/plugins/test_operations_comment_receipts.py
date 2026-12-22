@@ -51,16 +51,46 @@ def test_unarmed_comment_cannot_report_confirmation(claimed):
 
 
 @pytest.mark.parametrize("armed", [False, True])
-def test_layout_drift_holds_only_comments_across_restart_and_requires_separate_recovery(claimed, armed):
+def test_comment_control_failure_is_local_to_the_note_even_after_restart(claimed, armed):
+    from plugins.operations.action_admission import ActionDeferred
+
+    store, identity, command = claimed
+    if armed:
+        grant(store, command, comment_baseline=BASELINE)
+    # The durable permit overrides an outdated client's pre-submit verdict.
+    ack(store, command, {"state": "blocked", "error_code": "COMMENT_LAYOUT_CHANGED",
+                         "error": "评论入口已变化", "dispatch_state": "read_only", "submitted": False})
+    store = Workspaces().store()
+    assert not store.blocked("comment", 1)
+    detail = action_details.detail(store, identity)
+    assert not detail["comment_hold"]
+    assert detail["state"] == ("unknown" if armed else "blocked")
+    store.manual_run_id = "debug:next"
+    if armed:
+        with pytest.raises(ActionDeferred):
+            store.reserve_action(action(target=BASELINE["target"]), 1)
+    assert store.reserve_action(action(target="note:another"), 1)
+    fresh = poll(store)["command"]
+    if armed:
+        assert fresh["kind"] == "verify" and "write_attempt" not in fresh
+        store.acknowledge(fresh["id"], "web", {"state": "unknown"})
+        fresh = poll(store)["command"]
+    assert fresh["payload"]["target"] == "note:another"
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == int(armed)
+
+
+@pytest.mark.parametrize("armed", [False, True])
+def test_unlinked_legacy_hold_requires_separate_recovery(claimed, armed):
     from hermes_cli import web_server
     from starlette.testclient import TestClient
 
     store, identity, command = claimed
     if armed:
         grant(store, command, comment_baseline=BASELINE)
-    ack(store, command, {"state": "unknown" if armed else "blocked",
-                         "error_code": "COMMENT_LAYOUT_CHANGED", "error": "评论入口已变化",
-                         "dispatch_state": "submission_started" if armed else "read_only", "submitted": armed})
+    ack(store, command, {"state": "unknown" if armed else "blocked", "submitted": armed})
+    store.put("block", {"action_id": identity, "version": 1, "kind": "comment",
+                        "error_code": "COMMENT_LAYOUT_CHANGED"})
     store = Workspaces().store()
     assert store.blocked("comment", 1) and not store.blocked("publish", 1)
     with pytest.raises(ValueError, match="暂停"):
@@ -253,6 +283,32 @@ def check_after_disconnect(store, command):
     assert check["kind"] == "verify" and "write_attempt" not in check
     assert check["payload"]["comment_baseline"] == BASELINE
     return check
+
+
+@pytest.mark.parametrize("readback", [False, True])
+def test_account_and_text_confirm_without_comment_number(claimed, readback):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    record(store, command, "started")
+    match = {**PROOF, "matched_text": command["payload"]["text"]}
+    del match["comment_id"]
+    if readback:
+        ack(store, command, {"state": "unknown", "submitted": True})
+        check = poll(store)["command"]
+        assert check["kind"] == "verify" and check["payload"]["comment_baseline"]["after_submit"]
+        with pytest.raises(ValueError):
+            store.acknowledge(check["id"], "web", {**match, "matched_text": "不同内容"})
+        store.acknowledge(check["id"], "web", match)
+    else:
+        with pytest.raises(ValueError):
+            ack(store, command, {**match, "account_id": "other"})
+        record(store, command, "completed", result=match)
+        ack(store, command, match)
+    detail = action_details.detail(Workspaces().store(), identity)
+    assert detail["state"] == "confirmed" and detail["issue"]["kind"] == "resolved"
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM commands WHERE state IN ('running','queued')").fetchone()
 
 
 def test_read_only_comment_match_stays_pending_until_human_or_original_receipt(claimed):

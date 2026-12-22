@@ -31,6 +31,8 @@ def test_current_login_is_resolved_per_stage_and_recorded_without_changing_rules
         commands.append(command)
         if command["kind"] == "account":
             result = {"account_id": active["account"]}
+        elif command["payload"].get("read_comment"):
+            result = {"target": "message", "ready": True, "body": "开放时间？", "account_id": active["account"]}
         elif command["kind"] == "inbox":
             assert command["payload"]["account_id"] == active["account"]
             result = {"items": [{"id": "message", "text": "开放时间？"}]}

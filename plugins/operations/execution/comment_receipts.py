@@ -37,9 +37,14 @@ def bind(db, command, attempt, baseline):
 
 def _reference(row, result):
     comment = result.get("comment_id")
-    if (not isinstance(comment, str) or not IDENTIFIER.fullmatch(comment)
-            or comment in json.loads(row["seen"]) or result.get("note_id") != row["note"]
-            or result.get("account_id") != row["principal"]):
+    if result.get("note_id") != row["note"] or result.get("account_id") != row["principal"]:
+        raise ValueError(INVALID)
+    if "matched_text" in result:
+        if not row["expected_text"] or result["matched_text"] != row["expected_text"]:
+            raise ValueError(INVALID)
+        if comment is None:
+            return None
+    if not isinstance(comment, str) or not IDENTIFIER.fullmatch(comment) or comment in json.loads(row["seen"]):
         raise ValueError(INVALID)
     return comment
 
@@ -55,13 +60,16 @@ def _confirmed(row, result):
             or parsed.path not in {f"/{kind}/{row['note']}{suffix}"
                                    for kind in ("search_result", "explore") for suffix in ("", "/")}):
         raise ValueError(INVALID)
-    return {"state": "confirmed", "note_id": row["note"], "comment_id": comment, "account_id": row["principal"],
+    return {"state": "confirmed", "note_id": row["note"], "account_id": row["principal"],
+            **({"comment_id": comment} if comment else {}),
+            **({"matched_text": result["matched_text"]} if "matched_text" in result else {}),
             "url": "https://www.xiaohongshu.com/explore/" + row["note"],
-            "evidence": "已核对目标笔记下当前账号的新评论：" + comment}
+            "evidence": "原帖评论的账号和正文均一致" if "matched_text" in result else "已核对目标笔记下当前账号的新评论：" + comment}
 
 
 def _check(db, command):
-    return db.execute("""SELECT c.*,a.principal,m.action_id,m.worker,m.result,d.command_id IS NOT NULL AS disputed
+    return db.execute("""SELECT c.*,a.principal,m.action_id,m.worker,m.result,d.command_id IS NOT NULL AS disputed,
+        json_extract(m.payload,'$.text') AS expected_text
         FROM comment_checks c JOIN commands m ON m.id=c.command_id
         LEFT JOIN comment_conflicts d ON d.command_id=c.command_id
         JOIN write_attempts a ON a.id=c.attempt AND a.command_id=c.command_id
@@ -99,13 +107,29 @@ def _bound(db, action):
 
 def baseline(db, action):
     row = _bound(db, action)
-    return {"target": "note:" + row["note"], "ids": json.loads(row["seen"])} if row else None
+    if not row:
+        return None
+    snapshot = {"target": "note:" + row["note"], "ids": json.loads(row["seen"])}
+    if row["checking"] is not None:
+        snapshot["after_submit"] = True
+    return snapshot
 
 
 def review(db, action, tracking, result, at):
-    """A reload may expose an older identical comment. Keep it separate from delivery evidence."""
+    """Only a read following the original submission can complete an account/text match."""
     from ..review_queue import save
-    if result.get("state") in {"published", "confirmed", "submitted"}:
+    if result.get("state") == "confirmed":
+        row = _bound(db, action)
+        if (not row or row["checking"] is None or "matched_text" not in result
+                or result.get("error") or result.get("error_code")):
+            raise ValueError(INVALID)
+        proof = _confirmed(row, result)
+        proof.update(verified_at=at, verified_by="page")
+        db.execute("UPDATE actions SET state='confirmed',result=? WHERE id=?", (json.dumps(proof), action["id"]))
+        save(db, action["id"], {**tracking, "state": "done", "next_check_at": None, "command_id": None,
+                                "attempts": tracking.get("attempts", 0) + 1, "checked_at": at, "reason": "confirmed"})
+        return
+    if result.get("state") in {"published", "submitted"}:
         raise ValueError("只读检查不能确认评论发送成功")
     candidate = result.get("comment_candidate")
     if candidate is not None:

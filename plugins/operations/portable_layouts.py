@@ -42,6 +42,8 @@ def prepare(topic, schema):
         result = receipt.get("result") or {}
         if kind not in layout_holds.DRIFT or result.get("error_code") != layout_holds.DRIFT[kind]:
             continue
+        if kind == "comment" and layout_holds.comment_only(result):
+            continue
         # A queued sibling can be refused by the originating hold before it
         # ever sees a page. It carries the reason, not a second layout change.
         if (receipt["state"] == "blocked" and result.get("dispatch_state") == "not_started"

@@ -34,6 +34,16 @@ def browser(store, kind, payload, action_id=None):
                 pause(store, {**result, "cause_command_id": command_id})
             raise ExecutionPaused(result)
         if command["state"] == "done":
+            if kind == "inbox" and payload.get("read_comment"):
+                if result.get("error") and result.get("error_code") not in {"PAGE_NOT_READY", "PAGE_UNAVAILABLE"}:
+                    raise ValueError(result["error"])
+                return result
+            if kind == "interact" and payload.get("kind") == "comment":
+                from .browser_failures import comment_outcome
+                outcome = comment_outcome(result)
+                if outcome:
+                    store.progress("已收到评论执行回执", {"action_id": action_id, "state": outcome["state"]})
+                    return outcome
             if result.get("error"):
                 raise ValueError(result["error"])
             if payload.get("readonly_inventory") == "xiaohongshu_collection":
@@ -130,9 +140,8 @@ def publish(store, policy, day, version, *, content_id=None):
 def interact(store, policy, day, version, *, kinds=("comment",)):
     from .notification_intake import scheduled,receive_selected
     from .message_review import prepare_notifications
-    from .debug_authorization import action_limit, allowed
-    from .comment_generation import generate_proposals
-    from .interaction_intake import inventory
+    from .debug_authorization import allowed
+    from .comment_outreach import run_comments
 
     if kinds == ("dm",):
         return scheduled(store, policy, day, version)
@@ -147,58 +156,6 @@ def interact(store, policy, day, version, *, kinds=("comment",)):
             receive_selected(store,policy,version,("reply","follow"))
         except ValueError as exc:
             raise ValueError(f"收件未完成，暂不提交评论：{exc}") from exc
-    kinds = ["comment"] if "comment" in kinds and allowed(store, policy, "comment") else []
-    account = resolve_account(store, policy) if kinds else ""
-    results = []
-    errors = []
-    for kind in kinds:
-        store.progress('处理阶段：检查主动评论候选')
-        try:
-            items = inventory(store, policy, day, kind, account)
-        except ValueError as exc:
-            store.event('interaction_error', {'day': day, 'kind': kind, 'error': str(exc)})
-            errors.append(str(exc))
-            continue
-        candidates = items['items'][:30]
-        candidates = [{**item, 'inventory_url': items.get('url')} for item in candidates]
-        from .workspace_inbox import candidates as owned_candidates
-        candidates = owned_candidates(store, kind, candidates)
-        if not candidates:
-            continue
-        proposals = generate_proposals(store, policy, day, kind, candidates, account=account)
-        by_id = {item["id"]: item for item in candidates}
-        chosen = {p.get("id") for p in proposals.get("actions", [])}
-        for item in candidates:
-            store.put("inbox", {**item, "account_id": account, "day": day, "kind": kind, "state": "proposed" if item["id"] in chosen else "needs_review"}, f"{account}:{kind}:{item['id']}")
-        for proposal in proposals.get("actions", [])[:action_limit(store, policy, kind)]:
-            try:
-                outcome = _interaction(store, policy, day, version, kind, proposal, by_id, account)
-                results.append(outcome)
-            except ValueError as exc:
-                store.event("interaction_error", {"day": day, "error": str(exc), "kind": kind})
-                errors.append(str(exc))
-    if errors:
-        raise ValueError(f"互动存在异常（已记录 {len(results)} 条结果）：" + "；".join(dict.fromkeys(errors)))
-    if not results:
-        raise StageSkipped("没有可执行的互动；已检查候选，需人工处理的项目见待处理记录" if kinds else "互动动作未授权")
-    return results
-
-
-def _interaction(store, policy, day, version, kind, proposal, candidates, account):
-    from .policy import interaction_copy
-    item = candidates.get(proposal.get("id"))
-    if not item:
-        raise ValueError("互动对象不在当前网页候选列表")
-    text, knowledge = interaction_copy(kind, proposal, policy["knowledge"])
-    if kind == "follow":
-        from .policy import _permit_follow
-        reason = _permit_follow(policy, {"item": item})
-        if reason:
-            raise ValueError(reason)
-    action = {"kind": kind, "account_id": account, "target": item["id"],
-              "item": item, "text": text, "inbound": item.get("inbound", False),
-              "knowledge_ids": knowledge, "reason": proposal.get("reason", "")}
-    if kind == 'comment':
-        action.update(inventory_url=item.get('inventory_url'), keywords=policy['keywords'])
-    identity = store.reserve_action(action, version, day)
-    return browser(store, "interact", action, identity) if identity else "已处理，跳过"
+    if "comment" not in kinds or not allowed(store, policy, "comment"):
+        raise StageSkipped("互动动作未授权")
+    return run_comments(store, policy, day, version, resolve_account(store, policy))

@@ -180,6 +180,8 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
   }
 
   const handlers: Record<string, () => unknown> = {
+    'comment-detail': () => inventory().comment(payload).read(),
+    'comment-entry': () => inventory().comment(payload).entryPoint(),
     'open-note': () => {
       const matches = items().filter(element => identifier(element) === payload.target)
 

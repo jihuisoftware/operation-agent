@@ -37,6 +37,9 @@ def engagement(tmp_path, monkeypatch):
 
     def browser(owner, operation, payload, action_id=None):
         kind = payload["kind"]
+        if payload.get("read_comment"):
+            calls.append(("detail", kind))
+            return {"target": payload["target"], "account_id": "me", "ready": True, "body": "几点开放？"}
         calls.append((operation, kind))
         if operation == "inbox":
             return {"account_id":"me","notification_source":kind,"items": [{"id": kind, "text": "几点开放", "inbound": kind == "dm"}]}
@@ -71,7 +74,7 @@ def test_all_intake_committed_before_outbound_and_reused_on_next_tick(engagement
     run = store.start_run(day, "comments", slot, version)
     with pytest.raises(ExecutionPaused):
         workflow.interact(store, policy, day, version, kinds=("comment", "reply"))
-    assert calls[:3] == [("inbox", "reply"), ("inbox", "comment"), ("model", "comment")]
+    assert calls[:4] == [("inbox", "reply"), ("inbox", "comment"), ("detail", "comment"), ("model", "comment")]
     store.finish_run(run, "paused", "主动评论暂停")
     reopened = Store(store.path)
     reopened.execution_now = store.execution_now

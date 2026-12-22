@@ -1,12 +1,13 @@
 import { pageScript } from './browser-document'
 import { BrowserExecution, BrowserExecutionError } from './browser-execution'
-import { openInteraction, openInventory, verifyInteraction } from './browser-inventory'
+import { commentMode, openInteraction, openInventory, readCommentNote, verifyInteraction } from './browser-inventory'
 import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
 import { collectionScript, readInventory } from './collection-page'
 import { xhsCommentDom } from './comment-dom'
+import { openCommentEditor } from './comment-entry'
 import { xhsInteractionDom } from './interaction-dom'
 import { confirmLogin } from './login-evidence'
 import { inspectLoginPage } from './login-page'
@@ -70,6 +71,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
   execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>, worker?: string) {
   const api: Api = (path, body, method) => execution.wait(() => request(path, body, method), workerRequestTimeout(path), false, `后台接口 ${path}`)
   const payload = command.payload
+  const { readingNote, sameNote } = commentMode(command)
   let baseline = payload.baseline
   let receipt: Record<string, any> = {}
   const policyPath = policyForCommand(command)
@@ -182,6 +184,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
   const ready = async (phase: string, data = payload) => {
     let reason = ''
+    let hiddenShape = ''
 
     try {
       return await waitForRead(
@@ -190,26 +193,52 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
           reason = result.reason || ''
           checkPublishResult(result)
 
-          if (phase === 'comment-submit' && result.comment_drift) {
-            throw new BrowserExecutionError('主动评论发送控件已变化，已暂停。请在原动作中核对页面和结果后恢复。', 'COMMENT_LAYOUT_CHANGED')
-          }
+          if (result.comment_changed) { throw new BrowserReadinessError(reason, 'COMMENT_CONTEXT_CHANGED') }
 
           if (result.unavailable) { throw new BrowserReadinessError(reason, 'PAGE_UNAVAILABLE') }
+
+          if (phase === 'comment-editor') {
+            if (result.comment_draft) { throw new BrowserReadinessError(reason, 'COMMENT_DRAFT_PRESENT') }
+
+            if (result.comment_drift) {
+              throw new BrowserExecutionError(`${reason}，已跳过这篇笔记，未发送评论。`, 'COMMENT_LAYOUT_CHANGED')
+            }
+          }
+
+          if (phase === 'comment-submit') {
+            // The composer can fade in after input. Allow one read-only poll
+            // before permission, only for the same unambiguous control.
+            if (!hiddenShape && result.comment_hidden_shape) {
+              hiddenShape = result.comment_hidden_shape
+
+              return result
+            }
+
+            if (result.comment_drift || (hiddenShape && hiddenShape !== result.comment_layout)) {
+              const detail = result.comment_drift ? reason : '发送控件在显示过程中发生变化'
+              throw new BrowserExecutionError(`${detail}，已跳过这篇笔记，未发送评论。`, 'COMMENT_LAYOUT_CHANGED')
+            }
+          }
 
           return result
         },
         result => result.ready === true,
-        READINESS_MS,
+        phase === 'comment-editor' ? 8000 : READINESS_MS,
         false,
         sleep,
         execution
       )
     } catch (error) {
+      if (error instanceof BrowserExecutionError && error.code === 'COMMENT_LAYOUT_CHANGED') { throw error }
       const message = `${phase}${data.label ? `「${data.label}」` : ''}：${error instanceof Error ? error.message : String(error)}${reason ? `；${reason}` : ''}`
 
       if (error instanceof BrowserExecutionError) { throw new BrowserExecutionError(message, error.code) }
 
-      if (error instanceof BrowserReadinessError) { throw new BrowserReadinessError(message, error.code) }
+      if (error instanceof BrowserReadinessError) {
+        const waiting = phase === 'comment-editor' && error.code === 'PAGE_NOT_READY'
+        throw new BrowserReadinessError(message, waiting ? 'COMMENT_EDITOR_NOT_OPEN' : error.code)
+      }
+
       throw new Error(message)
     }
   }
@@ -232,7 +261,12 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
   try {
     const identity = await trace.step('account', async () => {
       execution.login.begin('account')
-      await navigate(`${HOME}/explore`)
+
+      if (sameNote) {
+        if (!guest.getURL().startsWith(HOME + '/')) { throw new BrowserReadinessError('原笔记页面已关闭') }
+      } else if (!readingNote || !guest.getURL().startsWith(HOME + '/search_result?')) {
+        await navigate(`${HOME}/explore`)
+      }
 
       return page('account')
     })
@@ -308,6 +342,10 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (command.kind === 'inbox') {
       return await trace.step('inventory', async () => {
+        if (readingNote) {
+          return readCommentNote(payload, { navigate, page, ready, clickLabel, locations }, execution, sleep)
+        }
+
         if (payload.notification_source) {
           return readNotifications(payload.notification_source, identity.account_id, guest, execution, navigate, locations.reply, sleep)
         }
@@ -337,10 +375,15 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       return submissionReceipt(receipt, baseline)
     }
 
-    await trace.step('open_interaction', () => openInteraction(payload, { navigate, page, ready, clickLabel, locations }))
+    await trace.step('open_interaction', async () => {
+      if (sameNote) { return ready('interaction') }
+      await openInteraction(payload, { navigate, page, ready, clickLabel, locations })
+    })
 
     const prepared = await trace.step('prepare_interaction', async () => {
-      await ready('interaction')
+      if (!sameNote) { await ready('interaction') }
+
+      if (payload.kind === 'comment') { await openCommentEditor(guest, execution, page, ready) }
 
       return page('prepare-interaction')
     })
@@ -362,7 +405,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       const result = await page('commit-interaction')
 
       if (payload.kind === 'comment' && result.comment_drift) {
-        throw new BrowserExecutionError('许可发出后主动评论控件已变化，已暂停。请先核对原结果。', 'COMMENT_LAYOUT_CHANGED')
+        throw new BrowserExecutionError('取得许可后发送控件已变化，请在原评论记录中核对这篇笔记的结果，勿重复发送。', 'COMMENT_LAYOUT_CHANGED')
       }
 
       return result
@@ -385,7 +428,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
 function commentLayout(checked: { comment_layout?: string }) {
   if (!checked.comment_layout) {
-    throw new BrowserExecutionError('无法确认主动评论发送控件，已暂停。', 'COMMENT_LAYOUT_CHANGED')
+    throw new BrowserExecutionError('无法确认主动评论发送控件，已跳过这篇笔记，未发送评论。', 'COMMENT_LAYOUT_CHANGED')
   }
 
   return checked.comment_layout

@@ -1,4 +1,4 @@
-"""Pending receipts fence the original publication, not unrelated manuscripts."""
+"""Scope pending publication and comment receipts to their original targets."""
 import json
 
 from .outcomes import StageSkipped
@@ -11,7 +11,8 @@ class ActionDeferred(StageSkipped, ValueError):
         original = {key: row.get(key) for key in ('id', 'kind', 'state', 'created')}
         original.update({key: (scope or {}).get(key) or data.get(key) for key in ('business_id', 'topic_id')})
         original['batch_id'] = data.get('manual_run_id') or data.get('run_id')
-        message = ('同一内容' if publication else '同类动作') + '仍有未核对结果，本次未执行；请核对原记录 ' + row['id']
+        subject = '同一笔记的评论' if row.get('kind') == 'comment' else '同类动作'
+        message = ('同一内容' if publication else subject) + '仍有未核对结果，本次未执行；请核对原记录 ' + row['id']
         if completed:
             message = '相同内容已发布，本次未重复提交；原记录 ' + row['id']
         self.result = {'state': 'not_started', 'submitted': False, 'error_code': 'ALREADY_PUBLISHED' if completed else 'ACTION_PENDING',
@@ -22,18 +23,26 @@ class ActionDeferred(StageSkipped, ValueError):
 def check_pending(db, action):
     row = db.execute("SELECT * FROM actions WHERE kind=? AND state IN ('unknown','submitted','executing','queued') "
                      "AND json_extract(data,'$.account_id')=? AND (?!='publish' OR json_extract(data,'$.target')=?) "
-                     'ORDER BY created LIMIT 1',
-                     (action['kind'], action['account_id'], action['kind'], action['target'])).fetchone()
+                     "AND (kind!='comment' OR state IN ('queued','executing') OR "
+                     "COALESCE(json_extract(data,'$.target')=?,1)) ORDER BY created LIMIT 1",
+                     (action['kind'], action['account_id'], action['kind'], action['target'], action['target'])).fetchone()
     if row:
         raise ActionDeferred(dict(row), publication=action['kind'] == 'publish')
 
 
 def shared_pending(db, account, action, scope, identity):
+    from .execution.principals import target_hash
+
+    # Manual reruns can share one claim. The immutable ledger binds each attempt to its note.
+    note = target_hash(action) if action['kind'] == 'comment' else None
     row = db.execute("SELECT a.*,t.business_id FROM directory.account_actions a JOIN directory.topics t ON t.id=a.topic_id "
                      "WHERE a.account_id=? AND a.kind=? AND a.state IN ('queued','executing','submitted','unknown') "
+                     "AND NOT (a.kind='comment' AND a.state IN ('submitted','unknown') AND EXISTS("
+                     "SELECT 1 FROM directory.principal_targets p WHERE p.topic=a.topic_id AND p.record=a.action_id "
+                     "AND p.operation='comment' AND p.slot=a.account_id AND p.target_hash!=?)) "
                      "AND NOT (a.topic_id=? AND a.action_id=?) AND (?!='publish' OR EXISTS(SELECT 1 FROM directory.account_claims c "
                      "WHERE c.account_id=a.account_id AND c.kind=a.kind AND c.action_id=a.action_id AND c.topic_id=a.topic_id AND c.target=?)) LIMIT 1",
-                     (account, action['kind'], scope['id'], identity, action['kind'], action['target'])).fetchone()
+                     (account, action['kind'], note, scope['id'], identity, action['kind'], action['target'])).fetchone()
     if row:
         raise ActionDeferred({'id': row['action_id'], 'kind': row['kind'], 'state': row['state']},
                              scope=dict(row), publication=action['kind'] == 'publish')

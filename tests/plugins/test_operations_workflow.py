@@ -87,6 +87,8 @@ def test_full_day_is_traceable_idempotent_and_reports_actual_outcomes(store, mon
             result = {"account_id": "me"}
         elif command["kind"] == "verify":
             result = {"state": "unknown", "evidence": "平台仍在审核"}
+        elif payload.get("read_comment"):
+            result = {"target": payload["target"], "account_id": "me", "body": "步行，开放时间？", "ready": True}
         elif command["kind"] == "inbox":
             result = {"account_id":"me", "notification_source":payload.get("notification_source"), "items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}], "evidence": "模拟网页可见条目"}
         else:

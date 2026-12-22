@@ -52,6 +52,7 @@ def _upgrade_url_metadata(db):
 
 def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
+    from .execution.layout_holds import scope_legacy_comments
     from . import trial_attribution, trial_rollback
     from .login_history import SCHEMA as LOGIN_HISTORY
     from .collection_failures import remove_failed_sources
@@ -72,5 +73,6 @@ def initialize_topic(store):
             raise ValueError('不支持旧运营规则，请清理开发数据后重新开始')
         if not owned:
             initialize_ownership(db, store.scope)
+        scope_legacy_comments(db)
         remove_failed_sources(db)
         trial_attribution.adopt_legacy(store, db)

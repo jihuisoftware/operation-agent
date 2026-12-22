@@ -5,13 +5,32 @@ import { xhsReady } from './page-ready'
 
 const payload = { kind: 'comment', target: 'note:one', text: '批准的评论', account_id: 'me' }
 const comment = (id: string, author = 'me') => `<div class="comment-item" data-comment-id="${id}"><a href="/user/profile/${author}">作者</a><div class="content">${payload.text}</div></div>`
-const composer = '<div class="undertake-comment"><textarea class="comment-input"></textarea><div class="submit" aria-disabled="true">发送</div></div>'
+const composer = '<div class="undertake-comment"><textarea class="comment-input"></textarea><div class="submit" aria-disabled="true">发送</div><button>取消</button></div>'
 beforeEach(() => {
   vi.stubGlobal('location', new URL('https://www.xiaohongshu.com/explore/one'))
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
-  document.body.innerHTML = `<input placeholder="搜索"><div contenteditable="true">其他编辑器</div><div class="note-detail"><div id="detail-desc">正文</div><div class="interaction-container"><div class="comments-container">${comment('old')}</div></div></div>`
+  document.body.innerHTML = `<input placeholder="搜索"><div contenteditable="true">其他编辑器</div><div class="note-detail"><div id="detail-desc">正文</div><div class="interaction-container"><div class="comments-container">${comment('old', 'other')}</div></div></div>`
 })
 afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals() })
+it('requires both controls in the same composer and keeps drafts intact after expansion', () => {
+  const root = document.querySelector('.interaction-container')!
+  root.insertAdjacentHTML('beforeend', composer + '<button>取消</button>')
+  const editor = document.querySelector('textarea')!
+  const cancel = document.querySelector<HTMLButtonElement>('.undertake-comment button')!
+  cancel.hidden = true
+  const input = vi.fn()
+  editor.addEventListener('input', input)
+  expect(xhsReady({ phase: 'comment-editor', payload }).ready).toBe(false)
+  expect(() => xhsPage({ operation: 'prepare-interaction', payload })).toThrow('尚未展开')
+  cancel.hidden = false
+  expect(xhsReady({ phase: 'comment-editor', payload }).ready).toBe(true)
+  editor.value = '我自己的草稿'
+  expect(xhsReady({ phase: 'comment-editor', payload })).toMatchObject({ ready: false, comment_draft: true })
+  expect(() => xhsPage({ operation: 'prepare-interaction', payload })).toThrow('已有草稿')
+  expect(editor.value).toBe('我自己的草稿')
+  expect(input).not.toHaveBeenCalled()
+})
+
 it('waits for the scoped editor and enabled div submit, then verifies only a new own comment', () => {
   expect(xhsReady({ phase: 'interaction', payload }).ready).toBe(false)
   document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer)
@@ -62,7 +81,36 @@ it('returns one stable comment reference and removes navigation credentials from
     url: 'https://www.xiaohongshu.com/explore/one' })
   expect(JSON.stringify(result)).not.toContain('private')
   rows.insertAdjacentHTML('beforeend', comment('another'))
-  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({state:'unknown'})
+  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({ state: 'confirmed', matched_text: payload.text })
+})
+
+it('matches avatar and nickname links to the same account after the comment list refreshes', () => {
+  const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'] } }
+  const rows = document.querySelector('.comments-container')!
+  const result = () => xhsPage({ operation: 'interaction-result', payload: request })
+  rows.innerHTML = `<div class="comment-item"><a class="avatar" href="/user/profile/me"><img src="/me"></a>
+    <a class="name" href="/user/profile/me?source=note">我的昵称</a><div class="content"><span class="comment-content">${payload.text}</span></div></div>`
+  expect(result()).toMatchObject({ state: 'confirmed', matched_text: payload.text })
+  expect(result()).not.toHaveProperty('comment_id')
+  rows.querySelector('.name')!.setAttribute('href', '/user/profile/other')
+  expect(result()).toMatchObject({ state: 'unknown' })
+  rows.querySelector('.name')!.setAttribute('href', '/user/profile/me')
+  rows.querySelector('.content')!.textContent = payload.text + '不同'
+  expect(result()).toMatchObject({ state: 'unknown' })
+})
+
+it('can compare the signed-in avatar and nickname when a comment lacks profile links', () => {
+  const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'] } }
+  document.body.insertAdjacentHTML('beforeend', '<nav><a href="/user/profile/me"><img src="https://a.example/me"><span class="nickname">小明</span></a></nav>')
+  const rows = document.querySelector('.comments-container')!
+  rows.innerHTML = `<div class="comment-item"><img class="avatar" src="https://a.example/me"><span class="name">小明</span><div class="content">${payload.text}</div></div>`
+  const result = () => xhsPage({ operation: 'interaction-result', payload: request })
+  expect(result()).toMatchObject({ state: 'confirmed' })
+  rows.querySelector('.name')!.textContent = '其他人'
+  expect(result()).toMatchObject({ state: 'unknown' })
+  rows.querySelector('.name')!.textContent = '小明'
+  rows.querySelector('img')!.src = 'https://a.example/other'
+  expect(result()).toMatchObject({ state: 'unknown' })
 })
 
 it('does not infer authorship from a second profile link or an unrelated page', () => {
@@ -117,17 +165,14 @@ it.each([
   '<button formaction="/other">发布评论</button>'
 ])('rejects unexpected or conflicting send controls before asking for permission %s', html => {
   document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer)
-  document.querySelector('.submit')!.outerHTML = html
   const request = { ...payload, ...xhsPage({ operation: 'prepare-interaction', payload }) as object }
+  document.querySelector('.submit')!.outerHTML = html
   expect(xhsReady({ phase: 'comment-submit', payload: request })).toMatchObject({ ready: false, comment_drift: true })
   expect(() => xhsPage({ operation: 'commit-interaction', payload: request })).toThrow()
 })
 
-it('does not bypass a disabled button via its surrounding label and requires stable receipt identity', () => {
-  document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><span><button disabled>发送</button></span></div>')
+it('does not bypass a disabled button via its surrounding label', () => {
+  document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', '<div class="undertake-comment"><textarea class="comment-input"></textarea><span><button disabled>发送</button></span><button>取消</button></div>')
   const request = { ...payload, ...(xhsPage({ operation: 'prepare-interaction', payload }) as Record<string, unknown>) }
   expect(xhsReady({ phase: 'comment-submit', payload: request }).ready).toBe(false)
-  const rows = document.querySelector('.comments-container')!
-  rows.insertAdjacentHTML('beforeend', '<div class="comment-item"><a href="/user/profile/me">我</a><div class="content">批准的评论</div></div>')
-  expect(xhsPage({ operation: 'interaction-result', payload: request })).toMatchObject({ state: 'unknown' })
 })
