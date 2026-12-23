@@ -268,7 +268,7 @@ def test_evidence_labels_and_frozen_goal_survive_actual_study_and_undo(plan, mon
         store.put("source", {"title": title, "url": "https://example.org/" + key,
                              "text": title, "scope_topic": policy["topic"], "day": day}, key)
 
-    def decide(_store, _policy, _day, _instruction, data):
+    def decide(_store, _policy, _day, _instruction, data, *, completion):
         task = next(item for item in data["tasks"] if item["stage"] == "topics")
         assert data["operating_day"] == day
         assert {"one", "two"} <= {item["id"] for item in data["sources"]}

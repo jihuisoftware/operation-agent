@@ -41,6 +41,25 @@ def provider(**kwargs):
     ])
 
 
+def transport(monkeypatch, send):
+    """Simulate the Agent converting exhausted provider retries to a failed turn."""
+    def create(*_):
+        def run(message, **kwargs):
+            try:
+                result = agent._interruptible_api_call({"messages": [{"content": message}]})
+            except (httpx.TransportError, RateLimitError):
+                return {"failed": True, "error": "provider failed"}
+            return {"final_response": result.choices[0].message.content, "api_calls": 1}
+
+        agent = SimpleNamespace(
+            run_conversation=run, close=lambda: None, session_total_tokens=12,
+            _api_call_count=1, _interruptible_api_call=lambda request: send(**request),
+        )
+        return agent
+
+    monkeypatch.setattr("plugins.operations.writing_agent._create", create)
+
+
 def test_sleep_during_study_recovers_once_after_stable_wake(tmp_path, monkeypatch):
     store, now = setup_topic(tmp_path, monkeypatch)
     clock = SimpleNamespace(wall=1000, awake=100)
@@ -55,7 +74,7 @@ def test_sleep_during_study_recovers_once_after_stable_wake(tmp_path, monkeypatc
             raise httpx.ConnectError("DNS lookup failed")
         return provider(**kwargs)
 
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", send)
+    transport(monkeypatch, send)
     workspace_runtime.dispatch(now)
     assert len(calls) == 1 and "睡眠" in attempts(store)[0][1]
     workspace_runtime.dispatch(now + timedelta(minutes=16))
@@ -72,7 +91,7 @@ def test_maintenance_wake_does_not_claim_or_charge_work(tmp_path, monkeypatch):
     store, now = setup_topic(tmp_path, monkeypatch)
     sample = (1000, 100)
     monkeypatch.setattr("plugins.operations.scheduling.clock_sample", lambda: sample)
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", provider)
+    transport(monkeypatch, provider)
     workspace_runtime.dispatch(now.replace(hour=23) - timedelta(days=1))
     for minutes, sample in [(0, (1900, 102)), (15, (2800, 104)), (15, (2801, 105))]:
         result = json.loads(workspace_runtime.dispatch(now + timedelta(minutes=minutes)))
@@ -99,7 +118,7 @@ def test_only_transient_planning_failures_retry_with_backoff(tmp_path, monkeypat
     def fail(**kwargs):
         raise error
 
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", fail)
+    transport(monkeypatch, fail)
     instant = now
     runtime.tick(store, now, scheduled=True)
     assert message in attempts(store)[0][1]
@@ -125,7 +144,7 @@ def test_recovery_respects_limits_and_original_instructions(tmp_path, monkeypatc
             raise httpx.ConnectError("offline")
         return provider(**kwargs)
 
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", send)
+    transport(monkeypatch, send)
     version, policy = store.policy()
     day = local_day(policy, now)
     list(operator_plan.steps(store, policy, now, []))
@@ -154,7 +173,7 @@ def test_replan_retries_only_when_adjustable_work_remains(tmp_path, monkeypatch)
     store, now = setup_topic(tmp_path, monkeypatch)
     instant = now
     monkeypatch.setattr("plugins.operations.store.now_iso", lambda: instant.isoformat())
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", provider)
+    transport(monkeypatch, provider)
     runtime.tick(store, now, scheduled=True)
     instant += timedelta(minutes=1)
     policy = store.policy()[1]
@@ -166,11 +185,11 @@ def test_replan_retries_only_when_adjustable_work_remains(tmp_path, monkeypatch)
     def fail(**kwargs):
         raise httpx.ReadTimeout("lost")
 
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", fail)
+    transport(monkeypatch, fail)
     runtime.tick(store, instant, scheduled=True)
     instant += timedelta(minutes=3)
     assert not list(operator_plan.steps(store, policy, instant, []))
-    monkeypatch.setattr("agent.auxiliary_client.call_llm", provider)
+    transport(monkeypatch, provider)
     runtime.tick(Workspaces().store(), instant, scheduled=True)
     with store.connection() as db:
         assert [tuple(row) for row in db.execute(

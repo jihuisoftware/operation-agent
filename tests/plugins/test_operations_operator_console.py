@@ -37,7 +37,7 @@ def test_study_plans_with_evidence_and_only_enrolls_after_login(tmp_path, monkey
     snapshot = operator_plan.snapshot(directory, store.scope["business_id"])
     (task,) = snapshot["tasks"]
 
-    def completion(_store, _policy, _day, instruction, data):
+    def completion(_store, _policy, _day, instruction, data, *, completion):
         assert data["tasks"][0]["id"] == task["id"]
         return {
             "experiences": [

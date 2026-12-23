@@ -109,7 +109,7 @@ def test_model_only_sees_aggregate_lesson_limits_and_cannot_grant_a_search(plan,
         db.execute("UPDATE preferences SET data=json_insert(data,'$[#]',json(?)) WHERE id=?",
                    (json.dumps(legacy), "manual-platforms:" + lesson["account"]))
 
-    def decide(_store, _policy, _day, _instruction, data):
+    def decide(_store, _policy, _day, _instruction, data, *, completion):
         view = json.dumps(data["planning_limits"], ensure_ascii=False)
         assert "已停用" in view and "未绑定" in view and "入口待核对" in view
         for secret in (lesson["site"], "私有站点名", "private.example.org", "PlanMarker",
@@ -179,7 +179,7 @@ def test_learning_question_commits_or_rolls_back_with_its_plan(plan, monkeypatch
     answer = {"plan": [{"id": task["id"], "instruction": "补充豆种", "reason": "读者提问",
                         "evidence_ids": ["one"], "requires_review": False}],
               "gaps": [{"source_id": "one", "category": "受众需求", "question": "复访需求？"}]}
-    monkeypatch.setattr(model, "generate", lambda *_: answer)
+    monkeypatch.setattr(model, "generate", lambda *_, completion: answer)
 
     def fail(*_args, **_kwargs):
         raise RuntimeError("无法保存通知")
@@ -220,7 +220,7 @@ def test_revocation_while_generating_discards_the_plan_and_learning_gaps(plan, m
     login(store)
     original = cards(store)["topics"]
 
-    def decide(_store, _policy, _day, _instruction, _data):
+    def decide(_store, _policy, _day, _instruction, _data, *, completion):
         if change == "lesson":
             search_lesson_access.change(store, dict(**lesson, action="pause", revision=1))
             search_lesson_access.change(store, dict(**lesson, action="resume", revision=2))

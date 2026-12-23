@@ -20,7 +20,8 @@ PLAN_INSTRUCTION = (
 
 def decision_pass(store, policy, day, *, initial):
     from .daily_tasks import usage
-    from .model import generate
+    from .planning.agent import decide
+    from .planning.evidence import admitted_sources
     from .operator_planning import inputs, apply
     from .business_strategy import context
     from .strategy.choices import INSTRUCTION, opportunities
@@ -38,12 +39,14 @@ def decision_pass(store, policy, day, *, initial):
     if not initial and not tasks:
         return {}, [], 0
     sources = ranked_sources(store, policy, day)
-    evidence = passages(
+    excerpts = passages(
         sources,
         day,
         " ".join([policy["topic"], policy["goal"], *policy["keywords"]]),
         limit=12,
     )
+    admitted = admitted_sources(store, policy, sources, excerpts)
+    evidence = [row for row in excerpts if row["id"] in admitted.references]
     from .operating_goals import context as objectives
     data = {
         "objectives":objectives(store,day),
@@ -128,7 +131,7 @@ def decision_pass(store, policy, day, *, initial):
         instruction += "结合 weekly_direction 的建议和调整条件决定本日具体任务，有新证据时修正判断。"
     instruction+="结合 objectives 的季度、月、周目标，说明具体工作对应的目标。每个试验只改变一个变量，遵循指定指标、复盘和停止条件。目标和偏好不能授权外部操作。"
     data = brief.compact(data)
-    response = generate(store, policy, day, instruction, data)
+    response = decide(store, policy, day, instruction, data, expected=access, metrics=metrics, sources=admitted)
     for field in ("experiences", "platforms", "reviews", "plan"):
         if not isinstance(response.get(field, []), list):
             raise ValueError("经营研读结果字段格式异常：" + field)
@@ -164,7 +167,7 @@ def decision_pass(store, policy, day, *, initial):
         labels,
         signals={m["id"]: m["occurrences"] for m in messages},
         expected=access,
-        decision=Decision(metrics, due if initial else None, response),
+        decision=Decision(metrics, due if initial else None, response, admitted),
         gaps=response.get("gaps", []),
         source_ids={row["id"] for row in evidence + messages},
     )

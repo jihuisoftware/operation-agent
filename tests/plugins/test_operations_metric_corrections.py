@@ -40,7 +40,7 @@ def test_phone_conflict_during_generation_rejects_the_entire_old_decision(plan, 
     service.add_record(store, "metric", reading(day))
     original = cards(store)["topics"]
 
-    def generate(_store, _policy, _day, _instruction, data):
+    def generate(_store, _policy, _day, _instruction, data, *, completion):
         assert [r["value"] for r in data["metrics"]] == [6]
         service.add_record(store, "metric", reading(day, surface="app", value=0, id="phone",
                                                      observed_at=day + "T11:00:00+08:00"))
@@ -60,7 +60,7 @@ def test_weekly_save_failure_rolls_back_tasks_and_gaps(plan, monkeypatch):
     source(store, day)
     service.add_record(store, "metric", reading(day))
     original = cards(store)["topics"]
-    monkeypatch.setattr(model, "generate", lambda *_: proposal(original))
+    monkeypatch.setattr(model, "generate", lambda *_, completion: proposal(original))
     save = operator_memory.save
 
     def fail_week(db, business, kind, row):
@@ -84,7 +84,7 @@ def test_debug_future_and_duplicate_imports_do_not_evict_or_invalidate_evidence(
     service.add_record(store, "metric", reading(day))
     task = cards(store)["topics"]
 
-    def generate(_store, _policy, _day, _instruction, data):
+    def generate(_store, _policy, _day, _instruction, data, *, completion):
         assert [r["id"] for r in data["metrics"]] == ["metric:browser"]
         for i in range(101):
             store.put("metric", reading(day, debug_id=str(i)))
@@ -116,7 +116,7 @@ def test_late_import_only_retires_weekly_advice_based_on_the_changed_reading(pla
     store, day, _ = plan
     service.add_record(store, "metric", reading(day))
     task = cards(store)["topics"]
-    monkeypatch.setattr(model, "generate", lambda *_: {"weekly": proposal(task)["weekly"]})
+    monkeypatch.setattr(model, "generate", lambda *_, completion: {"weekly": proposal(task)["weekly"]})
     operator_research.study(store, store.policy()[1], day)
     original, = saved(store, "weekly")
     args = {"observed_at": "11:00:00+08:00", **changes}
@@ -128,7 +128,7 @@ def test_late_import_only_retires_weekly_advice_based_on_the_changed_reading(pla
     assert ("咨询增加" in str(operator_experiments.report_lines(store, day))) != stale
     prompts = []
 
-    def decide(_store, _policy, _day, _instruction, data):
+    def decide(_store, _policy, _day, _instruction, data, *, completion):
         prompts.append(data)
         return {}
 
@@ -144,7 +144,7 @@ def test_weekly_rechecks_citations_beyond_the_six_values_shown_on_screen(plan, m
         service.add_record(store, "metric", reading(day, id=str(index), content_id=str(index), publication_id=str(index)))
     week = proposal(cards(store)["topics"])["weekly"]
     week["metric_ids"] = [f"metric:{i}" for i in range(7)]
-    monkeypatch.setattr(model, "generate", lambda *_: {"weekly": week})
+    monkeypatch.setattr(model, "generate", lambda *_, completion: {"weekly": week})
     operator_research.study(store, store.policy()[1], day)
     row, = saved(store, "weekly")
     assert [r["id"] for r in row["evidence"]] == week["metric_ids"][:6]

@@ -46,7 +46,7 @@ def test_discovery_and_research_review_the_same_saved_summary(platform, monkeypa
     revised = "有人想看喂食步骤，也有人问怎么换草。可以先拍一条换草演示。"
     calls = []
 
-    def generate(_store, _policy, day, instruction, data):
+    def generate(_store, _policy, day, instruction, data, *, completion=None):
         calls.append(day)
         if day == "2026-12-10":
             return {

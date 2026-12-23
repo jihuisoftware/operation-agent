@@ -9,11 +9,20 @@ from uuid import uuid4
 
 from . import agent_evidence as evidence
 from . import session_authority
+from .planning import evidence as planning_evidence
 
 TEXT = {"type": "string", "minLength": 1, "maxLength": 160}
 SEARCH = {"query": TEXT}
 LOOKUP = {"id": TEXT}
 TOOLS = {
+    "ops_plan_feedback": (
+        "用 tasks 中的任务 id 查看本主题同类任务近七日的人工确认、修改、接手和撤销统计。",
+        LOOKUP, planning_evidence.feedback,
+    ),
+    "ops_metric_compare": (
+        "用 metrics 中的指标 id 查找本轮不同作品的同口径读数。排除缺失、冲突和重复样本。",
+        LOOKUP, planning_evidence.compare,
+    ),
     "ops_collect_search": (
         "选择一个公开检索方向编号，返回本轮可评估的来源摘要。最多两轮，不能传入网址。",
         {"index": {"type": "integer"}, "english": TEXT}, evidence.collect_search,
@@ -49,6 +58,7 @@ TOOLS = {
 }
 SOURCES = ("ops_source_search", "ops_source_read")
 ROLES = {
+    "decision": (*SOURCES, "ops_plan_feedback", "ops_metric_compare"),
     "research": ("ops_collect_search",),
     "content": (*SOURCES, "ops_published"),
     "learn": (*SOURCES, "ops_learn_search"),
