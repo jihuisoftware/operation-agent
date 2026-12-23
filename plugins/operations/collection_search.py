@@ -80,14 +80,16 @@ def run_query(store, policy, day, option, state, stats):
     return [{**row, 'origins': origins} for row in rows if isinstance(row, dict)]
 
 
-def search(store, policy, day, stats):
+def search(store, policy, day, stats, *, scout=None):
     learning = (getattr(store, 'run_options', None) or {}).get('learning_queries')
     if learning:
         config_key = hashlib.sha256(json.dumps(learning).encode()).hexdigest()
         mode, reason, phrases = 'zh', '专项学习使用已选定的公开检索词', {}
+    elif scout:
+        mode, reason, phrases, config_key = scout.language
     else:
         mode, reason, phrases, config_key = plan(store, policy, day)
-    stats.update(english_reason=reason, queries=[])
+    stats['english_reason'] = reason
     options = query_options(policy, mode, phrases)
     if (getattr(store,'run_options',None) or {}).get('open_browse'):
         options = {query: {'type':'search','query':query,'language':'zh','keyword':policy['topic']} for query in
@@ -111,9 +113,14 @@ def search(store, policy, day, stats):
     history = rotation.get('history', {})
     offset = rotation.get('count', 0)
     daily = {r['query']: r for r in store.objects('collection_search', day)}
-    eligible, chosen = choose(options, daily, history, stats['query_limit'], offset, policy['topic'], mode)
+    if scout:
+        eligible, chosen = scout.choose(options, daily, history, offset, mode)
+    else:
+        eligible, chosen = choose(options, daily, history, stats['query_limit'], offset, policy['topic'], mode)
     results = []
     for i, query in enumerate(chosen, 1):
+        if scout and scout.expired():
+            break
         state = daily.get(query, {'depth': 0, 'errors': 0, 'attempts': 0})
         option = {**options[query], 'config_key': config_key}
         results.extend(run_query(store, policy, day, option, state, stats))

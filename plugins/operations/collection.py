@@ -15,7 +15,7 @@ from .policy import now_iso
 from .store import encoded
 
 
-def read(store, policy, day, url, candidate, attempt, previous, fingerprints, last=None, claim=None):
+def read(store, policy, day, url, candidate, attempt, previous, fingerprints, last=None, claim=None, *, scout=None):
     from tools.web_result_cache import extract_cache_invalidate
     from tools.web_tools import web_extract_tool
     from .source_documents import EXTRACT_LIMIT, prepared
@@ -24,18 +24,28 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
     if last:
         extract_cache_invalidate(url)
     try:
-        extracted = json.loads(asyncio.run(web_extract_tool([url], char_limit=EXTRACT_LIMIT, include_metadata=True)))
+        request = web_extract_tool([url], char_limit=EXTRACT_LIMIT, include_metadata=True)
+        if scout:
+            request = asyncio.wait_for(request, scout.time_left())
+        extracted = json.loads(asyncio.run(request))
         pages = extracted.get('results', [])
         page = pages[0] if pages else {}
         text, error = document(page, extracted.get('error'))
+    except TimeoutError:
+        page, text, error = {}, '', '网页读取超时（timeout）'
     except (OSError, ValueError, httpx.HTTPError) as exc:
         page, text, error = {}, '', str(exc)
     check(store, policy)
     if error:
         extract_cache_invalidate(url)
     projection = prepared(text, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
-    images = capture(store, image_urls(page, candidate, url, text), url,
-                     heartbeat=read_heartbeat(store, policy, url, claim)) if projection['text'] else []
+    images = []
+    if projection['text']:
+        urls = image_urls(page, candidate, url, text)
+        if scout:
+            from itertools import takewhile
+            urls = takewhile(lambda _: not scout.expired(), urls)
+        images = capture(store, urls, url, heartbeat=read_heartbeat(store, policy, url, claim))
     text, digest = projection['text'], projection['fingerprint']
     if not text and not error:
         error = '页面仅有登录或导航内容，未取得正文'
@@ -80,7 +90,7 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
     return record
 
 
-def collect(store, policy, day):
+def collect(store, policy, day, *, agent=False):
     identity = 'collection:' + uuid.uuid4().hex
     stats = {key: 0 for key in ('candidates', 'attempted', 'succeeded', 'new', 'duplicate_content', 'already_read',
                                 'failed', 'not_attempted', 'new_reads', 'rechecks', 'changed', 'unchanged', 'deferred_rechecks', 'retried', 'duplicate_links', 'invalid_urls', 'searches', 'search_errors')}
@@ -100,16 +110,25 @@ def collect(store, policy, day):
         used = budget(store, day)
         if used >= stats['limit']:
             stats['reason'] = '当日读取额度已用完，未发起检索或读取'
-        urls = candidates(store, policy, day, stats, history, discover=used < stats['limit'])
-        stats['candidates'] = len(urls)
         day_budget = load(store, 'collection-budget:' + day) or {}
-        order = ordered(urls, history, previous, day, stats, used, day_budget.get('rechecks', 0))
+        prior_rechecks = day_budget.get('rechecks', 0)
+        scout = None
+        if agent:
+            from .collection_agent import CollectionAgent
+            scout = CollectionAgent(store, policy, day, stats, history, previous, used, prior_rechecks)
+            order = scout.select()
+        else:
+            urls = candidates(store, policy, day, stats, history, discover=used < stats['limit'])
+            stats['candidates'] = len(urls)
+            order = ordered(urls, history, previous, day, stats, used, prior_rechecks)
         for url, candidate in order:
+            if scout and scout.expired():
+                break
             prior = previous.get(url)
             attempt = None
             if used < stats['limit'] and stats['attempted'] < stats['read_limit']:
                 attempt = reserve(store, policy, day, url, recheck=url in history, claim=identity,
-                                  expected_source=(history.get(url) or {}).get('source_id'))
+                                  expected_source=(history.get(url) or {}).get('source_id'), max_attempts=2 if agent else 3)
             if attempt is None:
                 stats['not_attempted'] += 1
                 continue
@@ -118,7 +137,10 @@ def collect(store, policy, day):
             stats['attempted'] += 1
             stats['retried'] += int(attempt > 1)
             stats['rechecks' if url in history else 'new_reads'] += 1
-            record = read(store, policy, day, url, candidate, attempt, prior, fingerprints, history.get(url), identity)
+            record = read(store, policy, day, url, candidate, attempt, prior, fingerprints, history.get(url), identity,
+                          scout=scout)
+            if scout:
+                scout.observe(url, record)
             if record['read_outcome'] in ('changed', 'unchanged'):
                 stats[record['read_outcome']] += 1
             success = bool(record['text'])
@@ -129,6 +151,8 @@ def collect(store, policy, day):
             if record['error_hint'] and record['error_hint'] not in stats['failure_reasons']:
                 stats['failure_reasons'].append(record['error_hint'])
             save(store, 'collection_run', identity, stats)
+        if scout:
+            scout.finish()
         stats['state'] = 'completed'
     finally:
         stats.update(used=budget(store, day), ended=now_iso())

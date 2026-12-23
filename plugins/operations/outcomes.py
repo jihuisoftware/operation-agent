@@ -24,8 +24,11 @@ def describe(stage, result):
     if stage == 'publish' and isinstance(result, dict):
         result = normalize(result)
     if stage == 'research' and isinstance(result, dict):
-        partial = result['failed'] or result['search_errors'] or result['not_attempted'] or result.get('reason')
-        return ('needs_attention' if partial else 'completed'), result['detail']
+        if result.get('succeeded'):
+            return 'completed', result['detail']
+        if result['failed'] or result['search_errors'] or result.get('agent_error'):
+            return 'needs_attention', result['detail']
+        return ('completed' if result.get('usable') else 'skipped'), result['detail']
     if stage in {"analytics", "industry", "topics"} and isinstance(result, dict):
         return result["state"], result["detail"]
     if stage == 'organize' and isinstance(result, dict):

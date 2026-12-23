@@ -1,4 +1,4 @@
-import { Badge, Button, CopyButton, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import { Badge, Button, CopyButton, formatTimestamp, type PluginContext, usePluginI18n } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 interface Week {
@@ -17,6 +17,15 @@ interface Week {
 }
 
 export interface CollectionSummaryData {
+  agent?: boolean
+  plan?: string
+  plan_reused?: boolean
+  agent_calls?: number
+  agent_rounds?: number
+  evaluated?: number
+  scored?: number
+  min_score?: number
+  qualified?: number
   queries?: { query: string; language: string; keyword: string }[]
   english_reason?: string
   new_reads?: number
@@ -40,7 +49,21 @@ export interface CollectionSummaryData {
   reason?: string
 }
 
+function CollectionPlan({ data }: { data: CollectionSummaryData }) {
+  const t = usePluginI18n('operations')
+
+  if (!data.agent) { return null }
+
+  return <div className="space-y-1 text-sm">
+    {data.plan && <p className="break-words">{data.plan_reused ? '复用采集计划' : '采集计划'} · {data.plan}</p>}
+    <p className="text-xs text-muted-foreground">本批调用模型 {data.agent_calls ?? 0} 次 · 检索 {data.agent_rounds ?? 0} 轮 · 提交评估 {data.evaluated ?? 0} 条
+      {data.scored !== undefined && t('collectionSummary.scored', data.scored)}
+      {data.qualified !== undefined && <> · 可读取 {data.qualified} 条</>}</p>
+  </div>
+}
+
 export function CollectionSummary({ data, ctx }: { data: CollectionSummaryData; ctx: PluginContext }) {
+  const t = usePluginI18n('operations')
   const [week, setWeek] = useState<Week | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -63,9 +86,11 @@ export function CollectionSummary({ data, ctx }: { data: CollectionSummaryData; 
   return <section aria-label="最近采集批次" className="space-y-3 rounded-xl bg-muted/20 p-4">
     <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">最近采集 · {formatTimestamp(data.started)}</span><Badge variant="muted">{data.state === 'running' ? '采集中' : data.state === 'interrupted' ? '已中断' : '本批结束'}</Badge></div>
     <dl className="grid grid-cols-3 gap-3 sm:grid-cols-6">{items.map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl>
+    <CollectionPlan data={data} />
     {data.reason && <p className="text-sm">{data.reason}</p>}
     <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">统计口径与检索进度</summary>
-      <p className="mt-2">成功包含新资料与正文重复；重试 {data.retried} 次。失败和重试均消耗读取额度，今日已用 {data.used ?? '待更新'} / {data.limit}。每个链接当天最多尝试三次，额度或重试次数不足计入未尝试。</p>
+      <p className="mt-2">成功包含新资料与正文重复，重试 {data.retried} 次。失败和重试均消耗读取额度，今日已用 {data.used ?? '待更新'} / {data.limit}。
+        {data.agent ? t('collectionSummary.criteria', data.min_score) : '每个链接当天最多尝试三次，额度或重试次数不足计入未尝试。'}</p>
       <p>检索/订阅异常 {data.search_errors} 次；尚可扩展的查询 {data.searches_remaining ?? 0} 个。分轮扩大搜索结果数量，不保证全平台覆盖。仅已取得的有效正文进入后续整理。</p>
       <p>新链接读取 {data.new_reads ?? '未记录'}，到期复查 {data.rechecks ?? '未记录'}，正文变化 {data.changed ?? '未记录'}，未变 {data.unchanged ?? '未记录'}，延期复查 {data.deferred_rechecks ?? '未记录'}。</p>
       <p>英文检索：{data.english_reason ?? '未记录'}</p>

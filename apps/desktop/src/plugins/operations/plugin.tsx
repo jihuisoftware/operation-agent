@@ -21,6 +21,7 @@ import { AssistantHome } from './assistant-home'
 import { registerAssistantRefresh } from './assistant-refresh'
 import { AttentionPage } from './attention-page'
 import { CollectionSettings } from './collection-settings'
+import { collectionSummaryZh } from './collection-summary-zh'
 import { DailyWork } from './daily-work'
 import { LiveViewButton } from './live-view-button'
 import { $loginActivity } from './login-activity'
@@ -49,7 +50,11 @@ export default {
   name: '每日自动运营',
   description: '目标、信息来源、规则执行与每日总结',
   register(ctx) {
-    ctx.i18n.register({ zh: { platformResearch: platformResearchZh, analysisSamples: analysisSamplesZh } })
+    ctx.i18n.register({ zh: {
+      platformResearch: platformResearchZh,
+      analysisSamples: analysisSamplesZh,
+      collectionSummary: collectionSummaryZh
+    } })
     registerAssistantRefresh(ctx)
     ctx.register({
       id: 'assistant-home',

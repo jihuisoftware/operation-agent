@@ -80,6 +80,10 @@ def read(access, args):
     return _snippet(row, args.get("query", ""), 4000) or {"error": "未找到匹配原文"}
 
 
+def collect_search(access, args):
+    return access.research.discover(args["index"], args.get("english"))
+
+
 def search(access, args):
     query = args["query"]
     if access.research:

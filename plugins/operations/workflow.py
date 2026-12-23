@@ -68,16 +68,20 @@ def browser(store, kind, payload, action_id=None):
 
 
 def research(store, policy, day, version):
-    stats = collect(store, policy, day)
+    stats = collect(store, policy, day, agent=True)
     sources = available_sources(store, policy, day)
-    if not sources:
-        raise StageSkipped("未取得可用来源，请查看来源失败记录及检索配置")
     stats['usable'] = len(sources)
     stats['detail'] = (f"读取成功 {stats['succeeded']} 条（新资料 {stats['new']}、正文重复 {stats['duplicate_content']}）；"
                        f"失败 {stats['failed']}、已采集跳过 {stats['already_read']}、未尝试 {stats['not_attempted']}；"
                        f"可用去重素材 {len(sources)} 条。选题为独立模块，未在本步骤执行")
     if stats.get('failure_reasons'):
         stats['detail'] += '；' + '；'.join(stats['failure_reasons'])
+    if stats.get('plan'):
+        stats['detail'] += '；采集计划：' + stats['plan']
+    if stats.get('reason'):
+        stats['detail'] += '；' + stats['reason']
+    if stats['succeeded'] and (stats['failed'] or stats.get('search_errors')):
+        stats['detail'] = '部分失败，已保存可用资料。' + stats['detail']
     return stats
 
 

@@ -27,7 +27,8 @@ def source(store, day):
 
 def test_collection_does_not_select_and_selection_does_not_collect(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path)
-    def collect(*_):
+    def collect(*_, agent):
+        assert agent
         source(store, day)
         return dict(succeeded=1, new=1, duplicate_content=0, failed=0, already_read=0, not_attempted=0)
     monkeypatch.setattr(workflow, "collect", collect)

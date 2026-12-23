@@ -261,7 +261,7 @@ class Store:
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
             if changed:
-                admit_stage(self, db)
+                admit_stage(self, db, stage)
         if changed:
             self.current_run_id = identity
             from .usage_context import begin

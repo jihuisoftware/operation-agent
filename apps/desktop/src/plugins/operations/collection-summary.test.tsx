@@ -1,10 +1,37 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+// The test supplies the locale registry normally owned by the desktop host.
+// eslint-disable-next-line no-restricted-imports
+import { registerPluginLocales } from '@/i18n/plugin-i18n'
 
 import { CollectionSummary } from './collection-summary'
+import { collectionSummaryZh } from './collection-summary-zh'
 
+beforeEach(() => registerPluginLocales('operations', { zh: { collectionSummary: collectionSummaryZh } }))
 afterEach(cleanup)
+
+it('shows the reused plan separately from calls made in the current batch', () => {
+  render(<CollectionSummary ctx={{} as PluginContext} data={{
+    started: '2026-12-23T01:00:00Z', state: 'completed', limit: 5, succeeded: 1, new: 1, failed: 0, already_read: 0,
+    retried: 0, not_attempted: 120, duplicate_content: 0, search_errors: 0, agent: true,
+    plan: '核对冬促价格', plan_reused: true, agent_calls: 0, agent_rounds: 0, evaluated: 0, qualified: 2
+  }} />)
+  expect(screen.getByText(/复用采集计划 · 核对冬促价格/)).toBeTruthy()
+  expect(screen.getByText(/本批调用模型 0 次.*可读取 2 条/)).toBeTruthy()
+  expect(screen.getByText(/初筛达到 70 分/)).toBeTruthy()
+})
+
+it('distinguishes submitted, scored and eligible candidates using the recorded threshold', () => {
+  render(<CollectionSummary ctx={{} as PluginContext} data={{
+    started: '2026-12-23T01:00:00Z', state: 'completed', limit: 100, succeeded: 1, new: 1, failed: 0, already_read: 0,
+    retried: 0, not_attempted: 29, duplicate_content: 0, search_errors: 0, agent: true,
+    evaluated: 30, scored: 12, qualified: 6, min_score: 55
+  }} />)
+  expect(screen.getByText(/提交评估 30 条.*已评分 12 条.*可读取 6 条/)).toBeTruthy()
+  expect(screen.getByText(/初筛达到 55 分/)).toBeTruthy()
+})
 
 it('shows the observed English query and fetches seven-day outcomes only on demand', async () => {
   const rest = vi.fn().mockResolvedValue({ start: '2026-11-01', end: '2026-11-07', keywords: ['工具调用'],

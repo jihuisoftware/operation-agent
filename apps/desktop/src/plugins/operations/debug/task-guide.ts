@@ -1,6 +1,6 @@
 export interface TaskGuide { purpose: string; stages: string[]; checks: string[]; path: string; destination: string }
 export const guides: Record<string, TaskGuide> = {
-  research: { purpose: '取得可追溯的原始资料。', stages: ['检索与去重', '读取正文和图片', '保存来源'], checks: ['核对来源链接、正文完整性和发布时间。', '失败来源与空白正文不能当作有效依据。'], path: '/materials?tab=sources', destination: '检查来源资料' },
+  research: { purpose: '按主题目标选择和读取有价值的原始资料。', stages: ['制定或复用采集计划', '检索与去重', '按来源评分筛选', '读取正文和图片', '保存来源'], checks: ['在最近采集批次查看计划、模型调用次数和候选评估数量。', '未尝试的链接不计为失败，失败来源与空白正文不能当作有效依据。'], path: '/materials?tab=sources', destination: '检查来源资料' },
   organize: { purpose: '将来源整理成摘要、事实、观点和待核实内容。', stages: ['复用已有整理', '分批或分段整理', '格式兼容与检查点保存', '汇总可用与待处理数量'], checks: ['对照原文检查事实与观点，留意格式跳过记录。', '长文缺段应保持待完善，不应显示完整覆盖。'], path: '/materials?tab=organized', destination: '检查整理资料' },
   analytics: { purpose: '按实际数据计算指标，明确统计范围。', stages: ['读取统计范围', '本地计算指标', '保存统计报告'], checks: ['检查日期范围、样本数和数据权限。', '缺失数据不等于零，不应推断增长。'], path: '/analysis?tab=analytics', destination: '核对统计数据' },
   industry: { purpose: '使用可用证据形成有范围限制的分析。', stages: ['复用有效分析批次', '分析新增证据', '校验引用与权限', '保存分析覆盖'], checks: ['核对新增、复用和未覆盖数量。', '确认结论有来源，历史分析没有被称为今日趋势。'], path: '/analysis?tab=industry', destination: '检查行业分析' },

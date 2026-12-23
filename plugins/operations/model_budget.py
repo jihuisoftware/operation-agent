@@ -1,18 +1,18 @@
-"""Normal-run quotas exclude exempt calls from the source-only debug runner."""
+"""Keep debug and information collection receipts outside normal-run quotas."""
 import json
 from math import inf
 
 from .run_scope import belongs, runs_for_batch
 
 
-def quota_exempt(store):
-    return bool(getattr(store, 'debug_id', None))
+def quota_exempt(store, role=None):
+    return role == 'research' or bool(getattr(store, 'debug_id', None))
 
 
-def remaining_calls(store, policy, day):
+def remaining_calls(store, policy, day, *, role=None):
     """Only a run allowance is denominated in calls; token headroom cannot predict their cost."""
     from .model_budget_ledger import TokenBudgetReached, budget_days, running_stage
-    if quota_exempt(store):
+    if quota_exempt(store, role):
         return inf
     with store.connection() as db:
         if not running_stage(store, db):

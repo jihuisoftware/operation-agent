@@ -83,7 +83,8 @@ def test_manual_uses_queue_targets_and_retains_shared_limits_and_unknown_fence(s
 
 
 def test_manual_offline_no_source_and_failure_are_visible_and_pause_wins(store, monkeypatch):
-    monkeypatch.setattr(workflow, "collect", lambda *args: None)
+    from tools import web_tools
+    monkeypatch.setattr(web_tools, "web_search_tool", lambda *args, **kwargs: '{"data":{"web":[]}}')
     summary = tick(store, NOW, request_id="offline")
     assert "信息采集：跳过" in summary and "运营日报：完成" in summary
     assert "桌面执行器离线" in summary and "没有可整理的来源" in summary

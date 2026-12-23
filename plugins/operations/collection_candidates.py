@@ -27,7 +27,7 @@ def queue_key(policy, day):
     return 'collection-queue:' + hashlib.sha256(f"{day}:{policy['topic']}".encode()).hexdigest()
 
 
-def discovered(store, policy, day, stats, discover):
+def discovered(store, policy, day, stats, discover, scout=None):
     from .feeds import feed_entries
     options = getattr(store,"run_options",None) or {}
     targeted = any(options.get(key) for key in ("research_platform","learning_queries","open_browse"))
@@ -40,6 +40,8 @@ def discovered(store, policy, day, stats, discover):
     options = None
     if discover:
         for feed in policy.get('rss_sources', []):
+            if scout and (scout.rounds > 1 or scout.expired()):
+                break
             check(store, policy)
             try:
                 rows.extend({**r, 'origins': [{'type': 'rss', 'feed': feed}]} for r in feed_entries(feed))
@@ -47,7 +49,7 @@ def discovered(store, policy, day, stats, discover):
                 stats['search_errors'] += 1
                 store.event('source_error', {'day': day, 'url': feed, 'error': str(exc)})
         if stats['query_limit'] > 0:
-            found, options = search(store, policy, day, stats)
+            found, options = search(store, policy, day, stats, scout=scout)
             rows.extend(found)
     return [{**r, 'origins': [{**o, 'seen': day} for o in r['origins']]} for r in rows], options
 
@@ -66,8 +68,8 @@ def valid_origin(origin, policy, url, options, configured):
     return False
 
 
-def candidates(store, policy, day, stats, history, *, discover=True):
-    fresh, options = discovered(store, policy, day, stats, discover)
+def candidates(store, policy, day, stats, history, *, discover=True, scout=None):
+    fresh, options = discovered(store, policy, day, stats, discover, scout)
     configured = {canonical_url(url) for url in policy['sources']}
     today = date.fromisoformat(day)
     rows = []
@@ -102,6 +104,8 @@ def candidates(store, policy, day, stats, history, *, discover=True):
                     selected[field] = row[field]
         else:
             urls[url] = {k: row[k] for k in ('url', 'title', 'author', 'published_at', 'feed_updated', 'images') if k in row}
+            if scout and isinstance(row.get("description"), str):
+                urls[url]["description"] = row["description"][:160]
             urls[url]['origins'] = origins
         if focus := settings.get('learning_focus'):
             urls[url]['relevance'] = max(urls[url].get('relevance', 0), focus.candidate(row, url))

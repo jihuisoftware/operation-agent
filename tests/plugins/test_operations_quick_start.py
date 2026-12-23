@@ -152,6 +152,10 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
     monkeypatch.setattr(auxiliary_client, 'call_llm', fake_model)
     from tests.plugins.operations_support import mock_writer_transport
     mock_writer_transport(monkeypatch, fake_model)
+    from tests.plugins.operations_support import record_agent_requests
+    record_agent_requests(monkeypatch, lambda data: ("ops_collect_search", {"index": 0})
+                          if "topic" in data else {"plan": "核对路线", "scores": [[1, 95]]},
+                          expected_tools={"ops_collect_search"})
     monkeypatch.setattr(web_tools, 'web_search_tool', lambda *a, **k: '{"data":{"web":[]}}')
     async def extract(urls, **kwargs):
         return json.dumps({'results': [{'content': '路线开放时间为九点。', 'title': '公开路线信息'}]})
@@ -171,6 +175,9 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
         payload = command['payload']
         if command['kind'] == 'account':
             result = {'account_id': 'me'}
+        elif payload.get('read_comment'):
+            result = {'account_id': 'me', 'ready': True, 'target': payload['target'],
+                      'title': '步行路线', 'body': '开放时间？', 'comments': [], 'images': []}
         elif command['kind'] == 'inbox':
             result = {'account_id':'me','notification_source':payload.get('notification_source'),'items': [{'id': payload['kind'] + ':1', 'text': '开放时间？', 'inbound': True}]}
         else:
