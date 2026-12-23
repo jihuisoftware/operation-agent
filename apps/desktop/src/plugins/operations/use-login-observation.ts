@@ -7,6 +7,7 @@ import { LoginDiagnostics } from './login-diagnostics'
 import { LoginEvidence } from './login-evidence'
 import { inspectLoginPage, loginPlatform } from './login-page'
 import { $loginStatusRevision, type LoginObservation } from './login-state'
+import { editorWithoutIdentity } from './publish-login'
 import type { Api, Guest } from './types'
 
 const manualChecks = new WeakMap<Guest, number>()
@@ -173,6 +174,13 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
 
         if (!manual && task) {
           task.observe(observation.state, observation.account_id, 'monitor')
+
+          // The editor can omit its profile link. Do not race the task's live same-session check.
+          if (task.command.kind === 'publish' && editorWithoutIdentity(url, observation)) {
+            lastReported = undefined
+
+            return
+          }
 
           if (task.controller.signal.aborted) {
             lastReported = undefined

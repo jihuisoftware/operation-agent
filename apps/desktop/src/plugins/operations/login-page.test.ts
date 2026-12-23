@@ -16,6 +16,15 @@ function page(hostname: string, html: string) {
   document.body.innerHTML = html
 }
 
+it('only trusts a labelled personal profile in the creator header, and rejects conflicting accounts', () => {
+  page('creator.xiaohongshu.com', '<header><a href="https://www.xiaohongshu.com/user/profile/author">作者</a></header>')
+  expect(inspectLoginPage('xiaohongshu').state).toBe('unknown')
+  document.querySelector('header')!.insertAdjacentHTML('beforeend', '<a href="https://www.xiaohongshu.com/user/profile/me">我的主页</a>')
+  expect(inspectLoginPage('xiaohongshu')).toEqual({ state: 'logged_in', account_id: 'me' })
+  document.body.insertAdjacentHTML('beforeend', '<nav><a href="https://www.xiaohongshu.com/user/profile/other">我</a></nav>')
+  expect(inspectLoginPage('xiaohongshu', true).diagnostic?.rule).toBe('multiple_accounts')
+})
+
 it('recognizes the collapsed Zhihu account menu only with a visible private inbox control', () => {
   const menu = '<div class="AppHeader-profileMenu"><button class="AppHeader-profileEntry" aria-haspopup="true"><img class="AppHeader-profileAvatar"></button></div>'
   const inbox = '<button aria-label="7条私信"></button>'

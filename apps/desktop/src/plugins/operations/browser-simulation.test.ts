@@ -173,6 +173,77 @@ it.each([
   expect(test.submissions()).toBe(submissions)
 })
 
+it.each(['me', 'other', 'unknown', 'logged_out', 'verification', 'changed-editor', 'sync-failed', 'changed-during-sync'])(
+  'checks the current session before asking for a publication permit when the editor has no identity: %s', async state => {
+    const test = fixture('success')
+    const partition = 'persist:operations-' + 'a'.repeat(64)
+    const parent = document.createElement('div')
+    const editor = Object.assign(document.createElement('webview'), test.guest)
+    editor.setAttribute('partition', partition)
+    document.body.after(parent)
+    parent.append(editor)
+    onTestFinished(() => parent.remove())
+    const home = 'https://www.xiaohongshu.com/explore'
+    const append = parent.append.bind(parent)
+    const probes: Guest[] = []
+    vi.spyOn(parent, 'append').mockImplementation(node => {
+      const probe = node as Guest
+      append(probe)
+      probes.push(probe)
+      probe.getURL = () => home
+
+      probe.executeJavaScript = async () => {
+        if (state === 'changed-editor') {
+          document.body.insertAdjacentHTML('beforeend', '<div role="dialog">安全验证</div>')
+        }
+
+        if (['logged_out', 'verification', 'unknown'].includes(state)) {return { state, account_id: '' }}
+
+        return { state: 'logged_in', account_id: state === 'other' ? 'other' : 'me' }
+      }
+
+      queueMicrotask(() => probe.dispatchEvent(new Event('dom-ready')))
+    })
+    const attempt = { id: 'a'.repeat(32), endpoint_id: 'b'.repeat(32), fence: 1, generation: 1 }
+
+    const command = { ...test.command, write_attempt: attempt, intent: 'publish.post',
+      payload: { ...test.command.payload, run_epoch: 1 } }
+
+    let observed = ''
+    let permits = 0
+
+    const api: Api = async (path, body, method) => {
+      if (path === '/platforms/observe') {
+        const login = body as { state: string; account_id: string }
+        observed = login.state === 'logged_in' ? login.account_id : ''
+
+        if (state === 'changed-during-sync') {
+          document.body.insertAdjacentHTML('beforeend', '<nav><a href="https://www.xiaohongshu.com/user/profile/other">我</a></nav>')
+        }
+
+        return { ok: state !== 'sync-failed' } as never
+      }
+
+      if (path !== '/worker/submit-permit') {return test.api(path, body, method)}
+      permits++
+
+      if (observed !== 'me') {throw new Error('提交前未确认实际登录账号')}
+
+      return { ok: true, permit: { id: 'c'.repeat(32), attempt_id: attempt.id, fence: 1, operation: 'publish.post',
+        expires: Date.now() / 1000 + 5 } } as never
+    }
+
+    const pending = executeBrowser(command, editor, api, undefined, undefined, 'worker')
+    await vi.runAllTimersAsync()
+    expect(await pending).toMatchObject(state === 'me' ? { state: 'submitted' } : { state: 'blocked', submitted: false })
+    expect(permits).toBe(state === 'me' ? 1 : 0)
+    expect(test.submissions()).toBe(permits)
+    expect(probes).toHaveLength(1)
+    expect(probes[0].getAttribute('partition')).toBe(partition)
+    expect(probes[0].getAttribute('src')).toBe(home)
+    expect(probes[0].isConnected).toBe(false)
+  })
+
 it.each([
   ['before', false], ['after', false], ['removed', false], ['before', true], ['after', true],
   ['removed', true], ['stable', false], ['stable', true]
@@ -193,6 +264,8 @@ it.each([
   }
 
   const api: Api = async (path, body, method) => {
+    if (path === '/platforms/observe') {return { ok: true } as never}
+
     if (phase === 'before') {document.querySelector('#submit')?.setAttribute('aria-label', '存为草稿')}
 
     if (path !== '/worker/submit-permit') {return test.api(path, body, method)}
@@ -205,6 +278,12 @@ it.each([
     return { ok: true, permit: { id: 'c'.repeat(32), attempt_id: attempt.id, fence: 1, operation: 'publish.post',
       expires: Date.now() / 1000 + 5 } } as never
   }
+
+  test.guest.addEventListener('did-stop-loading', () => {
+    if (test.guest.getURL().startsWith('https://creator.xiaohongshu.com/')) {
+      document.body.insertAdjacentHTML('beforeend', '<header><a href="https://www.xiaohongshu.com/user/profile/me">我的主页</a></header>')
+    }
+  })
 
   try {
     const pending = executeBrowser(command, test.guest, api, undefined, undefined, 'worker')

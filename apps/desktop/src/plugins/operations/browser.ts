@@ -18,6 +18,7 @@ import { publicationBaseline, resolvePublication, submissionReceipt } from './pu
 import { publicationPage } from './publication-page'
 import { xhsImagesReady, xhsPublishControl } from './publish-control'
 import { checkPublishResult } from './publish-layout'
+import { verifyPublishLogin } from './publish-login'
 import { publishPost, UploadNotReadyError } from './publish-post'
 import { boundInventory } from './read-session'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
@@ -165,10 +166,18 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     const commit = ['commit-post', 'commit-interaction', 'visual-submit'].includes(operation)
     const visual = operation.startsWith('visual-') ? ', (' + visualPublishAction.toString() + ')' : ''
 
+    const beforeSubmit = async () => {
+      if (command.kind === 'publish' && (command.write_attempt || payload.run_epoch !== undefined)) {
+        await verifyPublishLogin(execution, api, check, worker)
+      } else {
+        await check()
+      }
+    }
+
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
       `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
-    ), `网页脚本：${operation}`, sleep, commit ? check : undefined, () => consumeWrite(execution, api, worker))
+    ), `网页脚本：${operation}`, sleep, commit ? beforeSubmit : undefined, () => consumeWrite(execution, api, worker))
   }
 
   const navigate = async (url: string, reload = false) => {

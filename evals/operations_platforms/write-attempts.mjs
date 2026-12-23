@@ -386,6 +386,30 @@ async function chromeEditor(command, worker, send, identity, loss, journal, entr
     })
     const page = await context.newPage()
     const guest = chromeGuest(page)
+    const partition = 'persist:operations-' + 'a'.repeat(64)
+    const home = 'https://www.xiaohongshu.com/explore'
+    const probe = await context.newPage()
+    const parent = document.createElement('div')
+    document.body.append(parent)
+    guest.getAttribute = name => name === 'partition' ? partition : null
+    guest.parentElement = parent
+    const attach = parent.append.bind(parent)
+    parent.append = view => {
+      assert.equal(view.getAttribute('partition'), partition)
+      assert.equal(view.getAttribute('src'), home)
+      attach(view)
+      view.getURL = () => probe.url()
+      view.executeJavaScript = source => probe.evaluate(source)
+      void probe.goto(home).then(() => view.dispatchEvent(new Event('dom-ready')))
+    }
+    const load = guest.loadURL
+    guest.loadURL = async url => {
+      await load(url)
+      if (url.startsWith('https://creator.xiaohongshu.com/')) {
+        const [status] = await send({ path: '/platforms/observe', body: { worker, platform: 'xiaohongshu', state: 'unknown' } })
+        assert.equal(status, 200)
+      }
+    }
     const api = async (path, body) => {
       if (path === '/policy') return { version: command.payload.policy_version, run_epoch: command.payload.run_epoch,
         policy: { enabled: true, account_id: 'fixture', topic: '练习', publish_method: 'normal' } }
@@ -405,7 +429,8 @@ async function chromeEditor(command, worker, send, identity, loss, journal, entr
     execution.finish()
     assert.equal(result.error_code, 'PUBLISH_LAYOUT_CHANGED', JSON.stringify(result))
     assert.equal(result.submitted, after)
-    assert.deepEqual(requests, [...pages.keys()])
+    assert.deepEqual(requests, [...pages.keys(), ...(after ? [home] : [])])
+    assert.equal(parent.childElementCount, 0)
     assert.deepEqual(await page.evaluate(() => [window.submissions, document.querySelector('img').naturalWidth,
       document.querySelector('textarea').value]), [0, 1, '练习正文'])
     await api('/worker/ack', { id: command.id, worker, result })
@@ -422,7 +447,7 @@ async function chromeEditor(command, worker, send, identity, loss, journal, entr
     assert.equal((await send(request))[0], 400)
     assert.deepEqual(await send({ layout_review: true }), after ? notice : null)
     assert.deepEqual(await send({ inspect: true }), expected)
-    console.log(loss + ': offline Chrome, three local GETs, one image, ' + expected.permits +
+    console.log(loss + ': offline Chrome, ' + requests.length + ' local GETs, one image, ' + expected.permits +
       ' permit(s), zero clicks, ' + (after ? 'only reconciliation allowed' : 'reviewed hold released once'))
   } finally {
     await browser.close()

@@ -2,6 +2,7 @@ import { host } from '@hermes/plugin-sdk'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { BrowserExecution } from './browser-execution'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
@@ -17,7 +18,7 @@ const owner = { connectionId: 'local', profile: 'one' }
 
 const connected = Symbol()
 
-function fixture(connection: () => symbol | null = () => connected) {
+function fixture(connection: () => symbol | null = () => connected, currentTask?: () => BrowserExecution | undefined) {
   const guest = window.document.createElement('div') as unknown as Guest
   window.document.body.append(guest)
   guest.getURL = vi.fn(() => 'https://www.xiaohongshu.com/explore')
@@ -32,7 +33,7 @@ function fixture(connection: () => symbol | null = () => connected) {
 
   function Monitor({ currentApi = api }: { currentApi?: Api }) {
     usePlatformLogin({ openPage, owner, worker: 'window', takeOver })
-    useLoginObservation({ api: currentApi, connection, guest, worker: 'window', platform: 'xiaohongshu', onStatus })
+    useLoginObservation({ api: currentApi, connection, guest, worker: 'window', platform: 'xiaohongshu', onStatus, currentTask })
 
     return null
   }
@@ -51,6 +52,23 @@ afterEach(() => {
   $showOperationsBrowser.set(false)
   vi.useRealTimers()
   vi.clearAllMocks()
+})
+
+it('keeps an unlabelled editor from overwriting a publication check, but stops on account change', async () => {
+  vi.useFakeTimers()
+  const { guest, api } = fixture(undefined, () => task)
+
+  const task = new BrowserExecution({ id: 'post', kind: 'publish', payload: { account_id: 'me' },
+    expires: Date.now() / 1000 + 120 }, guest)
+
+  vi.mocked(guest.getURL).mockReturnValue('https://creator.xiaohongshu.com/publish/publish')
+  vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'unknown', account_id: '', diagnostic: { rule: 'no_identity' } })
+  await act(async () => { guest.dispatchEvent(new Event('dom-ready')); await vi.advanceTimersByTimeAsync(2100) })
+  expect(api).not.toHaveBeenCalled()
+  vi.mocked(guest.executeJavaScript).mockResolvedValue({ state: 'logged_in', account_id: 'other' })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(task.controller.signal.reason).toMatchObject({ code: 'ACCOUNT_CHANGED' })
+  task.finish()
 })
 
 it('polls ready guests but only reports changed automatic results and every manual request', async () => {
