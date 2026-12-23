@@ -6,6 +6,13 @@ interface Topic {
   reason: string
   source_ids: string[]
   origin?: string
+  score?: number
+  scores?: Record<string, number>
+}
+interface ScoreDimension {
+  key: string
+  label: string
+  max: number
 }
 interface TopicCatalog {
   version: number
@@ -14,6 +21,24 @@ interface TopicCatalog {
   brief_id: string | null
   candidates: Topic[]
   selected: Topic | null
+  score_dimensions?: ScoreDimension[]
+}
+
+function TopicScore({ topic, dimensions }: { topic: Topic; dimensions?: ScoreDimension[] }) {
+  const { score, scores } = topic
+
+  if (!dimensions?.length) { return null }
+
+  if (score == null || !scores) {
+    return <p className="text-xs text-muted-foreground">暂无完整评分</p>
+  }
+
+  return <details className="text-xs tabular-nums">
+    <summary className="cursor-pointer font-medium">推荐分 {score} / 100</summary>
+    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+      {dimensions.map(({ key, label, max }) => <li key={key}>{label} {scores[key]} / {max}</li>)}
+    </ul>
+  </details>
 }
 
 export function TopicsPanel({ ctx }: { ctx: PluginContext }) {
@@ -99,10 +124,13 @@ export function TopicsPanel({ ctx }: { ctx: PluginContext }) {
         <Button disabled={pending} onClick={() => void generate(true)} variant="outline">重新生成选题</Button>
       </div>
       <p className="text-xs text-muted-foreground">输入未变化时优先复用今天的结果；重新生成会再次调用模型并计入正常预算。已指定的选题与已有草稿保持不变。</p>
+      {data.candidates.some(topic => topic.score != null) &&
+        <p className="text-xs text-muted-foreground">推荐分由 AI 根据本轮资料评估，仅用于排序。展开分数可查看各项得分。</p>}
       {!data.candidates.length && <p className="text-muted-foreground">暂无候选。采集并整理归类后，需执行独立的“选题策划”模块。</p>}
       {data.candidates.map((topic, index) => <article className="space-y-2 border-b pb-4" key={`${data.brief_id}:${index}`}>
-        <div className="flex items-center justify-between gap-3"><h4 className="font-medium">{index + 1}. {topic.title}</h4>
+        <div className="flex items-center justify-between gap-3"><h4 className="min-w-0 break-words font-medium">{index + 1}. {topic.title}</h4>
           <Button disabled={pending} onClick={() => void choose({ candidate_index: index, brief_id: data.brief_id })} variant="outline">选用</Button></div>
+        <TopicScore dimensions={data.score_dimensions} topic={topic} />
         <p className="text-sm text-muted-foreground">{topic.reason || '依据本批来源整理'}</p>
         <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">来源依据 · {topic.source_ids.length} 条</summary>
           <p className="break-all select-text">{topic.source_ids.join('、')}</p></details>

@@ -63,3 +63,30 @@ it('only forces a new model result from the explicit regenerate button', async (
     body: { version: 7, request_id: expect.any(String), force: true }
   })))
 })
+
+it('explains each recommendation score and distinguishes a zero from missing ratings', async () => {
+  const data = {
+    version: 1, day: '2026-12-23', scope_topic: '收纳', brief_id: 'b1', selected: null,
+    score_dimensions: [
+      { key: 'pain', label: '用户痛点', max: 25 }, { key: 'fit', label: '目标契合度', max: 25 },
+      { key: 'novelty', label: '差异化', max: 20 }, { key: 'discovery', label: '流量潜力', max: 15 },
+      { key: 'sharing', label: '传播价值', max: 15 }
+    ],
+    candidates: [
+      { title: '如何整理抽屉', reason: '找物费时', source_ids: ['s1'], score: 87,
+        scores: { pain: 22, fit: 24, novelty: 18, discovery: 10, sharing: 13 } },
+      { title: '收纳旧物', source_ids: ['s2'], score: 0,
+        scores: { pain: 0, fit: 0, novelty: 0, discovery: 0, sharing: 0 } },
+      { title: '整理厨房', source_ids: ['s3'] }
+    ]
+  }
+
+  const rest = vi.fn(async () => data)
+  render(<TopicsPanel ctx={{ rest } as unknown as PluginContext} />)
+  const summary = await screen.findByText('推荐分 87 / 100')
+  fireEvent.click(summary)
+  expect(summary.closest('details')?.open).toBe(true)
+  expect(screen.getByText('用户痛点 22 / 25')).toBeTruthy()
+  expect(screen.getByText('推荐分 0 / 100')).toBeTruthy()
+  expect(screen.getAllByText('暂无完整评分')).toHaveLength(1)
+})

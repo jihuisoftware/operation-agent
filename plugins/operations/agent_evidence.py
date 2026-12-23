@@ -8,10 +8,11 @@ from .model_inputs import fields
 
 def _source(access, item):
     with access.store.connection() as db:
-        return source_in(db, access.policy, item)
+        debug_id = getattr(access.store, "debug_id", None) if access.role == "topics" else None
+        return source_in(db, access.policy, item, debug_id=debug_id)
 
 
-def source_in(db, policy, item):
+def source_in(db, policy, item, *, debug_id=None):
     """Recheck the authorized document in the caller's read or commit transaction."""
     from .organization import material_id
     from .recycle_materials import blocked
@@ -23,7 +24,7 @@ def source_in(db, policy, item):
     if (
         source.get("visibility", "public") != "public"
         or source.get("revoked")
-        or source.get("debug_id")
+        or (source.get("debug_id") and source["debug_id"] != debug_id)
         or not source.get("text")
         or not db.execute(
             "SELECT ? COLLATE ops_topic=?",
@@ -110,10 +111,11 @@ def search(access, args):
 def published(access, args):
     from .content_history import published as articles
 
-    matches = [
-        _snippet({**row, "text": row.get("body", "")}, args["query"], 500)
-        for row in articles(access.store, access.policy, access.day)
-    ]
+    rows = articles(access.store, access.policy, access.day)
+    if access.role == "topics":
+        visible = {row["id"] for row in access.data["recent_content"]}
+        rows = [row for row in rows if row["id"] in visible]
+    matches = [_snippet({**row, "text": row.get("body", "")}, args["query"], 500) for row in rows]
     return {"articles": [item for item in matches if item][:3]}
 
 

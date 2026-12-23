@@ -22,10 +22,11 @@ def recover(store, policy, day, version, error):
     from .industry import production_context, preferred_sources
     from .organization import production_evidence
     from .model_inputs import evidence as project
+    from .topic_agent import public_evidence
     guard(store, version)
     context = production_context(store, policy, day)
     sources, evidence = production_evidence(store, policy, day, preferred_sources(context))
-    evidence = project(evidence)
+    evidence = project(public_evidence(store, policy, evidence))
     for brief in store.objects('brief', day):
         if brief.get('scope_topic') != policy['topic'] or brief.get('version') != version:
             continue

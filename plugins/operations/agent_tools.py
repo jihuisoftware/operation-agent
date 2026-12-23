@@ -60,6 +60,7 @@ SOURCES = ("ops_source_search", "ops_source_read")
 ROLES = {
     "decision": (*SOURCES, "ops_plan_feedback", "ops_metric_compare"),
     "research": ("ops_collect_search",),
+    "topics": (*SOURCES, "ops_published"),
     "content": (*SOURCES, "ops_published"),
     "learn": (*SOURCES, "ops_learn_search"),
     "comment": ("ops_note_detail", "ops_comment_history"),

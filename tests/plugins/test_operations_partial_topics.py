@@ -114,3 +114,14 @@ def test_explicit_regeneration_reports_partial_and_keeps_request_idempotency(tmp
     assert result['state'] == 'needs_attention' and '2 个有效选题' in result['detail']
     assert run(store, body) == result
     assert len(store.objects('brief')) == 2
+
+
+def test_unavailable_agent_recovers_only_topics_with_still_public_sources(tmp_path, monkeypatch):
+    store, policy, day, _ = setup_topics(tmp_path, monkeypatch)
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_set(data,'$.revoked',1) WHERE id='two'")
+
+    result = topics.generate_topics(store, policy, day, 1, force=True)
+
+    assert result["state"] == "needs_attention"
+    assert [row["title"] for row in topics.catalog(store)["candidates"]] == ["one路线"]

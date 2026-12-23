@@ -88,7 +88,8 @@ def mock_industry_transport(monkeypatch, provider):
 def mock_writer_transport(monkeypatch, provider):
     import json
     from types import SimpleNamespace
-    from plugins.operations import comment_generation
+    from unittest.mock import Mock
+    from plugins.operations import comment_generation, topic_agent
 
     def respond(**kwargs):
         data = json.loads(kwargs['messages'][1]['content'])
@@ -98,6 +99,7 @@ def mock_writer_transport(monkeypatch, provider):
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(outline)))],
                                usage={'total_tokens': 20})
 
+    monkeypatch.setattr(topic_agent, "PlanningSession", lambda access: Mock(side_effect=provider))
     mock_writing_session(monkeypatch, respond)
     mock_industry_transport(monkeypatch, provider)
     monkeypatch.setattr(comment_generation, 'complete', provider)
