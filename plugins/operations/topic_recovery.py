@@ -18,7 +18,7 @@ def verified_candidates(brief, usable):
             if row['source_ids'] and set(row['source_ids']) <= usable]
 
 
-def recover(store, policy, day, version, error):
+def recover(store, policy, day, version, error, *, requested_count=12, used_titles=()):
     from .industry import production_context, preferred_sources
     from .organization import production_evidence
     from .model_inputs import evidence as project
@@ -27,6 +27,8 @@ def recover(store, policy, day, version, error):
     sources, evidence = production_evidence(store, policy, day, preferred_sources(context))
     evidence = project(evidence)
     for brief in store.objects('brief', day):
+        if brief.get('debug_id') not in (None, getattr(store, 'debug_id', None)):
+            continue
         if brief.get('scope_topic') != policy['topic'] or brief.get('version') != version:
             continue
         analysis = brief['result'].get('analysis_context')
@@ -35,7 +37,8 @@ def recover(store, policy, day, version, error):
         usable = verified_sources(brief, evidence)
         if not preferred_sources(analysis) <= usable:
             continue
-        candidates = verified_candidates(brief, usable)
+        candidates = [item for item in verified_candidates(brief, usable)
+                      if item["title"].casefold() not in used_titles][:requested_count]
         if candidates:
             return save_partial(store, policy, day, version, brief, candidates, sources, evidence, error)
     return None

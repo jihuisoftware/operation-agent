@@ -3,6 +3,31 @@ from .policy import now_iso
 from .store import encoded
 
 
+def continue_today(store, day, version, policy, request):
+    from .collection_ledger import load, save
+    from .policy import stored_policy
+
+    key = 'daily-continue:' + day
+    last = load(store, key) or {}
+    if last.get('version') == version and last.get('request') == request:
+        return last
+    previous = load(store, f'policy:{version - 1}')
+    writing_only = False
+    if policy['modules']['content'] and previous and last.get('version') != version:
+        old = stored_policy(previous['policy'])
+        writing_only = (old['draft_goal'] != policy['draft_goal']
+                        and {**old, 'draft_goal': policy['draft_goal']} == policy)
+    # A continue request must not become an automatic retry for failures that happen later.
+    with store.connection() as db:
+        targets = [identity for identity, stage in db.execute(
+            "SELECT id,stage FROM runs WHERE day=? AND slot LIKE 'daily:%' AND state='failed'", (day,))
+            if not writing_only or stage in ('topics', 'content')]
+    intent = {'day': day, 'request': request, 'version': version, 'retry_targets': targets,
+              'writing_only': writing_only}
+    save(store, 'daily_continue', key, intent)
+    return intent
+
+
 def control(store, body, *, approved_queues=None):
     version, policy = store.policy()
     if body.get('version') != version:
@@ -25,7 +50,6 @@ def control(store, body, *, approved_queues=None):
         from .runtime import ensure_schedule
         from datetime import datetime, UTC
         from .daily_tasks import period
-        from .collection_ledger import save
         import uuid
         local, within = period(policy,datetime.now(UTC))
         if not within:
@@ -33,7 +57,9 @@ def control(store, body, *, approved_queues=None):
         request = str(uuid.UUID(body.get('request_id') or str(uuid.uuid4())))
         job_id = ensure_schedule(store)
         day = local.date().isoformat()
-        save(store,'daily_continue','daily-continue:'+day,{'day':day,'request':request,'version':version})
+        intent = continue_today(store, day, version, policy, request)
+        if intent.get('writing_only'):
+            return {'job_id': job_id, 'detail': '已按新稿目标继续，本次仅重试选题和写稿的失败任务'}
         return {'job_id':job_id,'detail':'已安排继续，后台将在下一轮检查当天未完成的步骤'}
 
     raise ValueError('未知计划操作')

@@ -10,7 +10,9 @@ def fingerprint(day, version, instruction, data, analysis):
 
 
 def find(store, day, signature):
-    return next((row for row in store.objects('brief', day) if row.get('result', {}).get('input_signature') == signature), None)
+    return next((row for row in store.objects('brief', day)
+                 if row.get('debug_id') in (None, getattr(store, 'debug_id', None))
+                 and row.get('result', {}).get('input_signature') == signature), None)
 
 
 def reuse(store, row, day, signature):

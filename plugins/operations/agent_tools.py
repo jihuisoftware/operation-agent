@@ -146,6 +146,7 @@ class AgentTools:
         self._turn = object()
         self.remaining = self.tool_limit
         self.failed_reads = set()
+        self.checked_published = False
 
     def _check_access(self):
         from .collection_ledger import check
@@ -164,6 +165,10 @@ class AgentTools:
                 or self.agent._api_call_count >= self.agent.max_iterations
             ):
                 return json.dumps({"error": "当前任务无此权限或工具次数已用完"}, ensure_ascii=False)
+            if self.role == "topics" and name == "ops_published":
+                if self.checked_published:
+                    return json.dumps({"error": "已核对旧稿，请优先核对本轮原文并输出选题"}, ensure_ascii=False)
+                self.checked_published = True
             self.remaining -= 1
             _, properties, handler = self._tools[name]
             try:

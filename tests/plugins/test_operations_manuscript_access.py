@@ -14,16 +14,20 @@ TOOLS = {"ops_source_search", "ops_source_read", "ops_published"}
 
 def setup_batch(tmp_path, monkeypatch):
     store, policy, day = configured(tmp_path, monkeypatch)
+    rows = [
+        {"title": "仅调试", "source_ids": ["debug"]},
+        {"title": "混合来源", "source_ids": ["debug", "source"]},
+        {"title": "可写题目", "source_ids": ["source"]},
+    ]
+    # Historical production briefs can still contain references now restricted to debugging.
+    store.put("brief", {"day": day, "scope_topic": policy["topic"], "source_ids": ["debug", "source"],
+                        "result": {"topics": rows}}, "legacy-brief")
     store.debug_id = "debug:source"
     store.put("source", {"day": day, "scope_topic": policy["topic"], "title": "调试资料", "state": "read",
                          "text": "只在当前调试中可见的原文", "url": "https://example.org/debug"}, "debug")
     prepare_materials(store, policy, day, monkeypatch)
     with monkeypatch.context() as patch:
-        patch.setattr(topics, "generate", lambda *_: {"topics": [
-            {"title": "仅调试", "source_ids": ["debug"]},
-            {"title": "混合来源", "source_ids": ["debug", "source"]},
-            {"title": "可写题目", "source_ids": ["source"]},
-        ]})
+        patch.setattr(topics, "generate", lambda *_: {"topics": rows})
         topics.generate_topics(store, policy, day, 1)
     monkeypatch.setattr(content, "check_content", lambda *_: {"pass": True})
     return store, policy, day
@@ -32,6 +36,7 @@ def setup_batch(tmp_path, monkeypatch):
 def test_live_and_daily_writing_skip_inaccessible_topics_without_changing_selection_indices(tmp_path, monkeypatch):
     store, policy, day = setup_batch(tmp_path, monkeypatch)
     del store.debug_id
+    assert topics.catalog(store)["brief_id"] == "legacy-brief"
     assert daily_tasks.choose_topic(store, policy, day)["title"] == "可写题目"
     assert topics.production_topic(store, policy, day)["title"] == "可写题目"
     store.daily_writing = True
@@ -73,6 +78,7 @@ def test_debug_read_only_in_own_session_and_last_request_is_for_output(tmp_path,
     assert seen[1]["text"] == "只在当前调试中可见的原文"
     assert choices[2] == "none" and choices[3] != "none"
     store.debug_id = "debug:other"
+    assert topics.catalog(store)["brief_id"] == "legacy-brief"
     assert topics.production_topic(store, policy, day)["title"] == "可写题目"
 
 

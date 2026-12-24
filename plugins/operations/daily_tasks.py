@@ -119,9 +119,15 @@ def manuscript_links(store, day, roots):
 
 
 def choose_topic(store, policy, day):
-    data, brief = catalog_snapshot(store, policy, day)
     _, used = manuscripts(store, day)
-    return writing_choice(store, policy, day, data, brief, used)
+    return writing_choice(store, policy, day, *catalog_snapshot(store, policy, day), used)
+
+
+def writing_demand(store, policy, day):
+    completed, used = manuscripts(store, day)
+    missing = max(0, policy["draft_goal"] - len(completed))
+    topic = writing_choice(store, policy, day, *catalog_snapshot(store, policy, day), used) if missing else None
+    return missing, used, topic
 
 
 def material_state(store, day, policy):
@@ -150,18 +156,23 @@ def internal_slots(store, policy, day):
         "organize": ("source", "source_pin", "organized_source"),
         "analytics": ("organized_source",),
         "industry": ("analytics_report",),
-        "topics": ("organized_source", "industry_report"),
     }
     for stage, inputs in deps.items():
         if policy["modules"][stage]:
             yield stage, "daily:" + signature([state.get(key) for key in inputs])
-    if not policy["modules"]["content"]:
+    writing = policy["modules"]["content"]
+    if writing:
+        missing, used, topic = writing_demand(store, policy, day)
+        if not missing:
+            return
+    if policy["modules"]["topics"] and (not writing or not topic):
+        inputs = [state.get("organized_source"), state.get("industry_report")]
+        if writing:
+            # A new claim requires changed evidence, a changed goal or real writing progress.
+            inputs.extend([missing, sorted(used)])
+        yield "topics", "daily:" + signature(inputs)
         return
-    completed, used = manuscripts(store, day)
-    if len(completed) >= policy["draft_goal"]:
-        return
-    topic = choose_topic(store, policy, day)
-    if not topic and (policy["modules"]["topics"] or used):
+    if not writing or (not topic and used):
         return
     yield (
         "content",
@@ -244,6 +255,8 @@ def slot_states(store, policy, now, retry):
     from .upstream_retry import requested
     version = store.policy()[0]
     seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
+    intent = (load(store, "daily-continue:" + current_day) or {}) if retry else {}
+    targets = intent.get("retry_targets") if intent.get("request") == retry else None
     with store.connection() as db:
         from .plan_reruns import day_owner
         held = day_owner(db, current_day)
@@ -272,7 +285,8 @@ def slot_states(store, policy, now, retry):
             elif last["state"] == "failed":
                 if stage == "organize" and requested(db, day, version, slot, last['id']):
                     yield day, stage, slot + ":retry:" + last['id'], "ready", last["detail"]
-                elif retry and not any(row["slot"].endswith(":" + retry) for row in attempts):
+                elif (retry and (targets is None or last["id"] in targets)
+                      and not any(row["slot"].endswith(":" + retry) for row in attempts)):
                     yield day, stage, slot + ":retry:" + retry, "ready", last["detail"]
                 else:
                     yield day, stage, slot, "failed", last["detail"]

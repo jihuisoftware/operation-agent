@@ -201,6 +201,7 @@ def test_text_tool_request_after_search_returns_to_agent_before_scoring(ready, m
 @pytest.mark.parametrize(("raw", "limit"), [
     (READ_CALL, 1),
     (READ_CALL.replace("ops_source_read", "ops_collect_search"), 3),
+    (READ_CALL.replace("</｜｜DSML｜｜ calls>", '<｜｜DSML｜｜ invoke name="ops_collect_search"></｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'), 3),
     ("引用的示例 " + READ_CALL, 3),
     (READ_CALL[:-3], 3),
 ])
@@ -226,3 +227,59 @@ def test_final_text_call_can_only_reuse_current_verified_topics(ready, monkeypat
     assert result["state"] == "needs_attention" and "工具请求" in result["detail"]
     assert result["usable"] == 1 and len(requests) == 1
     assert topics.catalog(store)["candidates"][0]["title"] == "已有选题"
+
+
+def test_repeated_history_searches_leave_room_for_two_text_source_requests(ready, monkeypatch):
+    store, policy, day = ready
+    choices, seen = [], []
+    body = READ_CALL.split("\n", 1)[1].rsplit("\n", 1)[0]
+    second = body.replace("ops_source_read", "ops_source_search").replace('name="id"', 'name="query"').replace(
+        ">source<", ">原始资料<")
+
+    def reply(data):
+        seen.append(data)
+        if len(seen) == 1:
+            return [("ops_published", {"query": q}) for q in ("甲", "乙", "丙")]
+        if len(seen) == 2:
+            return f"<｜｜DSML｜｜ calls>\n{body}\n{second}\n</｜｜DSML｜｜ calls>"
+        return {"topics": [{"title": "合理分区", "source_ids": ["source"]}]}
+
+    requests = record_agent_requests(monkeypatch, reply, expected_tools=TOOLS, tool_choices=choices)
+    workflow.topics(store, policy, day, 1)
+    assert len(requests) == 3 and choices[-1] == "none"
+    assert len(requests[-1][-3]["tool_calls"]) == 2
+    assert all("原始资料" in row["content"] for row in requests[-1][-2:])
+
+
+def test_topic_planning_retries_only_once_without_tools_after_last_dsml_response(ready, monkeypatch):
+    store, policy, day = ready
+    from plugins.operations.model_errors import ModelOutputError
+    choices = []
+    def reply(data):
+        if "topic" in data:
+            return "ops_source_search", {"query": "原始资料"}
+        return READ_CALL
+
+    requests = record_agent_requests(monkeypatch, reply, expected_tools=TOOLS, tool_choices=choices)
+    with pytest.raises(ModelOutputError):
+        workflow.topics(store, policy, day, 1)
+    assert len(requests) == 4 and choices[-2:] == ["none", "none"]
+    assert not store.objects("brief")
+
+
+def test_final_only_followup_keeps_evidence_and_saves_grounded_result(ready, monkeypatch):
+    store, policy, day = ready
+    choices = []
+
+    def reply(data):
+        if "topic" in data:
+            return "ops_source_search", {"query": "原始资料"}
+        if "final_instruction" in data:
+            return {"topics": [{"title": "厨房动线", "source_ids": ["source"]}]}
+        return READ_CALL
+
+    requests = record_agent_requests(monkeypatch, reply, expected_tools=TOOLS, tool_choices=choices)
+    workflow.topics(store, policy, day, 1)
+    assert len(requests) == 4 and choices[-2:] == ["none", "none"]
+    assert requests[-1][:len(requests[0])] == requests[0]
+    assert topics.catalog(store)["candidates"][0]["title"] == "厨房动线"
