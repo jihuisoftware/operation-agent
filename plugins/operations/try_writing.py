@@ -122,11 +122,17 @@ def trial(store, body):
             if current(db, key) or not active(store, db):
                 raise ValueError("试写请求或业务已变化")
             save(db, key, dict(state="running", digest=digest, lease=token))
+        from .writing_style import WRITING_RULES, DRAFT_RULES
+        from .writing_preferences import instructions, snapshot
+
+        if inputs['topic'].strip() == policy.get('topic'):
+            inputs['writing_skill'] = instructions(snapshot(store, policy, text=inputs["topic"]))
+
         result = model.generate(
             store,
             policy,
             local_day(policy),
-            "仅起草一篇可编辑图文。围绕读者的具体问题，用自然的口语写作。涉及不明确的事实标记待核实。返回 title、body 两个字符串。",
+            WRITING_RULES + DRAFT_RULES + "仅起草一篇可编辑图文。涉及不明确的事实标记待核实。返回 title、body 两个字符串。",
             inputs,
             manual=True,
             output_limit=1800,

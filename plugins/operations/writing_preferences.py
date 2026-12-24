@@ -1,0 +1,254 @@
+"""Topic-owned writing preferences. A manuscript keeps the version it started with."""
+import json
+
+from . import writing_style as style_rules
+from .business_run import active
+from .login_status import PLATFORMS
+from .operator_memory import identity
+from .policy import now_iso
+from .store import encoded
+from .writing_drafts import DraftConflict
+
+CHOICES = {
+    'scene': [style_rules.AUTO, *style_rules.SCENES],
+    'voice': ['跟随计划', '日常分享', '温柔叙述', '轻松幽默', '专业务实'],
+    'length': ['灵活', '一句配文', '简短几句', '详细展开'],
+    'headline': ['自然表达', '直接提问', '突出反差', '点明主题'],
+    'visual': ['跟随计划', '生活实拍感', '简洁留白', '图解步骤'],
+}
+LIMITS = {'notes': 240, 'avoid': 120}
+PLATFORM_NAMES = {key: name for key, name, _ in PLATFORMS}
+
+
+def defaults(policy, platform):
+    from .business_themes import BUSINESS_THEMES
+    values = {key: choices[0] for key, choices in CHOICES.items()}
+    theme = policy.get('business_theme')
+    style = policy.get('style', '')
+    preset = next((item['defaults']['style'] for item in BUSINESS_THEMES if item['id'] == theme), None)
+    # A custom plan style is already passed verbatim to the writer.
+    if style in ('', '真实、清楚、具体', preset):
+        if theme in ('business-service', 'business-factory', 'business-education'):
+            values.update(voice='专业务实', headline='点明主题')
+        elif theme == 'business-personal':
+            values.update(voice='日常分享')
+    if platform == 'zhihu' and values['headline'] == '自然表达':
+        values.update(headline='直接提问')
+    if platform in ('weibo', 'douyin'):
+        values.update(length='简短几句')
+    return {**values, 'notes': '', 'avoid': ''}
+
+
+def validate(values):
+    if isinstance(values, dict):
+        values = {'scene': style_rules.AUTO, **values}
+    if not isinstance(values, dict) or set(values) != set(CHOICES) | set(LIMITS):
+        raise ValueError('请检查创作偏好的字段')
+    if any(values[key] not in options for key, options in CHOICES.items()):
+        raise ValueError('请选择可用的风格选项')
+    for key, limit in LIMITS.items():
+        if not isinstance(values[key], str) or len(values[key]) > limit:
+            raise ValueError(f'请把写作要求控制在 {limit} 字以内')
+    return {key: text.strip() for key, text in values.items()}
+
+
+def binding(store, db, policy, platform):
+    from .operator_targets import account_identity
+    from .web_control import scope_account
+    scope = store.scope or {}
+    slot = scope.get('account', '')
+    if store.workspace and scope_account(store, db) != slot:
+        raise DraftConflict('账号已切换，请刷新创作偏好')
+    account = policy.get('account_id', '') if platform == 'xiaohongshu' else ''
+    if store.workspace:
+        account = account_identity(db, slot, platform) or account
+    return scope.get('business_id'), scope.get('id'), slot, account, platform
+
+
+def _load(db, key):
+    row = db.execute("SELECT data FROM objects WHERE kind='writing_preferences' AND id=?",
+                     ('writing-preferences:' + key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _migrate(store, db, policy, parts, key):
+    # Legacy IDs included the display name. Claim pre-login settings only once.
+    business, topic, slot, account, platform = parts
+    names = [policy.get('topic')]
+    if store.workspace:
+        names.extend(r[0] for r in db.execute(
+            'SELECT name FROM directory.assistant_aliases WHERE topic_id=?', (topic,)))
+    legacy = [identity(business, topic, slot, account, name, platform) for name in names]
+    if account:
+        legacy.append(identity(business, topic, slot, '', platform))
+        legacy.extend(identity(business, topic, slot, '', name, platform) for name in names)
+    candidates = {'writing-preferences:' + old for old in legacy}
+    found = db.execute("SELECT data FROM objects WHERE kind='writing_preferences' AND id IN "
+                       "(SELECT value FROM json_each(?))", (encoded(list(candidates)),))
+    records = {record['key']: record for record in (json.loads(row[0]) for row in found)}
+    for old in legacy:
+        if old not in records:
+            continue
+        record = records[old]
+        record.update(key=key, prior_keys=[*record.get('prior_keys', []), old])
+        db.execute("UPDATE OR IGNORE objects SET id=?,data=? WHERE kind='writing_preferences' AND id=?",
+                   ('writing-preferences:' + key, encoded(record), 'writing-preferences:' + old))
+        return _load(db, key)
+    return None
+
+
+def read(store, db, policy, platform):
+    parts = binding(store, db, policy, platform)
+    business, _, slot, account, _ = parts
+    key = identity(*parts)
+    current = _load(db, key)
+    if not current and active(store, db):
+        current = _migrate(store, db, policy, parts, key)
+    shared_key = 'writing-default:' + identity(business, slot, account, platform)
+    shared = None
+    if store.workspace and account:
+        row = db.execute('SELECT data FROM directory.preferences WHERE id=?', (shared_key,)).fetchone()
+        if row:
+            shared = json.loads(row[0])
+    if not current:
+        current = {'key': key, 'revision': 0, 'history': [], 'ignored': []}
+    current.setdefault('own', current['revision'] > 0)
+    current['inherited'] = bool(shared and not current['own'])
+    if not current['own']:
+        current['values'] = shared or defaults(policy, platform)
+    current['values'].setdefault('scene', style_rules.AUTO)
+    current['shared_key'] = shared_key if store.workspace and account else None
+    current['shared'] = shared
+    return current
+
+
+def writing_inputs(store, policy, platform, text):
+    with store.connection() as db:
+        current = read(store, db, policy, platform)
+        refs = style_rules.examples(db, current)
+    return style_rules.compose(current, platform, text, refs), refs
+
+
+def snapshot(store, policy, platform='xiaohongshu', *, text=''):
+    return writing_inputs(store, policy, platform, text)[0]
+
+
+def instructions(skill):
+    if not skill:
+        return {}
+    return {k: v for k, v in skill.items() if k != 'scope' and v and v not in ('跟随计划', '灵活')}
+
+
+def platforms(store, db):
+    names = dict(PLATFORM_NAMES)
+    if store.workspace:
+        for row in db.execute("SELECT data FROM directory.resources WHERE kind='candidate' AND business_id=? "
+                              "AND json_extract(data,'$.topic_id')=?",
+                              (store.scope['business_id'], store.scope['id'])):
+            item = json.loads(row[0])
+            names.setdefault(item['platform'], item['name'])
+    return names
+
+
+def checked(store, db, platform, version, policy, body=None):
+    names = platforms(store, db)
+    if not isinstance(platform, str) or platform not in names:
+        raise ValueError('请选择当前主题的平台')
+    if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
+        raise DraftConflict('运营计划已变化，请刷新')
+    current = read(store, db, policy, platform)
+    from .session_authority import revision
+    generation = revision(db, 'binding', store.scope['business_id']) if store.workspace else 0
+    stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current['shared'], version,
+                     (store.scope or {}).get('run_epoch'), generation)
+    if body is not None and (stamp != body.get('stamp') or not active(store, db)):
+        raise DraftConflict('账号、主题或偏好已变化，请刷新后重试')
+    return current, names, stamp
+
+
+def catalog(store, platform, article=None):
+    from .writing_learning import suggestions
+    version, policy = store.policy()
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        current, names, stamp = checked(store, db, platform, version, policy)
+        ideas = suggestions(db, current)
+        articles = style_rules.article_rows(db, current, recent=not article, article=article)
+        feedback = style_rules.ratings(current, articles)
+        enabled = active(store, db)
+        from .operator_targets import account_identity
+        account = account_identity(db, store.scope['account'], platform) if store.workspace else ''
+        if not account and platform == 'xiaohongshu':
+            account = policy.get('account_id', '')
+    return {'articles': [{k: v for k, v in row.items() if k != 'body'} for row in articles.values()],
+            'feedback': feedback, 'inherited': current['inherited'], 'can_share': bool(current['shared_key']),
+            'has_shared': bool(current['shared']), 'scenes': style_rules.SCENES,
+            'account_hint': '账号尾号 ' + account[-4:] if account else '尚未识别账号',
+            'platform': platform, 'platforms': names, 'stamp': stamp, 'choices': CHOICES,
+            'topic': policy['topic'] or '未设置主题', 'business': (store.scope or {}).get('business_name', ''),
+            'plan_style': policy['style'], 'audience': policy['audience'], 'active': enabled,
+            'revision': current['revision'], 'values': current['values'], 'suggestions': ideas,
+            'history': list(reversed(current['history']))}
+
+
+def _share(db, current, action):
+    if not current['shared_key']:
+        raise ValueError('请先确认平台账号')
+    if action == 'share':
+        shared = {**current['values'], 'scene': style_rules.AUTO}
+        db.execute('INSERT OR REPLACE INTO directory.preferences VALUES (?,?)',
+                   (current['shared_key'], encoded(shared)))
+    else:
+        db.execute('DELETE FROM directory.preferences WHERE id=?', (current['shared_key'],))
+
+
+def _change(db, current, body):
+    from .writing_learning import suggestions
+    action = body.get('action')
+    if action == 'restore':
+        if type(body.get('revision')) is not int:
+            raise ValueError('请选择历史版本')
+        prior = next((row for row in current['history'] if row['revision'] == body.get('revision')), None)
+        if not prior:
+            raise ValueError('未找到此版本')
+        values, reason = validate(prior['values']), '恢复版本 ' + str(prior['revision'])
+    elif action in ('accept', 'ignore'):
+        idea = next((row for row in suggestions(db, current) if row['id'] == body.get('suggestion')), None)
+        if not idea:
+            raise DraftConflict('学习建议已变化，请刷新')
+        current['ignored'] = [*current['ignored'], idea['id']][-30:]
+        values = {**current['values'], **idea['changes']} if action == 'accept' else current['values']
+        reason = idea['evidence']
+    elif action == 'save':
+        values = validate(body.get('values'))
+        reason = '采纳 AI 推荐' if body.get('recommended') is True else '手动保存'
+    else:
+        raise ValueError('未知的偏好操作')
+    return values, reason
+
+
+def update(store, body):
+    version, policy = store.policy()
+    platform = body.get('platform')
+    action = body.get('action')
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        current, _, _ = checked(store, db, platform, version, policy, body)
+        values = current['values']
+        if action == 'feedback':
+            style_rules.rate(db, current, body)
+        elif action in ('share', 'unshare'):
+            _share(db, current, action)
+        else:
+            values, reason = _change(db, current, body)
+        if values != current['values']:
+            entry = {'revision': current['revision'], 'values': current['values'],
+                     'time': current.get('time'), 'reason': current.get('reason', '初始偏好')}
+            current['history'] = [*current['history'], entry][-20:]
+            current.update(own=True, values=values, revision=current['revision'] + 1, time=now_iso(), reason=reason)
+        for field in ('shared', 'shared_key', 'inherited'):
+            current.pop(field)
+        db.execute("INSERT INTO objects VALUES (?, 'writing_preferences', ?, ?) "
+                   "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+                   ('writing-preferences:' + current['key'], encoded(current), now_iso()))
+    return catalog(store, platform, body.get("article") if body.get("single") else None)

@@ -94,6 +94,28 @@ def test_debug_new_variant_preserves_original_and_replaying_request_is_free(tmp_
     assert conflict.value.status_code == 409
 
 
+def test_new_writing_brief_does_not_reuse_a_draft_from_the_previous_prompt(tmp_path, monkeypatch):
+    store, policy, day = setup(tmp_path, monkeypatch)
+    bodies = iter(["一份较长的说明。", "名字这么像，居然还得分开验。"])
+
+    def provider(**kwargs):
+        data = json.loads(kwargs["messages"][1]["content"])
+        if data["writing_stage"] == "writing_outline":
+            return response(editorial_outline(data))
+        return response(draft(next(bodies)))
+
+    mock_writing_session(monkeypatch, provider)
+    original = content.produce_content(store, policy, day, 1)
+    monkeypatch.setattr(writer, "DRAFT", writer.DRAFT + "只写一句感想。")
+    short = content.produce_content(store, policy, day, 1)
+    assert short["content_id"] != original["content_id"]
+    assert content.produce_content(store, policy, day, 1)["content_id"] == short["content_id"]
+    articles = {row["id"]: row for row in store.objects("content")}
+    assert articles[original["content_id"]]["body"] == "一份较长的说明。"
+    assert articles[short["content_id"]]["body"] == "名字这么像，居然还得分开验。"
+    assert articles[short["content_id"]]["source_ids"] == ["source"]
+
+
 @pytest.mark.parametrize("unexpected", [{"source_ids": ["another"]}, {"asset_ids": ["other"]}])
 def test_writer_rejects_unprovided_ids(unexpected):
     with pytest.raises(ModelOutputError):

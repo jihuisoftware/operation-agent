@@ -6,9 +6,13 @@ from .store import encoded
 
 
 def fingerprint(data, version, analysis):
+    from .content_writer import WRITING_SYSTEM, PLAN, DRAFT, SHORTEN, REVISE, CONTRACT
+
+    prompts = (WRITING_SYSTEM, PLAN, DRAFT, SHORTEN, REVISE, CONTRACT)
     lineage = {key: value for key, value in (analysis or {}).items()
                if key not in {'analytics_id', 'industry_id', 'generated_at'}}
-    return hashlib.sha256(encoded({'version': version, 'input': data, 'analysis': lineage}).encode()).hexdigest()
+    payload = {'version': version, 'input': data, 'analysis': lineage, 'prompts': prompts}
+    return hashlib.sha256(encoded(payload).encode()).hexdigest()
 
 
 def pending(store, day, signature):

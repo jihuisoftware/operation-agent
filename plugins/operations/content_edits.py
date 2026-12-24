@@ -27,9 +27,15 @@ def write(db, identity, current, value, *, feedback_version=None):
     from .draft_feedback import check_replacement
     value["edit_revision"] = revision
     check_replacement(db, identity, current, value, feedback_version)
+    from .writing_learning import edit_signal
+    history = {'content_id': identity, 'content': current, 'release': release, 'replaced_at': stamp}
+    if current.get('writing_skill'):
+        value.setdefault('writing_skill', current['writing_skill'])
+    signal = edit_signal(current, value)
+    if signal:
+        history['writing_edit'] = signal
     db.execute("INSERT INTO objects VALUES (?,'content_edit_history',?,?)",
-               (f'content-edit:{identity}:{revision}', encoded({'content_id': identity, 'content': current,
-                'release': release, 'replaced_at': stamp}), stamp))
+               (f'content-edit:{identity}:{revision}', encoded(history), stamp))
     if release and release['state'] != 'cancelled':
         release.update(state='cancelled', revision=release['revision'] + 1,
                        detail='内容已修改，原审核与排期已失效；请重新审核并设置发布时间')

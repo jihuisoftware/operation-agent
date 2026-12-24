@@ -29,6 +29,7 @@ from plugins.operations.dashboard import (
     worker_api,
     workspace_api,
     writing_api,
+    writing_preferences_api,
 )
 
 router = APIRouter(dependencies=[Depends(workspace_api.scope_dependency)])
@@ -49,6 +50,7 @@ for routes in (
     content_api.router,
     review_api.router,
     writing_api.router,
+    writing_preferences_api.router,
     collection_settings_api.router,
     visual_api.router,
     designer_api.router,

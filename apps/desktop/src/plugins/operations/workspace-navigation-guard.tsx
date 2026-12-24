@@ -75,7 +75,7 @@ export function WorkspaceNavigationGuard() {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>放弃当前计划的修改？</DialogTitle>
+          <DialogTitle>{pending?.key.startsWith('writing:') ? '放弃创作偏好的修改？' : '放弃当前计划的修改？'}</DialogTitle>
           <DialogDescription>当前主题有未保存的设置。</DialogDescription>
         </DialogHeader>
         <DialogFooter>

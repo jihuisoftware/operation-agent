@@ -3,9 +3,17 @@ import { useSearchParams } from 'react-router'
 
 import { OperatorPage } from './operator-page'
 import { TodayTasks } from './today-tasks'
-import { currentWorkspaceLink } from './workspace-navigation'
+import { currentWorkspaceLink, guardWorkspaceChange } from './workspace-navigation'
+import { WritingPreferences } from './writing-preferences'
 
-const views = { plan: '今日安排', progress: '进度与排期', experience: '偏好与经验', platforms: '平台研究' }
+const views = {
+  plan: '今日安排',
+  progress: '进度与排期',
+  writing: '创作偏好',
+  experience: '偏好与经验',
+  platforms: '平台研究'
+}
+
 export type PlanView = keyof typeof views
 
 export function DailyWork({ ctx }: { ctx: PluginContext }) {
@@ -30,14 +38,16 @@ export function DailyWork({ ctx }: { ctx: PluginContext }) {
             aria-pressed={key === tab}
             key={key}
             onClick={() =>
-              setParams(old => {
-                const next = new URLSearchParams(old)
-                next.set('view', key)
-                next.delete('record')
-                next.delete('feedback')
+              guardWorkspaceChange(host.state.requestOwner.get(), () =>
+                setParams(old => {
+                  const next = new URLSearchParams(old)
+                  next.set('view', key)
+                  next.delete('record')
+                  next.delete('feedback')
 
-                return next
-              })
+                  return next
+                })
+              )
             }
             size="sm"
             variant={key === tab ? 'secondary' : 'ghost'}
@@ -46,12 +56,19 @@ export function DailyWork({ ctx }: { ctx: PluginContext }) {
           </Button>
         ))}
       </nav>
-      {tab === 'progress' ? (
+      {tab === 'writing' ? (
+        <WritingPreferences ctx={ctx} />
+      ) : tab === 'progress' ? (
         <div className="p-5">
           <TodayTasks ctx={ctx} />
         </div>
       ) : (
-        <OperatorPage ctx={ctx} record={params.get('record')} tab={tab} topicFeedback={params.get('feedback') === 'topic'} />
+        <OperatorPage
+          ctx={ctx}
+          record={params.get('record')}
+          tab={tab}
+          topicFeedback={params.get('feedback') === 'topic'}
+        />
       )}
     </div>
   )

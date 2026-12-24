@@ -13,7 +13,11 @@ PROMPT = '''同时返回 visual_plan: {"pages":[{"kind":"cover/steps/comparison/
 
 
 def signature(content):
-    return hashlib.sha256(encoded({key: content.get(key) for key in ('title', 'body', 'source_ids', 'analysis_context')}).encode()).hexdigest()
+    data = {key: content.get(key) for key in ('title', 'body', 'source_ids', 'analysis_context')}
+    visual = (content.get('writing_skill') or {}).get('visual')
+    if visual and visual != '跟随计划':
+        data['visual_preference'] = visual
+    return hashlib.sha256(encoded(data).encode()).hexdigest()
 
 
 def short(value, limit, name):
@@ -70,8 +74,8 @@ def plan(store, content):
     from .model import generate
     from .policy import local_day
     _, policy = store.policy()
-    value = generate(store, policy, local_day(policy), '为现有稿件设计组图，只返回 visual_plan 对象。' + PROMPT,
-                     {'title': content['title'], 'body': content['body'], 'source_ids': content.get('source_ids', [])}, manual=getattr(store, 'visual_manual', False))
+    value = generate(store, policy, local_day(policy), '为现有稿件设计组图，参考 visual_preference 构图，只返回 visual_plan 对象。' + PROMPT,
+                     {'title': content['title'], 'body': content['body'], 'visual_preference': (content.get('writing_skill') or {}).get('visual'), 'source_ids': content.get('source_ids', [])}, manual=getattr(store, 'visual_manual', False))
     return validate(value.get('visual_plan', value))
 
 

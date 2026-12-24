@@ -92,6 +92,9 @@ def design_cover(store, job):
     from .operating_goals import context
     brief['visual_identity']=context(store,local_day(policy))
     brief['topic'] = policy.get('topic', '')
+    visual = (draft.get('writing_skill') or {}).get('visual')
+    if visual and visual != '跟随计划':
+        brief['visual_preference'] = visual
     from .operator_memory import retrieve
     preferences = retrieve(store,local_day(policy), '封面 '+brief['topic'], platform='xiaohongshu')
     if preferences:

@@ -1,0 +1,249 @@
+import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { useEffect, useState } from 'react'
+
+import { guardWorkspaceChange } from './workspace-navigation'
+import { $workspaceDirty, ownerKey } from './workspace-state'
+
+export const dimensions = { voice: '口吻', length: '篇幅', headline: '标题', visual: '配图' }
+type Dimension = keyof typeof dimensions
+export interface StyleValues extends Record<Dimension, string> {
+  scene: string
+  notes: string
+  avoid: string
+}
+export interface StyleVersion {
+  values: StyleValues
+  time?: string
+  revision: number
+  reason: string
+}
+interface Suggestion {
+  id: string
+  evidence: string
+  changes: Partial<StyleValues>
+}
+export interface WritingArticle {
+  id: string
+  title: string
+  scene: string
+  text_key: string
+  revision: string
+  structure_only: boolean
+  length: number
+}
+export type Rating = 'like' | 'dislike' | 'reference'
+interface Catalog {
+  scenes: Record<string, string>
+  articles: WritingArticle[]
+  feedback: Record<string, { rating: Rating }>
+  inherited: boolean
+  can_share: boolean
+  has_shared: boolean
+  platform: string
+  platforms: Record<string, string>
+  topic: string
+  account_hint: string
+  plan_style: string
+  audience: string
+  stamp: string
+  revision: number
+  choices: Record<Dimension, string[]>
+  values: StyleValues
+  history: StyleVersion[]
+  suggestions: Suggestion[]
+  active: boolean
+}
+interface Proposal {
+  values: StyleValues
+  reason: string
+  basis: Record<string, number>
+}
+interface Sample {
+  title: string
+  body: string
+}
+
+const path = '/writing-preferences'
+
+function message(error: unknown) {
+  const text = String(error)
+
+  return (
+    text.match(/"detail"\s*:\s*"([^"]+)"/)?.[1] ||
+    (/404/.test(text) ? '请更新并重启运营服务' : '操作未完成，请检查连接后重试')
+  )
+}
+
+export function useWritingPreferences(ctx: PluginContext, article?: string) {
+  const owner = useValue(host.state.requestOwner)
+  const [platform, setPlatform] = useState('xiaohongshu')
+  const [data, setData] = useState<Catalog & { signal: AbortSignal }>()
+  const [values, setValues] = useState<StyleValues>()
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [reload, setReload] = useState(0)
+  const [proposal, setProposal] = useState<Proposal>()
+  const [sample, setSample] = useState<Sample>()
+  const [seed, setSeed] = useState('')
+
+  const dirty = Boolean(
+    values &&
+    data &&
+    Object.keys(values).some(k => values[k as keyof StyleValues] !== data.values[k as keyof StyleValues])
+  )
+
+  useEffect(() => {
+    if (!dirty) {
+      return
+    }
+
+    const key = ownerKey(owner)
+    const mark = 'writing:' + data?.stamp
+    $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: mark })
+
+    return () => {
+      if ($workspaceDirty.get()[key] === mark) {
+        $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: undefined })
+      }
+    }
+  }, [owner, dirty, data?.stamp])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setBusy('')
+    setData(undefined)
+    setValues(undefined)
+    setNotice('')
+    setError('')
+    setProposal(undefined)
+    setSample(undefined)
+    setSeed('')
+    void ctx
+      .rest<Catalog>(
+        path + '?platform=' + encodeURIComponent(platform) + (article ? '&article=' + encodeURIComponent(article) : '')
+      )
+      .then(value => {
+        if (!signal.aborted) {
+          setData({ ...value, signal })
+          setValues(value.values)
+        }
+      })
+      .catch(reason => {
+        if (!signal.aborted) {
+          setError(message(reason))
+        }
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [ctx, platform, reload, article])
+
+  function edit(next: StyleValues, keepProposal = false) {
+    setValues(next)
+    setSample(undefined)
+
+    if (!keepProposal) {
+      setProposal(undefined)
+    }
+
+    setNotice('')
+  }
+
+  async function run(action: string, extra: Record<string, unknown> = {}) {
+    if (!data || busy || !data.active) {
+      return
+    }
+
+    const { signal } = data
+    setBusy(action)
+    setError('')
+    setNotice('')
+    const body = { stamp: data.stamp, platform, action, ...(article ? { single: true } : {}), ...extra }
+
+    try {
+      if (action === 'suggest' || action === 'preview') {
+        const opts = {
+          method: 'POST' as const,
+          body: { ...body, values, mode: action, seed: action === 'preview' ? seed : '' },
+          timeoutMs: 380000
+        }
+
+        if (action === 'preview') {
+          const next = await ctx.rest<Sample>(path + '/generate', opts)
+
+          if (!signal.aborted) {
+            setSample(next)
+          }
+        } else {
+          const next = await ctx.rest<Proposal>(path + '/generate', opts)
+
+          if (signal.aborted) {
+            return
+          }
+
+          setProposal(next)
+        }
+
+        return
+      }
+
+      const saved = await ctx.rest<Catalog>(path, {
+        method: 'PUT',
+        body: { ...body, ...(action === 'save' ? { values, recommended: Boolean(proposal) } : {}) }
+      })
+
+      if (signal.aborted) {
+        return
+      }
+
+      setData({ ...saved, signal })
+      edit(saved.values)
+
+      const confirmations: Record<string, string> = {
+        ignore: '已忽略',
+        share: '已设为账号默认',
+        unshare: '已取消账号默认',
+        feedback: '已更新写法反馈'
+      }
+
+      setNotice(confirmations[action] || '已保存，下一篇生效')
+    } catch (reason) {
+      if (!signal.aborted) {
+        setError(message(reason))
+      }
+    } finally {
+      if (!signal.aborted) {
+        setBusy('')
+      }
+    }
+  }
+
+  return {
+    data,
+    rate: (item: WritingArticle, rating: Rating) =>
+      run('feedback', {
+        article: item.id,
+        text_key: item.text_key,
+        rating: data?.feedback[item.id]?.rating === rating ? 'remove' : rating
+      }),
+    values,
+    busy,
+    error,
+    notice,
+    proposal,
+    sample,
+    seed,
+    dirty,
+    edit,
+    run,
+    retry: () => guardWorkspaceChange(owner, () => setReload(n => n + 1)),
+    select: (next: string) => guardWorkspaceChange(owner, () => setPlatform(next)),
+    type: (text: string) => {
+      setSeed(text)
+      setSample(undefined)
+    }
+  }
+}

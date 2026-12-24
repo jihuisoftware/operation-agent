@@ -6,7 +6,7 @@ from .repair_queue import MAX_REPAIRS
 from .store import encoded
 
 MAX_REVISIONS = 2
-REVIEW_VERSION = 2
+REVIEW_VERSION = 4
 
 
 def root(store, draft):
@@ -122,8 +122,9 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
             return None, '已达到稿件审核修复上限，请人工检查'
         return None, '已达到两轮自动修订上限，请人工检查'
     assets = [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')]
+    from .writing_preferences import instructions
     data = inputs.checked(store, 'content_revision', {'task': 'revise_content', 'revision': attempt['revision'],
-        'policy': inputs.policy(policy), 'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
+        'writing_skill': instructions(draft.get('writing_skill')), 'policy': inputs.policy(policy), 'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
         'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
         'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')), 'history': inputs.history(public_history(store, policy, day))})
     progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
@@ -152,7 +153,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
     if not draft.get('designer_required'):
         proposed = revised_cover(store, draft, proposed)
     evidence = [row for row in draft.get('organized_evidence', []) if row['id'] in proposed['source_ids']]
-    child = {**proposed, **inputs.fields(draft, ('analysis_context', 'selected_topic', 'production_input', 'writing_outline_id', 'draft_mode', 'cover_origin', 'visual_required', 'designer_required', 'designer_background_job', 'designer_applied_title', 'template_fallback', 'review_policy_revision')),
+    child = {**proposed, **inputs.fields(draft, ('writing_skill', 'analysis_context', 'selected_topic', 'production_input', 'writing_outline_id', 'draft_mode', 'cover_origin', 'visual_required', 'designer_required', 'designer_background_job', 'designer_applied_title', 'template_fallback', 'review_policy_revision')),
              'day': day, 'version': version, 'created': now_iso(), 'ready': False, 'state': 'needs_review', 'review_pending': True,
              'quality': {'pass': False, 'reason': '修订版本已保存，等待复检'},
              'revision_root_id': attempt['root_id'], 'revision_index': attempt['revision'], 'revision_reason': draft['quality'],

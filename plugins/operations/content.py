@@ -6,7 +6,7 @@ from .model import generate
 from .policy import now_iso
 from .organization import production_evidence
 from .outcomes import StageSkipped
-from . import model_inputs as inputs
+from . import model_inputs as inputs, writing_preferences
 from .store import encoded
 from .agent_tools import AgentTools
 from .writing_agent import TextSession
@@ -39,6 +39,9 @@ def check_content(store, policy, day, version, content, sources):
     from .content_evidence import review_sources
     instruction = (
         '核对文本是否符合主题、受众、风格，事实是否有来源，是否复制原文或编造经历，是否重复提供的历史内容。'
+        '按 writing_skill 中明确选择的口吻、篇幅和标题偏好评估，用户明确要求的教程或长文可以展开。偏好不能改变事实和授权标准。'
+        '日常分享可以只有一句配文或一个细节。按表达是否自然清楚评价结构，不因篇幅短、没有教程步骤、总结或互动提问而扣分或要求扩写。'
+        '区分主观感受和可核实的亲历，不得将参考资料中他人的经历冒充作者亲历。'
         'history只包含实际已发布文章，未发布草稿与本稿修改版本不构成重复发布；仅话题相同不算重复。'
         'assets 是素材元数据，只核对引用与授权，不宣称已看过图片或完成视觉一致性检查。'
         'generated_typography=true表示系统制作的标题文字封面，不是现场照片；不要求正文声明封面引用关系，不另加此类阻断条件。'
@@ -58,7 +61,8 @@ def check_content(store, policy, day, version, content, sources):
     if any(asset.get('generated_magazine') for asset in assets):
         from .visual_review import for_assets
         visual = for_assets(store, content.get('asset_ids', []))
-    data = inputs.checked(store, 'content_check', {"policy": inputs.policy(policy),
+    data = inputs.checked(store, 'content_check', {"writing_skill": writing_preferences.instructions(content.get('writing_skill')),
+         "policy": inputs.policy(policy),
          "content": {**inputs.fields(content, ('id', 'title', 'body', 'source_ids', 'asset_ids')), 'selected_topic': inputs.selected_topic(content.get('selected_topic'))},
          "sources": review_sources(content, sources), "assets": inputs.assets(assets), "history": inputs.history(history),
          **({"visual_review": visual} if visual else {})})
@@ -122,7 +126,14 @@ def _produce_content(store, policy, day, version, session):
     sources = [row for row in sources if row['id'] in included]
     assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
     from .content_recovery import fingerprint, pending
-    data = inputs.checked(store, 'content', {"analysis": inputs.analysis(analysis, evidence), "policy": inputs.policy(policy), "sources": evidence,
+    subject = getattr(store, 'plan_instruction', '') or (topic or {}).get('title') or policy['topic']
+    skill, references = writing_preferences.writing_inputs(store, policy, 'xiaohongshu', subject)
+    guidance = writing_preferences.instructions(skill)
+    if guidance.get('automatic_scene'):
+        # Select the two excerpts after planning, when the actual genre is known.
+        guidance.pop('examples', None)
+    data = inputs.checked(store, 'content', {"writing_skill": guidance,
+         "analysis": inputs.analysis(analysis, evidence), "policy": inputs.policy(policy), "sources": evidence,
          "assets": inputs.assets([asset for asset in assets if not any(asset.get(key) for key in ('generated_typography', 'generated_magazine', 'generated_visual_art', 'designer_background', 'designer_cover'))]), "tasks": inputs.tasks(store.objects("task", day)),
          "image_mode": policy.get("image_mode", "magazine"), "selected_topic": inputs.selected_topic(topic), "recent_content": inputs.history(public_history(store, policy, day)), "performance_review": []})
     from . import content_writer
@@ -130,7 +141,9 @@ def _produce_content(store, policy, day, version, session):
     from .operator_evidence import grounded_input
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     from .model_fingerprint import fingerprint as route_digest
-    base = fingerprint({**data,'model_route':route_digest('text')}, version, analysis)
+    from .operator_memory import identity as style_id
+    base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references),
+                        'model_route': route_digest('text')}, version, analysis)
     signature = content_writer.variant_key(store, base)
     draft = pending(store, day, signature)
     mode = getattr(store, 'draft_mode', 'reuse')
@@ -140,9 +153,15 @@ def _produce_content(store, policy, day, version, session):
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
         return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
-    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior, session)
+    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior, session, references)
     from .editorial import overlap
     content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
+    from .writing_style import choose, AUTO
+    scene = content.pop('writing_scene', None)
+    if skill.get('automatic_scene') and scene:
+        skill = choose({**skill, 'scene': AUTO}, subject, scene)
+    # Keep the frozen style, not text copied from another work.
+    content["writing_skill"] = {k: v for k, v in skill.items() if k not in ('examples', 'automatic_scene')}
     content["analysis_context"] = analysis
     content["selected_topic"] = topic
     if production_topic(store, policy, day) != topic:

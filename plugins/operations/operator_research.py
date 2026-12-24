@@ -263,15 +263,22 @@ def trial(store, policy, day):
             "trial:" + key + ":" + day,
         )
         return "小红书试运营稿已进入稿件审核与排期流程"
+    from .writing_style import WRITING_RULES, DRAFT_RULES
+    from .writing_preferences import instructions, snapshot
+
+    skill = snapshot(store, policy, row["platform"], text=getattr(store, "plan_instruction", "") or row["trial_task"])
+
     result = generate(
         store,
         policy,
         day,
-        "根据试运营任务生成可供人工审核的平台样稿，返回 title、body、metric。"
+        WRITING_RULES + DRAFT_RULES + "按目标平台习惯和试运营任务生成可供人工审核的平台样稿，返回 title、body、metric。"
         "metric 写明复盘时要观察的指标。结合目标受众、近期平台研读和前次复盘，未核实的信息不要写入正文。",
         {
             "platform": row["platform"],
             "task": getattr(store, "plan_instruction", "") or row["trial_task"],
+            "style": policy["style"],
+            "writing_skill": instructions(skill),
             "evidence": row["reason"],
             "findings": row.get("findings", [])[:8],
             "unknowns": row.get("unknowns", []),
@@ -291,6 +298,7 @@ def trial(store, policy, day):
         "platform_draft",
         {
             **{field: result[field].strip() for field in ("title", "body", "metric")},
+            "writing_skill": {k: v for k, v in skill.items() if k != "examples"},
             "trial_started": row["started"],
             "platform": row["platform"],
             "day": day,

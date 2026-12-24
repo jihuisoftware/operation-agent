@@ -2,6 +2,7 @@ import { Button, formatTimestampMinute, host, type PluginContext } from '@hermes
 import { useCallback, useEffect, useState } from 'react'
 
 import { AssetImage } from './asset-image'
+import { WritingFeedback } from './writing-references'
 import { ContentReview } from './content-review'
 import { versionRequest } from './content-version-actions'
 import { ImageStudio } from './image-studio'
@@ -32,10 +33,11 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>正在读取完整稿件…</p>}
     {data && <>
-      <p className="text-sm">目标账号：{String(data.content.target_account || '请先确认发布账号')} · <ManuscriptTime row={data.content} /></p>
+      <ArticleByline row={data.content} />
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
 
+      {data.content.id && data.content.content_revision && <WritingFeedback ctx={ctx} article={data.content.id} revision={String(data.content.content_revision)} key={String(data.content.content_revision)} />}
       {data.content.cover_error ? <p role="status">待补封面 · {String(data.content.cover_error)}</p> : null}
       <details onToggle={event => setVisualOpen(event.currentTarget.open)}><summary className="cursor-pointer">杂志组图 · AI 主视觉与信息图</summary>
         {visualOpen && <ImageStudio apply={async job => {
@@ -52,6 +54,16 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       </details>}
     </>}
   </div>
+}
+
+function ArticleByline({ row }: { row: RecordRow }) {
+  const skill = row.writing_skill as { revision: number; scene?: string; inherited?: boolean } | undefined
+  const version = skill?.inherited ? '沿用账号默认' : skill?.revision ? '创作偏好 V' + skill.revision : '初始偏好'
+
+  return <p className="text-sm">
+    目标账号：{String(row.target_account || '请先确认发布账号')} · <ManuscriptTime row={row} />
+    {skill && <span className="text-muted-foreground"> · {version}{skill.scene && ' · ' + skill.scene}</span>}
+  </p>
 }
 
 function ManuscriptTime({ row }: { row: RecordRow }) {

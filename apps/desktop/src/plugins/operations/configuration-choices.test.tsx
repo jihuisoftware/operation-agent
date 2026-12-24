@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
-import { ScheduleFields } from './blueprint-fields'
+import { GoalFields, ScheduleFields } from './blueprint-fields'
 import { ChoiceField, choices } from './configuration-choices'
 import type { Policy } from './types'
 
@@ -13,6 +13,21 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => undefined
 })
 afterEach(cleanup)
+
+it('lets a writer switch from a custom voice to a short personal note and reopen it', async () => {
+  const changed = vi.fn()
+  const policy = { style: '记录家里的小狗', audience: '兴趣爱好者', brand: '小狗日记' } as Policy
+  const view = render(<GoalFields onChange={changed} policy={policy} />)
+
+  expect(changed).not.toHaveBeenCalled()
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '内容风格' }), { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: '生活随手记' }))
+  const saved = changed.mock.calls[0][0]
+
+  expect(saved).toMatchObject({ ...policy, style: expect.stringContaining('朋友') })
+  view.rerender(<GoalFields onChange={changed} policy={saved} />)
+  expect(screen.getByRole('combobox', { name: '内容风格' }).textContent).toContain('生活随手记')
+})
 
 it('preserves a saved custom value and allows choosing a preset then manually extending it', async () => {
   const changed = vi.fn()
