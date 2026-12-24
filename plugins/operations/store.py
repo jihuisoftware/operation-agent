@@ -550,7 +550,10 @@ class Store:
                            (key, encoded(block), now_iso()))
             if row['kind'] == 'verify':
                 from .review_queue import accept
-                accept(db, row, result)
+                published = accept(db, row, result)
+                if published:
+                    from .publication_completion import settle
+                    settle(self, db, published)
             if row["action_id"]:
                 state = result.get("state", "unknown")
                 if state not in {"published", "submitted", "confirmed", "failed", "unknown", "blocked", "cancelled"}:

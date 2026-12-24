@@ -220,6 +220,8 @@ def accept(db, command, result, *, recovered_at=None):
         save(db,identity,{**tracking,"state":"done" if merged["state"]=="confirmed" else "needs_attention","next_check_at":None})
     else:
         schedule(db, identity, merged, now=datetime.fromisoformat(checked_at))
+        if row['kind'] == 'publish' and merged['state'] == 'published':
+            return identity
 
 
 def request_check(store, identity):

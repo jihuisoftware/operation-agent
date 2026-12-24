@@ -30,7 +30,7 @@ def for_resume(store):
         return bound_release(db, execution_pause.load(store, key, db))
 
 
-def finish(db, data, result):
+def finish(store, db, data, result):
     if data.get('stage') != 'publish' or not _slot(data).startswith('content-release:'):
         return
     steps = result.get('attempt_steps') or []
@@ -39,10 +39,14 @@ def finish(db, data, result):
     step = steps[-1]
     # A late result cannot overwrite a cancellation or a newer approval.
     state = 'published' if step['state'] == 'completed' else 'needs_attention'
-    db.execute("""UPDATE objects SET data=json_set(data,'$.state',?,'$.detail',?,'$.resumed_run_id',?)
-                  WHERE kind='content_release' AND json_extract(data,'$.state')='paused'
-                  AND json_extract(data,'$.run_id')=? AND id||':'||json_extract(data,'$.revision')=?""",
-               (state, step['detail'], step['id'], data['id'], _slot(data)))
+    updated = db.execute("""UPDATE objects SET data=json_set(data,'$.state',?,'$.detail',?,'$.resumed_run_id',?)
+                            WHERE kind='content_release' AND json_extract(data,'$.state')='paused'
+                            AND json_extract(data,'$.run_id')=? AND id||':'||json_extract(data,'$.revision')=?
+                            RETURNING json_extract(data,'$.content_id')""",
+                         (state, step['detail'], step['id'], data['id'], _slot(data))).fetchone()
+    if updated and state == 'needs_attention':
+        from .publication_completion import settle_release
+        settle_release(store, db, updated[0], step['id'])
 
 
 def _unsent(db, pause, release):
