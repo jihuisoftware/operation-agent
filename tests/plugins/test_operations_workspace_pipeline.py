@@ -57,6 +57,9 @@ def test_four_topic_pipelines_are_traceable_and_do_not_cross_records(tmp_path, m
         payload = command['payload']
         if command['kind'] == 'account':
             result = {'account_id': store.scope['business_id']}
+        elif payload.get('read_comment'):
+            result = {'target': payload['target'], 'account_id': store.scope['business_id'],
+                      'body': '步行，开放时间？', 'ready': True}
         elif command['kind'] == 'inbox':
             result = {'notification_source':payload.get('notification_source'),'account_id':store.scope['business_id'],'items': [{'id': store.scope['id'] + ':' + payload['kind'], 'text': '步行，开放时间？', 'inbound': True, 'follows_me': True}], 'evidence': '模拟网页条目'}
         else:
@@ -73,10 +76,15 @@ def test_four_topic_pipelines_are_traceable_and_do_not_cross_records(tmp_path, m
             store.claim('simulated-desktop', busy=True)
             request = {'task': 'pipeline', 'tasks': list(TASKS), 'version': store.policy()[0], 'request_id': 'same-request'}
             result = execute(request)
-            assert result['state'] == 'needs_attention', result['detail']
+            assert result['state'] == 'needs_attention', [
+                (step['id'], step['detail']) for step in result['steps'] if step['state'] == 'failed'
+            ]
             assert next(step for step in result['steps'] if step['id']=='publish')['state']=='skipped'
             assert not any(step['state']=='failed' for step in result['steps']), result['detail']
             assert execute(request) == result
+            brief = store.objects('brief')[0]
+            assert brief['topic_id'] == scope['topic_id']
+            assert brief['result']['topics'][0]['source_ids'] == brief['source_ids']
             assert store.objects('content')[0]['analysis_context']['industry_id']
             assert len(store.objects('report')) == 1
             assert all(r['topic_id'] == scope['topic_id'] for r in store.objects('source'))

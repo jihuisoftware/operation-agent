@@ -7,38 +7,44 @@ from .model_inputs import fields
 
 
 def _source(access, item):
+    with access.store.connection() as db:
+        debug_id = getattr(access.store, "debug_id", None) if access.role == "topics" else None
+        return source_in(db, access.policy, item, debug_id=debug_id)
+
+
+def source_in(db, policy, item, *, debug_id=None):
+    """Recheck the authorized document in the caller's read or commit transaction."""
     from .organization import material_id
     from .recycle_materials import blocked
 
-    with access.store.connection() as db:
-        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (item["id"],)).fetchone()
-        if not row:
+    row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (item["id"],)).fetchone()
+    if not row:
+        raise ValueError
+    source = {**json.loads(row[0]), "id": item["id"]}
+    if (
+        source.get("visibility", "public") != "public"
+        or source.get("revoked")
+        or (source.get("debug_id") and source["debug_id"] != debug_id)
+        or not source.get("text")
+        or not db.execute(
+            "SELECT ? COLLATE ops_topic=?",
+            (source.get("scope_topic", policy["topic"]), policy["topic"]),
+        ).fetchone()[0]
+        or blocked(db, source.get("url"))
+    ):
+        raise ValueError
+    signature = material_id(policy, source)
+    if db.execute(
+        "SELECT 1 FROM objects WHERE id=? AND kind IN ('removed_material','recycled_organized_source')",
+        (signature,),
+    ).fetchone():
+        raise ValueError
+    if "content_signature" in item:
+        if hashlib.sha256(source["text"].encode()).hexdigest() != item["content_signature"]:
             raise ValueError
-        source = {**json.loads(row[0]), "id": item["id"]}
-        if (
-            source.get("visibility", "public") != "public"
-            or source.get("revoked")
-            or source.get("debug_id")
-            or not source.get("text")
-            or not db.execute(
-                "SELECT ? COLLATE ops_topic=?",
-                (source.get("scope_topic", access.policy["topic"]), access.policy["topic"]),
-            ).fetchone()[0]
-            or blocked(db, source.get("url"))
-        ):
-            raise ValueError
-        signature = material_id(access.policy, source)
-        if db.execute(
-            "SELECT 1 FROM objects WHERE id=? AND kind IN ('removed_material','recycled_organized_source')",
-            (signature,),
-        ).fetchone():
-            raise ValueError
-        if "content_signature" in item:
-            if hashlib.sha256(source["text"].encode()).hexdigest() != item["content_signature"]:
-                raise ValueError
-        elif item.get("organization_id") != signature:
-            raise ValueError
-        return source
+    elif item.get("organization_id") != signature:
+        raise ValueError
+    return source
 
 
 def _rows(access):
@@ -80,6 +86,10 @@ def read(access, args):
     return _snippet(row, args.get("query", ""), 4000) or {"error": "未找到匹配原文"}
 
 
+def collect_search(access, args):
+    return access.research.discover(args["index"], args.get("english"))
+
+
 def search(access, args):
     query = args["query"]
     if access.research:
@@ -101,10 +111,11 @@ def search(access, args):
 def published(access, args):
     from .content_history import published as articles
 
-    matches = [
-        _snippet({**row, "text": row.get("body", "")}, args["query"], 500)
-        for row in articles(access.store, access.policy, access.day)
-    ]
+    rows = articles(access.store, access.policy, access.day)
+    if access.role == "topics":
+        visible = {row["id"] for row in access.data["recent_content"]}
+        rows = [row for row in rows if row["id"] in visible]
+    matches = [_snippet({**row, "text": row.get("body", "")}, args["query"], 500) for row in rows]
     return {"articles": [item for item in matches if item][:3]}
 
 

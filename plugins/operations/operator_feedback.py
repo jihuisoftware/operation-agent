@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 
-def decisions(db, day):
+def decisions(db, day, *, stage=None):
     start = (date.fromisoformat(day) - timedelta(days=6)).isoformat()
     suggestions = {}
     for task, actor, action, state, evidence in db.execute(
@@ -14,8 +14,10 @@ def decisions(db, day):
                json_array_length(data,'$.evidence')
         FROM events WHERE kind='operator_plan_change'
         AND json_extract(data,'$.day') BETWEEN ? AND ?
+        AND (? IS NULL OR json_extract(data,'$.task_id') IN
+             (SELECT id FROM operator_tasks WHERE stage=?))
         ORDER BY id""",
-        (start, day),
+        (start, day, stage, stage),
     ):
         if actor == "agent":
             suggestions[task] = [

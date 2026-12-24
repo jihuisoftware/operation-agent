@@ -31,6 +31,10 @@ def freeze(tmp_path, kind, armed):
         "error": "页面控件变化", "dispatch_state": "submission_started" if armed else "read_only",
         "submitted": armed,
     }, write_attempt=command["write_attempt"])
+    if kind == "comment":
+        # Old exports may retain a review without the original command binding.
+        store.put("block", {"action_id": identity, "kind": kind, "version": 1,
+                            "error_code": layout_holds.DRIFT[kind]})
     assert store.blocked(kind, 1)
     return store, identity
 
@@ -182,6 +186,7 @@ def test_legacy_drift_receipt_is_conservatively_frozen_and_mixed_import_never_do
         data = json.loads(archive.read("manifest.json"))
     data["schema"] = 2
     data["topics"][0]["effects"] = []
+    data["topics"][0]["receipts"][0]["result"].pop("dispatch_state")
     raw = json.dumps(data).encode()
     legacy = tmp_path / "legacy.zip"
     with ZipFile(legacy, "w") as archive:

@@ -14,7 +14,8 @@ def quarantine(store, db, check, proof):
     if check["disputed"]:
         return True
     original = json.loads(check["proof"] or check["result"])
-    if original.get("state") != "confirmed" or original.get("comment_id") == proof["comment_id"]:
+    if (original.get("state") != "confirmed" or not original.get("comment_id")
+            or not proof.get("comment_id") or original["comment_id"] == proof["comment_id"]):
         return False
     from ..policy import now_iso
     from ..review_queue import load, save

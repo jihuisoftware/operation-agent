@@ -1,4 +1,4 @@
-"""Only the original action can clear its own layout hold. Never issue a command here."""
+"""Distinguish note-specific comment failures from layout holds. Never issue a command here."""
 
 import json
 
@@ -10,6 +10,39 @@ from ..policy import now_iso
 DRIFT = {"comment": "COMMENT_LAYOUT_CHANGED", "publish": "PUBLISH_LAYOUT_CHANGED"}
 LABELS = {"comment": "主动评论", "publish": "图文发布"}
 SETTLED = ("blocked", "confirmed", "published", "confirmed_not_published", "failed")
+
+
+def comment_only(result):
+    """The write ledger normalizes any consumed permit to an uncertain submission."""
+    from ..publication_attempts import unsent_receipt
+
+    if result.get("error_code") != DRIFT["comment"]:
+        return False
+    if result.get("state") == "blocked":
+        return unsent_receipt(result)
+    return (result.get("state") in ("unknown", "submitted") and result.get("submitted") is True
+            and result.get("dispatch_state") == "submission_started")
+
+
+def scope_legacy_comments(db):
+    """Retain the old evidence without marking a page as reviewed or replaying a write."""
+    rows = db.execute("""
+        SELECT b.id,b.data,c.result FROM objects b
+        JOIN commands c ON c.id=json_extract(b.data,'$.command_id')
+        JOIN actions a ON a.id=c.action_id AND a.id=json_extract(b.data,'$.action_id')
+        WHERE b.kind='block' AND json_extract(b.data,'$.kind')='comment'
+          AND json_extract(b.data,'$.error_code')=? AND json_extract(b.data,'$.transfer_id') IS NULL
+          AND c.kind='interact' AND c.state='done' AND a.kind='comment'
+          AND json_extract(c.payload,'$.kind')='comment'
+          AND json_extract(c.payload,'$.target')=json_extract(a.data,'$.target')
+          AND json_extract(a.data,'$.target') LIKE 'note:_%'
+          AND json_extract(c.payload,'$.account_id')=json_extract(a.data,'$.account_id')
+          AND a.state=json_extract(c.result,'$.state')
+    """, (DRIFT["comment"],)).fetchall()
+    for key, data, result in rows:
+        if comment_only(json.loads(result)):
+            db.execute("UPDATE objects SET kind='comment_layout_history' WHERE id=? AND kind='block' AND data=?",
+                       (key, data))
 
 
 def _command_guard(name, event):

@@ -69,7 +69,7 @@ def validated(result, keywords):
     return {'needed': result['needed'], 'terms': groups, 'reason': reason[:160] if isinstance(reason, str) else ''}
 
 
-def plan(store, policy, day):
+def plan(store, policy, day, *, suggest=True):
     mode, reason = intent(policy)
     words = list(dict.fromkeys([policy['topic'], *policy['keywords']]))
     digest = hashlib.sha256(encoded([VERSION, policy['topic'], policy['goal'], sorted(words)]).encode()).hexdigest()
@@ -82,7 +82,7 @@ def plan(store, policy, day):
     if mode == 'zh':
         return mode, reason, {}, digest
     result = load(store, key)
-    if not result and remaining_calls(store, policy, day) > 0:
+    if suggest and not result and remaining_calls(store, policy, day) > 0:
         # At most one paid suggestion attempt per configuration/day, including crash or timeout.
         claim = key + ':' + day
         with store.connection() as db:

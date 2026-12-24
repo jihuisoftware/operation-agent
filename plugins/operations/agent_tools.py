@@ -9,11 +9,24 @@ from uuid import uuid4
 
 from . import agent_evidence as evidence
 from . import session_authority
+from .planning import evidence as planning_evidence
 
 TEXT = {"type": "string", "minLength": 1, "maxLength": 160}
 SEARCH = {"query": TEXT}
 LOOKUP = {"id": TEXT}
 TOOLS = {
+    "ops_plan_feedback": (
+        "用 tasks 中的任务 id 查看本主题同类任务近七日的人工确认、修改、接手和撤销统计。",
+        LOOKUP, planning_evidence.feedback,
+    ),
+    "ops_metric_compare": (
+        "用 metrics 中的指标 id 查找本轮不同作品的同口径读数。排除缺失、冲突和重复样本。",
+        LOOKUP, planning_evidence.compare,
+    ),
+    "ops_collect_search": (
+        "选择一个公开检索方向编号，返回本轮可评估的来源摘要。最多两轮，不能传入网址。",
+        {"index": {"type": "integer"}, "english": TEXT}, evidence.collect_search,
+    ),
     "ops_source_search": ("按关键词在当前任务允许的资料中查找片段。", SEARCH, evidence.search),
     "ops_source_read": (
         "按已提供的来源 ID 核对正文，可用 query 定位原文。",
@@ -45,6 +58,9 @@ TOOLS = {
 }
 SOURCES = ("ops_source_search", "ops_source_read")
 ROLES = {
+    "decision": (*SOURCES, "ops_plan_feedback", "ops_metric_compare"),
+    "research": ("ops_collect_search",),
+    "topics": (*SOURCES, "ops_published"),
     "content": (*SOURCES, "ops_published"),
     "learn": (*SOURCES, "ops_learn_search"),
     "comment": ("ops_note_detail", "ops_comment_history"),
@@ -54,6 +70,8 @@ ROLES = {
 
 
 class AgentTools:
+    tool_limit = 3
+
     def __init__(self, store, policy, day, role, *, research=None, analytics=None, account=None):
         self.store, self.policy, self.day = store, deepcopy(policy), day
         self.role, self.research, self.analytics, self.account = role, research, analytics, account
@@ -126,7 +144,7 @@ class AgentTools:
         data = json.loads(message)
         self.data = data["input"] if "workflow_outputs" in data else data
         self._turn = object()
-        self.remaining = 3
+        self.remaining = self.tool_limit
 
     def _check_access(self):
         from .collection_ledger import check

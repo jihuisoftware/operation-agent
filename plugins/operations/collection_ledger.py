@@ -62,7 +62,7 @@ def check_persisted(db, policy):
         raise ValueError('运营规则变更，停止采集')
 
 
-def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_source=_ANY_SOURCE):
+def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_source=_ANY_SOURCE, max_attempts=3):
     """Charge before network I/O; a crash does not refund an attempted request."""
     check(store, policy)
     identity = 'collection-attempt:' + hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
@@ -74,7 +74,7 @@ def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_sour
             return None
         row = db.execute('SELECT data FROM objects WHERE id=?', (identity,)).fetchone()
         attempts = json.loads(row[0])['attempts'] if row else 0
-        if attempts >= 3:
+        if attempts >= max_attempts:
             return None
         key = 'collection-budget:' + day
         saved = db.execute('SELECT data FROM objects WHERE id=?', (key,)).fetchone()

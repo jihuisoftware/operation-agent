@@ -6,6 +6,7 @@ import json
 from ..metric_samples import projected
 from ..outcomes import StageSkipped
 from ..trial_attribution import ELIGIBLE
+from .evidence import Sources
 
 
 def readings(db, day):
@@ -30,10 +31,13 @@ class Decision:
     metrics: list
     due: list | None
     response: dict
+    sources: Sources | None = None
 
     def check(self, db, day):
         if readings(db, day) != self.metrics:
             raise StageSkipped("经营指标已更新，保留原计划，本轮建议未采用")
+        if self.sources:
+            self.sources.check(db)
 
     def save_reviews(self, store, db, day):
         from ..operator_experiments import weekly

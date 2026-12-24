@@ -214,6 +214,9 @@ class Store:
                 db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            if changed and kind == "brief" and data.get("result", {}).get("organized_evidence"):
+                from .research import apply_brief
+                apply_brief(db, data)
             if changed and kind == "metric":
                 from .metric_corrections import retire_advice
                 retire_advice(self, db, data)
@@ -261,7 +264,7 @@ class Store:
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
             if changed:
-                admit_stage(self, db)
+                admit_stage(self, db, stage)
         if changed:
             self.current_run_id = identity
             from .usage_context import begin

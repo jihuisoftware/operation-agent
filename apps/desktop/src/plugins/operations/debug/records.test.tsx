@@ -18,6 +18,17 @@ const detail: Detail = {
   actions: [{ state: 'confirmed', result: { evidence: '成功回执' } }, { state: 'unknown', result: { error: '提交超时' } }]
 }
 
+it('shows the note and reason for each skipped comment without treating it as a failure', () => {
+  const events = [{ id: 4, at: '2026-12-22', kind: 'comment_skipped',
+    data: { title: '日落时分的海边步道', target: 'note:one', reason: '已有相同评论' } }]
+
+  render(<DebugRecord detail={{ ...detail, events }} />)
+  fireEvent.click(screen.getByText('主动评论跳过原因（1）'))
+  expect(screen.getByText('日落时分的海边步道').closest('details')!.open).toBe(true)
+  expect(screen.getByText('已有相同评论 · note:one').closest('details')!.open).toBe(true)
+  expect(errorLog({ ...detail, events }).events).toHaveLength(0)
+})
+
 it('copies the entire batch, only errors, or one step without mixing successful output into error logs', async () => {
   const write = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })

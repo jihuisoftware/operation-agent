@@ -139,10 +139,10 @@ def budget_days(store, db, policy, *, enforce):
     return day, shared_day
 
 
-def admit_stage(store, db):
+def admit_stage(store, db, stage):
     from .model_budget import quota_exempt
     from .policy import stored_policy
-    if not quota_exempt(store):
+    if not quota_exempt(store, stage):
         policy = stored_policy(json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0]))
         budget_days(store, db, policy, enforce=True)
 

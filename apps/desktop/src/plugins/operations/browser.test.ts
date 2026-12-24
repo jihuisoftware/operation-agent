@@ -6,7 +6,8 @@ import type { Api, BrowserCommand, Guest } from './types'
 afterEach(() => vi.useRealTimers())
 
 function requestFromScript(code: string) {
-  const expression = code.slice(0, code.lastIndexOf('; } catch'))
+  const end = code.lastIndexOf('; } catch')
+  const expression = end < 0 ? code : code.slice(0, end)
 
   const argumentsSource = expression.slice(expression.lastIndexOf(')(') + 2, -1)
 
@@ -64,11 +65,11 @@ function fixture(account = 'me', configured = 'me') {
   return { guest, api: api as unknown as Api }
 }
 
-it('returns a candidate on a separate comment check without entering the submission path', async () => {
+it.each([true, false])('checks a comment without sending again, recorded submission %s', async after_submit => {
   const { guest, api } = fixture()
 
   const payload = { kind: 'comment', account_id: 'me', target: 'note:one', text: '谢谢分享',
-    policy_version: 3, comment_baseline: { target: 'note:one', ids: ['old'] } }
+    policy_version: 3, comment_baseline: { target: 'note:one', ids: ['old'], after_submit } }
 
   const operations: string[] = []
   vi.mocked(guest.executeJavaScript).mockImplementation(async code => {
@@ -78,13 +79,14 @@ it('returns a candidate on a separate comment check without entering the submiss
     operations.push(request.operation)
 
     if (request.operation === 'interaction-result') {
-      return { state: 'confirmed', note_id: 'one', account_id: 'me', comment_id: 'seen' }
+      return { state: 'confirmed', note_id: 'one', account_id: 'me', comment_id: 'seen', matched_text: payload.text }
     }
 
     return { ready: true, opened: payload.target }
   })
   const result = await executeBrowser({ ...command, kind: 'verify', payload }, guest, api)
-  expect(result).toMatchObject({ state: 'unknown', comment_candidate: { note_id: 'one', comment_id: 'seen', account_id: 'me' } })
+  expect(result).toMatchObject(after_submit ? { state: 'confirmed', matched_text: payload.text } :
+    { state: 'unknown', comment_candidate: { note_id: 'one', comment_id: 'seen', account_id: 'me' } })
   expect(operations).toContain('interaction-result')
   expect(operations).not.toContain('prepare-interaction')
   expect(operations).not.toContain('commit-interaction')
@@ -149,7 +151,12 @@ it.each(['allowed', 'lost', 'mismatched'])('uses the negotiated grant in the rea
       fence: outcome === 'allowed' ? 12 : 11, expires: Date.now() / 1000 + 5 } }
   })
 
-  const send = ((path: string, body: unknown) => path === '/worker/submit-permit' ? grant(body) : api(path, body)) as Api
+  const send = (async (path: string, body: unknown) => {
+    if (path === '/platforms/observe') { return { ok: true } }
+
+    return path === '/worker/submit-permit' ? grant(body) : api(path, body)
+  }) as Api
+
   const pending = executeBrowser(current, guest, send, undefined, undefined, 'web')
   await vi.runAllTimersAsync()
   expect(await pending).toMatchObject({ state: 'unknown', submitted: true })

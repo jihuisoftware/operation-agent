@@ -6,7 +6,7 @@ import { ActionManager } from '../management'
 import type { RecordRow } from '../types'
 
 import { ActionBlocker } from './action-blocker'
-import { type Detail, ManuscriptLink, hasError, type Run, states, type Step } from './records'
+import { type Detail, hasError, ManuscriptLink, type Run, SkippedComments, states, type Step } from './records'
 import { eventNames } from './task-guide'
 
 export interface Artifact { id: string; kind: string; created: string; title?: string; state?: string; error?: string }
@@ -73,7 +73,8 @@ export function TaskEvidence({ detail, api, base, ctx, refresh, error }: { detai
       <p className="break-all text-xs text-muted-foreground">批次 {detail.run.id} · 规则 v{detail.run.version ?? '未知'} · {detail.run.day}</p>
       <LoginDiagnosticExport ids={[detail.run.id, ...detail.attempts.map(attempt => attempt.id)]} />
       <p className="whitespace-pre-wrap">{detail.step.detail}</p>
-      {detail.task === 'content' && <ManuscriptLink run={detail.run} result={detail.step.result} />}
+      {detail.task === 'comment' && <SkippedComments events={detail.events} />}
+      {detail.task === 'content' && <ManuscriptLink result={detail.step.result} run={detail.run} />}
       {detail.task === 'publish' && <ActionBlocker result={detail.step.result} />}
       {detail.attempts.map((item, index) => <p key={item.id}>第 {index + 1} 次 · {states[item.state] || item.state} · {formatTimestamp(item.started)} · {item.detail}</p>)}
       <details><summary>完整步骤结果</summary><LogView>{json({ current: detail.step, original: detail.original_step })}</LogView></details>

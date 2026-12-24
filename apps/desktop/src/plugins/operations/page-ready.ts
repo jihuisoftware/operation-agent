@@ -19,16 +19,21 @@ export function xhsReady(request: { phase: string; payload: Record<string, any> 
 
   if (/安全验证|拖动滑块/.test(body)) { throw new Error('页面要求人工安全验证') }
 
-  if (['inventory', 'interaction', 'comment-submit'].includes(phase)) {
+  if (['inventory', 'interaction', 'comment-editor', 'comment-submit'].includes(phase)) {
     const view = interactionDom(payload.kind)
 
     if (view.unavailable) { return { ready: false, unavailable: true, reason: '目标页面访问受限、已失效或要求重新登录' } }
 
     if (payload.kind === 'comment' && phase !== 'inventory') {
-      return view.comment(payload).ready(phase === 'comment-submit')
+      return view.comment(payload).ready(phase)
     }
 
     if (phase === 'inventory') {
+      if (payload.kind === 'comment' && payload.target) {
+        return { ready: view.rows.some(row => view.identifier(row) === payload.target),
+          reason: '当前候选页尚未找到目标笔记，请重新读取候选' }
+      }
+
       return { ready: view.rows.length > 0 || view.empty, reason: view.blank ? '页面仍为空白，尚未取得消息或列表内容' : '未识别到稳定条目或明确空列表，请检查当前页面' }
     }
 

@@ -45,7 +45,7 @@ def fake_model(**kwargs):
     elif "assets" in data:
         result = {"title": "步行路线", "body": "路线信息来自原始资料。", "asset_ids": ["image"], "source_ids": [data["sources"][0]["id"]]}
     else:
-        result = {"facts": [{"text": "路线开放", "source_ids": [s["id"] for s in data["sources"]]}], "opinions": [], "unknowns": [], "topics": ["步行路线"]}
+        result = {"facts": [{"text": "路线开放", "source_ids": [s["id"] for s in data["sources"]]}], "opinions": [], "unknowns": [], "topics": [{"title": "步行路线", "source_ids": [data["sources"][0]["id"]]}]}
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))], usage=SimpleNamespace(model_dump=lambda: {"total_tokens": 20}))
 
 
@@ -87,6 +87,8 @@ def test_full_day_is_traceable_idempotent_and_reports_actual_outcomes(store, mon
             result = {"account_id": "me"}
         elif command["kind"] == "verify":
             result = {"state": "unknown", "evidence": "平台仍在审核"}
+        elif payload.get("read_comment"):
+            result = {"target": payload["target"], "account_id": "me", "body": "步行，开放时间？", "ready": True}
         elif command["kind"] == "inbox":
             result = {"account_id":"me", "notification_source":payload.get("notification_source"), "items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}], "evidence": "模拟网页可见条目"}
         else:

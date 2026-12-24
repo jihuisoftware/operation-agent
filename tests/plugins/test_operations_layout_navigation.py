@@ -44,7 +44,7 @@ def test_comment_review_is_independent_of_the_cursor_and_disappears_after_recove
 
     store, identity, command = claimed
     comments.ack(store, command, {"state": "blocked", "error_code": "COMMENT_LAYOUT_CHANGED",
-                                 "error": "发送控件已变化", "submitted": False, "dispatch_state": "read_only"})
+                                 "error": "发送控件已变化", "submitted": False})
     params = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]}
     url = "/api/plugins/operations/library/interactions"
     action = "/api/plugins/operations/actions/" + identity

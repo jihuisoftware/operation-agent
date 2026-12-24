@@ -1,4 +1,4 @@
-import { Button, host, Codicon, CopyButton, formatTimestamp, LogView } from '@hermes/plugin-sdk'
+import { Button, Codicon, CopyButton, formatTimestamp, host, LogView } from '@hermes/plugin-sdk'
 
 import { type PauseOrigin, PauseOriginLink } from '../pause-details'
 
@@ -59,6 +59,29 @@ export function errorLog(detail: Detail) {
   }
 }
 
+export function SkippedComments({ events }: Pick<Detail, 'events'>) {
+  const rows = events.flatMap(event => {
+    if (event.kind !== 'comment_skipped' || !event.data || typeof event.data !== 'object') { return [] }
+    const { target, title, reason } = event.data as Record<string, unknown>
+
+    if (typeof target !== 'string' || typeof reason !== 'string') { return [] }
+
+    return [{ id: event.id, target, title: typeof title === 'string' ? title : '', reason }]
+  })
+
+  if (!rows.length) { return null }
+
+  return <details className="space-y-2">
+    <summary className="cursor-pointer">主动评论跳过原因（{rows.length}）</summary>
+    <ul className="space-y-2">
+      {rows.map(row => <li className="break-words" key={row.id}>
+        <p>{row.title || row.target}</p>
+        <p className="text-sm text-muted-foreground">{row.reason}{row.title && ` · ${row.target}`}</p>
+      </li>)}
+    </ul>
+  </details>
+}
+
 export function DebugRecord({ detail }: { detail: Detail }) {
   const errors = errorLog(detail)
   const hasErrors = errors.steps.length + errors.events.length + errors.actions.length > 0
@@ -70,7 +93,8 @@ export function DebugRecord({ detail }: { detail: Detail }) {
       {hasErrors && <CopyButton label="仅复制错误日志" text={() => json(errors)}>仅复制错误日志</CopyButton>}
     </div>
     <p className="whitespace-pre-wrap">{detail.run.detail}</p>
-    <ManuscriptLink run={detail.run} result={detail.run.result} />
+    <SkippedComments events={detail.events} />
+    <ManuscriptLink result={detail.run.result} run={detail.run} />
     <PauseOriginLink pause={detail.run.pause_status} />
     {detail.run.selected_tasks && <p className="text-sm">本次所选项目（{detail.run.selected_tasks.length} 项）：{detail.run.selected_tasks.map(id => detail.run.steps?.find(step => step.id === id)?.title || id).join('、')}</p>}
     {detail.run.diagnostic_report && <p className="text-xs text-muted-foreground">本批次诊断摘要已保存，不计为所选业务步骤。</p>}
@@ -82,7 +106,7 @@ export function DebugRecord({ detail }: { detail: Detail }) {
       return <details className="space-y-2" key={step.id}>
         <summary className="cursor-pointer">{index + 1}. {step.title} · <Codicon name={icons[step.state] || 'circle-outline'} spinning={step.state === 'running'} /> {states[step.state] || step.state}{step.duration_ms !== undefined && ` · ${(step.duration_ms / 1000).toFixed(1)} 秒`}</summary>
         <p className="whitespace-pre-wrap">{step.detail}</p>
-        {step.id === 'content' && <ManuscriptLink run={detail.run} result={step.result} />}
+        {step.id === 'content' && <ManuscriptLink result={step.result} run={detail.run} />}
         <CopyButton label={`复制${step.title}日志`} text={json({ run_id: detail.run.id, step, events })}>复制本步骤日志</CopyButton>
         <LogView className="max-h-80">{json({ step, events })}</LogView>
       </details>
@@ -103,11 +127,14 @@ export function DebugRecord({ detail }: { detail: Detail }) {
 
 export function ManuscriptLink({ run, result }: { run: Run; result?: unknown }) {
   const draft = result as { content_id?: string; writing_state?: string } | undefined
-  if (!draft?.content_id || !draft.writing_state) return null
+
+  if (!draft?.content_id || !draft.writing_state) {return null}
   const query = new URLSearchParams({ tab: 'drafts', record: draft.content_id })
+
   if (run.business_id && run.topic_id) {
     query.set('business_id', run.business_id)
     query.set('topic_id', run.topic_id)
   }
+
   return <Button onClick={() => host.navigate('/content?' + query)} size="sm" variant="link">打开本次稿件</Button>
 }

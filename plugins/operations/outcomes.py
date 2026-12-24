@@ -5,6 +5,18 @@ class StageSkipped(Exception):
     """A stage cannot produce an output under the current conditions."""
 
 
+def _comment_summary(receipts):
+    skipped = [r["reason"] for r in receipts if isinstance(r, dict) and r.get("state") == "skipped"]
+    confirmed = sum(1 for r in receipts if isinstance(r, dict) and r.get("state") == "confirmed" and r.get("evidence"))
+    pending = sum(isinstance(r, dict) for r in receipts) - confirmed - len(skipped)
+    detail = f"主动评论已确认 {confirmed} 条，跳过 {len(receipts) - confirmed - pending} 条"
+    if skipped:
+        detail += "（" + "；".join(dict.fromkeys(skipped)) + "）"
+    if pending:
+        return "needs_attention", f"{detail}，另有 {pending} 条待核对，请查看原评论记录，勿重复发送"
+    return ("completed" if confirmed else "skipped"), detail
+
+
 def describe(stage, result):
     from .publication_status import normalize
     if stage == 'report' and isinstance(result, dict) and result.get('id'):
@@ -12,14 +24,19 @@ def describe(stage, result):
     if stage == 'publish' and isinstance(result, dict):
         result = normalize(result)
     if stage == 'research' and isinstance(result, dict):
-        partial = result['failed'] or result['search_errors'] or result['not_attempted'] or result.get('reason')
-        return ('needs_attention' if partial else 'completed'), result['detail']
+        if result.get('succeeded'):
+            return 'completed', result['detail']
+        if result['failed'] or result['search_errors'] or result.get('agent_error'):
+            return 'needs_attention', result['detail']
+        return ('completed' if result.get('usable') else 'skipped'), result['detail']
     if stage in {"analytics", "industry", "topics"} and isinstance(result, dict):
         return result["state"], result["detail"]
     if stage == 'organize' and isinstance(result, dict):
         return ('needs_attention' if result['pending'] or result.get('format_incomplete') else 'completed'), result['detail']
     if stage in {"publish", "comments", "dm", "follow"}:
         receipts = result if isinstance(result, list) else [result]
+        if stage == "comments" and isinstance(result, list):
+            return _comment_summary(receipts)
         pending = [r for r in receipts if isinstance(r, dict) and (
             r.get("state") not in {"confirmed", "published"} or not r.get("evidence"))]
         if pending:

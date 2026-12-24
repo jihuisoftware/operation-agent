@@ -1,6 +1,14 @@
 import type { BrowserExecution } from './browser-execution'
 import { READINESS_MS } from './browser-timeouts'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
+import type { BrowserCommand } from './types'
+
+export function commentMode({ kind, payload }: BrowserCommand) {
+  return {
+    readingNote: kind === 'inbox' && payload.kind === 'comment' && payload.read_comment === true,
+    sameNote: kind === 'interact' && payload.kind === 'comment' && !!payload.comment_context
+  }
+}
 
 interface Operations {
   navigate: (url: string) => Promise<void>
@@ -38,6 +46,21 @@ export async function openInteraction(payload: Record<string, any>, operations: 
   }
 }
 
+export async function readCommentNote(payload: Record<string, any>, operations: Operations,
+  execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>) {
+  await openInteraction(payload, operations)
+  let previous = ''
+
+  // The URL may change before the detail overlay has finished rendering.
+  return waitForRead(() => operations.page('comment-detail'), result => {
+    const current = result.ready ? JSON.stringify(result) : ''
+    const stable = !!current && current === previous
+    previous = current
+
+    return stable
+  }, READINESS_MS, false, sleep, execution)
+}
+
 export async function verifyInteraction(payload: Record<string, any>, operations: Operations,
   execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>) {
   if (payload.kind === 'comment' && payload.comment_baseline?.target === payload.target &&
@@ -47,13 +70,13 @@ export async function verifyInteraction(payload: Record<string, any>, operations
     const observation = await waitForRead(() => operations.page('interaction-result'),
       result => result.state === 'confirmed', READINESS_MS, true, sleep, execution)
 
-    if (observation.state !== 'confirmed') {
-      return { state: 'unknown', evidence: '未核对到唯一评论，请人工核对原帖' }
-    }
+    if (observation.state !== 'confirmed' || payload.comment_baseline.after_submit) { return observation }
 
     const { note_id, account_id, comment_id } = observation
 
-    // Reloading can reveal old comments that were outside the original list.
+    // A lost permit response may mean the original window never clicked.
+    if (!comment_id) { return { state: 'unknown', evidence: '未记录到发送后的核对步骤，请人工核对原帖' } }
+
     return { state: 'unknown', evidence: '发现同文评论，尚不能确认发送时间',
       comment_candidate: { note_id, account_id, comment_id } }
   }

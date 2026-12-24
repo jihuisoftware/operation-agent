@@ -28,8 +28,10 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
   }
 
   const facts: Record<string, string | number | boolean> = {}
+
   const result = (state: 'logged_in' | 'logged_out' | 'verification' | 'unknown', rule: string, account_id = '') => {
     if (!diagnostics) { return { state, account_id } }
+
     return { state, account_id, diagnostic: {
       ...facts, rule, ready_state: document.readyState, visibility: document.visibilityState,
       blank: !(document.body?.innerText ?? document.body?.textContent ?? '').trim()
@@ -39,17 +41,21 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
   if (location.protocol !== 'https:' || !hosts[platform]?.includes(location.hostname)) {
     return result('unknown', 'unsupported_page')
   }
+
   if (document.readyState === 'loading') { return { ...result('unknown', 'loading'), loading: true } }
 
   const challenge = all('[class*="captcha"],[class*="verify"],[role="dialog"]').find(e =>
     /请.*验证|安全验证|安全检查|拖动滑块|验证码验证/.test(text(e))
   )
+
   const loginPattern = /扫码登录|手机登录|密码登录|登录注册|账号登录/
   const loginPanels = '[class*="login-container"],[class*="login-panel"],[class*="Login"],[class*="SignFlow"],.login__type__container'
+
   const login = all(loginPanels + ',[role="dialog"]').find(element => {
     const label = text(element)
 
     if (loginPattern.test(label)) { return true }
+
     if (platform === 'xiaohongshu' && /请先登录|请重新登录/.test(label)) { return true }
 
     return label.includes('登录后') && (platform !== 'xiaohongshu' || element.matches(loginPanels))
@@ -58,6 +64,7 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
   const button = all(
     'header button,header a,nav button,nav a,.side-bar button,.login__type__container button,.login__type__container a'
   ).find(e => /^(登录|登录\/注册|登录注册|立即登录)$/.test(text(e)))
+
   const expired = platform === 'xiaohongshu' && /^\/(404|login)(\/|$)/.test(location.pathname)
     ? /登录状态异常|登录已过期|请重新登录|登录失效/.exec(document.body?.innerText || document.body?.textContent || '')
     : null
@@ -90,7 +97,12 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
 
   const links = selectors[platform] ? all(selectors[platform]) : []
 
+  if (platform === 'xiaohongshu' && location.hostname === 'creator.xiaohongshu.com') {
+    links.push(...all('header a[href*="/user/profile/"]'))
+  }
+
   const selfLabel = (label: string) => /^(我|我的|我的主页|个人主页|个人中心)$/.test(label.replace(/\s+/g, ''))
+
   const xhsAccountEntry = (link: HTMLElement) => {
     if (/^(我|我的主页|个人中心)\s+\S/.test(text(link))) { return true }
     const avatar = link.querySelector('img')
@@ -111,12 +123,14 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
 
       if (platform === 'xiaohongshu') {
         if (e.closest('article,[class*="note-item"],[role="feed"]')) { return [] }
+
         if (!labels.some(selfLabel) && !xhsAccountEntry(e)) { return [] }
       }
 
       if (platform === 'douyin' && !labels.some(selfLabel)) { return [] }
 
       const href = e.getAttribute('href') || ''
+
       if (!URL.canParse(href, location.href)) { return [] }
       const url = new URL(href, location.href)
 
@@ -134,9 +148,11 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
     facts.account_matches = ids.size
     facts.conflict = ids.size > 0 && Boolean(challenge || login || button || expired)
     const match = challenge || login || (!expired && button)
+
     if (match) {
       facts.visible = true
       facts.element = match.tagName
+
       if (button === match) {
         facts.selector = match.closest('header,nav')?.tagName.toLowerCase() ||
           (match.closest('.side-bar') ? 'side-bar' : 'login__type__container')
@@ -153,10 +169,14 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
       facts.keyword = expired[0]
     }
   }
+
   // Keep the established precedence even when an old account link is still visible.
   if (challenge) { return result('verification', 'challenge') }
+
   if (login) { return { ...result('logged_out', 'login_panel'), signal: 'login_panel' as const } }
+
   if (expired) { return { ...result('logged_out', 'expired_page'), signal: 'expired' as const } }
+
   if (button) {
     const loggedOut = result('logged_out', 'login_button')
 
