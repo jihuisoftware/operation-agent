@@ -164,3 +164,65 @@ def test_invalid_scores_never_override_supported_topics_or_count_as_zero(ready, 
     assert rows[0]["score"] == 100
     assert [row["title"] for row in rows[1:]] == list(map(str, range(len(invalid))))
     assert all("score" not in row and "scores" not in row for row in rows[1:])
+
+
+# Some chat-completions routes return a complete DeepSeek call as the assistant's final text.
+READ_CALL = """<｜｜DSML｜｜ calls>
+<｜｜DSML｜｜ invoke name="ops_source_read">
+<｜｜DSML｜｜ parameter name="id" string="true">source</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>"""
+
+
+def test_text_tool_request_after_search_returns_to_agent_before_scoring(ready, monkeypatch):
+    store, policy, day = ready
+    seen, choices = [], []
+
+    def reply(data):
+        seen.append(data)
+        if "topic" in data:
+            return "ops_source_search", {"query": "原始资料"}
+        if "sources" in data:
+            return READ_CALL
+        return {"topics": [{"title": "厨房动线", "source_ids": ["source"],
+                            "scores": {"pain": 22, "fit": 24, "novelty": 18, "discovery": 10, "sharing": 13}}]}
+
+    requests = record_agent_requests(monkeypatch, reply, expected_tools=TOOLS, tool_choices=choices)
+    workflow.topics(store, policy, day, 1)
+    assert len(requests) == 3 and choices[-1] == "none"
+    assert seen[-1]["id"] == "source" and seen[-1]["text"].startswith("原始资料")
+    assert requests[-1][-2]["tool_calls"][0]["id"] == requests[-1][-1]["tool_call_id"]
+    assert topics.catalog(store)["candidates"][0]["score"] == 87
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM events WHERE kind='model_output_error'").fetchone()
+        assert db.execute("SELECT json_extract(data,'$.count') FROM events WHERE kind='agent_followups'").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize(("raw", "limit"), [
+    (READ_CALL, 1),
+    (READ_CALL.replace("ops_source_read", "ops_collect_search"), 3),
+    ("引用的示例 " + READ_CALL, 3),
+    (READ_CALL[:-3], 3),
+])
+def test_ineligible_text_tool_requests_never_trigger_followups(ready, monkeypatch, raw, limit):
+    from plugins.operations.model_errors import ModelOutputError
+
+    store, policy, day = ready
+    store.run_options = {"model_calls": limit}
+    requests = record_agent_requests(monkeypatch, lambda _: raw, expected_tools=TOOLS)
+    with pytest.raises(ModelOutputError):
+        workflow.topics(store, policy, day, 1)
+    assert len(requests) == 1 and not store.objects("brief")
+
+
+def test_final_text_call_can_only_reuse_current_verified_topics(ready, monkeypatch):
+    store, policy, day = ready
+    with monkeypatch.context() as initial:
+        initial.setattr(topics, "generate", lambda *_: {"topics": [{"title": "已有选题", "source_ids": ["source"]}]})
+        workflow.topics(store, policy, day, 1)
+    store.run_options = {"model_calls": 1}
+    requests = record_agent_requests(monkeypatch, lambda _: READ_CALL, expected_tools=TOOLS)
+    result = topics.generate_topics(store, policy, day, 1, force=True)
+    assert result["state"] == "needs_attention" and "工具请求" in result["detail"]
+    assert result["usable"] == 1 and len(requests) == 1
+    assert topics.catalog(store)["candidates"][0]["title"] == "已有选题"

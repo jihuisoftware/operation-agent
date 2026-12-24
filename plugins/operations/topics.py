@@ -52,10 +52,10 @@ def generate_topics(store, policy, day, version, *, force=False):
     cached = find(store, day, signature)
     if cached and not force:
         return reuse(store, cached, day, signature)
-    from .model_errors import ModelServiceUnavailable
+    from .model_errors import ModelOutputError, ModelServiceUnavailable
     try:
         result = generate(store, policy, day, instruction, data)
-    except ModelServiceUnavailable as exc:
+    except (ModelServiceUnavailable, ModelOutputError) as exc:
         from .topic_recovery import recover
         partial = recover(store, policy, day, version, exc)
         if partial:

@@ -6,6 +6,7 @@ from openai import APIError
 from ..agent_tools import AgentTools
 from ..model_errors import ModelServiceUnavailable
 from ..writing_agent import TextSession
+from .tool_response import restore_call
 
 
 class PlanningTools(AgentTools):
@@ -22,10 +23,14 @@ class PlanningTools(AgentTools):
                 choice = {"type": "none"} if agent.api_mode == "anthropic_messages" else "none"
                 request = {**request, "tool_choice": choice}
             try:
-                return send(request)
+                response = send(request)
             except (APIError, httpx.TransportError, TimeoutError, ConnectionError) as exc:
                 self.provider_error = exc
                 raise
+            if (request.get("tools") and request.get("tool_choice") in (None, "auto")
+                    and agent.api_mode == "chat_completions"):
+                restore_call(response, request["tools"], self)
+            return response
 
         agent._interruptible_api_call = send_request
 
