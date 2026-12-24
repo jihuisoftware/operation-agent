@@ -7,7 +7,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from .policy import local_day
-from .topics import catalog
+from .topics import catalog_snapshot, writing_choice
 
 INTERNAL = ("research", "organize", "analytics", "industry", "topics", "content")
 INBOX = {"dm": "dm", "follow": "follow"}
@@ -119,13 +119,9 @@ def manuscript_links(store, day, roots):
 
 
 def choose_topic(store, policy, day):
-    data = catalog(store, policy, day)
+    data, brief = catalog_snapshot(store, policy, day)
     _, used = manuscripts(store, day)
-    choices = [data["selected"]] if data["selected"] else []
-    choices.extend(
-        {**item, "brief_id": data["brief_id"], "origin": "recommended"} for item in data["candidates"]
-    )
-    return next((row for row in choices if row["title"].strip().casefold() not in used), None)
+    return writing_choice(store, policy, day, data, brief, used)
 
 
 def material_state(store, day, policy):

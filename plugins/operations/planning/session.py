@@ -1,4 +1,4 @@
-"""Bounded model turns shared by daily decisions and topic planning."""
+"""Bounded model turns shared by daily decisions, topic planning and writing."""
 
 import httpx
 from openai import APIError
@@ -13,7 +13,11 @@ class PlanningTools(AgentTools):
     provider_error = None
 
     def begin(self, message, agent):
+        attached = getattr(self, "agent", None) is agent
         super().begin(message, agent)
+        # A manuscript reuses its agent across outline, draft and revision turns.
+        if attached:
+            return
         agent._disable_streaming = True
         send = agent._interruptible_api_call
 

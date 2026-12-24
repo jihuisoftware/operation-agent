@@ -148,10 +148,36 @@ def organize(store, policy, day, version):
     return result
 
 
+def usable_for_writing(db, store, policy, item):
+    """Check the exact public document and classification before handing it to either agent."""
+    from .agent_evidence import source_in
+
+    try:
+        source = source_in(db, policy, item, debug_id=getattr(store, "debug_id", None))
+    except ValueError:
+        return False
+    return not requires_repair(source) and bool(db.execute(
+        """SELECT 1 FROM objects WHERE id=? AND kind='organized_source'
+           AND json_extract(data,'$.scope_topic') COLLATE ops_topic=?
+           AND json_extract(data,'$.relevant')=1""",
+        (item["organization_id"], policy["topic"]),
+    ).fetchone())
+
+
 def production_evidence(store, policy, day, preferred_ids=()):
     pairs = [(source, row) for source, row in materials(store, policy, day) if row and row['relevant']]
     pairs.extend(_analysis_history(store, policy, preferred_ids, {s['id'] for s, _ in pairs}))
-    selected = sorted(pairs, key=lambda pair: pair[0]['id'] not in preferred_ids)[:40]
+    selected = []
+    with store.connection() as db:
+        db.execute("BEGIN")
+        for source, row in sorted(pairs, key=lambda pair: pair[0]['id'] not in preferred_ids):
+            item = {"id": source["id"], "organization_id": row["id"]}
+            if usable_for_writing(db, store, policy, item):
+                selected.append((source, row))
+                if len(selected) == 40:
+                    break
+    if pairs and not selected:
+        raise StageSkipped("本轮没有可读取的公开资料，请检查来源是否已撤回或仅限其他调试任务")
     if not selected:
         raise StageSkipped('没有当前主题可用的整理资料，请先执行“资料整理与归类”；不会直接用未整理原文生产')
     sources, evidence = [], []

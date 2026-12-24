@@ -8,8 +8,7 @@ from .organization import production_evidence
 from .outcomes import StageSkipped
 from . import model_inputs as inputs, writing_preferences
 from .store import encoded
-from .agent_tools import AgentTools
-from .writing_agent import TextSession
+from .planning.session import PlanningSession, PlanningTools
 
 
 def content_digest(content):
@@ -102,7 +101,7 @@ def check_content(store, policy, day, version, content, sources):
 
 def produce_content(store, policy, day, version):
     # One live manuscript owns its history. A retry restores only validated checkpoints.
-    with closing(TextSession(AgentTools(store, policy, day, "content"))) as session:
+    with closing(PlanningSession(PlanningTools(store, policy, day, "content"))) as session:
         return _produce_content(store, policy, day, version, session)
 
 
@@ -118,6 +117,8 @@ def _produce_content(store, policy, day, version, session):
     if topic and topic.get("source_ids"):
         sources = [source for source in sources if source["id"] in topic["source_ids"]]
         evidence = [row for row in evidence if row['id'] in topic['source_ids']]
+        if set(topic["source_ids"]) != {row["id"] for row in evidence}:
+            raise StageSkipped("已选题目的来源资料不可用，请核对资料或重新选题")
     if not sources:
         raise StageSkipped("缺少可追溯来源，暂不生成内容")
     source_evidence = evidence

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from plugins.operations import daily_tasks, runtime, topics
 from plugins.operations.store import Store
+from tests.plugins.operations_support import prepare_materials
 
 
 def at(day, clock):
@@ -24,6 +25,8 @@ def configured(tmp_path):
 def test_afternoon_resume_waits_for_new_topics_and_next_day_has_own_target(tmp_path, monkeypatch):
     store, policy = configured(tmp_path)
     day = "2026-11-27"
+    store.put("source", {"day": day, "text": "工具使用资料", "url": "https://example.org/s"}, "s")
+    prepare_materials(store, policy, day, monkeypatch)
     store.put(
         "brief",
         {
@@ -73,6 +76,8 @@ def write_draft(store, policy, day, version):
 def test_completed_production_with_failed_review_advances_to_next_topic(tmp_path, monkeypatch):
     store, policy = configured(tmp_path)
     day = "2026-11-27"
+    store.put("source", {"day": day, "text": "工具使用资料", "url": "https://example.org/s"}, "s")
+    prepare_materials(store, policy, day, monkeypatch)
     store.put("brief", {
         "day": day, "scope_topic": policy["topic"], "source_ids": ["s"],
         "result": {"topics": [{"title": title, "source_ids": ["s"]} for title in ("甲", "乙", "丙")]},

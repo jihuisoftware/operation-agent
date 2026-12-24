@@ -75,7 +75,7 @@ def mock_writing_session(monkeypatch, provider):
     from unittest.mock import Mock
     from plugins.operations import content
 
-    monkeypatch.setattr(content, 'TextSession', lambda access: Mock(history=None, side_effect=provider))
+    monkeypatch.setattr(content, 'PlanningSession', lambda access: Mock(history=None, side_effect=provider))
 
 
 def mock_industry_transport(monkeypatch, provider):

@@ -145,6 +145,7 @@ class AgentTools:
         self.data = data["input"] if "workflow_outputs" in data else data
         self._turn = object()
         self.remaining = self.tool_limit
+        self.failed_reads = set()
 
     def _check_access(self):
         from .collection_ledger import check

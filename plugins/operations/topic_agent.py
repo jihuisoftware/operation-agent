@@ -2,9 +2,7 @@
 from contextlib import closing
 
 from . import model
-from .agent_evidence import source_in
 from .model_errors import ModelOutputError
-from .outcomes import StageSkipped
 from .planning.session import PlanningSession, PlanningTools
 
 GUIDANCE = (
@@ -15,21 +13,6 @@ GUIDANCE = (
     "每个选题的 source_ids 必须明确列出支持它的本轮资料编号。"
     "证据不足时少出题或不出题，不反复查询，不代替用户选定题目。"
 )
-
-
-def public_evidence(store, policy, evidence):
-    visible = []
-    with store.connection() as db:
-        db.execute("BEGIN")
-        for row in evidence:
-            try:
-                source_in(db, policy, row, debug_id=getattr(store, "debug_id", None))
-            except ValueError:
-                continue
-            visible.append(row)
-    if not visible:
-        raise StageSkipped("本轮没有可用的公开整理资料，请核对资料状态后重新选题")
-    return visible
 
 
 def generate(store, policy, day, instruction, data):

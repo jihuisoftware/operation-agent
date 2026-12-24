@@ -2,7 +2,7 @@
 import json
 import uuid
 
-from .topic_agent import GUIDANCE, generate, public_evidence
+from .topic_agent import GUIDANCE, generate
 from .outcomes import StageSkipped
 from .policy import local_day, now_iso
 from .research import save_brief
@@ -19,7 +19,7 @@ def generate_topics(store, policy, day, version, *, force=False):
     analysis = production_context(store, policy, day)
     sources, evidence = production_evidence(store, policy, day, preferred_sources(analysis))
     available = len(sources)
-    evidence = inputs.evidence(public_evidence(store, policy, evidence))
+    evidence = inputs.evidence(evidence)
     included = {row['id'] for row in evidence}
     sources = [row for row in sources if row['id'] in included]
     store.progress("选题 Agent 正在核对资料和已发布内容", {"sources_used": len(evidence), "sources_available": available})
@@ -102,6 +102,11 @@ def candidates(brief, *, published=None):
 
 
 def catalog(store, policy=None, day=None):
+    data, _ = catalog_snapshot(store, policy, day)
+    return data
+
+
+def catalog_snapshot(store, policy, day):
     version, current = store.policy()
     policy = policy or current
     day = day or local_day(policy)
@@ -117,7 +122,7 @@ def catalog(store, policy=None, day=None):
     return {"version": version, "day": day, "scope_topic": policy["topic"],
             "brief_id": brief["id"] if brief else None, "candidates": candidates(brief) if brief else [],
             "score_dimensions": topic_scoring.dimensions(),
-            "selected": rows["topic_selection"]}
+            "selected": rows["topic_selection"]}, brief
 
 
 def select(store, body):
@@ -143,27 +148,66 @@ def select(store, body):
     return {"id": identity, **chosen}
 
 
+def writing_choice(store, policy, day, data, brief, used=()):
+    """Never substitute another subject for an unused explicit selection."""
+    from .organization import usable_for_writing
+
+    selected = data["selected"]
+    if selected and selected["title"].strip().casefold() not in used:
+        return selected
+    pending = [
+        item for item in data["candidates"]
+        if item["source_ids"] and item["title"].strip().casefold() not in used
+    ]
+    if not pending:
+        return None
+
+    # Read only the cited documents during frequent scheduler checks. Older briefs
+    # have no frozen signatures, so resolve their evidence from current materials.
+    evidence = brief["result"].get("organized_evidence")
+    if evidence is None:
+        ids = {key for item in pending for key in item["source_ids"]}
+        try:
+            _, evidence = production_evidence(store, policy, day, ids)
+        except StageSkipped:
+            return None
+    refs = {row["id"]: row for row in evidence}
+    usable = {}
+    with store.connection() as db:
+        db.execute("BEGIN")
+        for item in pending:
+            for key in item["source_ids"]:
+                if key not in usable:
+                    usable[key] = key in refs and usable_for_writing(db, store, policy, refs[key])
+                if not usable[key]:
+                    break
+            else:
+                return {**item, "brief_id": data["brief_id"], "origin": "recommended"}
+    return None
+
+
 def production_topic(store, policy, day):
     from .artifact_inputs import captured, topic as topic_input
     if captured(store, 'brief_id'):
         data, brief = topic_input(store, policy, day)
     else:
-        data = catalog(store, policy, day)
-        brief = next((b for b in store.objects('brief', day) if b['id'] == data['brief_id']), None)
+        data, brief = catalog_snapshot(store, policy, day)
     from .analytics import valid
     context = brief.get('result', {}).get('analysis_context') if brief else None
     if context and not (data["selected"] and data["selected"].get("origin") == "manual") and not valid(store, context, policy, day):
         raise StageSkipped('选题依据的分析权限或范围已变更，请重新生成选题或手动指定题目')
     if getattr(store, 'daily_writing', False):
-        from .daily_tasks import choose_topic
-        chosen = choose_topic(store, policy, day)
+        from .daily_tasks import manuscripts
+        _, used = manuscripts(store, day)
+        chosen = writing_choice(store, policy, day, data, brief, used)
         if chosen or not policy['modules']['topics']:
             return chosen
         raise StageSkipped('等待新选题或来源资料')
-    if data["selected"]:
-        return data["selected"]
+    chosen = writing_choice(store, policy, day, data, brief)
+    if chosen:
+        return chosen
     if data["candidates"]:
-        return {**data["candidates"][0], "brief_id": data["brief_id"], "origin": "recommended"}
+        raise StageSkipped("候选选题的来源资料均不可用，请重新生成选题或手动指定题目")
     if policy["modules"].get("topics"):
         raise StageSkipped("请先执行选题策划，或在选题管理中手动指定题目")
     return None
