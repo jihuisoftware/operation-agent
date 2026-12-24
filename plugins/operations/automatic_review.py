@@ -55,7 +55,7 @@ def validate_draft(store, draft, version, recheck):
 def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None, expected_version=None):
     from .content import check_content
     from .visual_review import for_content
-    from .model_errors import ModelOutputError, ModelServiceUnavailable
+    from .model_errors import TECHNICAL_ERRORS, ModelOutputError, ModelServiceUnavailable
     version, policy = store.policy()
     if expected_version is not None and version != expected_version:
         raise ValueError('修复期间运营规则已变化，请重新检查')
@@ -70,6 +70,7 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
         return old
     text, visual = draft.get('quality') or {}, {}
     checked_text = False
+    interrupted = False
     account_id, account_scope = '', ''
     consent = {}
     try:
@@ -87,13 +88,16 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
             from .content_release import account
             account_id, account_scope = account(store, policy)
     except (ValueError, ModelOutputError, ModelServiceUnavailable, TimeoutError, ConnectionError) as exc:
+        interrupted = isinstance(exc, TECHNICAL_ERRORS)
         approved, reason, scores = False, '检查不可用，等待人工审核：' + str(exc), {'text': None, 'visual': None}
     value = {'approved': approved, 'reason': reason, 'scores': scores, 'mode': settings['mode'], 'asset_consent': consent,
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
     if visual and not approved:
-        value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions')}
+        value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions', 'unrelated_pages')}
+    if recheck and (interrupted or visual.get('technical')):
+        value['check_interrupted'] = True
     if failure is not None:
         from .review_retries import enqueue
         enqueue(store, draft, value, failure)

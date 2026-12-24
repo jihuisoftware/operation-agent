@@ -24,18 +24,26 @@ def message_id(slot, account, kind, target):
     return hashlib.sha256(json.dumps([slot, account, kind, target], ensure_ascii=False).encode()).hexdigest()
 
 
+def _replies_current(db):
+    # The original sender index predates deduplication of direct note comments.
+    return exists(db, "inbound_reply_sender") and db.execute(
+        "SELECT 1 FROM inbound_follow_import WHERE version=2"
+    ).fetchone() is not None
+
+
 def initialize(store):
     directory = store.workspace
     with directory.connection() if directory else store.connection() as db:
-        if exists(db, "inbound_follow_import") and exists(db, "inbound_reply_sender"):
+        if exists(db, "inbound_follow_import") and _replies_current(db):
             return
         db.execute("BEGIN IMMEDIATE")
         if not exists(db, "inbound_follow_import"):
             import_legacy(db, directory)
-        if not exists(db, "inbound_reply_sender"):
+        if not _replies_current(db):
             from .reply_variants import migrate
 
             migrate(db, directory is not None)
+            db.execute("INSERT OR IGNORE INTO inbound_follow_import VALUES(2)")
 
 
 def import_legacy(db, directory):

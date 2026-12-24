@@ -7,9 +7,18 @@ from .model_inputs import fields
 
 
 def _source(access, item):
+    if item["id"] in access.failed_reads:
+        raise ValueError
     with access.store.connection() as db:
-        debug_id = getattr(access.store, "debug_id", None) if access.role == "topics" else None
-        return source_in(db, access.policy, item, debug_id=debug_id)
+        debug_id = getattr(access.store, "debug_id", None) if access.role in ("topics", "content") else None
+        try:
+            return source_in(db, access.policy, item, debug_id=debug_id)
+        except ValueError:
+            if access.role == "content":
+                access.failed_reads.add(item["id"])
+                if all(row["id"] in access.failed_reads for row in _rows(access)):
+                    access.remaining = 0
+            raise
 
 
 def source_in(db, policy, item, *, debug_id=None):
@@ -96,6 +105,8 @@ def search(access, args):
         return access.research.local_search(query)
     matches = []
     for item in _rows(access):
+        if item["id"] in access.failed_reads:
+            continue
         if access.analytics and "organization_id" not in item:
             # Exactly the metric projection that passed the visibility and model grants.
             match = _snippet({"id": item["id"], "text": json.dumps(item, ensure_ascii=False)}, query, 600)

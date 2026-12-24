@@ -173,7 +173,10 @@ def execute(store, job, upload):
             from .designer_workflow import design_cover
             design_cover(store, job)
     except Exception as error:
+        from .model_errors import TECHNICAL_ERRORS
         logging.getLogger(__name__).exception("Cover generation failed: %s", job["id"])
+        if isinstance(error, TECHNICAL_ERRORS):
+            job['technical'] = True
         job.update(state='unknown' if job.get('dispatch_pending') else 'failed', error=str(error)[:800])
     with store.connection() as db:
         save(db, job)

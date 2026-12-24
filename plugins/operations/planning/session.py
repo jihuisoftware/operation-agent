@@ -1,4 +1,4 @@
-"""Bounded model turns shared by daily decisions and topic planning."""
+"""Bounded model turns shared by daily decisions, topic planning and writing."""
 
 import httpx
 from openai import APIError
@@ -6,13 +6,18 @@ from openai import APIError
 from ..agent_tools import AgentTools
 from ..model_errors import ModelServiceUnavailable
 from ..writing_agent import TextSession
+from .tool_response import restore_call
 
 
 class PlanningTools(AgentTools):
     provider_error = None
 
     def begin(self, message, agent):
+        attached = getattr(self, "agent", None) is agent
         super().begin(message, agent)
+        # A manuscript reuses its agent across outline, draft and revision turns.
+        if attached:
+            return
         agent._disable_streaming = True
         send = agent._interruptible_api_call
 
@@ -22,10 +27,14 @@ class PlanningTools(AgentTools):
                 choice = {"type": "none"} if agent.api_mode == "anthropic_messages" else "none"
                 request = {**request, "tool_choice": choice}
             try:
-                return send(request)
+                response = send(request)
             except (APIError, httpx.TransportError, TimeoutError, ConnectionError) as exc:
                 self.provider_error = exc
                 raise
+            if (request.get("tools") and request.get("tool_choice") in (None, "auto")
+                    and agent.api_mode == "chat_completions"):
+                restore_call(response, request["tools"], self)
+            return response
 
         agent._interruptible_api_call = send_request
 

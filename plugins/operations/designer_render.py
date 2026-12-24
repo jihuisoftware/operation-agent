@@ -8,6 +8,7 @@ from PIL import Image
 
 from hermes_platform.fonts import chinese_font, chinese_font_index
 from plugins.plugin_storage import plugin_data_dir
+from .model_errors import CoverPluginError
 from .visual_sets import asset_bytes
 
 
@@ -18,10 +19,10 @@ def check_plugin():
     manager = get_plugin_manager()
     selected = next((row for row in manager.list_plugins() if row['key'] == 'cover-designer' and row['enabled'] and not row['error']), None)
     if not selected or not registry.snapshot_registration('cover_generate', scope=manager.scope_key):
-        raise ValueError('请在当前配置中启用封面设计插件')
+        raise CoverPluginError('请在当前配置中启用封面设计插件')
     from packaging.version import Version
     if Version(selected['version']) < Version('2.0.0'):
-        raise ValueError('请更新封面设计插件至 2.0 或更高版本以使用 Agent 设计与复检')
+        raise CoverPluginError('请更新封面设计插件至 2.0 或更高版本以使用 Agent 设计与复检')
 
 
 @contextmanager
@@ -36,9 +37,14 @@ def exchange(spec, source=None):
         if source is not None:
             (folder / 'input').write_bytes(source)
         response = registry.dispatch('cover_generate', {'ticket': folder.name}, scope=get_plugin_manager().scope_key)
-        result = json.loads(response)
+        try:
+            result = json.loads(response)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise CoverPluginError('封面设计插件响应格式无效') from exc
+        if not isinstance(result, dict):
+            raise CoverPluginError('封面设计插件响应格式无效')
         if result.get('ticket') != folder.name:
-            raise ValueError(result.get('error') or '封面设计插件未返回本次任务结果')
+            raise CoverPluginError(result.get('error') or '封面设计插件未返回本次任务结果')
         yield folder, result
 
 

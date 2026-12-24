@@ -73,7 +73,8 @@ def tasks(rows):
 def checked(store, task, data):
     size = len(json.dumps(data, ensure_ascii=False))
     if size > MAX_INPUT_CHARS:
-        raise ValueError('运营输入过长，请缩短品牌描述、临时任务或引用范围后重试')
+        from .model_errors import ModelInputTooLong
+        raise ModelInputTooLong(f'运营输入过长（{size}/{MAX_INPUT_CHARS} 字符），请缩短品牌描述、临时任务或引用范围后重试')
     coverage = (data.get('analysis') or {}).get('coverage', {})
     store.event('model_input', {'task': task, 'characters': size, 'sources_used': len(data.get('sources', [])),
                                'history_used': len(data.get('recent_content', data.get('history', []))), **coverage})

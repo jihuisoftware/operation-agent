@@ -189,7 +189,7 @@ def complete(store, key, body, result):
         data = load(store, key, db)
         if data and data['state'] == 'running' and data['attempt'] == receipt['attempt']:
             from .publication_recovery import finish
-            finish(db, data, result)
+            finish(store, db, data, result)
             data.update(state=result.get('state', 'completed'), ended=now_iso())
             db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(data), 'execution-pause:' + key))
     return result

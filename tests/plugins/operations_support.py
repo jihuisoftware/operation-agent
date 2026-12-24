@@ -75,7 +75,7 @@ def mock_writing_session(monkeypatch, provider):
     from unittest.mock import Mock
     from plugins.operations import content
 
-    monkeypatch.setattr(content, 'TextSession', lambda access: Mock(history=None, side_effect=provider))
+    monkeypatch.setattr(content, 'PlanningSession', lambda access: Mock(history=None, side_effect=provider))
 
 
 def mock_industry_transport(monkeypatch, provider):
@@ -156,7 +156,7 @@ def record_agent_requests(monkeypatch, respond, *, expected_tools=(), tool_choic
         requests.append(json.loads(json.dumps(messages)))
         data = json.loads(messages[-1]["content"])
         result = respond(data)
-        message = {"role": "assistant", "content": json.dumps(result)}
+        message = {"role": "assistant", "content": result if isinstance(result, str) else json.dumps(result)}
         if isinstance(result, tuple) or (isinstance(result, list) and result and isinstance(result[0], tuple)):
             calls = [result] if isinstance(result, tuple) else result
             message = {"role": "assistant", "content": None, "tool_calls": [{

@@ -78,6 +78,9 @@ def publish_due(store, now, *, content_id=None):
 def finish_release(store, release, state, detail, run):
     with store.connection() as db:
         release.update(state='published' if state == 'completed' else state, detail=detail, run_id=run)
-        db.execute("UPDATE objects SET data=? WHERE id=? AND json_extract(data,'$.revision')=? "
-                   "AND json_extract(data,'$.state')='scheduled'",
-                   (encoded(release), 'content-release:' + release['content_id'], release['revision']))
+        changed = db.execute("UPDATE objects SET data=? WHERE id=? AND json_extract(data,'$.revision')=? "
+                             "AND json_extract(data,'$.state')='scheduled'",
+                             (encoded(release), 'content-release:' + release['content_id'], release['revision']))
+        if changed.rowcount and run and state == 'needs_attention':
+            from .publication_completion import settle_release
+            settle_release(store, db, release['content_id'], run)

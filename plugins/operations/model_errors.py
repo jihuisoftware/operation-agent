@@ -19,6 +19,18 @@ class ModelOutputError(ValueError):
         self.diagnostics = diagnostics or {}
 
 
+class ModelInputTooLong(ValueError):
+    """The assembled request was rejected before dispatch."""
+
+
+class CoverPluginError(ValueError):
+    """The configured designer is unavailable or failed its request contract."""
+
+
+TECHNICAL_ERRORS = (ModelInputTooLong, ModelOutputError, ModelServiceUnavailable, CoverPluginError,
+                    TimeoutError, ConnectionError)
+
+
 def service_failure(error, *, slept=False):
     status = getattr(error, 'status_code', None)
     messages = {

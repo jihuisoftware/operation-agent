@@ -47,6 +47,9 @@ def reserve(store, draft, version, *, repair=False):
         saved['auto_revision_attempts'] = count
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(saved), root_id))
         identity = f'content-revision:{root_id}:{count}'
+        if repair:
+            # A technical failure releases the logical revision number but keeps its receipt.
+            identity += f':{store.current_run_id}'
         attempt = annotate(store, {'id': identity, 'root_id': root_id, 'parent_content_id': draft['id'], 'revision': count,
                                   'state': 'running', 'created': now_iso(), 'review': draft['quality']})
         db.execute("INSERT INTO objects VALUES (?, 'content_revision_attempt', ?, ?)", (identity, encoded(attempt), attempt['created']))
@@ -54,8 +57,14 @@ def reserve(store, draft, version, *, repair=False):
 
 
 def finish(store, attempt, **result):
-    from .collection_ledger import save
-    save(store, 'content_revision_attempt', attempt['id'], {**attempt, **result, 'ended': now_iso()})
+    from .collection_ledger import write
+    with store.connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if result.get('technical'):
+            db.execute("""UPDATE objects SET data=json_set(data,'$.auto_revision_attempts',?)
+                          WHERE kind='content' AND id=? AND json_extract(data,'$.auto_revision_attempts')=?""",
+                       (attempt['revision'] - 1, attempt['root_id'], attempt['revision']))
+        write(store, db, 'content_revision_attempt', attempt['id'], {**attempt, **result, 'ended': now_iso()})
     store.event('content_revision_' + result['state'], {'revision_id': attempt['id'], **result})
 
 
@@ -107,13 +116,40 @@ def replace_revision(store, draft, proposed, version):
     return value
 
 
+def revision_assets(store, draft):
+    assets = []
+    with store.connection() as db:
+        db.execute('BEGIN')
+        for key in draft.get('asset_ids', []):
+            row = db.execute("SELECT data FROM objects WHERE kind='asset' AND id=?", (key,)).fetchone()
+            asset = json.loads(row[0]) if row else {}
+            if not asset.get('authorized') or asset.get('revoked'):
+                raise ValueError('稿件素材已撤回或不可用，请重新核对')
+            assets.append({**asset, 'id': key})
+    return assets
+
+
+def revision_input(store, policy, day, draft, sources, attempt, assets):
+    from .content import public_history
+    from .content_evidence import review_sources
+    from .writing_preferences import instructions
+    from . import model_inputs as inputs
+
+    return inputs.checked(store, 'content_revision', {
+        'task': 'revise_content', 'revision': attempt['revision'], 'policy': inputs.policy(policy),
+        'writing_skill': instructions(draft.get('writing_skill')),
+        'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
+        'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
+        'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')),
+        'history': inputs.history(public_history(store, policy, day))})
+
+
 def revise(store, policy, day, version, draft, sources, *, repair=False, session=None):
-    from .content import validate_content, public_history
+    from .content import validate_content
     from . import content_writer
     from .outcomes import StageSkipped
     from .analysis_runs import AnalysisCancelled
-    from .content_evidence import review_sources
-    from .model_errors import ModelServiceUnavailable, ModelOutputError
+    from .model_errors import TECHNICAL_ERRORS
     from . import model_inputs as inputs
     guard(store, policy, version, draft)
     attempt = reserve(store, draft, version, repair=repair)
@@ -121,21 +157,22 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
         if repair:
             return None, '已达到稿件审核修复上限，请人工检查'
         return None, '已达到两轮自动修订上限，请人工检查'
-    assets = [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')]
-    from .writing_preferences import instructions
-    data = inputs.checked(store, 'content_revision', {'task': 'revise_content', 'revision': attempt['revision'],
-        'writing_skill': instructions(draft.get('writing_skill')), 'policy': inputs.policy(policy), 'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
-        'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
-        'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')), 'history': inputs.history(public_history(store, policy, day))})
-    progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
-    store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
     try:
+        assets = revision_assets(store, draft)
+        data = revision_input(store, policy, day, draft, sources, attempt, assets)
+        progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
+        store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
         generated = content_writer.revise(session, store, policy, day, data)
         guard(store, policy, version, draft)
     except AnalysisCancelled as exc:
         finish(store, attempt, state='cancelled', error=str(exc))
         raise
-    except (ModelServiceUnavailable, ModelOutputError, StageSkipped) as exc:
+    except TECHNICAL_ERRORS as exc:
+        finish(store, attempt, state='failed', error=str(exc), technical=repair)
+        if repair:
+            raise
+        return None, '自动修订未完成：' + str(exc)
+    except StageSkipped as exc:
         finish(store, attempt, state='failed', error=str(exc))
         return None, '自动修订未完成：' + str(exc)
     except Exception as exc:
@@ -169,7 +206,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
             guard(store, policy, version, draft)
         child = replace_revision(store, draft, child, version)
     except Exception as exc:
-        finish(store, attempt, state='failed', error=str(exc))
+        finish(store, attempt, state='failed', error=str(exc), technical=repair and isinstance(exc, TECHNICAL_ERRORS))
         raise
     finish(store, attempt, state='completed', content_id=child['id'])
     return child, ''
