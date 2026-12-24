@@ -16,12 +16,12 @@ interface WebReader {
 
 const origin = 'https://www.xiaohongshu.com'
 
-export function collectionScript(data: Record<string, unknown>) {
+export function collectionScript(data: Record<string, unknown>, hybrid = false) {
   if (data.note_id) {
-    return `(${metricPage.toString()})(${JSON.stringify({ note_id: data.note_id, account_id: data.account_id })})`
+    return `(${metricPage.toString()})(${JSON.stringify({ note_id: data.note_id, account_id: data.account_id, hybrid })})`
   }
 
-  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)})`
+  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)},${hybrid})`
 }
 
 export function readInventory(execution: BrowserExecution, modules: Record<string, boolean>,
@@ -112,7 +112,7 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
 }
 
 // Runs in the embedded document. Only the requested search cards or note body leave the page.
-export function collectionPage(target: string, limit: number) {
+export function collectionPage(target: string, limit: number, hybrid=false) {
   const here = new URL(location.href)
   const wanted = new URL(target)
   const noteId = (path: string) => path.match(/^\/(?:explore|search_result|discovery\/item)\/([a-f\d]{24})\/?$/i)?.[1]?.toLowerCase()
@@ -137,27 +137,73 @@ export function collectionPage(target: string, limit: number) {
     const notes = new Map<string, string>()
     let noteLinkCount = 0
 
-    for (const section of document.querySelectorAll('section.note-item')) {
-      // Search cards render a bare /explore/<id> cover link first and the signed
-      // /search_result/<id>?xsec_token=... link after it. Only the signed link can be
-      // opened again; the bare link answers 300031 on restricted notes.
-      const links = Array.from(section.querySelectorAll<HTMLAnchorElement>('a[href]'))
-        .map(anchor => new URL(anchor.getAttribute('href')!, here))
-        .filter(link => link.origin === here.origin && noteId(link.pathname))
+    const cards = document.querySelectorAll('section.note-item')
+    const fallback = hybrid && !cards.length
 
-      noteLinkCount += links.length
+    const candidates = fallback
+      ? document.querySelectorAll('main [data-note-id], [role="main"] article.note-card, .feeds-container .note-item')
+      : cards
 
-      const url = links.filter(link => link.searchParams.get('xsec_token'))
-        .sort((a, b) => Number(b.pathname.startsWith('/search_result/')) - Number(a.pathname.startsWith('/search_result/')))
-        .at(0)
+    const acceptCard = (section: Element) => {
+      if (
+        fallback &&
+        (section.closest('form,nav,aside,[hidden],[aria-hidden="true"],[data-ad],[data-sponsored]') ||
+          !section.getClientRects().length)
+      ) {
+        return false
+      }
 
-      const id = url && noteId(url.pathname)
-
-      if (url && id && !notes.has(id)) { notes.set(id, url.href) }
-
-      if (notes.size >= limit) { break }
+      return true
     }
 
+    const sameCard = (section: Element, links: URL[], id: string | undefined) => {
+      if (
+        fallback &&
+        (new Set(links.map(link => noteId(link.pathname))).size !== 1 ||
+          (section.hasAttribute('data-note-id') && section.getAttribute('data-note-id') !== id))
+      ) {
+        return false
+      }
+
+      return true
+    }
+
+    function extractCards() {
+      for (const section of candidates) {
+        if (!acceptCard(section)) {continue}
+
+        // Search cards render a bare /explore/<id> cover link first and the signed
+        // /search_result/<id>?xsec_token=... link after it. Only the signed link can be
+        // opened again; the bare link answers 300031 on restricted notes.
+        const links = Array.from(section.querySelectorAll<HTMLAnchorElement>('a[href]'))
+          .map(anchor => new URL(anchor.getAttribute('href')!, here))
+          .filter(link => link.origin === here.origin && noteId(link.pathname))
+
+        noteLinkCount += links.length
+
+        const url = links
+          .filter(link => link.searchParams.get('xsec_token'))
+          .sort(
+            (a, b) =>
+              Number(b.pathname.startsWith('/search_result/')) - Number(a.pathname.startsWith('/search_result/'))
+          )
+          .at(0)
+
+        const id = url && noteId(url.pathname)
+
+        if (!sameCard(section, links, id)) {continue}
+
+        if (url && id && !notes.has(id)) {
+          notes.set(id, url.href)
+        }
+
+        if (notes.size >= limit) {
+          break
+        }
+      }
+    }
+
+    extractCards()
     const empty = /暂无(?:相关)?(?:笔记|结果)|没有找到相关/.test(document.querySelector('.empty-container,.search-empty,.empty-result')?.textContent || '')
 
     if (!notes.size && !empty) {
@@ -171,7 +217,28 @@ export function collectionPage(target: string, limit: number) {
     return { error: '当前页面与任务的笔记链接不一致', code: 'NOTE_UNAVAILABLE' }
   }
 
-  const text = document.querySelector<HTMLElement>('#detail-desc,.note-detail .desc')?.innerText?.trim() || ''
+  function readBody() {
+    const candidates = hybrid
+      ? [
+          ...document.querySelectorAll<HTMLElement>(
+            '#noteContainer [itemprop="articleBody"],main article[data-note-id] [itemprop="articleBody"]'
+          )
+        ].filter(
+          el =>
+            el.getClientRects().length &&
+            !el.closest('aside,nav,.comments-container,[hidden],[aria-hidden=true]') &&
+            el.closest('[data-note-id]')?.getAttribute('data-note-id') === noteId(wanted.pathname)
+        )
+      : []
+
+    const text =
+      document.querySelector<HTMLElement>('#detail-desc,.note-detail .desc')?.innerText?.trim() ||
+      (candidates.length === 1 ? candidates[0].innerText.trim() : '')
+
+    return text
+  }
+
+  const text = readBody()
   const title = document.querySelector<HTMLElement>('#detail-title,.note-detail .title')?.innerText?.trim() || ''
 
   return { ready: Boolean(text), title, text, url: here.origin + '/explore/' + noteId(here.pathname) }

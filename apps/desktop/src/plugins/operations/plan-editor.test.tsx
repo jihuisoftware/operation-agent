@@ -95,16 +95,16 @@ it.each([false, true])('starts from content without account prerequisites, with 
   expect(screen.getByRole('button', { name: '连接模型' })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: '你想做什么内容？' }).closest('details')).toBeNull()
   expect(screen.getByText('从模板找灵感').closest('details')?.open).toBe(false)
-  expect(screen.queryByRole('combobox', { name: '发布方式' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: '网页操作方式' })).toBeNull()
   await waitFor(() => expect(screen.getByRole('button', { name: '开始运营' }).hasAttribute('disabled')).toBe(false))
 
   if (editDaily) {
     fireEvent.mouseDown(screen.getByRole('tab', { name: '日常操作' }), { button: 0 })
     expect(screen.getByText(/新计划预览.*收件间隔 3 小时/)).toBeTruthy()
-    const method = screen.getByRole('combobox', { name: '发布方式' })
-    expect(method.textContent).toBe('普通发布')
+    const method = screen.getByRole('combobox', { name: '网页操作方式' })
+    expect(method.textContent).toBe('普通模式')
     fireEvent.keyDown(method, { key: 'ArrowDown' })
-    fireEvent.click(await screen.findByRole('option', { name: 'computer_use 发布' }))
+    fireEvent.click(await screen.findByRole('option', { name: '混合模式' }))
     fireEvent.mouseDown(screen.getByRole('tab', { name: '运营内容' }), { button: 0 })
   }
 
@@ -122,7 +122,7 @@ it.each([false, true])('starts from content without account prerequisites, with 
   expect(request.body).toMatchObject({
     start: true,
     version: 0,
-    policy: { ...(editDaily ? { publish_method: 'computer_use' } : {}), modules: { analytics: true, industry: true, publish: false, comments: false, dm: false, follow: false }, limits: { source: 3 } }
+    policy: { ...(editDaily ? { publish_method: 'hybrid' } : {}), modules: { analytics: true, industry: true, publish: false, comments: false, dm: false, follow: false }, limits: { source: 3 } }
   })
 })
 

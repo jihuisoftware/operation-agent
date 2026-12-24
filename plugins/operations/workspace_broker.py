@@ -17,7 +17,7 @@ def _protocols(read, write):
 
 
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
-         read_protocol=None, write_protocol=None):
+         read_protocol=None, write_protocol=None, web_protocol=None):
     from .execution import writes
     from .business_run import current
     _protocols(read_protocol, write_protocol)
@@ -60,7 +60,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
                 writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
             if pending and not command:
                 claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
-                                      read_endpoint=endpoint, turn=turn)
+                                      read_endpoint=endpoint, turn=turn, web_protocol=web_protocol)
                 if claimed:
                     command = {**claimed, "scope": scope, "topic_name": label}
                 elif not busy:

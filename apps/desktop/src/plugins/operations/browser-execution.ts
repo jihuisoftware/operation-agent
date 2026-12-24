@@ -4,6 +4,7 @@ import { diagnosticPlatform, LoginDiagnostics } from './login-diagnostics'
 import type { LoginObservation } from './login-state'
 import { boundInventory } from './read-session'
 import type { BrowserCommand, Guest } from './types'
+import type { WebStrategy } from './web-automation/engine'
 
 export interface ExecutionBlock { error_code: string; error: string; cause_at?: number }
 export type DispatchState = 'not_started' | 'read_only' | 'submission_started'
@@ -17,6 +18,7 @@ let nextEpoch = 0
 
 /** Cancellation fences every continuation; an unresponsive guest is detached before it can be reused. */
 export class BrowserExecution {
+  strategy?: WebStrategy
   readonly controller = new AbortController()
   readonly epoch = ++nextEpoch
   readonly login: LoginDiagnostics

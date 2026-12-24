@@ -17,6 +17,8 @@ interface PublishIO {
   ready: (phase: string, data?: Record<string, any>) => Promise<unknown>
   trace: BrowserTrace
   worker?: string
+  check?: () => Promise<void>
+  visualFallback?: boolean
   sleep?: (ms: number) => Promise<unknown>
 }
 
@@ -97,11 +99,61 @@ export async function publishPost(command: BrowserCommand, method: Policy['publi
     await navigate(editor)
     await computerPublish(command, io)
   } else {
-    await trace.step('open_editor', async () => {
+    const hybrid = method === 'hybrid' ? io.execution.strategy : undefined
+
+    const visual = await trace.step('open_editor', async () => {
       await navigate(editor)
-      await clickLabel('上传图文')
-      await ready('upload')
+
+      if (!hybrid) {
+        await clickLabel('上传图文')
+        await ready('upload')
+
+        return false
+      }
+
+      const isReady = async (phase: string) =>
+        (await page('ready', { phase, payload: { label: '上传图文' } })).ready === true
+
+      if (await isReady('label')) {
+        await clickLabel('上传图文')
+      } else if (!(await isReady('upload'))) {
+        const selected = await hybrid.recover('editor', 'editor', command.payload.account_id, async () => {
+          await io.check?.()
+          await page('notification-check', {})
+        })
+
+        if (!selected && io.visualFallback) {
+          await io.check?.()
+
+          return true
+        }
+      }
+
+      try {
+        await ready('upload')
+        await hybrid.verify('editor', true)
+      } catch (error) {
+        await hybrid.verify('editor', false)
+
+        if (io.visualFallback && error instanceof BrowserReadinessError && error.code === 'PAGE_NOT_READY') {
+          await io.check?.()
+
+          return true
+        }
+
+        throw error
+      }
+
+      return false
     })
+
+    // Once upload begins, never restart a publication through another engine.
+    if (visual) {
+      await computerPublish(command, io)
+
+      return
+    }
+
     await trace.step('upload', upload)
     await trace.step('fill', fill)
     await trace.step('submit', submit)

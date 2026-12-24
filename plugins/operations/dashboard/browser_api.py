@@ -117,3 +117,57 @@ def message_review_check(body: dict):
     from ..message_review import check_execution
     return checked(lambda: check_execution(Store(), body['command_id'], body['worker'], body.get('submitting') is True,
                                            write_attempt=body.get("write_attempt"), step=body.get("step")))
+
+
+@router.post('/worker/web-resolve')
+def web_resolve(body: dict):
+    from ..web_automation import resolve
+    return checked(lambda: resolve(Store(), body))
+
+
+@router.post('/worker/web-observe')
+def web_observe(body: dict):
+    from ..web_automation import observe
+    return checked(lambda: observe(Store(), body))
+
+
+@router.get('/web-experience')
+def web_experience():
+    from ..web_automation import report
+    return checked(lambda: report(Store()))
+
+
+@router.post('/web-experience')
+def update_web_experience(body: dict):
+    from ..web_automation import manage
+    return checked(lambda: manage(Store(), body))
+
+
+@router.post('/worker/web-check')
+def web_check(body: dict):
+    from ..web_automation import manual_context
+    return checked(lambda: manual_context(Store(), body, local=body.get("local") is True))
+
+
+@router.post('/worker/web-plan')
+def web_plan(body: dict):
+    from ..web_automation import plan
+    return checked(lambda: plan(Store(), body))
+
+
+@router.post('/worker/web-plan-result')
+def web_plan_result(body: dict):
+    from ..web_automation import remember_plan
+    return checked(lambda: remember_plan(Store(), body))
+
+
+@router.get('/web-activity')
+def web_activity():
+    from ..web_activity import recent
+    return checked(lambda: recent(Store()))
+
+
+@router.post('/worker/site-check')
+def site_check(body: dict):
+    from ..site_notifications import check
+    return checked(lambda: check(Store(), body))

@@ -46,7 +46,9 @@ def browser(store, kind, payload, action_id=None):
                     return outcome
             if result.get("error"):
                 raise ValueError(result["error"])
-            if payload.get("readonly_inventory") == "xiaohongshu_collection":
+            if payload.get("readonly_inventory") == "site_notifications":
+                receipt = {"platform": payload["platform"]}
+            elif payload.get("readonly_inventory") == "xiaohongshu_collection":
                 # Keep signed navigation links and raw note text out of general task progress.
                 from .execution.observations import confirmed
                 result = {**result, "_collection": confirmed(store, command_id, result)}

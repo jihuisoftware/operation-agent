@@ -20,7 +20,7 @@ export async function boundedRead<T>(operation: () => Promise<T>, timeoutMs: num
 }
 
 export function workerRequestTimeout(path: string) {
-  if (path === '/worker/publish-decision') { return 360_000 }
+  if (path === '/worker/publish-decision' || path === '/worker/web-resolve' || path === '/worker/web-plan') { return 360_000 }
 
   return path === '/worker/verify-images' ? 60_000 : BACKEND_MS
 }

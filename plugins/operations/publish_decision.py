@@ -37,8 +37,11 @@ def choose(store, body):
         if not cmd:
             raise ValueError('发布任务未在当前执行窗口运行')
         payload = json.loads(cmd['payload'])
-        if policy.get('publish_method') != 'computer_use' or version != payload['policy_version']:
-            raise ValueError('发布方式或规则已变更')
+        visual = policy.get('publish_method') == 'computer_use' or (
+            policy.get('publish_method') == 'hybrid' and policy.get('web_visual_fallback') is True
+        )
+        if not visual or version != payload['policy_version']:
+            raise ValueError('网页操作方式或规则已变更')
         check_running(store, web=True, db=db)
         if web_block_reason(db):
             raise ValueError('网页已由人工接管')
@@ -55,6 +58,7 @@ def choose(store, body):
     store.run_options = _options(store, store.manual_run_id)
     if (store.manual_run_id or '').startswith('debug:'):
         store.debug_id = store.manual_run_id
+    store.web_operation = {"command": body["command_id"], "purpose": "vision"}
     answer = model.generate(store, policy, local_day(policy), INSTRUCTION, {
         '已执行': completed, '上步反馈': str(body.get('feedback', ''))[:200],
         '图像数量': len(payload['content']['asset_ids']), '正文为空': not payload['content']['body'],

@@ -13,12 +13,13 @@ import {
   type PluginContext,
   useValue
 } from '@hermes/plugin-sdk'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 
-import { $loginNavigation, $loginRequest } from './login-state'
+import { $loginNavigation, $loginRequest,loginLabels } from './login-state'
 import { changePlatform, checkPlatform, platformAddress, type PlatformOwner, resolvePlatform } from './manual-platforms'
 import { PlatformAppIcon } from './platform-app-icon'
-import { LOGIN_PAGES } from './platform-pages'
+import { LOGIN_PAGES } from './platform-directory'
+import { ManualLoginContext } from './platform-logins'
 import { temporaryLink } from './shortcut-privacy'
 import type { ManualPlatform } from './workspace-state'
 
@@ -179,6 +180,7 @@ export function AddPlatform(props: Props) {
 }
 
 export function ManualPlatforms({ ctx, owner, pages }: Props) {
+  const statuses=useContext(ManualLoginContext)
   const navigating = useValue($loginNavigation)
   const [removing, setRemoving] = useState<ManualPlatform>()
   const [repair, setRepair] = useState<ManualPlatform>()
@@ -189,6 +191,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
         <div className="flex flex-wrap items-center gap-2 py-1" key={page.id}>
           {!page.needs_home_confirmation && <PlatformAppIcon platform={page.id} url={page.url} />}
           <span className="break-all font-medium">{page.name}</span>
+          {statuses?.filter(row=>row.id===page.id).map(row=><Badge key={row.id} variant={row.state==='logged_in'?'success':'muted'}>{row.observed_state==='verification'?'需要验证':loginLabels[row.state]}</Badge>)}
           <Badge variant="muted">{page.needs_home_confirmation ? '旧链接已隐藏' : page.url.startsWith('https://') ? '可示范搜索' : '仅手动操作'}</Badge>
           {page.needs_home_confirmation ? <Button aria-label={page.name + '改用首页'}
             disabled={!page.url || Boolean(navigating)} onClick={() => setRepair(page)} size="sm" variant="outline">
@@ -200,7 +203,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
             size="sm"
             variant="outline"
           >
-            打开／登录
+            {page.url.startsWith('https://')?'检查／登录':'打开／登录'}
           </Button>}
           <Button aria-label={'移除' + page.name} onClick={() => setRemoving(page)} size="sm" variant="ghost">
             移除

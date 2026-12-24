@@ -956,3 +956,36 @@ it.each(['unsigned', 'delayed', 'loading', 'logout', 'paused'] as const)('handle
     expect(result.error.includes('xsec_token')).toBe(mode === 'unsigned')
   }
 })
+
+it.each(['success', 'disconnect', 'pause'] as const)(
+  '混合模式正常页面先用本地，提交后断线或接管也不改用视觉重发 %s',
+  async mode => {
+    const test = fixture(mode)
+
+    const api: Api = async <T>(path: string, body?: unknown) => {
+      const result = await test.api<T>(path, body)
+
+      if (path === '/policy') {
+        const current = result as { policy: Record<string, unknown> }
+        current.policy.publish_method = 'hybrid'
+        current.policy.web_visual_fallback = true
+      }
+
+      return result
+    }
+
+    const result = executeBrowser(
+      { ...test.command, web_method: 'hybrid' },
+      test.guest,
+      api,
+      undefined,
+      undefined,
+      'owner'
+    )
+
+    await vi.runAllTimersAsync()
+    expect((await result).state).toBe(mode === 'success' ? 'submitted' : mode === 'disconnect' ? 'unknown' : 'blocked')
+    expect(test.decide).not.toHaveBeenCalled()
+    expect(test.submissions()).toBe(mode === 'pause' ? 0 : 1)
+  }
+)

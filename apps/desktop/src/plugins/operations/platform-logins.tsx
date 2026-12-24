@@ -1,5 +1,5 @@
 import { Badge, Button, type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { type ReactNode, useEffect, useState } from 'react'
+import { createContext,type ReactNode, useEffect, useState } from 'react'
 
 import { LoginDiagnosticExport } from './login-diagnostic-export'
 import { LoginHistory } from './login-history'
@@ -15,6 +15,8 @@ import {
   sameLoginOwner
 } from './login-state'
 import { PlatformAppIcon } from './platform-app-icon'
+
+export const ManualLoginContext=createContext<PlatformLogins['manual_platforms']>([])
 
 interface PlatformLoginsProps {
   children?: ReactNode
@@ -151,7 +153,7 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
           <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>
         </div>
       ))}
-      {children}
+      <ManualLoginContext.Provider value={data?.manual_platforms}>{children}</ManualLoginContext.Provider>
       {data && !data.worker_online && (
         <p className="text-xs text-muted-foreground">
           当前 Profile 的桌面执行窗口未连接；授权请求会在窗口连接后打开，已保存的登录状态保留。

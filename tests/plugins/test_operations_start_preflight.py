@@ -28,7 +28,8 @@ def configured(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('code', ['AUTH_REQUIRED', 'VERIFICATION_REQUIRED'])
 @pytest.mark.parametrize('entry', ['pipeline', 'single'])
-def test_new_click_verifies_old_login_block_without_resuming_the_paused_batch(configured, monkeypatch, code, entry):
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_new_click_verifies_old_login_block_without_resuming_the_paused_batch(configured, monkeypatch, code, entry, confirmed):
     from hermes_cli import web_server
     store, policy = configured
     old_run = store.start_run(local_day(policy), 'comments', '09:00', 1)
@@ -37,7 +38,9 @@ def test_new_click_verifies_old_login_block_without_resuming_the_paused_batch(co
     observe(store, {'platform': 'xiaohongshu', 'worker': 'desktop', 'state': 'logged_in', 'account_id': 'me'})
     assert execution_pause.block(store)
     entered = []
-    monkeypatch.setattr(workflow, 'interact', lambda *args, **kwargs: entered.append(True) or [])
+    # A healthy login allows entry into the stage. Only an evidenced comment completes it.
+    receipts = [{'state': 'confirmed', 'evidence': '模拟核对原评论'}] if confirmed else []
+    monkeypatch.setattr(workflow, 'interact', lambda *args, **kwargs: entered.append(True) or receipts)
     params = {'business_id': store.scope['business_id'], 'topic_id': store.scope['id']}
     base = '/api/plugins/operations'
     body = {'task': 'pipeline' if entry == 'pipeline' else 'comment', 'mode': 'quick', 'external_actions': 'execute_once',
@@ -67,7 +70,10 @@ def test_new_click_verifies_old_login_block_without_resuming_the_paused_batch(co
             assert ack.status_code == 200, ack.text
             response = future.result(timeout=10)
             assert response.status_code == 200, response.text
-            assert response.json()['state'] == 'completed', response.json()
+            expected = 'completed' if confirmed else {'single': 'skipped', 'pipeline': 'needs_attention'}[entry]
+            assert response.json()['state'] == expected, response.json()
+            if entry == 'pipeline':
+                assert response.json()['steps'][0]['state'] == ('completed' if confirmed else 'skipped')
             assert entered == [True]
             assert execution_pause.block(store) is None
             preserved = execution_pause.load(store, old_run)

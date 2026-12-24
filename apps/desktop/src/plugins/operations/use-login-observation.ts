@@ -8,11 +8,15 @@ import { LoginEvidence } from './login-evidence'
 import { inspectLoginPage, loginPlatform } from './login-page'
 import { $loginStatusRevision, type LoginObservation } from './login-state'
 import { editorWithoutIdentity } from './publish-login'
+import { readSiteLogin } from './site-login'
 import type { Api, Guest } from './types'
 
+// Merely opening a user-added shortcut must not start inspecting its document.
+const monitored = new WeakSet<Guest>()
 const manualChecks = new WeakMap<Guest, number>()
 
 export function requestLoginCheck(guest: Guest) {
+  monitored.add(guest)
   manualChecks.set(guest, (manualChecks.get(guest) ?? 0) + 1)
   guest.dispatchEvent(new Event('operations-login-check'))
 }
@@ -23,17 +27,18 @@ interface LoginObservationProps {
   guest: Guest
   worker: string
   platform: string
+  origin?: string
   onStatus: (status: string) => void
   currentTask?: () => BrowserExecution | undefined
 }
 
-async function inspectWithDeadline(guest: Guest, platform: string): Promise<LoginObservation> {
+async function inspectWithDeadline(guest: Guest, platform: string, origin?: string): Promise<LoginObservation> {
   if (guest.isLoadingMainFrame?.()) { return { state: 'unknown', account_id: '', loading: true } }
   let timer: ReturnType<typeof setTimeout> | undefined
 
   try {
     return await Promise.race([
-      guest.executeJavaScript(
+      origin ? readSiteLogin(guest,platform,origin) : guest.executeJavaScript(
         `(${inspectLoginPage.toString()})(${JSON.stringify(platform)}, true)`
       ) as Promise<LoginObservation>,
       new Promise<LoginObservation>((_, reject) => {
@@ -45,7 +50,11 @@ async function inspectWithDeadline(guest: Guest, platform: string): Promise<Logi
   }
 }
 
-export function useLoginObservation({ api, connection, guest, worker, platform, onStatus, currentTask }: LoginObservationProps) {
+function matchesOrigin(guest:Guest,url:string,platform:string,origin?:string){
+  return origin ? monitored.has(guest)&&url.startsWith(origin + '/') : loginPlatform(url)===platform
+}
+
+export function useLoginObservation({ api, connection, guest, worker, platform, origin, onStatus, currentTask }: LoginObservationProps) {
   // API/owner callbacks can change while the same guest remains mounted and ready.
   const readyGuest = useRef<Guest | null>(null)
 
@@ -136,7 +145,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
 
       const url = guest.getURL()
 
-      if (loginPlatform(url) !== platform) {
+      if (!matchesOrigin(guest,url,platform,origin)) {
         return
       }
 
@@ -151,7 +160,7 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
         let observation: LoginObservation
 
         try {
-          observation = await inspectWithDeadline(guest, platform)
+          observation = await inspectWithDeadline(guest, platform, origin)
         } catch (error) {
           if (!disposed && started === generation) {
             diagnostics.error(error instanceof Error && error.message === '登录检查超时' ? 'SCRIPT_TIMEOUT' : 'SCRIPT_ERROR', error)
@@ -260,5 +269,5 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
       guest.removeEventListener('did-stop-loading', ready)
       guest.removeEventListener('did-navigate-in-page', ready)
     }
-  }, [api, connection, guest, worker, platform, onStatus, currentTask])
+  }, [api, connection, guest, worker, platform, origin, onStatus, currentTask])
 }

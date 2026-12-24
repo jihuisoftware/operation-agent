@@ -9,7 +9,7 @@ from .model_budget_settings import DEFAULT_CALLS, POLICY_DEFAULTS, topic_config,
 
 LIMITS = {"source": 10_000, "publish": 1, "comment": 5, "reply": 20, "dm": 10, "follow": 5}
 DEFAULT = {"schema_version": 5, "manual_confirmation": False, "modules": {k: False for k in TIMES}, "enabled": False, "paused": False, "topic": "", "audience": "", "goal": "",
-           "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "account_id": "", "timezone": "Asia/Shanghai",
+           "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "web_visual_fallback": False, "web_visual_controls": False, "account_id": "", "timezone": "Asia/Shanghai",
            "sources": [], "rss_sources": [], "keywords": [], "knowledge": [], "follow_terms": [],
            "notification_platforms": ["xiaohongshu"], "receive_reactions": True, "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
            "work_start": "08:00", "work_end": "22:00", "draft_goal": 1, "inbox_interval": 180,
@@ -80,7 +80,7 @@ def validate_policy(value):
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or
                                 any(type(v) is not bool for v in receive.values())):
         raise ValueError('消息接收开关无效')
-    for key in ("enabled", "paused", "manual_confirmation"):
+    for key in ("enabled", "paused", "manual_confirmation", "web_visual_fallback", "web_visual_controls"):
         if not isinstance(result[key], bool):
             raise ValueError(f"{key} 必须是布尔值")
     for key in ("topic", "audience", "goal", "style", "account_id", "deadline", "brand", "business_theme", "business_subtype"):
@@ -92,8 +92,12 @@ def validate_policy(value):
         raise ValueError("每日自动封面限额必须为 0 至 100 张")
     if not isinstance(result["designer_style"], str) or len(result["designer_style"]) > 400:
         raise ValueError("封面风格最多400字")
-    if result["publish_method"] not in ("normal", "computer_use"):
-        raise ValueError("发布方式必须为普通发布或 computer_use 发布")
+    # Keep the wire key and old screenshot-only publishing for unmigrated plans.
+    if result["publish_method"] not in ("normal", "hybrid", "computer_use"):
+        raise ValueError("网页操作方式无效，请选择普通模式或混合模式")
+    if result["publish_method"] != "hybrid":
+        result["web_visual_fallback"] = False
+        result["web_visual_controls"] = False
     validate_business_selection(result["business_theme"], result["business_subtype"])
     if type(result["priority"]) is not int or not 1 <= result["priority"] <= 5:
         raise ValueError("优先级必须是 1 到 5 的整数")

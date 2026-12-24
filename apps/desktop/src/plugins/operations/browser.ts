@@ -23,6 +23,7 @@ import { publishPost, UploadNotReadyError } from './publish-post'
 import { boundInventory } from './read-session'
 import type { Api, BrowserCommand, Guest, OperationsState } from './types'
 import { visualPublishAction } from './visual-publish-page'
+import { strategyFor } from './web-automation/engine'
 import { consumeWrite } from './write-session'
 import { receiveXhs } from './xhs-notifications'
 
@@ -81,6 +82,8 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
   if (initial.version !== payload.policy_version) {
     return { state: 'blocked', error: '任务使用的规则已失效', submitted: false, dispatch_state: execution.dispatchState }
   }
+
+  bindStrategy(command, initial, execution, api, worker)
 
   const check = async () => {
     execution.assert()
@@ -145,7 +148,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         throw new BrowserExecutionError('未确认当前页面的采集账号，请检查内嵌窗口', 'BROWSER_UNAVAILABLE')
       }
 
-      return pageScript(guest, execution, () => evaluateGuest(guest, collectionScript(data)), '读取小红书笔记资料', sleep)
+      return pageScript(guest, execution, () => evaluateGuest(guest, collectionScript(data, Boolean(execution.strategy))), '读取小红书笔记资料', sleep)
     }
 
     if (operation === 'ready') {
@@ -369,7 +372,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
     if (command.kind === 'publish') {
       baseline = await publicationBaseline(publication, payload)
-      await publishPost(command, initial.policy.publish_method, { guest, execution, api, navigate, clickLabel, page, ready, trace, worker, sleep })
+      await publishPost(command, initial.policy.publish_method, { guest, execution, api, navigate, clickLabel, page, ready, trace, worker, sleep, visualFallback:initial.policy.web_visual_fallback===true, check })
       receipt = await trace.step('receipt', () =>
         waitForRead(
           () => page('post-result'),
@@ -468,4 +471,20 @@ async function readNotifications(source: string, account: string, guest: Guest, 
     pageScript(guest, execution, () => evaluateGuest(guest, script), '读取通知页签', sleep), execution, sleep)
 
   return { items, notification_source: source, account_id: account }
+}
+
+function bindStrategy(
+  command: BrowserCommand,
+  initial: OperationsState,
+  execution: BrowserExecution,
+  api: Api,
+  worker?: string
+) {
+  if (command.web_method === 'hybrid' && initial.policy.publish_method !== 'hybrid') {
+    throw new Error('网页操作方式已经改变，请重新发起任务')
+  }
+
+  if (initial.policy.publish_method === 'hybrid') {
+    execution.strategy ??= strategyFor({ ...command, web_method: 'hybrid' }, execution, api, worker)
+  }
 }

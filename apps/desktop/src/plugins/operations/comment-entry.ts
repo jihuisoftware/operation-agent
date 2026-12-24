@@ -10,7 +10,7 @@ interface Entry {
   reason?: string
 }
 
-export async function openCommentEditor(guest: Guest, execution: BrowserExecution,
+async function openScriptedEditor(guest: Guest, execution: BrowserExecution,
   page: (operation: string) => Promise<Entry>, ready: (phase: string) => Promise<unknown>) {
   const url = guest.getURL()
 
@@ -56,4 +56,52 @@ export async function openCommentEditor(guest: Guest, execution: BrowserExecutio
 
   // Only the page can confirm expansion. Poll the resulting UI without clicking again.
   await ready('comment-editor')
+}
+
+export async function openCommentEditor(
+  guest: Guest,
+  execution: BrowserExecution,
+  page: (operation: string) => Promise<Entry>,
+  ready: (phase: string) => Promise<unknown>
+) {
+  const url = guest.getURL()
+
+  try {
+    return await openScriptedEditor(guest, execution, page, ready)
+  } catch (error) {
+    const hybrid = execution.strategy
+
+    if (!hybrid || !(error instanceof BrowserReadinessError) || error.code !== 'COMMENT_EDITOR_NOT_OPEN') {
+      throw error
+    }
+
+    const check = async () => {
+      execution.assert()
+
+      if (guest.getURL() !== url || guest.isLoadingMainFrame?.()) {
+        throw Error('笔记已变化，停止恢复')
+      }
+
+      const entry = await page('comment-entry')
+
+      if (entry.changed || entry.checkOnly) {
+        throw Error('评论区已变化，请核对目标和草稿')
+      }
+    }
+
+    const actor = execution.command.payload.account_id
+
+    if (!actor || !(await hybrid.recover('comment', 'comment', actor, check))) {
+      throw error
+    }
+
+    try {
+      await ready('comment-editor')
+    } catch (failure) {
+      await hybrid.verify('comment', false)
+      throw failure
+    }
+
+    await hybrid.verify('comment', true)
+  }
 }

@@ -106,7 +106,8 @@ def transfers(store, kind, before, platform="", *, notifications_only=False, pag
     from .message_time import listing_page
     if kind not in ("", "dm", "reply", "follow", "reaction"):
         raise ValueError("未知消息类型")
-    if platform not in ("", "zhihu", "xiaohongshu", "weibo"):
+    from .site_notifications import site_id
+    if platform not in ("", "zhihu", "xiaohongshu", "weibo") and not site_id(platform):
         raise ValueError("消息平台无效")
     match = " FROM events WHERE kind='message_transferred' AND (?='' OR json_extract(data,'$.kind')=?)"
     if notifications_only:

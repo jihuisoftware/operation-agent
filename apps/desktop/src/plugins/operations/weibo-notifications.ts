@@ -58,8 +58,9 @@ export async function receiveWeibo(
     return authorized(command, state, sources)
   }
 
+  const step = (label: string) => ({ 评论:'reply', 提到我的:'mention', 赞:'reaction', 新增关注:'follow' } as Record<string,string>)[label]
   const observe = (label = '', select = false, uid = ''): Promise<Observation> => {
-    const args = JSON.stringify([label, select, uid, inboxPaths])
+    const args = JSON.stringify([label, select, uid, inboxPaths, context.strategy?.alias(step(label)) || ''])
     const script = `(${weiboPage.toString()})((${inspectLoginPage.toString()})("weibo"), ...${args})`
 
     return context.wait(() => guest.executeJavaScript(script), SCRIPT_MS, true, '读取微博通知')
@@ -103,7 +104,20 @@ export async function receiveWeibo(
         return paused
       }
 
-      let result = await readTab(observe, label, uid, context, sleep)
+      const read = () =>
+        readTab(observe, label, uid, context, sleep, async () => {
+          if (!context.strategy) {
+            return
+          }
+
+          await context.strategy.recover(step(label), 'tabs', uid, async () => {
+            if (!(await check()) || (await observe())?.uid !== uid) {
+              throw Error('微博账号或收件规则已变化')
+            }
+          })
+        })
+
+      let result = await read()
 
       if (result?.navigate && inboxPaths[label]) {
         if (!(await check())) {
@@ -111,12 +125,14 @@ export async function receiveWeibo(
         }
 
         await navigateGuest(guest, 'https://weibo.com' + inboxPaths[label], sleep, context, true)
-        result = await readTab(observe, label, uid, context, sleep)
+        result = await read()
       }
 
       if (result?.uid && result.uid !== uid) {
         return { error: '微博账号已切换，未导入本次通知', login_signal: 'mismatch' }
       }
+
+      await context.strategy?.verify(step(label), Boolean(result?.items))
 
       if (!result?.items) {
         missing.push(label)
@@ -136,6 +152,7 @@ export async function receiveWeibo(
 
   if (!Object.keys(groups).length) {
     await context.logLoginCheck?.('during', 'logged_in')
+
     if (missing.length === 1 && missing[0] === '新增关注') {
       return { error: '当前微博消息页未找到「新增关注」入口，请在微博查看粉丝列表' }
     }
@@ -151,8 +168,10 @@ async function readTab(
   label: string,
   uid: string,
   context: BrowserExecution,
-  sleep: (ms: number) => Promise<unknown>
+  sleep: (ms: number) => Promise<unknown>,
+  recover: () => Promise<void>
 ) {
+  let scans = 0
   let clicked = false
   let previous: string | undefined
 
@@ -163,6 +182,11 @@ async function readTab(
 
       if (state && (state.uid !== uid || state.navigate || state.unavailable)) {
         return state
+      }
+
+      if (context.strategy && state?.uid === uid && !state.items && !state.switched && ++scans === 4) {
+        await recover()
+        clicked = true
       }
 
       if (state?.switched) {

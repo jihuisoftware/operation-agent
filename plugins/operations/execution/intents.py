@@ -21,6 +21,7 @@ _ACCOUNT = {
     "notifications": CommandIntent("notifications.read"),
     "weibo_notifications": CommandIntent("notifications.read"),
     "zhihu_notifications": CommandIntent("notifications.read"),
+    "site_notifications": CommandIntent("notifications.read"),
     "xiaohongshu_collection": CommandIntent("content.collect"),
     "xiaohongshu_metrics": CommandIntent("publication.metrics"),
     "comment": CommandIntent("comment.candidates"),

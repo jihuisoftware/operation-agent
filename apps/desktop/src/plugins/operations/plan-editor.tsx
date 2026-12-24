@@ -21,10 +21,11 @@ import { PlanSave } from './plan-save'
 import { ReviewPolicySettings } from './review-policy'
 import type { Policy } from './types'
 import { useOwnerContext } from './use-owner-context'
+import { Experience } from './web-automation/report'
 import { WritingTrial } from './writing-trial'
 import { usePlanEditor } from './use-plan-editor'
 import { currentWorkspaceLink, guardWorkspaceChange, workspaceLink } from './workspace-navigation'
-import { chooseScope, type OperationScope } from './workspace-state'
+import { chooseScope, type OperationScope,scopePath } from './workspace-state'
 
 interface Props {
   ctx: PluginContext
@@ -137,6 +138,7 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
                 <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
                   <legend className="font-medium">工作方式与权限</legend>
                   <OperationFields change={change} policy={policy} />
+                  <Experience api={(path,body)=>ctx.rest(scope?scopePath(path,scope):path,{owner,method:body?'POST':'GET',body})}/>
                 </fieldset>
                 <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
                   <legend className="font-medium">时间与数量</legend>

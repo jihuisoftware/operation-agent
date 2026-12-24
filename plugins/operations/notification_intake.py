@@ -71,7 +71,8 @@ def _bound_account(store, db, account):
 
 def sync(store, *, platform="xiaohongshu"):
     if platform not in ("xiaohongshu", "zhihu", "weibo"):
-        raise ValueError("请选择小红书、知乎或微博")
+        from .site_notifications import sync as sync_site
+        return sync_site(store, platform)
     version, policy = store.policy()
     check_running(store)
     if not policy["enabled"] or policy["paused"]:

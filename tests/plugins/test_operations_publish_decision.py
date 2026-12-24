@@ -13,14 +13,15 @@ from plugins.operations.publish_decision import choose
 from plugins.operations.store import Store
 
 
-def test_saved_publish_method_controls_worker_decision(tmp_path, monkeypatch):
+@pytest.mark.parametrize("method", ["computer_use", "hybrid"])
+def test_saved_publish_method_controls_worker_decision(tmp_path, monkeypatch, method):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     store = Store(tmp_path / 'topic.db')
     version, policy = store.policy()
     assert validate_policy({})['publish_method'] == 'normal'
-    with pytest.raises(ValueError, match='发布方式'):
+    with pytest.raises(ValueError, match='网页操作方式'):
         validate_policy({'publish_method': 'other'})
-    policy.update(publish_method='computer_use', enabled=True, topic='话题', goal='目标')
+    policy.update(publish_method=method, web_visual_fallback=True, enabled=True, topic='话题', goal='目标')
     policy['modules']['publish'] = True
     version = store.configure(policy, version)
     with store.connection() as db:
@@ -47,6 +48,12 @@ def test_saved_publish_method_controls_worker_decision(tmp_path, monkeypatch):
     response['x'] = 1000
     with pytest.raises(ValueError, match='坐标'):
         choose(store, {**body, 'turn': 2})
+    if method == 'hybrid':
+        version = store.configure({**policy, 'web_visual_fallback': False}, version)
+        with store.connection() as db:
+            db.execute("UPDATE commands SET payload=json_set(payload,'$.policy_version',?) WHERE id='c'", (version,))
+        with pytest.raises(ValueError, match='规则已变更'):
+            choose(store, {**body, 'turn': 3})
     store.configure({**policy, 'publish_method': 'normal'}, version)
     with pytest.raises(ValueError, match='规则已变更'):
         choose(store, {**body, 'turn': 2})

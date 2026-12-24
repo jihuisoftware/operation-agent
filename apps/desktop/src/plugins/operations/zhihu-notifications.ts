@@ -21,13 +21,23 @@ export function zhihuAccount(open: boolean) {
   return ''
 }
 
-export function zhihuTab(label: string, select: boolean) {
+export function zhihuTab(label: string, select: boolean, learned='') {
   if (location.origin !== 'https://www.zhihu.com' || location.pathname !== '/notifications') {
     throw new Error('知乎通知页面已离开，请检查登录状态')
   }
   const norm = (node?: Element | null) => (node?.textContent || '').replace(/[\s\u200b]/g, '')
   const section = document.querySelector('.Notifications-Section')
   const toggle = section?.querySelector<HTMLElement>('.Notifications-EntryMenu button')
+
+  if (learned) {
+    const selected = [
+      ...document.querySelectorAll<HTMLElement>(
+        '.Notifications-Section [aria-selected="true"],.Notifications-Section [aria-current="page"]'
+      )
+    ].filter(el => el.getClientRects().length && norm(el) === learned)
+
+    if (selected.length === 1 || norm(toggle || undefined) === learned) {return true}
+  }
   if (!toggle) { return false }
   if (norm(toggle) === label) { return true }
   if (!select) { return false }
@@ -89,9 +99,31 @@ export async function receiveZhihu(command: BrowserCommand, guest: Guest, api: A
   for (const [source, label] of Object.entries(zhihuSources)) {
     if(!requested.includes(source))continue
     await check()
-    const tab = (select: boolean) => run(`(${zhihuTab.toString()})(${JSON.stringify(label)},${select})`)
-    await wait(() => tab(true), Boolean)
+
+    const tab = (select: boolean) =>
+      run(
+        `(${zhihuTab.toString()})(${JSON.stringify(label)},${select},${JSON.stringify(context.strategy?.alias(source) || '')})`
+      )
+
+    let scans = 0
+    await wait(async () => {
+      if (await tab(!context.strategy?.alias(source))) {return true}
+
+      if (context.strategy && ++scans === 4)
+        {await context.strategy.recover(source, 'tabs', account, async () => {
+          await check()
+
+          if ((await identity()) !== account) {throw Error('知乎账号已变化')}
+        })}
+
+      return false
+    }, Boolean)
     groups[source] = await wait(async () => await tab(false) ? run(`(${zhihuRows.toString()})()`) : null, Array.isArray)
+
+    if (context.strategy) {
+      if ((await identity()) !== account) {throw Error('知乎账号已变化')}
+      await context.strategy.verify(source, true)
+    }
   }
   if (await identity() !== account) {
     context.loginSignal = 'mismatch'

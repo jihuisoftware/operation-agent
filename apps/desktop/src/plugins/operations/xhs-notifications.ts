@@ -29,7 +29,7 @@ async function readTab(source: Source, session: NotificationSession) {
   for (;;) {
     await session.check()
     try {
-      return await waitForNotifications(source, run, execution, sleep, 30000)
+      return await waitForNotifications(source, run, execution, sleep, 30000, {identity:session.account,check:session.check})
     } catch (error) {
       execution.assert()
       if (!(error instanceof BrowserReadinessError) || error.code !== 'PAGE_NOT_READY') { throw error }

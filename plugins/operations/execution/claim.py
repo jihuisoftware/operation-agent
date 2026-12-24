@@ -115,7 +115,19 @@ def _attach_attempt(store, db, worker, command, intent, endpoint):
     return command
 
 
-def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None):
+def _web_compatible(cfg, protocol, payload):
+    requires = cfg.get("publish_method") == "hybrid" or payload.get("readonly_inventory") == "site_notifications"
+    return not requires or (type(protocol) is int and protocol == 1)
+
+
+def _record_web_task(db, command, cfg):
+    from ..web_activity import start
+    start(db, command, cfg.get("publish_method", "normal"))
+    if cfg.get("publish_method") == "hybrid":
+        command["web_method"] = "hybrid"
+
+
+def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None, web_protocol=None):
     from ..browser_timing import EXECUTION_SECONDS
     from ..business_run import active
     from ..execution_pause import dispatch_block
@@ -151,6 +163,8 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None)
         if not row:
             return None
         payload = json.loads(row["payload"])
+        if not _web_compatible(cfg, web_protocol, payload):
+            return None
         intent = intent_of(row["kind"], payload)
         if only_read and intent and intent.bound_read:
             _refuse(store, db, row, error="网页操作已暂停，停止采集", code="COLLECTION_PAUSED")
@@ -174,5 +188,6 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None)
             from ..review_queue import mark_running
             mark_running(db, row)
         command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
+        _record_web_task(db, command, cfg)
         advance(store, db, turn)
         return _attach_attempt(store, db, worker, command, intent, read_endpoint)

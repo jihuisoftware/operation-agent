@@ -3,14 +3,13 @@ import { atom } from 'nanostores'
 
 import type { AssistantProfile } from './business-chat'
 import { displayShortcut } from './shortcut-privacy'
-import type { Policy } from './types'
 
 export interface OperationScope { business_id: string; topic_id: string }
 export interface WorkspaceBusiness { assistant?: AssistantProfile; folder?: string | null; project_id?: string | null; id: string; name: string; category: string; archived: number; paused: number; account: string; transfer_checks?: { pending: number; total: number } }
 export interface WorkspaceTopic { id: string; business_id: string; name: string; archived: number }
 export interface ManualPlatform { id: string; name: string; url: string; needs_home_confirmation?: boolean }
 export interface WorkspaceAccount { id: string; identity: string; conflict: string; held: number; manual_platforms?: ManualPlatform[] }
-type PullPlatforms = NonNullable<Policy['notification_platforms']>
+type PullPlatforms = string[]
 export interface WorkspaceCatalog { pull_platforms?: PullPlatforms | null; run_epoch?: number; last_stop?: {name:string; unscheduled:number; cancelled:number; unresolved:number} | null; current_business_id?: string | null; businesses: WorkspaceBusiness[]; topics: WorkspaceTopic[]; accounts: WorkspaceAccount[]; selection?: OperationScope | null }
 export interface WorkspaceState { catalog?: WorkspaceCatalog; selected?: OperationScope; error?: string }
 export const $workspaces = atom<Record<string, WorkspaceState>>({})

@@ -79,7 +79,7 @@ function inbox(expected = '123', switchAccount = false) {
       () => true
     )
 
-  return { run, api, guest, clicks, policy, state }
+  return { run, api, guest, clicks, policy, state,command }
 }
 
 it('reads only verified Weibo tabs and reports missing categories separately from empty lists', async () => {
@@ -174,4 +174,60 @@ it('reads icon-prefixed inbox links, plain empty states and dated likes without 
   })
   expect(result.groups.reaction[0].id).not.toBe(result.groups.reaction[1].id)
   expect(visits).toEqual(['/comment/inbox', '/at/weibo', '/like/inbox'])
+})
+
+it('混合模式使用改版页签，复查同一 UID 和稳定列表后才保存经验', async () => {
+  const { run, guest, api, policy, state, command } = inbox()
+  // The fake clock advances on worker sleeps. Deliver compositor frames independently.
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => {
+    queueMicrotask(() => frame(performance.now()))
+
+    return 1
+  })
+  command.web_method = 'hybrid'
+  command.payload.notification_sources = ['reaction']
+  Object.assign(policy, { publish_method: 'hybrid' })
+  Object.defineProperty(guest, 'isConnected', { value: true })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 40, 25))
+  guest.getZoomFactor = () => 1
+  guest.loadURL = vi.fn(async (url: string) => {
+    vi.stubGlobal('location', new URL(url))
+    document.body.innerHTML =
+      '<header><a href="https://weibo.com/u/123">我</a></header><nav><button role="tab" aria-selected="false">点赞通知</button></nav><main></main>'
+    guest.dispatchEvent(new Event('dom-ready'))
+  })
+  const hit = vi.fn(() => document.querySelector('button'))
+  Object.defineProperty(document, 'elementFromPoint', { value: hit, configurable: true })
+  guest.sendInputEvent = vi.fn(async e => {
+    if (e.type === 'mouseUp') {
+      document.querySelector('button')!.setAttribute('aria-selected', 'true')
+      document.querySelector('main')!.innerHTML = '<article data-id="2">点赞内容</article>'
+    }
+  })
+  const record = vi.fn()
+  api.mockImplementation((async (path: string, body?: any) => {
+    if (path === '/worker/web-resolve') {
+      expect(body.local).toBe(0)
+      expect(body.site).toBe('weibo')
+
+      return { index: 0, method: 'dom', ticket: 'proof' }
+    }
+
+    if (path === '/worker/web-observe') {record(body)}
+
+    return state
+  }) as never)
+
+  try {
+    const result = await run()
+    expect(result).toMatchObject({
+      notification_platform: 'weibo',
+      platform_identity: '123',
+      groups: { reaction: [{ text: '点赞内容' }] }
+    })
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ ok: true, ticket: 'proof' }))
+    expect(guest.sendInputEvent).toHaveBeenCalledTimes(3)
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  }
 })

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 
 import { loginPlatform } from './login-page'
 import {
+  $assistantRequest,
   $loginNavigation,
   $loginNavigationOwner,
   $loginRequest,
@@ -16,7 +17,7 @@ import { $operationsWorkerStatus, $showOperationsBrowser } from './state'
 import { showAccount } from './workspace-state'
 
 interface LoginMonitorProps {
-  openManual?: (platform: string) => void
+  openManual?: (platform: string, openOnly?: boolean) => void
   openPage: (request: LoginRequest) => Promise<void>
   owner: CronBlueprintOwner
   worker: string
@@ -83,7 +84,9 @@ export function usePlatformLogin({
 
         // Manual guests resolve the saved URL by ID and never control an automated guest.
         if (manual) {
-          manual(request.platform)
+          manual(request.platform,request.openOnly)
+
+          if(request.showAssistant){$assistantRequest.set(request)}
 
           return
         }
@@ -96,6 +99,8 @@ export function usePlatformLogin({
         }
 
         await openPage(request)
+
+        if(!disposed&&request.showAssistant){$assistantRequest.set(request)}
       } catch (error) {
         if (!disposed) {
           onStatus(String(error))

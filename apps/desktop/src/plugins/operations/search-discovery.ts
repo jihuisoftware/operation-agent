@@ -39,7 +39,7 @@ function validated(value: unknown): SearchEntry[] {
   return accepted
 }
 
-export async function discoverEntries(page: LessonPage): Promise<SearchScan> {
+export async function discoverEntries(page: LessonPage, allowEmpty = false): Promise<SearchScan> {
   const url = locationOf(page, true)
   const home = url.pathname
 
@@ -54,6 +54,8 @@ export async function discoverEntries(page: LessonPage): Promise<SearchScan> {
   })
 
   if (locationOf(page, true).href !== url.href) { throw new Error('网页已变化，请重新查找') }
+
+  if (allowEmpty && Array.isArray(value) && !value.length) { return { home, entries: [] } }
 
   return { home, entries: validated(value) }
 }

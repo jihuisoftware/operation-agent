@@ -738,6 +738,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   // `onFoundInPage` returns the unsubscribe fn; the renderer wires it via
   // `initFindInPageListener` in store/find-in-page.ts and tears it down
   // when the FindBar unmounts.
+  operationsAX: (id: number, url: string) => ipcRenderer.invoke('hermes:operations:ax', id, url),
   findInPage: (query, options) => ipcRenderer.invoke('hermes:find-in-page', query, options),
   stopFindInPage: () => ipcRenderer.invoke('hermes:stop-find-in-page'),
   onFoundInPage: callback => {

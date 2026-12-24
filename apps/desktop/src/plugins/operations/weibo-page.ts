@@ -12,7 +12,8 @@ export function weiboPage(
   label: string,
   select: boolean,
   expected: string,
-  routes: Record<string, string>
+  routes: Record<string, string>,
+  learned = ''
 ) {
   if (!['https://weibo.com', 'https://www.weibo.com'].includes(location.origin)) {
     return null
@@ -61,7 +62,7 @@ export function weiboPage(
     新增关注: ['新增关注', '新增粉丝', '新粉丝', '关注我的', '关注通知', '新的关注']
   }
 
-  const match = (n: HTMLElement) => labels[label].includes(clean(n))
+  const match = (n: HTMLElement) => labels[label].includes(clean(n)) || Boolean(learned && clean(n) === learned)
 
   const navigation =
     'nav,aside,[role="navigation"],[role="tablist"],[class*="Side_"],[class*="Nav_"],[class*="Menu_"],[class*="Tab_"],[class*="Frame_left"],[class*="LeftNav"]'

@@ -13,7 +13,7 @@ from .interaction import authorization
 SOURCES = ("reply", "follow", "zhihu:reply", "zhihu:follow")
 HANDOVER = "手机接管期间可能已人工处理，请先重新核验原通知。不会自动重发。"
 WEB_HANDOVER = "网页接管或登录变化后可能已人工处理，请先只读核对原通知。"
-DISPLAY = """CASE WHEN kind LIKE 'weibo:%' OR kind IN ('reaction','zhihu:reaction') THEN NULL
+DISPLAY = """CASE WHEN kind NOT IN ('reply','follow','zhihu:reply','zhihu:follow') THEN NULL
  WHEN phone_recheck>0 THEN 'verify'
  WHEN state IN ('handled','ignored','followed','replied') THEN 'done'
  WHEN state='needs_answer' THEN 'question'

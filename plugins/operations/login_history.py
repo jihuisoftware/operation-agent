@@ -80,6 +80,8 @@ def _task(command, stage):
     payload = json.loads(command["payload"])
     inventory = payload.get("readonly_inventory")
     platform = {"weibo_notifications": "weibo", "zhihu_notifications": "zhihu"}.get(str(inventory), "xiaohongshu")
+    if inventory == "site_notifications":
+        return payload["platform"], stage + " · 接收通知"
     if command["kind"] == "message_review" and payload.get("platform") == "zhihu":
         platform = "zhihu"
     name = TASKS.get(command["kind"], "网页操作")
@@ -167,9 +169,11 @@ def history(store, platform=None, before=None):
     from .login_status import PLATFORMS
 
     names = {key: name for key, name, _ in PLATFORMS}
-    if platform is not None and platform not in names:
-        raise ValueError("未知登录平台")
+    from .login_status import manual_sites
     with store.connection() as db:
+        names.update({key: page["name"] for key, page in manual_sites(store, db).items()})
+        if platform is not None and platform not in names:
+            raise ValueError("未知登录平台")
         query = f"SELECT id,platform,checked,previous,state,source,reason FROM {_table(store)} WHERE slot=?"
         params = [account_key(store, db)]
         if platform:

@@ -7,6 +7,7 @@ interface Intent {
 
 const inventories = new Map([
   ['notifications', 'notifications.read'],
+  ['site_notifications', 'notifications.read'],
   ['zhihu_notifications', 'notifications.read'],
   ['weibo_notifications', 'notifications.read'],
   ['xiaohongshu_collection', 'content.collect'],

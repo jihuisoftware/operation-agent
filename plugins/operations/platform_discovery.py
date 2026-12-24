@@ -181,7 +181,7 @@ def capabilities(platform):
         *{
             "xiaohongshu": ["收件", "回复", "评论", "发布", "私信需逐条确认并核对会话"],
             "zhihu": ["收件", "回复"],
-        }.get(platform, []),
+        }.get(platform, ["手动收件"]),
     ]
 
 

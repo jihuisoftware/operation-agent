@@ -492,3 +492,86 @@ it('separates proposal approval from execution', async () => {
   expect(screen.getByText(/等待桌面执行器领取/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '立刻执行' })).toBeNull()
 })
+
+it('接收菜单同步运营平台目录，只显示本业务账号的自定义平台，保留勾选并合并旧微博入口', async () => {
+  const manual = [
+    { id: 'manual-events', name: '易次元', url: 'https://avg.163.com/home' },
+    { id: 'manual-old', name: '旧微博', url: 'https://weibo.com/' }
+  ]
+
+  const rest = vi.fn(async (path: string) => path.startsWith('/platforms?') ? {
+    platforms: ['bilibili','douyin','wechat','weibo','xiaohongshu'].map(id=>({id,state:'logged_in'})).concat([{id:'zhihu',state:'logged_out'}]),
+    manual_platforms:manual.map(p=>({...p,state:'logged_in'}))
+  } : path === '/workspaces' ? {
+    businesses: [{ id: 'b', account: 'mine', archived: 0 }],
+    topics: [{ id: 't', business_id: 'b', archived: 0 }],
+    current_business_id: 'b',
+    accounts: [
+      { id: 'other', manual_platforms: [{ id: 'manual-private', name: '另一个账号', url: 'https://another.example/' }] },
+      { id: 'mine', manual_platforms: manual }
+    ],
+    pull_platforms: ['weibo']
+  } : { items: [], total: 0 })
+
+  const ctx = messageContext(rest)
+  await loadWorkspaces(ctx, host.state.requestOwner.get())
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={ctx} section="interactions" />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+
+  for (const name of ['B 站', '抖音', '微信公众号后台', '易次元']) {
+    expect(await screen.findByRole('checkbox',{name})).toBeTruthy()
+  }
+
+  expect(screen.queryByRole('checkbox',{name:'知乎'})).toBeNull()
+  expect(screen.queryByText('另一个账号')).toBeNull()
+  expect(screen.queryByText('旧微博')).toBeNull()
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: '微博' }).checked).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: '小红书' }).checked).toBe(false)
+  expect(rest.mock.calls.some(([path]) => path.includes('/sync-notifications') || path.includes('/pull-platforms'))).toBe(false)
+})
+
+it('退出登录只隐藏勾选，重登后恢复，接收只请求当前已登录的平台',async()=>{
+  const { $loginStatusRevision, $loginRequest } = await import('./login-state')
+  const { act }=await import('@testing-library/react')
+  const site='manual-'+'a'.repeat(32)
+  let signed=false
+
+  const rest=vi.fn(async(path:string,options?:{body?:{platform:string}})=>{
+    if(path==='/workspaces'){return {
+      businesses:[{id:'mine',account:'one',archived:0}],topics:[{id:'t',business_id:'mine',archived:0}],
+      accounts:[{id:'one',manual_platforms:[{id:site,name:'测试站',url:'https://site.example/'}]}],
+      current_business_id:'mine',pull_platforms:['douyin',site,'weibo']
+    }}
+
+    if(path.startsWith('/platforms?')){return {
+      platforms:[{id:'douyin',state:'logged_in'},{id:'weibo',state:'logged_in',observed_state:'verification'}],
+      manual_platforms:[{id:site,state:signed?'logged_in':'logged_out'}]
+    }}
+
+    if(path==='/messages/sync-notifications'){return {reply:options?.body?.platform==='douyin'?2:1}}
+
+    return {items:[],total:0}
+  })
+
+  const ctx=messageContext(rest)
+  await loadWorkspaces(ctx,host.state.requestOwner.get())
+  render(<MemoryRouter initialEntries={['/interactions?tab=messages']}>
+    <SectionPage ctx={ctx} section="interactions"/>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByLabelText('选择拉取平台'))
+  expect((await screen.findByRole<HTMLInputElement>('checkbox',{name:'抖音'})).checked).toBe(true)
+  expect(screen.queryByRole('checkbox',{name:'测试站'})).toBeNull()
+  expect(screen.queryByRole('checkbox',{name:'微博'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'接收平台通知'}))
+  await screen.findByText(/抖音 · 评论和 @ 2 条/)
+  expect(rest.mock.calls.filter(([path])=>path.endsWith('sync-notifications')).map(([,opt])=>opt?.body?.platform)).toEqual(['douyin'])
+  signed=true
+  act(()=>$loginStatusRevision.set($loginStatusRevision.get()+1))
+  expect((await screen.findByRole<HTMLInputElement>('checkbox',{name:'测试站'})).checked).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'测试站网页任务'}))
+  expect($loginRequest.get()).toMatchObject({platform:site,showAssistant:true,owner:{account_id:'one'}})
+  $loginRequest.set(null)
+  expect(rest.mock.calls.some(([path])=>path.endsWith('pull-platforms'))).toBe(false)
+})

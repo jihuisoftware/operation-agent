@@ -96,11 +96,12 @@ def catalog():
 @router.put('/workspaces/pull-platforms')
 def save_pull_platforms(body: dict):
     """A manual inbox preference, independent of the active topic's authorization."""
-    from ..policy import valid_notification_platforms
+    from ..site_notifications import validate_selection
     platforms = body.get('platforms')
-    if not valid_notification_platforms(platforms):
-        raise HTTPException(400, '接收平台选择无效')
     with Workspaces().connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not validate_selection(db, platforms):
+            raise HTTPException(400, '接收平台选择无效')
         db.execute("INSERT OR REPLACE INTO preferences VALUES ('pull_platforms',?)", (json.dumps(platforms),))
     return {'pull_platforms': platforms}
 
@@ -207,7 +208,7 @@ def poll_account(body: dict, directory: Workspaces = Depends(scope_dependency)):
         return poll(directory, account, worker, body.get('busy') is True, takeover=intent,
                     wake_only=body.get('wake_only') is True, notify=body.get('operator_notices') is True,
                     notice_ack=body.get('notice_ack'), read_protocol=body.get('read_protocol'),
-                    write_protocol=body.get('write_protocol'))
+                    write_protocol=body.get('write_protocol'), web_protocol=body.get('web_protocol'))
     except UnknownAccount as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

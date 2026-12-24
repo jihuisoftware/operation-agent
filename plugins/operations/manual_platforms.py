@@ -140,7 +140,14 @@ def change(directory, body):
         elif body["action"] == "remove_platform":
             if not isinstance(body.get("id"), str):
                 raise ValueError("请选择要移除的平台")
-            items = [item for item in items if item["id"] != body["id"]]
+            remaining = [item for item in items if item["id"] != body["id"]]
+            if len(remaining) != len(items):
+                saved = db.execute("SELECT data FROM preferences WHERE id='pull_platforms'").fetchone()
+                if saved:
+                    keep = [site for site in json.loads(saved[0]) if site != body["id"]]
+                    db.execute("UPDATE preferences SET data=? WHERE id='pull_platforms'", (json.dumps(keep),))
+                db.execute("DELETE FROM account_logins WHERE account_id=? AND platform=?", (account, body["id"]))
+            items = remaining
             db.execute("DELETE FROM phone_lessons WHERE account=? AND site=?", (account, body["id"]))
             db.execute("DELETE FROM search_lessons WHERE account=? AND site=?", (account, body.get("id")))
         else:

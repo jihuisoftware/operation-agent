@@ -22,7 +22,7 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
     xiaohongshu: ['www.xiaohongshu.com', 'creator.xiaohongshu.com'],
     zhihu: ['www.zhihu.com'],
     weibo: ['weibo.com', 'www.weibo.com'],
-    bilibili: ['www.bilibili.com', 'passport.bilibili.com'],
+    bilibili: ['www.bilibili.com', 'passport.bilibili.com','message.bilibili.com'],
     wechat: ['mp.weixin.qq.com'],
     douyin: ['www.douyin.com']
   }
@@ -238,6 +238,7 @@ export function loginPlatform(url: string): string | null {
       'www.zhihu.com': 'zhihu',
       'www.bilibili.com': 'bilibili',
       'passport.bilibili.com': 'bilibili',
+      'message.bilibili.com': 'bilibili',
       'mp.weixin.qq.com': 'wechat',
       'www.douyin.com': 'douyin'
     }

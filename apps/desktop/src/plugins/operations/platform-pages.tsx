@@ -7,22 +7,15 @@ import { loginPlatform } from './login-page'
 import { $loginNavigation, $loginRequest, type LoginOwner, type LoginRequest } from './login-state'
 import { platformAddress, weiboOrigin } from './manual-platforms'
 import { PlatformAppIcon } from './platform-app-icon'
+import { LOGIN_PAGES } from './platform-directory'
 import { SearchLesson } from './search-lesson'
 import { $showOperationsBrowser } from './state'
 import type { Api, Guest } from './types'
 import { requestLoginCheck, useLoginObservation } from './use-login-observation'
 import { useOperationsGuest } from './use-operations-guest'
 import { useWorkerDiagnostics } from './use-worker-diagnostics'
+import { WebAssistant, type WebTools } from './web-automation/panel'
 import { $workspaces, type ManualPlatform, ownerKey } from './workspace-state'
-
-export const LOGIN_PAGES = [
-  { id: 'xiaohongshu', name: '小红书', url: 'https://www.xiaohongshu.com/explore' },
-  { id: 'weibo', name: '微博', url: 'https://weibo.com/' },
-  { id: 'zhihu', name: '知乎', url: 'https://www.zhihu.com/' },
-  { id: 'bilibili', name: 'B 站', url: 'https://www.bilibili.com/' },
-  { id: 'wechat', name: '微信公众号后台', url: 'https://mp.weixin.qq.com/' },
-  { id: 'douyin', name: '抖音', url: 'https://www.douyin.com/' }
-]
 
 export function usePlatformPages(primary: Guest, owner: LoginOwner) {
   const [opened, setOpened] = useState(['xiaohongshu'])
@@ -42,7 +35,8 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
     setGenerations(previous => ({ ...previous, [platform]: (previous[platform] ?? 0) + 1 }))
   }, [])
 
-  const forNotifications = useCallback(async (platform: 'zhihu' | 'weibo') => {
+  const forNotifications = useCallback(async (platform: string) => {
+    if(!platform.startsWith('manual-')&&!LOGIN_PAGES.some(page=>page.id===platform)){throw Error('平台未登记')}
     setOpened(previous => previous.includes(platform) ? previous : [...previous, platform])
 
     for (let attempt = 0; attempt < 200; attempt++) {
@@ -52,7 +46,7 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
 
-    throw new Error(`${platform === 'weibo' ? '微博' : '知乎'}网页尚未就绪，请到「运营平台」检查登录后重试`)
+    throw new Error(`${LOGIN_PAGES.find(page=>page.id===platform)?.name || '当前平台'}网页尚未就绪，请到「运营平台」检查登录后重试`)
   }, [])
 
   const register = useCallback((platform: string, guest: Guest) => {
@@ -65,7 +59,13 @@ export function usePlatformPages(primary: Guest, owner: LoginOwner) {
     return () => { guests.current.delete(platform) }
   }, [])
 
-  const openManual = useCallback((id: string) => {
+  const openManual = useCallback((id: string,openOnly?:boolean) => {
+    if(!openOnly){
+      const guest=guests.current.get(id)
+
+      if(guest){requestLoginCheck(guest)}else{pendingChecks.current.set(id,1)}
+    }
+
     setOpened(previous => previous.includes(id) ? previous : [...previous, id])
     setActive(id)
   }, [])
@@ -127,6 +127,8 @@ export function PlatformPageTabs({ owner, active, opened, select, manualPages }:
 }
 
 interface ManualPageProps {
+  tools?: WebTools
+  monitor?: { api: Api; connection:()=>symbol|null; register:(id:string, guest:Guest)=>()=>void }
   lessonKey?: string
   owner: LoginOwner
   page: ManualPlatform
@@ -135,13 +137,28 @@ interface ManualPageProps {
   worker: string
 }
 
-export function ManualPlatformPage({ owner, page, visible, ctx, worker, lessonKey }: ManualPageProps) {
+function MonitorManualPage({monitor,guest,worker,page,ready,onStatus}:{
+ monitor:NonNullable<ManualPageProps['monitor']>;guest:Guest;worker:string;page:ManualPlatform;ready:boolean;onStatus:(status:string)=>void
+}){
+ const {api,connection,register}=monitor
+ useLoginObservation({api,connection,guest,worker,platform:page.id,origin:new URL(page.url).origin,onStatus})
+ useEffect(()=>{if(ready){return register(page.id,guest)}},[register,page.id,guest,ready])
+
+ return null
+}
+
+export function ManualPlatformPage({ monitor, tools, owner, page, visible, ctx, worker, lessonKey }: ManualPageProps) {
   const container = useRef<HTMLDivElement>(null)
   const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, new URL(page.url).origin)
 
+  const [status,setStatus]=useState('')
+
   return <PlatformPageFrame name={page.name} visible={visible}>
+    {monitor && page.url.startsWith('https://') && <MonitorManualPage guest={guest} monitor={monitor} onStatus={setStatus} page={page} ready={!loading} worker={worker}/>}
     <BrowserToolbar back={back} error={error} hide={() => $showOperationsBrowser.set(false)}
-      loading={loading} reopen={reopen} status={page.name + ' · 手动浏览'} />
+      loading={loading} login={page.url.startsWith('https://')?()=>requestLoginCheck(guest):undefined} platformName={page.name}
+      reopen={reopen} status={status || page.name + ' · 手动浏览'} />
+    {tools && <WebAssistant {...tools} guest={guest} home={page.url} site={page.id} visible={visible} />}
     {visible && page.url.startsWith('https://') && (lessonKey
       ? <SearchLesson ctx={ctx} guest={guest} key={lessonKey} owner={owner} page={page} worker={worker} />
       : <p className="px-3 py-2 text-xs text-muted-foreground" role="status">等待运营窗口就绪，仍可手动浏览。若已接管，请结束接管后再学习搜索。</p>)}
@@ -175,6 +192,7 @@ export function PlatformPageFrame({ name, visible, children }: PlatformPageFrame
 }
 
 interface PlatformLoginPageProps {
+  tools?: WebTools
   connection: () => symbol | null
   partitionOrigin?: string
   owner: LoginOwner
@@ -187,7 +205,7 @@ interface PlatformLoginPageProps {
   register: (platform: string, guest: Guest) => () => void
 }
 
-export function PlatformLoginPage({ connection, owner, platform, partitionOrigin, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
+export function PlatformLoginPage({ tools, connection, owner, platform, partitionOrigin, visible, worker, api, takeOver, release, register }: PlatformLoginPageProps) {
   const page = LOGIN_PAGES.find(p => p.id === platform)!
   const container = useRef<HTMLDivElement>(null)
   const { guest, loading, error, reopen, back } = useOperationsGuest(owner, container, page.url, partitionOrigin)
@@ -226,6 +244,7 @@ export function PlatformLoginPage({ connection, owner, platform, partitionOrigin
       status={status}
       takeOver={() => run(async () => { await takeOver(); setStatus('网页已接管，开始网页任务时会自动结束接管') })}
     />
+    {tools && <WebAssistant {...tools} guest={guest} home={page.url} site={page.id} visible={visible}/>}
     <div className="min-h-0 flex-1" ref={container} />
   </PlatformPageFrame>
 }

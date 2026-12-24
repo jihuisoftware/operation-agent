@@ -3,6 +3,7 @@ import { READINESS_MS } from './browser-timeouts'
 import { BrowserReadinessError, waitForRead } from './browser-wait'
 
 export interface SampleTarget {
+  hybrid?: boolean
   note_id: string
   account_id: string
 }
@@ -43,8 +44,31 @@ export function metricPage(target: SampleTarget) {
 
   const counts: Record<string, number> = {}
 
+  const semanticCounter = (key: string) => {
+    const label = { likes: '点赞', comments: '评论', saves: '收藏' }[key]
+
+    const matches = all('[aria-label]', root)
+      .filter(onPost)
+      .map(el =>
+        el
+          .getAttribute('aria-label')
+          ?.trim()
+          .match(/^(点赞|评论|收藏)[：:\s]+(0|[1-9]\d*)$/)
+      )
+      .filter(match => match && match[1] === label)
+
+    if (matches.length === 1 && Number.isSafeInteger(Number(matches[0]![2]))) {counts[key] = Number(matches[0]![2])}
+  }
+
   for (const [key, wrapper] of Object.entries({ likes: 'like-wrapper', comments: 'chat-wrapper', saves: 'collect-wrapper' })) {
     const nodes = all(`.${wrapper} .count`, root).filter(onPost)
+
+    if (!nodes.length && target.hybrid) {
+      semanticCounter(key)
+
+      continue
+    }
+
     const text = nodes[0]?.textContent?.trim() ?? ''
 
     if (nodes.length !== 1 || !/^(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)$/.test(text)) { continue }

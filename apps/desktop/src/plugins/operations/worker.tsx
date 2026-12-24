@@ -21,6 +21,7 @@ import { useOperationsGuest } from './use-operations-guest'
 import { usePlatformLogin } from './use-platform-login'
 import { useWebTakeover, type WebControlState } from './use-web-takeover'
 import { useWorkerDiagnostics } from './use-worker-diagnostics'
+import { WebAssistant } from './web-automation/panel'
 import { WorkerBoundary } from './worker-boundary'
 import { AccountViewHeader, currentWriter, type WriteOwner } from './workspace-browser-header'
 import { recordAction } from './workspace-notices'
@@ -204,7 +205,7 @@ function Worker({
         latest_report?: ReportNotice
         publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
       }>('/worker/poll', {
-        worker, read_protocol: 2, write_protocol: 1, operator_notices: true, notice_ack: acknowledged,
+        worker, read_protocol: 2, write_protocol: 1, web_protocol: 1, operator_notices: true, notice_ack: acknowledged,
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
@@ -351,6 +352,7 @@ function Worker({
 
 
   const failed = (reason: unknown) => setStatus(String(reason))
+  const tools = { ctx, owner: scope, worker, acquire, release }
 
   return (
     <section
@@ -381,10 +383,12 @@ function Worker({
           status={status}
           takeOver={() => void takeOver().catch(failed)}
         />
+        <WebAssistant {...tools} guest={guest} home="https://www.xiaohongshu.com/explore" site="xiaohongshu" visible={visible && pages.active === 'xiaohongshu'} />
         <div className="min-h-0 flex-1" ref={container} />
       </PlatformPageFrame>
       {pages.manualPages.filter(page => pages.opened.includes(page.id)).map(page => (
-        <ManualPlatformPage ctx={ctx} key={page.id} lessonKey={lessonKey} owner={scope} page={page}
+        <ManualPlatformPage ctx={ctx} key={page.id+(pages.generations[page.id]??0)} lessonKey={lessonKey}
+          monitor={{api:loginApi, connection,register:pages.register}} owner={scope} page={page} tools={tools}
           visible={visible && pages.active === page.id} worker={worker} />
       ))}
       {pages.opened.filter(platform => platform !== 'xiaohongshu' && !platform.startsWith('manual-')).map(platform => <PlatformLoginPage
@@ -397,6 +401,7 @@ function Worker({
         register={pages.register}
         release={release}
         takeOver={takeOver}
+        tools={tools}
         visible={visible && pages.active === platform}
         worker={worker}
       />)}

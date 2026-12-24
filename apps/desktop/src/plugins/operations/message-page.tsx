@@ -7,7 +7,8 @@ import { type BatchOperation, MessageBatchActions } from './message-batch-action
 import { type FlowState, MessageReview, type Proposal, reviewStates, type ReviewSteps } from './message-review'
 import { type Observation, ObservationList, PhoneObservations, PhoneReply, type PhoneReplyOffer, type PhoneReplyRequest, recordPhoneReply } from './phone-observations'
 import { PlatformAppIcon } from './platform-app-icon'
-import { type Platform, platformIds, platforms, usePullPlatforms } from './pull-platforms'
+import { PullMenu } from './pull-menu'
+import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-platforms'
 import { SourcePagination } from './source-pagination'
 import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
@@ -60,7 +61,7 @@ function MessageStatusTabs({ platform, state, disabled, select }: {
   disabled: boolean
   select: (value: string) => void
 }) {
-  if (platform === 'weibo') {return null}
+  if (intakeOnly(platform)) {return null}
 
   return <nav aria-label="消息状态" className="flex flex-wrap gap-2">
     {statusTabs.map(([value, label]) => (
@@ -83,6 +84,7 @@ interface Message {
   flow_state?: FlowState | null
   proposal?: Proposal
   platform?: Platform
+  platform_name?:string
   read_only?: boolean
   owner_topic?: string
   id: string
@@ -116,7 +118,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const platform = params.get('platform') || ''
 
   const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
-    state = platform === 'weibo' ? '' : statusFilter(params.get('state')),
+    state = intakeOnly(platform) ? '' : statusFilter(params.get('state')),
     selected = params.get('record') || ''
 
   const pageNumber = params.get('page') || '1'
@@ -125,7 +127,8 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [revision, setRevision] = useState(0)
   const [batch, setBatch] = useState<BatchOperation | null>(null)
   const [syncing, setSyncing] = useState(false)
-  const { selected: pullPlatforms, toggle: togglePlatform, saving, error: saveError, localOnly } = usePullPlatforms(ctx)
+  const selection=usePullPlatforms(ctx)
+  const { selected: pullPlatforms, saving, error: saveError, localOnly, pages } = selection
   const [notice, setNotice] = useState('')
   const refresh = () => setRevision(n => n + 1)
 
@@ -137,18 +140,19 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       const results: string[] = []
 
       for (const id of pullPlatforms) {
-        if (id === 'weibo') { setNotice([...results, '正在读取内嵌微博页的通知…'].join('；')) }
+        const name=pages.find(p=>p.id===id)?.name ?? '该平台'
+        setNotice([...results,'正在读取内嵌'+name+'页的通知…'].join('；'))
 
         try {
           const counts = await ctx.rest<Record<string, number | string>>('/messages/sync-notifications', {
             method: 'POST', body: { platform: id }, timeoutMs: 420000
           })
 
-          results.push(platforms[id] + ' · ' + Object.entries(sources).filter(([key])=>counts[key]!==undefined).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
+          results.push(name + ' · ' + Object.entries(sources).filter(([key])=>counts[key]!==undefined).map(([key, label]) => label + ' ' + counts[key] + ' 条').join(' · '))
 
           if (counts.warning) {results.push(String(counts.warning))}
         } catch (reason) {
-          results.push(platforms[id] + '接收失败 · ' + receiveError(reason))
+          results.push(name + '接收失败 · ' + receiveError(reason))
         }
 
         setNotice(results.join('；'))
@@ -165,7 +169,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
 
       if (key !== 'record') {next.delete('record')}
 
-      if (key === 'platform' && value === 'weibo') {next.delete('state')}
+      if (key === 'platform' && intakeOnly(value)) {next.delete('state')}
       next.delete('before')
 
       if (key !== 'record' && key !== 'page') {next.delete('page')}
@@ -214,7 +218,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           平台{' '}
           <select disabled={!!batch} onChange={e => navigate('platform', e.target.value)} value={platform}>
             <option value="">全部</option>
-            {platformIds.map(id => <option key={id} value={id}>{platforms[id]}</option>)}
+            {pages.map(page => <option key={page.id} value={page.id}>{page.name}</option>)}
           </select>
         </label>
         <label>
@@ -226,21 +230,9 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
         </label>
         <div className="inline-flex items-center gap-0.5">
           <Button className="rounded-r-none" disabled={!!batch || saving || syncing || !pullPlatforms.length} onClick={() => void receive()} size="sm">{syncing ? '正在接收…' : '接收平台通知'}</Button>
-          <details className="relative">
-            <Button asChild className="rounded-l-none" size="icon-xs">
-              <summary aria-label="选择拉取平台" className="list-none [&::-webkit-details-marker]:hidden" title="选择拉取平台">
-                <span aria-hidden="true" className="h-2 w-3 bg-white [clip-path:polygon(0_0,100%_0,50%_100%)]" />
-              </summary>
-            </Button>
-            <fieldset aria-label="拉取平台" className="absolute right-0 z-10 min-w-max space-y-2 rounded border bg-background p-3 shadow" disabled={syncing}>
-              {platformIds.map(id => <label className="flex items-center gap-2" key={id}>
-                <input checked={pullPlatforms.includes(id)} onChange={event => togglePlatform(id, event.currentTarget.checked)} type="checkbox" />
-                {platforms[id]}
-              </label>)}
-            </fieldset>
-          </details>
+          <PullMenu busy={syncing} selection={selection}/>
         </div>
-        {platform !== 'weibo' && <MessageBatchActions
+        {!intakeOnly(platform) && <MessageBatchActions
           busy={batch}
           complete={(operation, count) => {
             if (operation === 'generate' && count > 0) {navigate('state', 'flow_review')}
@@ -296,7 +288,7 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
         >
           <span className="inline-flex items-center gap-1.5 align-middle text-sm font-medium">
             <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
-            <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
+            <span className={row.platform?.startsWith('manual-')?'':'sr-only'}>{row.platform_name||platforms[row.platform || 'xiaohongshu']||'自定义平台'}</span>
             {sources[row.kind] || '历史通知'}{messageStatus(row) && ' · ' + messageStatus(row)}
           </span>
           {row.platform_time && <span className="ml-3 text-xs text-muted-foreground">{row.platform_time}</span>}
@@ -327,7 +319,7 @@ function messageStatus(row: Message) {
 
   if (row.state === 'phone_returned') {return '手机已交还'}
 
-  if (row.platform === 'weibo') {return '仅接收'}
+  if (intakeOnly(row.platform)) {return '仅接收'}
 
   if (row.kind === 'reaction') {return ''}
 
@@ -363,7 +355,7 @@ function MessageHeader({row,embedded}: {row:Message;embedded?:boolean}) {
             <>
               <h3 className="flex items-center gap-1.5 font-medium">
                 <PlatformAppIcon compact platform={row.platform || 'xiaohongshu'} />
-                <span className="sr-only">{platforms[row.platform || 'xiaohongshu']}</span>
+                <span className={row.platform?.startsWith('manual-')?'':'sr-only'}>{row.platform_name||platforms[row.platform || 'xiaohongshu']||'自定义平台'}</span>
                 {statusPrefix(row)}{row.account || '历史账号未知'}
               </h3>
               {row.platform_time && <p className="text-xs text-muted-foreground">{row.platform_time}</p>}
@@ -388,7 +380,7 @@ function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsP
       <p className="text-xs text-muted-foreground">迁移核对编号 · {row.id.slice(0, 16)}</p>}
     {row.phone_reply && !row.read_only && <PhoneReply account={row.account} busy={busy}
       confirm={request => void change(request)} key={row.phone_reply.review} offer={row.phone_reply} refresh={refresh} text={row.text}/>}
-    {row.platform!=='weibo' && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
+    {!intakeOnly(row.platform) && row.kind==='reply' && !row.read_only && <ThreadNote ctx={ctx} id={row.id} key={row.account+row.id}/>}
     {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
     {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
       <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}

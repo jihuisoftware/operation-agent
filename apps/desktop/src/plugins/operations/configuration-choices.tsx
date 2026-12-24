@@ -18,10 +18,11 @@ interface ChoiceFieldProps {
   max?: number
   allowCustom?: boolean
   allowEmpty?: boolean
+  unsetLabel?: string
 }
 
 /** Saved values outside the presets remain editable; rendering never applies a default. */
-export function ChoiceField({ label, value, options, onChange, placeholder, type = 'text', max, allowCustom = true, allowEmpty = type !== 'number' }: ChoiceFieldProps) {
+export function ChoiceField({ label, value, options, onChange, placeholder, type = 'text', max, unsetLabel, allowCustom = true, allowEmpty = type !== 'number' }: ChoiceFieldProps) {
   const id = useId()
   const [custom, setCustom] = useState(false)
   const isCustom = allowCustom && (custom || (!!value && !options.some(option => option.value === value)))
@@ -32,8 +33,8 @@ export function ChoiceField({ label, value, options, onChange, placeholder, type
       setCustom(next === '__custom__')
 
       if (next !== '__custom__') { onChange(next === '__empty__' ? '' : next) }
-    }} value={isCustom ? '__custom__' : value || '__empty__'}>
-      <SelectTrigger id={id}><SelectValue /></SelectTrigger>
+    }} value={isCustom ? '__custom__' : value || (unsetLabel ? '' : '__empty__')}>
+      <SelectTrigger id={id}><SelectValue placeholder={unsetLabel} /></SelectTrigger>
       <SelectContent>
         {allowEmpty && <SelectItem value="__empty__">请选择</SelectItem>}
         {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}

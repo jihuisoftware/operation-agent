@@ -76,12 +76,49 @@ export async function executeReviewed(
     await execution.logLoginCheck?.('before', 'logged_in')
     const source = payload.source as 'reply' | 'follow'
 
-    if (zhihu) {
-      await wait(() => run('(' + zhihuTab.toString() + ')(' + JSON.stringify(zhihuSources[source]) + ',true)'))
-    } else {
-      await waitForNotifications(source, run, execution, sleep)
+    const protectTab = async () => {
+      await check()
+
+      if ((await run<string>(identity + '()')) !== payload.account_id) {throw Error('通知账号已变化')}
     }
 
+    const openSource = async () => {
+      if (zhihu) {
+        let scans = 0
+        await wait(async () => {
+          const alias = execution.strategy?.alias(source)
+
+          const ready = await run<boolean>(
+            '(' +
+              zhihuTab.toString() +
+              ')(' +
+              JSON.stringify(zhihuSources[source]) +
+              ',' +
+              !alias +
+              ',' +
+              JSON.stringify(alias || '') +
+              ')'
+          )
+
+          if (!ready && execution.strategy && ++scans === 4)
+            {await execution.strategy.recover(source, 'tabs', payload.account_id, protectTab)}
+
+          return ready
+        })
+
+        if (execution.strategy?.alias(source)) {
+          await protectTab()
+          await execution.strategy.verify(source, true)
+        }
+      } else {
+        await waitForNotifications(source, run, execution, sleep, READINESS_MS, {
+          identity: payload.account_id,
+          check: protectTab
+        })
+      }
+    }
+
+    await openSource()
     const target = reviewTarget(payload, source)
 
     const step = (action: ReviewAction, phase: ReviewPhase) =>

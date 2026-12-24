@@ -21,7 +21,7 @@ def observe(store, body):
 
     platform, worker = body.get("platform"), body.get("worker")
     state, account = body.get("state"), body.get("account_id", "")
-    if platform not in {p[0] for p in PLATFORMS} or state not in STATES:
+    if not isinstance(platform, str) or state not in STATES:
         raise ValueError("未知平台或登录状态")
     if not isinstance(worker, str) or not 1 <= len(worker) <= 128:
         raise ValueError("执行窗口标识无效")
@@ -35,6 +35,8 @@ def observe(store, body):
     now = time.time()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if platform not in {p[0] for p in PLATFORMS} and platform not in manual_sites(store, db):
+            raise ValueError("未知平台或已移除的网页")
         if not connected(db, worker):
             raise ValueError("执行窗口离线，请重新连接后检查")
         source = "运营平台 · 手动检查" if body.get("manual") else "运营平台 · 自动检查"
@@ -54,12 +56,27 @@ def observe(store, body):
     return {"ok": True}
 
 
+def manual_sites(store, db):
+    from .manual_platforms import pages
+    from .web_control import scope_account
+    from urllib.parse import urlsplit
+
+    if not store.workspace:
+        return {}
+    saved = pages(db, scope_account(store, db), "directory.")
+    return {p["id"]: p for p in saved if not p.get("needs_home_confirmation")
+            and p["url"].startswith("https://")
+            and urlsplit(p["url"]).hostname not in {"weibo.com", "www.weibo.com"}}
+
+
 def catalog(store, worker=None):
     _, policy = store.policy()
     with store.connection() as db:
         online = connected(db, worker)
         rows = []
-        for platform, name, url in PLATFORMS:
+        sites = manual_sites(store, db)
+        custom = []
+        for platform, name, url in (*PLATFORMS, *((p["id"], p["name"], "") for p in sites.values())):
             record = db.execute("SELECT * FROM platform_logins WHERE platform=? ORDER BY checked DESC, rowid DESC LIMIT 1",
                                 (platform,)).fetchone()
             evidence = db.execute("SELECT * FROM platform_login_evidence WHERE platform=? ORDER BY checked DESC, rowid DESC LIMIT 1",
@@ -71,8 +88,9 @@ def catalog(store, worker=None):
                 if shared:
                     record, evidence = json.loads(shared['record']), json.loads(shared['evidence']) if shared['evidence'] else None
             from .platform_discovery import capabilities
-            rows.append({**_row(platform, name, url, record, evidence, worker, policy), "capabilities":capabilities(platform)})
-    return {"platforms": rows, "worker_online": online}
+            target = custom if platform in sites else rows
+            target.append({**_row(platform, name, url, record, evidence, worker, policy), "capabilities": capabilities(platform)})
+    return {"platforms": rows, "worker_online": online, **({"manual_platforms": custom} if custom else {})}
 
 
 def _row(platform, name, url, record, evidence, worker, policy):

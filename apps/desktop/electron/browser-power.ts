@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, powerMonitor, webContents, type WebContents } f
 
 import { createBrowserPowerJournal } from './browser-power-journal'
 import type { BrowserPowerEntry, BrowserPowerOwner } from './browser-power-types'
+import { accessibleControls } from './operations-accessibility'
 
 let journal: ReturnType<typeof createBrowserPowerJournal> | undefined
 const owners = new Map<string, number>()
@@ -36,6 +37,15 @@ export function installBrowserPower(file: string, onWork: () => void) {
     const { entries: _entries, ...state } = journal!.state()
 
     for (const win of BrowserWindow.getAllWindows()) { win.webContents.send('hermes:browser-power', state) }
+  })
+  ipcMain.handle('hermes:operations:ax', (event, id: number, url: string) => {
+    trusted(event.sender)
+
+    if (event.senderFrame !== event.sender.mainFrame || !Number.isSafeInteger(id) || typeof url !== 'string') {
+      throw new Error('网页观察请求无效')
+    }
+
+    return accessibleControls(event.sender, webContents.fromId(id), url)
   })
   ipcMain.handle('hermes:browser-power:state', (event, value) => { trusted(event.sender);
 

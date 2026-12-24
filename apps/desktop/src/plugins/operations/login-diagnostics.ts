@@ -46,6 +46,8 @@ export function recordWorkerState(event: 'WORKER_STARTED' | 'WORKER_STOPPED' | '
 }
 
 export function diagnosticPlatform(command: BrowserCommand) {
+  if (command.payload.readonly_inventory === 'site_notifications') {return String(command.payload.platform)}
+
   if (command.payload.readonly_inventory === 'weibo_notifications') { return 'weibo' }
 
   return command.payload.readonly_inventory === 'zhihu_notifications' || command.payload.platform === 'zhihu'

@@ -23,11 +23,13 @@ export interface PlatformLogin {
   reason: string
 }
 export interface PlatformLogins {
+  manual_platforms?: PlatformLogin[]
   platforms: PlatformLogin[]
   worker_online: boolean
 }
 export interface LoginRequest {
   openOnly?: boolean
+  showAssistant?:boolean
   owner: LoginOwner
   platform: string
   url: string
@@ -38,6 +40,7 @@ export interface LoginOwner extends CronBlueprintOwner { account_id?: string }
 export const $loginWorkers = atom<Record<string, string>>({})
 
 export function loginOwnerKey(owner: LoginOwner) { return JSON.stringify([owner.connectionId, owner.profile || 'default', owner.account_id || '']) }
+export const $assistantRequest=atom<LoginRequest|null>(null)
 export const $loginRequest = atom<LoginRequest | null>(null)
 export const $loginStatusRevision = atom(0)
 export const $loginNavigation = atom<string | null>(null)

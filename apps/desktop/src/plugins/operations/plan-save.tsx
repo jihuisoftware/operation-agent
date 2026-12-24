@@ -14,7 +14,9 @@ const fields: Record<string, string> = {
   style: '内容风格',
   brand: '品牌',
   modules: '功能选择',
-  publish_method: '发布方式',
+  publish_method: '网页操作方式',
+  web_visual_fallback: '允许发布页截图辅助',
+  web_visual_controls:'允许后台通知和评论截图辅助',
   allowed: '动作开关',
   limits: '每日额度',
   work_start: '运营开始时间',
@@ -36,6 +38,9 @@ const fields: Record<string, string> = {
 }
 
 function formatChange(field: string, value: unknown) {
+  if (field === 'publish_method') {
+    return value === 'hybrid' ? '混合模式' : value === 'computer_use' ? '旧版视觉发布' : '普通模式'
+  }
   if (field === 'model_tokens') {
     if (value === null) {
       return '不限 Token'
@@ -62,6 +67,7 @@ function formatChange(field: string, value: unknown) {
         .join('、') || '全部关闭'
     )
   }
+
   return JSON.stringify(value, null, 2)
 }
 
@@ -96,7 +102,7 @@ export function PlanSave({ pending, canSaveSettings, confirm, preview, busy, not
             .filter(
               c =>
                 replacesSavedValue(c) ||
-                ['modules', 'allowed', 'receive', 'manual_confirmation', 'receive_reactions'].includes(c.field)
+                ['modules', 'allowed', 'receive', 'manual_confirmation', 'receive_reactions','web_visual_fallback','web_visual_controls','publish_method'].includes(c.field)
             )
             .map(c => (
               <details key={c.field}>

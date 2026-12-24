@@ -7,7 +7,9 @@ import { BACKEND_MS } from './browser-timeouts'
 import { createBrowserTrace } from './browser-trace'
 import { resolveCommandIntent } from './command-intent'
 import { executeReviewed } from './reviewed-notification'
+import { receiveSite } from './site-notifications'
 import type { Api, BrowserCommand, Guest } from './types'
+import { strategyFor } from './web-automation/engine'
 import { receiveWeibo } from './weibo-notifications'
 import { receiveZhihu } from './zhihu-notifications'
 
@@ -21,6 +23,14 @@ export function notificationPage(command: BrowserCommand) {
   if (command.kind !== 'account') { return }
 
   switch (command.payload.readonly_inventory) {
+    case 'site_notifications': {
+      const site=command.payload.platform
+
+      if(typeof site!=='string'||!/^(?:bilibili|wechat|douyin|manual-[a-f0-9]{32})$/.test(site)){throw Error('未登记的通知平台')}
+
+      return site
+    }
+
     case 'weibo_notifications': return 'weibo'
 
     case 'zhihu_notifications': return 'zhihu'
@@ -42,6 +52,7 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
   }
 
   const context = new BrowserExecution(command, guest)
+  context.strategy = strategyFor(command, context, api, worker)
 
   context.logLoginCheck = async (stage, state, signal) => {
     context.assert()
@@ -91,8 +102,12 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
 
     const platform = notificationPage(command)
 
+    if (command.payload.readonly_inventory==='site_notifications'){
+      return receiveSite(command,guest,api,context,sleep,worker)
+    }
+
     if (platform) {
-      const receive = { zhihu: receiveZhihu, weibo: receiveWeibo }[platform]
+      const receive = platform==='zhihu'?receiveZhihu:receiveWeibo
 
       return receive(command, guest, api, context, sleep)
     }

@@ -464,9 +464,10 @@ class Store:
                        (identity, action_id, kind, encoded(payload), time.time() + 120))
         return identity
 
-    def claim(self, worker, busy=False, *, takeover=None, wake_only=False, read_endpoint=None, turn=None):
+    def claim(self, worker, busy=False, *, takeover=None, wake_only=False, read_endpoint=None, turn=None, web_protocol=None):
         from .execution.claim import claim
-        return claim(self, worker, busy, takeover=takeover, wake_only=wake_only, read_endpoint=read_endpoint, turn=turn)
+        return claim(self, worker, busy, takeover=takeover, wake_only=wake_only,
+                     read_endpoint=read_endpoint, turn=turn, web_protocol=web_protocol)
 
     def _expire(self, db):
         if not db.execute("SELECT 1 FROM commands WHERE state IN ('queued','running') AND expires<? LIMIT 1", (time.time(),)).fetchone():
@@ -526,6 +527,8 @@ class Store:
             if json.loads(row['payload']).get('wake_probe'):
                 result.setdefault('wake_checked_at', time.time())
             db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), identity))
+            from .web_activity import finish
+            finish(db, identity)
             if row['kind'] == 'message_review':
                 # A lost approval must be reconciled before dropping its lease evidence.
                 from .message_review import accept_receipt

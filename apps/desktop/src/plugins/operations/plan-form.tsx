@@ -111,15 +111,51 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
       <ChoiceField
         allowCustom={false}
         allowEmpty={false}
-        label="发布方式"
-        onChange={value => change({ ...policy, publish_method: value as Policy['publish_method'] })}
-        options={[{ value: 'normal', label: '普通发布' }, { value: 'computer_use', label: 'computer_use 发布' }]}
-        value={policy.publish_method ?? 'normal'}
+        label="网页操作方式"
+        onChange={value =>
+          change({ ...policy, publish_method: value as Policy['publish_method'], web_visual_fallback: false, web_visual_controls:false })
+        }
+        options={[
+          { value: 'normal', label: '普通模式' },
+          { value: 'hybrid', label: '混合模式' }
+        ]}
+        unsetLabel="保留旧版视觉发布，点此切换"
+        value={policy.publish_method === 'computer_use' ? '' : (policy.publish_method ?? 'normal')}
       />
-      {policy.publish_method === 'computer_use' && (
-        <p className="text-xs text-muted-foreground">每步将当前发布页截图发送给已配置的视觉模型，由模型选择操作和位置。上传和填写使用已审核稿件。</p>
+      {policy.publish_method === 'computer_use' ? (
+        <p className="text-sm text-muted-foreground" role="status">
+          此计划仍使用旧版视觉发布，仅小红书发稿使用截图。选择并保存新方式后迁移。
+        </p>
+      ) : policy.publish_method === 'hybrid' ? (
+        <div className="space-y-2 text-sm">
+          <p className="text-muted-foreground">
+            当前主题的各平台优先使用本地规则和已学经验。必要时向已配置的模型发送控件摘要，计入模型预算。原有审批和平台权限不变。
+          </p>
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={policy.web_visual_controls === true}
+              onCheckedChange={v => change({ ...policy, web_visual_controls: v === true })}
+            />
+            允许后台通知、评论入口在结构分析失败后发送网页截图给视觉模型。截图可能包含账号和通知内容。
+          </label>
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={policy.web_visual_fallback === true}
+              onCheckedChange={v => change({ ...policy, web_visual_fallback: v === true })}
+            />
+            允许小红书发布页在本地定位失败时发送截图给视觉模型
+          </label>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">当前主题的各平台沿用原有网页脚本，不为网页定位调用模型。</p>
       )}
-      <label className="flex items-center gap-2"><Checkbox checked={Boolean(policy.manual_confirmation)} onCheckedChange={v=>change({...policy,manual_confirmation:v===true})}/>稿件与评论逐项人工确认</label>
+      <label className="flex items-center gap-2">
+        <Checkbox
+          checked={Boolean(policy.manual_confirmation)}
+          onCheckedChange={v => change({ ...policy, manual_confirmation: v === true })}
+        />
+        稿件与评论逐项人工确认
+      </label>
       <ModuleFields onChange={change} policy={policy} />
       {['publish', 'comments', 'dm', 'follow'].some(name => policy.modules[name]) && (
         <AccountSelection onChange={change} policy={policy} />
@@ -129,7 +165,8 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         {Object.entries(actionLabels)
           .filter(
             ([action]) =>
-              !['source','publish','reply','dm','follow'].includes(action) && policy.modules[action === 'comment' ? 'comments' : action]
+              !['source', 'publish', 'reply', 'dm', 'follow'].includes(action) &&
+              policy.modules[action === 'comment' ? 'comments' : action]
           )
           .map(([action, label]) => (
             <label className="flex items-center gap-2" key={action}>
@@ -144,7 +181,9 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
           ))}
       </div>
       {policy.modules.dm && <ListField field="knowledge" label="已确认回复知识" onChange={change} policy={policy} />}
-      {policy.modules.follow && <ListField field="follow_terms" label="回关匹配条件" onChange={change} policy={policy} />}
+      {policy.modules.follow && (
+        <ListField field="follow_terms" label="回关匹配条件" onChange={change} policy={policy} />
+      )}
     </>
   )
 }
@@ -191,6 +230,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
         </label>}
         {platforms.includes('weibo') && <p className="w-full text-sm">微博仅支持在「消息处理」手动接收通知，请先到「运营平台」登录微博。</p>}
         <p className="w-full text-sm">平台关闭后，历史通知也会停止自动处理。小红书私信单独授权。</p>
+        <p className="w-full text-sm">其他已登录平台可在「用户互动 → 接收平台通知」勾选并手动收件，沿用下方的通知来源设置。</p>
       </fieldset>}
       {permissions
         .filter(({ kind }) => policy.modules[actionModules[kind]])

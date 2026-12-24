@@ -136,3 +136,44 @@ def test_confirming_the_home_keeps_learned_steps_but_cannot_resume_an_old_reques
     with directory.connection() as db:
         assert not db.execute("SELECT 1 FROM account_leases").fetchone()
     assert articles.search(call)["search"]
+
+
+def test_manual_web_assistant_learns_only_on_current_site(directory_api, monkeypatch):
+    from plugins.operations import model
+    client, path, directory, owner = directory_api
+    store = directory.store()
+    version, policy = store.policy()
+    version = store.configure(dict(policy, publish_method="hybrid"), version)
+    scope = {"business_id": owner["business_id"], "topic_id": store.scope["id"]}
+    page = client.post(path, params=scope, json={
+        **owner, "action": "add_platform", "name": "比赛站", "url": "https://events.example/",
+    }).json()["manual_platforms"][0]
+    base = "/api/plugins/operations/worker/"
+    binding = {"site": page["id"], "worker": "desktop", "version": version}
+    assert client.post(base + "web-check", params=scope, json=binding).status_code == 400
+    assert client.post(base + "takeover-if-idle", params=scope,
+                       json={"worker": "desktop", "active": True}).json()["held"]
+    lease = client.post(base + "web-check", params=scope, json=binding).json()
+    assert "generation" in lease
+    body = {**binding, **lease, "request": "first", "key": "c"*64, "task": "activity",
+            "ask": True, "choices": [{"role": "link", "name": "赛程", "key": "d"*64}]}
+    calls = []
+
+    def suggest(*args, **kwargs):
+        calls.append(args[-1])
+        return {"index": 0}
+
+    monkeypatch.setattr(model, "generate", suggest)
+    first = client.post(base + "web-resolve", params=scope, json=body).json()
+    assert first["method"] == "model"
+    proof = {**binding, **lease, "task": "activity", "ticket": first["ticket"], "ok": True}
+    assert client.post(base + "web-observe", params=scope, json=proof).json()["saved"]
+    warm = client.post(base + "web-resolve", params=scope, json={**body, "request": "next"}).json()
+    assert warm["method"] == "memory" and len(calls) == 1
+    assert client.post(path, params=scope, json={
+        **owner, "action": "remove_platform", "id": page["id"],
+    }).status_code == 200
+    assert client.post(base + "web-check", params=scope, json=binding).status_code == 400
+    assert client.post(base + "web-observe", params=scope, json={
+        **proof, "ticket": warm["ticket"],
+    }).status_code == 400

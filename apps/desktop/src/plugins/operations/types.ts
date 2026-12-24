@@ -9,7 +9,9 @@ export interface Policy {
   topic: string
   audience: string
   goal: string
-  publish_method?: 'normal' | 'computer_use'
+  publish_method?: 'normal' | 'hybrid' | 'computer_use'
+  web_visual_fallback?: boolean
+  web_visual_controls?: boolean
   image_mode?: 'magazine' | 'basic' | 'designer'
   designer_style?: string
   designer_daily_limit?: number
@@ -26,7 +28,7 @@ export interface Policy {
   keywords: string[]
   knowledge: string[]
   follow_terms: string[]
-  notification_platforms?: ('xiaohongshu'|'zhihu'|'weibo')[]
+  notification_platforms?: ('xiaohongshu' | 'zhihu' | 'weibo')[]
   receive_reactions?: boolean
   receive?: { reply: boolean; dm: boolean; follow?: boolean } | null
   allowed: Record<string, boolean>
@@ -90,6 +92,7 @@ export interface WriteAttempt extends ReadAttempt {
 }
 
 export interface BrowserCommand {
+  web_method?: 'hybrid'
   comment_protocol?: 1
   write_attempt?: WriteAttempt
   read_attempt?: ReadAttempt

@@ -30,6 +30,10 @@ def reserve_call(store, policy, day, *, manual=False, role=None):
         from .model_budget_ledger import reserve
         budget_id = uuid.uuid4().hex
         reserve(store, db, persisted, budget_id, exempt)
+        if getattr(store, 'web_operation', None):
+            from .web_activity import record_budget
+            record_budget(db, budget_id, store.web_operation)
+            store.web_operation = None
         if not exempt:
             charge(store, db, day, 'model')
         db.execute("INSERT INTO events(at,kind,data) VALUES (?,'model_call',?)",

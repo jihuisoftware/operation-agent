@@ -29,8 +29,9 @@ def slot_for(store, db):
     return ""
 
 
-def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None, notification_check=None):
-    if platform in ("zhihu", "weibo"):
+def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu", dm_version=None, notification_check=None,
+               site_version=None):
+    if platform != "xiaohongshu":
         kind = platform + ":" + kind
     initialize(store)
     from .run_scope import annotate
@@ -49,8 +50,8 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
             registered = db.execute("SELECT identity FROM directory.accounts WHERE id=?", (slot,)).fetchone()
             if slot != store.scope["account"] or (platform == "xiaohongshu" and registered and registered[0] and registered[0] != account):
                 raise ValueError("业务关联账号或实际登录账号已变化，请刷新")
-            if platform in ("zhihu", "weibo"):
-                _notification_identity(db, platform, slot, account)
+            if platform != "xiaohongshu":
+                _verify_platform(store, db, platform, slot, account, site_version, auto)
         if kind == "reply":
             from .reply_variants import resolve
 
@@ -213,12 +214,22 @@ def projection(store):
     )
 
 
+def _verify_platform(store, db, platform, slot, account, version, auto):
+    if platform not in ("zhihu", "weibo"):
+        from .site_notifications import verify
+        if auto or version is None:
+            raise ValueError("网页收件需要用户选择和当前计划版本")
+        verify(store, db, platform, version, account)
+    _notification_identity(db, platform, slot, account)
+
+
 def _notification_identity(db, platform, slot, account):
     key = f"notification-identity:{platform}:{slot}"
-    if platform == "weibo":
+    if platform != "zhihu":
         previous = db.execute("SELECT data FROM directory.preferences WHERE id=?", (key,)).fetchone()
         if previous and previous[0] != account:
-            raise ValueError("微博登录账号与当前业务上次收件账号不一致，请切回原账号")
+            label = "微博" if platform == "weibo" else "平台"
+            raise ValueError(label + "登录账号与当前业务上次收件账号不一致，请切回原账号")
     db.execute("INSERT OR REPLACE INTO directory.preferences VALUES (?,?)", (key, account))
 
 
@@ -249,7 +260,8 @@ def filters(kind, state, platform=""):
     from .message_review import DISPLAY, STAGES
     if kind not in ("", *KINDS, "reaction") or state not in ("", "attention", *STATES, *("flow_" + s for s in STAGES)):
         raise ValueError("消息筛选无效")
-    if platform not in ("", "xiaohongshu", "zhihu", "weibo"):
+    from .site_notifications import site_id
+    if platform not in ("", "xiaohongshu", "zhihu", "weibo") and not site_id(platform):
         raise ValueError("消息平台无效")
     where, args = [], []
     if platform == "xiaohongshu":
@@ -258,8 +270,8 @@ def filters(kind, state, platform=""):
         where.append("kind LIKE ?")
         args.append(platform + ":%")
     if kind:
-        where.append("kind IN (?,?,?)")
-        args.extend((kind, "zhihu:" + kind, "weibo:" + kind))
+        where.append("substr(kind,instr(kind,':')+1)=?")
+        args.append(kind)
     if state.startswith("flow_"):
         where.append("(" + DISPLAY + ")=?")
         args.append(state[5:])
@@ -285,7 +297,7 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
         return transfers(store, kind, before, platform, notifications_only=account_view, page=page)
     source, args = (account_query if account_view else query)(store, kind, state, platform)
     if account_view:
-        source += " AND kind IN ('reply','follow','reaction','zhihu:reply','zhihu:follow','zhihu:reaction','weibo:reply','weibo:follow','weibo:reaction')"
+        source += " AND substr(kind,instr(kind,':')+1) IN ('reply','follow','reaction')"
     with store.connection() as db:
         db.execute("BEGIN")
         rows, info = listing_page(db, source, args, before, page)
@@ -331,7 +343,10 @@ def present(row, detailed=False):
         revision=f"{row['revision']}:{row['delivery'] or ''}",
     )
     from .message_review import display_state, review_record, retry_available, HANDOVER
-    result["flow_state"] = None if platform == "weibo" else display_state(result["kind"], row["state"], row["action_id"])
+    if source and platform != "zhihu":
+        result.update(flow_state=None, platform_name=item.get("platform_name", ""))
+    else:
+        result["flow_state"] = display_state(result["kind"], row["state"], row["action_id"])
     if "phone_recheck" in row.keys() and row["phone_recheck"]:
         result["phone_recheck"] = True
         result["flow_state"] = "verify"
