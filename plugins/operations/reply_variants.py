@@ -8,6 +8,7 @@ from .policy import now_iso
 
 # XHS renders stickers as [名字R] text or an image with no textContent.
 _STICKER = re.compile(r"\[[\u4e00-\u9fff]{1,10}R\]$")
+_EXACT_TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?")
 _PENDING = {"auto", "manual", "review_generate", "review_pending"}
 
 
@@ -22,12 +23,14 @@ def signature(item):
     if not isinstance(fields, list) or len(fields) != 5 or not all(isinstance(v, str) for v in fields):
         return None
     user, note, hint, content, quote = fields
-    if not user or user != item.get("sender_id") or not hint or not quote:
+    if not user or user != item.get("sender_id") or not hint:
+        return None
+    if not quote and (hint != "评论了你的笔记" or note != (item.get("note_id") or "")):
         return None
     if not isinstance(item.get("content"), str) or not isinstance(item.get("text"), str):
         return None
     base = _STICKER.sub("", content).rstrip()
-    if not base or (not note and not item.get("platform_time")):
+    if not base or (quote and not note and not item.get("platform_time")):
         return None
     return user, note, hint, base, quote
 
@@ -38,7 +41,13 @@ def compatible(first, second):
         return False
     if bool(_STICKER.search(first["content"])) == bool(_STICKER.search(second["content"])):
         return False
-    times = [(item.get("platform_time") or "").removeprefix("约 ") for item in (first, second)]
+    # An unquoted comment can lack both the note ID and the platform comment ID.
+    # Require a precise clock for a new match, even if a later visit only shows the date.
+    _, note, _, _, quote = json.loads(first["notification_key"])
+    clocks = [item.get("platform_time") or "" for item in (first, second)]
+    if not quote and not note:
+        return clocks[0] == clocks[1] and bool(_EXACT_TIME.fullmatch(clocks[0]))
+    times = [clock.removeprefix("约 ") for clock in clocks]
     return not all(times) or times[0] == times[1]
 
 
@@ -100,7 +109,7 @@ def find_match(candidates, item, batch_size):
 
 
 def migrate(db, shared):
-    db.execute("CREATE INDEX inbound_reply_sender ON inbound_messages(slot,account,json_extract(item,'$.sender_id')) "
+    db.execute("CREATE INDEX IF NOT EXISTS inbound_reply_sender ON inbound_messages(slot,account,json_extract(item,'$.sender_id')) "
                "WHERE kind='reply'")
     merge_existing(db, shared)
 
