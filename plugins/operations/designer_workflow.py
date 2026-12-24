@@ -4,6 +4,7 @@ import logging
 from types import SimpleNamespace
 
 from . import designer_jobs as jobs, designer_render as engine
+from .model_errors import ModelOutputError, TECHNICAL_ERRORS
 from .policy import local_day, now_iso
 from .store import encoded
 
@@ -64,9 +65,17 @@ def previous_previews(store, job):
     return {asset: json.loads(design) for asset, design in rows}
 
 
-def article_images(draft):
+def unrelated_images(draft, feedback):
     images = draft.get('asset_ids', [])
-    return images if draft.get('cover_origin') == 'article_image' else images[1:]
+    pages = (feedback or {}).get('unrelated_pages') or []
+    return {images[p - 1] for p in pages if type(p) is int and 1 <= p <= len(images)}
+
+
+def article_images(draft, feedback=None):
+    images = draft.get('asset_ids', [])
+    body = images if draft.get('cover_origin') == 'article_image' else images[1:]
+    excluded = unrelated_images(draft, feedback)
+    return [key for key in body if key not in excluded]
 
 
 def design_cover(store, job):
@@ -76,7 +85,8 @@ def design_cover(store, job):
     policy = store.policy()[1]
     manuscript = project(draft['document']) if job['kind'] == 'writing' else draft
     body = manuscript['body']
-    ordered = manuscript.get('asset_ids', [])
+    unrelated = unrelated_images(manuscript, job.get('feedback'))
+    ordered = [key for key in manuscript.get('asset_ids', []) if key not in unrelated]
     referenced = set(ordered)
     if draft.get('cover_asset_id'):
         referenced.add(draft['cover_asset_id'])
@@ -99,13 +109,13 @@ def design_cover(store, job):
     preferences = retrieve(store,local_day(policy), '封面 '+brief['topic'], platform='xiaohongshu')
     if preferences:
         brief['business_experience'] = preferences
-    body_images = article_images(draft) if job['automatic'] and job['kind'] == 'content' else []
+    body_images = article_images(draft, job.get('feedback')) if job['automatic'] and job['kind'] == 'content' else []
     previous = previous_previews(store, job)
-    excluded = set(previous)
+    excluded = set(previous) | unrelated
     if job.get('feedback'):
         brief['review'] = job['feedback']
-        if ordered and draft.get('cover_origin') == 'designer':
-            excluded.add(ordered[0])
+        if draft.get('asset_ids') and draft.get('cover_origin') == 'designer':
+            excluded.add(draft['asset_ids'][0])
     if job.get('quick_preview') and ordered:
         excluded.add(ordered[0])
     if previous:
@@ -120,14 +130,24 @@ def render_round(store, job, brief, image):
         store, job, "design", brief, asset_bytes(store, image) if image else None
     )
     check_current(store, job)
+    if not isinstance(choice, dict) or not isinstance(choice.get("reason"), str) or not choice["reason"].strip():
+        raise ModelOutputError("封面设计未返回选择依据")
     if brief["choose_first_image"]:
-        decision = choice.get("cover_choice")
+        # Legacy plugins can only design a new cover. Never infer permission to use the photo.
+        decision = choice.get("cover_choice", "design_new")
         if decision not in ("use_first", "design_new"):
-            raise ValueError("封面设计未返回首图判断")
+            raise ModelOutputError("封面设计返回的首图判断无效")
         job.update(cover_choice=decision, choice_reason=choice["reason"])
         if decision == "use_first":
             job.update(state="completed", asset_id=image, background=None)
             return None
+    if not isinstance(choice.get("design"), dict) or not choice["design"] or choice.get("panel") not in ("top", "bottom"):
+        raise ModelOutputError("封面设计未返回有效方案")
+    if brief["choose_first_image"] and "cover_choice" not in choice and not all(
+        isinstance(choice["design"].get(key), str) and choice["design"][key].strip()
+        for key in ("title", "template")
+    ):
+        raise ModelOutputError("封面插件没有首图判断，且新封面方案不完整")
     job.update(design=choice["design"], panel=choice["panel"])
     prompt = choice.get("background_prompt")
     if job["mode"] == "ai" and brief["image_model"] and prompt:
@@ -156,10 +176,11 @@ def review_round(store, job, brief, asset, reason):
         "business_experience": brief.get("business_experience", []),
     }
     try:
-        raw = model_step(store, job, "review", context, asset_bytes(store, asset))[
-            "review"
-        ]
-        review = assess(raw)
+        response = model_step(store, job, "review", context, asset_bytes(store, asset))
+        try:
+            review = assess(response.get("review"))
+        except ValueError as exc:
+            raise ModelOutputError(str(exc)) from exc
     except StageSkipped:
         raise
     except Exception as exc:
@@ -171,6 +192,7 @@ def review_round(store, job, brief, asset, reason):
             "reason": "视觉检查不可用：" + str(exc),
             "issues": [],
             "decision": "unavailable",
+            "technical": isinstance(exc, TECHNICAL_ERRORS),
         }
     job["rounds"].append(
         {
@@ -259,6 +281,8 @@ def finish_round(store, job, review, polishing, at_limit):
             else "优化版未通过，保留已通过评审的封面",
         )
     if review["pass"] is None:
+        if review.get("technical"):
+            raise ModelOutputError(review["reason"])
         raise ValueError(review["reason"])
     if (
         len(job["rounds"]) > 1
@@ -291,6 +315,8 @@ def candidate(store, kind, identity, revision, title, *, automatic, purpose='', 
         if allow_template(result):
             result = title_fallback(store, result)
     if result['state'] != 'completed':
+        if result.get('technical') and result['state'] == 'failed':
+            raise ModelOutputError(result['error'])
         raise ValueError(result.get('error') or '封面设计尚未完成')
     from .designer_apply import verified
     with store.connection() as db:

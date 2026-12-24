@@ -2,6 +2,7 @@
 import logging
 
 from . import content_release, content_revision, review_policy
+from .model_errors import TECHNICAL_ERRORS, ModelServiceUnavailable
 from .outcomes import StageSkipped
 from .repair_queue import MAX_REPAIRS, candidates
 
@@ -36,7 +37,7 @@ def redesign(store, draft, proposed, version, feedback):
         with store.connection() as db:
             if not no_image_model() or not unstarted(db, draft):
                 raise StageSkipped('组图需要人工核对，保留原稿')
-    images = article_images(draft)
+    images = article_images(draft, feedback)
     # A failed design is cached by request ID. Only deduplicate within this repair run.
     job = candidate(store, 'content', draft['id'], content_release.fingerprint(draft), proposed['title'],
                     automatic=True, purpose=f'review-repair:{store.current_run_id}',
@@ -47,7 +48,8 @@ def redesign(store, draft, proposed, version, feedback):
     assets = list(dict.fromkeys([job['asset_id'], *images]))
     if assets == draft.get('asset_ids'):
         raise ValueError('未生成不同的封面，保留原稿')
-    value = {**proposed, 'asset_ids': assets, 'cover_origin': 'designer', 'designer_background_job': job['id'],
+    origin = 'article_image' if job.get('cover_choice') == 'use_first' else 'designer'
+    value = {**proposed, 'asset_ids': assets, 'cover_origin': origin, 'designer_background_job': job['id'],
              'designer_applied_title': proposed['title'], 'visual_required': False, 'cover_error': '',
              'version': version, 'state': 'needs_review', 'review_pending': True, 'ready': False,
              'quality': {'pass': False, 'reason': '封面已更新，等待图文复检'}}
@@ -83,6 +85,8 @@ def execute(store, draft, kind, feedback, version, policy, settings, now):
     content_revision.guard(store, policy, version, updated)
     store.progress('正在按当前策略复检正文和图片', {'content_id': identity})
     decision = evaluate(store, updated, settings, recheck=True, expected_version=version)
+    if decision.get('check_interrupted'):
+        raise ModelServiceUnavailable(decision['reason'])
     if not decision['approved']:
         feedback = decision.get('visual_feedback') or content_release.manuscript(store, identity).get('quality') or {}
         detail = feedback.get('reason') if feedback.get('pass') is not True else None
@@ -106,6 +110,10 @@ def repair_next(store, day, version, policy, settings, now):
         state, reason = execute(store, draft, kind, feedback, version, policy, settings, now)
     except (StageSkipped, AnalysisCancelled, ExecutionPaused) as exc:
         state, reason = 'skipped', str(exc)
+    except TECHNICAL_ERRORS as exc:
+        store.put('repair_interruption', {'content_id': draft['id'], 'attempt': attempt, 'error': str(exc)[:800]},
+                  'repair-interruption:' + run)
+        state, reason = 'needs_attention', '技术异常，本次不计入内容修复次数 · ' + str(exc)
     except ValueError as exc:
         state, reason = 'needs_attention', str(exc)
     except Exception as exc:

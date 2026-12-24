@@ -224,3 +224,161 @@ def test_real_cover_job_receives_feedback_and_rechecks_authority_before_applying
     expected = ["needs_attention"] if scenario == "retry" else []
     assert repairs(store) == expected + ["needs_attention" if scenario == "late_hold" else "completed"]
     assert len(store.objects("content_release")) == int(scenario != "late_hold")
+
+
+def test_revision_sends_only_attached_assets_even_with_large_library(daily, monkeypatch):
+    from plugins.operations import visual_review
+
+    store, _, day, draft, settings = daily
+    reject_text(store, draft, settings)
+    for index in range(100):
+        store.put("asset", {"authorized": True, "name": "历史封面", "cover_spec": {"body": "字" * 900}},
+                  f"unrelated-{index}")
+    seen = []
+
+    def revise(session, store, policy, day, data):
+        seen.append([a["id"] for a in data["assets"]])
+        return dict(data["draft"], body="请确认当日开放时间。")
+
+    monkeypatch.setattr(content_writer, "revise", revise)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    idle(store, day)
+    assert seen == [draft["asset_ids"]]
+    assert repairs(store) == ["completed"]
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_technical_retry_is_bounded_and_does_not_spend_a_revision(daily, monkeypatch, persistent):
+    from plugins.operations import visual_review
+    from plugins.operations.model_errors import ModelServiceUnavailable
+
+    store, _, day, draft, settings = daily
+    reject_text(store, draft, settings)
+    calls = []
+
+    def revise(session, store, policy, day, data):
+        calls.append(data["revision"])
+        if persistent or len(calls) == 1:
+            raise ModelServiceUnavailable("模型连接中断")
+        return dict(data["draft"], body=f"第{len(calls)}稿，请确认开放时间。")
+
+    monkeypatch.setattr(content_writer, "revise", revise)
+    monkeypatch.setattr("plugins.operations.content.check_content",
+                        lambda *_: {"pass": len(calls) == 3, "reason": "核实开放时间"})
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    for minute in ("11:00", "11:05", "11:10", "11:15"):
+        idle(store, day, minute)
+    assert len(calls) == (2 if persistent else 3)
+    assert repairs(store) == ["needs_attention", "needs_attention"] + ([] if persistent else ["completed"])
+    assert not any(a["state"] == "running" for a in store.objects("content_revision_attempt"))
+    assert len(store.objects("content_release")) == int(not persistent)
+
+
+def test_oversized_input_closes_attempt_and_bounds_retries(daily, monkeypatch):
+    from plugins.operations import model_inputs
+
+    store, _, day, draft, settings = daily
+    reject_text(store, draft, settings)
+    monkeypatch.setattr(model_inputs, "MAX_INPUT_CHARS", 10)
+    for minute in ("11:00", "11:05", "11:10"):
+        idle(store, day, minute)
+    assert repairs(store) == ["needs_attention"] * 2
+    assert [a["state"] for a in store.objects("content_revision_attempt")] == ["failed"] * 2
+    assert not store.objects("content_release")
+
+
+def test_legacy_design_keeps_matching_images_only_and_rechecks_new_cover(daily, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from plugins.operations import designer_render, visual_review
+    from tests.plugins.operations_support import approved_image
+
+    store, _, day, draft, settings = daily
+    def asset(name, color):
+        png = BytesIO()
+        Image.new("RGB", (24, 32), color).save(png, "PNG")
+        return store.add_asset(name, png.getvalue(), True)
+
+    wrong = asset("旧促销.png", "blue")
+    keep = approved_image(store, "路线.png")
+    draft["asset_ids"] += [wrong, keep]
+    replace_draft(store, draft)
+    seen = []
+
+    def review(store, value):
+        seen.append(value["asset_ids"])
+        if len(seen) == 1:
+            return {"pass": False, "issues": ["第2页促销图无关"], "unrelated_pages": [2]}
+        return good("visual")
+
+    monkeypatch.setattr(visual_review, "for_content", review)
+    monkeypatch.setattr(designer_render, "render", lambda owner, job: asset("新封面.png", "red"))
+    automatic_review.evaluate(store, draft, settings)
+    idle(store, day)
+    assert repairs(store) == ["completed"]
+    assert seen[0] == draft["asset_ids"]
+    assert seen[1][1:] == [keep] and seen[1][0] not in seen[0]
+    assert store.objects("content_edit_history")[0]["content"]["asset_ids"] == seen[0]
+    assert store.objects("designer_cover_job")[0]["cover_choice"] == "design_new"
+
+
+def test_visual_advice_is_optional_but_unrelated_pages_block_approval(daily, monkeypatch):
+    from plugins.operations import visual_review
+
+    store, _, _, draft, _ = daily
+    record = {"pages": [{"asset_id": draft["asset_ids"][0]}], "plan": {"pages": [{}]}}
+    result = {"pass": True, "issues": [], "suggestions": ["可收紧留白"]}
+    monkeypatch.setattr("plugins.operations.model.generate", lambda *a, **kw: dict(result))
+    assert visual_review.inspect(store, record)["pass"] is True
+    result["suggestions"] = ["标题被裁切"]
+    assert visual_review.inspect(store, record)["pass"] is False
+    result["suggestions"] = []
+    result["unrelated_pages"] = [1]
+    assert visual_review.inspect(store, record)["pass"] is False
+    result["unrelated_pages"] = [2]
+    assert visual_review.inspect(store, record)["pass"] is None
+
+
+def test_recheck_interruption_only_repeats_the_check(daily, monkeypatch):
+    from plugins.operations import visual_review
+    from plugins.operations.model_errors import ModelServiceUnavailable
+
+    store, _, day, draft, settings = daily
+    reject_text(store, draft, settings)
+    checks = []
+
+    def check(*args):
+        checks.append(args[4]["body"])
+        if len(checks) == 1:
+            raise ModelServiceUnavailable("复检中断")
+        return good("text")
+
+    monkeypatch.setattr(content_writer, "revise", lambda *args: dict(args[-1]["draft"], body="请核对开放时间。"))
+    monkeypatch.setattr("plugins.operations.content.check_content", check)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    idle(store, day)
+    assert not store.objects("content_release")
+    idle(store, day, "11:05")
+    assert checks == ["请核对开放时间。"] * 2
+    assert len(store.objects("content_revision_attempt")) == 1
+    assert repairs(store) == ["needs_attention", "completed"]
+
+
+@pytest.mark.parametrize("choice", [{"cover_choice": "maybe"}, {}])
+def test_invalid_cover_choice_never_uses_original_and_gets_one_retry(daily, monkeypatch, choice):
+    from plugins.operations import designer_workflow, visual_review
+    from tests.plugins.operations_support import approved_image
+
+    store, _, day, draft, settings = daily
+    draft["asset_ids"].append(approved_image(store))
+    replace_draft(store, draft)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: {"pass": False, "issues": ["标题被裁切"]})
+    automatic_review.evaluate(store, draft, settings)
+    monkeypatch.setattr(designer_workflow, "model_step", lambda *args: {
+        **choice, "reason": "不确定", "design": {"title": draft["title"]}, "panel": "top"})
+    for minute in ("11:00", "11:05", "11:10"):
+        idle(store, day, minute)
+    assert len(store.objects("repair_interruption")) == 2
+    assert repairs(store) == ["needs_attention"] * 2
+    assert content_release.manuscript(store, draft["id"])["asset_ids"] == draft["asset_ids"]
+    assert not store.objects("content_release")

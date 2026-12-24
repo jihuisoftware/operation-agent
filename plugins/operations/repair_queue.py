@@ -6,16 +6,26 @@ from .review_scores import VERSION
 from .revision_lineage import CURRENT
 
 MAX_REPAIRS = 2
+MAX_TECHNICAL_RETRIES = 1
 
 
 def next_repair(draft, claims):
     root = draft.get('revision_root_id') or draft['id']
-    for attempt in range(1, MAX_REPAIRS + 1):
+    attempt = 1
+    interruptions = 0
+    for index in range(1, MAX_REPAIRS + MAX_TECHNICAL_RETRIES + 1):
         # Keep the original slot for existing runs and pending cancellation requests.
-        slot = f'repair:{root}' if attempt == 1 else f'repair-{attempt}:{root}'
+        slot = f'repair:{root}' if index == 1 else f'repair-{index}:{root}'
         if slot not in claims:
             return slot, attempt
-        if claims[slot] not in ('needs_attention', 'failed'):
+        state, technical = claims[slot]
+        if state not in ('needs_attention', 'failed'):
+            return None
+        if technical:
+            interruptions += 1
+        else:
+            attempt += 1
+        if attempt > MAX_REPAIRS or interruptions > MAX_TECHNICAL_RETRIES:
             return None
     return None
 
@@ -55,6 +65,8 @@ def repair_kind(db, draft, settings):
     from .visual_review import evidence
 
     decision = draft['automatic_review']
+    if decision.get('check_interrupted'):
+        return 'check', {}
     if draft.get('cover_error') and draft.get('designer_required'):
         return 'cover', {'reason': draft['cover_error']}
     if draft.get('review_pending'):
@@ -79,7 +91,10 @@ def repair_kind(db, draft, settings):
 def candidates(store, day, version, policy, settings):
     with store.connection() as db:
         versions = compatible_versions(db, version, policy)
-        claims = dict(db.execute("SELECT slot,state FROM runs WHERE day=? AND stage='content_repair'", (day,)))
+        claims = {slot: (state, technical) for slot, state, technical in db.execute("""
+            SELECT r.slot, r.state, t.id IS NOT NULL FROM runs r
+            LEFT JOIN objects t ON t.id='repair-interruption:'||r.id AND t.kind='repair_interruption'
+            WHERE r.day=? AND r.stage='content_repair'""", (day,))}
         rows = db.execute(f"""
             SELECT c.id,c.data FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
             WHERE c.kind='content' AND json_extract(c.data,'$.day')=? AND r.day=?

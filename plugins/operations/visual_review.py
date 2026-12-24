@@ -5,6 +5,27 @@ from io import BytesIO
 
 from PIL import Image
 
+from .model_errors import ModelOutputError, TECHNICAL_ERRORS
+
+
+def checked_review(result, count):
+    from .cover_assessment import classify
+
+    if not isinstance(result, dict) or type(result.get('pass')) is not bool:
+        raise ModelOutputError('视觉检查未返回明确结论')
+    unrelated = result.get('unrelated_pages', [])
+    if not isinstance(unrelated, list) or any(
+            type(page) is not int or not 1 <= page <= count for page in unrelated):
+        raise ModelOutputError('视觉检查的无关配图页码无效')
+    # Keep explicit blockers and promote risky advice even if the model marked it optional.
+    try:
+        issues, suggestions, _ = classify({'issues': [], 'suggestions': [], **result})
+    except ValueError as exc:
+        raise ModelOutputError(str(exc)) from exc
+    result.pop('technical', None)
+    return {**result, 'pass': result['pass'] and not (issues or unrelated),
+            'issues': issues, 'suggestions': suggestions}
+
 
 def inspect(store, record, *, manual=False):
     from .visual_sets import asset_bytes
@@ -29,18 +50,19 @@ def inspect(store, record, *, manual=False):
         result = generate(store, policy, local_day(policy),
             '检查实际组图的视觉质量。目标为清爽杂志与信息图：封面缩略图主题清楚，中文无裁切遮挡，层次清晰，'
             '各页有明确重点和统一风格，插画与主题相关且没有伪造文字、界面或水印；避免大面积无意义空白与拥挤小字。'
-            '必须根据图片判断，不仅根据文案。返回 {"pass":true或false,"reason":"说明","issues":["页码与问题"]}。'
-            '有明显问题则不通过；这不是人工审核，也不验证事实来源。' + instruction('visual'),
-            {'pages': record['plan']['pages'], 'reading_order': '从左到右，从上到下'},
+            '按实际页数逐页检查，单张封面无需组图，拼图末尾未使用的空格不算缺页。'
+            '返回 {"pass":true或false,"reason":"说明","issues":["必须修复的页码与问题"],'
+            '"suggestions":["可选优化"],"unrelated_pages":[]}。'
+            'unrelated_pages 仅列出与主题明确无关的图片页码，使用整数，封面为第1页。无关配图、文字裁切和严重可读性问题必须拦截。'
+            '轻微留白等可选调整只放入 suggestions。通过时 issues 和 unrelated_pages 都必须为空数组。'
+            '只根据实图判断视觉质量，不验证事实来源。' + instruction('visual'),
+            {'pages': record['plan']['pages'], 'image_count': len(pages), 'reading_order': '从左到右，从上到下'},
             image_parts=[{'type': 'image_url', 'image_url': {'url': uri}}], manual=manual or getattr(store, 'visual_manual', False))
-        if type(result.get('pass')) is not bool or not isinstance(result.get('issues', []), list):
-            raise ValueError('视觉检查未返回明确结论')
-        if result.get('issues'):
-            result['pass'] = False
-        return result
+        return checked_review(result, len(pages))
     except Exception as exc:
         logging.getLogger(__name__).exception('Visual production interrupted')
-        return {'pass': None, 'reason': '视觉检查不可用，需要人工核对：' + str(exc), 'issues': []}
+        return {'pass': None, 'reason': '视觉检查不可用，需要人工核对：' + str(exc), 'issues': [],
+                'technical': isinstance(exc, TECHNICAL_ERRORS)}
 
 
 def signature(ids):
