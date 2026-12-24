@@ -382,3 +382,46 @@ def test_invalid_cover_choice_never_uses_original_and_gets_one_retry(daily, monk
     assert repairs(store) == ["needs_attention"] * 2
     assert content_release.manuscript(store, draft["id"])["asset_ids"] == draft["asset_ids"]
     assert not store.objects("content_release")
+
+
+@pytest.mark.parametrize("failure,reject", [
+    ("JSONDecodeError: Extra data: line 1 column 159 (char 158)", False),
+    ("JSONDecodeError: Expecting value: line 1 column 1 (char 0)", True),
+    ("ValueError: 封面设计未完成，未采用本轮摘要", False),
+    ("ValueError: 封面设计回复格式无效，未采用本轮方案", True),
+])
+def test_design_decode_failure_renders_title_and_requires_image_review(daily, monkeypatch, failure, reject):
+    from contextlib import contextmanager
+    from plugins.operations import designer_render, visual_review
+    from plugins.operations.model_errors import CoverPluginError
+    from tests.plugins.operations_support import approved_image, passing_cover_review
+
+    store, _, day, draft, settings = daily
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: {"pass": False, "issues": ["封面需重做"]})
+    automatic_review.evaluate(store, draft, settings)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    calls = []
+
+    @contextmanager
+    def exchange(spec, source=None):
+        calls.append(spec["phase"])
+        if spec["phase"] == "design":
+            raise CoverPluginError("[TOOL_ERROR] Tool execution failed: " + failure)
+        review = passing_cover_review()
+        if reject:
+            review.update({"pass": False, "issues": ["标题被裁切"]})
+        yield None, {"review": review}
+
+    def render(owner, job):
+        assert job["design"]["title"] == draft["title"] and not job["design"]["subtitle"]
+        assert not job.get("background")
+        return approved_image(owner)
+
+    monkeypatch.setattr(designer_render, "exchange", exchange)
+    monkeypatch.setattr(designer_render, "render", render)
+    idle(store, day)
+    assert calls == ["design", "review"]
+    assert repairs(store) == ["needs_attention" if reject else "completed"]
+    assert len(store.objects("content_release")) == int(not reject)
+    if reject:
+        assert content_release.manuscript(store, draft["id"])["asset_ids"] == draft["asset_ids"]

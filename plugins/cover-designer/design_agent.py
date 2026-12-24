@@ -1,5 +1,6 @@
 """Choose a cover family by manuscript purpose, then design within that family."""
 import json
+from .cover_response import design_response, final_design_text
 
 from .cover_design import PALETTES, layout, options, variations
 
@@ -73,10 +74,8 @@ def text_choice(prompt):
                     ephemeral_system_prompt=INSTRUCTION)
     try:
         result = agent.run_conversation(prompt)
-        if result.get('error'):
-            raise ValueError(str(result['error']))
         usage = getattr(agent, 'session_total_tokens', None)
-        return result.get('final_response') or '', {'total_tokens': usage} if usage else {}
+        return final_design_text(result), {'total_tokens': usage} if usage else {}
     finally:
         agent.close()
 
@@ -111,10 +110,7 @@ def select(brief, image=None):
     else:
         from .review import vision_choice
         raw, usage = vision_choice(image, instruction, prompt)
-    raw = raw.strip()
-    if raw.startswith('```') and raw.endswith('```'):
-        raw = raw.partition('\n')[2][:-3]
-    choice = json.loads(raw)
+    choice = design_response(raw)
     if choose_first:
         if not isinstance(choice, dict) or choice.get('cover_choice') not in ('use_first', 'design_new') or not isinstance(choice.get('reason'), str) or not choice['reason'].strip():
             raise ValueError('封面 Agent 未明确首图判断及理由')

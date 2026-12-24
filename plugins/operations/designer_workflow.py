@@ -4,7 +4,7 @@ import logging
 from types import SimpleNamespace
 
 from . import designer_jobs as jobs, designer_render as engine
-from .model_errors import ModelOutputError, TECHNICAL_ERRORS
+from .model_errors import CoverPluginError, ModelOutputError, TECHNICAL_ERRORS
 from .policy import local_day, now_iso
 from .store import encoded
 
@@ -123,12 +123,38 @@ def design_cover(store, job):
     run_rounds(store, job, brief, reference, body_images, excluded)
 
 
+def title_design(title):
+    return {'title': title, 'subtitle': '', 'eyebrow': '', 'keywords': [], 'template': 'xiaohongshu',
+            'style': 'soft', 'variant': 'frame', 'size': 'normal', 'palette': 'pink'}
+
+
+def recover_design(job, error):
+    # Installed designers report exceptions through the tool registry's text envelope.
+    message = str(error).removeprefix("[TOOL_ERROR] Tool execution failed: ")
+    return (job['automatic'] and job['kind'] == 'content' and job.get('feedback')
+            and not job['rounds'] and not job.get('template_fallback')
+            and not job.get('charged') and not job.get('dispatch_pending')
+            and message.startswith(('JSONDecodeError:', 'ValueError: 封面设计回复格式无效',
+                                    'ValueError: 封面设计未完成，未采用本轮摘要')))
+
+
 def render_round(store, job, brief, image):
     from .visual_sets import asset_bytes
 
-    choice = model_step(
-        store, job, "design", brief, asset_bytes(store, image) if image else None
-    )
+    try:
+        choice = model_step(
+            store, job, "design", brief, asset_bytes(store, image) if image else None
+        )
+    except CoverPluginError as exc:
+        if not recover_design(job, exc):
+            raise
+        check_current(store, job)
+        reason = '封面设计未返回有效方案，使用稿件原题排版并复检'
+        job.update(design=title_design(brief['title']), panel='bottom', background=None,
+                   template_fallback=reason, cover_choice='design_new', choice_reason=reason)
+        brief['has_background'] = False
+        store.progress(reason)
+        return engine.render(store, job), reason
     check_current(store, job)
     if not isinstance(choice, dict) or not isinstance(choice.get("reason"), str) or not choice["reason"].strip():
         raise ModelOutputError("封面设计未返回选择依据")
@@ -334,8 +360,7 @@ def title_fallback(store, failed):
             return jobs.read(db, key)
     draft = check_current(store, failed)
     title = draft['title']
-    design = {'title': title, 'subtitle': '', 'eyebrow': '', 'keywords': [], 'template': 'xiaohongshu',
-              'style': 'soft', 'variant': 'frame', 'size': 'normal', 'palette': 'pink'}
+    design = title_design(title)
     job = {**failed, 'id': key, 'digest': key.split(':', 1)[1], 'mode': 'template', 'design': design,
            'panel': 'bottom', 'background': None, 'parent_job': failed['id'], 'charged': False,
            'image_calls': 0, 'rounds': [], 'state': 'completed', 'template_fallback': failed.get('error', '')}
