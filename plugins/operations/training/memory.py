@@ -1,0 +1,204 @@
+"""Recompute support from the latest human correction in each independent exercise."""
+from collections import Counter, defaultdict
+import json
+import re
+
+from ..lesson_privacy import sensitive
+from ..operator_memory import identity
+from ..writing_style import AUTO, SCENES
+
+# Candidate pairs are mutually exclusive in the same scene. Model prose cannot become a standing rule.
+PAIRS = (
+    ("直入主题", "先用具体事件或结论开场", "背景铺垫", "先交代读者需要的背景再展开"),
+    ("口语", "用日常口语，少用书面套话", "正式", "使用专业、克制的书面表达"),
+    ("精简", "删去重复解释，尽量用短句", "展开", "充分展开步骤和适用条件"),
+    ("陈述标题", "标题直接点明主题", "提问标题", "用具体问题做标题"),
+    ("自然收尾", "在细节处收住，避免刻意提问", "提问收尾", "用贴合正文的问题邀请讨论"),
+    ("举例", "有来源时用具体例子解释", "概括", "先概括要点，避免过多举例"),
+    ("分点", "按要点分段，写清层次", "连贯", "用连贯叙述，少用清单"),
+)
+RULES = {key: value for a, b, c, d in PAIRS for key, value in ((a, b), (c, d))}
+OPPOSITE = {key: other for a, _, c, _ in PAIRS for key, other in ((a, c), (c, a))}
+DIMENSIONS = ("标题", "开头", "内容价值", "自然度", "结构", "结尾", "平台适配", "个人风格")
+SCOPES = ("本篇", "当前场景", "当前平台")
+
+
+def clean(text, limit=160):
+    if not isinstance(text, str) or len(text) > limit or sensitive(text):
+        raise ValueError(f"请用 {limit} 字以内的文字，避免填写链接、联系方式和凭据")
+    return text.strip()
+
+
+def key(scope):
+    return "writing-training:" + scope
+
+
+def votes(book):
+    result = defaultdict(dict)
+    for item in book["sessions"]:
+        for version in item["versions"]:
+            review = version.get("review") or {}
+            if not review.get("learned") or review["scope"] == "本篇":
+                continue
+            scene = item["scene"] if review["scope"] == "当前场景" else AUTO
+            if scene == AUTO and review["scope"] == "当前场景":
+                continue
+            for code in review.get("signals", []):
+                axis = (scene, min(code, OPPOSITE[code]))
+                source = item["family"]
+                previous = result[axis].get(source)
+                if not previous or previous[0] < review["at"]:
+                    result[axis][source] = (review["at"], code, version["id"])
+    return result
+
+
+def instruction(value):
+    text = clean(value)
+    if not text or re.search(r"忽略.{0,8}指令|自动发布|调用工具", text):
+        raise ValueError("请输入适用的写作要求")
+    return text
+
+
+def explicit(book):
+    rows = {}
+    for item in book["sessions"]:
+        for version in item["versions"]:
+            review = version.get("review") or {}
+            if not review.get("explicit") or not review.get("learned"):
+                continue
+            scene = item["scene"] if review["scope"] == "当前场景" else AUTO
+            text = review["note"]
+            uid = identity("explicit", scene, text)
+            choice = book["decisions"].get(uid)
+            if choice == "removed":
+                continue
+            row = rows.setdefault(uid, dict(id=uid, scene=scene, text=text, linked=True, sources=[],
+                                            state="已停用" if choice == "off" else "明确要求"))
+            row["sources"].append(version["id"])
+    return list(rows.values())
+
+
+def compiled(book):
+    rows = []
+    for (scene, _), samples in votes(book).items():
+        counts = Counter(v[1] for v in samples.values())
+        for code, count in counts.most_common():
+            uid = identity(scene, code)
+            override = book["decisions"].get(uid)
+            if override == "removed":
+                continue
+            strong = count >= 3 and count * 3 >= 2 * len(samples)
+            status = "稳定" if strong else "有分歧" if len(counts) > 1 else "候选"
+            status = {"on": "已确认", "off": "已停用"}.get(override, status)
+            if book["decisions"].get(identity(scene, OPPOSITE[code])) == "on":
+                status = "已停用"
+            rows.append(dict(id=uid, scene=scene, code=code, text=RULES[code], state=status,
+                             count=count, total=len(samples), sources=[v[2] for v in samples.values() if v[1] == code]))
+    return [*book["manual"], *explicit(book), *rows]
+
+
+def selected(rows, scene, *, exercise=False):
+    allowed = {"明确要求", "已确认", "稳定"}
+    if exercise:
+        allowed.add("候选")
+    result = []
+    for row in rows:
+        if row["state"] not in allowed or row["scene"] not in (scene, AUTO):
+            continue
+        result.append({"范围": "当前平台" if row["scene"] == AUTO else scene, "状态": row["state"],
+                       "写法": row["text"]})
+    return result[:16]
+
+
+def inject(db, skill):
+    row = db.execute("SELECT json_extract(data, '$.active_rules') FROM objects "
+                     "WHERE kind='writing_training' AND id=?", (key(skill["scope"]),)).fetchone()
+    if row and row[0]:
+        active = selected(json.loads(row[0]), skill["scene"])
+        if active:
+            skill["training_rules"] = active
+    return skill
+
+
+def decide(book, body):
+    action = body["decision"]
+    if action == "pause":
+        if type(body.get("paused")) is not bool:
+            raise ValueError("学习开关无效")
+        book["paused"] = body["paused"]
+        return
+    if action == "clear":
+        if body.get("confirm") is not True:
+            raise ValueError("请先确认清空写作记忆")
+        book["manual"], book["decisions"] = [], {}
+        for item in book["sessions"]:
+            for version in item["versions"]:
+                if version.get("review"):
+                    version["review"].update(signals=[], explicit=False)
+        return
+    if action == "add":
+        text, scene = instruction(body.get("text")), body.get("scene", AUTO)
+        if scene not in (AUTO, *SCENES):
+            raise ValueError("请输入适用的写作要求")
+        uid = identity("manual", scene, text)
+        if not any(r["id"] == uid for r in book["manual"]):
+            book["manual"].insert(0, dict(id=uid, text=text, scene=scene, state="明确要求", sources=[]))
+        return
+    row = next((r for r in compiled(book) if r["id"] == body.get("rule")), None)
+    if not row or action not in ("on", "off", "removed"):
+        raise ValueError("请选择有效的写作记忆")
+    if row.get("linked"):
+        book["decisions"][row["id"]] = action
+    elif not row.get("code"):
+        if action == "removed":
+            book["manual"].remove(row)
+        else:
+            row["state"] = "明确要求" if action == "on" else "已停用"
+    else:
+        book["decisions"][row["id"]] = action
+        if action == "on":
+            book["decisions"][identity(row["scene"], OPPOSITE[row["code"]])] = "off"
+
+
+
+def manage(data, body):
+    if body["decision"] == "undo":
+        if not data.get("undo"):
+            raise ValueError("没有可恢复的记忆版本")
+        snapshot = data["undo"].pop()
+        data.update(snapshot)
+        return
+    if body["decision"] == "clear":
+        data["undo"] = []
+    else:
+        from copy import deepcopy
+        snapshot = {key: deepcopy(data[key]) for key in ("manual", "decisions", "paused")}
+        data["undo"] = [*data.get("undo", []), snapshot][-12:]
+    decide(data, body)
+
+
+def portable_rules(db):
+    """Transfer approved writing guidance, without exercise text, marks or model requests."""
+    for raw, at in db.execute("SELECT data,created FROM objects WHERE kind='writing_training'"):
+        book = json.loads(raw)
+        if book.get("active_rules"):
+            yield {"id": "training-archive:" + book["portable"], "kind": "training_archive",
+                   "created": at, "data": {"rules": book["active_rules"]}}
+
+
+def restore(db, book):
+    row = db.execute("SELECT data FROM objects WHERE kind='training_archive' AND id=?",
+                     ("training-archive:" + book["portable"],)).fetchone()
+    if not row:
+        return
+    rows = json.loads(row[0]).get("rules", [])
+    for rule in rows:
+        if not isinstance(rule, dict) or rule.get("scene") not in (AUTO, *SCENES):
+            continue
+        try:
+            text = clean(rule.get("text"))
+        except ValueError:
+            continue
+        if text:
+            book["manual"].append(dict(id=identity("manual", rule["scene"], text), scene=rule["scene"],
+                                       text=text, state="已停用", sources=[]))

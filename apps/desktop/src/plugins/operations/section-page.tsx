@@ -7,6 +7,7 @@ import { useOwnerContext } from './use-owner-context'
 
 const DirectMessages = lazy(() => import('./direct-messages').then(m => ({ default: m.DirectMessages })))
 const MessagePage = lazy(() => import('./message-page').then(m => ({ default: m.MessagePage })))
+const WritingTraining = lazy(() => import('./training/room').then(m => ({ default: m.WritingTraining })))
 const WorkGallery = lazy(() => import('./work-gallery').then(m => ({ default: m.WorkGallery })))
 const WritingList = lazy(() => import('./writing/list').then(m => ({ default: m.WritingList })))
 const SourceLibrary = lazy(() => import('./source-library').then(m => ({ default: m.SourceLibrary })))
@@ -42,6 +43,7 @@ export const sections = {
     icon: 'file-media',
     tabs: [
       ['all', '全部'],
+      ['training', '写作训练室'],
       ['writing', '草稿'],
       ['drafts', '待审核'],
       ['needs_work', '待完善'],
@@ -150,7 +152,7 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
+      for (const field of ['record', 'trainingPlatform', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
         next.delete(field)
       }
 
@@ -238,23 +240,8 @@ function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: 
       initialQuery={params.get('q') || ''}
       key={params.toString()}
     />
-  ) : tab === 'topics' ? (
-    <TopicsPanel ctx={bound} />
-  ) : tab === 'all' ? (
-    <WorkGallery ctx={bound} />
-  ) : tab === 'writing' ? (
-    <WritingList ctx={bound} />
   ) : section === 'content' ? (
-    <ContentLibrary
-      initialCursor={params.get('before')}
-      focusId={params.get('focus')}
-      onStatusChange={selectPublicationStatus}
-      ctx={bound}
-      initialStatus={params.get('status')}
-      key={params.toString()}
-      record={params.get('record') || ''}
-      tab={tab}
-    />
+    <ContentPanel bound={bound} params={params} selectPublicationStatus={selectPublicationStatus} tab={tab} />
   ) : tab === 'files' ? (
     <BusinessFiles ctx={bound} />
   ) : tab === 'business' ? (
@@ -266,6 +253,29 @@ function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: 
       key={params.toString()}
       record={params.get('record') || ''}
       section={section === 'materials' ? 'assets' : section}
+    />
+  )
+}
+
+function ContentPanel({bound,params,selectPublicationStatus,tab}:Omit<PanelProps,'section'>) {
+  return tab === 'topics' ? (
+    <TopicsPanel ctx={bound} />
+  ) : tab === 'training' ? (
+    <WritingTraining ctx={bound} initialArticle={params.get('record') || ''} initialPlatform={params.get('trainingPlatform') || 'xiaohongshu'} />
+  ) : tab === 'all' ? (
+    <WorkGallery ctx={bound} />
+  ) : tab === 'writing' ? (
+    <WritingList ctx={bound} />
+  ) : (
+    <ContentLibrary
+      initialCursor={params.get('before')}
+      focusId={params.get('focus')}
+      onStatusChange={selectPublicationStatus}
+      ctx={bound}
+      initialStatus={params.get('status')}
+      key={params.toString()}
+      record={params.get('record') || ''}
+      tab={tab}
     />
   )
 }

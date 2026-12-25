@@ -1,0 +1,286 @@
+import { Button, Codicon, Textarea } from '@hermes/plugin-sdk'
+import { useState } from 'react'
+
+import { findVersion, type Room, type Session, type Version } from './types'
+
+function Notes({ room, row, item }: { room: Room; row: Version; item: Session }) {
+  const parent = item.versions.find(v => v.id === row.parent) ?? findVersion(room.data, item.from_version ?? '')?.row
+  const source = row.review ? row : parent
+  const review = source?.review
+  const hidden = item.mode === '独立考试' && !row.review
+
+  if (hidden) {
+    return <p className="tr-quiet">独立考试中。提交批改后再查看写作依据和 AI 自查。</p>
+  }
+
+  return (
+    <section className="space-y-3">
+      <h3 className="tr-label">
+        <Codicon name="sparkle" />
+        本轮反馈
+      </h3>
+      {review ? (
+        <div className="space-y-2">
+          <span className="tr-pill">
+            {review.score} 星 · {review.scope}
+          </span>
+          {review.note && <p className="whitespace-pre-wrap">{review.note}</p>}
+          {review.summary ? (
+            <>
+              <h4 className="text-xs text-muted-foreground">AI 学习总结</h4>
+              <p>{review.summary}</p>
+            </>
+          ) : (
+            <p>批改已保留，尚未完成总结。</p>
+          )}
+          {review.signals?.length ? (
+            <p className="text-xs text-primary">提炼写法 · {review.signals.join('、')}</p>
+          ) : null}
+          {review.tokens != null && <p className="text-xs text-muted-foreground">本轮 {review.tokens} Token</p>}
+          {source !== row && source && (
+            <Button onClick={() => room.pick(source.id)} size="sm" variant="link">
+              查看原批改
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p className="tr-quiet">批改后，将在这里看到 AI 理解了什么。</p>
+      )}
+      {row.check && (
+        <p>
+          <span className="text-xs text-muted-foreground">AI 自查</span>
+          <br />
+          {row.check}
+        </p>
+      )}
+      {row.tests?.map((line, i) => (
+        <p className="text-xs" key={i}>
+          {line}
+        </p>
+      ))}
+      {row.rules?.length ? (
+        <details>
+          <summary>本版参考的写法 · {row.rules.length}</summary>
+          {row.rules.map((r, i) => (
+            <p className="mt-1 text-xs" key={i}>
+              {r.写法}
+            </p>
+          ))}
+        </details>
+      ) : null}
+    </section>
+  )
+}
+
+function Memories({ room }: { room: Room }) {
+  const { data, run } = room
+  const [text, setText] = useState('')
+  const [scene, setScene] = useState('自动判断')
+  const [adding, show] = useState(false)
+  const [confirm, ask] = useState('')
+  const [filter, setFilter] = useState('')
+  const decide = (decision: string, more?: Record<string, unknown>) => run('rule', { decision, ...more })
+  const rules = data.rules.filter(row => row.text.includes(filter.trim()) || row.state.includes(filter.trim()))
+
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h3 className="tr-label">
+          <Codicon name="book" />
+          写作记忆 · {data.rules.length}
+        </h3>
+        <Button onClick={() => show(!adding)} size="sm" variant="link">
+          {adding ? '取消' : '新增'}
+        </Button>
+      </div>
+      {data.can_undo && (
+        <Button onClick={() => void decide('undo')} size="sm" variant="link">
+          撤销上次记忆调整
+        </Button>
+      )}
+      {adding && (
+        <div className="space-y-2">
+          <Textarea
+            aria-label="明确写作要求"
+            maxLength={160}
+            onChange={e => setText(e.target.value)}
+            placeholder="例如，先说结论，不使用夸张标题"
+            rows={3}
+            value={text}
+          />
+          <select
+            aria-label="记忆适用场景"
+            className="tr-select"
+            onChange={e => setScene(e.target.value)}
+            value={scene}
+          >
+            {data.scenes.map(s => (
+              <option key={s} value={s}>
+                {s === '自动判断' ? '当前平台全部场景' : s}
+              </option>
+            ))}
+          </select>
+          <Button
+            disabled={!text.trim()}
+            onClick={() =>
+              void decide('add', { text, scene }).then(ok => {
+                if (ok) {
+                  setText('')
+                  show(false)
+                }
+              })
+            }
+            size="sm"
+          >
+            保存要求
+          </Button>
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          checked={!data.paused}
+          onChange={e => void decide('pause', { paused: !e.target.checked })}
+          type="checkbox"
+        />
+        自动积累偏好
+      </label>
+      <p className="text-xs leading-5 text-muted-foreground">
+        同一篇多次批改只算一次。已确认、稳定和明确要求用于正式写稿。候选只供练习参考。
+      </p>
+      {data.rules.length > 4 && (
+        <input
+          className="tr-select w-full"
+          onChange={e => setFilter(e.target.value)}
+          placeholder="搜索记忆"
+          value={filter}
+        />
+      )}
+      {rules.map(rule => (
+        <details className="tr-rule" key={rule.id}>
+          <summary>
+            <span className="tr-pill">{rule.state}</span> {rule.text}
+          </summary>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {rule.scene === '自动判断' ? '当前平台' : rule.scene}
+            {rule.total ? ` · ${rule.count}/${rule.total} 篇支持` : ''}
+          </p>
+          {rule.sources.map(id => (
+            <button className="block text-left text-xs text-primary" key={id} onClick={() => room.pick(id)}>
+              查看批改 · {findVersion(data, id)?.row.title}
+            </button>
+          ))}
+          <div className="flex flex-wrap gap-1">
+            {rule.state !== '明确要求' && rule.state !== '已确认' && (
+              <Button onClick={() => void decide('on', { rule: rule.id })} size="sm" variant="link">
+                {rule.state === '已停用' ? '启用' : '确认'}
+              </Button>
+            )}
+            {rule.state !== '已停用' && (
+              <Button onClick={() => void decide('off', { rule: rule.id })} size="sm" variant="link">
+                停用
+              </Button>
+            )}
+            <Button
+              onClick={() => {
+                show(true)
+                setText(rule.text)
+                setScene(rule.scene)
+              }}
+              size="sm"
+              variant="link"
+            >
+              复制调整
+            </Button>
+            <Button onClick={() => void decide('removed', { rule: rule.id })} size="sm" variant="ghost">
+              移除
+            </Button>
+          </div>
+        </details>
+      ))}
+      {data.rules.length > 0 &&
+        (confirm ? (
+          <div className="space-y-2">
+            清空当前平台记忆，保留批改记录？
+            <div>
+              <Button onClick={() => ask('')} size="sm" variant="outline">
+                取消
+              </Button>
+              <Button
+                onClick={() => void decide('clear', { confirm: true }).then(() => ask(''))}
+                size="sm"
+                variant="ghost"
+              >
+                确认清空
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button onClick={() => ask('clear')} size="sm" variant="ghost">
+            清空本平台记忆
+          </Button>
+        ))}
+    </section>
+  )
+}
+
+export function Coach({ room, target }: { room: Room; target?: { item: Session; row: Version } }) {
+  const { data, run, busy } = room
+  const stats = data.stats
+
+  return (
+    <aside className="tr-coach tr-pane">
+      <fieldset className="mx-auto min-w-0 max-w-2xl space-y-6" disabled={!!room.busy || !room.data.active}>
+        {target && <Notes {...target} room={room} />}
+        <section>
+          <h3 className="tr-label">
+            <Codicon name="graph" />
+            训练统计
+          </h3>
+          <div className="tr-stats">
+            {[
+              ['已评分', stats.count],
+              ['首稿均分', stats.first ?? '—'],
+              ['首稿满意', stats.satisfied == null ? '—' : stats.satisfied + '%']
+            ].map(([k, v]) => (
+              <div key={k}>
+                <strong>{v}</strong>
+                <span>{k}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">已评 AI 首稿 {stats.first_count} 篇 · 4 星起满意</p>
+          <details className="mt-2 text-xs leading-6">
+            <summary>更多统计与用量</summary>
+            <p>最近 10 次均分 {stats.recent ?? '—'}</p>
+            <p>每篇平均修改 {stats.changes ?? '—'} 次</p>
+            <p>
+              模型用量 {stats.tokens ?? 0} Token{stats.unknown ? ' · ' + stats.unknown + ' 次待核对' : ''}
+            </p>
+          </details>
+          {stats.problems.length > 0 && <p className="mt-2 text-xs">常见问题 · {stats.problems.join('，')}</p>}
+        </section>
+        <Memories room={room} />
+        <section className="space-y-2">
+          <h3 className="tr-label">记录保留时间</h3>
+          <label className="text-xs text-muted-foreground">
+            普通试写保留
+            <select
+              aria-label="训练记录保留时间"
+              className="tr-select ml-1"
+              disabled={!!busy || !data.active}
+              onChange={e => void run('retain', { days: Number(e.target.value) })}
+              value={data.days}
+            >
+              {[7, 30, 90, 0].map(n => (
+                <option key={n} value={n}>
+                  {n ? n + ' 天' : '长期'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-xs leading-5 text-muted-foreground">已批改、收藏或送审的训练保留，直到手动删除。</p>
+        </section>
+      </fieldset>
+    </aside>
+  )
+}

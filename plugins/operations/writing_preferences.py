@@ -126,9 +126,12 @@ def writing_inputs(store, policy, platform, text):
     with store.connection() as db:
         current = read(store, db, policy, platform)
         rows = style_rules.article_rows(db, current)
-        refs = style_rules.examples(db, current, rows)
+        from .training.materials import writing_examples
+        refs = style_rules.examples(db, current, rows) + writing_examples(db, current, policy, platform)
         scores = article_scores.evidence(current, rows, current['values']['scene'], text)
-    return style_rules.compose(current, platform, text, refs), refs, scores
+        from .training.memory import inject
+        skill = inject(db, style_rules.compose(current, platform, text, refs))
+    return skill, refs, scores
 
 
 def snapshot(store, policy, platform='xiaohongshu', *, text=''):

@@ -1,0 +1,126 @@
+"""Resolve topic-owned text and evidence again before generation and handoff."""
+import json
+import re
+
+from .. import analysis_publication
+from ..agent_evidence import source_in
+from ..content_release import fingerprint
+from ..operator_memory import identity
+from ..organization import material_id
+from ..revision_lineage import CURRENT
+from ..writing_drafts import DraftConflict
+from ..writing_origin import evidence
+
+
+def articles(db, current, platform, article=None):
+    condition = "AND c.id=?" if article else "ORDER BY c.rowid DESC LIMIT 150"
+    query = f"SELECT c.id,c.data FROM objects c WHERE c.kind='content' AND {CURRENT} {condition}"
+    for key, raw in db.execute(query, (article,) if article else ()):
+        value = json.loads(raw)
+        skill = value.get("writing_skill") or {}
+        if value.get("debug_id") or not value.get("body") or not value.get("title"):
+            continue
+        if (skill.get("platform") or value.get("platform") or "xiaohongshu") != platform:
+            continue
+        if skill.get("scope") and skill["scope"] not in (current["key"], *current.get("prior_keys", [])):
+            continue
+        yield key, value
+
+
+def read_article(db, prefs, platform, key):
+    item = next(articles(db, prefs, platform, key), None)
+    if not item:
+        raise DraftConflict("原稿已变化或不属于当前账号，请重新选择")
+    return item[1]
+
+
+def source(db, policy, key, signature=None):
+    if not isinstance(key, str) or not key:
+        raise ValueError("请选择资料")
+    if not signature:
+        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("引用资料已移除")
+        signature = material_id(policy, {**json.loads(row[0]), "id": key})
+    try:
+        item = source_in(db, policy, {"id": key, "organization_id": signature})
+    except ValueError as error:
+        raise ValueError("引用资料已变化或不可用，请重新选择") from error
+    return {"id": key, "signature": signature, "title": str(item.get("title") or "未命名资料")[:100],
+            "text": item["text"][:1600]}
+
+
+def catalog(db, current, platform, policy):
+    works = [{"id": key, "title": row["title"], "excerpt": row["body"][:72], "revision": fingerprint(row),
+              "scene": (row.get("writing_skill") or {}).get("scene", "自动判断")}
+             for key, row in articles(db, current, platform)]
+    sources = []
+    for row in db.execute("SELECT id FROM objects WHERE kind='source' ORDER BY rowid DESC LIMIT 100"):
+        try:
+            item = source(db, policy, row[0])
+        except ValueError:
+            continue
+        sources.append({"id": item["id"], "title": item["title"]})
+    images = []
+    for key, raw in db.execute("SELECT id,data FROM objects WHERE kind='asset' ORDER BY rowid DESC LIMIT 150"):
+        asset = json.loads(raw)
+        if asset.get("authorized") and not asset.get("revoked") and not asset.get("debug_id"):
+            images.append({"id": key, "name": asset.get("name") or asset.get("title") or key[:12]})
+    return {"works": works, "sources": sources, "images": images}
+
+
+def link(db, policy, ids):
+    links = {}
+    for key in ids:
+        links[key] = source(db, policy, key)["signature"]
+    return links
+
+
+def validate(db, policy, current, platform, item):
+    if item.get("article"):
+        value = read_article(db, current, platform, item["article"])
+        if fingerprint(value) != item["revision"]:
+            raise DraftConflict("训练所用的原稿已变更，请重新导入")
+        if value.get("analysis_context"):
+            analysis_publication.check(db, {"kind": "publish", "content": value, "human_review": True}, policy)
+    return [source(db, policy, key, signature) for key, signature in item["links"].items()]
+
+
+def parent(db, current, platform, item):
+    if not item.get("article"):
+        return {"id": None}
+    data = evidence(read_article(db, current, platform, item["article"]))
+    # A training rewrite cannot inherit a declaration that it is human-authored.
+    data.pop("authorship", None)
+    return {**data, "id": item["article"]}
+
+
+def family(title, body):
+    return identity(re.sub(r"\s+", "", title+body))
+
+
+def references(db, data, current, policy, platform):
+    result = []
+    for item in sorted(data["sessions"], key=lambda s: s["updated"], reverse=True):
+        for version in reversed(item["versions"]):
+            if not version.get("reference"):
+                continue
+            try:
+                validate(db, policy, current, platform, item)
+            except ValueError:
+                continue
+            if item.get("article"):
+                result.append({"scene": item["scene"], "length": len(version["body"])})
+            else:
+                result.append({"scene": item["scene"], "body": version["body"][:220]})
+            if len(result) == 2:
+                return result
+    return result
+
+
+def writing_examples(db, current, policy, platform):
+    from .memory import key
+
+    row = db.execute("SELECT data FROM objects WHERE id=? AND kind='writing_training' "
+                     "AND json_extract(data,'$.has_references')=1", (key(current['key']),)).fetchone()
+    return references(db, json.loads(row[0]), current, policy, platform) if row else []

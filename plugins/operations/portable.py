@@ -20,6 +20,7 @@ OBJECTS = {
     "content",
     "content_edit_history",
     "writing_draft",
+    "training_archive",
     "source",
     "source_image",
     "asset",
@@ -88,6 +89,8 @@ def snapshot_topic(store, db, archive, files, directory_db):
                 files[name] = len(raw)
                 archive.writestr(name, raw)
         rows.append(row)
+    from .training.memory import portable_rules
+    rows.extend(portable_rules(db))
     from .evidence_storage import redact
 
     receipts = [

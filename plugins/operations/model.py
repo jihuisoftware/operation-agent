@@ -55,6 +55,7 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
              else guard(store, lane, probe))
     role = completion.access.role if isinstance(completion, TextSession) and completion.access else None
     budget_id = reserve_call(store, policy, day, manual=manual, role=role)
+    store.last_budget_id = budget_id
     if probe:
         output_limit = 64
     elif role == 'research':

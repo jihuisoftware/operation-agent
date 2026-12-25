@@ -8,7 +8,7 @@ import { versionRequest } from './content-version-actions'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
 import type { RecordRow } from './types'
-import { openWriter } from './writing/navigation'
+import { openWriter, scopedWritingLink } from './writing/navigation'
 
 interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow }
 
@@ -64,6 +64,9 @@ function ArticleLearning({ ctx, row }: { ctx: PluginContext; row: RecordRow }) {
 
   return (
     <div className="space-y-3">
+      <Button onClick={() => host.navigate(scopedWritingLink('/content?' + new URLSearchParams({
+        tab: 'training', record: row.id, trainingPlatform: skill?.platform || 'xiaohongshu'
+      })))} size="sm" variant="outline">加入写作训练</Button>
       {skill?.rating_lesson ? (
         <div className="space-y-1 text-sm">
           <h4 className="font-medium">AI 写作总结 · 参考了 {skill.rating_count} 篇的评分</h4>
