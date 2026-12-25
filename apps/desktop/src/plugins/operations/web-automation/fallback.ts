@@ -133,9 +133,11 @@ export async function resolveWithFallback({ guest, api, body, snapshot, read, ch
     return result
   }
 
+  const structureHint = result.next
   const data = await guardedScreenshot(guest, snapshot, read, check)
   result = await send({ ...body, ...data })
   report(result.method === 'memory' ? '已复用经验' : '视觉模型', result)
 
-  return result
+  return result.index < 0 && !result.point && ['none', 'unavailable', undefined].includes(result.next)
+    ? { ...result, next: structureHint } : result
 }

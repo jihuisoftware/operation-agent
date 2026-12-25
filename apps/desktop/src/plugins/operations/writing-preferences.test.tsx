@@ -159,3 +159,37 @@ it('loads the selected platform separately and drops the previous preview', asyn
   expect((await screen.findByText('专业务实')).getAttribute('aria-pressed')).toBe('true')
   expect(screen.queryByText('只在小红书预览')).toBeNull()
 })
+
+it('在创作偏好中显示文章评分和理由频次，并可撤销已保存的评分', async () => {
+  const listed = {
+    ...data,
+    articles: [{ id: 'memo', title: '窗台的早晨', text_key: 'text', revision: 'rev' }],
+    feedback: {},
+    score_options: [{ keep: 'natural', change: 'robotic', positive: '口吻自然', negative: '像 AI 写的' }],
+    scores: { memo: { score: 4, tags: ['natural'], note: '这个开头很好' } },
+    score_summary: { count: 1, average: 4, keep: [{ label: '口吻自然', count: 1 }], change: [], sample_size: 12 }
+  }
+
+  const rest = vi
+    .fn()
+    .mockResolvedValueOnce(listed)
+    .mockResolvedValueOnce({
+      ...listed,
+      scores: {},
+      score_summary: { ...listed.score_summary, count: 0, average: null, keep: [] }
+    })
+
+  render(<WritingPreferences ctx={ctx(rest)} />)
+  await screen.findByText('1 篇 · 平均 4.0 / 5')
+  expect(screen.getByText(/口吻自然 × 1/)).toBeTruthy()
+  fireEvent.click(screen.getByText('查看和修改评分'))
+  fireEvent.click(screen.getByText('修改评分'))
+  fireEvent.click(screen.getByText('撤销评分'))
+  await screen.findByText('还没有评分')
+  expect(rest.mock.calls.at(-1)?.[1].body).toMatchObject({
+    article: 'memo',
+    score: null,
+    content_revision: 'rev',
+    action: 'score'
+  })
+})

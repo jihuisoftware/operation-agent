@@ -3,10 +3,14 @@ import { workerRequestTimeout } from '../browser-timeouts'
 import type { SearchEntry } from '../search-lesson-reader'
 import type { Api, BrowserCommand, Guest, OperationsState } from '../types'
 
-import { type Candidate, type Inspection, inspectSurface, type Surface } from './controls'
+import { type Candidate, type Inspection, type Surface } from './controls'
 import { afterPaint, area, type Progress, type Resolution, resolveWithFallback } from './fallback'
 
+import { current, digest, inspect } from './surface'
+import { PageRecovery, applyHint } from './recovery'
+
 export const labels: Record<string, string[]> = {
+  recovery: ['网页恢复'],
   notifications: [
     '通知',
     '消息通知',
@@ -56,23 +60,6 @@ export interface Pick {
   finish: (ok: boolean) => Promise<void>
 }
 type Check = () => Promise<void>
-
-export const digest = async (value: unknown) => {
-  const bytes = new TextEncoder().encode(JSON.stringify(value))
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-
-  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
-}
-
-export function inspect<T = Surface>(guest: Guest, input: Inspection): Promise<T> {
-  return guest.executeJavaScript('(' + inspectSurface.toString() + ')(' + JSON.stringify(input) + ')')
-}
-
-export function current(guest: Guest, url: string) {
-  if (!guest.isConnected || guest.getURL() !== url || guest.isLoadingMainFrame?.()) {
-    throw Error('网页已变化，已停止后续操作')
-  }
-}
 
 interface AccessibleBox {
   name: string
@@ -208,6 +195,7 @@ interface Analysis {
   skip: Candidate[]
   visual: boolean
   progress?: Progress
+  previousChoices?: string
 }
 
 async function requestAnalysis(input: Analysis) {
@@ -262,6 +250,7 @@ async function requestAnalysis(input: Analysis) {
 
   const read = () => inspect(guest, request)
 
+  if (local < 0 && input.previousChoices === JSON.stringify(choices)) {return {index:-1, method:'none'} as Resolution}
   const result: Resolution = binding.local
     ? { method, index: local }
     : await resolveWithFallback({ guest, api, body, snapshot, read, check: validate, visual, progress })
@@ -343,10 +332,8 @@ async function probePoint(input: Analysis, result: Resolution) {
   return makePick(input, target, target.name, { ...receipt, method: 'vision' })
 }
 
-async function resolvePick(input: Analysis) {
+async function resolvePick(input: Analysis, result: Resolution) {
   const { guest, request, choices, candidates, binding, method, local } = input
-  const result = await requestAnalysis(input)
-
   if (result.index === -1 && result.method === 'vision' && result.point) {
     return probePoint(input, result)
   }
@@ -424,8 +411,9 @@ export async function selectControl(
   preferred?: Candidate,
   skip: Candidate[] = [],
   visual = false,
-  progress?: Progress
-) {
+  progress?: Progress,
+  previousChoices?: string
+): Promise<Pick | null> {
   await check()
   current(guest, request.url)
   const snapshot = await inspect(guest, request)
@@ -486,7 +474,7 @@ export async function selectControl(
     )
   }
 
-  return resolvePick({
+  const input: Analysis = {
     guest,
     api,
     binding,
@@ -503,8 +491,16 @@ export async function selectControl(
     ax: boxes.length,
     skip,
     visual,
-    progress
-  })
+    progress,
+    previousChoices
+  }
+  const result = await requestAnalysis(input)
+  if (!preferred && !previousChoices && result.index === -1 && !result.point &&
+      await applyHint(guest, request.url, result.next, check)) {
+    progress?.('已按建议调整页面，重新核对目标')
+    return selectControl(guest, api, binding, check, request, task, goal, actor, undefined, skip, visual, progress, JSON.stringify(input.choices))
+  }
+  return resolvePick(input, result)
 }
 
 export async function analyzePage(
@@ -596,6 +592,7 @@ export async function mouse(guest: Guest, request: Inspection, target: Candidate
 }
 
 export class WebStrategy {
+  readonly recovery: PageRecovery
   private tried = new Set<string>()
   private results = new Map<string, Pick>()
   private aliases = new Map<string, string>()
@@ -607,7 +604,9 @@ export class WebStrategy {
     private api: Api,
     private worker: string,
     readonly site: string
-  ) {}
+  ) {
+    this.recovery = new PageRecovery(execution, this.call, worker, site)
+  }
   private call: Api = (path, body) =>
     this.execution.wait(() => this.api(path, body), workerRequestTimeout(path), false, '核对网页操作经验')
 

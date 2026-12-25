@@ -18,6 +18,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { ScoreOverview } from './article-score'
 import { PlatformAppIcon } from './platform-app-icon'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
 import { ReferenceWorks } from './writing-references'
@@ -165,6 +166,7 @@ function Choices({ model }: { model: Model }) {
           </div>
         </fieldset>
       ))}
+      <ScoreOverview model={model} />
       <ReferenceWorks model={model} />
       <div className="grid gap-4 border-t border-foreground/10 pt-4">
         <label className="grid gap-2 text-sm font-medium">

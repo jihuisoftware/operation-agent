@@ -68,7 +68,7 @@ export async function navigateGuest(guest: Guest, url: string, sleep?: (ms: numb
         })
       }
 
-      await waitForRead(async () => loaded || Boolean(failure), Boolean, PAGE_LOAD_MS, false, sleep, execution)
+      await waitForRead(async () => loaded || Boolean(failure), Boolean, PAGE_LOAD_MS, false, sleep, execution, false)
 
       if (!failure) {
         if (execution) { await waitForDocument(guest, execution, sleep) } else {

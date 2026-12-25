@@ -53,7 +53,7 @@ def choose(skill, text, scene=None):
 
 def article_rows(db, current, *, recent=False, article=None):
     """Resolve current topic text on demand. Feedback never stores a second copy."""
-    ids = list(current.get('feedback', {}))
+    ids = [*current.get('feedback', {}), *current.get('scores', {})]
     if article:
         ids.append(article)
     if not ids and not recent:
@@ -73,10 +73,14 @@ def article_rows(db, current, *, recent=False, article=None):
         scene = skill.get('scene', AUTO)
         if scene not in SCENES:
             scene = infer(item['title'])
-        rows[key] = {'id': key, 'title': item['title'][:80], 'text_key': identity(item['title'], item['body']),
+        rows[key] = {'id': key, 'platform': skill.get('platform') or item.get('platform') or 'xiaohongshu',
+                     'title': item['title'][:80], 'text_key': identity(item['title'], item['body']),
                      'revision': fingerprint(item),
                      'scene': scene, 'body': item['body'][:220], 'length': len(item['body']),
-                     'structure_only': bool(item.get('analysis_context'))}
+                     'structure_only': bool(item.get('analysis_context')),
+                     'traits': {'问句标题': item['title'].rstrip().endswith(('?', '？')),
+                                '段落数': sum(bool(line.strip()) for line in item['body'].splitlines()),
+                                '问句结尾': item['body'].rstrip().endswith(('?', '？'))}}
     return rows
 
 
@@ -103,8 +107,9 @@ def rate(db, current, body):
     current['feedback'] = feedback
 
 
-def examples(db, current):
-    rows = article_rows(db, current)
+def examples(db, current, rows=None):
+    if rows is None:
+        rows = article_rows(db, current)
     selected = [rows[k] for k, mark in ratings(current, rows).items() if mark['rating'] == 'reference']
     # Avoid copying facts that depend on a changing data-publication grant.
     return [{'scene': row['scene'], 'length': row['length']} if row['structure_only']

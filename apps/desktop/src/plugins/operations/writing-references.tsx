@@ -11,6 +11,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { ArticleScore } from './article-score'
 import { type Rating, useWritingPreferences, type WritingArticle } from './use-writing-preferences'
 
 type Model = ReturnType<typeof useWritingPreferences>
@@ -113,13 +114,15 @@ interface FeedbackProps {
   ctx: PluginContext
   article: string
   revision: string
+  platform?: string
+  generated?: boolean
 }
 
-function ArticleFeedback({ ctx, article, revision }: FeedbackProps) {
-  const model = useWritingPreferences(ctx, article)
-  const item = model.data?.articles.find(row => row.id === article && row.revision === revision)
+function ArticleFeedback({ ctx, article, revision, platform }: FeedbackProps) {
+  const model = useWritingPreferences(ctx, article, platform)
+  const item = model.data?.articles?.find(row => row.id === article && row.revision === revision)
 
-  if (model.error) {
+  if (model.error && !model.data) {
     return (
       <p role="alert">
         {model.error}{' '}
@@ -139,22 +142,33 @@ function ArticleFeedback({ ctx, article, revision }: FeedbackProps) {
   }
 
   return (
-    <>
+    <div className="space-y-2">
+      <ArticleScore item={item} model={model} />
+      {model.error && (
+        <p className="text-sm text-destructive" role="alert">
+          {model.error}{' '}
+          <Button onClick={model.retry} variant="link">
+            重新加载
+          </Button>
+        </p>
+      )}
       <Actions item={item} model={model} />
       <span className="text-xs text-muted-foreground" role="status">
         {model.notice ||
           (item.structure_only ? '含分析数据，仅参考篇幅和场景' : '设为范文后，写稿时可参考标题和开头。')}
       </span>
-    </>
+    </div>
   )
 }
 
 export function WritingFeedback(props: FeedbackProps) {
   const [open, setOpen] = useState(false)
 
+  if (props.generated) {return <ArticleFeedback {...props} />}
+
   return (
     <details className="space-y-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-muted-foreground">写法反馈与范文</summary>
+      <summary className="cursor-pointer text-muted-foreground">文章评分、写法反馈与范文</summary>
       {open && <ArticleFeedback {...props} />}
     </details>
   )

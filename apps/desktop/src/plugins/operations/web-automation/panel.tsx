@@ -8,7 +8,7 @@ import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
 import { type Goal, observe, parse, perform } from './assistant'
 import type { Candidate } from './controls'
-import { digest } from './engine'
+import { digest, inspect } from './surface'
 import { guardedScreenshot } from './fallback'
 import { Experience } from './report'
 
@@ -314,8 +314,6 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
 
         try {
           if (canDemonstrate()) {
-            const { inspect } = await import('./engine')
-
             const view = await inspect(guest, {
               kind: currentStep?.kind === 'login' ? 'login' : 'links',
               url: guest.getURL()

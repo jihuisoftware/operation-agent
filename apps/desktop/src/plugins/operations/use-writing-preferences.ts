@@ -32,7 +32,25 @@ export interface WritingArticle {
   length: number
 }
 export type Rating = 'like' | 'dislike' | 'reference'
+export interface SavedScore {
+  score: number
+  tags: string[]
+  note: string
+}
+export interface ScoreOption {
+  keep: string
+  change: string
+  positive: string
+  negative: string
+}
+interface ScoreStat {
+  label: string
+  count: number
+}
 interface Catalog {
+  score_options?: ScoreOption[]
+  scores?: Record<string, SavedScore>
+  score_summary?: { count: number; average: number | null; keep: ScoreStat[]; change: ScoreStat[]; sample_size: number }
   scenes: Record<string, string>
   articles: WritingArticle[]
   feedback: Record<string, { rating: Rating }>
@@ -74,9 +92,9 @@ function message(error: unknown) {
   )
 }
 
-export function useWritingPreferences(ctx: PluginContext, article?: string) {
+export function useWritingPreferences(ctx: PluginContext, article?: string, initialPlatform = 'xiaohongshu') {
   const owner = useValue(host.state.requestOwner)
-  const [platform, setPlatform] = useState('xiaohongshu')
+  const [platform, setPlatform] = useState(initialPlatform)
   const [data, setData] = useState<Catalog & { signal: AbortSignal }>()
   const [values, setValues] = useState<StyleValues>()
   const [busy, setBusy] = useState('')
@@ -206,7 +224,8 @@ export function useWritingPreferences(ctx: PluginContext, article?: string) {
         ignore: '已忽略',
         share: '已设为账号默认',
         unshare: '已取消账号默认',
-        feedback: '已更新写法反馈'
+        feedback: '已更新写法反馈',
+        score: extra.score === null ? '已撤销评分，后续写稿不再参考' : '评分已保存，下一篇写稿时参考'
       }
 
       setNotice(confirmations[action] || '已保存，下一篇生效')
@@ -223,6 +242,13 @@ export function useWritingPreferences(ctx: PluginContext, article?: string) {
 
   return {
     data,
+    score: (item: WritingArticle, value: SavedScore | null) =>
+      run('score', {
+        article: item.id,
+        text_key: item.text_key,
+        content_revision: item.revision,
+        ...(value ?? { score: null })
+      }),
     rate: (item: WritingArticle, rating: Rating) =>
       run('feedback', {
         article: item.id,

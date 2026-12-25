@@ -4,7 +4,7 @@ from functools import partial
 import hashlib
 import time
 
-from . import model_inputs as inputs
+from . import article_scores, model_inputs as inputs
 from .collection_ledger import load
 from .content_evidence import review_sources
 from .model import generate
@@ -193,6 +193,7 @@ def variant_key(store, base):
 
 def write(store, policy, day, version, analysis, data, sources, signature, prior, session, references=()):
     key = f"writing-outline:v1:{day}:{signature}"
+    scores = data.get('article_scores', [])
     saved = load(store, key)
     state = "resumed_outline" if saved else "generated"
     if not saved:
@@ -206,9 +207,10 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
             policy,
             day,
             "writing_outline",
-            PLAN,
+            PLAN + (article_scores.PLAN if scores else ""),
             outline_data,
-            lambda value: checked_outline(value, {s["id"] for s in sources}),
+            lambda value: {**checked_outline(value, {s["id"] for s in sources}),
+                           **article_scores.lesson(value, scores)},
         )
         check_inputs(store, policy, version, day, analysis, evidence=data["sources"])
         store.put("writing_outline", {"outline": outline, "day": day, "version": version}, key)
@@ -235,6 +237,8 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         "outline": outline,
         "sources": excerpts,
     }
+    if scores and not outline.get("rating_lesson"):
+        drafting["article_scores"] = scores
     skill = drafting.get('writing_skill', {})
     if skill.get('automatic_scene') and outline.get('scene'):
         drafting['writing_skill'] = choose({**skill, 'scene': AUTO}, '', outline['scene'])
@@ -251,7 +255,8 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         return checked_draft(value, set(ids), {a["id"] for a in drafting["assets"]})
 
     try:
-        value = turn(session, store, policy, day, "writing_draft", DRAFT + CONTRACT, drafting, validate)
+        instruction = DRAFT + (article_scores.APPLY if scores else "") + CONTRACT
+        value = turn(session, store, policy, day, "writing_draft", instruction, drafting, validate)
     except DraftTooLong as error:
         check_inputs(store, policy, version, day, analysis, evidence=data["sources"])
         data = {
@@ -272,6 +277,8 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
     check_inputs(store, policy, version, day, analysis)
     if drafting.get('writing_skill', {}).get('scene'):
         value['writing_scene'] = drafting['writing_skill']['scene']
+    if scores and outline.get("rating_lesson"):
+        value["rating_lesson"] = outline["rating_lesson"]
     return value, state, key
 
 

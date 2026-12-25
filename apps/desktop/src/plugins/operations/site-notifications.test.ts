@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { bilibiliRows } from './bilibili-notifications'
 import { notificationPage } from './browser-command'
 import { BrowserExecution } from './browser-execution'
 import { receiveSite, siteRows } from './site-notifications'
@@ -102,4 +103,99 @@ it('仅允许明确的 B 站通知目标跨到官方消息子域名', () => {
   expect(inspectSurface({ url: home, kind: 'inbox' })).toMatchObject({
     controls: [{ path: 'https://message.bilibili.com/#/reply' }]
   })
+})
+
+function biliWindow(sources: string[], switchAccount = false) {
+  const home = 'https://www.bilibili.com/'
+
+  const header = (uid: string) =>
+    `<div class="bili-header__bar"><a class="header-entry-mini" href="https://space.bilibili.com/${uid}">头像</a></div>`
+
+  vi.stubGlobal('location', new URL(home))
+  document.body.innerHTML = header('123') + '<a href="https://message.bilibili.com/#/whisper">消息</a>'
+
+  const loadURL = vi.fn(async (href: string) => {
+    vi.stubGlobal('location', new URL(href))
+    const tab = location.hash.slice(2)
+    document.body.innerHTML = header(switchAccount ? '456' : '123') +
+      '<div class="chat-list"><li data-notification-id="private">评论了你</li></div>' +
+      (tab === 'at' ? '<div class="at-emtpy"><div class="message-empty"></div></div>' :
+        `<div class="${tab}-list"><div class="interaction-item">
+          <a class="interaction-item__uname" href="https://space.bilibili.com/987">小明</a>
+          <div class="interaction-item__action">${tab === 'reply' ? '回复了我的评论' : '赞了我的视频'}</div>
+          <div class="interaction-item__msg">你好</div><div class="interaction-item__time">2026年1月2日 12:30</div>
+          <div class="interaction-item__btn">删除</div>
+        </div></div>`)
+    document.body.append(guest)
+    guest.dispatchEvent(new Event('did-stop-loading'))
+  })
+
+  const guest = Object.assign(document.createElement('webview'), {
+    getURL: () => location.href,
+    loadURL,
+    executeJavaScript: async (code: string) => (0, eval)(code)
+  }) as unknown as Guest
+
+  document.body.append(guest)
+
+  const job = { ...command, payload: { ...command.payload, platform: 'bilibili', expected_identity: '123',
+    site_origin: new URL(home).origin, notification_sources: sources } }
+
+  const execution = new BrowserExecution(job, guest)
+  const api = vi.fn(async (path: string) => ({ ok: path === '/worker/site-check' }))
+
+  return {
+    loadURL,
+    receive: () => receiveSite(job, guest, api as Api, execution, async () => {}, 'desk').finally(() => execution.finish())
+  }
+}
+
+it('B 站首页没有可用入口时只打开授权的互动栏目，读取真实列表结构并排除私信和按钮', async () => {
+  const { loadURL, receive } = biliWindow(['reply', 'reaction', 'follow'])
+  const { groups } = await receive()
+  expect(loadURL.mock.calls.map(([url]) => url)).toEqual(
+    ['reply', 'at', 'love'].map(tab => 'https://message.bilibili.com/#/' + tab)
+  )
+  expect(groups).toEqual({
+    reply: [expect.objectContaining({ text: '小明 · 回复了我的评论 · 你好', time_absolute: '2026-01-02 12:30' })],
+    reaction: [expect.objectContaining({ text: '小明 · 赞了我的视频 · 你好' })]
+  })
+})
+
+it('B 站只接收赞时不打开评论栏目，导航后换号立即停止', async () => {
+  const { loadURL, receive } = biliWindow(['reaction'], true)
+  await expect(receive()).rejects.toThrow('账号发生变化')
+  expect(loadURL.mock.calls).toEqual([['https://message.bilibili.com/#/love']])
+})
+
+it('B 站切换栏目时区分未加载和已确认为空，拒绝读取私信路由', () => {
+  vi.stubGlobal('location', new URL('https://message.bilibili.com/#/at'))
+  document.body.innerHTML = '<div class="reply-empty"><div class="message-empty"></div></div>'
+  expect(bilibiliRows('at')).toBeNull()
+  document.body.innerHTML = '<div class="at-emtpy"><div class="message-empty"></div></div>'
+  expect(bilibiliRows('at')).toEqual([])
+  vi.stubGlobal('location', new URL('https://message.bilibili.com/#/whisper'))
+  expect(() => bilibiliRows('at')).toThrow('通知栏目已变化')
+})
+
+it('B 站同一条提及跨天重复读取时使用相同标识，不导入没有账号和编号的条目', () => {
+  vi.stubGlobal('location', new URL('https://message.bilibili.com/#/at'))
+  const now = new Date()
+
+  const row = (name: string, label: string) => `<div class="interaction-item">
+    <a class="interaction-item__uname" href="${name}">小明</a>
+    <div class="interaction-item__action">在评论中@了我</div>
+    <div class="interaction-item__time">${label} 09:30</div></div>`
+
+  const render = (day: string) => {
+    document.body.innerHTML = '<div class="at-list">' + row('https://space.bilibili.com/123', day).repeat(2) +
+      row('https://example.org/123', day) + '</div>'
+
+    return bilibiliRows('at')
+  }
+
+  const today = render('今天')
+  expect(today).toHaveLength(1)
+  const dated = render(`${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`)
+  expect(dated?.[0].id).toBe(today?.[0].id)
 })

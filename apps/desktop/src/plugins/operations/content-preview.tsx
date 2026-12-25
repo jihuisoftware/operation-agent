@@ -37,7 +37,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
 
-      {data.content.id && data.content.content_revision && <WritingFeedback ctx={ctx} article={data.content.id} revision={String(data.content.content_revision)} key={String(data.content.content_revision)} />}
+      <ArticleLearning ctx={ctx} row={data.content} />
       {data.content.cover_error ? <p role="status">待补封面 · {String(data.content.cover_error)}</p> : null}
       <details onToggle={event => setVisualOpen(event.currentTarget.open)}><summary className="cursor-pointer">杂志组图 · AI 主视觉与信息图</summary>
         {visualOpen && <ImageStudio apply={async job => {
@@ -56,6 +56,36 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
   </div>
 }
 
+function ArticleLearning({ ctx, row }: { ctx: PluginContext; row: RecordRow }) {
+  const skill = row.writing_skill as { platform?: string; rating_lesson?: string; rating_count?: number } | undefined
+  if (!row.id || !row.content_revision || row.debug_id) {
+    return null
+  }
+
+  return (
+    <div className="space-y-3">
+      {skill?.rating_lesson ? (
+        <div className="space-y-1 text-sm">
+          <h4 className="font-medium">AI 写作总结 · 参考了 {skill.rating_count} 篇的评分</h4>
+          <p className="break-words text-muted-foreground">{skill.rating_lesson}</p>
+        </div>
+      ) : skill?.rating_count ? (
+        <p className="text-xs text-muted-foreground">
+          写稿时提供了 {skill.rating_count} 篇的评分，本次没有可展示的 AI 总结。
+        </p>
+      ) : null}
+      <WritingFeedback
+        article={row.id}
+        ctx={ctx}
+        generated={Boolean(skill || row.production_input)}
+        key={JSON.stringify([row.id, row.content_revision, skill?.platform])}
+        platform={skill?.platform}
+        revision={String(row.content_revision)}
+      />
+    </div>
+  )
+}
+
 function ArticleByline({ row }: { row: RecordRow }) {
   const skill = row.writing_skill as { revision: number; scene?: string; inherited?: boolean } | undefined
   const version = skill?.inherited ? '沿用账号默认' : skill?.revision ? '创作偏好 V' + skill.revision : '初始偏好'
@@ -71,5 +101,6 @@ function ManuscriptTime({ row }: { row: RecordRow }) {
   if (typeof created === 'string' && /[T ]\d{2}:\d{2}/.test(created) && Number.isFinite(Date.parse(created))) {
     return <>稿件时间：<time dateTime={created}>{formatTimestampMinute(created)}</time></>
   }
+
   return <>依据日期：{String(row.day || '未记录')}</>
 }

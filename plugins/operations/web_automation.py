@@ -15,7 +15,7 @@ from .store import encoded
 from .workspace_execution import check_running
 
 SITES = {"xiaohongshu", "weibo", "zhihu", "bilibili", "wechat", "douyin"}
-TASKS = {"creator", "activity", "manager", "home", "profile", "help", "analytics", "search",
+TASKS = {"recovery", "creator", "activity", "manager", "home", "profile", "help", "analytics", "search",
          "login", "account", "discover", "list", "fields", "post", "comment", "editor", "navigation",
          "reply", "reaction", "follow", "mention", "notifications"}
 LABELS = {"login": "打开网页登录入口，等待本人登录", "account": "检查页面是否有登录迹象",
@@ -50,6 +50,10 @@ def _command(store, db, body, version):
     batch_cancellation.check(store, db=db, batch=payload.get("manual_run_id"))
     store.current_run_id = payload.get("run_id")
     store.manual_run_id = payload.get("manual_run_id")
+    _operation_scope(store, db, body, row["kind"], payload, intent)
+
+
+def _operation_scope(store, db, body, kind, payload, intent):
     source = payload.get("readonly_inventory", "")
     platform = {"weibo_notifications": "weibo", "zhihu_notifications": "zhihu"}.get(source, "xiaohongshu")
     if source == "site_notifications":
@@ -60,11 +64,15 @@ def _command(store, db, body, version):
             raise ValueError("平台登录信息已变化")
         if body["site"] == platform and body["task"] == "notifications":
             return
-    if row["kind"] == "message_review":
+    if kind == "message_review":
         platform = payload.get("platform", "xiaohongshu")
     if body["site"] != platform:
         raise ValueError("网页任务平台不匹配")
     task = body["task"]
+    if task == "recovery":
+        # Only the server's validated command determines what can be retried.
+        body["goal"] = intent.name
+        return
     if task == "editor" and intent.name == "publish.post":
         return
     if task == "comment" and intent.name == "comment.create":
@@ -87,6 +95,8 @@ def _authorize(store, db, body, *, local=False):
     if body.get("command_id"):
         _command(store, db, body, row["version"])
     else:
+        if body["task"] == "recovery":
+            raise ValueError("恢复操作需要运行中的网页任务")
         if not web_control.state(store, db, body["worker"])["owned"]:
             raise ValueError("请先在当前窗口接管网页")
         if body.get("generation", web_control.revision(store, db)) != web_control.revision(store, db):
@@ -164,7 +174,9 @@ def _images(body, policy):
 
 def _suggest(store, policy, body, items):
     goal = LABELS.get(body["task"]) or body.get("goal")
-    if not isinstance(goal, str) or not 1 <= len(goal) <= 48 or sensitive(goal, keyword=True):
+    if body["task"] == "recovery":
+        goal = "页面尚未就绪，请从候选中选择一次只读恢复操作。当前任务 " + body["goal"]
+    elif not isinstance(goal, str) or not 1 <= len(goal) <= 48 or sensitive(goal, keyword=True):
         raise ValueError("目标名称不适合发送给模型")
     from .runtime_resume import _options
     store.run_options = _options(store, store.manual_run_id)
@@ -195,8 +207,22 @@ def _suggest(store, policy, body, items):
     return (index if type(index) is int and 0 <= index < len(items) else -1), extra
 
 
+RECOVERY = {"wait": "等待页面加载", "scroll": "向下滚动一屏", "menu": "悬停导航菜单"}
+
+
+def _validate_recovery(body, items):
+    if body.get("local", -1) != -1 or body.get("ask") is not True or "screenshot" in body:
+        raise ValueError("只读恢复不接受指定动作或截图")
+    if not items or len(items) > len(RECOVERY) or any(
+        item["role"] != "button" or item["name"] not in RECOVERY.values() for item in items
+    ):
+        raise ValueError("只允许已知的只读恢复操作")
+
+
 def resolve(store, body):
     items = _choices(body["choices"])
+    if body.get("task") == "recovery":
+        _validate_recovery(body, items)
     if not items and body.get("ask") is not True:
         raise ValueError("缺少网页候选")
     extra = {}
@@ -223,6 +249,9 @@ def resolve(store, body):
                        "(SELECT rowid FROM objects WHERE kind='web_model' ORDER BY rowid DESC LIMIT 500)")
     if method in ("model", "vision"):
         local, extra = _suggest(store, policy, body, items)
+        if body["task"] == "recovery" and local < 0:
+            hint = RECOVERY.get(extra.get("next"))
+            local = next((i for i, item in enumerate(items) if item["name"] == hint), -1)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         _authorize(store, db, body)

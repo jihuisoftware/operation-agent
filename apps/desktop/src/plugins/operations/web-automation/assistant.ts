@@ -4,11 +4,11 @@ import { discoverEntries, sameEntry } from '../search-discovery'
 import type { Api, Guest } from '../types'
 
 import type { Candidate, Surface } from './controls'
+import { current, inspect } from './surface'
+import { applyHint } from './recovery'
 import {
   analyzePage,
   type Binding,
-  current,
-  inspect,
   labels,
   matchIndex,
   mouse,
@@ -255,9 +255,7 @@ async function recoverRead(ctx: Context, kind: Goal['kind'], view: Surface, url:
     ctx.progress
   )
 
-  if (failure?.next === 'wait') {
-    await delay(500)
-  }
+  await applyHint(ctx.guest, url, failure?.next, check)
 
   await check()
 
@@ -670,9 +668,7 @@ async function searchSite(ctx: Context, keyword: string, check: () => Promise<vo
         entries
       )
 
-      if (choice?.next === 'wait') {
-        await delay(500)
-      }
+      if (!choice?.ticket) {await applyHint(ctx.guest, url, choice?.next, check)}
 
       await check()
       const live = (await discover()).entries

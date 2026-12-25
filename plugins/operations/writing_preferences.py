@@ -1,7 +1,7 @@
 """Topic-owned writing preferences. A manuscript keeps the version it started with."""
 import json
 
-from . import writing_style as style_rules
+from . import article_scores, writing_style as style_rules
 from .business_run import active
 from .login_status import PLATFORMS
 from .operator_memory import identity
@@ -125,8 +125,10 @@ def read(store, db, policy, platform):
 def writing_inputs(store, policy, platform, text):
     with store.connection() as db:
         current = read(store, db, policy, platform)
-        refs = style_rules.examples(db, current)
-    return style_rules.compose(current, platform, text, refs), refs
+        rows = style_rules.article_rows(db, current)
+        refs = style_rules.examples(db, current, rows)
+        scores = article_scores.evidence(current, rows, current['values']['scene'], text)
+    return style_rules.compose(current, platform, text, refs), refs, scores
 
 
 def snapshot(store, policy, platform='xiaohongshu', *, text=''):
@@ -136,7 +138,8 @@ def snapshot(store, policy, platform='xiaohongshu', *, text=''):
 def instructions(skill):
     if not skill:
         return {}
-    return {k: v for k, v in skill.items() if k != 'scope' and v and v not in ('跟随计划', '灵活')}
+    return {k: v for k, v in skill.items() if k not in ('scope', 'rating_lesson', 'rating_count')
+            and v and v not in ('跟随计划', '灵活')}
 
 
 def platforms(store, db):
@@ -159,7 +162,7 @@ def checked(store, db, platform, version, policy, body=None):
     current = read(store, db, policy, platform)
     from .session_authority import revision
     generation = revision(db, 'binding', store.scope['business_id']) if store.workspace else 0
-    stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current['shared'], version,
+    stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current.get('scores'), current['shared'], version,
                      (store.scope or {}).get('run_epoch'), generation)
     if body is not None and (stamp != body.get('stamp') or not active(store, db)):
         raise DraftConflict('账号、主题或偏好已变化，请刷新后重试')
@@ -175,13 +178,18 @@ def catalog(store, platform, article=None):
         ideas = suggestions(db, current)
         articles = style_rules.article_rows(db, current, recent=not article, article=article)
         feedback = style_rules.ratings(current, articles)
+        scores = article_scores.valid(current, articles)
         enabled = active(store, db)
         from .operator_targets import account_identity
         account = account_identity(db, store.scope['account'], platform) if store.workspace else ''
         if not account and platform == 'xiaohongshu':
             account = policy.get('account_id', '')
-    return {'articles': [{k: v for k, v in row.items() if k != 'body'} for row in articles.values()],
-            'feedback': feedback, 'inherited': current['inherited'], 'can_share': bool(current['shared_key']),
+    return {'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits')} for row in articles.values()
+                         if not article or row['id'] == article],
+            'scores': {key: {k: m[k] for k in ('score', 'tags', 'note')} for key, m in scores.items()
+                       if not article or key == article},
+            'score_options': article_scores.OPTIONS, 'score_summary': article_scores.summary(scores),
+            'feedback': {key: value for key, value in feedback.items() if not article or key == article}, 'inherited': current['inherited'], 'can_share': bool(current['shared_key']),
             'has_shared': bool(current['shared']), 'scenes': style_rules.SCENES,
             'account_hint': '账号尾号 ' + account[-4:] if account else '尚未识别账号',
             'platform': platform, 'platforms': names, 'stamp': stamp, 'choices': CHOICES,
@@ -237,6 +245,8 @@ def update(store, body):
         values = current['values']
         if action == 'feedback':
             style_rules.rate(db, current, body)
+        elif action == 'score':
+            article_scores.save(db, current, body)
         elif action in ('share', 'unshare'):
             _share(db, current, action)
         else:

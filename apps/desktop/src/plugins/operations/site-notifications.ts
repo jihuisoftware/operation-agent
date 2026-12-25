@@ -1,7 +1,9 @@
+import { receiveBilibili } from './bilibili-notifications'
 import type { BrowserExecution } from './browser-execution'
 import { readSiteLogin } from './site-login'
 import type { Api, BrowserCommand, Guest } from './types'
-import { current, inspect, labels, matchIndex, mouse } from './web-automation/engine'
+import { current, inspect } from './web-automation/surface'
+import { labels, matchIndex, mouse } from './web-automation/engine'
 
 interface Item {
   id: string
@@ -208,6 +210,13 @@ export async function receiveSite(
   }
 
   await check()
+
+  if (platform === 'bilibili' && origin === 'https://www.bilibili.com') {
+    const groups = await receiveBilibili(execution, sources, sleep, check)
+
+    return { notification_platform: platform, platform_identity: identity, groups }
+  }
+
   const initial = await rows()
 
   if (!initial.inside && !(await choose('notifications', 'inbox')))

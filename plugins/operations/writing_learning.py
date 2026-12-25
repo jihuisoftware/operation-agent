@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 
-from . import model, writing_preferences as prefs, writing_style
+from . import article_scores, model, writing_preferences as prefs, writing_style
 from .operator_memory import identity
 from .policy import local_day
 
@@ -92,11 +92,12 @@ def context(store, policy, day, platform, current):
         edits = observations(db, current)
         rows = writing_style.article_rows(db, current)
         edits = [{k: v for k, v in r.items() if k not in ('key', 'id')} for r in edits]
+        scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
         signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
                     '问句标题': rows[key]['title'].endswith(('？', '?'))} for key, mark in ratings.items()]
         if not store.workspace:
-            return {'写法反馈': signals, '改稿统计': edits}
+            return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores}
         row = db.execute("SELECT data FROM directory.resources WHERE business_id=? AND kind='candidate' "
                          "AND json_extract(data,'$.topic_id')=? AND json_extract(data,'$.platform')=?",
                          (store.scope['business_id'], store.scope['id'], platform)).fetchone()
@@ -105,7 +106,7 @@ def context(store, policy, day, platform, current):
     choices = retrieve(store, day, '长期偏好 写作口吻 标题 受众反馈 封面 ' + policy['topic'], platform=platform)
     trials = [dict(variable=r['variable'], metric=r['metric'], guidance=r['guidance']) for r in lessons(store, day)
               if account and all(o.get('platform') == platform and o.get('account_id') == account for o in r['observations'])]
-    return {'写法反馈': signals, '改稿统计': edits,
+    return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores,
             '已采用经验': [c['statement'][:240] for c in choices if not c['stale']],
             '平台研究': [f['text'][:240] for f in findings[:5]], '已验证试验': trials}
 
@@ -142,7 +143,9 @@ def generate(store, body):
             evidence = context(store, policy, day, platform, current)
             data.update(evidence)
             data['可选值'] = prefs.CHOICES
-            instruction += '区分纠错和语气变化。综合同场景改稿、写法反馈和已验证试验，给出可验证的建议。'
+            instruction += '区分纠错和语气变化。综合同场景改稿、文章评分、写法反馈和已验证试验，给出可验证的建议。'
+            if evidence['文章评分']:
+                instruction += article_scores.GUIDE.replace('article_scores', '文章评分')
             task = ('返回 values 和 reason。values 包含 voice、length、headline、visual，分别从可选值选一项，'
                     'notes 是具体的创作习惯，avoid 是避免的表达，均为不超过80字的字符串。'
                     'reason 用一句话说明推荐依据，资料不足时只依据计划和平台。')
@@ -150,7 +153,12 @@ def generate(store, body):
             data['素材'] = seed.strip()
             instruction = writing_style.WRITING_RULES + writing_style.DRAFT_RULES
             with store.connection() as db:
-                refs = writing_style.examples(db, current)
+                rows = writing_style.article_rows(db, current)
+                refs = writing_style.examples(db, current, rows)
+                scores = article_scores.evidence(current, rows, values['scene'], seed.strip() or policy['topic'])
+            if scores:
+                data['article_scores'] = scores
+                instruction += article_scores.GUIDE
             skill = writing_style.compose({**current, 'values': values}, platform, seed.strip() or policy['topic'], refs)
             data['writing_skill'] = prefs.instructions(skill)
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'

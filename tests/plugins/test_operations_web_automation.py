@@ -235,3 +235,49 @@ def test_command_vision_consent_is_distinct_from_publish_and_manual(tmp_path, mo
             body["key"] = "a"*64
             assert web.resolve(store, body)["method"] == "vision"
             assert calls == [True]
+
+
+@pytest.mark.parametrize("kind,payload", [
+    ("account", {}), ("account", {"wake_probe": True}),
+    ("account", {"readonly_inventory": "xiaohongshu_collection"}),
+    ("account", {"readonly_inventory": "xiaohongshu_metrics"}),
+    ("account", {"readonly_inventory": "comment"}),
+    ("inbox", {"kind": "reply"}), ("inbox", {"kind": "dm", "operator_dm": "receive"}),
+    ("publish", {}), ("verify", {"kind": "publish"}),
+    ("interact", {"kind": "comment"}), ("interact", {"kind": "follow"}),
+    ("interact", {"kind": "reply"}),
+    ("interact", {"kind": "dm", "operator_dm": "approved", "item": {"thread_id": "one"}}),
+    ("message_review", {"source": "reply", "verify_only": False}),
+    ("message_review", {"source": "follow", "verify_only": True}),
+])
+def test_each_web_intent_can_recover_only_by_observing(tmp_path, monkeypatch, kind, payload):
+    import json
+    import time
+    from plugins.operations import model, web_automation as web
+    store = Store(tmp_path / 'topic.db')
+    version, policy = store.policy()
+    policy['modules']['research'] = True
+    version = store.configure(dict(policy, publish_method='hybrid', enabled=True, topic='测试', goal='观察'), version)
+    with store.connection() as db:
+        db.execute("INSERT INTO commands VALUES ('c', NULL, ?, ?, 'running', 'w', ?, '{}')",
+                   (kind, json.dumps(dict(payload, policy_version=version)), time.time() + 120))
+    option = dict(role="button", name="等待页面加载", key="b"*64)
+    request = dict(worker='w', command_id='c', version=version, site='xiaohongshu', task='recovery',
+                   goal="不可信的内容", key='a'*64, ask=True, choices=[option])
+    calls = []
+
+    def choose(*args, **kwargs):
+        calls.append(args[-1])
+        return {"index": 0}
+
+    monkeypatch.setattr(model, "generate", choose)
+    for wrong in [dict(worker='other'), dict(site='zhihu'), dict(choices=[dict(option, name="发送")]),
+                  dict(screenshot="bad", visual_consent=True), dict(local=0)]:
+        with pytest.raises(ValueError):
+            web.resolve(store, {**request, **wrong})
+    assert not calls
+    picked = web.resolve(store, request)
+    assert picked["index"] == 0 and "不可信" not in str(calls) and not web.report(store)
+    web.observe(store, dict(request, ticket=picked["ticket"], ok=True))
+    assert web.resolve(store, request)["method"] == "memory"
+    assert len(calls) == 1

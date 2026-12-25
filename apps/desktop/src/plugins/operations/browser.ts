@@ -238,7 +238,8 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
         phase === 'comment-editor' ? 8000 : READINESS_MS,
         false,
         sleep,
-        execution
+        execution,
+        phase
       )
     } catch (error) {
       if (error instanceof BrowserExecutionError && error.code === 'COMMENT_LAYOUT_CHANGED') { throw error }

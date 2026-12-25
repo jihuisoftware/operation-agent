@@ -128,12 +128,13 @@ def _produce_content(store, policy, day, version, session):
     assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
     from .content_recovery import fingerprint, pending
     subject = getattr(store, 'plan_instruction', '') or (topic or {}).get('title') or policy['topic']
-    skill, references = writing_preferences.writing_inputs(store, policy, 'xiaohongshu', subject)
+    skill, references, scores = writing_preferences.writing_inputs(store, policy, 'xiaohongshu', subject)
     guidance = writing_preferences.instructions(skill)
     if guidance.get('automatic_scene'):
         # Select the two excerpts after planning, when the actual genre is known.
         guidance.pop('examples', None)
     data = inputs.checked(store, 'content', {"writing_skill": guidance,
+         **({"article_scores": scores} if scores else {}),
          "analysis": inputs.analysis(analysis, evidence), "policy": inputs.policy(policy), "sources": evidence,
          "assets": inputs.assets([asset for asset in assets if not any(asset.get(key) for key in ('generated_typography', 'generated_magazine', 'generated_visual_art', 'designer_background', 'designer_cover'))]), "tasks": inputs.tasks(store.objects("task", day)),
          "image_mode": policy.get("image_mode", "magazine"), "selected_topic": inputs.selected_topic(topic), "recent_content": inputs.history(public_history(store, policy, day)), "performance_review": []})
@@ -161,6 +162,8 @@ def _produce_content(store, policy, day, version, session):
     scene = content.pop('writing_scene', None)
     if skill.get('automatic_scene') and scene:
         skill = choose({**skill, 'scene': AUTO}, subject, scene)
+    if scores:
+        skill.update(rating_lesson=content.pop("rating_lesson", ""), rating_count=len(scores))
     # Keep the frozen style, not text copied from another work.
     content["writing_skill"] = {k: v for k, v in skill.items() if k not in ('examples', 'automatic_scene')}
     content["analysis_context"] = analysis
