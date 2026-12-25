@@ -10,6 +10,7 @@ def enqueue(store, draft, decision, error):
     from .model_errors import ModelOutputError, ModelServiceUnavailable
 
     if (getattr(store, 'daily_writing', False) and draft.get('review_pending')
+            and not getattr(error, 'writing_retry_used', False)
             and isinstance(error, (ModelOutputError, ModelServiceUnavailable, TimeoutError, ConnectionError))
             and draft.get('review_policy_revision') == decision['policy_revision']
             and draft.get('version') == decision['operating_version']

@@ -425,3 +425,47 @@ def test_design_decode_failure_renders_title_and_requires_image_review(daily, mo
     assert len(store.objects("content_release")) == int(not reject)
     if reject:
         assert content_release.manuscript(store, draft["id"])["asset_ids"] == draft["asset_ids"]
+
+
+@pytest.mark.parametrize("first_failed", [False, True])
+def test_redesign_after_split_words_survives_exhausted_design_turn(daily, monkeypatch, tmp_path, first_failed):
+    from contextlib import contextmanager
+    from PIL import Image
+    from plugins.operations import designer_render, visual_review
+    from plugins.operations.model_errors import CoverPluginError
+    from tests.plugins.operations_support import passing_cover_review
+
+    store, _, day, draft, settings = daily
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: {"pass": False, "issues": ["封面需重做"]})
+    automatic_review.evaluate(store, draft, settings)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    designs, reviewed = [], []
+
+    @contextmanager
+    def exchange(spec, source=None):
+        if spec["phase"] == "design":
+            if first_failed or designs:
+                raise CoverPluginError("[TOOL_ERROR] Tool execution failed: ValueError: 封面设计未完成，未采用本轮摘要")
+            yield None, {"design": {"title": draft["title"], "template": "editorial"},
+                         "panel": "bottom", "reason": "突出标题"}
+        elif spec["phase"] == "template":
+            designs.append(spec["design"])
+            Image.new("RGB", (1080, 1440), (len(designs), 0, 0)).save(tmp_path / "cover.png")
+            yield tmp_path, {}
+        else:
+            assert spec["phase"] == "review" and source
+            reviewed.append(source)
+            review = passing_cover_review()
+            if len(reviewed) == 1:
+                # The installed designer reports layout problems as legacy issues.
+                review.pop("suggestions")
+                review.update({"pass": False, "issues": ["标题断行割裂词义"]})
+            yield None, {"review": review}
+
+    monkeypatch.setattr(designer_render, "exchange", exchange)
+    idle(store, day)
+    assert repairs(store) == ["completed"], [j.get("error") for j in store.objects("designer_cover_job")]
+    assert len(set(reviewed)) == len(designs) == 2
+    assert designs[0].get("variant") != designs[1]["variant"]
+    assert designs[1]["title"] == draft["title"]
+    assert len(store.objects("content_release")) == 1

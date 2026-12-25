@@ -78,15 +78,20 @@ def check_content(store, policy, day, version, content, sources):
     if cached and (review_settings(store)['mode'] != 'score' or score(cached['result'], 'text') is not None):
         store.event('content_check_reused', {'content_id': content.get('id'), 'check_id': cached['id']})
         return cached['result']
-    result = generate(store, policy, day, instruction, data)
-    from .model_errors import ModelOutputError
-    if type(result.get('pass')) is not bool:
-        raise ModelOutputError('质量检查没有返回明确的通过或不通过结论')
-    issues = result.get('issues') or []
-    if not isinstance(issues, list) or any(not isinstance(issue, dict) for issue in issues):
-        raise ModelOutputError('质量检查的问题列表格式无效，保留草稿等待复检')
-    if issues:
-        result['pass'] = False
+    from .writing_output import checked, review_result
+
+    def request(reason):
+        if reason is None:
+            return generate(store, policy, day, instruction, data)
+        from .content_revision import guard
+        guard(store, policy, version, content)
+        correction = (instruction + ' 上次输出格式无效，请按相同标准重新审核原稿。只输出一个完整 JSON 对象，'
+                      'pass 必须为布尔值，issues 必须为数组，评分依据简明，检查所有引号和括号均已闭合。')
+        return generate(store, policy, day, correction, data)
+
+    result = checked(store, policy, day, 'content_check', request, review_result,
+                     allow_retry=not (content.get('automatic_review') or {}).get('retry_pending'))
+    issues = result.get('issues', [])
     result.update(scope="text_and_asset_metadata", visual_review="not_performed")
     if visual:
         result['visual_review'] = visual
