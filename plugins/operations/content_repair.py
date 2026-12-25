@@ -4,9 +4,9 @@ import logging
 from . import content_release, content_revision, review_policy
 from .model_errors import TECHNICAL_ERRORS, ModelServiceUnavailable
 from .outcomes import StageSkipped
-from .repair_queue import MAX_REPAIRS, candidates
+from .repair_queue import MAX_REPAIRS, candidates, needs_redesign
 
-LABELS = {'cover': '重做封面', 'text': '修订正文', 'check': '重新检查图文'}
+LABELS = {'cover': '重做封面', 'text': '修订正文', 'combined': '修订正文和配图', 'check': '重新检查图文'}
 
 
 def upcoming_repairs(store, version, policy, now):
@@ -62,9 +62,10 @@ def repair(store, draft, kind, feedback, version, policy):
         value = redesign(store, draft, draft, version, feedback)
         content_revision.guard(store, policy, version, draft)
         return content_revision.replace_revision(store, draft, value, version)
-    if kind == 'text':
+    if kind in ('text', 'combined'):
         sources = [s for s in store.objects('source') if s['id'] in draft['source_ids']]
-        revised, error = content_revision.revise(store, policy, draft['day'], version, draft, sources, repair=True)
+        revised, error = content_revision.revise(store, policy, draft['day'], version, draft, sources,
+                                                 repair=True, visual_feedback=feedback if kind == 'combined' else None)
         if revised is None:
             raise ValueError(error)
         return revised
@@ -81,6 +82,15 @@ def execute(store, draft, kind, feedback, version, policy, settings, now):
     if review_policy.get(store) != settings or content_release.manuscript(store, identity) != draft:
         raise StageSkipped('稿件或审核策略已变化，取消本次修复')
     content_release.validate(store, draft, require_assets=kind != 'cover')
+    if kind == 'combined' and not feedback:
+        from .review_scores import score
+        from .visual_review import for_content
+        store.progress('补查旧稿的封面和配图', {'content_id': identity})
+        feedback = for_content(store, draft)
+        if feedback.get('technical'):
+            raise ModelServiceUnavailable(feedback['reason'])
+        if not needs_redesign(feedback, score(feedback, 'visual'), settings):
+            kind = 'text'
     updated = repair(store, draft, kind, feedback, version, policy)
     content_revision.guard(store, policy, version, updated)
     store.progress('正在按当前策略复检正文和图片', {'content_id': identity})
@@ -88,9 +98,10 @@ def execute(store, draft, kind, feedback, version, policy, settings, now):
     if decision.get('check_interrupted'):
         raise ModelServiceUnavailable(decision['reason'])
     if not decision['approved']:
-        feedback = decision.get('visual_feedback') or content_release.manuscript(store, identity).get('quality') or {}
-        detail = feedback.get('reason') if feedback.get('pass') is not True else None
-        return 'needs_attention', ' · '.join(filter(None, (decision['reason'], detail)))
+        text = content_release.manuscript(store, identity).get('quality') or {}
+        visual = decision.get('visual_feedback') or {}
+        details = [item.get('reason') for item in (text, visual) if item.get('pass') is not True]
+        return 'needs_attention', ' · '.join(filter(None, (decision['reason'], *details)))
     release = schedule_one(store, identity, now)
     return 'completed', '复检通过，已进入发布排期' if release else '复检通过，等待发布条件满足'
 

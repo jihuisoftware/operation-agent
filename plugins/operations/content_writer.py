@@ -311,13 +311,17 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
 
 def revise(session, store, policy, day, data):
     # A separately scheduled repair has no live production session.
+    instructions = REVISE
+    if data.get("visual_feedback"):
+        instructions += ("结合 visual_feedback 逐项核对图文矛盾，错配图由排版环节处理。"
+                         "保留有来源的事实和选题，不能为迁就错图改写事实或更换素材。")
     return turn(
         session if session is not None else partial(complete, access=PlanningTools(store, policy, day, "content")),
         store,
         policy,
         day,
         "writing_revision",
-        REVISE + CONTRACT,
+        instructions + CONTRACT,
         data,
         lambda value: checked_draft(
             value, {s["id"] for s in data["sources"]}, {a["id"] for a in data["assets"]}
