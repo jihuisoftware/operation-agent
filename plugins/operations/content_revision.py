@@ -80,7 +80,26 @@ def revised_cover(store, parent, proposed, *, regenerate_magazine=True):
     return with_candidate(store, proposed, parent, replace=replace)
 
 
-def replace_revision(store, draft, proposed, version):
+def review_points(draft, visual_feedback):
+    """Keep recent issues for verification, never as instructions to remove current pages."""
+    previous = draft.get('previous_issues') or {}
+    visual = visual_feedback or (draft.get('automatic_review') or {}).get('visual_feedback') or {}
+    result = {}
+    for kind, review in (('text', draft.get('quality') or {}), ('visual', visual)):
+        notes = []
+        for issue in review.get('issues') or []:
+            if isinstance(issue, dict):
+                issue = ' '.join(str(issue[key]) for key in ('quote', 'message', 'suggestion') if issue.get(key))
+            if issue:
+                notes.append(str(issue)[:360])
+        if not notes and review.get('pass') is False and review.get('reason') and not draft.get('review_pending'):
+            notes.append(str(review['reason'])[:360])
+        if notes or previous.get(kind):
+            result[kind] = list(dict.fromkeys([*notes, *previous.get(kind, [])]))[:12]
+    return result
+
+
+def replace_revision(store, draft, proposed, version, *, visual_feedback=None):
     from .content_edits import write
     from .content_release import fingerprint, load
     from .folder_files import flush, queue
@@ -109,6 +128,8 @@ def replace_revision(store, draft, proposed, version):
         inherited = ('auto_revision_attempts', 'require_operator_release', 'authorship', 'scope_topic',
                      'business_id', 'topic_id', 'debug_id', 'run_id', 'manual_run_id')
         value = {**{k: current[k] for k in inherited if k in current}, **proposed, 'id': identity}
+        if points := review_points(current, visual_feedback):
+            value['previous_issues'] = points
         write(db, identity, current, value)
         pending_file = queue(store, db, 'content', identity, value)
     if pending_file:
@@ -129,7 +150,7 @@ def revision_assets(store, draft):
     return assets
 
 
-def revision_input(store, policy, day, draft, sources, attempt, assets):
+def revision_input(store, policy, day, draft, sources, attempt, assets, visual_feedback=None):
     from .content import public_history
     from .content_evidence import review_sources
     from .writing_preferences import instructions
@@ -140,11 +161,12 @@ def revision_input(store, policy, day, draft, sources, attempt, assets):
         'writing_skill': instructions(draft.get('writing_skill')),
         'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
         'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
+        **({'visual_feedback': visual_feedback} if visual_feedback else {}),
         'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')),
         'history': inputs.history(public_history(store, policy, day))})
 
 
-def revise(store, policy, day, version, draft, sources, *, repair=False, session=None):
+def revise(store, policy, day, version, draft, sources, *, repair=False, session=None, visual_feedback=None):
     from .content import validate_content
     from . import content_writer
     from .outcomes import StageSkipped
@@ -159,7 +181,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
         return None, '已达到两轮自动修订上限，请人工检查'
     try:
         assets = revision_assets(store, draft)
-        data = revision_input(store, policy, day, draft, sources, attempt, assets)
+        data = revision_input(store, policy, day, draft, sources, attempt, assets, visual_feedback)
         progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"
         store.progress(progress, {'content_id': draft['id'], 'review': draft['quality']})
         generated = content_writer.revise(session, store, policy, day, data)
@@ -200,11 +222,12 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
         if article_images(draft):
             child.pop('designer_applied_title', None)
     try:
-        if repair and child.get('designer_required') and child.get('designer_applied_title') != child['title']:
+        if repair and child.get('designer_required') and (visual_feedback or child.get('designer_applied_title') != child['title']):
             from .content_repair import redesign
-            child = redesign(store, draft, child, version, {'reason': '正文修订后，请根据新标题和正文重做封面'})
+            feedback = visual_feedback or {'reason': '正文修订后，请根据新标题和正文重做封面'}
+            child = redesign(store, draft, child, version, {**feedback, 'text_issues': draft['quality'].get('issues', [])})
             guard(store, policy, version, draft)
-        child = replace_revision(store, draft, child, version)
+        child = replace_revision(store, draft, child, version, visual_feedback=visual_feedback)
     except Exception as exc:
         finish(store, attempt, state='failed', error=str(exc), technical=repair and isinstance(exc, TECHNICAL_ERRORS))
         raise

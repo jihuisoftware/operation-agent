@@ -339,6 +339,86 @@ def test_visual_advice_is_optional_but_unrelated_pages_block_approval(daily, mon
     assert visual_review.inspect(store, record)["pass"] is None
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_one_repair_checks_and_fixes_both_text_and_mismatched_pages(daily, monkeypatch, legacy):
+    from io import BytesIO
+    from PIL import Image
+    from plugins.operations import content, designer_render, model
+    from tests.plugins.test_operations_automatic_review import check_actual_content
+
+    store, _, day, draft, settings = daily
+
+    def image(color):
+        png = BytesIO()
+        Image.new("RGB", (32, 40), color).save(png, "PNG")
+        return store.add_asset(color + ".png", png.getvalue(), True)
+
+    wrong, keep, cover = map(image, ["blue", "green", "red"])
+    draft["asset_ids"].extend([wrong, keep])
+    checks, revisions, visuals = [], [], []
+
+    def inspect(owner, policy, day, instruction, data, **kwargs):
+        visuals.append(data)
+        if len(visuals) == 1:
+            return {"pass": False, "reason": "配图不符", "issues": ["第2页是促销图"], "unrelated_pages": [2]}
+        return good("visual")
+
+    def revise(*args):
+        revisions.append(args[-1])
+        return dict(args[-1]["draft"], body="开放时间请以现场通知为准。")
+
+    def check(owner, policy, day, instruction, data):
+        checks.append(data)
+        return good("text")
+
+    monkeypatch.setattr(model, "generate", inspect)
+    monkeypatch.setattr(content, "check_content", check_actual_content)
+    monkeypatch.setattr(content, "generate", check)
+    monkeypatch.setattr(content_writer, "revise", revise)
+    monkeypatch.setattr(designer_render, "render", lambda *_: cover)
+    if legacy:
+        # Reproduce a queued rejection from a worker which never inspected the pages.
+        with monkeypatch.context() as old:
+            old.setattr("plugins.operations.visual_review.for_content", lambda *_: {})
+            reject_text(store, draft, settings)
+    else:
+        reject_text(store, draft, settings)
+    saved = content_release.manuscript(store, draft["id"])
+    if not legacy:
+        assert saved["automatic_review"]["visual_feedback"]["unrelated_pages"] == [2]
+    assert not saved["automatic_review"]["approved"]
+    assert not store.objects("content_release")
+    idle(store, day)
+    updated = content_release.manuscript(store, draft["id"])
+    assert repairs(store) == ["completed"]
+    assert updated["asset_ids"] == [cover, keep]
+    assert updated["body"] == "开放时间请以现场通知为准。"
+    assert len(revisions) == len(checks) == 1
+    assert revisions[0]["visual_feedback"]["unrelated_pages"] == [2]
+    assert "删除无依据的票价" in str(checks[0]["previous_issues"])
+    assert [item["image_count"] for item in visuals] == [3, 2]
+    assert "第2页是促销图" in str(visuals[1]["previous_issues"])
+    assert len(store.objects("content_release")) == 1
+
+
+def test_combined_repair_does_not_save_partial_changes_on_cover_failure(daily, monkeypatch):
+    from plugins.operations import designer_workflow, visual_review
+
+    store, _, day, draft, settings = daily
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: {"pass": False, "issues": ["标题被截断"]})
+    monkeypatch.setattr(content_writer, "revise", lambda *args: dict(args[-1]["draft"], body="新的正文"))
+
+    def fail(*args, **kwargs):
+        raise ValueError("封面仍被裁切")
+
+    monkeypatch.setattr(designer_workflow, "candidate", fail)
+    reject_text(store, draft, settings)
+    idle(store, day)
+    assert content_release.manuscript(store, draft["id"])["body"] == draft["body"]
+    assert repairs(store) == ["needs_attention"]
+    assert not store.objects("content_release")
+
+
 def test_recheck_interruption_only_repeats_the_check(daily, monkeypatch):
     from plugins.operations import visual_review
     from plugins.operations.model_errors import ModelServiceUnavailable
@@ -425,3 +505,47 @@ def test_design_decode_failure_renders_title_and_requires_image_review(daily, mo
     assert len(store.objects("content_release")) == int(not reject)
     if reject:
         assert content_release.manuscript(store, draft["id"])["asset_ids"] == draft["asset_ids"]
+
+
+@pytest.mark.parametrize("first_failed", [False, True])
+def test_redesign_after_split_words_survives_exhausted_design_turn(daily, monkeypatch, tmp_path, first_failed):
+    from contextlib import contextmanager
+    from PIL import Image
+    from plugins.operations import designer_render, visual_review
+    from plugins.operations.model_errors import CoverPluginError
+    from tests.plugins.operations_support import passing_cover_review
+
+    store, _, day, draft, settings = daily
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: {"pass": False, "issues": ["封面需重做"]})
+    automatic_review.evaluate(store, draft, settings)
+    monkeypatch.setattr(visual_review, "for_content", lambda *_: good("visual"))
+    designs, reviewed = [], []
+
+    @contextmanager
+    def exchange(spec, source=None):
+        if spec["phase"] == "design":
+            if first_failed or designs:
+                raise CoverPluginError("[TOOL_ERROR] Tool execution failed: ValueError: 封面设计未完成，未采用本轮摘要")
+            yield None, {"design": {"title": draft["title"], "template": "editorial"},
+                         "panel": "bottom", "reason": "突出标题"}
+        elif spec["phase"] == "template":
+            designs.append(spec["design"])
+            Image.new("RGB", (1080, 1440), (len(designs), 0, 0)).save(tmp_path / "cover.png")
+            yield tmp_path, {}
+        else:
+            assert spec["phase"] == "review" and source
+            reviewed.append(source)
+            review = passing_cover_review()
+            if len(reviewed) == 1:
+                # The installed designer reports layout problems as legacy issues.
+                review.pop("suggestions")
+                review.update({"pass": False, "issues": ["标题断行割裂词义"]})
+            yield None, {"review": review}
+
+    monkeypatch.setattr(designer_render, "exchange", exchange)
+    idle(store, day)
+    assert repairs(store) == ["completed"], [j.get("error") for j in store.objects("designer_cover_job")]
+    assert len(set(reviewed)) == len(designs) == 2
+    assert designs[0].get("variant") != designs[1]["variant"]
+    assert designs[1]["title"] == draft["title"]
+    assert len(store.objects("content_release")) == 1

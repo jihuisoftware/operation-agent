@@ -123,16 +123,22 @@ def design_cover(store, job):
     run_rounds(store, job, brief, reference, body_images, excluded)
 
 
-def title_design(title):
+def title_design(title, previous=()):
+    layouts = (('soft', 'frame', 'pink'), ('print', 'collage', 'blue'),
+               ('handwriting', 'highlighter', 'mint'))
+    used = {(item.get('style'), item.get('variant')) for item in previous}
+    style, variant, palette = next((row for row in layouts if row[:2] not in used), layouts[0])
     return {'title': title, 'subtitle': '', 'eyebrow': '', 'keywords': [], 'template': 'xiaohongshu',
-            'style': 'soft', 'variant': 'frame', 'size': 'normal', 'palette': 'pink'}
+            'style': style, 'variant': variant, 'size': 'normal', 'palette': palette}
 
 
 def recover_design(job, error):
+    from .cover_assessment import allow_template
+
     # Installed designers report exceptions through the tool registry's text envelope.
     message = str(error).removeprefix("[TOOL_ERROR] Tool execution failed: ")
     return (job['automatic'] and job['kind'] == 'content' and job.get('feedback')
-            and not job['rounds'] and not job.get('template_fallback')
+            and allow_template(job)
             and not job.get('charged') and not job.get('dispatch_pending')
             and message.startswith(('JSONDecodeError:', 'ValueError: 封面设计回复格式无效',
                                     'ValueError: 封面设计未完成，未采用本轮摘要')))
@@ -150,7 +156,8 @@ def render_round(store, job, brief, image):
             raise
         check_current(store, job)
         reason = '封面设计未返回有效方案，使用稿件原题排版并复检'
-        job.update(design=title_design(brief['title']), panel='bottom', background=None,
+        job.update(design=title_design(brief['title'], brief.get('avoid_designs', ())),
+                   panel='bottom', background=None,
                    template_fallback=reason, cover_choice='design_new', choice_reason=reason)
         brief['has_background'] = False
         store.progress(reason)

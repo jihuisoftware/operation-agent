@@ -12,6 +12,10 @@ def response_evidence(response):
     choice = choices[0] if isinstance(choices, (list, tuple)) and choices else None
     raw = getattr(getattr(choice, 'message', None), 'content', None)
     reason = getattr(choice, 'finish_reason', None)
+    return text_evidence(raw, reason)
+
+
+def text_evidence(raw, reason=None):
     result = {'finish_reason': redact_debug_support_text(reason, max_chars=100) if reason is not None else None,
               'raw_response': None, 'response_chars': len(raw) if isinstance(raw, str) else None,
               'response_truncated': False, 'response_redacted': False}

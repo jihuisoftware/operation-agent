@@ -60,7 +60,12 @@ def check_content(store, policy, day, version, content, sources):
     if any(asset.get('generated_magazine') for asset in assets):
         from .visual_review import for_assets
         visual = for_assets(store, content.get('asset_ids', []))
+    previous = (content.get('previous_issues') or {}).get('text')
+    if previous:
+        instruction += ('previous_issues 是旧稿问题，仅作复核线索。逐项对照当前稿和来源，在 reason 中按序简述解决情况，'
+                        '仅将仍存在的问题和新增问题列入 issues。')
     data = inputs.checked(store, 'content_check', {"writing_skill": writing_preferences.instructions(content.get('writing_skill')),
+         **({'previous_issues': previous} if previous else {}),
          "policy": inputs.policy(policy),
          "content": {**inputs.fields(content, ('id', 'title', 'body', 'source_ids', 'asset_ids')), 'selected_topic': inputs.selected_topic(content.get('selected_topic'))},
          "sources": review_sources(content, sources), "assets": inputs.assets(assets), "history": inputs.history(history),
@@ -69,7 +74,7 @@ def check_content(store, policy, day, version, content, sources):
     from .operating_goals import context
     data['similar_paragraphs']=overlap(content['body'],history)
     data['objectives']=context(store,day)
-    instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。单独核对价格、日期和承诺依据。'
+    instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。逐条核对价格限定、日期、时效和承诺依据，一次列全所有须修改的问题。'
     from .model_fingerprint import fingerprint as route_digest
     signature = hashlib.sha256(encoded({'model':route_digest('text'),'instruction': instruction, 'data': data, 'version': version}).encode()).hexdigest()
     cached = next((row for row in store.objects('check', day) if row.get('input_signature') == signature and row['result'].get('pass') is True), None)
@@ -78,15 +83,20 @@ def check_content(store, policy, day, version, content, sources):
     if cached and (review_settings(store)['mode'] != 'score' or score(cached['result'], 'text') is not None):
         store.event('content_check_reused', {'content_id': content.get('id'), 'check_id': cached['id']})
         return cached['result']
-    result = generate(store, policy, day, instruction, data)
-    from .model_errors import ModelOutputError
-    if type(result.get('pass')) is not bool:
-        raise ModelOutputError('质量检查没有返回明确的通过或不通过结论')
-    issues = result.get('issues') or []
-    if not isinstance(issues, list) or any(not isinstance(issue, dict) for issue in issues):
-        raise ModelOutputError('质量检查的问题列表格式无效，保留草稿等待复检')
-    if issues:
-        result['pass'] = False
+    from .writing_output import checked, review_result
+
+    def request(reason):
+        if reason is None:
+            return generate(store, policy, day, instruction, data)
+        from .content_revision import guard
+        guard(store, policy, version, content)
+        correction = (instruction + ' 上次输出格式无效，请按相同标准重新审核原稿。只输出一个完整 JSON 对象，'
+                      'pass 必须为布尔值，issues 必须为数组，评分依据简明，检查所有引号和括号均已闭合。')
+        return generate(store, policy, day, correction, data)
+
+    result = checked(store, policy, day, 'content_check', request, review_result,
+                     allow_retry=not (content.get('automatic_review') or {}).get('retry_pending'))
+    issues = result.get('issues', [])
     result.update(scope="text_and_asset_metadata", visual_review="not_performed")
     if visual:
         result['visual_review'] = visual

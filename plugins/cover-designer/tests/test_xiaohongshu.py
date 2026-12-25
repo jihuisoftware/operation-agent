@@ -31,6 +31,15 @@ def test_invalid_social_style_is_rejected():
         normalized({'template': 'xiaohongshu', 'style': 'unknown'}, '标题', strict=True)
 
 
+@pytest.mark.parametrize('parts', [('十款冷门独立游戏，', '五款没官方中文'), ('封面好看≠游戏好，', '划走也不冤')])
+def test_social_title_preserves_short_clauses_across_redesigns(parts):
+    for style, variant in [('soft', 'frame'), ('print', 'collage'), ('basic', 'quotation')]:
+        spec = normalized({'template': 'xiaohongshu', 'style': style, 'variant': variant},
+                          ''.join(parts), strict=True)
+        _, layout = render(spec, chinese_font())
+        assert layout['title']['lines'] == list(parts)
+
+
 @pytest.mark.parametrize('style', ['basic', 'soft'])
 def test_quotation_title_centers_the_group_and_preserves_list_items(style):
     from cover_designer.cover_typography import font_at
