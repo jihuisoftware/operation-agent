@@ -55,8 +55,10 @@ def inspect(store, record, *, manual=False):
             '"suggestions":["可选优化"],"unrelated_pages":[]}。'
             'unrelated_pages 仅列出与主题明确无关的图片页码，使用整数，封面为第1页。无关配图、文字裁切和严重可读性问题必须拦截。'
             '轻微留白等可选调整只放入 suggestions。通过时 issues 和 unrelated_pages 都必须为空数组。'
-            '只根据实图判断视觉质量，不验证事实来源。' + instruction('visual'),
-            {'pages': record['plan']['pages'], 'image_count': len(pages), 'reading_order': '从左到右，从上到下'},
+            '只根据实图判断视觉质量，不验证事实来源。逐页列全问题。若有 previous_issues，在 reason 中按序简述旧问题解决情况，'
+            '仅将仍存在和新增的问题列入 issues。页码按本次实图重新确定，禁止沿用旧页码。' + instruction('visual'),
+            {'pages': record['plan']['pages'], 'image_count': len(pages), 'reading_order': '从左到右，从上到下',
+             **({'previous_issues': record['previous_issues']} if record.get('previous_issues') else {})},
             image_parts=[{'type': 'image_url', 'image_url': {'url': uri}}], manual=manual or getattr(store, 'visual_manual', False))
         return checked_review(result, len(pages))
     except Exception as exc:
@@ -111,6 +113,7 @@ def for_content(store, content):
         result = record['review']
     else:
         record = {'pages': [{'asset_id': identity} for identity in content['asset_ids']],
+                  'previous_issues': (content.get('previous_issues') or {}).get('visual'),
                   'plan': {'pages': [{'title': content['title'], 'body': content['body']}]}}
         result = inspect(store, record)
     store.put('automatic_visual_review', {'signature': key, 'result': result,'route':route})

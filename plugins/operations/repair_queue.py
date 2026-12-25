@@ -61,6 +61,11 @@ def eligible(draft, versions, settings):
             and decision.get('content_revision') == fingerprint(draft))
 
 
+def needs_redesign(visual, score, settings):
+    return (visual.get('pass') is False or bool(visual.get('issues') or visual.get('unrelated_pages'))
+            or (settings['mode'] == 'score' and score is not None and score < settings['threshold']))
+
+
 def repair_kind(db, draft, settings):
     from .visual_review import evidence
 
@@ -77,15 +82,20 @@ def repair_kind(db, draft, settings):
     text = draft.get('quality') or {}
     scores = decision.get('scores') or {}
     threshold = settings['threshold'] if settings['mode'] == 'score' else 0
-    if text.get('pass') is False or text.get('issues') or (scores.get('text') is not None and scores['text'] < threshold):
-        return 'text', text
-    visual = decision.get('visual_feedback') or evidence(db, decision)
+    revise = text.get('pass') is False or bool(text.get('issues')) or (scores.get('text') is not None and scores['text'] < threshold)
+    editable = draft.get('designer_required') and draft.get('cover_origin') != 'user_selected'
+    visual = decision.get('visual_feedback')
+    if revise and editable and not visual:
+        # Older rejections skipped page review. Check the current pages at execution time.
+        return 'combined', {}
+    visual = visual or evidence(db, decision)
     if not visual or visual.get('pass') is None:
+        if revise:
+            return 'text', text
         return ('check', {}) if visual else None
-    if visual.get('pass') is False or visual.get('issues') or (scores.get('visual') is not None and scores['visual'] < threshold):
-        if draft.get('designer_required') and draft.get('cover_origin') != 'user_selected':
-            return 'cover', visual
-    return None
+    if editable and needs_redesign(visual, scores.get('visual'), settings):
+        return ('combined' if revise else 'cover'), visual
+    return ('text', text) if revise else None
 
 
 def candidates(store, day, version, policy, settings):

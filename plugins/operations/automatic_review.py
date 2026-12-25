@@ -81,7 +81,8 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
         if recheck or retry or draft.get('kanban_target'):
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
             checked_text = True
-        if text.get('pass') is True:
+        # A real rejection still needs page-level feedback before the first repair.
+        if type(text.get('pass')) is bool and (checked_text or not draft.get('review_pending')):
             visual = for_content(store, draft)
         approved, reason, scores = decide(settings, text, visual)
         if approved:

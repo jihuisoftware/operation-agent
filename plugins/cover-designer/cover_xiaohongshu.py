@@ -121,6 +121,10 @@ def quotation_title(draw, spec, path, colors, style):
 
 
 def title_block(draw, spec, path, colors, style):
+    # Prefer a smaller measured font to splitting words across a short clause.
+    clauses = re.split(r'(?<=[，。！？；：])(?=.)', spec['title'])
+    if 2 <= len(clauses) <= 4 and all(2 <= len(part) <= 11 for part in clauses):
+        spec = {**spec, 'keywords': [*spec['keywords'], *clauses]}
     variant = spec.get('variant')
     if style in ('basic', 'soft') and variant in (None, 'quotation'):
         return quotation_title(draw, spec, path, colors, style)

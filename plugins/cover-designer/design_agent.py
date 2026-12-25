@@ -69,7 +69,8 @@ def text_choice(prompt):
                                        explicit_base_url=settings.get('base_url'))
     agent = AIAgent(model=model, **{k: runtime.get(k) for k in
                     ('provider', 'base_url', 'api_key', 'api_mode', 'credential_pool', 'request_overrides')},
-                    enabled_toolsets=[], max_iterations=1, run_budget_seconds=180, max_tokens=1600,
+                    # Reasoning models spend part of this same budget before emitting JSON.
+                    enabled_toolsets=[], max_iterations=1, run_budget_seconds=180, max_tokens=4096,
                     skip_context_files=True, skip_memory=True, skip_background_review=True, quiet_mode=True,
                     ephemeral_system_prompt=INSTRUCTION)
     try:

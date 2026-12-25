@@ -21,7 +21,7 @@ def vision_choice(path, instruction, prompt, *, thumbnail=False):
         preview = BytesIO()
         image.save(preview, format='JPEG', quality=90)
         images.append({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(preview.getvalue()).decode()}})
-    response = call_llm(task='vision', timeout=180, max_tokens=1600, messages=[
+    response = call_llm(task='vision', timeout=180, max_tokens=4096, messages=[
         {'role': 'system', 'content': instruction},
         {'role': 'user', 'content': [{'type': 'text', 'text': prompt},
                                      *images]}])
