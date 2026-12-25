@@ -1,9 +1,10 @@
 import { receiveBilibili } from './bilibili-notifications'
 import type { BrowserExecution } from './browser-execution'
+import { waitForRead } from './browser-wait'
 import { readSiteLogin } from './site-login'
 import type { Api, BrowserCommand, Guest } from './types'
-import { current, inspect } from './web-automation/surface'
 import { labels, matchIndex, mouse } from './web-automation/engine'
+import { current, inspect } from './web-automation/surface'
 
 interface Item {
   id: string
@@ -133,7 +134,11 @@ export async function receiveSite(
   }
 
   const login = () => execution.wait(() => readSiteLogin(guest, platform, pageOrigin()), 5000, true, '核实平台登录')
-  const first = await login()
+
+  const first = execution.strategy
+    ? await waitForRead(login, value => value.state !== 'unknown', 10000, true, sleep, execution, 'login')
+    : await login()
+
   const identity = first.account_id
 
   if (!identity || first.state !== 'logged_in' || (expected && expected !== identity))
@@ -189,24 +194,21 @@ export async function receiveSite(
   async function stable(want?: string) {
     let previous = ''
 
-    for (let i = 0; i < 24; i++) {
-      await sleep(250)
-      execution.assert()
-
-      if (guest.isLoadingMainFrame?.()) {continue}
+    const sampleRows = async () => {
+      if (guest.isLoadingMainFrame?.()) {return null}
       const sample = await rows()
       const value = JSON.stringify(sample)
-
-      if (value === previous && (want ? sample.groups[want] : sample.inside)) {
-        await check()
-
-        return sample.groups
-      }
-
+      const ready = want ? sample.groups[want] : sample.inside
+      const stable = ready && value === previous
       previous = value
+
+      if (!stable) {return null}
+      await check()
+
+      return sample.groups
     }
 
-    return null
+    return waitForRead(sampleRows, Boolean, 6000, true, sleep, execution, want || 'notifications')
   }
 
   await check()

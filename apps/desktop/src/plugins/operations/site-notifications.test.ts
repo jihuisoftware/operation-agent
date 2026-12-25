@@ -51,13 +51,22 @@ it('已登录的自定义网站用本平台窗口完成混合定位并核实通�
   expect(notificationPage(command)).toBe(site)
 
   const api = vi.fn(async (path: string, body?: Record<string, unknown>) => {
-    if (path === '/policy') {return { policy: { enabled: true, publish_method: 'hybrid' }, version: 2 }}
+    if (path === '/policy') {
+      return { policy: { enabled: true, publish_method: 'hybrid' }, version: 2 }
+    }
 
-    if (path === '/worker/site-check') {return { ok: body?.identity === 'me' && body?.platform === site }}
+    if (path === '/worker/site-check') {
+      return { ok: body?.identity === 'me' && body?.platform === site }
+    }
 
-    if (path === '/worker/web-resolve') {return { index: body?.local, method: 'dom', ticket: 't' }}
+    if (path === '/worker/web-resolve') {
+      return { index: body?.local, method: 'dom', ticket: 't' }
+    }
 
-    if (path === '/worker/web-observe') {return { saved: true }}
+    if (path === '/worker/web-observe') {
+      return { saved: true }
+    }
+
     throw Error(path)
   })
 
@@ -70,11 +79,12 @@ it('已登录的自定义网站用本平台窗口完成混合定位并核实通�
     getZoomFactor: () => 1,
     executeJavaScript: async (code: string) => (0, eval)(code),
     sendInputEvent: vi.fn(async (event: { type: string }) => {
-      if (event.type === 'mouseUp')
-        {document.body.insertAdjacentHTML(
+      if (event.type === 'mouseUp') {
+        document.body.insertAdjacentHTML(
           'beforeend',
           '<section data-notification-list><div data-notification-id="a" data-type="reply">收到一条评论</div></section>'
-        )}
+        )
+      }
     })
   }) as unknown as Guest
 
@@ -105,7 +115,7 @@ it('仅允许明确的 B 站通知目标跨到官方消息子域名', () => {
   })
 })
 
-function biliWindow(sources: string[], switchAccount = false) {
+function biliWindow(sources: string[], switchAccount = false, delayed = false) {
   const home = 'https://www.bilibili.com/'
 
   const header = (uid: string) =>
@@ -117,15 +127,22 @@ function biliWindow(sources: string[], switchAccount = false) {
   const loadURL = vi.fn(async (href: string) => {
     vi.stubGlobal('location', new URL(href))
     const tab = location.hash.slice(2)
-    document.body.innerHTML = header(switchAccount ? '456' : '123') +
+    document.body.innerHTML =
+      header(switchAccount ? '456' : '123') +
       '<div class="chat-list"><li data-notification-id="private">评论了你</li></div>' +
-      (tab === 'at' ? '<div class="at-emtpy"><div class="message-empty"></div></div>' :
-        `<div class="${tab}-list"><div class="interaction-item">
+      (tab === 'at'
+        ? '<div class="at-emtpy"><div class="message-empty"></div></div>'
+        : `<div class="${tab}-list"><div class="interaction-item">
           <a class="interaction-item__uname" href="https://space.bilibili.com/987">小明</a>
           <div class="interaction-item__action">${tab === 'reply' ? '回复了我的评论' : '赞了我的视频'}</div>
           <div class="interaction-item__msg">你好</div><div class="interaction-item__time">2026年1月2日 12:30</div>
           <div class="interaction-item__btn">删除</div>
         </div></div>`)
+
+    if (delayed) {
+      document.querySelector('.love-list')?.setAttribute('hidden', '')
+    }
+
     document.body.append(guest)
     guest.dispatchEvent(new Event('did-stop-loading'))
   })
@@ -138,15 +155,40 @@ function biliWindow(sources: string[], switchAccount = false) {
 
   document.body.append(guest)
 
-  const job = { ...command, payload: { ...command.payload, platform: 'bilibili', expected_identity: '123',
-    site_origin: new URL(home).origin, notification_sources: sources } }
+  const job = {
+    ...command,
+    payload: {
+      ...command.payload,
+      platform: 'bilibili',
+      expected_identity: '123',
+      site_origin: new URL(home).origin,
+      notification_sources: sources
+    }
+  }
 
   const execution = new BrowserExecution(job, guest)
-  const api = vi.fn(async (path: string) => ({ ok: path === '/worker/site-check' }))
+
+  const api = vi.fn(async (path: string) => {
+    if (path === '/policy') {
+      return { policy: { enabled: true, publish_method: 'hybrid' }, version: 2 }
+    }
+
+    if (path === '/worker/web-resolve') {
+      document.querySelector('.love-list')?.removeAttribute('hidden')
+
+      return { index: 0, method: 'model', ticket: 'bili' }
+    }
+
+    return { ok: true }
+  })
+
+  execution.strategy = strategyFor(job, execution, api as Api, 'desk')
 
   return {
     loadURL,
-    receive: () => receiveSite(job, guest, api as Api, execution, async () => {}, 'desk').finally(() => execution.finish())
+    api,
+    receive: () =>
+      receiveSite(job, guest, api as Api, execution, async () => {}, 'desk').finally(() => execution.finish())
   }
 }
 
@@ -188,8 +230,11 @@ it('B 站同一条提及跨天重复读取时使用相同标识，不导入没�
     <div class="interaction-item__time">${label} 09:30</div></div>`
 
   const render = (day: string) => {
-    document.body.innerHTML = '<div class="at-list">' + row('https://space.bilibili.com/123', day).repeat(2) +
-      row('https://example.org/123', day) + '</div>'
+    document.body.innerHTML =
+      '<div class="at-list">' +
+      row('https://space.bilibili.com/123', day).repeat(2) +
+      row('https://example.org/123', day) +
+      '</div>'
 
     return bilibiliRows('at')
   }
@@ -198,4 +243,16 @@ it('B 站同一条提及跨天重复读取时使用相同标识，不导入没�
   expect(today).toHaveLength(1)
   const dated = render(`${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`)
   expect(dated?.[0].id).toBe(today?.[0].id)
+})
+
+it('B 站专用接收在列表不可见时进入统一恢复，重新核实到真实条目后才记住结果', async () => {
+  const { receive, api, loadURL } = biliWindow(['reaction'], false, true)
+  const { groups } = await receive()
+  expect(groups.reaction).toHaveLength(1)
+  expect(loadURL).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledWith(
+    '/worker/web-resolve',
+    expect.objectContaining({ site: 'bilibili', task: 'recovery' })
+  )
+  expect(api).toHaveBeenCalledWith('/worker/web-observe', expect.objectContaining({ ticket: 'bili', ok: true }))
 })

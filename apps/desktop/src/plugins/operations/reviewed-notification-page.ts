@@ -21,7 +21,8 @@ export async function reviewedRow(
   action: ReviewAction,
   phase: ReviewPhase,
   readXhs: typeof readNotificationRow,
-  getIdentity: () => string
+  getIdentity: () => string,
+  allowMissing = false
 ) {
   const zhihu = task.platform === 'zhihu'
   const origin = zhihu ? 'https://www.zhihu.com' : 'https://www.xiaohongshu.com'
@@ -103,13 +104,22 @@ export async function reviewedRow(
       if (legacy === task.target) {matches.push(row)}
     }
 
+    return verifiedMatch(matches)
+  }
+
+  function verifiedMatch(matches: HTMLElement[]) {
+    if (!matches.length && allowMissing && (phase === 'observe' || phase === 'verify') && getIdentity() === task.account) {
+      return null
+    }
     if (matches.length !== 1 || !matches[0].isConnected || getIdentity() !== task.account)
       {throw new Error('未能唯一定位原通知及账号')}
 
     return matches[0]
   }
 
-  const root = await locateRow()
+  const match = await locateRow()
+  if (!match) {return null}
+  const root = match
 
   // A controlled input can synchronously recycle a notification row before the click.
   function checkPost() {

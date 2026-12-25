@@ -137,6 +137,7 @@ def test_web_activity_counts_web_model_only_and_redacts_receipts(tmp_path):
         db.execute("INSERT INTO commands VALUES ('q',NULL,'account',?,'done','w',1,?)",
                    (encoded({'private': '不要记录'}), encoded({'text':'不要记录','state':'confirmed'})))
         web_activity.start(db, {'id':'q','payload':{},'intent':'account.check'}, 'hybrid')
+        web_activity.recovery(db,'q','model','verified')
         web_activity.finish(db,'q')
         web_activity.record_budget(db, 'first', {'command':'q', 'purpose':'structure'})
         db.execute("INSERT INTO model_budget_usage VALUES ('first','','d','d','confirmed',55,0)")
@@ -144,6 +145,7 @@ def test_web_activity_counts_web_model_only_and_redacts_receipts(tmp_path):
     report = web_activity.recent(store)
     assert report['calls'] == 1 and report['tokens'] == 55
     assert report['runs'][0]['state'] == 'confirmed'
+    assert report['runs'][0]['recovery'] == {'method': 'model', 'outcome': 'verified'}
     assert '不要记录' not in str(report)
 
 
@@ -268,7 +270,7 @@ def test_each_web_intent_can_recover_only_by_observing(tmp_path, monkeypatch, ki
 
     def choose(*args, **kwargs):
         calls.append(args[-1])
-        return {"index": 0}
+        return {"index": -1, "next": "wait"}
 
     monkeypatch.setattr(model, "generate", choose)
     for wrong in [dict(worker='other'), dict(site='zhihu'), dict(choices=[dict(option, name="发送")]),

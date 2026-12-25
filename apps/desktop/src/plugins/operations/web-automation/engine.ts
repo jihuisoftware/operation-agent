@@ -5,9 +5,8 @@ import type { Api, BrowserCommand, Guest, OperationsState } from '../types'
 
 import { type Candidate, type Inspection, type Surface } from './controls'
 import { afterPaint, area, type Progress, type Resolution, resolveWithFallback } from './fallback'
-
+import { applyHint, PageRecovery } from './recovery'
 import { current, digest, inspect } from './surface'
-import { PageRecovery, applyHint } from './recovery'
 
 export const labels: Record<string, string[]> = {
   recovery: ['网页恢复'],
@@ -251,6 +250,7 @@ async function requestAnalysis(input: Analysis) {
   const read = () => inspect(guest, request)
 
   if (local < 0 && input.previousChoices === JSON.stringify(choices)) {return {index:-1, method:'none'} as Resolution}
+
   const result: Resolution = binding.local
     ? { method, index: local }
     : await resolveWithFallback({ guest, api, body, snapshot, read, check: validate, visual, progress })
@@ -334,6 +334,7 @@ async function probePoint(input: Analysis, result: Resolution) {
 
 async function resolvePick(input: Analysis, result: Resolution) {
   const { guest, request, choices, candidates, binding, method, local } = input
+
   if (result.index === -1 && result.method === 'vision' && result.point) {
     return probePoint(input, result)
   }
@@ -494,12 +495,16 @@ export async function selectControl(
     progress,
     previousChoices
   }
+
   const result = await requestAnalysis(input)
+
   if (!preferred && !previousChoices && result.index === -1 && !result.point &&
       await applyHint(guest, request.url, result.next, check)) {
     progress?.('已按建议调整页面，重新核对目标')
+
     return selectControl(guest, api, binding, check, request, task, goal, actor, undefined, skip, visual, progress, JSON.stringify(input.choices))
   }
+
   return resolvePick(input, result)
 }
 

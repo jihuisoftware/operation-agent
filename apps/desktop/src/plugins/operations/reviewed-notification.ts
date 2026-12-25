@@ -131,10 +131,20 @@ export async function executeReviewed(
             JSON.stringify(action),
             JSON.stringify(phase),
             '(' + readNotificationRow.toString() + ')',
-            identity
+            identity,
+            JSON.stringify(Boolean(execution.strategy))
           ].join(',') +
           ')'
       )
+
+    const observe = async (action: ReviewAction, phase: 'observe' | 'verify') => {
+      if (!execution.strategy) {return step(action, phase)}
+      const read = async () => {
+        await protectTab()
+        return step(action, phase)
+      }
+      return execution.strategy.recovery.read('review-' + phase + '-' + action, read, value => value !== null, sleep)
+    }
 
     async function checkPhoneReply() {
       if (!payload.phone_check || payload.verify_only !== true || target.platform !== 'xiaohongshu' || source !== 'reply') {
@@ -142,7 +152,7 @@ export async function executeReviewed(
       }
 
       await check()
-      const matched = await step('reply','verify')
+      const matched = await observe('reply','verify')
       await check()
 
       const marker = payload.edited ? 'edited_match' : 'phone_match'
@@ -171,7 +181,7 @@ export async function executeReviewed(
       if (verified[action]) {continue}
 
       if (payload.verify_only || notApplied.length) {
-        const observed = await step(action, 'verify')
+        const observed = await observe(action, 'verify')
 
         if (observed === null) {return { state: 'unknown', verified, error: '原通知未提供明确的执行结果' }}
 
@@ -181,7 +191,9 @@ export async function executeReviewed(
         continue
       }
 
-      if (!(await step(action, 'observe'))) {
+      const applied = await observe(action, 'observe')
+      if (applied === null) {throw new Error('未能唯一定位原通知及账号')}
+      if (!applied) {
         const acknowledged = await submit(action)
 
         if (acknowledged) {

@@ -8,9 +8,9 @@ import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
 import { type Goal, observe, parse, perform } from './assistant'
 import type { Candidate } from './controls'
-import { digest, inspect } from './surface'
 import { guardedScreenshot } from './fallback'
 import { Experience } from './report'
+import { digest, inspect } from './surface'
 
 export interface WebTools {
   ctx: PluginContext

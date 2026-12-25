@@ -70,8 +70,14 @@ def _operation_scope(store, db, body, kind, payload, intent):
         raise ValueError("网页任务平台不匹配")
     task = body["task"]
     if task == "recovery":
+        if "screenshot" in body and intent.name != "notifications.read":
+            raise ValueError("此任务不允许恢复截图")
         # Only the server's validated command determines what can be retried.
         body["goal"] = intent.name
+        if intent.name.startswith("direct_messages.") or payload.get("kind") == "dm":
+            body["summary"] = {}
+            if any(item["name"] != "等待页面加载" for item in body.get("choices", [])):
+                raise ValueError("私信只能等待重新核对")
         return
     if task == "editor" and intent.name == "publish.post":
         return
@@ -164,8 +170,10 @@ def _images(body, policy):
         return []
     if body.get("visual_consent") is not True:
         raise ValueError("该步骤没有获得本轮截图许可")
-    if body.get("command_id") and (policy.get("web_visual_controls") is not True or
-                                   body.get("task") not in {"notifications", "comment", "reply", "reaction", "follow", "mention"}):
+    permitted = body.get("task") in {"notifications", "comment", "reply", "reaction", "follow", "mention"}
+    if body.get("task") == "recovery":
+        permitted = body.get("goal") == "notifications.read"
+    if body.get("command_id") and (policy.get("web_visual_controls") is not True or not permitted):
         raise ValueError("未授权后台控件截图")
     from .browser_evidence import screenshot
     _, image = screenshot(body["screenshot"])
@@ -211,8 +219,8 @@ RECOVERY = {"wait": "等待页面加载", "scroll": "向下滚动一屏", "menu"
 
 
 def _validate_recovery(body, items):
-    if body.get("local", -1) != -1 or body.get("ask") is not True or "screenshot" in body:
-        raise ValueError("只读恢复不接受指定动作或截图")
+    if body.get("local", -1) != -1 or body.get("ask") is not True:
+        raise ValueError("恢复操作必须由经验或模型选择")
     if not items or len(items) > len(RECOVERY) or any(
         item["role"] != "button" or item["name"] not in RECOVERY.values() for item in items
     ):
@@ -220,6 +228,7 @@ def _validate_recovery(body, items):
 
 
 def resolve(store, body):
+    body = dict(body)
     items = _choices(body["choices"])
     if body.get("task") == "recovery":
         _validate_recovery(body, items)
@@ -257,6 +266,9 @@ def resolve(store, body):
         _authorize(store, db, body)
         if _get(db, key).get("revision", 0) != rule.get("revision", 0):
             raise ValueError("操作经验已更新，请重新观察")
+        if body.get("command_id"):
+            from .web_activity import recovery
+            recovery(db, body["command_id"], method, "pending" if local >= 0 else "unresolved")
         if local < 0:
             return {"index": -1, "method": method, **extra}
         ticket = uuid.uuid4().hex
@@ -288,6 +300,9 @@ def observe(store, body):
         if rule.get("revision", 0) != probe["revision"]:
             return {"saved": False}
         ok = body["ok"]
+        if probe["command"]:
+            from .web_activity import recovery
+            recovery(db, probe["command"], probe["method"], "verified" if ok else "unresolved")
         if not ok and rule.get('choice') != probe['choice']:
             return {"saved": False}
         if ok and rule.get("choice") != probe["choice"]:

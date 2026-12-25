@@ -101,7 +101,8 @@ export async function waitForNotifications(
     timeoutMs,
     true,
     sleep,
-    execution
+    execution,
+    `notifications-${source}`
   )
 
   if (recovery && execution.strategy?.alias(source)) {

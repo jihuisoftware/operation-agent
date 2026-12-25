@@ -390,3 +390,22 @@ it('首帧尚未提交时先重查页面，再重试本地截图，不重复结�
   expect(capturePage).toHaveBeenCalledTimes(2)
   expect(api).toHaveBeenCalledTimes(2)
 })
+
+it('模型建议等待时再次查找入口，只有新出现并被核实的通知入口可用', async () => {
+  const { guest } = fixture()
+
+  const api = vi.fn(async (_path: string, body: { local: number }) => {
+    if (body.local === -1) {
+      document.querySelector('nav')!.insertAdjacentHTML('beforeend','<a href="https://example.org/notifications">通知中心</a>')
+
+      return {index:-1,method:'model',next:'wait'}
+    }
+
+    return {index:body.local,method:'dom',ticket:'confirmed'}
+  })
+
+  const result = await selectControl(guest, api as Api, binding, empty, {url,kind:'inbox'}, 'notifications','通知','actor')
+  expect(result?.name).toBe('通知中心')
+  expect(api).toHaveBeenCalledTimes(2)
+  expect(guest.sendInputEvent).not.toHaveBeenCalled()
+})

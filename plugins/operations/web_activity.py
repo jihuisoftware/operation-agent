@@ -24,6 +24,13 @@ def finish(db, identity):
                (time.time(), 'web-run:' + identity))
 
 
+def recovery(db, command, method, outcome):
+    if method not in ("model", "vision", "memory"):
+        return
+    db.execute("""UPDATE objects SET data=json_set(data,'$.recovery',json(?))
+               WHERE kind='web_run' AND id=?""", (encoded(dict(method=method, outcome=outcome)), 'web-run:' + command))
+
+
 def record_budget(db, identity, operation):
     db.execute("INSERT INTO objects VALUES (?, 'web_usage', ?, ?)",
                ("web-usage:" + identity, encoded({**operation, 'budget': identity}), now_iso()))
@@ -47,7 +54,7 @@ def recent(store):
         used = [tokens for call, tokens in calls if call.get('command') == data['command']]
         duration = data.get('ended')
         runs.append({'at': row['created'], 'site': data['site'], 'intent': data['intent'], 'method': data['method'],
-                     'ms': max(0, round((duration - data['started']) * 1000)) if duration else None,
+                     'recovery': data.get('recovery'), 'ms': max(0, round((duration - data['started']) * 1000)) if duration else None,
                      'state': 'failed' if row['failed'] else row['outcome'] or row['state'],
                      'calls': len(used), 'tokens': None if None in used else sum(used)})
     return {'runs': runs, 'calls': len(calls), 'tokens': sum(n for _, n in calls if n is not None),

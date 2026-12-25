@@ -4,8 +4,6 @@ import { discoverEntries, sameEntry } from '../search-discovery'
 import type { Api, Guest } from '../types'
 
 import type { Candidate, Surface } from './controls'
-import { current, inspect } from './surface'
-import { applyHint } from './recovery'
 import {
   analyzePage,
   type Binding,
@@ -15,6 +13,8 @@ import {
   type Pick,
   selectControl
 } from './engine'
+import { applyHint } from './recovery'
+import { current, inspect } from './surface'
 
 export interface Goal {
   kind: 'account' | 'discover' | 'list' | 'fields' | 'login' | 'open' | 'locate' | 'post' | 'comment' | 'search'

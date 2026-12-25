@@ -239,7 +239,9 @@ export function xhsPage(command: { operation: string; payload: Record<string, an
         .filter(item => item.id && (payload.kind !== 'dm' || (item.inbound && item.thread_id?.trim() && item.text)))
 
       if (!list.length && !inventory().empty) {
-        throw new Error('未识别到稳定条目或明确空列表，页面结构需要人工核对')
+        const reason = '未识别到稳定条目或明确空列表，页面结构需要人工核对'
+        if (payload.report_unreadable) {return { unreadable: true, reason }}
+        throw new Error(reason)
       }
 
       return { items: list, unidentified: inventory().unidentified,

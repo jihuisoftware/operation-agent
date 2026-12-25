@@ -112,7 +112,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     }
   }
 
-  const page = async (operation: string, data: Record<string, unknown> = payload) => {
+  const runPage = async (operation: string, data: Record<string, unknown> = payload) => {
     await check()
     const url = new URL(guest.getURL())
     execution.page(url)
@@ -181,6 +181,26 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
       guest,
       `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
     ), `网页脚本：${operation}`, sleep, commit ? beforeSubmit : undefined, () => consumeWrite(execution, api, worker))
+  }
+
+  const page = async (operation: string, data: Record<string, unknown> = payload) => {
+    const run = () => runPage(operation, data)
+    if (operation === 'inventory') {
+      const result = execution.strategy
+        ? await execution.strategy.recovery.read(operation, () => runPage(operation, {...data, report_unreadable:true}), value => !value.unreadable, sleep)
+        : await run()
+      if (result.unreadable) {throw new BrowserReadinessError(result.reason)}
+      return result
+    }
+    if (!execution.strategy) {return run()}
+    // Both scripts explicitly return an unopened result before any navigation.
+    if (operation === 'open-messages' || operation === 'open-note') {
+      return execution.strategy.recovery.read(operation, run, result => Boolean(result.opened), sleep)
+    }
+    if (command.kind === 'verify' && ['verify-direct-reply','interaction-result'].includes(operation)) {
+      return execution.strategy.recovery.read(operation, run, result => result.state !== 'unknown', sleep)
+    }
+    return run()
   }
 
   const navigate = async (url: string, reload = false) => {

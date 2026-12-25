@@ -43,6 +43,7 @@ interface Activity {
     method: string
     ms: number | null
     state: string
+    recovery?: { method: string; outcome: 'pending' | 'verified' | 'unresolved' } | null
     calls: number
     tokens: number | null
   }[]
@@ -50,6 +51,8 @@ interface Activity {
   tokens: number
   unknown: number
 }
+
+const outcomes = { pending: '尚未核实', verified: '已核实', unresolved: '未能恢复' }
 
 const kinds: Record<string, string> = {
   'notifications.read': '收件',
@@ -144,6 +147,7 @@ export function Experience({ api }: { api: Api }) {
               <p>
                 {new Date(r.at).toLocaleString('zh-CN')} · {r.ms === null ? '耗时待核' : r.ms + ' ms'} · {r.calls}{' '}
                 次模型分析 · {r.tokens ?? '未知'} Token
+                {r.recovery && <> · 最近一次恢复（{methods[r.recovery.method]}）{outcomes[r.recovery.outcome]}</>}
               </p>
             </div>
           ))}

@@ -44,6 +44,20 @@ export async function confirmLogin(read: () => Promise<LoginObservation>, scope:
   let waitingForIdentity = requireIdentity
   let blankSince: number | undefined
   let reloaded = false
+  let missing = 0
+
+  async function recoverIdentity(sample: LoginObservation, page: string, required: boolean) {
+    if (!required || !execution.strategy || sample.state !== 'unknown' || sample.loading ||
+        page !== scope() || page !== execution.guest.getURL() || ++missing !== 8) {return sample}
+
+    const finish = await execution.strategy.recovery.begin('login', sleep)
+    if (!finish) {return sample}
+    const observed = await execution.wait(read, execution.remainingMs(), false, '复核登录身份')
+    const expected = execution.command.payload.account_id
+    await finish(page === scope() && observed.state === 'logged_in' && Boolean(observed.account_id) &&
+      (!expected || expected === observed.account_id))
+    return observed
+  }
 
   while (execution.workNow() < deadline) {
     execution.assert()
@@ -59,6 +73,8 @@ export async function confirmLogin(read: () => Promise<LoginObservation>, scope:
       }
       throw error
     }
+
+    observation = await recoverIdentity(observation, page, waitingForIdentity)
 
     const redirected = page !== scope()
     if (loadingVersion !== execution.loadingVersion || redirected) {
