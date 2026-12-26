@@ -1,0 +1,53 @@
+# v0.5.0 增量架构审计与验收计划
+
+2026-12-26，审计区间 `handoff-v0.4.0` 至 `d8fbced0de`。25 次提交（含 5 次合并），283 个文件。延续[原设计](04-delivery.md)，本期只维护桌面和运营插件。手机端保留现有实现并暂停开发。公开下载与开发版本分别记录。
+
+## 实际依赖
+
+```mermaid
+flowchart TD
+  UI[桌面计划和人工审批] --> Jobs[快速启动和调度]
+  Jobs --> Work[主题工作流]
+  Work --> Collect[采集会话]
+  Collect --> Sources[原始资料和整理记录]
+  Sources --> Topics[选题会话]
+  Topics --> Write[写作会话]
+  Train[写作训练与文章评分] --> Memory[偏好和可撤回的经验]
+  Memory --> Write
+  Train --> Review[稿件审核]
+  Write --> Cover[配图与封面设计]
+  Cover --> Review
+  Review --> Permit[账号租约和提交许可]
+  Permit --> Desktop[桌面网页执行器]
+  Desktop --> Check[提交结果与只读核对]
+  Check --> Data[经营样本与日报]
+  Data --> Plan[决策会话]
+  Sources --> Plan
+  Plan --> Adjust[调整建议与证据复核]
+  Adjust --> Jobs
+  Site[用户添加的网站] --> Teach[只读示范与两次验证]
+  Teach --> Sources
+  Assist[混合定位与网页经验] --> Desktop
+```
+
+图中为数据依赖。训练稿转审、网页原文保存和任务调整各有独立确认或条件检查。已学会定位控件不代表可提交。现有调度、工作流、领域会话和宿主执行器已经分工，后续整合优先复用现有服务，不在核心开放委派或额外工具。
+
+## 能力与验收矩阵
+
+| 阶段与状态 | 现有实现及边界 | 下一项可复核验收 |
+| --- | --- | --- |
+| 0.4.1 稳定性，待修复 | [入口](../../plugins/operations/quick_start.py)、[批次](../../plugins/operations/manual.py)、[桌面在线条件](../../plugins/operations/worker_heartbeat.py)与[封面](../../plugins/operations/designer_workflow.py)分别判定是否可执行。合并后快速启动曾漏掉模拟评论，日志同时有无效素材，单文件重跑未复现 | 固定输入验证图片可读、在线时恰好一次、离线时零次、重启不重发。按交接标签和最新合并点各做代码健康检查 |
+| 0.4.2 会话整合，部分实现 | [采集](../../plugins/operations/collection_agent.py)、[选题](../../plugins/operations/topic_agent.py)、[决策](../../plugins/operations/planning/agent.py)与[写作](../../plugins/operations/writing_agent.py)各自管理工具和迭代，部分复用[规划会话](../../plugins/operations/planning/session.py) | 对照一次完整批次的任务身份、版本、工具集合、终止原因及成本归属。验证同一会话前缀稳定、不同主题不能互用证据 |
+| 0.4.3 成本，部分实现 | [预算](../../plugins/operations/model_budget.py)将 research 与调试排除在日常额度外，[用量台账](../../plugins/operations/model_budget_ledger.py)记录豁免。正文读取次数与模型费用分开 | 按主题和角色对账，先给出含豁免项的消耗，再验证可选保护措施。固定样本、模型和价格口径比较成功率与缓存，尚无节省 30%–50% 的证据 |
+| 0.4.4 网页学习，部分实现 | [搜索与正文规则](../../plugins/operations/search_lessons.py)按站点和主题验证。[混合助手](../../plugins/operations/web_automation.py)和[操作记录](../../plugins/operations/web_activity.py)使用任务范围内的候选，[恢复](../../apps/desktop/src/plugins/operations/web-automation/recovery.ts)仅允许受控步骤 | 在两个不同布局的受控页面复核账号、登录冲突、入口改版、恢复、撤回和只读结果。已开始提交的动作只能核对，任意网站写入未验 |
+| 0.4.5 生产，部分实现 | [写作训练](../../plugins/operations/training/service.py)与[训练记忆](../../plugins/operations/training/memory.py)、[文章评分](../../plugins/operations/article_scores.py)及[独立送审](../../plugins/operations/training/submission.py)接入。训练副本不应覆盖原稿。评论与通知另走[通知审核](../../plugins/operations/message_review.py) | 贯通资料撤回、正文修复、图片授权、人工审核、定时发布与回执中断。检查重复评论和跨版本备份 |
+| 0.4.6 经营，部分实现 | [证据](../../plugins/operations/planning/evidence.py)和[指标](../../plugins/operations/planning/readings.py)进入计划，偏好、评分和经营样本的适用范围不同 | 对同一来源重复输入、跨日纠正及撤回重算，检查建议理由、已确认任务和未观测指标。真实转化及付费模型账单尚无证据 |
+| 0.4.7 持续运行，未通过 | [调度](../../plugins/operations/workspace_runtime.py)依赖心跳和唤醒检测。[旧快照长测](../../evals/operations_platforms/soak.py)仅记录到 29,052 轮，约 80.76 小时，末条为 RuntimeError，缺少 rollback.log | 保留可核对的失败阶段、时间差和恢复证据，复测磁盘、调度和等待唤醒。旧记录不得折算候选版本时长 |
+| 0.5.0 交付，未验 | [存储升级](../../plugins/operations/storage_schema.py)、[业务迁移](../../plugins/operations/portable.py)和[打包](../desktop-development.md)均有既有入口 | 干净提交离线构建，核对新旧包回读和独立恢复。候选版本单独运行 168 小时，外部条件另列 |
+
+## 首轮技术债
+
+1. 登录读取器与观察回调相对交接点分别增加两处分支。序列化脚本必须自包含，任务接管后不得提交过时的观察结果。
+2. 快速启动夹具以名称代替已授权图片，且模拟窗口在模型工作期间无持续心跳。分别验证文件读取和调度准入，不能删掉原评论断言或放宽线上校验。
+3. 旧长测的受控主题库有 29,053 条已结束的账号命令和 4 条完成的运行记录。最后成功轮次到失败间，系统时间前进 36.310 秒，单调时钟前进 9.961 秒。工作区库最后一次调度采样与失败时间相差约 3 毫秒，`wait_until` 比该次采样晚 20 秒，符合[唤醒保护](../../plugins/operations/scheduling.py)分支。调度器返回等待时，旧长测要求立即完成，因而未计入最后一次读取。证据可定位到时钟差触发等待，无法区分真实睡眠与系统校时。保留生产保护，不拼接长测。
+4. 代码入口和历史验证以[代码地图](../code-map.md)、[验收记录](05-acceptance.md)及[源码交接](../handoffs/2026-12-22-operation-handoff.md)为索引。后续按提交补证，模块已有实现不等于完成联调。

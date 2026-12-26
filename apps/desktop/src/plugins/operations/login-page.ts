@@ -143,7 +143,8 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
     })
   )
 
-  if (diagnostics) {
+  // Keep diagnostics inside the serialized probe and out of the identity decision.
+  function describeEvidence() {
     facts.account_links = links.length
     facts.account_matches = ids.size
     facts.conflict = ids.size > 0 && Boolean(challenge || login || button || expired)
@@ -169,6 +170,8 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
       facts.keyword = expired[0]
     }
   }
+
+  if (diagnostics) { describeEvidence() }
 
   // Keep the established precedence even when an old account link is still visible.
   if (challenge) { return result('verification', 'challenge') }

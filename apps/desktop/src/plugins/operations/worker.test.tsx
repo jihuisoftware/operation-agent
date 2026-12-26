@@ -68,6 +68,17 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+async function showReadyWorker() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1)
+    $showOperationsBrowser.set(true)
+  })
+  // The partition digest runs outside the fake clock. Polling cannot begin
+  // until the guest is actually attached.
+  await vi.waitFor(() => expect(window.document.querySelector('webview[partition]')?.isConnected).toBe(true))
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+}
+
 it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=comment'],
   ['notification', '/interactions?tab=messages']])(
   'locates the exact %s action in a sibling topic and drops a deferred link after the lease ends', async (kind, path) => {
@@ -91,11 +102,7 @@ it.each([['publish', '/content?tab=published'], ['comment', '/interactions?tab=c
     })
 
     render(<OperationsWorker ctx={{rest} as unknown as PluginContext} />)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1)
-      $showOperationsBrowser.set(true)
-      await vi.advanceTimersByTimeAsync(2100)
-    })
+    await showReadyWorker()
     const button = screen.getByRole('button', {name: '查看占用任务'})
     expect(screen.getByText(/书店/)).toBeTruthy()
     expect(host.navigate).not.toHaveBeenCalled()
@@ -133,11 +140,7 @@ it('hides references outside the current business, generation and action route',
   })
 
   render(<OperationsWorker ctx={{rest} as unknown as PluginContext} />)
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1)
-    $showOperationsBrowser.set(true)
-    await vi.advanceTimersByTimeAsync(2100)
-  })
+  await showReadyWorker()
 
   const button = () => screen.queryByRole('button', {name:'查看占用任务'})
   expect(button()).toBeTruthy()

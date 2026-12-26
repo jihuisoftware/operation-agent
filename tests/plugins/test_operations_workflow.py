@@ -43,7 +43,7 @@ def fake_model(**kwargs):
         assert all(c["body"] != data["content"]["body"] for c in data["history"])
         result = {"pass": True, "reason": "有原始来源，符合主题"}
     elif "assets" in data:
-        result = {"title": "步行路线", "body": "路线信息来自原始资料。", "asset_ids": ["image"], "source_ids": [data["sources"][0]["id"]]}
+        result = {"title": "步行路线", "body": "路线信息来自原始资料。", "asset_ids": [data["assets"][0]["id"]], "source_ids": [data["sources"][0]["id"]]}
     else:
         result = {"facts": [{"text": "路线开放", "source_ids": [s["id"] for s in data["sources"]]}], "opinions": [], "unknowns": [], "topics": [{"title": "步行路线", "source_ids": [data["sources"][0]["id"]]}]}
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))], usage=SimpleNamespace(model_dump=lambda: {"total_tokens": 20}))

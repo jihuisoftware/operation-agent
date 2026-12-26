@@ -54,6 +54,15 @@ function matchesOrigin(guest:Guest,url:string,platform:string,origin?:string){
   return origin ? monitored.has(guest)&&url.startsWith(origin + '/') : loginPlatform(url)===platform
 }
 
+function observeTask(task: BrowserExecution, url: string, observation: LoginObservation) {
+  task.observe(observation.state, observation.account_id, 'monitor')
+
+  // The editor can omit its profile link. Do not race the task's live same-session check.
+  if (task.command.kind === 'publish' && editorWithoutIdentity(url, observation)) { return false }
+
+  return !task.controller.signal.aborted
+}
+
 export function useLoginObservation({ api, connection, guest, worker, platform, origin, onStatus, currentTask }: LoginObservationProps) {
   // API/owner callbacks can change while the same guest remains mounted and ready.
   const readyGuest = useRef<Guest | null>(null)
@@ -181,21 +190,10 @@ export function useLoginObservation({ api, connection, guest, worker, platform, 
         observation = confirmed ?? { state: 'unknown', account_id: '', signal: 'timeout' }
         deadline = 0
 
-        if (!manual && task) {
-          task.observe(observation.state, observation.account_id, 'monitor')
+        if (!manual && task && !observeTask(task, url, observation)) {
+          lastReported = undefined
 
-          // The editor can omit its profile link. Do not race the task's live same-session check.
-          if (task.command.kind === 'publish' && editorWithoutIdentity(url, observation)) {
-            lastReported = undefined
-
-            return
-          }
-
-          if (task.controller.signal.aborted) {
-            lastReported = undefined
-
-            return
-          }
+          return
         }
 
         if (!connected || connected !== connection()) { return }

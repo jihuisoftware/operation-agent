@@ -123,6 +123,11 @@ it('can execute the serialized probe in a guest without access to module helpers
   page('www.xiaohongshu.com', '<nav><a href="https://www.xiaohongshu.com/user/profile/mine">我</a></nav>')
   const probe = new Function(`return (${inspectLoginPage.toString()})`)()
   expect(probe('xiaohongshu')).toEqual({ state: 'logged_in', account_id: 'mine' })
+  document.body.insertAdjacentHTML('beforeend', '<div role="dialog">安全验证 736421</div>')
+  const conflict = probe('xiaohongshu', true)
+  expect(conflict).toMatchObject({ state: 'verification', account_id: '',
+    diagnostic: { conflict: true, keyword: '安全验证', rule: 'challenge' } })
+  expect(JSON.stringify(conflict)).not.toMatch(/736421|mine/)
 })
 
 

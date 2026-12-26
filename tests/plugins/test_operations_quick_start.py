@@ -143,7 +143,44 @@ def test_stale_or_empty_plan_refused_but_saved_details_preserved(tmp_path, monke
         quick_start.apply(store, fresh)
 
 
-def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_path, monkeypatch):
+def _cover_inputs(monkeypatch):
+    from plugins.operations import designer_workflow
+    from tests.plugins.operations_support import passing_cover_review
+
+    inputs = []
+
+    def step(owner, job, phase, brief, image=None):
+        if phase == "review":
+            return {"review": passing_cover_review()}
+        inputs.append(image)
+        return {"cover_choice": "use_first", "reason": "首图符合主题"}
+
+    monkeypatch.setattr(designer_workflow, "model_step", step)
+    return inputs
+
+
+def _simulate_desktop(store, monkeypatch, connected):
+    from plugins.operations.modules import EXTERNAL
+    from plugins.operations.worker_heartbeat import HEARTBEAT_SECONDS
+
+    start = store.start_run
+
+    def begin(day, stage, slot, version):
+        run = start(day, stage, slot, version)
+        if stage == "comments":
+            # Even a fast machine must exercise the expired startup heartbeat.
+            with store.connection() as db:
+                db.execute("UPDATE workers SET seen=seen-? WHERE id='mock-desktop'", (HEARTBEAT_SECONDS + 1,))
+            assert not store.online()
+        if connected and stage in EXTERNAL:
+            store.claim("mock-desktop", busy=True)
+        return run
+
+    monkeypatch.setattr(store, "start_run", begin)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_path, monkeypatch, connected):
     from agent import auxiliary_client
     from tools import web_tools
     from tests.plugins.test_operations_workflow import fake_model
@@ -163,11 +200,14 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
     store = Store(tmp_path / 'complete.db')
     request = body(store)
     request['policy'].update(sources=['https://example.org/walk'], knowledge=['开放时间为九点。'])
-    store.put('asset', {'authorized': True, 'name': '测试图片.png'}, 'image')
+    from tests.plugins.operations_support import approved_image
+    picture = approved_image(store, '测试图片.png')
+    images = _cover_inputs(monkeypatch)
     quick_start.apply(store, request)
     store.claim('mock-desktop', busy=True)
     observe(store, {'worker': 'mock-desktop', 'platform': 'xiaohongshu', 'state': 'logged_in', 'account_id': 'me'})
     original = store.command
+    _simulate_desktop(store, monkeypatch, connected)
     submissions = []
     def consume(identity):
         command = store.claim('mock-desktop')
@@ -192,7 +232,14 @@ def test_quick_start_complete_pipeline_reuses_analysis_and_records_receipts(tmp_
     runtime.tick(store, now)
     status = quick_start.status(store)
     assert status['run']['state'] == 'partial', status
-    assert submissions == ['comment']
+    assert len(images) == 1 and images[0].startswith(b'\x89PNG')
+    assert picture in store.objects('content')[0]['asset_ids']
+    if not connected:
+        assert not submissions
+        assert any(step["stage"] == "comments" and step["state"] == "skipped" and "离线" in step["detail"]
+                   for step in status["steps"])
+        return
+    assert submissions == ['comment'], [(step['stage'], step['detail']) for step in status['steps'] if step['state'] != 'completed']
     from plugins.operations import messages
     assert messages.listing(store,kind='reply',state='flow_review')['total']==1
     assert messages.listing(store,kind='dm')['total']==0
