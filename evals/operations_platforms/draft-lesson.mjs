@@ -7,6 +7,10 @@ import { manuscript, publicReader } from './draft-observation.mjs'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
+const plaintext = process.argv.includes('--plaintext')
+const editor = plaintext
+  ? '<div role="textbox" aria-multiline="true" aria-label="文章正文" contenteditable="plaintext-only" style="white-space:pre-wrap;min-height:5em"></div>'
+  : '<textarea name="body" placeholder="正文"></textarea>'
 const resolveDir = fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/web-automation/', import.meta.url))
 const bundle = await build({
   stdin: {
@@ -72,7 +76,7 @@ try {
     if (![origin + '/drafts/new', origin + '/posts/new'].includes(url)) return route.abort()
     const fields = url.endsWith('/posts/new')
       ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
-      : '<input name="title" maxlength="2" placeholder="标题"><textarea name="body" placeholder="正文"></textarea>'
+      : '<input name="title" maxlength="2" placeholder="标题">' + editor
     return page(
       '<nav><a href="/profile/demo-author">我的主页</a></nav><main><form>' +
         fields +
@@ -123,6 +127,15 @@ try {
           }
         })
       }
+      const region = document.querySelector('[contenteditable]')
+      if (region) {
+        Object.defineProperty(region, 'textContent', {
+          get() {
+            window.events.push('read')
+            return Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get.call(region)
+          }
+        })
+      }
     })
     await panel.evaluate(url => window.navigate(url), guest.url())
     await check()
@@ -170,6 +183,19 @@ try {
   await panel.getByRole('checkbox').check()
   await click('取消')
   assert.equal(calls.includes('fill'), false)
+  if (plaintext) {
+    await click('预览并核对填写')
+    await expect(panel.getByRole('dialog')).toContainText('空白纯文本编辑区')
+    await guest.evaluate(() => { document.querySelector('[contenteditable]').contentEditable = 'true' })
+    await panel.getByRole('checkbox').check()
+    await click('填写一次')
+    await expect(panel.getByRole('alert')).toContainText('没有找到唯一的空白标题和正文框')
+    assert.equal(calls.includes('fill'), false)
+    await clean()
+    await guest.evaluate(() => { document.querySelector('[contenteditable]').contentEditable = 'plaintext-only' })
+    await check()
+    await click('核对本地草稿长度')
+  }
   await click('预览并核对填写')
   await expect(panel.getByRole('dialog')).toContainText('demo-author')
   await guest.evaluate(() => {
@@ -194,9 +220,16 @@ try {
   assert.equal(transfers, 1)
   await clean()
   assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
-  assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
-    manuscript
-  ])
+  if (plaintext) {
+    assert.deepEqual(await guest.evaluate(() => {
+      const region = document.querySelector('[contenteditable]')
+      return [region.childNodes.length, region.firstChild.nodeType, region.firstChild.nodeValue]
+    }), [1, 3, manuscript])
+  } else {
+    assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
+      manuscript
+    ])
+  }
   await open('/drafts/new')
   await click('核对本地草稿长度')
   await expect(panel.getByText(/曾填入网页/)).toBeVisible()
@@ -234,9 +267,8 @@ try {
     origin + '/posts/new'
   ])
   await observation.verify(service, site)
-  console.log(
-    'Public result, byline drift and switched account verified. Two layouts, account drift, one confirmed native fill, deduplication and rollback verified. No submits, model calls or extra requests.'
-  )
+  console.log(plaintext ? 'Plaintext region' : 'Native textarea',
+    'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()
   await service?.close()

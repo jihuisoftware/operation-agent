@@ -75,7 +75,7 @@ function requireSamePage(prior: Page | undefined, generation: number, version: n
 
 function description(rule: DraftRule) {
   const title = '标题（' + rule.title + '）'
-  const body = '正文（' + rule.body + '）'
+  const body = rule.body === 'plaintext' ? '正文（纯文本编辑区）' : '正文（' + rule.body + '）'
 
   return rule.path + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
 }
@@ -108,7 +108,7 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
     rule.title !== sample.rule.title ||
     rule.body !== sample.rule.body
   ) {
-    return { action: 'verify', label: '确认变化并冻结', note: '位置或路径与原规则不同。核对变化后将冻结原版本。' }
+    return { action: 'verify', label: '确认变化并冻结', note: '编辑区、位置或路径与原规则不同。核对变化后将冻结原版本。' }
   }
 
   if (state.passes === 2) {
@@ -257,14 +257,14 @@ function DraftReview({ page, busy, run }: ReviewProps) {
 
 interface ApprovalProps {
   preview: Preview
-  path: string
+  rule: DraftRule
   close: () => void
   approve: () => void
 }
 
 // ConfirmDialog treats Enter/Space on any focused control as acceptance. External
 // text transfer requires an explicit opt-in and a separate submit gesture.
-export function DraftApproval({ preview, path, close, approve }: ApprovalProps) {
+export function DraftApproval({ preview, rule, close, approve }: ApprovalProps) {
   const [accepted, setAccepted] = useState(false)
 
   return (
@@ -285,8 +285,11 @@ export function DraftApproval({ preview, path, close, approve }: ApprovalProps) 
         </DialogHeader>
         <p className="break-all">
           {preview.origin}
-          {path} · 账号 {preview.account}
+          {rule.path} · 账号 {preview.account}
         </p>
+        {rule.body === 'plaintext' && (
+          <p className="text-sm">正文将填入空白纯文本编辑区，保留换行。请核对网页是否识别这些文字，正文长度上限未知。</p>
+        )}
         <div className="max-h-[35vh] overflow-auto break-words rounded-md border p-3">
           <strong>{preview.title}</strong>
           <p className="whitespace-pre-wrap">{preview.body}</p>
@@ -386,7 +389,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
       check()
       const binding = { site, worker, version, local: true }
-      const lease = await api<{ generation: number; draft_lesson?: number }>('/worker/web-check', binding)
+      const lease = await api<{ generation: number; draft_lesson?: number; draft_plaintext?: boolean }>('/worker/web-check', binding)
       check()
 
       if (lease.draft_lesson !== 1) {
@@ -395,6 +398,10 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
       const sample = await inspectDraft(guest, origin, site)
       check()
+
+      if (sample.rule.body === 'plaintext' && lease.draft_plaintext !== true) {
+        throw Error('当前后台不支持纯文本编辑区，请更新后重新示范。')
+      }
 
       const generation = lease.generation
       const prior = action === 'inspect' ? undefined : page
@@ -447,7 +454,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
   return (
     <section aria-label="草稿字段教学" className="space-y-2">
-      <p>请先检查登录，在本站手动打开空白编辑页。示范与验证只识别位置，不填写、不截图，也不调用模型。</p>
+      <p>请先检查登录，在本站手动打开空白编辑页。支持标题框与多行文本框，或明确标注正文的纯文本编辑区。示范与验证不填写、不截图，也不调用模型。</p>
       <p>支持 /drafts/new、/draft/new、/articles/new、/posts/new。每次识别后请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
@@ -479,8 +486,8 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           approve={() => void run({ approved: preview })}
           close={() => setPreview(undefined)}
           key={preview.ticket}
-          path={page.sample.rule.path}
           preview={preview}
+          rule={page.sample.rule}
         />
       )}
       {page && <DraftReview busy={busy} key={page.receipt.review} page={page} run={run} />}

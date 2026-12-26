@@ -9,6 +9,9 @@ const origin = 'https://example.org'
 const site = 'manual-' + 'a'.repeat(32)
 const editor = '<input name="title" placeholder="标题"><textarea name="body" placeholder="正文"></textarea>'
 
+const plain = '<input name="title" placeholder="标题">' +
+  '<div role="textbox" aria-multiline="true" aria-label="正文" contenteditable="plaintext-only" style="white-space:pre-wrap"></div>'
+
 function setup(fields = editor, path = '/drafts/new') {
   vi.stubGlobal('location', new URL(origin + path))
   window.document.body.innerHTML =
@@ -65,6 +68,83 @@ it.each(['expiry', 'logout', 'nonempty', 'lost-receipt'])(
     expect(body.value).toBe(sent ? preview.body : failure === 'nonempty' ? 'existing' : '')
   }
 )
+
+it('teaches an empty plain text region without reading it, then transfers literal lines exactly once', async () => {
+  const { guest, inspect } = setup(plain)
+  const region = window.document.querySelector('form div')!
+  const events = vi.fn()
+
+  for (const name of ['input', 'beforeinput', 'change', 'click', 'submit', 'keydown']) {
+    window.document.querySelector('form')!.addEventListener(name, events)
+  }
+
+  const read = vi.spyOn(region, 'textContent', 'get')
+  const sample = await inspect()
+  expect(sample.rule.body).toBe('plaintext')
+  expect(sample.limits.body).toBe(-1)
+  expect(read).not.toHaveBeenCalled()
+  expect(region.childNodes).toHaveLength(0)
+  const actions: string[] = []
+
+  const api = (async (_: string, request: { action: string }) => {
+    actions.push(request.action)
+
+    return request.action === 'fill' ? { attempt: 'b'.repeat(32), expires: Date.now() / 1000 + 5 } : { transfer: 'filled' }
+  }) as Api
+
+  const preview = { origin, account: 'reader', title: '茶', body: '第一行🍵\n\n第二行 <b>原文</b>', option: 'a', ticket: 'b' }
+  vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
+  await fillDraft({ api, guest, site, origin, check: vi.fn(), sample, payload: {} }, preview)
+  expect(actions).toEqual(['fill', 'record'])
+  expect(region.childNodes).toHaveLength(1)
+  expect(region.firstChild?.nodeType).toBe(Node.TEXT_NODE)
+  expect(region.firstChild?.nodeValue).toBe(preview.body)
+  expect(window.document.querySelector('input')?.value).toBe('茶')
+  expect(events).not.toHaveBeenCalled()
+  await expect(inspect()).rejects.toThrow()
+})
+
+it.each([
+  plain.replace('plaintext-only', 'true'),
+  plain.replace('aria-multiline="true"', ''),
+  plain.replace('aria-label="正文"', 'aria-label="私信"'),
+  plain.replace('role="textbox"', 'role="log"'),
+  plain.replace('pre-wrap', 'normal'),
+  plain.replace('<div ', '<div aria-readonly="true" '),
+  plain.replace('<div ', '<div oninput="save()" '),
+  plain.replace('<div ', '<div data-placeholder="支付口令" '),
+  plain.replace('</div>', '<p></p></div>'),
+  plain.replace('</div>', '已有的私有草稿</div>'),
+  plain + '<div contenteditable="true"></div>',
+  editor + '<div contenteditable="plaintext-only"></div>'
+])('stops before teaching ambiguous, private or rich editors %#', async html => {
+  await expect(setup(html).inspect()).rejects.toThrow()
+})
+
+it.each(['text', 'editor', 'account'])('keeps a newly occupied or replaced editor intact after approval: %s', async drift => {
+  const { guest, inspect, executeJavaScript } = setup(plain)
+  const sample = await inspect()
+  vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
+  const region = window.document.querySelector('form div')!
+
+  const api = vi.fn(async () => {
+    if (drift === 'text') { region.textContent = '用户刚写的草稿' }
+
+    if (drift === 'editor') { region.setAttribute('contenteditable', 'true') }
+
+    if (drift === 'account') { window.document.querySelector('nav')!.replaceChildren() }
+
+    return { attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5 }
+  })
+
+  const preview = { origin, account: 'reader', title: '茶', body: '批准的文字', option: 'a', ticket: 'b' }
+  const context = {api: api as unknown as Api, guest, site, origin, check: vi.fn(), sample, payload: {}}
+  await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(executeJavaScript.mock.calls.some(([code]) => code.includes('批准的文字'))).toBe(false)
+  expect(region.textContent).toBe(drift === 'text' ? '用户刚写的草稿' : '')
+  expect(window.document.querySelector('input')?.value).toBe('')
+})
 
 it('distinguishes a zero maxlength from a missing limit and rechecks live changes', async () => {
   const { inspect } = setup()

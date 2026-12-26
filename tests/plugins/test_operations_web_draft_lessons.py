@@ -151,6 +151,41 @@ def _verified_draft(store, call):
     return item, comparison, choice
 
 
+def test_plaintext_body_requires_its_own_demonstration_and_never_reuses_an_old_grant(lesson):
+    store, call, _, _ = lesson
+    _, comparison, choice = _verified_draft(store, call)
+    old = call("preview", prior=comparison, **choice)
+    rule = dict(RULE, body="plaintext")
+    changed = call(sample=4, rule=rule)
+    assert not changed["can_compare"]
+    call("compare", 4, rule, changed, code=400)
+    frozen = call("verify", 4, rule, changed)
+    assert frozen["state"]["blocked"]
+    adopted = call("adopt", 4, rule, frozen)
+    assert adopted["state"]["previous"] == RULE
+    for sample in (5, 6):
+        verified = call("verify", sample, rule, call(sample=sample, rule=rule))
+        assert verified["can_compare"] == (sample == 6)
+    current = call("compare", 6, rule, verified)
+    call("fill", 6, rule, current, code=400, ticket=old["ticket"], accept_autosave=True, **choice)
+    call("preview", 6, rule, current, code=400, **dict(choice, limits={"title": 3, "body": 4000}))
+    preview = call("preview", 6, rule, current, **choice)
+    consent = dict(choice, ticket=preview["ticket"], accept_autosave=True)
+    call("fill", 6, RULE, current, code=400, **consent)
+    call("fill", 6, rule, current, code=400, **dict(consent, accept_autosave=False))
+    granted = call("fill", 6, rule, current, **consent)
+    assert call("record", 6, rule, current, attempt=granted["attempt"])["transfer"] == "filled"
+    reverted = call("restore", 7, RULE, call(sample=7, rule=RULE))
+    assert reverted["state"]["passes"] == 0 and reverted["state"]["rule"] == RULE
+    for sample in (8, 9):
+        call("verify", sample, prior=call(sample=sample))
+    after = call("compare", prior=call())
+    assert "option" not in after["drafts"][0]
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM directory.web_draft_transfers").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone()
+
+
 def test_explicit_transfer_claim_survives_response_loss_and_new_blank_pages(lesson):
     store, call, login, _ = lesson
     _, comparison, choice = _verified_draft(store, call)

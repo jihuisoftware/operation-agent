@@ -186,6 +186,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 手动网站的空白草稿字段
 
+- [纯文本编辑区](../../apps/desktop/src/plugins/operations/web-automation/draft-fields.test.ts)验证空白、多行、明确的正文语义、保留换行、字面文本及只读保护。与原生文本框各做一轮离线 Chrome 演练，改变编辑器或账号时停止。每轮只有单次明确确认的合成填稿，无提交和额外网络请求。
+
 - [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。
 - [离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)在合成站点上加载桌面教学组件，连接临时业务库。覆盖两种版式、同页变化、独立验证、冻结和回退。监测原生字段取值、赋值、提交、模型与额外网络请求。 验证后手动核对本地草稿长度，检查标题超限、正文上限未知、私有稿隐藏与页面临时改变上限。
 - [单次填写](../../apps/desktop/src/plugins/operations/web-automation/draft-transfer.ts)在用户勾选并确认后填入合成样稿，再打开空白页面核对防重。取消、账号变化、超限、已有输入和许可过期时不传送。丢失回执后不重试。真实站点登录、受控富文本编辑、网站自动保存与发布结果仍未验收。

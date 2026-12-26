@@ -2,10 +2,10 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import type { Guest } from '../types'
+import type { Api, Guest } from '../types'
 import { $workspaces, ownerKey, type WorkspaceCatalog } from '../workspace-state'
 
-import { DraftApproval } from './draft-lesson'
+import { DraftApproval, DraftLesson } from './draft-lesson'
 import { WebAssistant } from './panel'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => ({
@@ -22,7 +22,9 @@ it('账号核对和自动保存许可须主动勾选，取消按钮的按键不�
   const close=vi.fn()
   const approve=vi.fn()
   const preview = {title:'茶',body:'新茶', account:'author',origin:'https://books.example',ticket:'local',option:'demo'}
-  render(<DraftApproval approve={approve} close={close} path="/drafts/new" preview={preview}/>)
+  const rule = {path:'/drafts/new', title:'title', body:'plaintext', order:'title-first'} as const
+  render(<DraftApproval approve={approve} close={close} preview={preview} rule={rule}/>)
+  expect(screen.getByText(/空白纯文本编辑区/)).toBeTruthy()
   const confirm=screen.getByRole('button',{name:'填写一次'})
   const cancel=screen.getByRole('button',{name:'取消'})
   expect(confirm).toHaveProperty('disabled',true)
@@ -34,6 +36,23 @@ it('账号核对和自动保存许可须主动勾选，取消按钮的按键不�
   expect(approve).not.toHaveBeenCalled()
   fireEvent.click(confirm)
   expect(approve).toHaveBeenCalledOnce()
+})
+
+it('旧版只支持原生表单时，不向它提交纯文本编辑区的示范', async () => {
+  const guest = Object.assign(render(<div />).container, {
+    getURL: () => 'https://books.example/drafts/new',
+    executeJavaScript: vi.fn(async () => ({
+      shape: {documentTime: 10, title: 'title', body: 'plaintext', titleLimit: -1, bodyLimit: -1, order: 'title-first'},
+      account: {state: 'logged_in', account_id: 'reader'}
+    }))
+  }) as unknown as Guest
+
+  const api = vi.fn(async (path:string) => path === '/policy' ? { version: 3 } : { generation: 1, draft_lesson: 1 })
+  render(<DraftLesson acquire={async () => true} api={api as unknown as Api} back={vi.fn()} guest={guest}
+    home="https://books.example/" release={vi.fn()} site={'manual-' + 'a'.repeat(32)} worker="desk" />)
+  fireEvent.click(screen.getByText('接管并识别空白草稿页'))
+  await screen.findByText(/当前后台不支持纯文本编辑区/)
+  expect(api.mock.calls.map(([path]) => path)).toEqual(['/policy','/worker/web-check'])
 })
 
 it('只在手动平台主动选择草稿教学时检查兼容性，旧后台不检查字段或调用模型', async () => {

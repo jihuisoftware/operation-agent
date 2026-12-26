@@ -36,7 +36,7 @@ def _validate(body):
     rule = body["rule"]
     if (not isinstance(rule, dict) or set(rule) != {"path", "title", "body", "order"}
             or rule["path"] not in PATHS or rule["title"] not in ("title", "headline")
-            or rule["body"] not in ("body", "content") or rule["order"] not in ("title-first", "body-first")):
+            or rule["body"] not in ("body", "content", "plaintext") or rule["order"] not in ("title-first", "body-first")):
         raise ValueError("不支持此草稿版式")
 
 

@@ -82,14 +82,19 @@ async function place(
   }
 
   const title = document.querySelector<HTMLInputElement>('form input')
-  const body = document.querySelector<HTMLTextAreaElement>('form textarea')
+  const plain = rule.body === 'plaintext'
+  const body = document.querySelector(plain ? 'form div[contenteditable]' : 'form textarea')
 
   if (!title || !body || Date.now() >= input.expires || document.hidden) {
     return false
   }
 
   const heading = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
-  const text = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!
+
+  const text = plain
+    ? Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!
+    : Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!
+
   heading.set!.call(title, input.title)
   text.set!.call(body, input.body)
 

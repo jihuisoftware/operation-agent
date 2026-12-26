@@ -7,7 +7,7 @@ import { current, digest } from './surface'
 export interface DraftRule {
   path: string
   title: 'title' | 'headline'
-  body: 'body' | 'content'
+  body: 'body' | 'content' | 'plaintext'
   order: 'title-first' | 'body-first'
 }
 
@@ -27,7 +27,7 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText) {
   if (
     location.href !== url ||
     document.querySelector(
-      'iframe,base,[data-private],[data-sensitive],[contenteditable],[role="log"],dialog,[role="dialog"],' +
+      'iframe,base,[data-private],[data-sensitive],[role="log"],dialog,[role="dialog"],' +
         '[aria-busy="true"],[data-captcha],[class*=captcha i],[class*=verify-box i],select,[form],[formaction]'
     )
   ) {
@@ -35,7 +35,7 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText) {
   }
 
   const forms = document.querySelectorAll('form')
-  const controls = document.querySelectorAll('input,textarea,[role="textbox"]')
+  const controls = document.querySelectorAll('input,textarea,[role="textbox"],[contenteditable]')
 
   if (forms.length !== 1 || controls.length !== 2) {
     return null
@@ -51,53 +51,89 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText) {
     return null
   }
 
+  function safe(node: HTMLElement) {
+    if (
+      !node.getClientRects().length ||
+      node.matches(':disabled,[readonly],[oninput],[onbeforeinput],[onchange],[aria-labelledby],[aria-describedby],[autocomplete]:not([autocomplete="off" i])') ||
+      node.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],[aria-readonly=true],aside,nav') ||
+      node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false
+    ) {
+      return false
+    }
+
+    const hints = ['name', 'id', 'aria-label', 'aria-placeholder', 'aria-description', 'placeholder', 'data-placeholder', 'title', 'autocomplete']
+
+    return hints.every(key => !sensitive(node.getAttribute(key) || '', 'field'))
+  }
+
+  function native(node: HTMLInputElement | HTMLTextAreaElement) {
+    return (
+      !node.hasAttribute('contenteditable') &&
+      node.matches(':placeholder-shown') &&
+      safe(node) &&
+      !Array.from(node.labels ?? []).some(
+        label =>
+          Array.from(label.children).some(child => child !== node) ||
+          Array.from(label.childNodes).some(child => child !== node && sensitive(child.textContent || '', 'field'))
+      )
+    )
+  }
+
+  const bodyLabel = /^(正文|文章正文|请输入正文|Body|Content)$/i
+
+  function plain(node: HTMLDivElement) {
+    // A rich editor may own hidden model state. Only accept an explicitly
+    // plain, multiline editing host, with no children to replace.
+    return (
+      node.matches('div[contenteditable="plaintext-only" i][role="textbox"][aria-multiline="true"]') &&
+      !node.closest('label,[is],[data-lexical-editor],[data-slate-editor],.ProseMirror') &&
+      !node.matches('[maxlength],[data-maxlength],[aria-valuemax]') &&
+      !node.hasChildNodes() &&
+      !node.shadowRoot &&
+      bodyLabel.test(node.getAttribute('aria-label')?.trim() || '') &&
+      ['pre', 'pre-wrap', 'break-spaces'].includes(window.getComputedStyle(node).whiteSpace) &&
+      safe(node)
+    )
+  }
+
+  function editor(node: HTMLTextAreaElement | HTMLDivElement) {
+    if (node instanceof HTMLTextAreaElement) {
+      if (!native(node) || !bodyLabel.test(node.placeholder.trim())) {
+        return null
+      }
+
+      return { body: node.name, bodyLimit: node.maxLength }
+    }
+
+    return plain(node) ? { body: 'plaintext', bodyLimit: -1 } : null
+  }
+
   const title = form.querySelector<HTMLInputElement>('input[name=title],input[name=headline]')
-  const body = form.querySelector<HTMLTextAreaElement>('textarea[name=body],textarea[name=content]')
+
+  const body = form.querySelector<HTMLTextAreaElement | HTMLDivElement>(
+    'textarea[name=body],textarea[name=content],div[contenteditable]'
+  )
 
   if (
     !title ||
     title.type !== 'text' ||
-    !body ||
-    ![title, body].every(node => {
-      if (
-        !node.matches(':placeholder-shown') ||
-        !node.getClientRects().length ||
-        node.matches(
-          ':disabled,[readonly],[oninput],[onchange],[aria-labelledby],[aria-describedby],[aria-disabled=true],[autocomplete]:not([autocomplete="off" i])'
-        ) ||
-        node.closest('[hidden],[inert],[aria-hidden=true],aside,nav') ||
-        node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false
-      ) {
-        return false
-      }
-
-      const hints = ['name', 'id', 'aria-label', 'placeholder', 'autocomplete'].map(key => node.getAttribute(key) || '')
-
-      return (
-        !hints.some(hint => sensitive(hint, 'field')) &&
-        !Array.from(node.labels ?? []).some(
-          label =>
-            Array.from(label.children).some(child => child !== node) ||
-            Array.from(label.childNodes).some(child => child !== node && sensitive(child.textContent || '', 'field'))
-        )
-      )
-    })
+    !native(title) ||
+    !/^(标题|文章标题|请输入标题|Title|Headline)$/i.test(title.placeholder.trim()) ||
+    !body
   ) {
     return null
   }
 
-  if (
-    !/^(标题|文章标题|请输入标题|Title|Headline)$/i.test(title.placeholder.trim()) ||
-    !/^(正文|文章正文|请输入正文|Body|Content)$/i.test(body.placeholder.trim())
-  ) {
+  const region = editor(body)
+
+  if (!region) {
     return null
   }
 
   return {
     title: title.name,
-    body: body.name,
     titleLimit: title.maxLength,
-    bodyLimit: body.maxLength,
+    ...region,
     order: controls[0] === title ? 'title-first' : 'body-first',
     documentTime: performance.timeOrigin
   }
@@ -134,7 +170,8 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
     !Number.isFinite(shape.documentTime) ||
     ![shape.titleLimit, shape.bodyLimit].every(value => Number.isSafeInteger(value) && value >= -1) ||
     !['title', 'headline'].includes(shape.title) ||
-    !['body', 'content'].includes(shape.body) ||
+    !['body', 'content', 'plaintext'].includes(shape.body) ||
+    (shape.body === 'plaintext' && shape.bodyLimit !== -1) ||
     !['title-first', 'body-first'].includes(shape.order)
   ) {
     throw Error('没有找到唯一的空白标题和正文框，或页面存在敏感控件。请手动核对。')
