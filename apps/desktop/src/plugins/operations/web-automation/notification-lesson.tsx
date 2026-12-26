@@ -10,6 +10,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
+import type { CommentInbox } from '../comment-inbox'
 import type { Api, Guest } from '../types'
 
 import { type CommentRows, inspectList, type ListRule, type ListSample, readList } from './notification-list'
@@ -24,6 +25,7 @@ interface Props {
   acquire: (interrupt: () => boolean) => Promise<boolean>
   release: () => Promise<void>
   back: () => void
+  inbox?: CommentInbox
 }
 
 interface Review {
@@ -189,8 +191,9 @@ interface Result {
   skipped: number
 }
 
-export function NotificationLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
+export function NotificationLesson({ api, guest, site, worker, home, acquire, release, back, inbox }: Props) {
   const [page, setPage] = useState<Page>()
+  const [received, setReceived] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -206,6 +209,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       setBusy(false)
       setError('')
       setNotice('')
+      setReceived(false)
     }
 
     const types = ['did-start-navigation', 'did-navigate-in-page', 'render-process-gone']
@@ -274,6 +278,16 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     return { version, generation, request, sample }
   }
 
+  function receivedComments(result: Result, check: () => void) {
+    if (result.added > 0) {
+      inbox?.received()
+    }
+
+    check()
+    setReceived(true)
+    setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
+  }
+
   async function run(action: Action) {
     if (busy || (action !== 'inspect' && !page)) {
       return
@@ -289,6 +303,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     }
 
     setBusy(true)
+    setReceived(false)
     setPage(undefined)
     setNotice('')
     setError('')
@@ -319,8 +334,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
           }
 
           const result = await api<Result>(path, { ...request, ...proof(prior.preview.seal), action, rows })
-          check()
-          setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
+          receivedComments(result, check)
         }
 
         return
@@ -340,6 +354,38 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     }
   }
 
+  async function finish(showInbox: boolean) {
+    const serial = ++runId.current.id
+    setBusy(true)
+    setPage(undefined)
+    setError('')
+
+    try {
+      await release()
+    } catch {
+      if (serial === runId.current.id) {
+        setError('结束接管未确认，请核对当前窗口')
+        setBusy(false)
+      }
+
+      return
+    }
+
+    if (serial !== runId.current.id) {
+      return
+    }
+
+    setBusy(false)
+
+    if (showInbox && !inbox?.open()) {
+      setError('已结束接管。业务、主题或网站已变化，请手动打开消息处理。')
+
+      return
+    }
+
+    back()
+  }
+
   return (
     <section aria-label="学习评论通知" className="space-y-2">
       <p>请先检查登录，手动打开标有「收到的评论」「评论与回复」等名称的列表。支持 1 到 30 条带独立编号的纯文字评论。</p>
@@ -351,21 +397,14 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
         <Button disabled={busy} onClick={back} size="sm" variant="ghost">
           返回网页助手
         </Button>
-        <Button
-          disabled={busy}
-          onClick={() => {
-            setPage(undefined)
-            setBusy(true)
-            void release()
-              .then(back)
-              .catch(() => setError('结束接管未确认，请核对当前窗口'))
-              .finally(() => setBusy(false))
-          }}
-          size="sm"
-          variant="outline"
-        >
+        <Button disabled={busy} onClick={() => void finish(false)} size="sm" variant="outline">
           结束接管
         </Button>
+        {received && inbox && (
+          <Button disabled={busy} onClick={() => void finish(true)} size="sm">
+            结束接管并查看评论
+          </Button>
+        )}
       </div>
       {busy && <p role="status">正在核对…</p>}
       {error && <p role="alert">{error}</p>}

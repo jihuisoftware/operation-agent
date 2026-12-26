@@ -2,6 +2,7 @@ import { Button, Checkbox, Input, type PluginContext, useValue } from '@hermes/p
 import { useEffect, useRef, useState } from 'react'
 
 import { workerRequestTimeout } from '../browser-timeouts'
+import { commentInbox } from '../comment-inbox'
 import { $assistantRequest, type LoginOwner, sameLoginOwner } from '../login-state'
 import type { Api, Guest, OperationsState } from '../types'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
@@ -70,12 +71,22 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
   const [lesson, setLesson] = useState<'draft' | 'notification'>()
   const Lesson = lesson === 'notification' ? NotificationLesson : DraftLesson
   const request = useValue($assistantRequest)
+  const inbox = commentInbox(owner, site, home)
   useEffect(() => {
     if (request?.platform === site && sameLoginOwner(request.owner, owner)) {
-      setOpen(true)
       $assistantRequest.set(null)
+
+      if (request.commentScope) {
+        if (request.commentScope !== inbox?.key || request.url !== home || busy) {return}
+        setPlan(null)
+        setLinks([])
+        setVisual(false)
+        setLesson('notification')
+      }
+
+      setOpen(true)
     }
-  }, [request, owner, site])
+  }, [request, owner, site, home, inbox?.key, busy])
 
   const run = useRef(0)
 
@@ -363,7 +374,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
       </Button>
       {open && lesson && <div className="max-h-72 overflow-auto px-3 pb-3">
         <Lesson acquire={acquire} api={api} back={() => setLesson(undefined)} guest={guest}
-          home={home} release={release} site={site} worker={worker} />
+          home={home} inbox={inbox} release={release} site={site} worker={worker} />
       </div>}
       {open && !lesson && (
         <div className="max-h-72 space-y-2 overflow-auto px-3 pb-3">

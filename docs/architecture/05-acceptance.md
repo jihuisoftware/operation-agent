@@ -202,6 +202,7 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 自定义网站的评论通知教学
 
+- [桌面往返测试](../../apps/desktop/src/plugins/operations/comment-inbox.test.tsx)从平台菜单打开本站评论教学。打开时不自动勾选、读取或接管，接收后刷新对应列表。确认释放接管后按原业务、主题、平台和来源跳转。业务切回后的旧请求不再打开网页。
 - [服务端回归](../../tests/plugins/test_operations_web_notification_lessons.py)检查先示范再独立验证两次、冻结与回退、账号和主题切回、取消后重新勾选、暂停、关闭接收评论、正文替换、旧确认重放、重复入库、业务导出后在独立目录恢复。未产生写许可或外发动作。
 - [结构回归](../../apps/desktop/src/plugins/operations/web-automation/notification-list.test.ts)覆盖可见列表标签、标题关联、隐藏内容、多义列表、私信标记、异常编号及敏感文本。[离线 Chrome](../../evals/operations_platforms/notification-lesson.mjs)将实际面板、网页脚本、临时业务库连通。选择前不读正文，确认前不传正文，重复接收仅保留两条人工消息。尚未使用真实站点验证，不代表支持任意列表、私信或自动回复。
 

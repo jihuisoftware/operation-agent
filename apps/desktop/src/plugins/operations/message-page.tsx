@@ -2,6 +2,7 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
+import { useCommentRevision } from './comment-inbox'
 import { ActionManager } from './management'
 import { type BatchOperation, MessageBatchActions } from './message-batch-actions'
 import { type FlowState, MessageReview, type Proposal, reviewStates, type ReviewSteps } from './message-review'
@@ -128,6 +129,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const [batch, setBatch] = useState<BatchOperation | null>(null)
   const [syncing, setSyncing] = useState(false)
   const selection=usePullPlatforms(ctx)
+  const commentRevision = useCommentRevision(selection.loginOwner, platform, source)
   const { selected: pullPlatforms, saving, error: saveError, localOnly, pages } = selection
   const [notice, setNotice] = useState('')
   const refresh = () => setRevision(n => n + 1)
@@ -196,7 +198,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
     return () => {
       live = false
     }
-  }, [ctx, platform, source, state, pageNumber, revision])
+  }, [ctx, platform, source, state, pageNumber, revision, commentRevision])
 
   const waiting = page?.items.some(row => ['review_queued', 'review_verify'].includes(row.state))
   useEffect(() => {

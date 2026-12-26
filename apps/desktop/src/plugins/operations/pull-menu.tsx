@@ -1,6 +1,7 @@
 import { Button, useValue } from '@hermes/plugin-sdk'
 import { useRef } from 'react'
 
+import { commentInbox } from './comment-inbox'
 import { $loginNavigation, $loginRequest } from './login-state'
 import { PlatformAppIcon } from './platform-app-icon'
 import type { usePullPlatforms } from './pull-platforms'
@@ -15,11 +16,57 @@ export function PullMenu({ busy, selection }: Props) {
   const menu = useRef<HTMLDetailsElement>(null)
   const navigating = useValue($loginNavigation)
 
+  function actions(id: string, name: string, url: string) {
+    if (!loginOwner) {
+      return null
+    }
+
+    const inbox = commentInbox(loginOwner, id, url)
+    const links: { label: string; commentScope?: string }[] = [{ label: '网页任务' }]
+
+    if (inbox) {
+      links.push({ label: '评论教学', commentScope: inbox.key })
+    }
+
+    return (
+      <div className="flex shrink-0 flex-col items-end">
+        {links.map(({ label, commentScope }) => (
+          <Button
+            aria-label={name + label}
+            disabled={Boolean(navigating)}
+            key={label}
+            onClick={() => {
+              if (menu.current) {
+                menu.current.open = false
+              }
+
+              $loginRequest.set({
+                id: crypto.randomUUID(),
+                owner: loginOwner,
+                platform: id,
+                url,
+                openOnly: true,
+                showAssistant: true,
+                ...(commentScope && { commentScope })
+              })
+            }}
+            size="sm"
+            variant="link"
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+    )
+  }
+
   return (
     <details
       className="relative"
       onToggle={event => {
-        if (event.currentTarget.open) {reload()}
+        if (event.currentTarget.open) {
+          reload()
+        }
       }}
       ref={menu}
     >
@@ -51,27 +98,7 @@ export function PullMenu({ busy, selection }: Props) {
               <PlatformAppIcon compact platform={id} url={url} />
               <span className="break-all">{name}</span>
             </label>
-            {loginOwner && (
-              <Button
-                aria-label={name + '网页任务'}
-                disabled={Boolean(navigating)}
-                onClick={() => {
-                  if (menu.current) {menu.current.open = false}
-                  $loginRequest.set({
-                    id: crypto.randomUUID(),
-                    owner: loginOwner,
-                    platform: id,
-                    url,
-                    openOnly: true,
-                    showAssistant: true
-                  })
-                }}
-                size="sm"
-                variant="link"
-              >
-                网页任务
-              </Button>
-            )}
+            {actions(id, name, url)}
           </div>
         ))}
         {!available.length && (

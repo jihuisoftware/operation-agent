@@ -30,6 +30,7 @@ export interface PlatformLogins {
 export interface LoginRequest {
   openOnly?: boolean
   showAssistant?:boolean
+  commentScope?: string
   owner: LoginOwner
   platform: string
   url: string

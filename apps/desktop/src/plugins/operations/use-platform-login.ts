@@ -1,6 +1,7 @@
 import { type CronBlueprintOwner, host, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useRef } from 'react'
 
+import { commentInbox } from './comment-inbox'
 import { loginPlatform } from './login-page'
 import {
   $assistantRequest,
@@ -43,6 +44,7 @@ export function usePlatformLogin({
       if ($loginWorker.get()?.worker === worker) {
         $loginWorker.set(null)
       }
+
       const entries = { ...$loginWorkers.get() }
 
       if (entries[loginOwnerKey(owner)] === worker) {
@@ -65,6 +67,10 @@ export function usePlatformLogin({
     const open = async () => {
       try {
         const manual = request.platform.startsWith('manual-') && openManual
+
+        if (request.commentScope && (!manual || commentInbox(request.owner, request.platform, request.url)?.key !== request.commentScope)) {
+          throw new Error('业务、主题或网站已变化，请回到消息处理重新选择')
+        }
 
         if (!manual && loginPlatform(request.url) !== request.platform) {
           throw new Error('平台登录地址不匹配')
