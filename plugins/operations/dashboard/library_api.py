@@ -125,6 +125,13 @@ def read_report(day: str = '', record: str = ''):
         raise HTTPException(404, '当前主题没有这份日报') from exc
 
 
+@router.post('/reports/retry')
+def retry_report(body: dict):
+    from ..daily_close import request
+    from .request_errors import checked
+    return checked(lambda: request(Store(), body))
+
+
 @router.get('/reports/{identity}/details')
 def report_details(identity: str):
     store = Store()

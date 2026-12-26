@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS plan_reruns (
  id TEXT PRIMARY KEY, day TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
  detail TEXT NOT NULL, created TEXT NOT NULL, ended TEXT);
 CREATE INDEX IF NOT EXISTS reruns_by_day ON plan_reruns(day,state);
+CREATE INDEX IF NOT EXISTS active_closing_runs ON runs(day) WHERE stage='report' AND state='running';
 CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, day TEXT NOT NULL, version INTEGER NOT NULL,
  kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, result TEXT NOT NULL,
  created TEXT NOT NULL, UNIQUE(kind, target));
@@ -193,19 +194,19 @@ class Store:
             self.write_event(db, kind, data)
 
     def write_event(self, db, kind, data):
+        db.execute("INSERT INTO events(at,kind,data) VALUES (?,?,?)", (now_iso(), kind, encoded(self._record(data))))
+
+    def _record(self, data):
         from .run_scope import annotate
         data = annotate(self, data)
         if self.scope:
-            data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
-        db.execute("INSERT INTO events(at,kind,data) VALUES (?,?,?)", (now_iso(), kind, encoded(data)))
+            data.update(business_id=self.scope["business_id"], topic_id=self.scope["id"])
+        return data
 
-    def put(self, kind, data, identity=None):
-        from .run_scope import annotate
-        data = annotate(self, data)
+    def put(self, kind, data, identity=None, *, report_detail=None):
+        data = self._record(data)
         if kind=='content' and getattr(self,'assistant_draft_request',None):
             data['require_operator_release']=True
-        if self.scope:
-            data = {**data, 'business_id': self.scope['business_id'], 'topic_id': self.scope['id']}
         identity = identity or uuid.uuid4().hex
         with self.connection() as db:
             from .folder_files import KINDS, image_record_key, queue
@@ -214,6 +215,11 @@ class Store:
                 db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            if changed and report_detail is not None:
+                from .daily_close import check_owner
+                check_owner(self, db, key, data)
+                db.execute("INSERT INTO objects VALUES (?,'report_detail',?,?)",
+                           (data["details_id"], encoded(self._record(report_detail)), now_iso()))
             if changed and kind == "brief" and data.get("result", {}).get("organized_evidence"):
                 from .research import apply_brief
                 apply_brief(db, data)
@@ -261,6 +267,10 @@ class Store:
                 from .plan_reruns import day_owner
                 if day_owner(db, day):
                     return None
+            if stage == "report":
+                from .daily_close import RETRY, can_retry
+                if slot.startswith(RETRY) and not can_retry(self, db, day, slot, version):
+                    return None
             changed = db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,'running','',?,NULL)",
                                  (identity, day, stage, slot, version, now_iso())).rowcount
             if changed:
@@ -275,8 +285,13 @@ class Store:
     def finish_run(self, identity, state, detail=""):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT state,detail FROM runs WHERE id=?', (identity,)).fetchone()
-            if row and row['state'] in ('cancelled','interrupted'):
+            row = db.execute('SELECT stage,state,detail FROM runs WHERE id=?', (identity,)).fetchone()
+            if row and row['stage'] == 'report' and state == 'failed':
+                from .daily_close import reconcile
+                if reconcile(self, db, identity):
+                    state, detail = "completed", "恢复时已核对原日报"
+            if row and (row['state'] in ('cancelled','interrupted')
+                        or (row['stage'] == 'report' and row['state'] == 'completed')):
                 state, detail = row['state'], row['detail']
             db.execute("UPDATE runs SET state=?,detail=?,ended=? WHERE id=?", (state, detail, now_iso(), identity))
         from .progress import update
@@ -306,6 +321,8 @@ class Store:
             if row and row["expires"] > time.time():
                 return False
             db.execute("INSERT OR REPLACE INTO leases VALUES ('account',?,?)", (token, time.time() + ttl))
+            from .daily_close import reconcile
+            reconcile(self, db)
             db.execute("UPDATE runs SET state='interrupted',detail='执行进程中断，外部动作需核对' WHERE state='running'")
             self.lease_token = token
             return True

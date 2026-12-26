@@ -104,11 +104,14 @@ it('opens the directory from the scope picker without changing the current topic
 
 it('only shows confirmed login warnings for the selected business', async () => {
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
-    if (path.startsWith('/platforms?')) return { platforms: [{ name: '小红书',
-      state: path.includes('business_id=a') ? 'logged_out' : 'unchecked' }] }
+    if (path === '/workspaces') {return catalog}
+
+    if (path.startsWith('/platforms?')) {return { platforms: [{ name: '小红书',
+      state: path.includes('business_id=a') ? 'logged_out' : 'unchecked' }] }}
+
     return {}
   })
+
   render(<WorkspacePicker ctx={{ rest } as unknown as PluginContext} />)
   await waitFor(() => expect($loginActivity.get().attention).toBe('小红书：需要登录'))
   fireEvent.keyDown(screen.getByRole('button', { name: /当前业务与主题，甲业务/ }), { key: 'ArrowDown' })
@@ -154,10 +157,13 @@ it('drops the previous Profile URL scope when switching Profiles', async () => {
 
 it('browses another business without selecting it and confirms before creating a copy', async () => {
   const rest = vi.fn(async (path: string, options?: { method?: string }) => {
-    if (path === '/workspaces/summary') return { items: [] }
-    if (options?.method === 'POST') return { business_id: 'b', topic_id: 'new' }
+    if (path === '/workspaces/summary') {return { items: [] }}
+
+    if (options?.method === 'POST') {return { business_id: 'b', topic_id: 'new' }}
+
     return catalog
   })
+
   const ctx = { rest } as unknown as PluginContext
   render(<MemoryRouter><WorkspaceManagement ctx={ctx} /><WorkspaceNavigationGuard /></MemoryRouter>)
   const group = within((await screen.findByRole('heading', { name: '乙业务' })).closest('details')!)
@@ -182,6 +188,7 @@ it('lists archived businesses and topics alongside active ones with read-only ac
     businesses: catalog.businesses.map(b => ({ ...b, archived: Number(b.id === 'b') })),
     topics: [...catalog.topics, { id: 'old', business_id: 'a', name: '旧主题', archived: 1 }]
   }
+
   const ctx = { rest: async (path: string) => path === '/workspaces' ? data : { items: [] } } as unknown as PluginContext
   render(<MemoryRouter><WorkspaceManagement ctx={ctx} /></MemoryRouter>)
   const archivedBusiness = within((await screen.findByRole('heading', { name: '乙业务（已归档）' })).closest('details')!)
@@ -211,10 +218,13 @@ it('pauses only the chosen business from the directory', async () => {
 
 it('opens archived topics as read-only and links their history with explicit ownership', async () => {
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return { ...catalog, businesses: catalog.businesses.map(b => ({ ...b, archived: Number(b.id === 'b') })) }
-    if (path.startsWith('/blueprints?')) return { templates: [], policy: { goal: '归档前的目标', modules: {}, times: {} } }
+    if (path === '/workspaces') {return { ...catalog, businesses: catalog.businesses.map(b => ({ ...b, archived: Number(b.id === 'b') })) }}
+
+    if (path.startsWith('/blueprints?')) {return { templates: [], policy: { goal: '归档前的目标', modules: {}, times: {} } }}
+
     return {}
   })
+
   const ctx = { rest } as unknown as PluginContext
   render(<MemoryRouter initialEntries={['/operations/workspaces?view=plan&business_id=b&topic_id=two']}>
     <WorkspaceManagement ctx={ctx} /></MemoryRouter>)
@@ -227,9 +237,10 @@ it('opens archived topics as read-only and links their history with explicit own
 
 it.each(['business_id=a', 'business_id=&topic_id=', 'business_id=a&topic_id=two'])('rejects invalid plan ownership %s before loading an editor', async query => {
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
+    if (path === '/workspaces') {return catalog}
     throw new Error('归属不匹配')
   })
+
   render(<MemoryRouter initialEntries={['/operations/workspaces?view=plan&' + query]}>
     <WorkspaceManagement ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
   expect(await screen.findByRole('alert')).toBeTruthy()
@@ -239,30 +250,36 @@ it.each(['business_id=a', 'business_id=&topic_id=', 'business_id=a&topic_id=two'
 
 it('uses the ownership saved with a historical execution even when a different topic is selected', () => {
   $workspaces.set({ [ownerKey(owner)]: { selected: first, catalog } })
-  const view = render(<ExecutionPlanLink owner={owner} context={{ ...second, topic: '历史主题' }} />)
+  const view = render(<ExecutionPlanLink context={{ ...second, topic: '历史主题' }} owner={owner} />)
   fireEvent.click(screen.getByRole('button', { name: /历史主题/ }))
   expect(host.navigate).toHaveBeenCalledWith('/operations/workspaces?view=plan&business_id=b&topic_id=two')
-  view.rerender(<ExecutionPlanLink owner={owner} context={{ topic: '只有名称' }} />)
+  view.rerender(<ExecutionPlanLink context={{ topic: '只有名称' }} owner={owner} />)
   expect(screen.queryByRole('button')).toBeNull()
-  view.rerender(<ExecutionPlanLink owner={{ ...owner, profile: 'other' }} context={second} />)
+  view.rerender(<ExecutionPlanLink context={second} owner={{ ...owner, profile: 'other' }} />)
   expect(screen.queryByRole('button')).toBeNull()
 })
 
 it('controls the summary card’s topic without switching the selected workspace', async () => {
   let version = 3
   let paused = false
+
   const rest = vi.fn(async (path: string, options?: { body?: { action: string } }) => {
-    if (path === '/workspaces') return catalog
-    if (path === '/workspaces/summary') return { items: [
+    if (path === '/workspaces') {return catalog}
+
+    if (path === '/workspaces/summary') {return { items: [
       { ...catalog.topics[1], version, paused, enabled: true, counts: {}, running: [] }
-    ] }
+    ] }}
+
     if (path === '/plan/control?business_id=b&topic_id=two') {
-      if (options?.body?.action === 'run') return { detail: '当天未完成的步骤已安排' }
+      if (options?.body?.action === 'run') {return { detail: '当天未完成的步骤已安排' }}
       paused = options?.body?.action === 'pause'
+
       return { version: ++version }
     }
+
     throw new Error('离线')
   })
+
   render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
   fireEvent.click(await screen.findByText('业务运行汇总'))
   fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
@@ -288,19 +305,27 @@ it('controls the summary card’s topic without switching the selected workspace
 it('queues a confirmed rerun for the clicked card and keeps its receipt when a stage fails', async () => {
   const report = { id: 'batch', day: '2026-12-09', state: 'failed', detail: '资料整理超时',
     steps: [{ stage: 'organize', title: '资料整理', state: 'failed', detail: '模型超时' }] }
+
   let submitted = false
+
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
-    if (path === '/workspaces/summary') return { items: [
+    if (path === '/workspaces') {return catalog}
+
+    if (path === '/workspaces/summary') {return { items: [
       { ...catalog.topics[1], version: 3, enabled: true, running: [], counts: {}, rerun: submitted ? report : null }
-    ] }
+    ] }}
+
     if (path === '/plan/rerun?business_id=b&topic_id=two') {
       submitted = true
+
       return { ...report, state: 'pending', detail: '已加入重跑队列' }
     }
+
     throw new Error('离线')
   })
+
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+
   try {
     render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
     fireEvent.click(await screen.findByText('业务运行汇总'))
@@ -383,38 +408,92 @@ it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in p
 
 it('reads a scoped daily snapshot without loading the overview and switches to a debug version', async () => {
   const versions = ['daily', 'debug'].map(kind => ({ kind, id: kind, created: '2026-11-30T08:00:00Z' }))
+
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
-    if (path.startsWith('/policy?')) return {}
+    if (path === '/workspaces') {return catalog}
+
+    if (path.startsWith('/policy?')) {return {}}
+
     if (path.startsWith('/reports/reader?')) {
       const params = new URL(path, 'http://test').searchParams
       expect(params.get('topic_id')).toBe('two')
       const id = params.get('record')
-      return { days: ['2026-11-30'], versions, report: { id, day: '2026-11-30', markdown: id === 'debug' ? '## 调试结果' : '## 今日成果' } }
+
+      return { days: ['2026-11-30'], versions, report: { id, day: '2026-11-30', markdown: id === 'debug' ? '## 调试结果' : '## 今日成果',
+        close_receipt: id === 'daily' ? {mode: 'automatic', attempts: 2} : undefined } }
     }
+
     throw new Error('总览不可用')
   })
+
   render(<MemoryRouter initialEntries={['/overview?tab=reports&record=daily&business_id=b&topic_id=two']}>
     <OverviewPage ctx={{ rest } as unknown as PluginContext} />
   </MemoryRouter>)
   expect(await screen.findByRole('heading', { name: '今日成果' })).toBeTruthy()
+  expect(screen.getByText(/自动补生成成功.*2 次/)).toBeTruthy()
   expect(screen.queryByText('业务运行汇总')).toBeNull()
   fireEvent.change(screen.getByLabelText('当日版本'), { target: { value: 'debug' } })
   expect(await screen.findByRole('heading', { name: '调试结果' })).toBeTruthy()
+  expect(screen.queryByText(/自动补生成成功/)).toBeNull()
   expect(rest.mock.calls.some(([path]) => path.startsWith('/overview'))).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '返回首页' }))
   expect(host.navigate).toHaveBeenCalledWith('/overview?business_id=b&topic_id=two')
 })
 
+it('queues only the selected missing report even with no previous snapshots', async () => {
+  const pending = { day: '2026-11-28', state: 'review', attempts: 2, last: 'failed', ticket: 'original' }
+  const requests: unknown[] = []
+
+  const rest = vi.fn(async (path: string, options?: {method?: string; body?: unknown}) => {
+    if (path === '/workspaces') {return catalog}
+
+    if (path.startsWith('/policy?')) {return {}}
+
+    if (path.startsWith('/reports/reader?')) {
+      return { days: [], versions: [], report: null, recovery: [
+        requests.length ? { day: pending.day, state: 'requested' } : pending,
+        {day: '2026-11-29', state: 'dependency'}, {day: '2026-11-30', state: 'automatic', last: 'interrupted'}
+      ] }
+    }
+
+    if (path.startsWith('/reports/retry?')) {
+      requests.push([path, options?.method, options?.body])
+
+      return { day: pending.day, state: 'requested' }
+    }
+
+    throw new Error('意外请求')
+  })
+
+  render(<MemoryRouter initialEntries={['/overview?tab=reports&business_id=b&topic_id=two']}>
+    <OverviewPage ctx={{ rest } as unknown as PluginContext} />
+  </MemoryRouter>)
+  const card = within(await screen.findByRole('region', { name: '待生成的日报' }))
+  expect(card.getByText(/前置步骤/)).toBeTruthy()
+  expect(card.getByText(/自动补生成一次/)).toBeTruthy()
+  expect(card.getAllByRole('button', {name:/补生成/})).toHaveLength(1)
+  fireEvent.click(card.getByRole('button', { name: '核对执行记录' }))
+  expect(host.navigate).toHaveBeenCalledWith('/cron?tab=history&historyView=operations.ledger&business_id=b&topic_id=two')
+  expect(requests).toEqual([])
+  fireEvent.click(card.getByRole('button', {name:'补生成 2026-11-28 的日报'}))
+  await screen.findByText(/已申请补生成/)
+  expect(requests).toEqual([['/reports/retry?business_id=b&topic_id=two','POST',{day:pending.day,ticket:'original'}]])
+  expect(screen.queryByRole('button', {name:/补生成 2026-11-28/})).toBeNull()
+})
+
 it('opens the overview system-schedule link with the summary expanded across businesses', async () => {
   const rest = vi.fn(async (path: string) => {
-    if (path === '/workspaces') return catalog
-    if (path === '/workspaces/summary') return { items: catalog.topics.map(t => ({
+    if (path === '/workspaces') {return catalog}
+
+    if (path === '/workspaces/summary') {return { items: catalog.topics.map(t => ({
       ...t, version: 2, enabled: true, paused: false, counts: {source: 9}, running: [], unverified: {count:2,oldest_day:'2026-11-07'},
+      report_gaps:{count:3,oldest_day:'2026-11-04'},
       blocker:{kind:'providers',stage:'topics',detail:'模型凭据不可用',at:null}
-    })) }
+    })) }}
+
     throw new Error('总览离线')
   })
+
   render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
   const summary = (await screen.findByText('业务运行汇总')).closest('details')!
   expect(summary.open).toBe(true)
@@ -425,6 +504,8 @@ it('opens the overview system-schedule link with the summary expanded across bus
   expect(host.navigate).toHaveBeenLastCalledWith('/materials?tab=sources&business_id=b&topic_id=two')
   fireEvent.click(card.getByRole('button', { name: /待核验发布 2 条/ }))
   expect(host.navigate).toHaveBeenLastCalledWith('/content?tab=published&status=unverified&business_id=b&topic_id=two')
+  fireEvent.click(card.getByRole('button', { name: /待生成日报 3 份/ }))
+  expect(host.navigate).toHaveBeenLastCalledWith('/overview?tab=reports&business_id=b&topic_id=two')
   fireEvent.click(card.getByRole('button', { name: '检查模型配置' }))
   expect(host.navigate).toHaveBeenLastCalledWith('/settings?tab=providers&business_id=b&topic_id=two')
   expect($workspaces.get()[ownerKey(owner)].selected).toEqual(first)
@@ -433,22 +514,31 @@ it('opens the overview system-schedule link with the summary expanded across bus
 it('opens the primary business conversation after an explicit new business save, without enabling a plan', async () => {
   let created = false
   const next = { business_id: 'c', topic_id: 'three' }
+
   const rest = vi.fn(async (path: string, options?: { method?: string }) => {
     if (path === '/workspaces' && options?.method === 'POST') {
       created = true
+
       return next
     }
-    if (path === '/workspaces') return created ? {
+
+    if (path === '/workspaces') {return created ? {
       ...catalog, current_business_id: 'c', run_epoch: 8,
       businesses: [...catalog.businesses, { id: 'c', name: '新咖啡店', category: '', account: 'aa', archived: 0, paused: 0, folder: '/coffee' }],
       topics: [...catalog.topics, { id: 'three', name: '咖啡', business_id: 'c', archived: 0 }]
-    } : { ...catalog, current_business_id: 'a', run_epoch: 7 }
-    if (path === '/workspaces/summary') return { items: [] }
-    if (path.startsWith('/workspaces/folder-choice?')) return { path: '/coffee' }
-    if (path.startsWith('/business-folder?')) return { folder: '/coffee' }
-    if (path.startsWith('/assistant/business-chat?')) return { name: '新咖啡店', business: 'c', epoch: 8, read_only: false, assistant: {}, session_id: null }
+    } : { ...catalog, current_business_id: 'a', run_epoch: 7 }}
+
+    if (path === '/workspaces/summary') {return { items: [] }}
+
+    if (path.startsWith('/workspaces/folder-choice?')) {return { path: '/coffee' }}
+
+    if (path.startsWith('/business-folder?')) {return { folder: '/coffee' }}
+
+    if (path.startsWith('/assistant/business-chat?')) {return { name: '新咖啡店', business: 'c', epoch: 8, read_only: false, assistant: {}, session_id: null }}
+
     return {}
   })
+
   const ctx = { rest } as unknown as PluginContext
   render(<MemoryRouter initialEntries={['/operations/workspaces?view=new']}><WorkspaceManagement ctx={ctx}/></MemoryRouter>)
   const intro = await screen.findByLabelText('你想让我帮你运营什么？')

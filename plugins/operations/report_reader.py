@@ -1,4 +1,5 @@
 """Read one operating-day snapshot and lightweight versions within its topic ledger."""
+from datetime import UTC, datetime
 import json
 import re
 
@@ -33,6 +34,7 @@ def latest_daily(db, day):
 
 
 def reader(store, *, day='', record=''):
+    from . import daily_close
     today = local_day(store.policy()[1])
     with store.connection() as db:
         db.execute('BEGIN')
@@ -58,4 +60,7 @@ def reader(store, *, day='', record=''):
             report['markdown'] = markdown(db, report, report['markdown'])
             report['revisions']=[{'id':r['id'],**json.loads(r['data'])} for r in db.execute(
                 "SELECT id,data FROM objects WHERE kind='report_revision' AND json_extract(data,'$.parent')=? ORDER BY rowid DESC",(report['id'],))]
-        return {'days': days, 'versions': versions, 'report': report}
+            if receipt := daily_close.receipt(db, report):
+                report["close_receipt"] = receipt
+        return {'days': days, 'versions': versions, 'report': report,
+                'recovery': list(daily_close.pending(store, db, datetime.now(UTC)))}

@@ -31,9 +31,11 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     phase = getattr(store, 'report_phase', 'completed')
     if phase == 'paused':
         identity += ':paused'
-    existing = [r for r in store.objects("report", day) if r["id"] == identity]
+    from . import report_snapshots
+    kind = 'report_recalculation' if revision_id else 'report'
+    existing = report_snapshots.find(store, kind, identity)
     if existing:
-        return existing[0]
+        return existing
     from .workspace_execution import check_running
     check_running(store)
     run_scope = store.manual_run_id
@@ -133,13 +135,9 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     decisions = report_lines(store,day) if not run_scope else []
     lines.extend(decisions)
     full_markdown = "\n".join(lines) + "\n"
-    details_id = 'report-detail:' + identity
-    store.put('report_detail', {'day': day, 'report_id': identity, 'markdown': full_markdown,
-                               'created': now_iso(), 'resume_attempt': attempt, 'phase': phase,
-                               'pause_observations': execution['pause_observations']}, details_id)
     markdown = summarize(scope, full_markdown, execution=execution)
     data = {"day": day, "markdown": markdown, "delayed": delayed, "created": now_iso(),
-            "format_version": 2, "details_id": details_id, "resume_attempt": attempt, "phase": phase,
+            "format_version": 2, "resume_attempt": attempt, "phase": phase,
             "debug_id": run_scope if is_debug_scope else None,
             "coverage": {"quick": quick_coverage, "read_limit": coverage.get("read_limit"),
                          "query_limit": coverage.get("query_limit"),
@@ -149,8 +147,7 @@ def daily_report(store, day, delayed=False, *, revision_id=None):
     data['effect_review'] = feedback
     data['operating_review'] = decisions
     data.update(daily_numbers)
-    identity = store.put('report_recalculation' if revision_id else 'report', data, identity)
-    return {"id": identity, **data}
+    return report_snapshots.save(store, kind, identity, data, full_markdown, execution["pause_observations"])
 
 
 def _reading_summary(execution_runs, actions, daily_numbers, published):

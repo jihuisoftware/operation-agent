@@ -111,52 +111,57 @@ def save(db, nodes, expected):
     return value
 
 
-def pin(store, day, batch, *, persist=True):
+def definition(db, day, batch, *, persist=False):
     key = "workflow-batch:" + batch
+    row = db.execute(
+        "SELECT data FROM objects WHERE id=? AND kind='workflow_batch'", (key,)
+    ).fetchone()
+    if row:
+        version = json.loads(row[0])["version"]
+    else:
+        version = current(db)["version"]
+        # Batches already underway before this capability keep their original behavior.
+        pattern = "daily:%" if batch.startswith("day:") else batch
+        if db.execute(
+            "SELECT 1 FROM runs WHERE day=? AND (slot=? OR (? AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%'))) LIMIT 1",
+            (day, pattern, batch.startswith("day:")),
+        ).fetchone():
+            version = 0
+        if persist:
+            db.execute(
+                "INSERT INTO objects VALUES (?,'workflow_batch',?,?)",
+                (key, encoded({"version": version}), now_iso()),
+            )
+    saved = db.execute(
+        "SELECT data FROM objects WHERE id=?", (f"workflow:{version}",)
+    ).fetchone()
+    return version, json.loads(saved[0])["nodes"] if saved else None
+
+
+def pin(store, day, batch, *, persist=True):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE" if persist else "BEGIN")
-        row = db.execute(
-            "SELECT data FROM objects WHERE id=? AND kind='workflow_batch'", (key,)
-        ).fetchone()
-        if row:
-            version = json.loads(row[0])["version"]
-        else:
-            version = current(db)["version"]
-            # Batches already underway before this capability keep their original behavior.
-            pattern = "daily:%" if batch.startswith("day:") else batch
-            if db.execute(
-                "SELECT 1 FROM runs WHERE day=? AND (slot=? OR (? AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%'))) LIMIT 1",
-                (day, pattern, batch.startswith("day:")),
-            ).fetchone():
-                version = 0
-            if persist:
-                db.execute(
-                    "INSERT INTO objects VALUES (?,'workflow_batch',?,?)",
-                    (key, encoded({"version": version}), now_iso()),
-                )
-        saved = db.execute(
-            "SELECT data FROM objects WHERE id=?", (f"workflow:{version}",)
-        ).fetchone()
-    store.workflow_nodes = json.loads(saved[0])["nodes"] if saved else None
-    store.workflow_version = version
+        store.workflow_version, store.workflow_nodes = definition(db, day, batch, persist=persist)
     store.workflow_batch = batch
 
 
 def eligible(store, day):
-    nodes = store.workflow_nodes
-    batch = store.workflow_batch
     with store.connection() as db:
-        if batch.startswith("day:"):
-            rows = db.execute(
-                "SELECT stage,state FROM runs WHERE day=? AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%') ORDER BY rowid",
-                (day,),
-            )
-        else:
-            rows = db.execute(
-                "SELECT stage,state FROM runs WHERE day=? AND (slot=? OR substr(slot,1,?)=?) ORDER BY rowid",
-                (day, batch, len(batch) + 7, batch + ":retry:"),
-            )
-        states = dict(rows)
+        return eligible_nodes(db, day, store.workflow_batch, store.workflow_nodes)
+
+
+def eligible_nodes(db, day, batch, nodes):
+    if batch.startswith("day:"):
+        rows = db.execute(
+            "SELECT stage,state FROM runs WHERE day=? AND (slot LIKE 'daily:%' OR slot LIKE 'poll:%') ORDER BY rowid",
+            (day,),
+        )
+    else:
+        rows = db.execute(
+            "SELECT stage,state FROM runs WHERE day=? AND (slot=? OR substr(slot,1,?)=?) ORDER BY rowid",
+            (day, batch, len(batch) + 7, batch + ":retry:"),
+        )
+    states = dict(rows)
     nodes_by_id = {n["id"]: n for n in nodes}
 
     def satisfied(dependency):

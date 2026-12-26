@@ -160,7 +160,11 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
     from .analysis_runs import AnalysisCancelled
     from .execution_pause import ExecutionPaused
     try:
-        node = next((n for n in getattr(store,'workflow_nodes',None) or [] if n['id']==stage),None)
+        view = store
+        if delayed and stage == "report":
+            from .assistant_flow import queue_view
+            view = queue_view(store, day, "day:" + day)
+        node = next((n for n in getattr(view,'workflow_nodes',None) or [] if n['id']==stage),None)
         from .plan_controls import check_cancelled
         check_cancelled(store)
         if stage in EXTERNAL:
@@ -181,8 +185,8 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
                     "dm": partial(workflow.interact, kinds=("dm",)), "follow": partial(workflow.interact, kinds=("follow",))}
         if node:
             from .assistant_flow import CUSTOM, execute_custom, previous_outputs
-            store.flow_inputs = [] if node['type'] in CUSTOM else previous_outputs(store,node)
-            store.event('workflow_step', {'run_id':identity,'batch':store.workflow_batch,'node':stage,'workflow_version':store.workflow_version})
+            store.flow_inputs = [] if node['type'] in CUSTOM else previous_outputs(view,node)
+            store.event('workflow_step', {'run_id':identity,'batch':view.workflow_batch,'node':stage,'workflow_version':view.workflow_version})
             if node['type'] in CUSTOM:
                 result = execute_custom(store,policy,day,node)
                 store.finish_run(identity,'completed',result)

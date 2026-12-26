@@ -191,7 +191,8 @@ def remember_day(store, day, policy):
 
     key = "daily-plan:" + day
     previous = load(store, key)
-    state = {"day": day, "goal": policy["draft_goal"], "end": policy["work_end"]}
+    state = {"day": day, "goal": policy["draft_goal"], "end": policy["work_end"],
+             "report_enabled": policy["modules"]["report"]}
     if not previous or any(previous.get(k) != v for k, v in state.items()):
         save(store, "daily_plan", key, state)
 
@@ -200,18 +201,11 @@ def candidates(store, policy, now):
     local, open_now = period(policy, now)
     day = local.date().isoformat()
     if policy["modules"]["report"]:
-        with store.connection() as db:
-            oldest = db.execute(
-                """SELECT json_extract(p.data,'$.day') FROM objects p WHERE kind='daily_plan'
-                AND json_extract(p.data,'$.day')<=?
-                AND NOT EXISTS (SELECT 1 FROM plan_reruns b WHERE b.day=json_extract(p.data,'$.day') AND b.state!='expired')
-                AND NOT EXISTS (SELECT 1 FROM runs r WHERE
-                r.day=json_extract(p.data,'$.day') AND r.stage='report' AND r.slot='daily:close')
-                ORDER BY p.id LIMIT 1""",
-                (day,),
-            ).fetchone()
-        if oldest and (oldest[0] < day or local.strftime("%H:%M") >= policy["work_end"]):
-            yield oldest[0], "report", "daily:close"
+        from .daily_close import next_slot
+
+        report = next_slot(store, policy, local)
+        if report:
+            yield report
     if not open_now or (policy["deadline"] and day > policy["deadline"][:10]):
         return
     start = datetime.fromisoformat(day + "T" + policy["work_start"]).replace(tzinfo=local.tzinfo)

@@ -120,6 +120,8 @@ def topic_row(directory, topic, now):
         from .plan_reruns import latest as latest_rerun
         rerun = latest_rerun(db)
         blocker = current_blocker(store, db, policy, now)
+        from . import daily_close
+        gaps = daily_close.summary(store, db, now)
     return {
         **topic,
         "business_paused": bool(store.scope["paused"]),
@@ -133,6 +135,7 @@ def topic_row(directory, topic, now):
         "debug_running": debug_running,
         "waiting_window": not period(policy, now)[1],
         "blocker": blocker,
+        "report_gaps": gaps,
         "rerun": rerun,
         "unverified": {"count": pending, "oldest_day": oldest},
     }

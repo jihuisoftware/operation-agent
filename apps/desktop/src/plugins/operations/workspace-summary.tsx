@@ -1,10 +1,10 @@
 import { Badge, Button, Codicon, formatTimestamp, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { PlanRerunButton, type PlanRerun } from './plan-rerun'
-import { destinations } from './task-destinations'
 import { BusinessChat } from './business-chat'
 import { PlanDialogButton } from './plan-dialog'
+import { type PlanRerun, PlanRerunButton } from './plan-rerun'
+import { destinations } from './task-destinations'
 import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
 
@@ -14,6 +14,7 @@ export interface SummaryRow {
   waiting_window?: boolean
   blocker?: { kind: 'verify_model' | 'files' | 'folder' | 'providers' | 'task_detail'; stage: string; detail: string; at?: string | null } | null
   unverified?: { count: number; oldest_day: string | null }
+  report_gaps?: { count: number; oldest_day: string | null }
   version: number;
   id: string; business_id: string; name: string; enabled: boolean; paused: boolean; archived: number
   business_paused?: boolean; business_archived?: boolean
@@ -47,7 +48,7 @@ export function useWorkspaceSummary(ctx: PluginContext, catalog?: WorkspaceCatal
   }, [ctx, requests])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) {return}
     void refresh()
     const timer = setInterval(() => void refresh(), 10000)
 
@@ -101,11 +102,14 @@ function TopicControls({ ctx, row, disabled, refresh }: {
 function TopicAttention({ row, go }: { row: SummaryRow; go: (path: string) => void }) {
   const { blocker, unverified } = row
   const destination = blocker && destinations[blocker.kind]
+
   return <>
     {blocker && destination && <p>{blocker.detail} {blocker.at && formatTimestamp(blocker.at)}
       <Button onClick={() => go(destination[1])} size="sm" variant="link">{destination[0]}</Button></p>}
     {!!unverified?.count && <Button onClick={() => go('/content?tab=published&status=unverified')} size="sm" variant="link">
       待核验发布 {unverified.count} 条 · 最早 {unverified.oldest_day}</Button>}
+    {!!row.report_gaps?.count && <Button onClick={() => go('/overview?tab=reports')} size="sm" variant="link">
+      待生成日报 {row.report_gaps.count} 份 · 最早 {row.report_gaps.oldest_day}</Button>}
   </>
 }
 
@@ -121,12 +125,13 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
   const { rows, error, refresh } = useWorkspaceSummary(bound)
 
   return <details className="space-y-3 rounded border p-3" open={showAll || undefined}><summary className="cursor-pointer font-medium"><Codicon name="organization" /> 业务运行汇总</summary>
-    {current?.catalog?.businesses.filter(b=>b.id===current.selected?.business_id).map(b=><BusinessChat key={b.id} business={b} ctx={ctx} owner={owner} />)}
+    {current?.catalog?.businesses.filter(b=>b.id===current.selected?.business_id).map(b=><BusinessChat business={b} ctx={ctx} key={b.id} owner={owner} />)}
     <Button aria-pressed={all} onClick={() => setAll(!all)} size="sm" variant="ghost">{all ? '全部业务' : '当前业务'} · 点击切换范围</Button>
     {error && <p className="text-destructive" role="alert">{error}</p>}
     <div className="grid gap-3 sm:grid-cols-2">{rows.filter(r => all || r.business_id === current?.selected?.business_id).map(row => {
-      if (row.unavailable) return <article key={row.id}>{row.name} · 状态暂不可用
-        <Button onClick={() => void refresh()} size="sm" variant="link">重试</Button></article>
+      if (row.unavailable) {return <article key={row.id}>{row.name} · 状态暂不可用
+        <Button onClick={() => void refresh()} size="sm" variant="link">重试</Button></article>}
+
       const go = (path: string) => host.navigate(scopePath(path, { business_id: row.business_id, topic_id: row.id }))
       const business = current?.catalog?.businesses.find(b => b.id === row.business_id)
       const archived = Boolean(row.archived || (row.business_archived ?? business?.archived))
@@ -142,7 +147,7 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
           <PlanDialogButton archived={archived} businessId={row.business_id} ctx={ctx} name={row.name} owner={owner} topicId={row.id} variant="ghost">
             打开运营计划
           </PlanDialogButton>
-          {!archived && row.version > 0 && <TopicControls ctx={bound} key={JSON.stringify([ownerKey(owner), row.business_id, row.id])} disabled={businessPaused || Boolean(error)} refresh={refresh} row={row} />}
+          {!archived && row.version > 0 && <TopicControls ctx={bound} disabled={businessPaused || Boolean(error)} key={JSON.stringify([ownerKey(owner), row.business_id, row.id])} refresh={refresh} row={row} />}
         </div>
       </article>
     })}</div>

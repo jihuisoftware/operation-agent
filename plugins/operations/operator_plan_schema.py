@@ -12,4 +12,6 @@ CREATE INDEX IF NOT EXISTS phone_feedback_by_content ON objects(json_extract(dat
  WHERE kind='phone_feedback';
 CREATE INDEX IF NOT EXISTS operator_changes_by_day ON events(json_extract(data,'$.day'),id)
  WHERE kind='operator_plan_change';
+CREATE INDEX IF NOT EXISTS verified_reports ON events(json_extract(data,'$.run_id'))
+ WHERE kind='report_reconciled';
 """

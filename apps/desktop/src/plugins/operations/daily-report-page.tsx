@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import {BusinessByline} from './assistant-avatar'
 import { ReportCard } from './report-card'
 import { ReportDateCalendar } from './report-date-calendar'
+import { type CloseReceipt, type MissingReport, ReportReceipt, ReportRecovery } from './report-recovery'
 import type { RecordRow } from './types'
 import { recentRunsLink, UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
 import { $workspaces, ownerKey, scopePath } from './workspace-state'
@@ -12,13 +13,14 @@ interface Version { id: string; created: string; kind: 'daily' | 'manual' | 'deb
 interface Evidence { id: string; source: string; value: number; content_id: string; title?: string }
 interface Daily extends RecordRow {
   day: string
+  close_receipt?: CloseReceipt
   revisions?: { id:string; markdown:string; reason:string; actor:string; at:string }[]
   headline?: string
   blockers?: { title: string; detail: string }[]
   follow_up?: { id: string; kind: string; state: string }[]
   effect_review?: { suggestions: { text: string; name: string; definition: string; unit: string; window_hours?: number; sample_size?: number; missing?: number; platform?: string; account_id?: string; evidence: Evidence[] }[]; reason: string }
 }
-interface History { days: string[]; versions: Version[]; report: Daily | null }
+interface History { days: string[]; versions: Version[]; report: Daily | null; recovery?: MissingReport[] }
 const kinds = { daily: '日常运营', manual: '手动执行', debug: '调试记录' }
 const localDate = (day: string) => new Date(day + 'T00:00:00').getTime()
 
@@ -54,7 +56,8 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
     </header>
     {error && <p role="alert">{error} <Button onClick={() => setQuery('')} variant="link">查看最近报告</Button></p>}
     {!data && !error && <p role="status">正在读取日报…</p>}
-    {data && !row && <p>当前主题暂无报告。</p>}
+    {!!data?.recovery?.length && <ReportRecovery ctx={ctx} go={go} items={data.recovery} refresh={() => setRevision(n => n + 1)} />}
+    {data && !row && !data.recovery?.length && <p>当前主题暂无报告。</p>}
     {data && row && <>
       <div className="flex flex-wrap items-end gap-3">
         <ReportDateCalendar days={data.days.map(localDate)} onSelect={value => {
@@ -74,24 +77,7 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
           </select>
         </label>
       </div>
-      {row.revisions?.map(revision => <details key={revision.id}>
-        <summary>修订 · {formatTimestampMinute(revision.at)} · {revision.actor}</summary>
-        <p>{revision.reason}</p><p className="whitespace-pre-wrap">{revision.markdown}</p>
-      </details>)}
-      {row.headline && <p className="text-base font-medium">{row.headline}</p>}
-      {Boolean(row.blockers?.length) && <section><h2 className="font-semibold">生成时需处理</h2>
-        <ul>{row.blockers?.map((b, i) => <li key={i}>{b.title} · {b.detail}</li>)}</ul>
-        <Button onClick={() => go(recentRunsLink())} variant="link">查看当前主题的执行记录</Button>
-      </section>}
-      {Boolean(row.follow_up?.length) && <details><summary>查看需跟进的动作（{row.follow_up?.length}）</summary>
-        {row.follow_up?.map(a => {
-          const path = a.kind === 'publish' ? '/content?tab=published' : a.kind === 'comment' ? '/interactions?tab=comment'
-            : ['submitted', 'unknown'].includes(a.state) ? UNVERIFIED_HISTORY_PATH : null
-
-          return path ? <Button key={a.id} onClick={() => go(path + '&record=' + encodeURIComponent(a.id))} variant="link">查看动作记录 · {a.id}</Button>
-            : <p key={a.id}>核对动作 {a.id}，详见完整详情。</p>
-        })}
-      </details>}
+      <ReportOutcome go={go} row={row} />
       {row.effect_review && <section className="space-y-2"><h2 className="font-semibold">效果复盘</h2>
         {row.effect_review.suggestions.length ? row.effect_review.suggestions.map((s, i) => <details key={i}>
           <summary>{s.text}</summary>
@@ -105,4 +91,33 @@ export function DailyReportPage({ ctx, initialRecord }: { ctx: PluginContext; in
       <ReportCard ctx={ctx} key={row.id} openReport row={row} />
     </>}
   </main>
+}
+
+interface OutcomeProps {
+  row: Daily
+  go: (path: string) => void
+}
+
+function ReportOutcome({ row, go }: OutcomeProps) {
+  return <>
+    {row.close_receipt && <ReportReceipt receipt={row.close_receipt} />}
+    {row.revisions?.map(revision => <details key={revision.id}>
+      <summary>修订 · {formatTimestampMinute(revision.at)} · {revision.actor}</summary>
+      <p>{revision.reason}</p><p className="whitespace-pre-wrap">{revision.markdown}</p>
+    </details>)}
+    {row.headline && <p className="text-base font-medium">{row.headline}</p>}
+    {Boolean(row.blockers?.length) && <section><h2 className="font-semibold">生成时需处理</h2>
+      <ul>{row.blockers?.map((b, i) => <li key={i}>{b.title} · {b.detail}</li>)}</ul>
+      <Button onClick={() => go(recentRunsLink())} variant="link">查看当前主题的执行记录</Button>
+    </section>}
+    {Boolean(row.follow_up?.length) && <details><summary>查看需跟进的动作（{row.follow_up?.length}）</summary>
+      {row.follow_up?.map(a => {
+        const path = a.kind === 'publish' ? '/content?tab=published' : a.kind === 'comment' ? '/interactions?tab=comment'
+          : ['submitted', 'unknown'].includes(a.state) ? UNVERIFIED_HISTORY_PATH : null
+
+        return path ? <Button key={a.id} onClick={() => go(path + '&record=' + encodeURIComponent(a.id))} variant="link">查看动作记录 · {a.id}</Button>
+          : <p key={a.id}>核对动作 {a.id}，详见完整详情。</p>
+      })}
+    </details>}
+  </>
 }
