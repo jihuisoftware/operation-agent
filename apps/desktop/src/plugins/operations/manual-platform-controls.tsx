@@ -223,7 +223,7 @@ export function ManualPlatforms({ ctx, owner, pages }: Props) {
       {removing && (
         <ConfirmDialog
           confirmLabel="移除"
-          description="将关闭页签，删除此账号所有主题下该网站的搜索和正文规则、历史版本、手机示范及手机文章线索。已入库的网页原文会保留。请先用原手机核对试跑和存卡结果，移除后无法继续核对。"
+          description="将关闭页签，删除此账号所有主题下该网站的搜索、正文及草稿字段规则、历史版本、手机示范及手机文章线索。已入库的网页原文会保留。请先用原手机核对试跑和存卡结果，移除后无法继续核对。"
           dismissOnConfirm
           onClose={() => setRemoving(undefined)}
           onConfirm={() => changePlatform(ctx, owner, { action: 'remove_platform', id: removing.id })}

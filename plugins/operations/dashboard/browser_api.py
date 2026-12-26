@@ -149,6 +149,15 @@ def web_check(body: dict):
     return checked(lambda: manual_context(Store(), body, local=body.get("local") is True))
 
 
+@router.post('/worker/draft-lesson')
+def draft_lesson(body: dict, business_id: str, topic_id: str):
+    from ..web_draft_lessons import handle
+    store = Store()
+    if (store.scope["business_id"], store.scope["id"]) != (business_id, topic_id):
+        raise HTTPException(400, "请选择教学所属的业务和主题")
+    return checked(lambda: handle(store, body))
+
+
 @router.post('/worker/web-plan')
 def web_plan(body: dict):
     from ..web_automation import plan

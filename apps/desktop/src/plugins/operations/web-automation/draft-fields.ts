@@ -1,0 +1,152 @@
+import { sensitiveLessonText } from '../lesson-privacy'
+import { inspectSiteLogin } from '../site-login'
+import type { Guest } from '../types'
+
+import { current, digest } from './surface'
+
+export interface DraftRule {
+  path: string
+  title: 'title' | 'headline'
+  body: 'body' | 'content'
+  order: 'title-first' | 'body-first'
+}
+
+export interface DraftSample {
+  principal: string
+  sample: string
+  rule: DraftRule
+}
+
+const paths = ['/drafts/new', '/draft/new', '/articles/new', '/posts/new']
+
+// Runs inside the guest. Return only fixed structural codes. Never read a
+// field value, extract markup, click buttons or trigger a site's autosave.
+function fields(url: string, sensitive: typeof sensitiveLessonText) {
+  if (
+    location.href !== url ||
+    document.querySelector(
+      'iframe,base,[data-private],[data-sensitive],[contenteditable],[role="log"],dialog,[role="dialog"],' +
+        '[aria-busy="true"],[data-captcha],[class*=captcha i],[class*=verify-box i],select,[form],[formaction]'
+    )
+  ) {
+    return null
+  }
+
+  const forms = document.querySelectorAll('form')
+  const controls = document.querySelectorAll('input,textarea,[role="textbox"]')
+
+  if (forms.length !== 1 || controls.length !== 2) {
+    return null
+  }
+
+  const form = forms[0]
+
+  if (
+    !form.closest('main,[role="main"]') ||
+    form.matches('[target],[onsubmit]') ||
+    (form.hasAttribute('action') && form.getAttribute('action') !== location.pathname)
+  ) {
+    return null
+  }
+
+  const title = form.querySelector<HTMLInputElement>('input[name=title],input[name=headline]')
+  const body = form.querySelector<HTMLTextAreaElement>('textarea[name=body],textarea[name=content]')
+
+  if (
+    !title ||
+    title.type !== 'text' ||
+    !body ||
+    ![title, body].every(node => {
+      if (
+        !node.matches(':placeholder-shown') ||
+        !node.getClientRects().length ||
+        node.matches(
+          ':disabled,[readonly],[oninput],[onchange],[aria-labelledby],[aria-describedby],[aria-disabled=true],[autocomplete]:not([autocomplete="off" i])'
+        ) ||
+        node.closest('[hidden],[inert],[aria-hidden=true],aside,nav') ||
+        node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false
+      ) {
+        return false
+      }
+
+      const hints = ['name', 'id', 'aria-label', 'placeholder', 'autocomplete'].map(key => node.getAttribute(key) || '')
+
+      return (
+        !hints.some(hint => sensitive(hint, 'field')) &&
+        !Array.from(node.labels ?? []).some(
+          label =>
+            Array.from(label.children).some(child => child !== node) ||
+            Array.from(label.childNodes).some(child => child !== node && sensitive(child.textContent || '', 'field'))
+        )
+      )
+    })
+  ) {
+    return null
+  }
+
+  if (
+    !/^(标题|文章标题|请输入标题|Title|Headline)$/i.test(title.placeholder.trim()) ||
+    !/^(正文|文章正文|请输入正文|Body|Content)$/i.test(body.placeholder.trim())
+  ) {
+    return null
+  }
+
+  return {
+    title: title.name,
+    body: body.name,
+    order: controls[0] === title ? 'title-first' : 'body-first',
+    documentTime: performance.timeOrigin
+  }
+}
+
+export async function inspectDraft(guest: Guest, origin: string, site: string): Promise<DraftSample> {
+  const href = guest.getURL()
+  const url = new URL(href)
+
+  if (
+    !site.startsWith('manual-') ||
+    url.protocol !== 'https:' ||
+    url.origin !== origin ||
+    !paths.includes(url.pathname) ||
+    href !== origin + url.pathname
+  ) {
+    throw Error('请在本站打开支持的空白草稿页，网址不能带参数。')
+  }
+
+  current(guest, href)
+  const scan = '(' + fields.toString() + ')(' + JSON.stringify(href) + ',' + sensitiveLessonText.toString() + ')'
+  const login = '(' + inspectSiteLogin.toString() + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(site) + ')'
+
+  const result = await guest.executeJavaScript(
+    '((shape) => shape && (' + login + ').then(account => ({shape, account})))(' + scan + ')'
+  )
+
+  current(guest, href)
+  const shape = result?.shape
+  const id = result?.account?.account_id
+
+  if (
+    !shape ||
+    !Number.isFinite(shape.documentTime) ||
+    !['title', 'headline'].includes(shape.title) ||
+    !['body', 'content'].includes(shape.body) ||
+    !['title-first', 'body-first'].includes(shape.order)
+  ) {
+    throw Error('没有找到唯一的空白标题和正文框，或页面存在敏感控件。请手动核对。')
+  }
+
+  if (
+    result.account?.state !== 'logged_in' ||
+    typeof id !== 'string' ||
+    !/^[\w.-]{1,100}$/.test(id) ||
+    id.startsWith('web-')
+  ) {
+    throw Error('无法核对登录账号，请先在当前窗口检查登录。')
+  }
+
+  const principal = await digest(id)
+  const sample = await digest([site, principal, shape.documentTime])
+  current(guest, href)
+
+  return { principal, sample, rule: { path: url.pathname, title: shape.title, body: shape.body, order: shape.order } }
+}

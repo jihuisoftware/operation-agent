@@ -137,6 +137,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 
+## 手动网站的空白草稿字段
+
+- [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。
+- [离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)在合成站点上加载桌面教学组件，连接临时业务库。覆盖两种版式、同页变化、独立验证、冻结和回退。监测原生字段取值、赋值、提交、模型与额外网络请求。
+- 只验空白原生表单的只读教学。真实站点登录、富文本编辑、自动保存、填入稿件和提交结果尚未验收。
+
 ## 失联窗口在提交前结束准备
 
 开发分支新增[查看占用任务](../../apps/desktop/src/plugins/operations/workspace-browser-header.tsx)。[轮询和原记录测试](../../tests/plugins/test_operations_stop_preparation.py)覆盖同账号跨主题定位、只读检查、同一占用已更换命令及回到原主题后重新确认。跨账号槽位仅提示占用。窗口测试核对发布、评论两类地址，业务或轮次不符、主题已归档、断线和无效动作编号时不显示链接。等待放弃草稿期间如果占用消失，关闭该次跳转，不清除编辑。离线演练从另一个主题定位到唯一原记录，在原主题以外未取得结束入口。尚未用安装包验证该导航。

@@ -150,6 +150,7 @@ def change(directory, body):
             items = remaining
             db.execute("DELETE FROM phone_lessons WHERE account=? AND site=?", (account, body["id"]))
             db.execute("DELETE FROM search_lessons WHERE account=? AND site=?", (account, body.get("id")))
+            db.execute("DELETE FROM web_draft_lessons WHERE account=? AND site=?", (account, body["id"]))
         else:
             raise ValueError("未知的平台操作")
         db.execute("INSERT OR REPLACE INTO preferences VALUES (?,?)",

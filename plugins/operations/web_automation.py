@@ -350,7 +350,8 @@ def manual_context(store, body, *, local=False):
         raise ValueError('手动网页操作不能借用后台任务')
     with store.connection() as db:
         _authorize(store, db, {**body, 'task': 'discover'}, local=local)
-        return {'generation': web_control.revision(store, db)}
+        return {'generation': web_control.revision(store, db),
+                **({"draft_lesson": 1} if body["site"].startswith("manual-") else {})}
 
 
 def plan(store, body):

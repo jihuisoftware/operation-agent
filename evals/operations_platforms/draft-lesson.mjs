@@ -1,0 +1,170 @@
+/** Offline interaction between the real draft panel, guest reader and private topic API. */
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { chromium, expect } from '@playwright/test'
+import { build } from 'esbuild'
+import { lessonService } from './search-service.mjs'
+
+const origin = 'https://draft.invalid'
+const resolveDir = fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/web-automation/', import.meta.url))
+const bundle = await build({
+  stdin: {
+    loader: 'tsx',
+    resolveDir,
+    contents: `
+    import {createRoot} from 'react-dom/client'
+    import {DraftLesson} from './draft-lesson'
+    window.openPanel = site => {
+      const view = document.createElement('div')
+      document.body.append(view)
+      const guest = Object.assign(view, { getURL: () => window.guestURL, executeJavaScript:window.inspect })
+      window.navigate = url => {
+        window.guestURL = url
+        guest.dispatchEvent(new Event('did-start-navigation'))
+      }
+      createRoot(document.querySelector('main')).render(<DraftLesson guest={guest} site={site} home="https://draft.invalid/"
+        worker="desktop" api={window.api} acquire={()=>window.api("acquire")} release={()=>window.api("release")}
+        back={()=>{window.finished=true}}/>)
+    }
+  `
+  },
+  bundle: true,
+  write: false,
+  minify: true,
+  jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"' },
+  plugins: [
+    {
+      name: 'offline-buttons',
+      setup(builder) {
+        builder.onResolve({ filter: /^@hermes\/plugin-sdk$/ }, () => ({ path: 'host', namespace: 'local' }))
+        builder.onLoad({ filter: /.*/, namespace: 'local' }, () => ({
+          resolveDir,
+          loader: 'tsx',
+          contents: `
+      export const Button='button'
+      export function ConfirmDialog({onConfirm,confirmLabel}) {
+        return <section role="dialog"><button onClick={onConfirm}>{confirmLabel}</button></section>
+      }
+    `
+        }))
+      }
+    }
+  ]
+})
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+let service
+try {
+  service = await lessonService(null, { origin })
+  const { site } = await service.send({ handshake: true })
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const requests = []
+  const calls = []
+  await context.route('**/*', route => {
+    const url = route.request().url()
+    requests.push(url)
+    if (route.request().method() !== 'GET') return route.abort()
+    const page = body => route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<!doctype html>' + body })
+    if (url === 'https://panel.invalid/') return page('<main></main>')
+    if (![origin + '/drafts/new', origin + '/posts/new'].includes(url)) return route.abort()
+    const fields = url.endsWith('/posts/new')
+      ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
+      : '<input name="title" placeholder="标题"><textarea name="body" placeholder="正文"></textarea>'
+    return page(
+      '<nav><a href="/profile/demo-author">我的主页</a></nav><main><form>' +
+        fields +
+        '<button>提交</button></form></main>'
+    )
+  })
+  const guest = await context.newPage()
+  const panel = await context.newPage()
+  await panel.exposeFunction('inspect', code => guest.evaluate(code))
+  await panel.exposeFunction('api', async (route, body) => {
+    assert.doesNotMatch(JSON.stringify(body ?? {}), /demo-author|private-input|draft\.invalid|<input/)
+    calls.push(body?.action ?? route)
+    return service.send({ draftLesson: route, body })
+  })
+  await panel.goto('https://panel.invalid/')
+  await panel.addScriptTag({ content: bundle.outputFiles[0].text })
+  await panel.evaluate(id => window.openPanel(id), site)
+  const click = name => panel.getByRole('button', { name, exact: true }).click({ timeout: 8000 })
+  const check = () => click('接管并识别空白草稿页')
+  const clean = async () => assert.deepEqual(await guest.evaluate(() => window.events), [])
+  async function open(path) {
+    await guest.goto(origin + path)
+    await guest.evaluate(() => {
+      window.events = []
+      for (const event of ['submit', 'input', 'change', 'click'])
+        document.addEventListener(event, () => window.events.push(event))
+      for (const node of document.querySelectorAll('input,textarea')) {
+        const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')
+        Object.defineProperty(node, 'value', {
+          get() {
+            window.events.push('read')
+            return descriptor.get.call(this)
+          },
+          set(value) {
+            window.events.push('write')
+            descriptor.set.call(this, value)
+          }
+        })
+      }
+    })
+    await panel.evaluate(url => window.navigate(url), guest.url())
+    await check()
+  }
+  await open('/drafts/new')
+  await expect(panel.getByRole('button', { name: '确认字段示范' })).toBeVisible()
+  await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'headline'))
+  await click('确认字段示范')
+  await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
+  assert.equal(calls.includes('adopt'), false)
+  await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'title'))
+  await check()
+  await click('确认字段示范')
+  await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
+  await check()
+  await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
+  await expect(panel.getByRole('button', { name: '验证当前空白页' })).toHaveCount(0)
+  await clean()
+  for (let pass = 1; pass <= 2; pass++) {
+    await open('/drafts/new')
+    await click('验证当前空白页')
+    await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
+    await clean()
+  }
+  await open('/posts/new')
+  await click('确认变化并冻结')
+  await click('保存为新版本')
+  await click('回退字段规则')
+  await click('恢复并重新验证')
+  await expect(panel.getByText(/版本 3.*已验证 0\/2 次/)).toBeVisible()
+  await clean()
+  await guest.evaluate(() => {
+    document.querySelector('textarea').value = 'private-input'
+    window.events = []
+  })
+  const count = calls.filter(x => x === 'inspect').length
+  await check()
+  await expect(panel.getByRole('alert')).toContainText('空白标题')
+  assert.equal(calls.filter(x => x === 'inspect').length, count)
+  await clean()
+  await click('结束接管')
+  await expect.poll(() => panel.evaluate(() => window.finished)).toBe(true)
+  assert.deepEqual(
+    calls.filter(x => ['adopt', 'verify', 'restore'].includes(x)),
+    ['adopt', 'verify', 'verify', 'verify', 'adopt', 'restore']
+  )
+  assert.deepEqual(requests, [
+    'https://panel.invalid/',
+    ...Array(3).fill(origin + '/drafts/new'),
+    origin + '/posts/new'
+  ])
+  console.log(
+    'Two layouts, independent pages, freeze and rollback verified. No field reads, writes, submits, model calls or extra requests.'
+  )
+} finally {
+  await browser.close()
+  await service?.close()
+}

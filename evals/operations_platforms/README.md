@@ -280,6 +280,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 新版桌面连接旧版后端时还会登记一个含合成临时令牌的测试入口。先断言旧版确实返回了测试值，再检查桌面目录只保留首页和待确认标记、界面无原始值、没有打开该网站的嵌入页或发起请求。请勿在演练中使用真实链接和凭据。
 
+## 手动网站空白草稿教学
+
+激活项目环境并准备测试环境和 Chrome 后，从仓库根目录运行
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs
+```
+
+使用临时业务库和拦截的 `draft.invalid` 合成网页，加载压缩后的桌面教学组件和真实路由。登录观察、宿主按钮及接管由夹具提供。检查页面改变后旧确认失效、验证次数、冻结和回退，并要求字段读取、填写、提交、模型调用与额外网络请求均为零。
+
 ## 目录刷新与添加平台回执
 
 在仓库根目录用 Node 22、项目测试 Python 和本机 Chrome 运行[添加演练](platform-recovery.mjs)。

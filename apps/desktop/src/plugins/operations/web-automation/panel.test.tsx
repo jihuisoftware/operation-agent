@@ -17,6 +17,37 @@ afterEach(() => {
   $workspaces.set({})
 })
 
+it('只在手动平台主动选择草稿教学时检查兼容性，旧后台不检查字段或调用模型', async () => {
+  const owner = { profile: 'one', connectionId: 'local', account_id: 'slot' }
+  const selected = { business_id: 'biz', topic_id: 'current' }
+  const catalog = { current_business_id: 'biz', businesses: [{ id: 'biz', account: 'slot' }] } as WorkspaceCatalog
+  $workspaces.set({ [ownerKey(owner)]: { selected, catalog } })
+
+  const guest = Object.assign(render(<div />).container, {
+    getURL: () => 'https://books.example/drafts/new', executeJavaScript: vi.fn()
+  }) as unknown as Guest
+
+  const rest = vi.fn(async (path:string) => path.startsWith('/policy?') ? { version: 3 } : { generation: 1 })
+
+  const props = { ctx: {rest} as unknown as PluginContext, owner, home:'https://books.example/', guest,
+    acquire:vi.fn(async () => true), release:vi.fn(async () => {}), visible:true, worker:'worker' }
+
+  const view = render(<WebAssistant {...props} site="zhihu" />)
+  fireEvent.click(screen.getByText('网页助手 · 探索与学习'))
+  expect(screen.queryByText('学习草稿字段')).toBeNull()
+  view.rerender(<WebAssistant {...props} site={'manual-' + 'a'.repeat(32)} />)
+  fireEvent.click(screen.getByText('网页助手 · 探索与学习'))
+  fireEvent.click(screen.getByText('学习草稿字段'))
+  expect(rest).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('接管并识别空白草稿页'))
+  await screen.findByText(/请使用支持草稿教学的配套后台/)
+  expect(rest.mock.calls.map(([path]) => path.split('?')[0])).toEqual(['/policy','/worker/web-check'])
+  expect(guest.executeJavaScript).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name:'结束接管'}))
+  await screen.findByText('学习草稿字段')
+  expect(props.release).toHaveBeenCalledOnce()
+})
+
 it('助手按当前主题规划，接管代次改变时重新预览，确认后才记录经验', async () => {
   const owner = { profile: 'one', connectionId: 'local', account_id: 'slot' }
   const selected = { business_id: 'biz', topic_id: 'current' }
