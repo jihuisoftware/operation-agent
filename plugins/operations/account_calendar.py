@@ -368,6 +368,10 @@ def allocation(store, db, policy, now, release, *, requested=None, preview_at=No
 
 
 def assign(store, db, policy, now, release, *, preview_at=None):
+    from . import publication_sources
+    if not publication_sources.can_allocate(db, release, policy):
+        release.update(state="needs_attention", detail=publication_sources.CHANGED)
+        return
     stamp, reason = allocation(store, db, policy, now, release, preview_at=preview_at)
     release.update(state="scheduled" if stamp else "waiting_slot", publish_at=stamp, detail=reason)
 

@@ -3,10 +3,10 @@
 from datetime import datetime, UTC, timedelta
 import json
 from .account_calendar import allocation, account_key, human_approval_matches, settings
-from .content_release import fingerprint, load, sources_unchanged
+from .content_release import fingerprint, load
 from .policy import now_iso, stored_policy
 from .store import encoded
-from . import asset_consent
+from . import asset_consent, publication_sources
 
 
 def checked_release(store, identity, db):
@@ -24,11 +24,12 @@ def checked_release(store, identity, db):
     post = db.execute(
         "SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)
     ).fetchone()
+    content = json.loads(post[0]) if post else None
     if (
-        not post
-        or fingerprint(json.loads(post[0])) != release["content_revision"]
-        or not asset_consent.current(db, json.loads(post[0]), release, store)
-        or not sources_unchanged(db, release, policy)
+        not content
+        or fingerprint(content) != release["content_revision"]
+        or not asset_consent.current(db, content, release, store)
+        or not publication_sources.current(db, content, release, policy)
     ):
         raise ValueError("稿件或依据已变化，请重新审核")
     if db.execute(

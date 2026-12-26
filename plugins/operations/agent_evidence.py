@@ -21,15 +21,15 @@ def _source(access, item):
             raise
 
 
-def source_in(db, policy, item, *, debug_id=None):
-    """Recheck the authorized document in the caller's read or commit transaction."""
+def eligible_source(db, policy, identity, *, debug_id=None):
+    """Resolve current visibility, ownership and material identity in one transaction."""
     from .organization import material_id
     from .recycle_materials import blocked
 
-    row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (item["id"],)).fetchone()
+    row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
     if not row:
         raise ValueError
-    source = {**json.loads(row[0]), "id": item["id"]}
+    source = {**json.loads(row[0]), "id": identity}
     if (
         source.get("visibility", "public") != "public"
         or source.get("revoked")
@@ -48,6 +48,12 @@ def source_in(db, policy, item, *, debug_id=None):
         (signature,),
     ).fetchone():
         raise ValueError
+    return source, signature
+
+
+def source_in(db, policy, item, *, debug_id=None):
+    """Recheck the authorized document in the caller's read or commit transaction."""
+    source, signature = eligible_source(db, policy, item["id"], debug_id=debug_id)
     if "content_signature" in item:
         if hashlib.sha256(source["text"].encode()).hexdigest() != item["content_signature"]:
             raise ValueError

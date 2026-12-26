@@ -93,6 +93,8 @@ export function contentStatus(row: Summary) {
 
   if (row.publication_state) { return states[row.publication_state] || row.publication_state }
 
+  if (row.material_problem) {return '待补资料'}
+
   if (row.release?.state === 'scheduled') { return row.release.waiting ? '等待网页执行器' : '已排期' }
 
   if (['paused', 'needs_attention'].includes(row.release?.state || '')) { return '排期待处理' }
@@ -106,8 +108,6 @@ export function contentStatus(row: Summary) {
   }
 
   if (row.release?.state === 'waiting_slot') {return '等待排期'}
-
-  if (row.material_problem) {return '待补资料'}
 
   if (row.cover_error) {return '待补封面'}
 
@@ -265,7 +265,8 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
       </Button>
       {expanded && <ContentPreview ctx={ctx} embedded={tab !== 'published'} identity={row.id} publication={tab === 'published'}
         publicationQueueLabel={progress} refresh={refresh} showApprove={!approve}
-        snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release, row.phone_feedback])} />}
+        snapshotKey={JSON.stringify([row.content_revision, row.publication_state, row.publication, row.checked_at, row.release,
+          row.phone_feedback, row.source_signatures, row.material_problem])} />}
     </CardSummary>
     {hold && <PublicationConflict ctx={ctx} hold={hold} images={row.asset_ids.length} key={hold.revision} title={row.title || '未命名图文'} />}
     <div className="flex items-start justify-end gap-2 px-4 pb-3">

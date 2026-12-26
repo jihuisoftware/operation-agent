@@ -3,10 +3,9 @@ import json
 import re
 
 from .. import analysis_publication
-from ..agent_evidence import source_in
+from ..publication_sources import document
 from ..content_release import fingerprint
 from ..operator_memory import identity
-from ..organization import material_id
 from ..revision_lineage import CURRENT
 from ..writing_drafts import DraftConflict
 from ..writing_origin import evidence
@@ -37,16 +36,10 @@ def read_article(db, prefs, platform, key):
 def source(db, policy, key, signature=None):
     if not isinstance(key, str) or not key:
         raise ValueError("请选择资料")
-    if not signature:
-        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (key,)).fetchone()
-        if not row:
-            raise ValueError("引用资料已移除")
-        signature = material_id(policy, {**json.loads(row[0]), "id": key})
-    try:
-        item = source_in(db, policy, {"id": key, "organization_id": signature})
-    except ValueError as error:
-        raise ValueError("引用资料已变化或不可用，请重新选择") from error
-    return {"id": key, "signature": signature, "title": str(item.get("title") or "未命名资料")[:100],
+    item, current = document(db, policy, key)
+    if signature is not None and signature != current:
+        raise ValueError("引用资料已变化或不可用，请重新选择")
+    return {"id": key, "signature": current, "title": str(item.get("title") or "未命名资料")[:100],
             "text": item["text"][:1600]}
 
 

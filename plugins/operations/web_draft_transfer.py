@@ -92,25 +92,12 @@ def summaries(db, target, *, topic=None):
 
 
 def _sources(db, policy, draft):
-    from .organization import material_id
-    from .source_documents import requires_repair
+    from .publication_sources import snapshot
     from .writing_origin import original
 
-    ids = draft["source_ids"]
-    if not ids and not original(draft):
+    if not draft["source_ids"] and not original(draft):
         raise ValueError("请先核对稿件来源或声明本人原创")
-    signatures = []
-    for identity in ids:
-        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
-        source = json.loads(row[0]) if row else {}
-        if (not source.get("text") or source.get("revoked") or source.get("visibility", "public") != "public"
-                or source.get("debug_id") or requires_repair(source)):
-            raise ValueError("稿件来源已撤回、正文不全或不适合公开，请先核对")
-        signature = material_id(policy, {**source, "id": identity})
-        if draft.get("organization_ids") and signature not in draft["organization_ids"]:
-            raise ValueError("稿件来源已变化，请先重新审核")
-        signatures.append(signature)
-    return signatures
+    return snapshot(db, policy, draft)
 
 
 def _selection(db, target, body):

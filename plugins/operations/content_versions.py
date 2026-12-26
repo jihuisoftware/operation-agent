@@ -3,7 +3,8 @@ import hashlib
 import json
 import re
 
-from .content_release import fingerprint, manuscript, validate, sources_unchanged, load
+from .content_release import fingerprint, manuscript, validate, load
+from . import publication_sources
 from .policy import local_day, now_iso
 from .store import encoded
 
@@ -25,10 +26,12 @@ def proposed(store, parent, body, policy, version, *, design_cover=True):
     if 'authorship' in parent:
         value['authorship'] = parent['authorship']
     from .content import validate_content
-    from .organization import material_id
-    sources = store.objects('source')
+    with store.connection() as db:
+        db.execute("BEGIN")
+        signatures = publication_sources.snapshot(db, policy, value)
     assets = [row for row in store.objects('asset') if row.get('authorized') and not row.get('revoked')]
-    validate_content(value, sources, assets)
+    validate_content(value, [{"id": key} for key in signatures], assets)
+    publication_sources.bind(value, parent, signatures)
     from .content_revision import revised_cover
     from .content_cover import with_candidate
     if design_cover:
@@ -44,21 +47,10 @@ def proposed(store, parent, body, policy, version, *, design_cover=True):
     for key in ('analysis_context', 'selected_topic'):
         if key in parent and key not in value:
             value[key] = parent[key]
-    evidence = [row for row in parent.get('organized_evidence', []) if row['id'] in value['source_ids']]
-    signatures = list(parent.get('organization_ids', []))
-    for source in sources:
-        if source['id'] in value['source_ids'] and source['id'] not in parent.get('source_ids', []):
-            signature = material_id(policy, source)
-            evidence.append({'id': source['id'], 'organization_id': signature})
-            signatures.append(signature)
-    value.update(organized_evidence=evidence, organization_ids=list(dict.fromkeys(signatures)),
-                 parent_content_id=parent['id'], revision_root_id=parent.get('revision_root_id') or parent['id'],
+    value.update(parent_content_id=parent['id'], revision_root_id=parent.get('revision_root_id') or parent['id'],
                  manual_revision=True, manual=True, version=version, scope_topic=policy['topic'],
                  day=parent.get('day', local_day(policy)) if value.get('analysis_context') else local_day(policy),
                  created=now_iso(), ready=bool(value['asset_ids']), state='pending_review' if value['asset_ids'] else 'needs_material', quality={'pass': None, 'reason': '内容已编辑，等待重新审核'})
-    # Legacy manual drafts may have no organization signatures to inherit.
-    if not signatures:
-        value.pop('organization_ids')
     from .industry import check_public_context
     check_public_context(store, value, policy, value['day'])
     return value
@@ -99,7 +91,7 @@ def create(store, identity, body):
             raise ValueError('编辑期间原稿或规则已变化，请刷新')
         from .analysis_publication import check
         check(db, {'kind': 'publish', 'content': value, 'human_review': True}, policy)
-        if not sources_unchanged(db, {'source_signatures': signatures}, policy):
+        if not publication_sources.current(db, value, {'source_signatures': signatures}, policy):
             raise ValueError('编辑期间来源已变化，请刷新后核对')
         release = load(db, identity)
         if body.get('expected_release_revision') is not None and (release or {}).get('revision', 0) != body['expected_release_revision']:

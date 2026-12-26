@@ -1,6 +1,6 @@
 """Bounded review decisions for new AI manuscripts, with durable idempotent scheduling."""
 import json
-from . import asset_consent
+from . import asset_consent, publication_sources
 from .store import encoded
 from .policy import now_iso
 from .content_release import fingerprint, manuscript
@@ -17,6 +17,7 @@ def decision_current(db, content, decision):
             and settings['mode'] != 'manual' and decision.get('rubric') == VERSION
             and decision.get('content_revision') == fingerprint(content)
             and asset_consent.current(db, content, decision)
+            and publication_sources.current(db, content, decision)
             and decision.get('control_revision', 0) == content.get('review_control_revision', 0)
             and content.get('automatic_review') == decision and not content.get('manual'))
 
@@ -49,7 +50,7 @@ def validate_draft(store, draft, version, recheck):
         raise ValueError('手写稿件仍需人工审核')
     if draft.get('version') != version and not recheck:
         raise ValueError('运营规则已变化，请按当前规则重新生成或人工审核')
-    validate(store, draft)
+    return validate(store, draft)
 
 
 def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None, expected_version=None):
@@ -67,17 +68,21 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
             and old.get('policy_revision') == settings['revision']):
         if old.get("approved") and old.get("asset_consent", {}) != asset_consent.observe(store, draft):
             raise ValueError(asset_consent.CHANGED)
+        if old.get("approved"):
+            with store.connection() as db:
+                if not publication_sources.current(db, draft, old, policy):
+                    raise ValueError(publication_sources.CHANGED)
         return old
     text, visual = draft.get('quality') or {}, {}
     checked_text = False
     interrupted = False
     account_id, account_scope = '', ''
-    consent = {}
+    consent, signatures = {}, {}
     try:
         if failure is not None:
             raise failure
         consent = asset_consent.observe(store, draft)
-        validate_draft(store, draft, version, recheck)
+        signatures = validate_draft(store, draft, version, recheck)
         if recheck or retry or draft.get('kanban_target'):
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
             checked_text = True
@@ -95,6 +100,8 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
+    if approved:
+        value["source_signatures"] = signatures
     if visual and not approved:
         value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions', 'unrelated_pages')}
     if recheck and (interrupted or visual.get('technical')):
@@ -117,6 +124,8 @@ def save_decision(store, draft, value, text, checked_text):
             raise ValueError('检查期间稿件或规则变化，结果未应用')
         if value['approved'] and not asset_consent.current(db, current, value, store):
             raise ValueError(asset_consent.CHANGED)
+        if value['approved'] and not publication_sources.current(db, current, value):
+            raise ValueError(publication_sources.CHANGED)
         from .content_release import load
         release = load(db, draft['id'])
         if release and release['state'] != 'cancelled':

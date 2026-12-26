@@ -31,6 +31,8 @@ def content_data(db, rows):
         item['policy_version'] = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
     from ..asset_consent import annotate as annotate_consent
     annotate_consent(db, content)
+    from ..publication_sources import annotate as annotate_sources
+    annotate_sources(db, content)
     from plugins.operations.publication_waiting import annotate
     annotate(db, content)
     sources = {s['id']: s for s in objects(db, 'source')}

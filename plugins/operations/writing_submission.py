@@ -5,7 +5,8 @@ import uuid
 
 from . import writing_drafts as drafts, writing_origin
 from .writing_document import project
-from .content_release import fingerprint, validate, sources_unchanged
+from .content_release import fingerprint, validate
+from . import publication_sources
 from .policy import now_iso, local_day
 from .store import encoded
 
@@ -16,6 +17,16 @@ def candidate(data):
     if data['origin']['kind'] == 'original' and data['original']:
         content['authorship'] = {'kind': 'human_original', 'declared': True, 'draft_id': data['id']}
     return content, projection
+
+
+def _preview_sources(db, content, data, required):
+    from .policy import stored_policy
+    policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
+    signatures = publication_sources.snapshot(db, policy, content)
+    if required:
+        versions = writing_origin.source_evidence(db, data).get("organization_ids")
+        if versions and any(signatures[key] not in versions for key in required):
+            raise ValueError(publication_sources.CHANGED)
 
 
 def preview(store, data):
@@ -29,6 +40,7 @@ def preview(store, data):
     if len(content['asset_ids']) > 18:
         issues.append('当前发布通道最多使用 18 张图片')
     with store.connection() as db:
+        db.execute("BEGIN")
         try:
             content["source_ids"], required = writing_origin.source_selection(db, data)
         except ValueError as exc:
@@ -36,9 +48,14 @@ def preview(store, data):
             issues.append(str(exc))
             required = []
         sources = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='source' AND id IN (SELECT value FROM json_each(?))", (encoded(content['source_ids']),))]
+        missing = set(content['source_ids']) - {row['id'] for row in sources}
+        if not missing and content["source_ids"]:
+            try:
+                _preview_sources(db, content, data, required)
+            except ValueError as exc:
+                issues.append(str(exc))
         assets = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='asset' AND json_extract(data,'$.authorized')=1 "
                     "AND COALESCE(json_extract(data,'$.revoked'),0)=0 AND id IN (SELECT value FROM json_each(?))", (encoded(content['asset_ids']),))]
-    missing = set(content['source_ids']) - {row['id'] for row in sources}
     if missing.intersection(required):
         issues.append('原稿来源已不可用，请在回收站恢复后重新核对')
     if missing.difference(required):
@@ -119,6 +136,8 @@ def submit(store, identity, body, *, kanban_handoff=False):
     with store.connection() as db:
         asset_signatures = asset_revisions(db, content['asset_ids'])
     source_signatures = validate(store, content, require_assets=False)
+    if source_signatures and not content.get("organization_ids"):
+        publication_sources.bind(content, {}, source_signatures)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         previous = drafts.replay(db, request_key, digest)
@@ -135,7 +154,7 @@ def submit(store, identity, body, *, kanban_handoff=False):
         confirm_assets(db, content['asset_ids'], asset_signatures)
         from .analysis_publication import check
         check(db, {'kind': 'publish', 'content': content, 'human_review': True}, policy)
-        if not sources_unchanged(db, {'source_signatures': source_signatures}, policy):
+        if not publication_sources.current(db, content, {'source_signatures': source_signatures}, policy):
             raise ValueError('提交期间来源已变化，请重新核对')
         origin = data['origin']
         if origin.get('content_id'):

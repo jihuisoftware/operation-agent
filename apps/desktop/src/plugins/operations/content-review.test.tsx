@@ -33,6 +33,28 @@ it('requires the displayed phone suggestions again when another phone marks a li
   }))
 })
 
+it('refuses inaccessible sources and confirms the editions displayed after refresh', async () => {
+  const rest = vi.fn().mockResolvedValue({})
+  const ctx = { rest } as unknown as PluginContext
+  const refresh = vi.fn().mockResolvedValue(undefined)
+  const row = {id:'draft', asset_ids:['cover'], content_revision:'current', policy_version:5}
+
+  const {rerender} = render(<ContentReview ctx={ctx} refresh={refresh}
+    row={{...row, material_problem:'引用来源正文不完整'}} />)
+
+  const button = () => screen.getByRole('button', {name:'审核通过'})
+  expect(screen.getByText('引用来源正文不完整')).toBeTruthy()
+  expect(button()).toHaveProperty('disabled', true)
+  fireEvent.click(button())
+  expect(rest.mock.calls.some(([path]) => path.endsWith('/approve'))).toBe(false)
+  rerender(<ContentReview ctx={ctx} refresh={refresh}
+    row={{...row, source_signatures:{source:'organized:new'}}} />)
+  fireEvent.click(button())
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/draft/approve', {
+    method:'POST', body:{expected_revision:0,version:5,content_revision:'current',confirmed_sources:{source:'organized:new'}}
+  }))
+})
+
 it('approves the displayed version for the account scheduler', async () => {
   const rest = vi.fn().mockResolvedValue({})
   const refresh = vi.fn().mockResolvedValue(undefined)
@@ -44,6 +66,17 @@ it('approves the displayed version for the account scheduler', async () => {
     method: 'POST', body: { expected_revision: 0, version: 4, content_revision: 'digest' }
   }))
   expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('keeps cancellation available when a scheduled draft loses a source', async () => {
+  const rest = vi.fn().mockResolvedValue({})
+  const row = { id: 'draft', material_problem: '来源资料不可用', release: { revision: 3, state: 'waiting_slot' } }
+  render(<ContentReview ctx={{rest} as unknown as PluginContext} refresh={vi.fn()} row={row} />)
+  expect(screen.queryByText(/等待账号自动排期/)).toBeNull()
+  expect(screen.getByText(/取消旧排期/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '取消排期' }))
+  await waitFor(() => expect(rest).toHaveBeenCalledWith('/content/draft/cancel-schedule',
+    {method: 'POST', body: {expected_revision: 3}}))
 })
 
 it('cancels the exact saved schedule revision', async () => {

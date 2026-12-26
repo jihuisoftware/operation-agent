@@ -14,10 +14,14 @@ from tests.plugins.test_operations import enable
 
 def approved_action(store, target, title, body, **content_fields):
     from plugins.operations.content_release import fingerprint
+    from plugins.operations.publication_sources import snapshot
     content = {'id':target, 'title':title, 'body':body, **content_fields}
     store.put('content', content, target)
+    version, policy = store.policy()
+    with store.connection() as db:
+        signatures = snapshot(db, policy, content)
     store.put('content_release', {'content_id':target,'content_revision':fingerprint(content),'account_id':'me',
-              'account_scope':store.scope['account'] if store.scope else '', 'version':store.policy()[0],
+              'account_scope':store.scope['account'] if store.scope else '', 'version':version, 'source_signatures':signatures,
               'reviewer':'human','revision':1,'publish_at':'2020-01-01T00:00:00Z','state':'scheduled'}, 'content-release:' + target)
     return {'kind':'publish','target':target,'account_id':'me','release_revision':1,'content':content}
 

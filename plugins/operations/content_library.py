@@ -8,7 +8,7 @@ from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
 from .execution import layout_holds
-from . import draft_feedback
+from . import draft_feedback, publication_sources
 from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
@@ -58,6 +58,7 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   "json_extract(c.data,'$.quality.pass') AS quality_pass,substr(json_extract(c.data,'$.quality.reason'),1,240) AS quality_reason,"
                   "json_extract(c.data,'$.cover_error') AS cover_error,json_extract(c.data,'$.automatic_review') AS automatic_review_json,"
                   "CASE WHEN r.id IS NOT NULL THEN json_object('revision',json_extract(r.data,'$.revision'),'state',json_extract(r.data,'$.state'),'publish_at',json_extract(r.data,'$.publish_at'),"
+                  "'source_signatures',json_extract(r.data,'$.source_signatures'),"
                   "'conflict',json_extract(r.data,'$.conflict'),'reviewer',json_extract(r.data,'$.reviewer'),'account_id',json_extract(r.data,'$.account_id'),'detail',substr(json_extract(r.data,'$.detail'),1,300)) END AS release_json")
         rows = db.execute('SELECT ' + (fields if compact else 'c.rowid AS cursor,c.*') + ' ' + JOIN + ' AND ' + condition +
                           " AND (?='' OR c.id=?) AND (?=0 OR c.rowid<?) ORDER BY c.rowid DESC LIMIT ?",
@@ -73,6 +74,7 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
             from .asset_consent import annotate as annotate_consent
             annotate_consent(db, result["content"])
             from .recycle_materials import annotate_missing
+            publication_sources.annotate(db, result["content"], page)
             annotate_missing(db,page,result['content'])
             from .publication_waiting import annotate
             annotate(db, result['content'])
@@ -159,6 +161,7 @@ def detail(store, identity, *, publication=False):
                    'publication_action_id': action['id'] if action else None}
         from .asset_consent import annotate as annotate_consent
         annotate_consent(db, [content])
+        publication_sources.annotate(db, [content])
         draft_feedback.annotate(db, [content])
         decision = content.get('automatic_review') or {}
         if not publication and decision.get('content_revision') == content['content_revision']:

@@ -67,8 +67,8 @@ def command_problem(db, command, data, policy):
                         (command['id'], command['action_id'], data.get('snapshot_id'))).fetchone()
     if not issued:
         return '重新发布凭据与当前稿件不匹配'
-    from .content_release import sources_unchanged
-    if not sources_unchanged(db, data, policy):
+    from .publication_sources import current
+    if not current(db, data["content"], data, policy):
         return '重发前来源依据已变化，请刷新稿件'
     for asset in data['content']['asset_ids']:
         if not db.execute("SELECT 1 FROM objects WHERE kind='asset' AND id=? AND json_extract(data,'$.authorized')=1 "

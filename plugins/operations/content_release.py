@@ -5,7 +5,7 @@ import json
 
 from .store import encoded
 from .policy import now_iso
-from . import asset_consent
+from . import asset_consent, publication_sources
 
 
 def fingerprint(content):
@@ -31,17 +31,17 @@ def manuscript(store, identity):
 def validate(store, content, *, require_assets=True):
     from .content import validate_content
     from .publication_snapshot import asset_bytes
-    sources = store.objects('source')
+    from .policy import stored_policy
+    with store.connection() as db:
+        db.execute('BEGIN')
+        policy = stored_policy(json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()[0]))
+        signatures = publication_sources.snapshot(db, policy, content)
     assets = [a for a in store.objects('asset') if a.get('authorized') and not a.get('revoked')]
-    validate_content(content, sources, assets, require_assets=require_assets)
+    validate_content(content, [{"id": key} for key in signatures], assets, require_assets=require_assets)
     for asset in assets:
         if asset['id'] in content['asset_ids']:
             asset_bytes(asset, store)
-    from .organization import material_id
-    signatures = content.get('organization_ids')
-    if signatures and any(material_id(store.policy()[1], row) not in signatures for row in sources if row['id'] in content['source_ids']):
-        raise ValueError('来源依据已变化，请修改内容后重新审核')
-    return {row['id']: material_id(store.policy()[1], row) for row in sources if row['id'] in content['source_ids']}
+    return signatures
 
 
 def account(store, policy):
@@ -54,7 +54,7 @@ def account(store, policy):
     return identity, scope
 
 
-def review(store, identity, body, *, automatic=None, preview_at=None):
+def review(store, identity, body, *, automatic=None, preview_at=None, from_card=False):
     if 'publish_at' in body:
         raise ValueError('稿件改为按账号自动排期，请刷新后重新审核')
     if type(body.get('expected_revision')) is not int or body['expected_revision'] < 0:
@@ -65,6 +65,7 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         raise ValueError('规则或稿件已变化，请刷新后重新审核')
     consent = asset_consent.observe(store, content)
     source_signatures = validate(store, content)
+    publication_sources.confirm(content, source_signatures, body, from_card=from_card)
     who, scope = account(store, policy)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -116,15 +117,13 @@ def review(store, identity, body, *, automatic=None, preview_at=None):
         assign_after_review(store, db, policy, now, value, content, preview_at)
         if preview_at and (not value['publish_at'] or datetime.fromisoformat(value['publish_at']) <= now):
             raise ValueError('确认的发布时间已失效，请重新预览')
-        if 'confirmed_sources' in body and source_signatures != body['confirmed_sources']:
-            raise ValueError('资料依据已变化，请重新确认')
         confirmed = body.get('confirmed_target')
         if confirmed is not None and any(value.get(k) != confirmed.get(k) for k in ('account_id','account_scope','publish_at')):
             raise ValueError('账号或发送时段已变化，请重新确认')
         if confirmed is not None:
             value['confirmed_target'] = confirmed
         value['source_signatures'] = source_signatures
-        if not sources_unchanged(db, value, policy):
+        if not publication_sources.current(db, current, value, policy):
             raise ValueError('审核期间来源已变化，请刷新后重新核对')
         # An upsert lets the due-history trigger see the outgoing approval on re-review.
         db.execute("INSERT INTO objects VALUES (?, 'content_release', ?, ?) ON CONFLICT(id) DO UPDATE SET "
@@ -182,17 +181,8 @@ def authorization(store, db, action, version, policy):
         from .automatic_review import decision_current
         if current.get('require_operator_release') or not decision_current(db, current, value.get('automatic_review') or {}):
             return False
-    if not asset_consent.current(db, current, value, store) or not sources_unchanged(db, value, policy):
+    if not asset_consent.current(db, current, value, store) or not publication_sources.current(db, current, value, policy):
         return False
     scope = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0] if store.workspace else ''
     return (value['content_revision'] == fingerprint(action['content']) and value['account_id'] == action['account_id']
             and value['account_scope'] == scope and datetime.fromisoformat(value['publish_at']) <= (getattr(store, 'execution_now', None) or datetime.now(UTC)))
-
-
-def sources_unchanged(db, release, policy):
-    from .organization import material_id
-    for identity, signature in release.get('source_signatures', {}).items():
-        row = db.execute("SELECT data FROM objects WHERE kind='source' AND id=?", (identity,)).fetchone()
-        if not row or material_id(policy, {**json.loads(row[0]), 'id': identity}) != signature:
-            return False
-    return True
