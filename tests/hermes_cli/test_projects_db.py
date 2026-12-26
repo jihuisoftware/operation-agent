@@ -3,10 +3,51 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 
 import pytest
 
 from hermes_cli import projects_db as pdb
+
+
+def test_first_project_open_recovers_from_transient_journal_contention(tmp_path, monkeypatch):
+    from state import wal
+
+    path = tmp_path / "projects.db"
+    apply = wal.apply_wal_with_fallback
+    first = True
+
+    def contended(conn, **options):
+        nonlocal first
+        if first:
+            first = False
+            raise sqlite3.OperationalError("database is locked")
+        return apply(conn, **options)
+
+    monkeypatch.setattr(wal, "apply_wal_with_fallback", contended)
+    with pdb.connect_closing(path) as db:
+        assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        key = pdb.create_project(db, name="同一目录", folders=[str(tmp_path)])
+    with pdb.connect_closing(path) as db:
+        assert [item.id for item in pdb.list_projects(db)] == [key]
+
+
+def test_table_lock_is_not_retried_as_journal_contention(tmp_path, monkeypatch):
+    from state import wal
+
+    path = tmp_path / "projects.db"
+    attempts = []
+
+    def deny(conn, **options):
+        attempts.append(conn)
+        raise sqlite3.OperationalError("database table is locked")
+
+    monkeypatch.setattr(wal, "apply_wal_with_fallback", deny)
+    with pytest.raises(sqlite3.OperationalError, match="table is locked"):
+        pdb.connect(path)
+    assert len(attempts) == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        attempts[0].execute("SELECT 1")
 
 
 @pytest.fixture

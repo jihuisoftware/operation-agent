@@ -130,7 +130,9 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
                 _add_column_if_missing(conn, "projects", col, f"{col} TEXT")
         _INITIALIZED_PATHS.add(resolved)
 
-    return open_db(path, db_label="projects.db", foreign_keys=True, initialize=_initialize)
+    # Concurrent first opens can race on the WAL switch before the schema exists.
+    # Retry only that pragma, never the business or project creation transaction.
+    return open_db(path, db_label="projects.db", foreign_keys=True, wal_lock_retries=5, initialize=_initialize)
 
 
 @contextlib.contextmanager
