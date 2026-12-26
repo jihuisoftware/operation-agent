@@ -81,7 +81,7 @@ def _classify(store, policy, day, version, plan, pieces, budget):
         for row in rows:
             piece = plan.by_id[row['source_id']]
             identity = checkpoint_id(policy, piece)
-            store.put('organization_part',plan.part(piece, row, batch),identity)
+            store.put('organization_part', plan.part(piece, row, batch), identity, organization_plan=plan)
             plan.complete[piece['id']] = row
     return calls
 
@@ -102,7 +102,7 @@ def organize_long(store, policy, day, version, source, budget):
             merged['uncertainties'].append('部分分段整理字段未完整识别，不能据此断言原文未提及相关内容。')
         plan.confirm()
         save_rows(store, policy, day, version, [source], [{**merged, 'source_id': source['id']}],
-                  segments_total=len(pieces), segment_plan=plan)
+                  segments_total=len(pieces), plan=plan, reuse_metrics=plan.metrics())
     return bool(merged), calls + used, plan.metrics() if merged else {}
 
 
@@ -159,7 +159,7 @@ def merge_summaries(store, policy, day, version, source, rows, budget, plan):
                 raise ValueError('整理期间规则已变更，未保存合并结果')
             cached = values[0]
             plan.confirm()
-            store.put('organization_merge', {**cached, 'day': day, 'created': now_iso()}, identity, segment_plan=plan)
+            store.put('organization_merge', {**cached, 'day': day, 'created': now_iso()}, identity, organization_plan=plan)
             reduced.append(cached)
         if len(reduced) == 1:
             if incomplete:

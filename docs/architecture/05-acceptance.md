@@ -141,7 +141,11 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 任务回执与模型消耗
 
-[长文修订对照](../../evals/operations_platforms/organization_pair.py)用相同临时配置和九段样本交替核对 `d42adec6dd` 与开发版。两版均完成 6 个样本，分类、摘要、事实和引用一致。初次整理、全文修改及标题变化各 4 次请求不变，单批局部修改从 4 次降至 2 次，两批修改从 4 次降至 3 次。合计从 24 次降至 19 次，输入消息从 325,109 字符降至 244,091 字符。[断点与授权测试](../../tests/plugins/test_operations_organization_revisions.py)另覆盖缺段重试、撤权和最终提交时旧资料被移除。未接入实际模型计量或账单，仅能说明这些样本上的请求变化。
+[长文修订对照](../../evals/operations_platforms/organization_pair.py)用相同临时配置和九段样本交替核对 `d42adec6dd` 与开发版。两版均完成 8 个样本，分类、摘要、事实和引用一致。初次整理、全文修改及标题变化各 4 次请求不变，单批局部修改从 4 次降至 2 次，两批修改从 4 次降至 3 次。[跨天复用测试](../../tests/plugins/test_operations_organization_lineage.py)中，正文未改动当天两版都没有调用，再次局部修改从 4 次降至 2 次。合计从 28 次降至 21 次，输入消息从 379,325 字符降至 252,835 字符。[断点与授权测试](../../tests/plugins/test_operations_organization_revisions.py)另覆盖缺段重试、撤权和最终提交时旧资料被移除。此对照未接入实际模型计量或账单，仅能说明这些样本上的请求变化。
+
+[整理回退演练](../../evals/operations_platforms/organization_rollback.py)交替启动两个版本的源插件。七天合成样本的请求次数依次为 4、4、2、0、2、4、4。旧版整篇复用不打断新版的分段复用，旧版新写入的分段缺少请求依据，升级后首次修订会重新整理。每步回读此前的分段、分类和写作引用，核对没有生成平台动作或许可。该演练未安装桌面包，未累计长测时长。
+
+[来源范围测试](../../tests/plugins/test_operations_organization_lineage.py)覆盖同批混入其他调试资料、私有原文和已撤回条目。仅整理可用资料。补读期间撤回当前来源会跳过其配图，撤回下一条则不再读取该网址。写入首个检查点和最终分类时撤回，均回滚当次写入。
 
 [产出验证](../../tests/plugins/test_operations_run_outputs.py)区分任务结束、成稿检查和自动审核。核对复用、正文与图片评分、生产输入变化、审核规则调整和后续编辑。后台实际执行[采集到日报](../../tests/plugins/test_operations_turn_receipts.py)并核对各阶段数量，另在[整日流程](../../tests/plugins/test_operations_workflow.py)复核同文第二次执行沿用原稿。缺失记录不补猜，发生接管中断的已结算请求按原任务核对。
 

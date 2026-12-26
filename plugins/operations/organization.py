@@ -41,6 +41,22 @@ def material_id(policy, source):
 
 def materials(store, policy, day, *, include_history=False):
     sources = available_sources(store, policy, day, include_history=include_history)
+    return _pairs(store, policy, sources)
+
+
+def _work_sources(store, policy, day):
+    from .agent_evidence import visible_source
+
+    sources = available_sources(store, policy, day, include_history=True)
+    debug_id = getattr(store, 'debug_id', None)
+    allowed = [s for s in sources if visible_source(s, debug_id)]
+    # An older public article cannot stand in for today's withdrawn revision.
+    if any(s.get('day') == day for s in sources) and not any(s.get('day') == day for s in allowed):
+        raise ValueError('本次来源不可用，请核对公开范围、撤回状态和调试批次')
+    return allowed
+
+
+def _pairs(store, policy, sources):
     cached = {r['id']: r for r in store.objects('organized_source') if r['scope_topic'] == policy['topic']}
     # A removed classification must not be queued again on each automatic pass.
     with store.connection() as db:
@@ -59,9 +75,13 @@ def materials(store, policy, day, *, include_history=False):
 def _batch(store, policy, day, version, sources, *, retry=False):
     from .organization_segments import request_data
     from .organization_formats import request_rows
+    plan = organization_reuse.SourcePlan(store, policy, version, sources)
+    with store.connection() as db:
+        db.execute('BEGIN')
+        plan.begin(db)
     rows = request_rows(store, policy, day, INSTRUCTION, request_data(policy, sources), sources, phase='sources', retry=retry)
     requested = [s['id'] for s in sources]
-    save_rows(store, policy, day, version, sources, rows)
+    save_rows(store, policy, day, version, sources, rows, plan=plan)
     returned = {row['source_id'] for row in rows}
     missing = [source for source in sources if source['id'] not in returned]
     store.event('organization_batch', {'day': day, 'requested': requested, 'returned': len(rows),
@@ -69,7 +89,7 @@ def _batch(store, policy, day, version, sources, *, retry=False):
     return missing
 
 
-def save_rows(store, policy, day, version, sources, rows, *, segments_total=1, segment_plan=None):
+def save_rows(store, policy, day, version, sources, rows, *, plan, segments_total=1, reuse_metrics=None):
     if store.policy() != (version, policy):
         raise ValueError('整理期间规则已变更，未保存本批结果')
     by_id = {source['id']: source for source in sources}
@@ -81,8 +101,8 @@ def save_rows(store, policy, day, version, sources, rows, *, segments_total=1, s
                   'source_revision': source.get('text_revision'),
                   'coverage': {'complete': not source.get('truncated', False), 'segments_total': segments_total,
                                'segments_completed': segments_total,
-                               **(segment_plan.metrics() if segment_plan else {})}}, identity,
-                  segment_plan=segment_plan)
+                               **(reuse_metrics or {})}}, identity,
+                  organization_plan=plan)
 
 
 def _run_batches(store, policy, day, version, pairs, pending, budget):
@@ -121,8 +141,8 @@ def organize(store, policy, day, version):
     def priority(source):
         return (source['id'] not in selected, source.get('day') != day,
                 source.get('collected_at') or source.get('day', ''), source['id'])
-    repair_sources(store, policy, day, sorted(available_sources(store, policy, day, include_history=True), key=priority))
-    pairs = materials(store, policy, day, include_history=True)
+    repair_sources(store, policy, day, sorted(_work_sources(store, policy, day), key=priority))
+    pairs = _pairs(store, policy, _work_sources(store, policy, day))
     if not pairs:
         raise StageSkipped('没有可整理的来源，请先执行信息采集或选择历史素材')
     pending = [s for s, row in pairs if row is None and not requires_repair(s)]
@@ -132,7 +152,7 @@ def organize(store, policy, day, version):
     reserved = sum(cost for stage, cost in (('industry', 2), ('topics', 1), ('content', 2), ('publish', 1)) if policy['modules'][stage])
     batches = max(0, remaining_calls(store, policy, day) - reserved)
     added, budget_exhausted, failure, segment_reuse = _run_batches(store, policy, day, version, pairs, pending, batches)
-    current = materials(store, policy, day, include_history=True)
+    current = _pairs(store, policy, _work_sources(store, policy, day))
     result = {'total': len(current), 'added': added, 'reused': reused, **segment_reuse,
               'awaiting_document': sum(requires_repair(source) for source, row in current if row is None), 'organized': sum(row is not None for _, row in current),
               'usable': sum(bool(row and row['relevant']) for _, row in current), 'pending': sum(row is None for _, row in current)}

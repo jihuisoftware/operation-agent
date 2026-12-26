@@ -5,12 +5,10 @@ import json
 import re
 
 from . import agent_evidence, model_fingerprint
-from .organization_reuse import FIELDS, RULE, signature
+from .organization_reuse import FIELDS, RULE, STALE, SourcePlan, record
 from .policy import now_iso
 from .source_documents import requires_repair
 from .store import encoded
-
-STALE = "来源、整理依据或运营规则已变化，请重新整理"
 
 
 def _digest(value):
@@ -41,27 +39,6 @@ def _parts(db, policy, source, pieces):
         if row.get("source_id") == source["id"] and row.get("segment_id") == keys[key]:
             parts[keys[key]] = row
     return parts
-
-
-def _complete(db, key, policy, version, source):
-    row = db.execute("SELECT data FROM objects WHERE id=? AND kind='organized_source'", (key,)).fetchone()
-    if not row:
-        return False
-    data = json.loads(row[0])
-    coverage = data.get("coverage") or {}
-    return (
-        data.get("source_id") == source["id"]
-        and data.get("source_signature") == key
-        and data.get("scope_topic") == policy["topic"]
-        and data.get("version") == version
-        and not data.get("debug_id")
-        and not data.get("format_incomplete")
-        and coverage.get("complete")
-        and coverage.get("segments_total", 0) > 1
-        and coverage["segments_total"] == coverage.get("segments_completed")
-        and data.get("reuse_signature")
-        and data["reuse_signature"] == signature(policy, source)
-    )
 
 
 def _public(source):
@@ -116,16 +93,14 @@ def _copy(row, batch, previous_id):
     return fields
 
 
-class SegmentPlan:
+class SegmentPlan(SourcePlan):
     def __init__(self, store, policy, day, version, source, pieces):
-        from .organization import material_id
         from .organization_segments import PROTOCOL
-        from .session_authority import revision
 
-        self.store, self.policy, self.day, self.version = store, policy, day, version
+        super().__init__(store, policy, version, [source])
+        self.day = day
         self.source = source
         self.by_id = {piece["id"]: piece for piece in pieces}
-        self.current = material_id(policy, source)
         self.copies = {}
         self.batches = []
         self.originals = {}
@@ -140,7 +115,7 @@ class SegmentPlan:
         scope = store.scope or {}
         with store.connection() as db:
             db.execute("BEGIN")
-            self.binding = revision(db, "binding", scope["business_id"]) if store.workspace else 0
+            self.begin(db)
             self.scope = [
                 PROTOCOL,
                 version,
@@ -148,7 +123,6 @@ class SegmentPlan:
                 str(store.workspace.root if store.workspace else store.path),
                 *(scope.get(k) for k in ("business_id", "id", "account", "run_epoch")),
             ]
-            self.validate(db)
             self.complete = _parts(db, policy, source, pieces)
             if (
                 self.enabled
@@ -163,30 +137,36 @@ class SegmentPlan:
         from .organization_segments import checkpoint_id, segments
 
         try:
-            source, key = agent_evidence.eligible_source(db, self.policy, self.prior)
+            _, key = agent_evidence.eligible_source(db, self.policy, self.prior)
         except ValueError:
             return
+        prior = record(db, self.policy, self.version, key)
+        if not prior or prior.source["id"] != self.prior or prior.total <= 1:
+            return
+        # An unchanged day points directly at the classification that produced the parts.
+        # Never traverse arbitrary chains or infer an ancestor from similar content.
+        base = record(db, self.policy, self.version, prior.original) if prior.original else prior
         if (
-            not _public(source)
-            or source["url"] != self.source["url"]
-            or not _complete(db, key, self.policy, self.version, source)
+            not base
+            or base.original
+            or base.signature != prior.signature
+            or base.total != prior.total
+            or base.fields != prior.fields
+            or any(not _public(r.source) or r.source["url"] != self.source["url"] for r in (prior, base))
         ):
             return
+        self.lineage = (prior,) if base is prior else (prior, base)
+        source = base.source
         pieces = segments(source)
         rows = _parts(db, self.policy, source, pieces)
         self.previous = {
             _position(p): (checkpoint_id(self.policy, p), rows[p["id"]]) for p in pieces if p["id"] in rows
         }
-        self.prior_key = key
 
     def _check_prior(self, db):
-        prior, key = agent_evidence.eligible_source(db, self.policy, self.prior)
-        if (
-            key != self.prior_key
-            or not _public(prior)
-            or not _complete(db, key, self.policy, self.version, prior)
-        ):
-            raise ValueError(STALE)
+        for saved in self.lineage:
+            if record(db, self.policy, self.version, saved.key) != saved:
+                raise ValueError(STALE)
         rows = db.execute(
             """SELECT id,data FROM objects WHERE kind='organization_part'
                              AND id IN (SELECT value FROM json_each(?))""",
@@ -196,34 +176,9 @@ class SegmentPlan:
             raise ValueError(STALE)
 
     def validate(self, db):
-        from .batch_cancellation import check
-        from .business_run import active
-        from .session_authority import revision
-        from .web_control import scope_account
-
-        check(self.store, db=db)
-        if db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0] != self.version:
-            raise ValueError(STALE)
-        if self.store.workspace:
-            scope = self.store.scope
-            if (
-                not active(self.store, db)
-                or scope_account(self.store, db) != scope["account"]
-                or revision(db, "binding", scope["business_id"]) != self.binding
-            ):
-                raise ValueError(STALE)
-        try:
-            current, key = agent_evidence.eligible_source(
-                db, self.policy, self.source["id"], debug_id=getattr(self.store, "debug_id", None)
-            )
-            if key != self.current or current.get("previous_url_source_id") != self.prior:
-                raise ValueError(STALE)
-            if self.enabled and not _public(current):
-                raise ValueError(STALE)
-            if self.copies:
-                self._check_prior(db)
-        except ValueError as exc:
-            raise ValueError(STALE) from exc
+        super().validate(db)
+        if self.copies:
+            self._check_prior(db)
 
     def check(self):
         from .plan_controls import check_cancelled
@@ -258,7 +213,7 @@ class SegmentPlan:
         originals, copies = {}, {}
         for piece in group:
             key, old = self.previous.get(_position(piece), (None, None))
-            fields = _copy(old, batch, self.prior)
+            fields = _copy(old, batch, self.lineage[-1].source["id"])
             if fields is None:
                 return
             originals[key] = old
@@ -297,7 +252,7 @@ class SegmentPlan:
         return {"reused_segments": len(self.copies), "reused_batches": len(self.batches)}
 
     def commit(self, db, kind):
-        """Called inside the same write transaction as the merge or final classification."""
+        """New checkpoints and classifications must still have live evidence at commit."""
         self.validate(db)
         if kind != "organized_source":
             return

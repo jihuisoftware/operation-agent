@@ -49,6 +49,20 @@ def _allowance(store):
     return max(0, limit - used)
 
 
+def _repair_allowed(store, policy, source):
+    from .agent_evidence import eligible_source
+    from .business_run import active
+    from .organization import material_id
+
+    with store.connection() as db:
+        db.execute('BEGIN')
+        try:
+            _, key = eligible_source(db, policy, source['id'], debug_id=getattr(store, 'debug_id', None))
+        except ValueError:
+            return False
+        return key == material_id(policy, source) and active(store, db)
+
+
 def _fetch_repair(store, policy, day, source, attempt, token):
     from tools.web_tools import web_extract_tool
     from tools.web_result_cache import extract_cache_invalidate
@@ -65,6 +79,8 @@ def _fetch_repair(store, policy, day, source, attempt, token):
                                          'error': error, 'complete': bool(raw and not page.get('truncated'))})
     projection = prepared(raw, truncated=page.get('truncated', False), original_chars=page.get('original_chars'))
     if projection['text'] and not projection['truncated']:
+        if not _repair_allowed(store, policy, source):
+            return None
         from .source_media import capture, image_urls, local_image
         from .collection_ledger import read_heartbeat
         previous = source.get('images', [])
@@ -111,7 +127,7 @@ def repair_sources(store, policy, day, sources):
             continue
         token = None
         if needs_fetch:
-            if allowance <= 0:
+            if allowance <= 0 or not _repair_allowed(store, policy, source):
                 continue
             token = uuid.uuid4().hex
             url = canonical_url(source['url'])
@@ -122,7 +138,7 @@ def repair_sources(store, policy, day, sources):
         try:
             projection = (_fetch_repair(store, policy, day, source, attempt, token) if needs_fetch else
                           prepared(source.get('raw_text', old_text), original_chars=source.get('original_chars')))
-            if not projection['truncated'] and projection['text']:
+            if projection and not projection['truncated'] and projection['text']:
                 _finish_repair(store, policy, day, source, projection, token)
         finally:
             if token:

@@ -17,6 +17,8 @@ CASES = (
     ("two_groups", (1, 6)),
     ("all_changed", tuple(range(9))),
     ("new_title", (8,)),
+    ("unchanged", ()),
+    ("edited_after_unchanged", (8,)),
 )
 
 
@@ -81,8 +83,11 @@ def measure(store, day, name, text, title):
 
     receipt = run_receipts.read(store, run)["run"]
     usage = receipt["usage"]
-    enforce(usage["requests"] == len(calls), "计费预留与模型调用数量不一致")
-    enforce(usage["unpriced"] and usage["tokens"] is None, "缺失的用量或费用被当作已确认")
+    if name == "unchanged":
+        enforce(not calls and usage is None and result["reused"] == 1, "重复采集未复用整篇或出现额外用量")
+    else:
+        enforce(usage["requests"] == len(calls), "计费预留与模型调用数量不一致")
+        enforce(usage["unpriced"] and usage["tokens"] is None, "缺失的用量或费用被当作已确认")
     (row,) = store.objects("organized_source", day)
     enforce(receipt["state"] == "completed" and result["pending"] == 0, "资料未完整整理")
     enforce(row["coverage"]["complete"] and row["coverage"]["segments_completed"] == 9, "没有覆盖全部分段")
@@ -120,10 +125,12 @@ def stage(store, operation, sample):
     enforce(store.scope["id"] == sample["topic"], "样本主题不一致")
     result = {}
     sections = [f"## 条款{i} 初稿\n" + str(i) * 5000 for i in range(9)]
+    title = "手册"
     for index, (name, changed) in enumerate(CASES, 1):
         for pos in changed:
             sections[pos] = f"## 条款{pos} 第{index}版\n" + str(pos) * 5000
-        title = "新版手册" if name == "new_title" else "手册"
+        if name == "new_title":
+            title = "新版手册"
         result[name] = measure(store, f"2026-12-{index:02d}", name, "\n\n".join(sections), title)
     with store.connection() as db:
         enforce(
@@ -139,8 +146,11 @@ def compare(before, after):
     for name, changed in CASES:
         old, new = before[name], after[name]
         enforce(old["product"] == new["product"], "整理字段不同")
-        expected = 4 if name in ("initial", "new_title") else len({n // 4 for n in changed}) + 1
-        enforce(len(old["calls"]) == 4 and len(new["calls"]) == expected, "请求数量不符")
+        previous = 0 if name == "unchanged" else 4
+        expected = previous if not changed or name == "new_title" else len({n // 4 for n in changed}) + 1
+        enforce(len(old["calls"]) == previous and len(new["calls"]) == expected, "请求数量不符")
+        if name == "edited_after_unchanged":
+            enforce(new["reuse"] == 8, "跨日未延续原有分段")
         enforce(all(c in old["calls"] for c in new["calls"]), "保留请求的模型输入发生变化")
         print(name, "requests", len(old["calls"]), "->", len(new["calls"]), "reused parts", new["reuse"])
     for key, group in (("baseline", before), ("current", after)):

@@ -21,6 +21,14 @@ def _source(access, item):
             raise
 
 
+def visible_source(source, debug_id):
+    return (
+        source.get("visibility", "public") == "public"
+        and not source.get("revoked")
+        and (not source.get("debug_id") or source["debug_id"] == debug_id)
+    )
+
+
 def eligible_source(db, policy, identity, *, debug_id=None):
     """Resolve current visibility, ownership and material identity in one transaction."""
     from .organization import material_id
@@ -31,9 +39,7 @@ def eligible_source(db, policy, identity, *, debug_id=None):
         raise ValueError
     source = {**json.loads(row[0]), "id": identity}
     if (
-        source.get("visibility", "public") != "public"
-        or source.get("revoked")
-        or (source.get("debug_id") and source["debug_id"] != debug_id)
+        not visible_source(source, debug_id)
         or not source.get("text")
         or not db.execute(
             "SELECT ? COLLATE ops_topic=?",
