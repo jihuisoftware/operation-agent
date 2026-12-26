@@ -14,14 +14,25 @@ from .model_budget_receipts import price
 
 def budget_receipts(store, db, identities):
     name = prefix(store)
-    rows = db.execute(f"SELECT u.id,u.state,u.tokens,c.amount,c.currency,c.attempts FROM {name}model_budget_usage u "
+    keys = json.dumps(list(identities))
+    rows = db.execute(f"SELECT u.id,u.state,u.tokens,u.exempt,c.amount,c.currency,c.attempts FROM {name}model_budget_usage u "
                       f"LEFT JOIN {name}model_budget_checks c ON c.id=u.id "
                       "WHERE u.topic_id=? AND u.id IN (SELECT value FROM json_each(?))",
-                      (topic_id(store), json.dumps(list(identities))))
-    return {row["id"]: row for row in rows}
+                      (topic_id(store), keys))
+    receipts = {row["id"]: row for row in rows}
+    # Inspect original claims across the topic, even if the view includes only one
+    # run. An explicit conflict must not fall back to the response's token copy.
+    conflicts = db.execute("""SELECT json_extract(data,'$.budget_id') FROM events
+        WHERE kind='model_call' AND json_extract(data,'$.budget_id') IN (SELECT value FROM json_each(?))
+        GROUP BY json_extract(data,'$.budget_id')
+        HAVING count(DISTINCT json_array(json_extract(data,'$.run_id'),json_extract(data,'$.role')))>1""",
+        (keys,))
+    for identity, in conflicts:
+        receipts[identity] = None
+    return receipts
 
 
-def _attempts(store, ids):
+def attempt_details(store, ids):
     if not ids or not store.usage_db_path:
         return {}
     # The detailed runtime ledger is optional after a restore. Don't create it or
@@ -161,8 +172,8 @@ def _role_events(db, day, groups):
     return budgets
 
 
-def _role_item(role, group):
-    item = {"role": role, "tokens": group.tokens if group.tokens or not group.incomplete else None,
+def usage_fields(group):
+    item = {"tokens": group.tokens if group.tokens or not group.incomplete else None,
             "incomplete": group.incomplete, "unpriced": group.unpriced,
             "costs": {unit: _number(value) for unit, value in sorted(group.costs.items())}}
     if group.attempts and not group.missing_details:
@@ -178,17 +189,17 @@ def by_role(store, day):
         db.execute("BEGIN")
         budgets = _role_events(db, day, groups)
         receipts = budget_receipts(store, db, budgets)
-    details = _attempts(store, receipts)
+    details = attempt_details(store, receipts)
     for identity, (run, role) in budgets.items():
         groups[role].model(run or identity, receipts.get(identity), details.get(identity))
     scope = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]} if store.scope else None
-    return {"day": day, "scope": scope, "items": [_role_item(k, groups[k]) for k in sorted(groups)]}
+    return {"day": day, "scope": scope, "items": [{"role": k, **usage_fields(groups[k])} for k in sorted(groups)]}
 
 
 def lines(scope, receipts):
     runs = {row["id"]: row for row in scope.runs}
     groups = defaultdict(Stage)
-    details = _attempts(scope.store, receipts)
+    details = attempt_details(scope.store, receipts)
     seen, images = set(), {}
     for event in scope.events:
         kind = event["kind"]

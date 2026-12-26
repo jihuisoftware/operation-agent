@@ -70,7 +70,7 @@ export function Empty({ icon, children }: { icon: string; children: ReactNode })
   )
 }
 
-const states: Record<string, string> = {
+export const runStates: Record<string, string> = {
   running: '执行中',
   completed: '完成',
   failed: '失败',
@@ -99,7 +99,7 @@ export function RunState({ state }: { state: string }) {
   return (
     <Badge variant={variant}>
       <Codicon name={icons[state] || 'circle-outline'} spinning={state === 'running'} />
-      {states[state] || state}
+      {runStates[state] || state}
     </Badge>
   )
 }

@@ -104,6 +104,8 @@ def library(section: str, before: int = 0, filter: str = '', record: str = '', c
                     report['markdown'] = markdown(db, report, report['markdown'])
         else:
             data['runs'] = [dict(r) for r in rows]
+            if store.scope:
+                data["receipt_scope"] = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]}
             data['task'] = objects(db, 'task')
         if section == 'interactions':
             from ..execution import layout_holds

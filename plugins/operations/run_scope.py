@@ -47,6 +47,13 @@ class ReportScope:
 
 
 CALL_KINDS = ("model_call", "agent_followups", "usage", "image_call", "image_usage")
+CALL_FILTER = "kind IN " + str(CALL_KINDS)
+CALL_INDEX = f"""
+CREATE INDEX IF NOT EXISTS events_run_calls ON events(json_extract(data,'$.run_id'),id)
+WHERE {CALL_FILTER};
+CREATE INDEX IF NOT EXISTS events_model_claims ON events(json_extract(data,'$.budget_id'))
+WHERE kind='model_call';
+"""
 
 
 def model_role(kind, role):

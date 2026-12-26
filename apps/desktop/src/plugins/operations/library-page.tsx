@@ -11,8 +11,10 @@ import { ReportCard } from './report-card'
 import type { RecordRow, StageRun } from './types'
 import { Assets, NewRecord, Records } from './workbench-widgets'
 import { InboxTransfer } from './workspace-inbox'
+import type { OperationScope } from './workspace-state'
 
 export interface Library {
+  receipt_scope?: OperationScope
   layout_review?: LayoutReview | null
   task?: RecordRow[]
   asset?: RecordRow[]

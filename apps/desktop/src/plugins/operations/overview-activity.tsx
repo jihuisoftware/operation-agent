@@ -9,8 +9,7 @@ const modelRoles: Record<string, string> = {
   image: '图片生成', cover: '封面设计与审核', other: '其他或未标注'
 }
 
-interface RoleUsage {
-  role: string
+export interface ModelUsage {
   tokens: number | null
   incomplete: boolean
   unpriced: boolean
@@ -21,6 +20,14 @@ interface RoleUsage {
   output?: number
   cache_read?: number
   cache_write?: number
+}
+
+interface RoleUsage extends ModelUsage {
+  role: string
+}
+
+export function modelRoleLabel(role: string) {
+  return Object.hasOwn(modelRoles, role) ? modelRoles[role] : modelRoles.other
 }
 
 interface UsageReport {
@@ -35,7 +42,7 @@ interface Props {
   data: OverviewData
 }
 
-function UsageLine({ item }: { item: RoleUsage }) {
+export function UsageFacts({ item }: { item: ModelUsage }) {
   const amounts = Object.entries(item.costs).map(([unit, value]) => value + ' ' + unit)
   const usage = item.tokens === null ? [] : ['已知 ' + item.tokens.toLocaleString() + ' Token']
   const prices = amounts.length ? ['已知费用 ' + amounts.join('、')] : []
@@ -44,12 +51,18 @@ function UsageLine({ item }: { item: RoleUsage }) {
 
   if (item.unpriced) { prices.push('费用待核对') }
 
-  return <li className="space-y-1 border-t py-2">
-    <h4 className="font-medium text-foreground">{modelRoles[item.role] ?? modelRoles.other}</h4>
+  return <>
     <p>{usage.join('，')}</p>
     <p>{prices.join('，')}</p>
     {item.attempts !== undefined && <p>已记录请求 {item.attempts} 次，报错 {item.errors} 次</p>}
     {item.prompt !== undefined && <p>输入 {item.prompt}（含缓存读取 {item.cache_read}、写入 {item.cache_write}），输出 {item.output}</p>}
+  </>
+}
+
+function UsageLine({ item }: { item: RoleUsage }) {
+  return <li className="space-y-1 border-t py-2">
+    <h4 className="font-medium text-foreground">{modelRoleLabel(item.role)}</h4>
+    <UsageFacts item={item} />
   </li>
 }
 
@@ -106,7 +119,7 @@ export function ModelActivity({ ctx, owner, data }: Props) {
     <summary className="cursor-pointer font-medium text-foreground">今日模型调用明细</summary>
     <ul className="my-2 flex flex-wrap gap-2">
       {Object.entries(activity.roles).map(([role, count]) =>
-        <li className="rounded bg-muted/40 px-2 py-1" key={role}>{modelRoles[role] ?? modelRoles.other} · {count} 次</li>)}
+        <li className="rounded bg-muted/40 px-2 py-1" key={role}>{modelRoleLabel(role)} · {count} 次</li>)}
     </ul>
     <p>其中追加请求 {activity.followups} 次，不占日常额度 {activity.exempt} 次。两项可能重叠，服务商仍可能收费。</p>
     <p>统计本主题当日记录的调用尝试，包含图片生成。旧记录未标注的用途归入其他。</p>

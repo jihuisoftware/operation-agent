@@ -43,7 +43,9 @@ def consumption(scope):
     for identity, data in budgets.items():
         group = _group(groups, data['stage'])
         receipt = receipts.get(identity)
-        tokens = receipt['tokens'] if receipt is not None else known_tokens(data['usage'])
+        tokens = receipt['tokens'] if receipt is not None else None
+        if identity not in receipts:
+            tokens = known_tokens(data['usage'])
         unknown = receipt['state'] != 'confirmed' if receipt is not None else tokens is None
         group['calls'] += 1
         group['receipts'] += 1

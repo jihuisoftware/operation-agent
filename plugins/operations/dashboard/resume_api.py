@@ -7,6 +7,16 @@ from ..execution_pause import ExecutionPaused
 router = APIRouter()
 
 
+@router.get('/runs/{identity}/receipts')
+def run_receipts(identity: str, business_id: str, topic_id: str):
+    from ..run_receipts import read
+    from .request_errors import checked_resource
+    store = Store()
+    if (store.scope["business_id"], store.scope["id"]) != (business_id, topic_id):
+        raise HTTPException(404, "原始任务不存在或不属于当前主题")
+    return checked_resource(lambda: read(store, identity))
+
+
 @router.get('/runs/{identity}/detail')
 def run_detail(identity: str):
     from ..execution_pause import load
