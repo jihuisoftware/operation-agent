@@ -1,9 +1,20 @@
-import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
 import type { Api, Guest } from '../types'
 
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
+import { fillDraft, type Preview, previewDraft, uncertain } from './draft-transfer'
 import { current } from './surface'
 
 interface Props {
@@ -26,6 +37,8 @@ interface Lesson {
 }
 
 interface DraftLength {
+  option?: string
+  transfer?: 'filled' | 'uncertain'
   title: string
   title_units: number
   body_units: number
@@ -47,6 +60,17 @@ interface Page {
   version: number
 }
 
+function requireSamePage(prior: Page | undefined, generation: number, version: number, sample: DraftSample) {
+  if (
+    prior &&
+    (prior.generation !== generation ||
+      prior.version !== version ||
+      JSON.stringify(prior.sample) !== JSON.stringify(sample))
+  ) {
+    throw Error('页面、账号或计划已变化，请重新识别')
+  }
+}
+
 function description(rule: DraftRule) {
   const title = '标题（' + rule.title + '）'
   const body = '正文（' + rule.body + '）'
@@ -54,7 +78,8 @@ function description(rule: DraftRule) {
   return rule.path + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
 }
 
-type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare'
+type Action =
+  'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | { option: string } | { approved: Preview }
 
 interface ReviewProps {
   page: Page
@@ -103,6 +128,34 @@ function count(units: number, limit: number) {
   return units + '/' + limit + (units > limit ? '（超出 ' + (units - limit) + '）' : '')
 }
 
+interface DraftChoiceProps {
+  item: DraftLength
+  limits: DraftSample['limits']
+  run: ReviewProps['run']
+}
+
+function DraftChoice({ item, limits, run }: DraftChoiceProps) {
+  const { option } = item
+
+  if (item.transfer) {
+    return <p>{item.transfer === 'filled' ? '曾填入网页，请手动核对是否保存。' : uncertain}</p>
+  }
+
+  if (
+    !option ||
+    (limits.title >= 0 && item.title_units > limits.title) ||
+    (limits.body >= 0 && item.body_units > limits.body)
+  ) {
+    return null
+  }
+
+  return (
+    <Button onClick={() => void run({ option })} size="sm" variant="outline">
+      预览并核对填写
+    </Button>
+  )
+}
+
 function LengthCheck({ page, busy, run }: ReviewProps) {
   const { drafts } = page.receipt
   const { limits } = page.sample
@@ -112,7 +165,7 @@ function LengthCheck({ page, busy, run }: ReviewProps) {
       <Button disabled={busy} onClick={() => void run('compare')} size="sm" variant="outline">
         核对本地草稿长度
       </Button>
-      <p>从当前主题最近 10 篇草稿中核对公开稿件。标题仅在本机显示，正文留在本地，网页不会收到稿件。</p>
+      <p>核对当前主题最近 10 篇中的公开稿件。只有单独确认填写后，网页才会收到所选稿件的标题和正文。</p>
       {drafts && (
         <div role="status">
           <p>本次核对按网页输入框声明的上限计算，部分表情占两位。网站还可能有其他限制。</p>
@@ -124,6 +177,7 @@ function LengthCheck({ page, busy, run }: ReviewProps) {
                 <p>
                   标题 {count(item.title_units, limits.title)} · 正文 {count(item.body_units, limits.body)}
                 </p>
+                <DraftChoice item={item} limits={limits} run={run} />
               </li>
             ))}
           </ol>
@@ -185,7 +239,71 @@ function DraftReview({ page, busy, run }: ReviewProps) {
   )
 }
 
+interface ApprovalProps {
+  preview: Preview
+  path: string
+  close: () => void
+  approve: () => void
+}
+
+// ConfirmDialog treats Enter/Space on any focused control as acceptance. External
+// text transfer requires an explicit opt-in and a separate submit gesture.
+export function DraftApproval({ preview, path, close, approve }: ApprovalProps) {
+  const [accepted, setAccepted] = useState(false)
+
+  return (
+    <Dialog
+      onOpenChange={open => {
+        if (!open) {
+          close()
+        }
+      }}
+      open
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>仅向当前网页填写一次？</DialogTitle>
+          <DialogDescription>
+            网站可能立即自动保存或处理文字。只填写标题和正文，不上传图片，不点击发布。
+          </DialogDescription>
+        </DialogHeader>
+        <p className="break-all">
+          {preview.origin}
+          {path} · 账号 {preview.account}
+        </p>
+        <div className="max-h-[35vh] overflow-auto break-words rounded-md border p-3">
+          <strong>{preview.title}</strong>
+          <p className="whitespace-pre-wrap">{preview.body}</p>
+        </div>
+        <label className="flex items-start gap-2">
+          <Checkbox checked={accepted} onCheckedChange={value => setAccepted(value === true)} />
+          我已核对网站和账号，同意传送上述全文并接受网站可能自动保存
+        </label>
+        <DialogFooter>
+          <Button onClick={close} type="button" variant="ghost">
+            取消
+          </Button>
+          <Button
+            disabled={!accepted}
+            onClick={() => {
+              if (accepted) {
+                approve()
+              }
+            }}
+            type="button"
+          >
+            填写一次
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
+  const [preview, setPreview] = useState<Preview>()
+  const [notice, setNotice] = useState('')
+  const filling = useRef(false)
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -196,6 +314,8 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
     function clear() {
       lifecycle.id++
+      setPreview(undefined)
+      setNotice(filling.current ? uncertain : '')
       setPage(undefined)
       setBusy(false)
       setError('')
@@ -217,11 +337,13 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   }, [guest])
 
   async function run(action: Action) {
-    if (busy || (action !== 'inspect' && !page)) {
+    if (busy || filling.current || (action !== 'inspect' && !page)) {
       return
     }
 
     const id = ++sequence.current.id
+    setPreview(undefined)
+    setNotice('')
     setBusy(true)
     setError('')
     setPage(undefined)
@@ -261,24 +383,36 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const generation = lease.generation
       const prior = action === 'inspect' ? undefined : page
 
-      if (
-        prior &&
-        (prior.generation !== generation ||
-          prior.version !== version ||
-          JSON.stringify(prior.sample) !== JSON.stringify(sample))
-      ) {
-        throw Error('页面、账号或计划已变化，请重新识别')
-      }
+      requireSamePage(prior, generation, version, sample)
 
-      const receipt = await api<Receipt>('/worker/draft-lesson', {
+      const payload = {
         ...binding,
         generation,
-        action,
         principal: sample.principal,
         sample: sample.sample,
         rule: sample.rule,
         ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
-      })
+      }
+
+      if (typeof action !== 'string' && prior) {
+        const context = { api, guest, check, origin, site, sample, payload }
+
+        if ('approved' in action) {
+          filling.current = true
+          await fillDraft(context, action.approved)
+          check()
+          setNotice('已核对两个输入框的文字。未点击提交，网站是否保存请手动检查。')
+        } else {
+          const next = await previewDraft(context, action.option)
+          check()
+          setPage(prior)
+          setPreview(next)
+        }
+
+        return
+      }
+
+      const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
 
       check()
       setPage({ sample, generation, version, receipt })
@@ -287,6 +421,8 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         setError(reason instanceof Error ? reason.message : '结果未确认，请重新识别')
       }
     } finally {
+      filling.current = false
+
       if (sequence.current.id === id) {
         setBusy(false)
       }
@@ -295,7 +431,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
   return (
     <section aria-label="草稿字段教学" className="space-y-2">
-      <p>请先检查登录，在本站手动打开空白编辑页。只识别标题和正文的位置，不填写、不发送、不截图，也不调用模型。</p>
+      <p>请先检查登录，在本站手动打开空白编辑页。示范与验证只识别位置，不填写、不截图，也不调用模型。</p>
       <p>支持 /drafts/new、/draft/new、/articles/new、/posts/new。每次识别后请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
@@ -321,6 +457,16 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         </Button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {preview && page && (
+        <DraftApproval
+          approve={() => void run({ approved: preview })}
+          close={() => setPreview(undefined)}
+          key={preview.ticket}
+          path={page.sample.rule.path}
+          preview={preview}
+        />
+      )}
       {page && <DraftReview busy={busy} key={page.receipt.review} page={page} run={run} />}
     </section>
   )

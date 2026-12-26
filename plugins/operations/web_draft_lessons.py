@@ -1,10 +1,12 @@
-"""Learn how to identify two empty draft fields. No field values, scripts or write grants."""
+"""Validate the held page and scope for field lessons and separately confirmed transfers."""
 import json
 import re
 import time
 from uuid import uuid4
 
-SCHEMA = """
+from . import web_draft_transfer
+
+SCHEMA = web_draft_transfer.SCHEMA + """
 CREATE TABLE IF NOT EXISTS web_draft_lessons(
     topic TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
     account TEXT NOT NULL, site TEXT NOT NULL, principal TEXT NOT NULL, data TEXT NOT NULL,
@@ -22,8 +24,9 @@ KEY = "topic=? AND account=? AND site=? AND principal=?"
 
 def _validate(body):
     action = body.get("action")
-    if (action not in ("inspect", "adopt", "verify", "forget", "restore", "compare")
-            or set(body) != (FIELDS if action == "inspect" else FIELDS | {"review", "issued"})
+    extra = web_draft_transfer.EXTRA.get(action, set()) if isinstance(action, str) else set()
+    if ((not extra and action not in ("inspect", "adopt", "verify", "forget", "restore", "compare"))
+            or set(body) != (FIELDS if action == "inspect" else FIELDS | {"review", "issued"} | extra)
             or body["local"] is not True or type(body["generation"]) is not int or type(body["version"]) is not int
             or not isinstance(body["worker"], str) or not body["worker"]
             or not isinstance(body["site"], str) or not re.fullmatch(r"manual-[a-f0-9]{32}", body["site"])
@@ -44,7 +47,7 @@ def _scope(store, db, body):
 
     if not store.workspace or not connected(db, body["worker"]) or web_control.task_conflict(db):
         raise ValueError(STALE)
-    web_automation._authorize(store, db, {**body, "task": "fields"}, local=True)
+    policy = web_automation._authorize(store, db, {**body, "task": "fields"}, local=True)
     scope = store.scope
     key = (scope["id"], scope["account"], body["site"], body["principal"])
     row = db.execute("SELECT record FROM directory.account_logins WHERE account_id=? AND platform=?", key[1:3]).fetchone()
@@ -55,7 +58,7 @@ def _scope(store, db, body):
             or not 0 <= time.time() - login["checked"] < 900):
         raise ValueError("请在本窗口检查登录并核对当前账号后再识别")
     selection = db.execute("SELECT data FROM directory.preferences WHERE id='lesson-selection'").fetchone()
-    return key, [str(store.workspace.root), scope["business_id"], key, scope["run_epoch"],
+    return key, account, policy, [str(store.workspace.root), scope["business_id"], key, scope["run_epoch"],
                  revision(db, "binding", scope["business_id"]),
                  revision(db, "topic_review", scope["id"]), login["checked"], selection[0] if selection else None]
 
@@ -94,28 +97,6 @@ def _change(state, body):
     return {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
 
 
-def _draft_lengths(db):
-    from .content_library import JOIN, FILTERS
-    from .lesson_privacy import sensitive
-
-    rows = db.execute("SELECT c.data " + JOIN + " AND " + FILTERS["drafts"] + " ORDER BY c.rowid DESC LIMIT 10")
-    results = []
-    for row in rows:
-        draft = json.loads(row[0])
-        title, text = draft.get("title"), draft.get("body")
-        if (draft.get("debug_id") or draft.get("visibility", "public") != "public"
-                or not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 200
-                or not isinstance(text, str) or not text.strip() or len(text) > 24576):
-            continue
-        # A native textarea normalizes CRLF and CR to LF. HTML maxlength counts UTF-16 units.
-        normalized = text.replace("\r\n", "\n")
-        if sensitive(title + "\n" + normalized):
-            continue
-        results.append({"title": title, "title_units": len(title.encode("utf-16-le")) // 2,
-                        "body_units": len(normalized.encode("utf-16-le")) // 2})
-    return results
-
-
 def _matches(state, rule):
     return state.get("passes") == 2 and not state.get("blocked") and state["rule"] == rule
 
@@ -124,7 +105,7 @@ def handle(store, body):
     _validate(body)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        key, stamp = _scope(store, db, body)
+        key, account, policy, stamp = _scope(store, db, body)
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + KEY, key).fetchone()
         state = json.loads(row[0]) if row else {}
         now = int(time.time())
@@ -133,7 +114,14 @@ def handle(store, body):
             if (type(issued) is not int or not 0 <= now - issued < 90
                     or body["review"] != _review(body, stamp, state, issued)):
                 raise ValueError(STALE)
-        if body["action"] not in ("inspect", "compare"):
+        if body["action"] == "compare" or body["action"] in web_draft_transfer.EXTRA:
+            from .manual_platforms import learning_origin
+            if not _matches(state, body["rule"]):
+                raise ValueError("请先在当前页面核对并验证草稿字段")
+            target = (learning_origin(db, body["site"], key[1]), body["principal"])
+            if body["action"] != "compare":
+                return web_draft_transfer.handle(store, db, body, target, account, policy)
+        elif body["action"] != "inspect":
             state = _change(state, body)
             # A deletion must also invalidate outstanding confirmations for an empty slot.
             state["revision"] = uuid4().hex
@@ -143,7 +131,5 @@ def handle(store, body):
         result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
                   "can_compare": _matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}
         if body["action"] == "compare":
-            if not result["can_compare"]:
-                raise ValueError("请先在当前页面核对并验证草稿字段")
-            result["drafts"] = _draft_lengths(db)
+            result["drafts"] = web_draft_transfer.summaries(db, target)
         return result

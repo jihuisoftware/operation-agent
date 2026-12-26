@@ -43,8 +43,11 @@ const bundle = await build({
           loader: 'tsx',
           contents: `
       export const Button='button'
-      export function ConfirmDialog({onConfirm,confirmLabel}) {
-        return <section role="dialog"><button onClick={onConfirm}>{confirmLabel}</button></section>
+      export const DialogContent='div', DialogDescription='p', DialogTitle='h2', DialogHeader='header', DialogFooter='footer'
+      export const Dialog=({children})=><section role="dialog">{children}</section>
+      export const Checkbox=({checked,onCheckedChange})=><input type="checkbox" checked={checked} onChange={e=>onCheckedChange(e.target.checked)}/>
+      export function ConfirmDialog({onConfirm,confirmLabel,children,onClose}) {
+        return <section role="dialog">{children}<button onClick={onConfirm}>{confirmLabel}</button><button onClick={onClose}>取消</button></section>
       }
     `
         }))
@@ -79,12 +82,17 @@ try {
   })
   const guest = await context.newPage()
   const panel = await context.newPage()
+  let transfers = 0
   await panel.exposeFunction('inspect', code => {
-    assert.doesNotMatch(code, /茶🍵|春天的茶|私有内容/)
+    assert.doesNotMatch(code, /私有内容/)
+    if (/茶🍵|春天的茶/.test(code)) {
+      assert.equal(calls.at(-1), 'fill')
+      assert.equal(++transfers, 1)
+    }
     return guest.evaluate(code)
   })
   await panel.exposeFunction('api', async (route, body) => {
-    assert.doesNotMatch(JSON.stringify(body ?? {}), /demo-author|private-input|draft\.invalid|<input/)
+    assert.doesNotMatch(JSON.stringify(body ?? {}), /茶🍵|春天的茶|demo-author|private-input|draft\.invalid|<input/)
     calls.push(body?.action ?? route)
     return service.send({ draftLesson: route, body })
   })
@@ -142,6 +150,7 @@ try {
   await expect(panel.getByText('茶🍵')).toBeVisible()
   await expect(panel.getByText('标题 3/2（超出 1） · 正文 4（上限未知）')).toBeVisible()
   await expect(panel.locator('body')).not.toContainText(/春天的茶|私有内容/)
+  await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
   await guest.evaluate(() => {
     document.querySelector('input').maxLength = 4
   })
@@ -149,6 +158,51 @@ try {
   await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
   assert.equal(calls.filter(x => x === 'compare').length, 1)
   await expect(panel.getByText('茶🍵')).toHaveCount(0)
+  await clean()
+  await check()
+  await click('核对本地草稿长度')
+  await click('预览并核对填写')
+  await expect(panel.getByRole('dialog')).toContainText('春天的茶')
+  await expect(panel.getByRole('dialog')).toContainText('demo-author')
+  await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
+  await panel.getByRole('checkbox').check()
+  await click('取消')
+  assert.equal(calls.includes('fill'), false)
+  await click('预览并核对填写')
+  await expect(panel.getByRole('dialog')).toContainText('demo-author')
+  await guest.evaluate(() => {
+    document.querySelector('nav a').href = '/profile/other'
+  })
+  await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
+  await panel.getByRole('checkbox').check()
+  await click('填写一次')
+  await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
+  assert.equal(calls.includes('fill'), false)
+  await clean()
+  await guest.evaluate(() => {
+    document.querySelector('nav a').href = '/profile/demo-author'
+  })
+  await check()
+  await click('核对本地草稿长度')
+  await click('预览并核对填写')
+  await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
+  await panel.getByRole('checkbox').check()
+  await click('填写一次')
+  await expect(panel.getByText(/已核对两个输入框/)).toBeVisible()
+  assert.equal(transfers, 1)
+  await clean()
+  assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
+  assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
+    '春天的茶'
+  ])
+  await open('/drafts/new')
+  await click('核对本地草稿长度')
+  await expect(panel.getByText(/曾填入网页/)).toBeVisible()
+  await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
+  assert.deepEqual(
+    calls.filter(x => ['fill', 'record'].includes(x)),
+    ['fill', 'record']
+  )
   await clean()
   await open('/posts/new')
   await click('确认变化并冻结')
@@ -174,11 +228,11 @@ try {
   )
   assert.deepEqual(requests, [
     'https://panel.invalid/',
-    ...Array(3).fill(origin + '/drafts/new'),
+    ...Array(4).fill(origin + '/drafts/new'),
     origin + '/posts/new'
   ])
   console.log(
-    'Two layouts, independent pages, freeze and rollback verified. No field reads, writes, submits, model calls or extra requests.'
+    'Two layouts, account drift, one confirmed native fill, deduplication and rollback verified. No submits, model calls or extra requests.'
   )
 } finally {
   await browser.close()

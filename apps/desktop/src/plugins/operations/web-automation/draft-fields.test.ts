@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import type { Guest } from '../types'
+import type { Api, Guest } from '../types'
 
 import { inspectDraft } from './draft-fields'
+import { fillDraft, uncertain } from './draft-transfer'
 
 const origin = 'https://example.org'
 const site = 'manual-' + 'a'.repeat(32)
@@ -17,7 +18,7 @@ function setup(fields = editor, path = '/drafts/new') {
 
   const guest = { getURL: () => location.href, executeJavaScript, isConnected: true } as unknown as Guest
 
-  return { inspect: () => inspectDraft(guest, origin, site), executeJavaScript }
+  return { inspect: () => inspectDraft(guest, origin, site), executeJavaScript, guest }
 }
 
 afterEach(() => {
@@ -25,6 +26,45 @@ afterEach(() => {
   vi.restoreAllMocks()
   window.document.body.replaceChildren()
 })
+
+it.each(['expiry', 'logout', 'nonempty', 'lost-receipt'])(
+  'never retries a consumed draft transfer after %s',
+  async failure => {
+    const { inspect, guest, executeJavaScript } = setup()
+    const sample = await inspect()
+    vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
+    const title = window.document.querySelector('input')!
+    const body = window.document.querySelector('textarea')!
+    const calls: string[] = []
+
+    const api = (async (_: string, request: { action: string }) => {
+      calls.push(request.action)
+
+      if (request.action === 'record') {
+        throw Error('private guest script')
+      }
+
+      if (failure === 'logout') {
+        window.document.querySelector('nav')!.replaceChildren()
+      }
+
+      if (failure === 'nonempty') {
+        body.value = 'existing'
+      }
+
+      return { attempt: 'a'.repeat(32), expires: Date.now() / 1000 + (failure === 'expiry' ? -1 : 5) }
+    }) as Api
+
+    const preview = { origin, account: 'reader', title: '标题示例', body: '正文示例', option: 'sample', ticket: 'test' }
+    const context = { api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+    await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+    const sent = failure === 'lost-receipt'
+    expect(calls).toEqual(sent ? ['fill', 'record'] : ['fill'])
+    expect(executeJavaScript.mock.calls.filter(([code]) => code.includes('正文示例'))).toHaveLength(sent ? 1 : 0)
+    expect(title.value).toBe(sent ? preview.title : '')
+    expect(body.value).toBe(sent ? preview.body : failure === 'nonempty' ? 'existing' : '')
+  }
+)
 
 it('distinguishes a zero maxlength from a missing limit and rechecks live changes', async () => {
   const { inspect } = setup()

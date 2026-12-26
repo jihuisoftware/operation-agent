@@ -288,7 +288,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs
 ```
 
-使用临时业务库和拦截的 `draft.invalid` 合成网页，加载压缩后的桌面教学组件和真实路由。登录观察、宿主按钮及接管由夹具提供。检查页面改变后旧确认失效、验证次数、冻结和回退，并要求字段读取、填写、提交、模型调用与额外网络请求均为零。
+使用临时业务库和拦截的 `draft.invalid` 合成网页，加载压缩后的桌面教学组件和真实路由。登录观察、宿主按钮及接管由夹具提供。检查页面改变后旧确认失效、验证次数、冻结和回退，验证预览取消、账号改变和超限均不填写。仅在明确确认后传送一次合成样稿，检查表单实际文本和新页面防重，并要求提交、模型调用与额外网络请求均为零。
 
 ## 目录刷新与添加平台回执
 

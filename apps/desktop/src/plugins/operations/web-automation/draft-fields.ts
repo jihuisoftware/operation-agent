@@ -12,6 +12,7 @@ export interface DraftRule {
 }
 
 export interface DraftSample {
+  documentTime: number
   principal: string
   sample: string
   rule: DraftRule
@@ -22,7 +23,7 @@ const paths = ['/drafts/new', '/draft/new', '/articles/new', '/posts/new']
 
 // Runs inside the guest. Return only structural codes and native limits. Never read a
 // field value, extract markup, click buttons or trigger a site's autosave.
-function fields(url: string, sensitive: typeof sensitiveLessonText) {
+export function fields(url: string, sensitive: typeof sensitiveLessonText) {
   if (
     location.href !== url ||
     document.querySelector(
@@ -153,6 +154,7 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
   current(guest, href)
 
   return {
+    documentTime: shape.documentTime,
     principal,
     sample,
     rule: { path: url.pathname, title: shape.title, body: shape.body, order: shape.order },

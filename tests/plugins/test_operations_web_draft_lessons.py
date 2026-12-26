@@ -18,6 +18,9 @@ def lesson(tmp_path, monkeypatch):
     from hermes_cli import web_server
     directory = Workspaces()
     store = directory.store()
+    version, policy = store.policy()
+    policy["modules"].update(research=True, content=True)
+    store.configure(dict(policy, enabled=True, topic="茶", goal="整理资料"), version)
     slot = store.scope["account"]
     owner = dict(business_id=store.scope["business_id"], account_id=slot)
     site = manual_platforms.change(directory, dict(owner, action="add_platform", name="演示站",
@@ -132,3 +135,83 @@ def test_mismatched_scope_expired_reviews_and_extra_input_are_rejected(lesson):
     readiness.takeover(store, "desk", True)
     call("adopt", prior=fresh, code=400)
     assert "private-account" not in json.dumps(preview)
+
+
+def _verified_draft(store, call):
+    item = store.put("content", dict(title="茶🍵", body="早春\r\n记录", source_ids=[],
+                                     authorship=dict(kind="human_original", declared=True)))
+    call("adopt", prior=call())
+    call("verify", 2, prior=call(sample=2))
+    call("verify", 3, prior=call(sample=3))
+    comparison = call("compare", prior=call())
+    assert "早春" not in json.dumps(comparison, ensure_ascii=False)
+    choice = dict(option=comparison["drafts"][0]["option"], limits={"title": 3, "body": -1})
+    return item, comparison, choice
+
+
+def test_explicit_transfer_claim_survives_response_loss_and_new_blank_pages(lesson):
+    store, call, login, _ = lesson
+    _, comparison, choice = _verified_draft(store, call)
+    preview = call("preview", prior=comparison, **choice)
+    assert preview["origin"] == "https://draft.example" and preview["account"] == login["account_id"]
+    assert preview["body"] == "早春\n记录"
+    consent = dict(choice, ticket=preview["ticket"], accept_autosave=True)
+    call("fill", prior=comparison, code=400, **dict(consent, accept_autosave=1))
+    call("fill", prior=comparison, code=400, **dict(consent, text="别的稿件"))
+    call("fill", prior=comparison, code=400, **dict(consent, limits={"title": 10, "body": -1}))
+    result = call("fill", prior=comparison, **consent)
+    assert "body" not in result and "title" not in result
+    call("fill", prior=comparison, code=400, **consent)
+    call("preview", 4, prior=call(sample=4), code=400, **choice)
+    receipt = dict(attempt=result["attempt"])
+    assert call("compare", prior=call())["drafts"][0]["transfer"] == "uncertain"
+    call("record", prior=comparison, code=400, **dict(receipt, published=True))
+    assert call("record", prior=comparison, **receipt) == {"transfer": "filled"}
+    assert call("record", prior=comparison, **receipt) == {"transfer": "filled"}
+    assert call("compare", prior=call())["drafts"][0]["transfer"] == "filled"
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
+        row = db.execute("SELECT * FROM directory.web_draft_transfers").fetchone()
+        assert all(value not in str(tuple(row)) for value in ("早春", "茶🍵", "private-account"))
+    call("forget", prior=call())
+    call("adopt", 5, prior=call(sample=5))
+    call("verify", 6, prior=call(sample=6))
+    call("verify", 7, prior=call(sample=7))
+    call("preview", 8, prior=call(sample=8), code=400, **choice)
+
+
+def test_transfer_requires_a_live_review_and_unchanged_current_manuscript(lesson):
+    store, call, _, _ = lesson
+    item, comparison, choice = _verified_draft(store, call)
+    for limits in ({"title": 2, "body": -1}, {"title": True, "body": 10}, {"title": 3, "body": 4}):
+        call("preview", prior=comparison, code=400, **dict(choice, limits=limits))
+    preview = call("preview", prior=comparison, **choice)
+    consent = dict(choice, ticket=preview["ticket"], accept_autosave=True)
+    call("fill", 4, prior=call(sample=4), code=400, **consent)
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_set(data,'$.body','新正文') WHERE id=?", (item,))
+    call("fill", prior=comparison, code=400, **consent)
+    call("preview", prior=comparison, code=400, **choice)
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM directory.web_draft_transfers").fetchone()
+
+
+def test_partial_or_changed_source_and_superseded_review_cannot_be_sent(lesson):
+    store, call, _, _ = lesson
+    _verified_draft(store, call)
+    source = store.put("source", dict(text="首段", truncated=True))
+    store.put("content", dict(title="新茶", body="新茶已上市", source_ids=[source]))
+    comparison = call("compare", prior=call())
+    choice = dict(option=comparison["drafts"][0]["option"], limits={"title": -1, "body": -1})
+    call("preview", prior=comparison, code=400, **choice)
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_set(data,'$.truncated',0,'$.text','全文') WHERE id=?", (source,))
+    first = call("preview", prior=comparison, **choice)
+    next_review = call("preview", prior=comparison, **choice)
+    call("fill", prior=comparison, code=400, **choice, ticket=first["ticket"], accept_autosave=True)
+    with store.connection() as db:
+        db.execute("UPDATE objects SET data=json_set(data,'$.text','已修订') WHERE id=?", (source,))
+    call("fill", prior=comparison, code=400, **choice, ticket=next_review["ticket"], accept_autosave=True)
+    with store.connection() as db:
+        db.execute("UPDATE objects SET kind='recycled_source' WHERE id=?", (source,))
+    call("preview", prior=comparison, code=400, **choice)

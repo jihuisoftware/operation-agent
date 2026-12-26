@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Guest } from '../types'
 import { $workspaces, ownerKey, type WorkspaceCatalog } from '../workspace-state'
 
+import { DraftApproval } from './draft-lesson'
 import { WebAssistant } from './panel'
 
 vi.mock('@hermes/plugin-sdk', async importOriginal => ({
@@ -15,6 +16,24 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => ({
 afterEach(() => {
   cleanup()
   $workspaces.set({})
+})
+
+it('账号核对和自动保存许可须主动勾选，取消按钮的按键不确认外部填写', () => {
+  const close=vi.fn()
+  const approve=vi.fn()
+  const preview = {title:'茶',body:'新茶', account:'author',origin:'https://books.example',ticket:'local',option:'demo'}
+  render(<DraftApproval approve={approve} close={close} path="/drafts/new" preview={preview}/>)
+  const confirm=screen.getByRole('button',{name:'填写一次'})
+  const cancel=screen.getByRole('button',{name:'取消'})
+  expect(confirm).toHaveProperty('disabled',true)
+  fireEvent.click(confirm)
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(confirm).toHaveProperty('disabled',false)
+  fireEvent.keyDown(cancel,{key:'Enter'})
+  fireEvent.keyDown(cancel,{key:' '})
+  expect(approve).not.toHaveBeenCalled()
+  fireEvent.click(confirm)
+  expect(approve).toHaveBeenCalledOnce()
 })
 
 it('只在手动平台主动选择草稿教学时检查兼容性，旧后台不检查字段或调用模型', async () => {
