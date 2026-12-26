@@ -13,6 +13,7 @@ def test_private_plugin_api_requires_auth_and_scopes_profiles(tmp_path, monkeypa
     with TestClient(web_server.app) as client:
         assert client.get("/api/plugins/operations/state").status_code in (401, 403)
         assert client.get("/api/plugins/operations/overview").status_code in (401, 403)
+        assert client.get("/api/plugins/operations/overview/model-usage").status_code in (401, 403)
         assert client.get('/api/plugins/operations/organized-sources').status_code in (401, 403)
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
         response = client.get("/api/plugins/operations/state")
@@ -29,6 +30,13 @@ def test_private_plugin_api_requires_auth_and_scopes_profiles(tmp_path, monkeypa
         assert secondary.json()["policy"]["limits"]["source"] == 10_000
         assert client.get("/api/plugins/operations/overview").json()["topic"] == "只属于默认配置"
         assert client.get("/api/plugins/operations/overview?profile=work").json()["topic"] == ""
+        usage = "/api/plugins/operations/overview/model-usage"
+        assert client.get(usage, params={"day": "bad-day"}).status_code == 400
+        for profile in ("default", "work"):
+            snapshot = client.get("/api/plugins/operations/overview", params={"profile": profile}).json()
+            assert snapshot["supports_model_usage"]
+            record = client.get(usage, params={"profile": profile, "day": snapshot["day"]}).json()
+            assert record == {"day": snapshot["day"], "scope": snapshot["scope"], "items": []}
         assert client.get('/api/plugins/operations/organized-sources').json()['topic'] == '只属于默认配置'
         assert client.get('/api/plugins/operations/organized-sources?profile=work').json()['topic'] == ''
         assert client.get('/api/plugins/operations/organized-sources?cursor=-1').status_code == 400

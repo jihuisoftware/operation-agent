@@ -7,6 +7,7 @@ import type { PauseOrigin } from './pause-details'
 import type { StageRun } from './types'
 
 export interface OverviewData {
+  supports_model_usage?: boolean
   model_activity?: { roles: Record<string, number>; followups: number; exempt: number }
   scope?: { business_id: string; topic_id: string } | null
   day: string

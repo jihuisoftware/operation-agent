@@ -185,6 +185,9 @@ def test_only_research_can_run_with_exhausted_model_quotas(tmp_path, monkeypatch
     view = overview(store)
     assert view["counts"]["model_calls"] == 3
     assert view["model_activity"] == {"roles": {"research": 3}, "followups": 2, "exempt": 3}
+    from plugins.operations.task_consumption import by_role
+    item, = by_role(store, day)["items"]
+    assert item["role"] == "research" and item["tokens"] == 90 and item["unpriced"]
     with store.connection() as db:
         events = [json.loads(row[0]) for row in db.execute(
             "SELECT data FROM events WHERE kind IN ('model_call','agent_followups','usage') ORDER BY id")]

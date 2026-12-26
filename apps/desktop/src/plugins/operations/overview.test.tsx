@@ -80,9 +80,81 @@ it('shows the recorded role breakdown, additional calls and exempt portion witho
   render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
   fireEvent.click(await screen.findByText('今日模型调用明细'))
   expect(screen.getByText(/信息采集 · 3 次/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '核对各用途消耗' })).toBeNull()
   expect(screen.getByText(/运营决策 · 2 次/)).toBeTruthy()
   expect(screen.getByText(/追加请求 3 次/)).toBeTruthy()
   expect(screen.getByText(/不占日常额度 3 次/).textContent).toContain('收费')
+})
+
+it('loads costs only on request and keeps partial spend separate from known zero', async () => {
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const snapshot = { ...data, scope, supports_model_usage: true,
+    model_activity: { roles: { research: 3, decision: 1 }, followups: 2, exempt: 3 } }
+
+  const report = { day: data.day, scope, items: [
+    { role: 'research', tokens: 120, costs: { CNY: '0.5', USD: '0.12' }, unpriced: true, incomplete: true },
+    { role: 'decision', tokens: 0, costs: { CNY: '0' }, unpriced: false, incomplete: false },
+    { role: 'other', tokens: null, costs: {}, unpriced: true, incomplete: true }
+  ] }
+
+  const rest = vi.fn(async (path: string) => path === '/overview' ? snapshot : path.startsWith('/overview/model-usage') ? report : null)
+  render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  fireEvent.click(await screen.findByText('今日模型调用明细'))
+  expect(rest.mock.calls.filter(([path]) => path.startsWith('/overview/model-usage'))).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: '核对各用途消耗' }))
+  const panel = within(await screen.findByRole('region', { name: '模型消耗核对' }))
+  expect(panel.getByText(/120 Token/).textContent).toContain('用量待核对')
+  expect(panel.getByText(/0.5 CNY/).textContent).toContain('0.12 USD')
+  expect(panel.getByText(/0.5 CNY/).textContent).toContain('费用待核对')
+  expect(panel.getByText('已知 0 Token')).toBeTruthy()
+  expect(panel.getByText('已知费用 0 CNY')).toBeTruthy()
+  expect(panel.getByText('用量待核对')).toBeTruthy()
+  expect(panel.getByText('费用待核对')).toBeTruthy()
+  expect(rest).toHaveBeenCalledWith('/overview/model-usage?day=' + data.day, expect.objectContaining({owner}))
+})
+
+it('rejects a receipt for another topic and never displays its amounts', async () => {
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const snapshot = { ...data, scope, supports_model_usage: true,
+    model_activity: { roles: { topics: 1 }, followups: 0, exempt: 0 } }
+
+  const report = { day: data.day, scope: { ...scope, topic_id: 'other' },
+    items: [{ role: 'topics', tokens: 888, costs: { USD: '17' }, unpriced: false, incomplete: false }] }
+
+  const rest = vi.fn(async (path: string) => path === '/overview' ? snapshot : path.startsWith('/overview/model-usage') ? report : null)
+  render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  fireEvent.click(await screen.findByText('今日模型调用明细'))
+  fireEvent.click(screen.getByRole('button', { name: '核对各用途消耗' }))
+  await screen.findByText(/消耗记录与当前主题或日期不符/)
+  expect(screen.queryByText(/888|17 USD/)).toBeNull()
+})
+
+it('drops a delayed cost response after switching to another topic', async () => {
+  let finish!: (result: unknown) => void
+  const pending = new Promise(resolve => { finish = resolve })
+  const scope = { business_id: 'b', topic_id: 't' }
+
+  const source = { ...data, scope, supports_model_usage: true,
+    model_activity: { roles: { content: 1 }, followups: 0, exempt: 0 } }
+
+  const original = { rest: async (path: string) => {
+    if (path.startsWith('/overview/model-usage')) {return pending}
+
+    return path === '/overview' ? source : null
+  } } as unknown as PluginContext
+
+  const next = { ...source, topic: '餐饮', scope: { ...scope, topic_id: 'another' } }
+  const target = { rest: async (path: string) => path === '/overview' ? next : null } as unknown as PluginContext
+  const { rerender } = render(<OwnedOverview ctx={original} owner={owner} />)
+  fireEvent.click(await screen.findByText('今日模型调用明细'))
+  fireEvent.click(screen.getByRole('button', { name: '核对各用途消耗' }))
+  rerender(<OwnedOverview ctx={target} owner={owner} />)
+  await screen.findByText('餐饮')
+  await act(async () => finish({ day: data.day, scope,
+    items: [{ role: 'content', tokens: 998, costs: { CNY: '18' }, incomplete: false, unpriced: false }] }))
+  expect(screen.queryByText(/998|18 CNY/)).toBeNull()
 })
 
 it('opens the exact formal report for the displayed workspace', async () => {

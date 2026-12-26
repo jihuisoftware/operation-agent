@@ -49,9 +49,16 @@ class ReportScope:
 CALL_KINDS = ("model_call", "agent_followups", "usage", "image_call", "image_usage")
 
 
+def model_role(kind, role):
+    from .agent_tools import ROLES
+
+    if kind.startswith("image_"):
+        return "image"
+    return role if isinstance(role, str) and (role in ROLES or role == "cover") else "other"
+
+
 def _activity(records):
     from collections import Counter
-    from .agent_tools import ROLES
 
     roles = Counter()
     balance = Counter()
@@ -66,8 +73,7 @@ def _activity(records):
         else:
             balance[run, family] -= 1
             count = 1
-        known = isinstance(role, str) and (role in ROLES or role == "cover")
-        roles[role if known else family] += count
+        roles[model_role(kind, role)] += count
         if free:
             exempt += count
     # Legacy callers sometimes wrote a usage receipt only. Never offset it

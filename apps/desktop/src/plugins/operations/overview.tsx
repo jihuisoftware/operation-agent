@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router'
 import { CoffeeDemo } from './coffee-demo'
 import { DailyReportPage } from './daily-report-page'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
+import { ModelActivity } from './overview-activity'
 import { type OverviewData, useOverview } from './overview-data'
 import { Empty, Open, Region, ReportTime, overviewRoutes as routes, Time } from './overview-ui'
 import { PauseOriginLink } from './pause-details'
@@ -96,7 +97,7 @@ export function OwnedOverview({
         )}
         {data && (!data.topic || data.version === 0 ? (
           <Open to={workspaceLink('plan', data.scope ?? workspace?.selected)}>快速开始 · 配置当前主题的运营计划</Open>
-        ) : <OverviewContent accountId={selectedAccount} data={data} owner={owner} />)}
+        ) : <OverviewContent accountId={selectedAccount} ctx={ctx} data={data} owner={owner} />)}
       </div>
     </main>
   )
@@ -104,10 +105,12 @@ export function OwnedOverview({
 
 function OverviewContent({
   accountId,
+  ctx,
   data,
   owner
 }: {
   accountId?: string
+  ctx: PluginContext
   data: OverviewData
   owner: CronBlueprintOwner
 }) {
@@ -133,6 +136,7 @@ function OverviewContent({
         <p className="text-muted-foreground">{data.runs.find(r=>r.state==='running')?.detail || (data.paused?'已暂停，保留当前进度':'查看任务进度与接下来的安排')} · 更新于 <ReportTime value={data.updated_at}/></p>
       </div>
       <Metrics data={data} />
+      <ModelActivity ctx={ctx} data={data} owner={owner} />
       <div className="grid items-start gap-4 @[50rem]:grid-cols-2">
         <Attention data={data} />
         <RecentRuns data={data} />
@@ -175,26 +179,6 @@ function reportLink(data: OverviewData) {
   return data.scope ? scopePath(path, data.scope) : path
 }
 
-const modelRoles: Record<string, string> = {
-  research: '信息采集', decision: '运营决策', topics: '选题策划', content: '内容写作',
-  comment: '主动评论', learn: '专项学习', industry_public: '公开行业研读', industry_internal: '内部行业研读',
-  image: '图片生成', cover: '封面设计与审核', other: '其他或未标注'
-}
-
-function ModelActivity({ activity }: { activity: OverviewData['model_activity'] }) {
-  if (!activity || !Object.keys(activity.roles).length) {return null}
-
-  return <details className="text-xs text-muted-foreground">
-    <summary className="cursor-pointer font-medium text-foreground">今日模型调用明细</summary>
-    <ul className="my-2 flex flex-wrap gap-2">
-      {Object.entries(activity.roles).map(([role, count]) =>
-        <li className="rounded bg-muted/40 px-2 py-1" key={role}>{modelRoles[role] ?? modelRoles.other} · {count} 次</li>)}
-    </ul>
-    <p>其中追加请求 {activity.followups} 次，不占日常额度 {activity.exempt} 次。两项可能重叠，服务商仍可能收费。</p>
-    <p>统计本主题当日记录的调用尝试，包含图片生成。旧记录未标注的用途归入其他。</p>
-  </details>
-}
-
 function Metrics({ data }: { data: OverviewData }) {
   const metrics = [
     { label: '采集来源', value: data.counts.sources, icon: 'search', to: routes.sources },
@@ -232,7 +216,6 @@ function Metrics({ data }: { data: OverviewData }) {
         <Codicon name="check" />
         来源正文已取得 {data.counts.sources_read} 条
       </p>
-      <ModelActivity activity={data.model_activity} />
     </section>
   )
 }

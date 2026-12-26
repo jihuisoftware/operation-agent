@@ -8,8 +8,17 @@ from pathlib import Path
 import sqlite3
 
 from .manual import LABELS
-from .model_budget_ledger import known_tokens, topic_id
+from .model_budget_ledger import known_tokens, prefix, topic_id
 from .model_budget_receipts import price
+
+
+def budget_receipts(store, db, identities):
+    name = prefix(store)
+    rows = db.execute(f"SELECT u.id,u.state,u.tokens,c.amount,c.currency,c.attempts FROM {name}model_budget_usage u "
+                      f"LEFT JOIN {name}model_budget_checks c ON c.id=u.id "
+                      "WHERE u.topic_id=? AND u.id IN (SELECT value FROM json_each(?))",
+                      (topic_id(store), json.dumps(list(identities))))
+    return {row["id"]: row for row in rows}
 
 
 def _attempts(store, ids):
@@ -122,6 +131,58 @@ class Stage:
                 mean += "，" + _amounts(self.costs, completed)
             parts.append(mean)
         return "- " + "，".join(parts)
+
+
+def _role_events(db, day, groups):
+    from .run_scope import CALL_KINDS, model_role
+
+    rows = db.execute("""SELECT e.kind,e.data FROM events e LEFT JOIN runs r
+                        ON e.kind IN ('image_call','image_usage') AND r.id=json_extract(e.data,'$.run_id')
+                     WHERE e.kind IN (SELECT value FROM json_each(?))
+                       AND coalesce(r.day,json_extract(e.data,'$.day'))=? ORDER BY e.id""",
+                      (json.dumps(CALL_KINDS), day))
+    budgets, images = {}, {}
+    for kind, raw in rows:
+        data = json.loads(raw)
+        role = model_role(kind, data.get("role"))
+        run = data.get("run_id")
+        if role == "image" and data.get("attempt_id"):
+            key = (run, data.get("visual_set_id"), data["attempt_id"])
+            if kind == "image_usage" or key not in images:
+                images[key] = data
+        elif role != "image" and data.get("budget_id"):
+            # One reservation covers the initial request and every tool follow-up.
+            budgets.setdefault(data["budget_id"], (run, role))
+        else:
+            # Don't assign a legacy event to a nearby reservation by time or amount.
+            groups[role].incomplete = groups[role].unpriced = True
+    for data in images.values():
+        groups["image"].image(data)
+    return budgets
+
+
+def _role_item(role, group):
+    item = {"role": role, "tokens": group.tokens if group.tokens or not group.incomplete else None,
+            "incomplete": group.incomplete, "unpriced": group.unpriced,
+            "costs": {unit: _number(value) for unit, value in sorted(group.costs.items())}}
+    if group.attempts and not group.missing_details:
+        item.update(attempts=group.attempts, errors=group.errors)
+        if not group.incomplete:
+            item.update(prompt=group.prompt, output=group.output, cache_read=group.reads, cache_write=group.writes)
+    return item
+
+
+def by_role(store, day):
+    groups = defaultdict(Stage)
+    with store.connection() as db:
+        db.execute("BEGIN")
+        budgets = _role_events(db, day, groups)
+        receipts = budget_receipts(store, db, budgets)
+    details = _attempts(store, receipts)
+    for identity, (run, role) in budgets.items():
+        groups[role].model(run or identity, receipts.get(identity), details.get(identity))
+    scope = {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]} if store.scope else None
+    return {"day": day, "scope": scope, "items": [_role_item(k, groups[k]) for k in sorted(groups)]}
 
 
 def lines(scope, receipts):

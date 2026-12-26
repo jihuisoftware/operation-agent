@@ -20,6 +20,19 @@ def read_overview():
     return overview(Store())
 
 
+@router.get("/overview/model-usage")
+def model_usage(day: str):
+    from datetime import date
+    from ..task_consumption import by_role
+    try:
+        parsed = date.fromisoformat(day)
+    except ValueError:
+        raise HTTPException(400, "请选择有效的运营日期") from None
+    if parsed.isoformat() != day:
+        raise HTTPException(400, "请选择有效的运营日期")
+    return checked(lambda: by_role(Store(), day))
+
+
 @router.get("/execution-quality")
 def execution_quality(day: str = ""):
     from ..execution.quality import report

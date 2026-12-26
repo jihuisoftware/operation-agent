@@ -6,23 +6,12 @@ from .model_budget_ledger import known_tokens
 from .manual import LABELS
 
 
-def _budget_receipts(scope, identities):
-    from .model_budget_ledger import prefix, topic_id
-    with scope.store.connection() as db:
-        name = prefix(scope.store)
-        rows = db.execute(f"SELECT u.id,u.state,u.tokens,c.amount,c.currency,c.attempts FROM {name}model_budget_usage u "
-                          f"LEFT JOIN {name}model_budget_checks c ON c.id=u.id "
-                          "WHERE u.topic_id=? AND u.id IN (SELECT value FROM json_each(?))",
-                          (topic_id(scope.store), json.dumps(list(identities)))).fetchall()
-    return {row['id']: row for row in rows}
-
-
 def _group(groups, stage):
     return groups.setdefault(stage, {'calls': 0, 'receipts': 0, 'tokens': 0, 'unknown': 0})
 
 
 def consumption(scope):
-    from .task_consumption import lines
+    from .task_consumption import budget_receipts, lines
     stages = {row['id']: row['stage'] for row in scope.runs}
     groups, budgets = {}, {}
     followups = Counter()
@@ -49,7 +38,8 @@ def consumption(scope):
         tokens = known_tokens(data.get('tokens'))
         group['unknown'] += int(tokens is None)
         group['tokens'] += tokens if tokens is not None else data.get('known_tokens', 0)
-    receipts = _budget_receipts(scope, budgets)
+    with scope.store.connection() as db:
+        receipts = budget_receipts(scope.store, db, budgets)
     for identity, data in budgets.items():
         group = _group(groups, data['stage'])
         receipt = receipts.get(identity)

@@ -133,3 +133,57 @@ def test_legacy_receipt_never_creates_zero_cost_completed_task(shop):
     text = daily_report(store, day)["markdown"]
     assert "已知 Token 合计：123" in text and "已知 0 Token" not in text
     assert "每次完成平均" not in text
+
+
+def test_role_usage_reconciles_retries_and_currencies_without_copying_private_values(shop, monkeypatch):
+    from plugins.operations import task_consumption
+
+    store, _, day = shop
+    run = store.start_run(day, "industry", "manual:batch_a:1", 1)
+    generate(shop, monkeypatch, 0.3)
+    generate(shop, monkeypatch, 0.1, "usd")
+    generate(shop, monkeypatch, 0.2, extra=lambda: token_ledger.Attempt().finish(error=TimeoutError("private-input")))
+    store.finish_run(run, "completed")
+    result = task_consumption.by_role(store, day)
+    assert result["day"] == day
+    entry, = result["items"]
+    assert entry["role"] == "other" and entry["tokens"] == 36
+    assert entry["incomplete"] and entry["unpriced"]
+    assert entry["costs"] == {"CNY": "0.5", "USD": "0.1"}
+    assert entry["attempts"] == 4 and entry["errors"] == 1
+    assert "private-input" not in str(result) and run not in str(result)
+    assert result == task_consumption.by_role(store, day)
+
+
+def test_role_usage_distinguishes_missing_from_confirmed_zero_and_keeps_image_on_task_day(shop):
+    from plugins.operations import model_budget_receipts, task_consumption
+    from plugins.operations.model_budget_ledger import topic_id
+
+    store, policy, day = shop
+    old = "2000-01-01"
+    checked = model.reserve_call(store, policy, day, role="topics")
+    model_budget_receipts.apply(store, checked, topic_id(store), model_budget_receipts.Receipt(0, True), "confirmed",
+                                cost=(0, "USD"))
+    model.reserve_call(store, policy, day, role="research")
+    store.event("agent_followups", {"day": day, "role": "research", "count": 2})
+    store.event("usage", {"day": day, "tokens": {"total_tokens": 11}, "cost": 1, "currency": "CNY"})
+    store.event("model_call", {"day": day, "role": "secret", "budget_id": "foreign"})
+    store.event("image_call", {"day": day, "visual_set_id": "set", "attempt_id": "a"})
+    with store.connection() as db:
+        db.execute("INSERT INTO directory.model_budget_usage VALUES ('foreign','unrelated',?,?,'confirmed',888,0)",
+                   (day, day))
+        db.execute("INSERT INTO runs VALUES (?,?, 'content','09:00',0,'completed','',?,NULL)",
+                   ("old", old, f"{old}T09:00:00+00:00"))
+    image = {"day": day, "run_id": "old", "attempt_id": "one", "visual_set_id": "set",
+             "tokens": {"total_tokens": 9}, "cost": 0.19, "currency": "CNY"}
+    store.event("image_usage", image)
+    store.event("image_usage", image)
+    rows = {row["role"]: row for row in task_consumption.by_role(store, day)["items"]}
+    assert rows["topics"]["tokens"] == 0 and rows["topics"]["costs"] == {"USD": "0"}
+    assert not rows["topics"]["incomplete"] and not rows["topics"]["unpriced"]
+    for role in ("research", "image", "other"):
+        assert rows[role]["tokens"] is None and rows[role]["incomplete"] and rows[role]["unpriced"]
+        assert rows[role]["costs"] == {}
+    assert "secret" not in str(rows) and "888" not in str(rows)
+    previous, = task_consumption.by_role(store, old)["items"]
+    assert previous["tokens"] == 9 and previous["costs"] == {"CNY": "0.19"}

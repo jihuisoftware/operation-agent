@@ -42,7 +42,7 @@ def overview(store):
         "topic": policy["topic"], "goal": policy["goal"], "enabled": policy["enabled"],
         "paused": paused, "online": online, "counts": counts, "pending": pending,
         "runs": runs, "publications": publications, "report": dict(report) if report else None,
-        "model_activity": activity,
+        "model_activity": activity, "supports_model_usage": True,
         "schedule": sorted(scheduled, key=lambda row: row["next_at"])[:6],
         "analysis": _analysis(store, policy),
         "platforms": login["platforms"], "platform_worker_online": login["worker_online"],
