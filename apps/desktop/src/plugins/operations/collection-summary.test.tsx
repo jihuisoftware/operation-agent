@@ -16,10 +16,11 @@ it('shows the reused plan separately from calls made in the current batch', () =
   render(<CollectionSummary ctx={{} as PluginContext} data={{
     started: '2026-12-23T01:00:00Z', state: 'completed', limit: 5, succeeded: 1, new: 1, failed: 0, already_read: 0,
     retried: 0, not_attempted: 120, duplicate_content: 0, search_errors: 0, agent: true,
-    plan: '核对冬促价格', plan_reused: true, agent_calls: 0, agent_rounds: 0, evaluated: 0, qualified: 2
+    plan: '核对冬促价格', plan_reused: true, agent_calls: 0, agent_call_limit: 2, agent_rounds: 0, evaluated: 0, qualified: 2
   }} />)
   expect(screen.getByText(/复用采集计划 · 核对冬促价格/)).toBeTruthy()
   expect(screen.getByText(/本批调用模型 0 次.*可读取 2 条/)).toBeTruthy()
+  expect(screen.getByText(/本批模型请求上限 2 次/)).toBeTruthy()
   expect(screen.getByText(/初筛达到 70 分/)).toBeTruthy()
 })
 

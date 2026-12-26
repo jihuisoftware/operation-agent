@@ -113,6 +113,9 @@ class TextSession:
             finally:
                 self.access.end_turn()
 
+    def _request_count(self, result):
+        return result.get("api_calls", 1)
+
     def _run(self, messages, max_tokens, timeout):
         from agent.token_ledger import CONTEXT
 
@@ -132,7 +135,7 @@ class TextSession:
         kwargs = {"conversation_history": self.history} if self.history else {}
         context = CONTEXT.get()
         result = self.agent.run_conversation(messages[1]["content"], usage_context=context, **kwargs)
-        self.followups = max(0, result.get("api_calls", 1) - 1)
+        self.followups = max(0, self._request_count(result) - 1)
         if self.access and self.followups:
             from .model_budget import quota_exempt
             self.access.store.event("agent_followups", {

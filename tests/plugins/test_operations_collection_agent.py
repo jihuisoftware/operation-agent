@@ -57,6 +57,85 @@ def test_agent_selects_only_rated_hits_and_uses_an_alternate_without_a_new_model
     assert len(requests) == 2 and len(reads) == 2
 
 
+def test_topic_guard_reserves_last_request_for_scores_without_changing_the_tool_prefix(tmp_path, monkeypatch):
+    from plugins.operations.collection_settings import save_guard
+    store, policy, day, queries, reads = scenario(tmp_path, monkeypatch)
+    save_guard(store, {"limit": 2, "revision": 0})
+    choices = []
+
+    def respond(data):
+        if "topic" in data:
+            return "ops_collect_search", {"index": 1}
+        assert data["remaining"] == 0
+        return {"plan": "一次检索后评分", "scores": [[1, 98], [2, 87]]}
+
+    requests = record_agent_requests(monkeypatch, respond, expected_tools={"ops_collect_search"}, tool_choices=choices)
+    result = workflow.research(store, policy, day, 2)
+    assert choices[-1] == "none" and requests[1][:len(requests[0])] == requests[0]
+    assert result["agent_calls"] == result["agent_call_limit"] == len(requests) == 2
+    assert result["agent_rounds"] == 1 and result["qualified"] == len(reads) == 2
+    assert len(queries) <= 6
+    assert workflow.research(Store(store.path), policy, day, 2)["plan_reused"]
+    assert len(requests) == 2
+
+
+def test_zero_limit_skips_only_the_model_without_consuming_a_reservation(tmp_path, monkeypatch):
+    from plugins.operations.collection_settings import save_guard
+    store, policy, day, queries, reads = scenario(tmp_path, monkeypatch)
+    store.run_options = {"read_limit": 2}
+    save_guard(store, {"limit": 0, "revision": 0})
+    requests = record_agent_requests(monkeypatch, lambda _: {})
+    result = workflow.research(store, policy, day, 2)
+    assert not requests and not result["agent_calls"] and result["agent_call_limit"] == 0
+    assert "常规采集" in result["detail"] and len(reads) == 2 and queries
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM model_budget_usage").fetchone()
+
+
+def test_raising_the_limit_does_not_expand_an_ongoing_collection_session(tmp_path, monkeypatch):
+    from plugins.operations.collection_settings import save_guard
+    store, policy, day, _, _ = scenario(tmp_path, monkeypatch)
+    save_guard(store, {"limit": 2, "revision": 0})
+    choices = []
+
+    def respond(data):
+        if "topic" in data:
+            save_guard(store, {"limit": None, "revision": 1})
+            return "ops_collect_search", {"index": 1}
+        return {"plan": "保留本轮上限", "scores": [[1, 60]]}
+
+    requests = record_agent_requests(monkeypatch, respond, expected_tools={"ops_collect_search"}, tool_choices=choices)
+    result = workflow.research(store, policy, day, 2)
+    assert result["agent_call_limit"] == len(requests) == 2
+    assert choices[-1] == "none" and not result["attempted"]
+
+
+@pytest.mark.parametrize("lower", [False, True])
+def test_hard_stop_even_if_provider_ignores_scoring_or_limit_drops_during_request(tmp_path, monkeypatch, lower):
+    from plugins.operations.collection_settings import save_guard
+    store, policy, day, queries, reads = scenario(tmp_path, monkeypatch)
+    save_guard(store, {"limit": 3 if lower else 2, "revision": 0})
+    choices = []
+
+    def respond(data):
+        if lower and "topic" in data:
+            save_guard(store, {"limit": 0, "revision": 1})
+        return "ops_collect_search", {"index": 1}
+
+    requests = record_agent_requests(monkeypatch, respond, expected_tools={"ops_collect_search"}, tool_choices=choices)
+    result = workflow.research(store, policy, day, 2)
+    assert len(requests) == result["agent_calls"] == (1 if lower else 2)
+    assert not reads and "请求上限" in result["detail"]
+    assert result["agent_call_limit"] == (0 if lower else 2)
+    assert not result.get("plan") and result["agent_rounds"] <= 1
+    assert not lower or not queries
+    from plugins.operations.run_scope import daily_activity
+    with store.connection() as db:
+        assert daily_activity(db, day)["roles"] == {"research": len(requests)}
+    if not lower:
+        assert choices[-1] == "none"
+
+
 def test_seventy_is_inclusive_and_missing_scores_stay_unknown(tmp_path, monkeypatch):
     store, policy, day, _, reads = scenario(tmp_path, monkeypatch)
     store.run_options = {"read_limit": 1}

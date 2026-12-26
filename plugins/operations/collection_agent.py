@@ -14,6 +14,7 @@ from .collection_language import PHRASE, plan
 from .collection_ledger import check, check_persisted, load, save
 from .collection_revisit import ordered, priority
 from .collection_search import choose
+from .collection_settings import request_guard
 from .model_errors import ModelOutputError, ModelServiceUnavailable
 from .policy import now_iso
 from .store import encoded
@@ -21,6 +22,7 @@ from .writing_agent import TextSession, text_model_settings
 
 SECONDS = 300
 TIMEOUT_REASON = "本轮采集达到 5 分钟时限"
+LIMIT_REASON = "本轮采集达到模型请求上限，未完成评分，已停止新增检索和读取"
 MIN_SCORE = 70
 DAY = 86400
 INSTRUCTION = (
@@ -43,10 +45,20 @@ def excerpt(value, size):
     return re.sub(r'https?://\S+', '', str(value or ''))[:size].strip()
 
 
+class CollectionSession(TextSession):
+    def _request_count(self, result):
+        # The runtime counts a loop iteration even when a lowered cap stopped
+        # the request before transport. This session already meters each send.
+        return self.access.research.calls
+
+
 class CollectionTools(AgentTools):
     tool_limit = 2
 
     def dispatch(self, name, args, **kwargs):
+        if self.research.at_limit():
+            self.research.model_stop = LIMIT_REASON
+            return '{"error":"本轮采集已达到请求上限"}'
         if self.scoring:
             self.research.model_stop = "模型在评分阶段仍请求检索"
         return super().dispatch(name, args, **kwargs)
@@ -61,13 +73,15 @@ class CollectionTools(AgentTools):
         def send_request(request):
             scout = self.research
             self._check_access()
+            if scout.at_limit():
+                scout.model_stop = LIMIT_REASON
             stop = TIMEOUT_REASON if scout.expired() else scout.model_stop
             if stop:
                 agent.interrupt(hard_cancel=True)
                 raise ModelServiceUnavailable(stop)
             # Preserve the tool schema and cached conversation prefix. Also close
             # local dispatch for providers that ignore the wire-level choice.
-            self.scoring = not self.remaining
+            self.scoring = not self.remaining or scout.last_request()
             if self.scoring:
                 self.remaining = 0
                 if request.get("tools"):
@@ -90,6 +104,7 @@ class CollectionAgent:
         self.used, self.rechecks = used, rechecks
         self.deadline = time.monotonic() + SECONDS
         self.rounds = self.calls = self.tokens = 0
+        self.call_limit = self._request_limit()
         self.model_stop = ""
         self.directions = list(dict.fromkeys([policy["topic"], *policy["keywords"]]))[:16]
         self.key = "collection-agent:" + digest([policy[k] for k in
@@ -105,6 +120,21 @@ class CollectionAgent:
         self.pool = {}
         self.ids = {}
         self.stats.update(query_limit=min(stats["query_limit"], 12), agent=True, used=used, min_score=MIN_SCORE)
+
+    def _request_limit(self):
+        with self.store.connection() as db:
+            return request_guard(db)["limit"]
+
+    def at_limit(self):
+        # A lower limit takes effect before the next request. Raising it must
+        # not expand a conversation that is already in progress.
+        limit = self._request_limit()
+        if limit is not None and (self.call_limit is None or limit < self.call_limit):
+            self.call_limit = limit
+        return self.call_limit is not None and self.calls >= self.call_limit
+
+    def last_request(self):
+        return self.call_limit is not None and self.calls + 1 >= self.call_limit
 
     def time_left(self):
         return max(0, self.deadline - time.monotonic())
@@ -165,7 +195,7 @@ class CollectionAgent:
                           excerpt(row.get("description"), 48), excerpt(row.get("published_at"), 10)])
             if len(items) == 15:
                 break
-        return {"items": items, "remaining": CollectionTools.tool_limit - self.rounds}
+        return {"items": items, "remaining": 0 if self.last_request() else CollectionTools.tool_limit - self.rounds}
 
     def _input(self):
         recent = sorted(self.history.values(), key=lambda item: item["last_day"], reverse=True)
@@ -177,9 +207,8 @@ class CollectionAgent:
 
     def _evaluate(self):
         access = CollectionTools(self.store, self.policy, self.day, "research", research=self)
-        with closing(TextSession(access)) as session:
-            # Use the runtime's unlimited iteration setting. Only discovery is bounded.
-            session.iterations = sys.maxsize
+        with closing(CollectionSession(access)) as session:
+            session.iterations = self.call_limit or sys.maxsize
             result = model.generate(self.store, self.policy, self.day, INSTRUCTION, self._input(),
                                     completion=session, evidence_only=True)
         check(self.store, self.policy)
@@ -241,6 +270,11 @@ class CollectionAgent:
         check(self.store, self.policy)
         if self.expired():
             return []
+        if (self.call_limit is not None and self.calls >= self.call_limit
+                and not isinstance(exc, AuthenticationRefused)):
+            self.stats["reason"] = LIMIT_REASON
+            self.stats["agent_error"] = True
+            return []
         reason = self.model_stop or ("来源评分格式无效" if isinstance(exc, ModelOutputError)
                                      else "采集模型未能完成评分")
         if not isinstance(exc, AuthenticationRefused) and (self.pool or isinstance(exc, ModelOutputError)):
@@ -258,6 +292,8 @@ class CollectionAgent:
             self.stats.update(plan=self.cache["plan"], plan_reused=True)
             self._ordered(False)
             return self._ranked()
+        if self.call_limit == 0:
+            return self._fallback("本主题已关闭采集模型请求")
         if not text_model_settings().get("default"):
             return self._fallback("未配置文本模型")
         if not self._claim():
@@ -281,7 +317,7 @@ class CollectionAgent:
 
     def finish(self):
         stats = self.stats
-        stats.update(agent_calls=self.calls, agent_rounds=self.rounds, evaluated=len(self.offered),
+        stats.update(agent_calls=self.calls, agent_call_limit=self.call_limit, agent_rounds=self.rounds, evaluated=len(self.offered),
                      reserved_tokens=self.tokens)
         stats["not_attempted"] = max(0, len(self.pool) - stats["attempted"])
         if self.expired():

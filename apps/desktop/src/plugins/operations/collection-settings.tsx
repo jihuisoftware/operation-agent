@@ -1,10 +1,11 @@
 import { Button, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { CollectionRequestGuard, type RequestGuard } from './collection-request-guard'
 import { SourceLimitField } from './source-limit-field'
 import { currentWorkspaceLink } from './workspace-navigation'
 
-interface Snapshot { version: number; limit: number; day: string; used: number; shared_limit: number | null; shared_used: number | null; shared_day: string | null; remaining: number }
+interface Snapshot { version: number; limit: number; day: string; used: number; shared_limit: number | null; shared_used: number | null; shared_day: string | null; remaining: number; request_guard?: RequestGuard }
 interface Props { ctx: PluginContext }
 
 export function CollectionSettings({ ctx }: Props) {
@@ -41,5 +42,7 @@ export function CollectionSettings({ ctx }: Props) {
     {!saved && !error && <p role="status">正在读取采集设置…</p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     <div className="flex flex-wrap gap-2"><Button disabled={busy || !saved || limit === null || limit < 100 || limit > 10000 || limit === saved.limit} onClick={() => void save()}>保存采集上限</Button><Button disabled={busy} onClick={() => setReload(value => value + 1)} variant="outline">重新读取</Button><Button onClick={() => host.navigate(currentWorkspaceLink('plan'))} variant="ghost">打开完整运营计划</Button></div>
+    {saved?.request_guard && <CollectionRequestGuard ctx={ctx} disabled={busy} guard={saved.request_guard}
+      key={saved.version} pending={setBusy} save={request_guard => setSaved({ ...saved, request_guard })} />}
   </section>
 }

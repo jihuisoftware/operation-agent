@@ -57,3 +57,35 @@ def test_private_settings_endpoint_requires_auth_and_owning_topic(tmp_path, monk
         assert client.get(path, params=scope).json()['limit'] == 500
         assert client.get(path, params={**scope, 'topic_id': 'foreign'}).status_code == 404
         assert client.put(path, params=scope, json={'version': saved.json()['version'], 'limit': 50}).status_code == 400
+
+
+def test_batch_request_limit_uses_separate_revision_and_never_enables_or_schedules_work(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text("{}")
+    from hermes_cli import web_server
+    store = Store()
+    directory = store.workspace
+    scope = dict(business_id=store.scope["business_id"], topic_id=store.scope["id"])
+    other = directory.create("第二主题", business=scope["business_id"])
+    before = store.policy()
+    path = "/api/plugins/operations/collection-budget"
+    with TestClient(web_server.app) as client:
+        def save(limit, revision=0):
+            return client.put(path + "/model-requests", params=scope, json={"limit": limit, "revision": revision})
+
+        assert save(2).status_code in (401, 403)
+        client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+        original = {"limit": None, "revision": 0}
+        assert client.get(path, params=scope).json()["request_guard"] == original
+        for invalid in (-1, 1, True, "2", 3.2, 101):
+            assert save(invalid).status_code == 400
+        assert save(2, False).status_code == 400
+        assert save(2).json() == {"limit": 2, "revision": 1}
+        assert save(None).status_code == 400
+        assert client.get(path, params=other).json()["request_guard"] == original
+        assert save(0, 1).json() == {"limit": 0, "revision": 2}
+        assert store.policy() == before and not store.snapshot()["runs"]
+        assert not store.objects("quick_run") and not store.objects("collection_run")
+        reopened = directory.store(scope["business_id"], scope["topic_id"])
+        assert collection_settings.read(reopened)["request_guard"]["limit"] == 0
+        assert save(None, 2).json() == {"limit": None, "revision": 3}

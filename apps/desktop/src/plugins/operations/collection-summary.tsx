@@ -21,6 +21,7 @@ export interface CollectionSummaryData {
   plan?: string
   plan_reused?: boolean
   agent_calls?: number
+  agent_call_limit?: number | null
   agent_rounds?: number
   evaluated?: number
   scored?: number
@@ -56,6 +57,9 @@ function CollectionPlan({ data }: { data: CollectionSummaryData }) {
 
   return <div className="space-y-1 text-sm">
     {data.plan && <p className="break-words">{data.plan_reused ? '复用采集计划' : '采集计划'} · {data.plan}</p>}
+    {typeof data.agent_call_limit === 'number' && <p className="text-xs text-muted-foreground">
+      {data.agent_call_limit === 0 ? '本批已关闭新增采集模型请求' : `本批模型请求上限 ${data.agent_call_limit} 次`}
+    </p>}
     <p className="text-xs text-muted-foreground">本批调用模型 {data.agent_calls ?? 0} 次 · 检索 {data.agent_rounds ?? 0} 轮 · 提交评估 {data.evaluated ?? 0} 条
       {data.scored !== undefined && t('collectionSummary.scored', data.scored)}
       {data.qualified !== undefined && <> · 可读取 {data.qualified} 条</>}</p>
