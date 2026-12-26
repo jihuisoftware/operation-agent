@@ -30,6 +30,13 @@ def save_version(identity: str, body: dict):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post('/{identity}/source-refresh')
+def refresh_sources(identity: str, body: dict):
+    from ..source_refresh import handle
+    from .request_errors import checked_resource
+    return checked_resource(lambda: handle(Store(), identity, body))
+
+
 @router.get('/{identity}/details')
 def details(identity: str):
     from ..content_library import detail

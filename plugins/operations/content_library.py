@@ -162,6 +162,9 @@ def detail(store, identity, *, publication=False):
         from .asset_consent import annotate as annotate_consent
         annotate_consent(db, [content])
         publication_sources.annotate(db, [content])
+        from .source_refresh import available
+        if available(db, identity, content, policy):
+            content["source_refresh"] = True
         draft_feedback.annotate(db, [content])
         decision = content.get('automatic_review') or {}
         if not publication and decision.get('content_revision') == content['content_revision']:

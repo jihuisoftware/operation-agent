@@ -7,6 +7,7 @@ import { reviewError, type VerificationHold } from './publication-conflict'
 import { type PublicationWait, PublicationWaiting } from './publication-waiting'
 import { ContentReviewDecision } from './review-policy'
 import { Reschedule } from './schedule-actions'
+import { SourceRefresh } from './source-refresh'
 import type { RecordRow } from './types'
 
 interface Props {
@@ -135,7 +136,12 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: ReviewP
       {visual.issues?.map((issue, index) => <p key={index}>{String(issue)}</p>)}</details>}
     <DraftCosts ctx={ctx} id={row.id} key={row.id}/>
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
+    {typeof row.refreshed_sources === 'number' && (!row.release || (row.release as {state:string}).state === 'cancelled') &&
+      <p role="status">已更新 {row.refreshed_sources} 条来源引用。请核对正文和配图后再人工审核。</p>}
     {typeof row.material_problem === 'string' && <p className="text-sm text-destructive" role="alert">{row.material_problem}</p>}
+    {row.source_refresh === true && <SourceRefresh ctx={ctx}
+      key={JSON.stringify([row.id, row.content_revision, row.policy_version, (row.release as {revision?:number} | null)?.revision])}
+      refresh={refresh} row={row} />}
     {!showApprove && <PhoneMarks row={row} />}
     <ReleasePlan ctx={ctx} refresh={refresh} row={row} showApprove={showApprove} />
     {row.visual_error && row.cover_origin === 'generated_typography' ? (

@@ -142,6 +142,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 - [后台回归](../../tests/plugins/test_operations_publication_sources.py)使用临时业务、实际来源与本地图片。检查同文转私有、撤回、调试数据、跨主题、正文不完整、视觉审核途中改文，以及拿到命令后来源失效。失效后不应新增写许可或提交记录。历史稿件增加引用时同时核对保留和新增的版本。
 - [桌面审核](../../apps/desktop/src/plugins/operations/content-review.test.tsx)检查引用不可用时禁止审核、保留取消排期入口，刷新后回传当前卡片的来源摘要。旧窗口对无整理版本的稿件需刷新并使用配套后台。覆盖本机测试，未向真实网站发稿。
 
+### 补全后重新送审
+
+[正文补全与引用复核](../../tests/plugins/test_operations_source_refresh.py)覆盖从截断正文补读、两次补读追溯原始引用、保留富文本与配图、取消旧排期、授权撤回、文件损坏、迟到确认与幂等重放。重新人工批准后，以临时业务和模拟桌面回执验证重启、一次发布命令、断线和两次只读核对。核对期间再次补读不会触发重复发布。
+
+[离线 Chrome](../../evals/operations_platforms/source-refresh.mjs)加载桌面组件和构建样式，连接临时 Profile 的私有接口。覆盖窄宽窗口、长文展开、取消以及两条引用分别确认。没有自动生图或发送内容。未验证真实站点提取、外部发布或跨电脑回退。
+
 ## 手动网站的空白草稿字段
 
 - [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。

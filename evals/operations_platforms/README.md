@@ -280,6 +280,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/worker-ver
 
 新版桌面连接旧版后端时还会登记一个含合成临时令牌的测试入口。先断言旧版确实返回了测试值，再检查桌面目录只保留首页和待确认标记、界面无原始值、没有打开该网站的嵌入页或发起请求。请勿在演练中使用真实链接和凭据。
 
+## 补全来源后更新引用
+
+在仓库根目录激活项目环境，准备测试环境、Chrome 与一次桌面构建，运行
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-refresh.mjs
+```
+
+演练使用临时业务库、Starlette 测试客户端和桌面实际对话框、按钮及复选框。宿主请求通过测试桥接，文案和两条长资料使用本地样本。分别在 390 和 1100 像素窗口核对正文差异、展开全文、按 Escape 取消与逐条确认。结束时验证只增加一份历史修订，没有自动排期、发布命令或提交许可。
+
 ## 手动网站空白草稿教学
 
 激活项目环境并准备测试环境和 Chrome 后，从仓库根目录运行
