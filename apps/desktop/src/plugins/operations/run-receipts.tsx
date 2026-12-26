@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
+import { type AgentTurn, AgentTurns } from './agent-turns'
 import { stageLabels } from './blueprint-types'
 import { modelRoleLabel, type ModelUsage, UsageFacts } from './overview-activity'
 import { RunState, runStates } from './overview-ui'
@@ -32,7 +33,7 @@ interface Snapshot {
   day: string
   version: number
   group: 'manual' | 'scheduled' | 'single'
-  run: Step & { id: string; state: string }
+  run: Step & { id: string; state: string; turns?: AgentTurn[]; missing_turns?: number }
   stages: Step[]
   total: Totals | null
 }
@@ -152,6 +153,7 @@ function Receipt({ data, run }: { data: Snapshot; run: StageRun }) {
         </div>
         {data.run.state !== run.state && <p>任务状态已变化，请刷新核对。</p>}
         <Breakdown step={data.run} />
+        <AgentTurns missing={data.run.missing_turns} turns={data.run.turns} />
       </section>
       <Related data={data} />
       <p>按本地回执核对，含失败和中断。追加请求共用同一轮用量，费用按币种分别汇总。底层请求可能包含重试。</p>

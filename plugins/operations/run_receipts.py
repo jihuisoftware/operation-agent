@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 
 from .manual import LABELS
+from . import agent_receipts
 from .run_scope import CALL_FILTER, model_role
 from .task_consumption import Stage, attempt_details, budget_receipts, usage_fields
 
@@ -96,6 +97,7 @@ class Ledger:
         self.by_id = {}
         self.stages = defaultdict(Group)
         self.selected = Group()
+        self.turns = {}
         self.total = Meter()
         for row in rows:
             group = self.stages[_stage(row)]
@@ -113,12 +115,13 @@ class Ledger:
             yield self.selected.totals
             yield self.selected.roles[role]
 
-    def result(self, store, anchor, group):
+    def result(self, store, anchor, group, records):
         scope = store.scope or {}
         return {
             "scope": {"business_id": scope.get("business_id", ""), "topic_id": scope.get("id", "")},
             "version": anchor["version"], "day": anchor["day"], "group": group,
-            "run": dict(self.selected.fields(), id=self.anchor, stage=_stage(anchor), state=_state(anchor)),
+            "run": dict(self.selected.fields(), id=self.anchor, stage=_stage(anchor), state=_state(anchor),
+                        **agent_receipts.project(records, self.turns)),
             "total": self.total.fields() if self.total.requests else None,
             "stages": [dict(data.fields(), stage=name) for name, data in self.stages.items()],
         }
@@ -158,6 +161,10 @@ class Signals:
         for (run, key), entry in self.models.items():
             detail = details.get(key)
             valid = entry["initial"] and (not detail or detail["run_id"] == run)
+            if run == ledger.anchor and entry["initial"]:
+                turn = Meter()
+                turn.reservation(run, receipts.get(key) if valid else None, detail, entry["extra"])
+                ledger.turns[key] = (entry["role"], turn.fields())
             for meter in ledger.meters(run, entry["role"]):
                 meter.reservation(run, receipts.get(key) if valid else None, detail, entry["extra"])
         for (run, _, _), data in self.images.items():
@@ -185,5 +192,6 @@ def read(store, identity):
         for kind, data in events:
             signals.add(kind, json.loads(data))
         receipts = budget_receipts(store, db, signals.owners)
+        records = agent_receipts.records(db, identity)
     signals.project(ledger, receipts, attempt_details(store, receipts))
-    return ledger.result(store, anchor, group)
+    return ledger.result(store, anchor, group, records)

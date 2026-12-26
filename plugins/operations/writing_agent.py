@@ -198,7 +198,7 @@ def complete(*, messages, max_tokens, timeout, access=None):
         return session(messages=messages, max_tokens=max_tokens, timeout=timeout)
 
 
-def session_role(completion, store, day):
+def session_access(completion, store, day):
     # Independent comment and repair turns bind their tools before constructing the session.
     if isinstance(completion, TextSession):
         access = completion.access
@@ -210,4 +210,4 @@ def session_role(completion, store, day):
         return None
     if access.store is not store or access.day != day:
         raise ValueError("运营会话与当前任务或运营日不匹配")
-    return access.role
+    return access

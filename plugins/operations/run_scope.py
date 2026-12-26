@@ -53,6 +53,8 @@ CREATE INDEX IF NOT EXISTS events_run_calls ON events(json_extract(data,'$.run_i
 WHERE {CALL_FILTER};
 CREATE INDEX IF NOT EXISTS events_model_claims ON events(json_extract(data,'$.budget_id'))
 WHERE kind='model_call';
+CREATE INDEX IF NOT EXISTS events_agent_turns ON events(json_extract(data,'$.run_id'),id)
+WHERE kind IN ('agent_turn','writing_output_error');
 """
 
 

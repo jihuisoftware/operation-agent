@@ -40,8 +40,10 @@ def reserve_call(store, policy, day, *, manual=False, role=None):
 
 def generate(store, policy, day, instruction, data, *, image_parts=(), manual=False, completion=None, probe=None, lane=None, output_limit=MAX_OUTPUT_TOKENS, evidence_only=False):
     from .model_auth import guard
-    from .writing_agent import TextSession, session_role
-    role = session_role(completion, store, day)
+    from .agent_receipts import capture
+    from .writing_agent import TextSession, session_access
+    access = session_access(completion, store, day)
+    role = access.role if access is not None else None
     lane = lane or ('vision' if image_parts else 'text')
     if not probe and not evidence_only:
         from .operator_research import memory_input
@@ -60,8 +62,14 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
     else:
         output_limit = min(output_limit, MAX_OUTPUT_TOKENS)
     from .model_trace import traced
-    return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, role=role, usage_input=usage_input, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, output_limit=output_limit),
-                  options={'timeout_seconds': REQUEST_TIMEOUT, 'max_output_tokens': output_limit})
+    with capture(access, budget_id, day, lane) as turn:
+        result = traced(store, instruction, data, budget_id, lambda: _generate_response(
+            store, day, instruction, data, budget_id, role=role, usage_input=usage_input, image_parts=image_parts,
+            completion=completion, lane=lane, stamp=stamp, output_limit=output_limit),
+            options={'timeout_seconds': REQUEST_TIMEOUT, 'max_output_tokens': output_limit})
+        if turn:
+            turn.receipt["output_fields"] = len(result)
+        return result
 
 
 def _generate_response(store, day, instruction, data, budget_id, *, role, usage_input, image_parts=(), completion=None, lane, stamp, output_limit):

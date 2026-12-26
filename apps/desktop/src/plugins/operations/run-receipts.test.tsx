@@ -128,3 +128,42 @@ it('切换主题不展示迟到的消耗，旧版服务不显示入口', async (
   expect(screen.queryByText(/已知 15 Token/)).toBeNull()
   expect(screen.queryByRole('button', { name: '核对执行与消耗' })).toBeNull()
 })
+
+it('区分会话轮次、工具登记与未完成的读取，未知工具和错误不展示原文', async () => {
+  const turn = {
+    session: 1,
+    number: 1,
+    phase: null,
+    role: 'topics',
+    lane: 'text',
+    input_chars: 43,
+    output_fields: null,
+    outcome: 'invalid_output',
+    usage,
+    tools: [
+      { name: 'ops_source_read', calls: 2, issues: 1 },
+      { name: 'ops_published', calls: 0, issues: 0 }
+    ]
+  }
+
+  const hidden = {
+    ...turn,
+    number: 2,
+    tool_limit: 0,
+    tools: [{ name: 'private-tool', calls: 0, issues: 0 }],
+    outcome: 'raw-secret'
+  }
+
+  const data = { ...report, run: { ...selected, turns: [turn, hidden], missing_turns: 1 } }
+  render(view(async () => data).ui)
+  fireEvent.click(await screen.findByRole('button', { name: '核对执行与消耗' }))
+  fireEvent.click(await screen.findByText('专用助手会话 · 2 轮'))
+  const rounds = within(screen.getByRole('region', { name: '专用助手回执' }))
+  expect(rounds.getByText(/会话 1 · 第 2 轮/)).toBeTruthy()
+  expect(rounds.getByText('返回格式不符')).toBeTruthy()
+  expect(rounds.getByText('本轮仅生成结果，不执行工具。')).toBeTruthy()
+  expect(rounds.getByText(/核对来源原文 · 调用 2 次，未完成 1 次/)).toBeTruthy()
+  expect(rounds.getByText(/查阅已发布稿件 · 未调用/)).toBeTruthy()
+  expect(rounds.getByText(/另有 1 轮缺少会话回执/)).toBeTruthy()
+  expect(screen.queryByText(/private-tool|raw-secret/)).toBeNull()
+})

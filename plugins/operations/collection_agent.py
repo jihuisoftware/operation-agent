@@ -55,13 +55,13 @@ class CollectionSession(TextSession):
 class CollectionTools(AgentTools):
     tool_limit = 2
 
-    def dispatch(self, name, args, **kwargs):
+    def _dispatch(self, name, args):
         if stop := self.research.request_block():
             self.research.model_stop = stop
-            return encoded({"error": stop})
+            return {"error": stop}
         if self.scoring:
             self.research.model_stop = "模型在评分阶段仍请求检索"
-        return super().dispatch(name, args, **kwargs)
+        return super()._dispatch(name, args)
 
     def begin(self, message, agent):
         super().begin(message, agent)

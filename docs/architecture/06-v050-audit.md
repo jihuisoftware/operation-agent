@@ -22,6 +22,11 @@ flowchart TD
   Desktop --> Check[提交结果与只读核对]
   Check --> Data[经营样本与日报]
   Data --> Plan[决策会话]
+  Collect --> Turns[按任务保存本地会话回执]
+  Topics --> Turns
+  Plan --> Turns
+  Write --> Turns
+  Turns --> Spend[核对工具、轮次与用量]
   Sources --> Plan
   Plan --> Adjust[调整建议与证据复核]
   Adjust --> Jobs
@@ -40,7 +45,7 @@ flowchart TD
 | 阶段与状态 | 现有实现及边界 | 下一项可复核验收 |
 | --- | --- | --- |
 | 0.4.1 稳定性，已做本机回归 | [入口](../../plugins/operations/quick_start.py)、[批次](../../plugins/operations/manual.py)、[桌面在线条件](../../plugins/operations/worker_heartbeat.py)与[封面](../../plugins/operations/designer_workflow.py)分别判定是否可执行。合并后快速启动的图片输入、模拟评论和窗口心跳已分别回归，详见[交接](../handoffs/2026-12-26-operations-v050.md) | 继续验证升级回退和整批中断恢复。开发快照隔离短测已完成，候选版本须重新计时 |
-| 0.4.2 会话整合，部分实现 | [采集](../../plugins/operations/collection_agent.py)、[选题](../../plugins/operations/topic_agent.py)、[决策](../../plugins/operations/planning/agent.py)与[写作](../../plugins/operations/writing_agent.py)各自管理工具和迭代，部分复用[规划会话](../../plugins/operations/planning/session.py) | 对照一次完整批次的任务身份、版本、工具集合、终止原因及成本归属。验证同一会话前缀稳定、不同主题不能互用证据 |
+| 0.4.2 会话整合，部分实现 | [采集](../../plugins/operations/collection_agent.py)、[选题](../../plugins/operations/topic_agent.py)、[决策](../../plugins/operations/planning/agent.py)与[写作](../../plugins/operations/writing_agent.py)共用[回执](../../plugins/operations/agent_receipts.py)，保留各自工具白名单和迭代限制 | [离线批次](../../tests/plugins/test_operations_turn_receipts.py)已验证采集到成稿和日报的费用归属、提纲修正、历史前缀与重复执行，另验决策权限。后续核对长时间中断、旧版本恢复及服务商真实用量 |
 | 0.4.3 成本，部分实现 | [预算](../../plugins/operations/model_budget.py)将 research 与调试排除在日常额度外，[用量台账](../../plugins/operations/model_budget_ledger.py)记录豁免。[单轮请求保护](../../plugins/operations/collection_settings.py)独立保存。总览按用途核对 Token、费用和缓存，[最近执行](../../plugins/operations/run_receipts.py)按单次任务、手动批次和同日同版计划核对消耗 | 补测跨批次长期消耗和真实服务商账单。固定样本、模型和价格口径比较成功率与缓存，尚无节省 30%–50% 的证据 |
 | 0.4.4 网页学习，部分实现 | [搜索与正文规则](../../plugins/operations/search_lessons.py)按站点和主题验证。[混合助手](../../plugins/operations/web_automation.py)和[操作记录](../../plugins/operations/web_activity.py)使用任务范围内的候选，[恢复](../../apps/desktop/src/plugins/operations/web-automation/recovery.ts)仅允许受控步骤 | [网页草稿](../../plugins/operations/web_draft_transfer.py)已支持[首页入口查找](../../apps/desktop/src/plugins/operations/web-automation/draft-entries.tsx)和[新建路径示范](../../apps/desktop/src/plugins/operations/web-automation/draft-route.ts)，在原生多行文本框与纯文本编辑区完成示范、回退、单次确认填写和读回。已验证迁移防重和[公开页面比对](../../plugins/operations/web_draft_checks.py)。合成文章由演练独立提供，不能证明平台收录。[评论通知](../../plugins/operations/web_notification_lessons.py)已支持[可视化分栏纠错](../../apps/desktop/src/plugins/operations/web-automation/notification-regions.ts)、前台教学、独立验证、单次确认收件及[改版后的停用与删除](../../plugins/operations/web_notification_library.py)，回退到旧插件已验证。未支持自动回复或任意列表。待核对真实平台自动保存、受控编辑器及跨站点的提交结果。已开始提交的动作只能核对，任意网站写入未验 |
 | 0.4.5 生产，部分实现 | [写作训练](../../plugins/operations/training/service.py)与[训练记忆](../../plugins/operations/training/memory.py)、[文章评分](../../plugins/operations/article_scores.py)及[独立送审](../../plugins/operations/training/submission.py)接入。[跨页选材](../../plugins/operations/training/selections.py)能把核对过的公开资料带入训练和独立送审，保留原稿。[网站试写](../../plugins/operations/training/sites.py)已按站点账号、用途与两次验证一致的输入限制隔离。[网页候选](../../plugins/operations/training/web_candidates.py)需用户单独选定、核对来源并在网页再确认，已核验同文回执归属。评论与通知另走[通知审核](../../plugins/operations/message_review.py) | [审核来源复核](../../plugins/operations/publication_sources.py)已接入训练选材、写稿、排期及提交。[正文修复后重新送审](../../plugins/operations/source_refresh.py)已在本机核对配图、重启与回执中断。[引用历史](../../plugins/operations/portable_citations.py)已验证跨配置恢复和旧版拒绝。[评论防重和旧回执识别](../../plugins/operations/execution/comment_receipts.py)已做本地演练。真实平台版式与更多平台适配仍待验证 |

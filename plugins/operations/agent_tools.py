@@ -84,6 +84,9 @@ class AgentTools:
             if self.terms:
                 self.names += ("ops_verify_public",)
         self.scope = "ops-" + uuid4().hex
+        # The runtime registration scope is a capability, never an audit identifier.
+        self.receipt_session = uuid4().hex
+        self.receipt = None
         self._tools = {name: deepcopy(TOOLS[name]) for name in self.names}
         self._authority = None
         self._closed = False
@@ -143,6 +146,8 @@ class AgentTools:
         self.agent = agent
         data = json.loads(message)
         self.data = data["input"] if "workflow_outputs" in data else data
+        if receipt := self.receipt:
+            receipt.begin(self.names, message, self.data, self.tool_limit if agent.max_iterations > 1 else 0)
         self._turn = object()
         self.remaining = self.tool_limit
         self.failed_reads = set()
@@ -158,29 +163,37 @@ class AgentTools:
 
     def dispatch(self, name, args, **kwargs):
         with self.lock:
-            turn = self._turn
-            if (
-                turn is None or not self.remaining
-                or name not in self.names
-                or self.agent._api_call_count >= self.agent.max_iterations
-            ):
-                return json.dumps({"error": "当前任务无此权限或工具次数已用完"}, ensure_ascii=False)
-            if self.role == "topics" and name == "ops_published":
-                if self.checked_published:
-                    return json.dumps({"error": "已核对旧稿，请优先核对本轮原文并输出选题"}, ensure_ascii=False)
-                self.checked_published = True
-            self.remaining -= 1
-            _, properties, handler = self._tools[name]
-            try:
-                self._check_access()
-                _validate(properties, args)
-                result = handler(self, args)
-                self._check_access()
-                if self._turn is not turn:
-                    raise ValueError(session_authority.STALE)
-            except ValueError:
-                result = {"error": "参数无效、资料不可用或授权已变化"}
+            receipt = self.receipt
+            counts = receipt.start(name) if receipt else None
+            result = self._dispatch(name, args)
+            if counts and not (isinstance(result, dict) and "error" in result):
+                counts["issues"] -= 1
             return json.dumps(result, ensure_ascii=False)
+
+    def _dispatch(self, name, args):
+        turn = self._turn
+        if (
+            turn is None or not self.remaining
+            or name not in self.names
+            or self.agent._api_call_count >= self.agent.max_iterations
+        ):
+            return {"error": "当前任务无此权限或工具次数已用完"}
+        if self.role == "topics" and name == "ops_published":
+            if self.checked_published:
+                return {"error": "已核对旧稿，请优先核对本轮原文并输出选题"}
+            self.checked_published = True
+        self.remaining -= 1
+        _, properties, handler = self._tools[name]
+        try:
+            self._check_access()
+            _validate(properties, args)
+            result = handler(self, args)
+            self._check_access()
+            if self._turn is not turn:
+                raise ValueError(session_authority.STALE)
+        except ValueError:
+            result = {"error": "参数无效、资料不可用或授权已变化"}
+        return result
 
 
 def _validate(properties, args):
