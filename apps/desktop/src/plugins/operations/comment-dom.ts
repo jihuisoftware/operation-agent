@@ -231,8 +231,7 @@ export function xhsCommentDom(payload: Record<string, any>) {
 
     return { target: payload.target, account_id: payload.account_id, title: field('#detail-title,.title').slice(0, 300),
       body: field('#detail-desc,.desc').slice(0, 8000), images: [...new Set(pictures)].slice(0, 3), already_commented: own,
-      comments: rows.map(row => all('.comment-content,.content', row)[0]).filter(Boolean)
-        .map(node => text(node).slice(0, 300)).filter(Boolean).slice(0, 10) }
+      comments: rows.map(row => all('.comment-content,.content', row)[0]).filter(Boolean).map(text).filter(Boolean) }
   }
 
   const sameNote = (root: HTMLElement) => {
@@ -250,7 +249,10 @@ export function xhsCommentDom(payload: Record<string, any>) {
     if (!matchesNote() || roots.length !== 1) { return { ready: false } }
     const result = readNote(roots[0])
 
-    return { ...result, ready: !!(result.title || result.body || result.images.length) }
+    // The local pre-submit comparison needs every visible text. Only the
+    // bounded sample may leave this page for the model.
+    return { ...result, comments: result.comments.slice(0, 10).map(value => value.slice(0, 300)),
+      ready: !!(result.title || result.body || result.images.length) }
   }
 
   const authorLinks = (row: HTMLElement) => all('a[href*="/user/profile/"]', row)
@@ -388,7 +390,18 @@ export function xhsCommentDom(payload: Record<string, any>) {
     }
 
     const note = payload.target.slice(5)
-    const ids = matched.map(rowId).filter(id => /^[A-Za-z0-9_-]{1,80}$/.test(id) && !baseline.ids.includes(id))
+    const numbers = matched.map(rowId).filter(id => /^[A-Za-z0-9_-]{1,80}$/.test(id))
+    const ids = numbers.filter(id => !baseline.ids.includes(id))
+
+    // Never remove a known old number to manufacture an ID-less success.
+    if (!ids.length && numbers.length) {
+      return { state: 'unknown', evidence: '只核对到发送前已有的同文评论，请人工核对，勿重复发送',
+        preexisting_comment: { note_id: note, account_id: payload.account_id, comment_id: numbers[0] } }
+    }
+
+    if (ids.length !== 1 && baseline.preexisting_id) {
+      return { state: 'unknown', evidence: '此前见过同文旧评论，尚未核对到唯一的新编号，请手动核对' }
+    }
 
     return { state: 'confirmed', evidence: '原帖评论的账号和正文均一致', matched_text: payload.text,
       ...(ids.length === 1 ? { comment_id: ids[0] } : {}),

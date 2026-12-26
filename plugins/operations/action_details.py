@@ -88,6 +88,9 @@ def comment_issue(tracking, available):
     if candidate:
         return {"kind": "pending", "title": "发现相同内容，请人工核对",
                 "help": f"原帖 {candidate['note_id']} · 评论 {candidate['comment_id']}。可能是此前的评论，不能据此确认本次发送。"}
+    if tracking.get("preexisting_id"):
+        return {"kind": "pending", "title": "只找到已有评论",
+                "help": f"评论 {tracking['preexisting_id']} 在发送前已存在，无法确认本次结果。请核对原帖，勿重复发送。"}
     if tracking.get("state") == "needs_attention":
         return {"kind": "pending", "title": "暂未核对到唯一评论", "help": "未能确认发送结果，请人工查看原帖。不会重新发送。"}
     return {"kind": "pending", "title": "等待核对原评论", "help": "只读查找原帖下当前账号的同文评论，不会重新发送。"}
@@ -120,7 +123,10 @@ def detail(store, identity):
         history = [json.loads(r[0]) for r in db.execute("SELECT data FROM objects WHERE kind='manual_conclusion' AND json_extract(data,'$.action_id')=? ORDER BY created", (identity,))]
         tracking = load(db, identity)
         pending_comment = row["kind"] == "comment" and row["state"] in {"unknown", "submitted"}
-        can_check_comment = pending_comment and baseline(db, row) is not None
+        prior = baseline(db, row) if pending_comment else None
+        can_check_comment = prior is not None
+        if prior and prior.get("preexisting_id"):
+            tracking["preexisting_id"] = prior["preexisting_id"]
         attempts = write_history(db, identity)
         lost = lost_window.offer(store, db, row)
         stopped = lost_window.stopped_current(db, row, attempts)

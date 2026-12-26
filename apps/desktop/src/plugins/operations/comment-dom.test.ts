@@ -71,6 +71,47 @@ it('rejects duplicate editors, changed text and a changed note without clicking'
   expect(clicked).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['outside the ten-comment sample', 11, payload.text],
+  ['past the model excerpt', 1, '长'.repeat(310)]
+] as const)('blocks a visible duplicate %s without expanding the model input', (_, count, proposal) => {
+  const rows = document.querySelector('.comments-container')!
+  rows.innerHTML = Array.from({ length: count }, (_, index) =>
+    comment(String(index), 'other').replace(payload.text, index === count - 1 ? proposal : '另一条评论')
+  ).join('')
+  document.querySelector('.interaction-container')!.insertAdjacentHTML('beforeend', composer)
+  const request = { ...payload, text: proposal, comment_context: { title: '', body: '正文', images: [] } }
+  const detail = xhsPage({ operation: 'comment-detail', payload: request }) as { comments: string[] }
+  expect(detail.comments.length).toBeLessThanOrEqual(10)
+  expect(detail.comments.every(text => text.length <= 300)).toBe(true)
+  expect(detail.comments).not.toContain(proposal)
+  expect(xhsReady({ phase: 'comment-editor', payload: request })).toMatchObject({ ready: false, comment_changed: true })
+  expect(() => xhsPage({ operation: 'prepare-interaction', payload: request })).toThrow(/已变化/)
+  expect(document.querySelector('textarea')!.value).toBe('')
+})
+
+it('does not turn a known old comment number into a successful text-only receipt', () => {
+  const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'], after_submit: true } }
+  const rows = document.querySelector('.comments-container')!
+  rows.innerHTML = comment('old')
+  const check = () => xhsPage({ operation: 'interaction-result', payload: request })
+  expect(check()).toMatchObject({
+    state: 'unknown',
+    preexisting_comment: { note_id: 'one', comment_id: 'old', account_id: 'me' }
+  })
+  expect(check()).not.toHaveProperty('matched_text')
+  rows.innerHTML = comment('')
+  const again = { ...request, comment_baseline: { ...request.comment_baseline, preexisting_id: 'old' } }
+  expect(xhsPage({ operation: 'interaction-result', payload: again })).toMatchObject({ state: 'unknown' })
+  rows.innerHTML = comment('old')
+  rows.insertAdjacentHTML('beforeend', comment('new'))
+  expect(xhsPage({ operation: 'interaction-result', payload: again })).toMatchObject({
+    state: 'confirmed',
+    comment_id: 'new',
+    matched_text: payload.text
+  })
+})
+
 it('returns one stable comment reference and removes navigation credentials from the proof', () => {
   vi.stubGlobal('location', new URL('https://www.xiaohongshu.com/search_result/one?xsec_token=private'))
   const request = { ...payload, comment_baseline: { target: payload.target, ids: ['old'] } }

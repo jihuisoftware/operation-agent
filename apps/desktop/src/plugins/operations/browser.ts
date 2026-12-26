@@ -1,6 +1,6 @@
 import { pageScript } from './browser-document'
 import { BrowserExecution, BrowserExecutionError } from './browser-execution'
-import { commentMode, openInteraction, openInventory, readCommentNote, verifyInteraction } from './browser-inventory'
+import { commentMode, observedInteraction, openInteraction, openInventory, readCommentNote, verifyInteraction } from './browser-inventory'
 import { navigateGuest } from './browser-navigation'
 import { READINESS_MS, workerRequestTimeout } from './browser-timeouts'
 import { type BrowserTrace, unrecordedTrace } from './browser-trace'
@@ -185,21 +185,28 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
 
   const page = async (operation: string, data: Record<string, unknown> = payload) => {
     const run = () => runPage(operation, data)
+
     if (operation === 'inventory') {
       const result = execution.strategy
         ? await execution.strategy.recovery.read(operation, () => runPage(operation, {...data, report_unreadable:true}), value => !value.unreadable, sleep)
         : await run()
+
       if (result.unreadable) {throw new BrowserReadinessError(result.reason)}
+
       return result
     }
+
     if (!execution.strategy) {return run()}
+
     // Both scripts explicitly return an unopened result before any navigation.
     if (operation === 'open-messages' || operation === 'open-note') {
       return execution.strategy.recovery.read(operation, run, result => Boolean(result.opened), sleep)
     }
+
     if (command.kind === 'verify' && ['verify-direct-reply','interaction-result'].includes(operation)) {
-      return execution.strategy.recovery.read(operation, run, result => result.state !== 'unknown', sleep)
+      return execution.strategy.recovery.read(operation, run, result => result.state !== 'unknown' || observedInteraction(result), sleep)
     }
+
     return run()
   }
 
@@ -447,7 +454,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     return await trace.step('verify_interaction', () =>
       waitForRead(
         () => page('interaction-result'),
-        result => result.state === 'confirmed',
+        observedInteraction,
         READINESS_MS,
         true,
         sleep,

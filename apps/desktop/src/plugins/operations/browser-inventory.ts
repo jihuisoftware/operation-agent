@@ -61,6 +61,20 @@ export async function readCommentNote(payload: Record<string, any>, operations: 
   }, READINESS_MS, false, sleep, execution)
 }
 
+interface InteractionObservation {
+  state: string
+  note_id?: string
+  account_id?: string
+  comment_id?: string
+  preexisting_comment?: unknown
+}
+
+// A stable old ID is a completed observation with an unresolved outcome.
+// Polling again could turn the same row without its number into a false success.
+export function observedInteraction(result: InteractionObservation) {
+  return result.state === 'confirmed' || (result.state === 'unknown' && !!result.preexisting_comment)
+}
+
 export async function verifyInteraction(payload: Record<string, any>, operations: Operations,
   execution: BrowserExecution, sleep?: (ms: number) => Promise<unknown>) {
   if (payload.kind === 'comment' && payload.comment_baseline?.target === payload.target &&
@@ -68,7 +82,7 @@ export async function verifyInteraction(payload: Record<string, any>, operations
     await openInteraction(payload, operations)
 
     const observation = await waitForRead(() => operations.page('interaction-result'),
-      result => result.state === 'confirmed', READINESS_MS, true, sleep, execution)
+      observedInteraction, READINESS_MS, true, sleep, execution)
 
     if (observation.state !== 'confirmed' || payload.comment_baseline.after_submit) { return observation }
 

@@ -586,7 +586,7 @@ async function chromeMetrics(command, note, markup, send, worker) {
   }
 }
 
-async function readBack(send, account, firstWorker, expected) {
+async function readBack(send, account, firstWorker, expected, oldOnly = false) {
   const worker = firstWorker === 'web' ? 'simulated-a' : 'web'
   const [status, reply] = await send({ path: '/workspaces/worker/poll', body: {
     worker, account_id: account, read_protocol: 2, write_protocol: 1
@@ -597,6 +597,10 @@ async function readBack(send, account, firstWorker, expected) {
   assert.equal(command.write_attempt, undefined)
   const { payload } = command
   assert.deepEqual(payload.comment_baseline.ids, ['old'])
+  if (oldOnly) {
+    assert.equal(payload.comment_baseline.preexisting_id, 'old')
+    assert.equal(payload.comment_baseline.after_submit, true)
+  }
   const other = comments()
   const guest = { getURL: () => location.href, isLoadingMainFrame: () => false }
   const execution = new BrowserExecution(command, guest)
@@ -606,6 +610,7 @@ async function readBack(send, account, firstWorker, expected) {
     document.querySelector('.note-item a').addEventListener('click', event => {
       event.preventDefault()
       document.defaultView.history.pushState({}, '', note)
+      if (oldOnly) return
       const old = document.querySelector('[data-comment-id="old"]').cloneNode(true)
       old.dataset.commentId = 'also-old'
       document.querySelector('.comments-container').append(old)
@@ -620,11 +625,12 @@ async function readBack(send, account, firstWorker, expected) {
       }
     }, execution)
     assert.equal(result.state, 'unknown')
-    assert.equal(result.comment_candidate.comment_id, 'also-old')
+    if (oldOnly) assert.equal(result.preexisting_comment.comment_id, 'old')
+    else assert.equal(result.comment_candidate.comment_id, 'also-old')
     const body = withAttempt(command, '/worker/ack', { worker, id: command.id, result })
     assert.equal((await send({ path: '/worker/ack', body }))[0], 200)
     const detail = await send({ detail: true })
-    assert.match(detail.issue.help, /also-old/)
+    assert.match(detail.issue.help, oldOnly ? /old.*发送前/ : /also-old/)
     assert.equal(detail.tracking.state, 'needs_attention')
     assert.deepEqual(await send({ inspect: true }), expected)
     assert.deepEqual(other.events, [])
@@ -706,6 +712,10 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
   const prepared = await trace.step('prepare_interaction', async () => page('prepare-interaction'))
   assert.deepEqual(prepared.comment_baseline.ids, ['old'])
   command.payload.comment_baseline = prepared.comment_baseline
+  const oldOnly = page('interaction-result')
+  assert.equal(oldOnly.state, 'unknown')
+  assert.equal(oldOnly.preexisting_comment.comment_id, 'old')
+  assert.equal(oldOnly.matched_text, undefined)
   const commit = () => pageScript(guest, execution, async () => page('commit-interaction'), '离线评论',
     undefined, async () => {}, () => consumeWrite(execution, api, worker))
   if (loss === 'before-click') await assert.rejects(commit(), /lost/)
@@ -715,7 +725,13 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
   assert.deepEqual(receiver.events, loss === 'before-click' ? [] : ['谢谢分享'])
   const ack = result => api('/worker/ack', { id: command.id, worker, result })
   const expected = { state: 'unknown', permits: 1, receipts: 1, charges: 1, active: 0, writes: 1 }
-  if (loss === 'final-ack') {
+  if (loss === 'old-only') {
+    document.querySelector('[data-comment-id="received"]').remove()
+    const negative = await trace.step('verify_interaction', async () => page('interaction-result'))
+    assert.equal(negative.state, 'unknown')
+    await ack(negative)
+    await readBack(send, account, worker, expected, true)
+  } else if (loss === 'final-ack') {
     const proof = await trace.step('verify_interaction', async () => page('interaction-result'))
     assert.equal(proof.comment_id, 'received')
     expected.state = 'confirmed'
@@ -753,7 +769,7 @@ async function commentRace({ command, execution, worker, guest, send, receiver, 
 }
 
 for (const loss of ['before-click', 'after-click']) await race(loss)
-for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict']) await race(loss, 'comment')
+for (const loss of ['before-click', 'after-click', 'final-ack', 'conflict', 'old-only']) await race(loss, 'comment')
 if (process.argv.includes('--lost-preparation')) {
   for (const kind of ['publish', 'comment']) await race('stop-preparation', kind)
 }

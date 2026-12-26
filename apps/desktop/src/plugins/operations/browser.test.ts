@@ -93,6 +93,43 @@ it.each([true, false])('checks a comment without sending again, recorded submiss
   expect(vi.mocked(api).mock.calls.every(([path]) => path === '/policy')).toBe(true)
 })
 
+it('stops a read-only check at the known old number instead of accepting a later numberless rendering', async () => {
+  const { guest, api } = fixture()
+
+  const payload = {
+    kind: 'comment',
+    account_id: 'me',
+    target: 'note:one',
+    text: '谢谢分享',
+    policy_version: 3,
+    comment_baseline: { target: 'note:one', ids: ['old'], after_submit: true }
+  }
+
+  const prior = { account_id: 'me', note_id: 'one', comment_id: 'old' }
+  let reads = 0
+  vi.mocked(guest.executeJavaScript).mockImplementation(async code => {
+    const request = requestFromScript(code)
+
+    if (request === 'xiaohongshu') {
+      return { state: 'logged_in', account_id: 'me' }
+    }
+
+    if (request.operation === 'interaction-result') {
+      reads++
+
+      return reads === 1
+        ? { state: 'unknown', preexisting_comment: prior }
+        : { state: 'confirmed', matched_text: payload.text }
+    }
+
+    return { ready: true, opened: payload.target }
+  })
+  const result = await executeBrowser({ ...command, kind: 'verify', payload }, guest, api)
+  expect(result).toMatchObject({ state: 'unknown', preexisting_comment: prior })
+  expect(reads).toBe(1)
+  expect(vi.mocked(api).mock.calls.every(([path]) => path === '/policy')).toBe(true)
+})
+
 it('samples a verified publication through a bound read without ever entering submission', async () => {
   vi.useFakeTimers()
   const { guest } = fixture()

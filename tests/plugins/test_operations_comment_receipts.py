@@ -311,6 +311,68 @@ def test_account_and_text_confirm_without_comment_number(claimed, readback):
         assert not db.execute("SELECT 1 FROM commands WHERE state IN ('running','queued')").fetchone()
 
 
+def test_old_number_is_evidence_to_wait_never_a_new_receipt(claimed):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    record(store, command, "started")
+    ack(store, command, {"state": "unknown", "submitted": True})
+    check = poll(store)["command"]
+    assert check["kind"] == "verify" and check["payload"]["comment_baseline"]["after_submit"]
+    prior = dict(account_id="me", note_id=NOTE, comment_id="old")
+    old = dict(state="unknown", preexisting_comment=prior)
+    for invalid in (dict(prior, comment_id="new"), dict(prior, note_id="another"),
+                    dict(prior, account_id="other"), dict(prior, text="irrelevant")):
+        with pytest.raises(ValueError):
+            store.acknowledge(check["id"], "web", dict(old, preexisting_comment=invalid))
+    with pytest.raises(ValueError):
+        store.acknowledge(check["id"], "web", dict(PROOF, matched_text=command["payload"]["text"],
+                                                   preexisting_comment=prior))
+    store.acknowledge(check["id"], "web", old)
+    fresh = Workspaces().store()
+    detail = action_details.detail(fresh, identity)
+    assert detail["state"] == "unknown" and detail["can_check_comment"]
+    assert "发送前" in detail["issue"]["help"] and "old" in detail["issue"]["help"]
+    assert detail["tracking"]["state"] == "needs_attention"
+    review_queue.request_check(fresh, identity)
+    again = poll(fresh)["command"]
+    assert again["kind"] == "verify" and "write_attempt" not in again
+    fresh.acknowledge(again["id"], "web", dict(PROOF, matched_text=command["payload"]["text"]))
+    settled = action_details.detail(fresh, identity)
+    assert settled["state"] == "confirmed" and not settled["tracking"].get("preexisting_id")
+    with fresh.connection() as db:
+        assert db.execute("SELECT count(*) FROM write_permits").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM commands WHERE kind='interact'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("lost", ["ack", "step"])
+def test_old_number_blocks_weak_followup_across_restart_without_replaying(claimed, lost):
+    store, identity, command = claimed
+    grant(store, command, comment_baseline=BASELINE)
+    record(store, command, "started")
+    prior = dict(account_id="me", note_id=NOTE, comment_id="old")
+    first = dict(state="unknown", preexisting_comment=prior)
+    if lost == "ack":
+        record(store, command, "failed", result=first)
+        ack(store, command, dict(state="unknown", submitted=True))
+    else:
+        ack(store, command, first)
+    fresh = Workspaces().store()
+    check = poll(fresh)["command"]
+    assert check["kind"] == "verify" and check["payload"]["comment_baseline"]["preexisting_id"] == "old"
+    weak = {**PROOF, "matched_text": command["payload"]["text"]}
+    del weak["comment_id"]
+    fresh.acknowledge(check["id"], "web", weak)
+    detail = action_details.detail(fresh, identity)
+    assert detail["state"] == "unknown" and detail["tracking"]["reason"] == "preexisting_comment"
+    assert "old" in detail["issue"]["help"]
+    with pytest.raises(ValueError):
+        ack(fresh, command, weak)
+    ack(fresh, command, PROOF)
+    settled = action_details.detail(fresh, identity)
+    assert settled["state"] == "confirmed" and settled["tracking"]["reason"] == "confirmed"
+    assert not settled["tracking"].get("preexisting_id")
+
+
 def test_read_only_comment_match_stays_pending_until_human_or_original_receipt(claimed):
     store, identity, command = claimed
     check = check_after_disconnect(store, command)

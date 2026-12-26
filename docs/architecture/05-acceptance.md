@@ -143,6 +143,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [桌面回归](../../apps/desktop/src/plugins/operations/debug/action-blocker.test.tsx)核对调试批次与事件的业务和主题一致时才可跳转，旧记录、异常编号和其他主题均不提供原评论链接。
 
+[页面检查](../../apps/desktop/src/plugins/operations/comment-dom.test.ts)覆盖第 11 条评论与长度超过 300 个字符的同文评论。可见全文仅在当前页面比较，模型输入仍按原上限截取。[回执核对](../../tests/plugins/test_operations_comment_receipts.py)在原命令已见匹配旧编号时拒绝用无编号文字判成功。重启、迟到回执和原页面记录丢失均以原许可为界。有效新编号能结清原动作，清除当前待核对提示，不再发送。
+
 ## 公开稿件的来源版本
 
 - [后台回归](../../tests/plugins/test_operations_publication_sources.py)使用临时业务、实际来源与本地图片。检查同文转私有、撤回、调试数据、跨主题、正文不完整、视觉审核途中改文，以及拿到命令后来源失效。失效后不应新增写许可或提交记录。历史稿件增加引用时同时核对保留和新增的版本。

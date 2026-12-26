@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS comment_checks(
  checking INTEGER, proof TEXT);
 CREATE TRIGGER IF NOT EXISTS comment_checks_delete AFTER DELETE ON commands BEGIN
  DELETE FROM comment_checks WHERE command_id=OLD.id; END;
+CREATE TABLE IF NOT EXISTS comment_prior_matches(command_id TEXT PRIMARY KEY, comment_id TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS comment_prior_delete AFTER DELETE ON commands BEGIN
+ DELETE FROM comment_prior_matches WHERE command_id=OLD.id; END;
 """
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,80}")
 INVALID = "评论回执与原账号、笔记或提交前记录不符，请人工核对"
@@ -49,7 +52,9 @@ def _reference(row, result):
     return comment
 
 
-def _confirmed(row, result):
+def _confirmed(row, result, *, readback=False):
+    if "preexisting_comment" in result:
+        raise ValueError(INVALID)
     comment = _reference(row, result)
     url = result.get("url")
     if (result.get("state") != "confirmed" or not isinstance(url, str)
@@ -60,6 +65,12 @@ def _confirmed(row, result):
             or parsed.path not in {f"/{kind}/{row['note']}{suffix}"
                                    for kind in ("search_result", "explore") for suffix in ("", "/")}):
         raise ValueError(INVALID)
+    if not comment and row["preexisting_id"]:
+        # A later layout without numbers cannot distinguish this attempt from
+        # the already observed text. Preserve the hold even for older clients.
+        if readback:
+            return None
+        raise ValueError(INVALID)
     return {"state": "confirmed", "note_id": row["note"], "account_id": row["principal"],
             **({"comment_id": comment} if comment else {}),
             **({"matched_text": result["matched_text"]} if "matched_text" in result else {}),
@@ -69,18 +80,33 @@ def _confirmed(row, result):
 
 def _check(db, command):
     return db.execute("""SELECT c.*,a.principal,m.action_id,m.worker,m.result,d.command_id IS NOT NULL AS disputed,
-        json_extract(m.payload,'$.text') AS expected_text
+        json_extract(m.payload,'$.text') AS expected_text, prior.comment_id AS preexisting_id
         FROM comment_checks c JOIN commands m ON m.id=c.command_id
         LEFT JOIN comment_conflicts d ON d.command_id=c.command_id
+        LEFT JOIN comment_prior_matches prior ON prior.command_id=c.command_id
         JOIN write_attempts a ON a.id=c.attempt AND a.command_id=c.command_id
         JOIN write_permits p ON p.attempt=a.id AND p.operation='comment.create'
         WHERE c.command_id=?""", (command,)).fetchone()
+
+
+def _remember_prior(db, row, result):
+    previous = result.get("preexisting_comment")
+    if (not row or result.get("state") != "unknown" or result.get("error") or result.get("error_code")
+            or "comment_candidate" in result or "matched_text" in result or "comment_id" in result
+            or not isinstance(previous, dict) or set(previous) != {"account_id", "note_id", "comment_id"}
+            or previous["account_id"] != row["principal"] or previous["note_id"] != row["note"]
+            or previous["comment_id"] not in json.loads(row["seen"])):
+        raise ValueError(INVALID)
+    db.execute("INSERT OR IGNORE INTO comment_prior_matches VALUES (?,?)", (row["command_id"], previous["comment_id"]))
+    return row["preexisting_id"] or previous["comment_id"]
 
 
 def guard(store, db, attempt, armed, result):
     if not armed and result["state"] in ("confirmed", "published", "submitted"):
         raise ValueError("尚未取得评论许可，不能登记成功")
     row = _check(db, attempt["command_id"])
+    if "preexisting_comment" in result:
+        _remember_prior(db, row, result)
     if not row:
         return result
     if result["state"] in ("confirmed", "published"):
@@ -110,37 +136,56 @@ def baseline(db, action):
     if not row:
         return None
     snapshot = {"target": "note:" + row["note"], "ids": json.loads(row["seen"])}
+    if row["preexisting_id"]:
+        snapshot["preexisting_id"] = row["preexisting_id"]
     if row["checking"] is not None:
         snapshot["after_submit"] = True
     return snapshot
 
 
-def review(db, action, tracking, result, at):
-    """Only a read following the original submission can complete an account/text match."""
-    from ..review_queue import save
+def _readback(row, result):
     if result.get("state") == "confirmed":
-        row = _bound(db, action)
         if (not row or row["checking"] is None or "matched_text" not in result
                 or result.get("error") or result.get("error_code")):
             raise ValueError(INVALID)
-        proof = _confirmed(row, result)
-        proof.update(verified_at=at, verified_by="page")
-        db.execute("UPDATE actions SET state='confirmed',result=? WHERE id=?", (json.dumps(proof), action["id"]))
-        save(db, action["id"], {**tracking, "state": "done", "next_check_at": None, "command_id": None,
-                                "attempts": tracking.get("attempts", 0) + 1, "checked_at": at, "reason": "confirmed"})
-        return
+        return _confirmed(row, result, readback=True)
     if result.get("state") in {"published", "submitted"}:
         raise ValueError("只读检查不能确认评论发送成功")
+    return None
+
+
+def _resolved(tracking):
+    # Earlier observations remain on their commands. Only current, actionable
+    # evidence belongs in the review projection after a fresh proof arrives.
+    current = {k: v for k, v in tracking.items() if k not in ("preexisting_id", "comment_candidate")}
+    return {**current, "state": "done", "command_id": None, "next_check_at": None, "reason": "confirmed"}
+
+
+def review(db, action, tracking, result, at):
+    """Only a read following the original submission can complete an account/text match."""
+    from ..review_queue import save
+    row = _bound(db, action)
+    previous = row["preexisting_id"] if row else None
+    if "preexisting_comment" in result:
+        previous = _remember_prior(db, row, result)
+    proof = _readback(row, result)
+    if proof:
+        proof.update(verified_at=at, verified_by="page")
+        db.execute("UPDATE actions SET state='confirmed',result=? WHERE id=?", (json.dumps(proof), action["id"]))
+        save(db, action["id"], {**_resolved(tracking), "attempts": tracking.get("attempts", 0) + 1,
+                                "checked_at": at})
+        return
     candidate = result.get("comment_candidate")
     if candidate is not None:
-        row = _bound(db, action)
         if (not row or result.get("state") != "unknown" or result.get("error") or result.get("error_code")
                 or not isinstance(candidate, dict) or set(candidate) != {"account_id", "note_id", "comment_id"}):
             raise ValueError(INVALID)
         _reference(row, candidate)
+    reason = "preexisting_comment" if previous else "unconfirmed"
     save(db, action["id"], {**tracking, "state": "needs_attention", "next_check_at": None, "command_id": None,
-                            "comment_candidate": candidate, "attempts": tracking.get("attempts", 0) + 1,
-                            "checked_at": at, "reason": "comment_candidate" if candidate else "unconfirmed"})
+                            "comment_candidate": candidate, "preexisting_id": previous,
+                            "attempts": tracking.get("attempts", 0) + 1,
+                            "checked_at": at, "reason": "comment_candidate" if candidate else reason})
 
 
 def _current_action(db, command, *, expired=False):
@@ -162,7 +207,7 @@ def _finish_tracking(db, action):
     if tracking:
         db.execute("UPDATE commands SET state='cancelled' WHERE kind='verify' AND id=? AND state='queued'",
                    (tracking.get("command_id"),))
-        save(db, action, {**tracking, "command_id": None, "state": "done", "next_check_at": None})
+        save(db, action, _resolved(tracking))
 
 
 def recover(db, identity, worker, result):
@@ -224,6 +269,10 @@ def observe(store, db, command, data, body):
         if row["checking"] is not None:
             raise ValueError(STALE)
         db.execute("UPDATE comment_checks SET checking=? WHERE attempt=?", (data["sequence"], row["attempt"]))
+    elif data["phase"] == "failed" and isinstance(body.get("result"), dict) and "preexisting_comment" in body["result"]:
+        if data["sequence"] != row["checking"]:
+            raise ValueError(STALE)
+        _remember_prior(db, row, body["result"])
     elif data["phase"] == "completed":
         if data["sequence"] != row["checking"] or not isinstance(body.get("result"), dict):
             raise ValueError(STALE)
