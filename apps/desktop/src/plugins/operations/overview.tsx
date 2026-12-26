@@ -9,9 +9,9 @@ import {
   useValue
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
-import { CoffeeDemo } from './coffee-demo'
 import { useSearchParams } from 'react-router'
 
+import { CoffeeDemo } from './coffee-demo'
 import { DailyReportPage } from './daily-report-page'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { type OverviewData, useOverview } from './overview-data'
@@ -29,11 +29,13 @@ export function OverviewPage({ ctx }: { ctx: PluginContext }) {
   const [params] = useSearchParams()
 
   const [demo,setDemo]=useState(false)
-  if (demo) return <main className="h-full overflow-auto"><CoffeeDemo close={()=>setDemo(false)} /></main>
+
+  if (demo) {return <main className="h-full overflow-auto"><CoffeeDemo close={()=>setDemo(false)} /></main>}
+
   return <WorkspacePage ctx={ctx} owner={owner}>{scoped => (
     params.get('tab') === 'reports'
       ? <DailyReportPage ctx={scoped} initialRecord={params.get('record') || ''} key={params.get('record') || ''} />
-      : <OwnedOverview startDemo={()=>setDemo(true)} key={JSON.stringify([owner,params.get('business_id'),params.get('topic_id')])} ctx={scoped} owner={owner} showSummary={params.get('section') === 'workspace-summary'} workspaceCtx={ctx} />
+      : <OwnedOverview ctx={scoped} key={JSON.stringify([owner,params.get('business_id'),params.get('topic_id')])} owner={owner} showSummary={params.get('section') === 'workspace-summary'} startDemo={()=>setDemo(true)} workspaceCtx={ctx} />
   )}</WorkspacePage>
 }
 
@@ -55,6 +57,7 @@ export function OwnedOverview({
   const workspace = workspaces[ownerKey(owner)]
 
   const stopped = workspace?.catalog?.last_stop
+
   const selectedAccount = workspace?.catalog?.businesses.find(
     business => business.id === workspace.selected?.business_id
   )?.account
@@ -72,7 +75,7 @@ export function OwnedOverview({
             </Badge>
           </div>
           <div className="flex items-center gap-1">
-            {startDemo && <Button variant="outline" onClick={startDemo}>体验咖啡店演示</Button>}
+            {startDemo && <Button onClick={startDemo} variant="outline">体验咖啡店演示</Button>}
             <Button aria-label="刷新" onClick={retry} size="icon-sm" variant="ghost">
               <Codicon name="refresh" />
             </Button>
@@ -168,7 +171,28 @@ function OverviewContent({
 
 function reportLink(data: OverviewData) {
   const path = data.report ? routes.reports + '&record=' + encodeURIComponent(data.report.id) : routes.reports
+
   return data.scope ? scopePath(path, data.scope) : path
+}
+
+const modelRoles: Record<string, string> = {
+  research: '信息采集', decision: '运营决策', topics: '选题策划', content: '内容写作',
+  comment: '主动评论', learn: '专项学习', industry_public: '公开行业研读', industry_internal: '内部行业研读',
+  image: '图片生成', cover: '封面设计与审核', other: '其他或未标注'
+}
+
+function ModelActivity({ activity }: { activity: OverviewData['model_activity'] }) {
+  if (!activity || !Object.keys(activity.roles).length) {return null}
+
+  return <details className="text-xs text-muted-foreground">
+    <summary className="cursor-pointer font-medium text-foreground">今日模型调用明细</summary>
+    <ul className="my-2 flex flex-wrap gap-2">
+      {Object.entries(activity.roles).map(([role, count]) =>
+        <li className="rounded bg-muted/40 px-2 py-1" key={role}>{modelRoles[role] ?? modelRoles.other} · {count} 次</li>)}
+    </ul>
+    <p>其中追加请求 {activity.followups} 次，不占日常额度 {activity.exempt} 次。两项可能重叠，服务商仍可能收费。</p>
+    <p>统计本主题当日记录的调用尝试，包含图片生成。旧记录未标注的用途归入其他。</p>
+  </details>
 }
 
 function Metrics({ data }: { data: OverviewData }) {
@@ -208,6 +232,7 @@ function Metrics({ data }: { data: OverviewData }) {
         <Codicon name="check" />
         来源正文已取得 {data.counts.sources_read} 条
       </p>
+      <ModelActivity activity={data.model_activity} />
     </section>
   )
 }

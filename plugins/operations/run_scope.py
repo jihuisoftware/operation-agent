@@ -46,18 +46,56 @@ class ReportScope:
         return [row for row in self.store.objects(kind, self.day) if belongs(row, self.batch, self.run_ids)]
 
 
-def call_count(events):
-    counts = {}
-    followups = 0
+CALL_KINDS = ("model_call", "agent_followups", "usage", "image_call", "image_usage")
+
+
+def _activity(records):
+    from collections import Counter
+    from .agent_tools import ROLES
+
+    roles = Counter()
+    balance = Counter()
+    exempt = followups = 0
+    for kind, run, role, count, free in records:
+        family = "image" if kind.startswith("image_") else "other"
+        if kind.endswith("usage"):
+            balance[run, family] += 1
+            continue
+        if kind == "agent_followups":
+            followups += count
+        else:
+            balance[run, family] -= 1
+            count = 1
+        known = isinstance(role, str) and (role in ROLES or role == "cover")
+        roles[role if known else family] += count
+        if free:
+            exempt += count
+    # Legacy callers sometimes wrote a usage receipt only. Never offset it
+    # against a failed request from a different run or a different model family.
+    for (_, family), excess in balance.items():
+        if excess > 0:
+            roles[family] += excess
+    return {"roles": dict(roles), "followups": followups, "exempt": exempt}
+
+
+def daily_activity(db, day):
+    # Keep the overview projection small. No prompts, usage payloads or costs.
+    rows = db.execute("""SELECT e.kind,json_extract(e.data,'$.run_id'),json_extract(e.data,'$.role'),
+                     json_extract(e.data,'$.count'),json_extract(e.data,'$.quota_exempt')
+                 FROM events e LEFT JOIN runs r
+                   ON e.kind IN ('image_call','image_usage') AND r.id=json_extract(e.data,'$.run_id')
+                 WHERE e.kind IN (SELECT value FROM json_each(?))
+                   AND coalesce(r.day,json_extract(e.data,'$.day'))=?""", (json.dumps(CALL_KINDS), day))
+    return _activity(rows)
+
+
+def _calls(events):
     for event in events:
-        if event['kind'] == 'agent_followups':
-            followups += json.loads(event['data'])['count']
+        if event["kind"] not in CALL_KINDS:
             continue
-        families = {'model_call': 'model', 'usage': 'model', 'image_call': 'image', 'image_usage': 'image'}
-        if event['kind'] not in families:
-            continue
-        run = json.loads(event['data']).get('run_id')
-        group = counts.setdefault((run, families[event['kind']]), {'model_call': 0, 'usage': 0})
-        group['usage' if event['kind'].endswith('usage') else 'model_call'] += 1
-    # Failed attempts have no receipt; receipt-only callers still count in their own run.
-    return followups + sum(max(group.values()) for group in counts.values())
+        data = json.loads(event["data"])
+        yield event["kind"], data.get("run_id"), data.get("role"), data.get("count"), data.get("quota_exempt")
+
+
+def call_count(events):
+    return sum(_activity(_calls(events))["roles"].values())

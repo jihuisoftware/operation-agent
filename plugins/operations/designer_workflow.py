@@ -28,7 +28,7 @@ def model_step(store, job, phase, brief, image=None):
     from .usage_context import begin
     policy = store.policy()[1]
     day = local_day(policy)
-    budget = reserve_call(store, policy, day, manual=not job['automatic'])
+    budget = reserve_call(store, policy, day, manual=not job['automatic'], role="cover")
     context = response = None
     state = 'failed'
     try:

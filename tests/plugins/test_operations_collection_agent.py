@@ -181,7 +181,16 @@ def test_only_research_can_run_with_exhausted_model_quotas(tmp_path, monkeypatch
     store.finish_run(run, "completed")
     assert result["agent_calls"] == 3 and result["agent_rounds"] == 2
     assert result["qualified"] == 2 and len(reads) == 2
+    from plugins.operations.overview import overview
+    view = overview(store)
+    assert view["counts"]["model_calls"] == 3
+    assert view["model_activity"] == {"roles": {"research": 3}, "followups": 2, "exempt": 3}
     with store.connection() as db:
+        events = [json.loads(row[0]) for row in db.execute(
+            "SELECT data FROM events WHERE kind IN ('model_call','agent_followups','usage') ORDER BY id")]
+        assert len(events) == 3 and len({event["budget_id"] for event in events}) == 1
+        assert {event["run_id"] for event in events} == {run}
+        assert {event["role"] for event in events} == {"research"}
         row = db.execute("SELECT exempt,tokens FROM model_budget_usage").fetchone()
         assert row["exempt"] and row["tokens"] > 0
     with pytest.raises(TokenBudgetReached):

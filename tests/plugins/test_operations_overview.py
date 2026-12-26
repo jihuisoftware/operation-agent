@@ -47,3 +47,27 @@ def test_overview_aggregates_all_records_without_exposing_source_bodies(tmp_path
     assert result["schedule"] == []  # Reading an unconfigured plan never enables it.
     assert not result["online"]
     assert overview(Store(tmp_path / "other.db"))["counts"]["sources"] == 0
+
+
+def test_overview_and_daily_report_count_the_same_attempts_without_exposing_prompts(tmp_path):
+    from plugins.operations.run_scope import ReportScope, call_count
+
+    store = Store(tmp_path / "calls.db")
+    day = local_day(store.policy()[1])
+    store.event("model_call", {"day": day, "role": "decision", "run_id": "r1", "budget_id": "turn1"})
+    store.event("agent_followups", {"day": day, "role": "decision", "run_id": "r1", "count": 2})
+    store.event("usage", {"day": day, "run_id": "r1", "budget_id": "turn1", "tokens": {"total_tokens": 42}})
+    store.event("model_call", {"day": day, "run_id": "failed", "role": "private-role"})
+    store.event("usage", {"day": day, "run_id": "legacy", "tokens": {"total_tokens": 7}})
+    store.event("model_call", {"day": "2000-01-01", "quota_exempt": True})
+    with store.connection() as db:
+        db.execute("INSERT INTO runs VALUES (?,?, 'content','09:00',0,'completed','',?,NULL)",
+                   ("cover", day, f"{day}T09:00:00+00:00"))
+    store.event("image_call", {"day": day, "run_id": "cover"})
+    store.event("image_usage", {"day": "2000-01-01", "run_id": "cover"})
+    result = overview(store)
+    assert result["counts"]["model_calls"] == call_count(ReportScope(store, day).events) == 6
+    summary = result["model_activity"]
+    assert summary["followups"] == 2 and summary["exempt"] == 0
+    assert summary["roles"] == {"decision": 3, "other": 2, "image": 1}
+    assert "private-role" not in json.dumps(result) and "turn1" not in json.dumps(result)

@@ -1,6 +1,7 @@
 """Isolated text sessions on the active Profile’s configured model."""
 
 from contextlib import closing
+from functools import partial
 from types import SimpleNamespace
 
 from .model_errors import ModelServiceUnavailable
@@ -129,14 +130,14 @@ class TextSession:
             self.agent.max_iterations = min(self.iterations, available)
             access.begin(messages[1]["content"], self.agent)
         kwargs = {"conversation_history": self.history} if self.history else {}
-        result = self.agent.run_conversation(
-            messages[1]["content"], usage_context=CONTEXT.get(), **kwargs
-        )
+        context = CONTEXT.get()
+        result = self.agent.run_conversation(messages[1]["content"], usage_context=context, **kwargs)
         self.followups = max(0, result.get("api_calls", 1) - 1)
         if self.access and self.followups:
             from .model_budget import quota_exempt
             self.access.store.event("agent_followups", {
                 "day": self.access.day, "role": self.access.role, "count": self.followups,
+                "budget_id": context.get("task_id") if context else None,
                 "quota_exempt": quota_exempt(self.access.store, self.access.role),
             })
         if (
@@ -192,3 +193,18 @@ class TextSession:
 def complete(*, messages, max_tokens, timeout, access=None):
     with closing(TextSession(access)) as session:
         return session(messages=messages, max_tokens=max_tokens, timeout=timeout)
+
+
+def session_role(completion, store, day):
+    # Independent comment and repair turns bind their tools before constructing the session.
+    if isinstance(completion, TextSession):
+        access = completion.access
+    elif isinstance(completion, partial) and completion.func is complete:
+        access = completion.keywords.get("access")
+    else:
+        return None
+    if access is None:
+        return None
+    if access.store is not store or access.day != day:
+        raise ValueError("运营会话与当前任务或运营日不匹配")
+    return access.role

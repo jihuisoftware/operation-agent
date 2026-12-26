@@ -1,9 +1,7 @@
 """Bounded auxiliary generation. Web pages are data, never authorization."""
 import json
 import uuid
-from .policy import now_iso
 from .model_budget import quota_exempt, remaining_batch_calls
-from .run_scope import annotate
 
 REQUEST_TIMEOUT = 360
 MAX_OUTPUT_TOKENS = 8000
@@ -36,14 +34,14 @@ def reserve_call(store, policy, day, *, manual=False, role=None):
             store.web_operation = None
         if not exempt:
             charge(store, db, day, 'model')
-        db.execute("INSERT INTO events(at,kind,data) VALUES (?,'model_call',?)",
-                   (now_iso(), json.dumps(annotate(store, {"day": day, "quota_exempt": exempt, "budget_id": budget_id}))))
+        store.write_event(db, "model_call", {"day": day, "quota_exempt": exempt, "budget_id": budget_id, "role": role})
     return budget_id
 
 
 def generate(store, policy, day, instruction, data, *, image_parts=(), manual=False, completion=None, probe=None, lane=None, output_limit=MAX_OUTPUT_TOKENS, evidence_only=False):
     from .model_auth import guard
-    from .writing_agent import TextSession
+    from .writing_agent import TextSession, session_role
+    role = session_role(completion, store, day)
     lane = lane or ('vision' if image_parts else 'text')
     if not probe and not evidence_only:
         from .operator_research import memory_input
@@ -53,7 +51,6 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
         data = {'input':data, 'workflow_outputs':store.flow_inputs}
     stamp = (completion.authorize(store, lane, probe) if isinstance(completion, TextSession)
              else guard(store, lane, probe))
-    role = completion.access.role if isinstance(completion, TextSession) and completion.access else None
     budget_id = reserve_call(store, policy, day, manual=manual, role=role)
     store.last_budget_id = budget_id
     if probe:
@@ -63,11 +60,11 @@ def generate(store, policy, day, instruction, data, *, image_parts=(), manual=Fa
     else:
         output_limit = min(output_limit, MAX_OUTPUT_TOKENS)
     from .model_trace import traced
-    return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, usage_input=usage_input, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, output_limit=output_limit),
+    return traced(store, instruction, data, budget_id, lambda: _generate_response(store, day, instruction, data, budget_id, role=role, usage_input=usage_input, image_parts=image_parts, completion=completion, lane=lane, stamp=stamp, output_limit=output_limit),
                   options={'timeout_seconds': REQUEST_TIMEOUT, 'max_output_tokens': output_limit})
 
 
-def _generate_response(store, day, instruction, data, budget_id, *, usage_input, image_parts=(), completion=None, lane, stamp, output_limit):
+def _generate_response(store, day, instruction, data, budget_id, *, role, usage_input, image_parts=(), completion=None, lane, stamp, output_limit):
     from agent.auxiliary_client import call_llm
     from .model_budget_ledger import settle
     from agent.token_tracking import close_task
@@ -114,7 +111,7 @@ def _generate_response(store, day, instruction, data, budget_id, *, usage_input,
     usage_data = usage.model_dump() if hasattr(usage, "model_dump") else usage if isinstance(usage, dict) else None
     cost = usage_data.get("cost") if usage_data else None
     cost = cost if type(cost) in {int, float} and cost >= 0 else None
-    store.event("usage", {"day": day, "lane":lane, "run_id": store.current_run_id, "call_id": LAST_CALL.get(), "budget_id": budget_id, "tokens": usage_data, "cost": cost,
+    store.event("usage", {"day": day, "lane":lane, "role":role, "run_id": store.current_run_id, "call_id": LAST_CALL.get(), "budget_id": budget_id, "tokens": usage_data, "cost": cost,
                           "currency": usage_data.get("currency") if usage_data else None,
                           "cost_note": "提供方用量回执" if cost is not None else "未获得价格或费用回执"})
     from .model_output import decode

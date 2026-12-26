@@ -1,11 +1,30 @@
 """Exercise native tool calls through a real agent with no model or external network."""
 
 import json
+from functools import partial
+
+import pytest
 
 from plugins.operations import content
 from tests.plugins.operations_support import editorial_outline, record_agent_requests
 from tests.plugins.test_operations_content_autorepair import configured
 from tests.plugins.test_operations_content_writer import draft
+
+
+@pytest.mark.parametrize("other_store", [True, False])
+def test_one_shot_turn_rejects_mismatched_owner_or_day_before_reservation(tmp_path, monkeypatch, other_store):
+    from plugins.operations import model, writing_agent
+    from plugins.operations.agent_tools import AgentTools
+    from plugins.operations.store import Store
+
+    store, policy, day = configured(tmp_path, monkeypatch)
+    different = Store(tmp_path / "other.db") if other_store else store
+    tools = AgentTools(different, policy, day if other_store else "2000-01-01", "content")
+    with tools.cleanup, pytest.raises(ValueError, match="当前任务或运营日"):
+        model.generate(store, policy, day, "检查同一次请求", {},
+                       completion=partial(writing_agent.complete, access=tools))
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM events WHERE kind='model_call'").fetchone()
 
 
 def test_writing_reads_only_selected_material_through_real_agent(tmp_path, monkeypatch):
@@ -47,6 +66,9 @@ def test_writing_reads_only_selected_material_through_real_agent(tmp_path, monke
 
     scope = ReportScope(store, day)
     assert call_count(scope.events) == 4
+    from plugins.operations.run_scope import daily_activity
+    with store.connection() as db:
+        assert daily_activity(db, day)["roles"] == {"content": 4}
     assert "调用 4 次，已知 Token 120" in "".join(consumption(scope))
 
 
@@ -85,8 +107,10 @@ def test_comment_agent_can_only_read_its_account_and_candidate(tmp_path, monkeyp
         store, policy, day, "comment", [{"id": "note", "text": "候选"}], account="one"
     )
     assert len(requests) == 3 and result == {"actions": []}
+    from plugins.operations.run_scope import daily_activity
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM actions").fetchone()[0] == 4
+        assert daily_activity(db, day)["roles"] == {"comment": 3}
 
 
 def test_public_industry_can_only_verify_preconfigured_terms_once(tmp_path, monkeypatch):

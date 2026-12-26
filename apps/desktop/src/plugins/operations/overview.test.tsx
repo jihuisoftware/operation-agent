@@ -72,6 +72,19 @@ it('shows ledger outcomes, expandable progress and links to the relevant managem
   expect(rest.mock.calls.filter(([path]) => path === '/overview')).toHaveLength(1)
 })
 
+it('shows the recorded role breakdown, additional calls and exempt portion without suggesting they are free', async () => {
+  const snapshot = { ...data, counts: { ...data.counts, model_calls: 6 },
+    model_activity: { roles: { research: 3, decision: 2, other: 1 }, followups: 3, exempt: 3 } }
+
+  const rest = vi.fn(async (path: string) => path === '/overview' ? snapshot : null)
+  render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+  fireEvent.click(await screen.findByText('今日模型调用明细'))
+  expect(screen.getByText(/信息采集 · 3 次/)).toBeTruthy()
+  expect(screen.getByText(/运营决策 · 2 次/)).toBeTruthy()
+  expect(screen.getByText(/追加请求 3 次/)).toBeTruthy()
+  expect(screen.getByText(/不占日常额度 3 次/).textContent).toContain('收费')
+})
+
 it('opens the exact formal report for the displayed workspace', async () => {
   const report = { id: 'report:2026-11-01', day: data.day, created: data.updated_at, headline: '完成 1 篇新稿' }
   const scope = { business_id: 'b', topic_id: 't' }
@@ -158,6 +171,7 @@ it('opens each attention filter with the scope and operating day of its count', 
   const rest = vi.fn(async () => ({ ...data, scope: { business_id: 'business', topic_id: 'topic' } }))
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
+
   for (const [label, target] of [
     ['结果待核对', '/cron?tab=history&historyView=operations.unverified'],
     ['消息待人工', '/interactions?tab=messages&state=attention'],

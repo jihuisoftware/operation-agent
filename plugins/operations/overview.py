@@ -4,6 +4,7 @@ from .blueprints import timeline
 from .login_status import catalog as login_catalog
 from .policy import local_day, now_iso
 from .publication_status import PLATFORM_PUBLISHED_SQL
+from .run_scope import daily_activity
 from .store_reads import worker_status
 
 
@@ -16,6 +17,8 @@ def overview(store):
     with store.connection() as db:
         db.execute("BEGIN")
         counts = _counts(db, day)
+        activity = daily_activity(db, day)
+        counts["model_calls"] = sum(activity["roles"].values())
         pending = pending_counts(store, db, day)
         runs = [dict(row) for row in db.execute(
             "SELECT id,stage,state,substr(detail,1,600) AS detail,started,ended FROM runs "
@@ -39,6 +42,7 @@ def overview(store):
         "topic": policy["topic"], "goal": policy["goal"], "enabled": policy["enabled"],
         "paused": paused, "online": online, "counts": counts, "pending": pending,
         "runs": runs, "publications": publications, "report": dict(report) if report else None,
+        "model_activity": activity,
         "schedule": sorted(scheduled, key=lambda row: row["next_at"])[:6],
         "analysis": _analysis(store, policy),
         "platforms": login["platforms"], "platform_worker_online": login["worker_online"],
@@ -68,8 +72,6 @@ def _counts(db, day):
             counts["published"] += row["n"]
         elif row["kind"] in {"comment", "reply", "dm", "follow"}:
             counts["interactions"] += row["n"]
-    counts["model_calls"] = db.execute(
-        "SELECT count(*) FROM events WHERE kind='model_call' AND json_extract(data,'$.day')=?", (day,)).fetchone()[0]
     return counts
 
 
