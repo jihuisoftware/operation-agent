@@ -100,12 +100,16 @@ def _sources(db, policy, draft):
     return snapshot(db, policy, draft)
 
 
-def _selection(db, target, body):
-    limits = body["limits"]
+def check_limits(rule, limits):
     if (not isinstance(limits, dict) or set(limits) != {"title", "body"}
-            or (body["rule"]["body"] == "plaintext" and limits["body"] != -1)
+            or (rule["body"] == "plaintext" and limits["body"] != -1)
             or any(type(v) is not int or not -1 <= v <= 2147483647 for v in limits.values())):
         raise ValueError(CHANGED)
+
+
+def _selection(db, target, body):
+    limits = body["limits"]
+    check_limits(body["rule"], limits)
     for display, draft, text, effect in _drafts(db, target):
         if "option" not in display or body["option"] != display["option"]:
             continue

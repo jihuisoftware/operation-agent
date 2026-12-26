@@ -10,6 +10,7 @@ import { backToSources, expired, loadSelection } from './selection'
 import { Shelf } from './shelf'
 import { Exercise, NewExercise } from './studio'
 import { type Catalog, findVersion, type Room, type TrialSource } from './types'
+import { WebsiteGoal } from './website'
 
 interface Props {
   ctx: PluginContext
@@ -27,6 +28,29 @@ export function WritingTraining(props: Props) {
   const key = JSON.stringify([ownerKey(owner), query, props.initialArticle, props.materialSet])
 
   return <Workspace {...props} key={key} path={path} platform={platform} query={query} switchPlatform={setPlatform} />
+}
+
+interface LoadingProps {
+  error: string
+  platform: string
+  materialSet?: string
+  switchPlatform: (id: string) => void
+  reload: () => void
+}
+
+function Loading({ error, platform, materialSet, switchPlatform, reload }: LoadingProps) {
+  if (!error) {return <p className="p-6" role="status">正在打开写作训练室…</p>}
+
+  return (
+    <div className="p-6" role="alert">
+      {error}
+      <Button onClick={reload} size="sm" variant="link">刷新训练室</Button>
+      {platform.startsWith('manual-') && (
+        <Button onClick={() => switchPlatform('xiaohongshu')} size="sm" variant="link">返回小红书训练室</Button>
+      )}
+      {materialSet && <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>}
+    </div>
+  )
 }
 
 function Workspace({
@@ -170,13 +194,8 @@ function Workspace({
   )
 
   if (!data) {
-    return (
-      <div className="p-6" role="status">
-        {error || '正在打开写作训练室…'}
-        {error && retry}
-        {error && materialSet && <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>}
-      </div>
-    )
+    return <Loading error={error} materialSet={materialSet} platform={platform}
+      reload={() => refresh(n => n + 1)} switchPlatform={switchPlatform} />
   }
 
   const target = findVersion(data, selected)
@@ -289,6 +308,7 @@ function Workspace({
       <div className="tr-grid" data-browsing={browsing}>
         <Shelf room={room} />
         <div className="tr-center" hidden={learning} ref={desk}>
+          {data.website && <WebsiteGoal version={target?.row} website={data.website} />}
           <fieldset className="min-w-0" disabled={locked || !data.active}>
             {target ? <Exercise key={target.row.id} {...target} room={room} /> : <NewExercise room={room} />}
           </fieldset>

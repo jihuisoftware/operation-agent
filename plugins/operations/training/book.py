@@ -213,6 +213,9 @@ def catalog(store, platform, selected="", message="", *, selection=None):
         if enabled and expire(data):
             save(db, data, current)
         options = materials.catalog(db, current, platform, policy)
+        if platform.startswith("manual-"):
+            from . import sites
+            options["website"], _ = sites.target(store, db, platform)
         if chosen:
             selections.include(options, chosen)
     available = {item["id"] for item in options["sources"]}

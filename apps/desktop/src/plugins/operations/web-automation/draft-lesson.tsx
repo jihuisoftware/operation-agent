@@ -16,6 +16,7 @@ import type { Api, Guest } from '../types'
 
 import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from './draft-entries'
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
+import { fieldCount, fieldLimit } from './draft-length'
 import { purposes } from './draft-route'
 import { fillDraft, type Preview, previewDraft, uncertain } from './draft-transfer'
 import { current } from './surface'
@@ -60,6 +61,7 @@ interface Receipt {
 interface Page {
   receipt: Receipt
   sample: DraftSample
+  storesLimits: boolean
   generation: number
   version: number
 }
@@ -128,14 +130,6 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
   return { action: 'verify', label: '验证当前空白页' }
 }
 
-function count(units: number, limit: number) {
-  if (limit < 0) {
-    return units + '（上限未知）'
-  }
-
-  return units + '/' + limit + (units > limit ? '（超出 ' + (units - limit) + '）' : '')
-}
-
 interface DraftChoiceProps {
   item: DraftLength
   limits: DraftSample['limits']
@@ -197,7 +191,7 @@ function LengthCheck({ page, busy, run }: ReviewProps) {
               <li className="break-words" key={index}>
                 <strong>{item.title}</strong>
                 <p>
-                  标题 {count(item.title_units, limits.title)} · 正文 {count(item.body_units, limits.body)}
+                  标题 {fieldCount(item.title_units, limits.title)} · 正文 {fieldCount(item.body_units, limits.body)}
                 </p>
                 <DraftChoice item={item} limits={limits} run={run} />
               </li>
@@ -226,6 +220,11 @@ function DraftReview({ page, busy, run }: ReviewProps) {
         <p>
           版本 {state.version} · {description(state.rule, page.sample)} ·{' '}
           {state.blocked ? '已冻结' : '已验证 ' + state.passes + '/2 次'}
+        </p>
+      )}
+      {page.storesLimits && action === 'verify' && !note && (
+        <p className="text-xs text-muted-foreground">
+          本页标题{fieldLimit(page.sample.limits.title)} · 正文{fieldLimit(page.sample.limits.body)}。两次一致的长度限制将用于本站试写。
         </p>
       )}
       {note && <p role="status">{note}</p>}
@@ -338,15 +337,27 @@ interface LessonAccess {
   draft_plaintext?: boolean
   draft_paths?: number
   draft_entries?: number
+  draft_limits?: number
 }
 
-function compatible(rule: DraftRule, lease: LessonAccess) {
+function fieldEvidence(sample: DraftSample, lease: LessonAccess, prior?: Page) {
+  const { rule } = sample
+
   if (rule.intent && lease.draft_paths !== 1) {
     throw Error('当前后台不支持学习新建路径，请更新后重新示范。')
   }
 
   if (rule.body === 'plaintext' && lease.draft_plaintext !== true) {
     throw Error('当前后台不支持纯文本编辑区，请更新后重新示范。')
+  }
+
+  return {
+    generation: lease.generation,
+    principal: sample.principal,
+    sample: sample.sample,
+    rule,
+    ...(lease.draft_limits === 1 ? { field_limits: sample.limits } : {}),
+    ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
   }
 }
 
@@ -465,20 +476,11 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const sample = await inspectDraft(guest, origin, site)
       check()
 
-      compatible(sample.rule, lease)
-
       const prior = action === 'inspect' ? undefined : page
 
       requireSamePage(prior, generation, version, sample)
 
-      const payload = {
-        ...binding,
-        generation,
-        principal: sample.principal,
-        sample: sample.sample,
-        rule: sample.rule,
-        ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
-      }
+      const payload = { ...binding, ...fieldEvidence(sample, lease, prior) }
 
       if (typeof action !== 'string' && prior) {
         const context = { api, guest, check, origin, site, sample, payload }
@@ -501,7 +503,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
 
       check()
-      setPage({ sample, generation, version, receipt })
+      setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1 })
     } catch (reason) {
       if (sequence.current.id === id) {
         setError(reason instanceof Error ? reason.message : '结果未确认，请重新识别')

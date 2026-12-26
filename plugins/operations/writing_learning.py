@@ -169,6 +169,9 @@ def generate(store, body):
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')
         with store.connection() as db:
             prefs.checked(store, db, platform, version, policy, body)
+            if platform.startswith("manual-"):
+                from .training import sites
+                sites.adapt(data, sites.target(store, db, platform)[0])
         result = model.generate(store, policy, day, instruction + task, data, manual=True, evidence_only=True, output_limit=1800)
         with store.connection() as db:
             prefs.checked(store, db, platform, version, policy, body)

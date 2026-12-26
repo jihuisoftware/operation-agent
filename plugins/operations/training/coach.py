@@ -21,6 +21,7 @@ PROMPT = (
     '格式 {"summary":"本轮学习结论，限160字","signals":["口语"],'
     '"versions":[{"title":"标题","body":"正文","check":"对照要求的自查和仍缺的依据，限160字"}]}。'
     "按要求的篇数输出。小红书标题不超过20字，正文不超过900字。"
+    "自定义网站按写作目标的用途和已知上限写纯文字。长度按 UTF-16 计算，未提供的上限保持未知。"
 )
 
 
@@ -114,11 +115,15 @@ def prompt(db, store, data, current, policy, platform, job, context):
     if not exam:
         rows = writing_style.article_rows(db, current)
         context["article_scores"] = article_scores.evidence(current, rows, scene, job["seed"])[:5]
-    return {**context, "计划": model_inputs.policy(policy), "writing_skill": prefs.instructions(skill),
+    data = {**context, "计划": model_inputs.policy(policy), "writing_skill": prefs.instructions(skill),
             "训练记忆": rules, "模式": job["mode"], "专项": job["focus"], "生成篇数": job["count"],
             "任务": job["seed"] or "按当前主题自主选择新题", "可选写法": memory.RULES,
             "资料": [{"标题": s["title"], "正文节选": s["text"], "采集日": s["day"],
                     "发布时间": s["published_at"], "已截取": s["shortened"]} for s in sources]}
+    if platform.startswith("manual-"):
+        from . import sites
+        sites.adapt(data, sites.target(store, db, platform)[0])
+    return data
 
 
 def run(store, policy, context):

@@ -32,6 +32,15 @@ WHEN OLD.held IS NOT NEW.held OR OLD.conflict IS NOT NEW.conflict BEGIN
     INSERT INTO agent_revisions VALUES ('login', NEW.id, 1)
     ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
 END;
+CREATE TRIGGER IF NOT EXISTS manual_site_login BEFORE INSERT ON account_logins
+WHEN NEW.platform GLOB 'manual-*' AND NOT EXISTS(
+    SELECT 1 FROM account_logins WHERE account_id=NEW.account_id AND platform=NEW.platform
+    AND json_extract(record,'$.state') IS json_extract(NEW.record,'$.state')
+    AND json_extract(record,'$.account_id') IS json_extract(NEW.record,'$.account_id')
+) BEGIN
+    INSERT INTO agent_revisions VALUES ('manual_login', NEW.account_id||':'||NEW.platform, 1)
+    ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
+END;
 CREATE TRIGGER IF NOT EXISTS web_takeover_start AFTER UPDATE OF held ON accounts
 WHEN OLD.held=0 AND NEW.held=1 BEGIN
     INSERT INTO agent_revisions VALUES ('web_takeover', NEW.id, 1)

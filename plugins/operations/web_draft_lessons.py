@@ -45,7 +45,10 @@ def _keys(action):
 
 def _validate(body):
     action = body.get("action")
-    if (set(body) != _keys(action)
+    keys = _keys(action)
+    if action != "entries" and "field_limits" in body:
+        keys = keys | {"field_limits"}
+    if (set(body) != keys
             or body["local"] is not True or type(body["generation"]) is not int or type(body["version"]) is not int
             or not isinstance(body["worker"], str) or not body["worker"]
             or not isinstance(body["site"], str) or not re.fullmatch(r"manual-[a-f0-9]{32}", body["site"])
@@ -54,11 +57,19 @@ def _validate(body):
         raise ValueError("仅支持已添加网站的空白草稿字段教学")
     if action == "entries":
         return
+    _validate_rule(body)
+
+
+def _validate_rule(body):
     rule = body["rule"]
     if (not isinstance(rule, dict) or not _route(rule)
             or rule["title"] not in ("title", "headline")
             or rule["body"] not in ("body", "content", "plaintext") or rule["order"] not in ("title-first", "body-first")):
         raise ValueError("不支持此草稿版式")
+    if "field_limits" in body:
+        web_draft_transfer.check_limits(rule, body["field_limits"])
+        if "limits" in body and body["limits"] != body["field_limits"]:
+            raise ValueError(STALE)
 
 
 def _scope(store, db, body):
@@ -83,7 +94,10 @@ def _scope(store, db, body):
 
 def _review(body, stamp, state, issued):
     from .web_automation import digest
-    return digest([stamp, state, issued, {key: body[key] for key in FIELDS - {"action"}}])
+    fields = {key: body[key] for key in FIELDS - {"action"}}
+    if "field_limits" in body:
+        fields["field_limits"] = body["field_limits"]
+    return digest([stamp, state, issued, fields])
 
 
 def _replace(state, rule, sample):
@@ -112,7 +126,20 @@ def _change(state, body):
         return {**state, "blocked": True}
     if sample in state["samples"] or state["passes"] >= 2:
         raise ValueError("请另开一份空白草稿验证，同一页面不能重复计数")
-    return {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
+    return _verified(state, sample, body.get("field_limits", {}))
+
+
+def _verified(state, sample, limits):
+    # A teaching page is not an independent observation. A missing or inconsistent
+    # limit stays unknown, including when a pre-upgrade client verified one sample.
+    result = {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
+    if not state["passes"]:
+        result["first_limits"] = limits
+    else:
+        first = result.pop("first_limits", {})
+        result["limits"] = {k: limits[k] if k in limits and first.get(k) == limits[k] else -1
+                            for k in ("title", "body")}
+    return result
 
 
 def _matches(state, rule):

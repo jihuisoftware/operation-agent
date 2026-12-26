@@ -148,16 +148,23 @@ def instructions(skill):
 def platforms(store, db):
     names = dict(PLATFORM_NAMES)
     if store.workspace:
+        from .training import sites
+        names.update(sites.available(store, db))
         for row in db.execute("SELECT data FROM directory.resources WHERE kind='candidate' AND business_id=? "
                               "AND json_extract(data,'$.topic_id')=?",
                               (store.scope['business_id'], store.scope['id'])):
             item = json.loads(row[0])
-            names.setdefault(item['platform'], item['name'])
+            if not item["platform"].startswith("manual-"):
+                names.setdefault(item['platform'], item['name'])
     return names
 
 
 def checked(store, db, platform, version, policy, body=None):
     names = platforms(store, db)
+    from .training import sites
+    website = isinstance(platform, str) and platform.startswith("manual-")
+    if website and platform not in names:
+        raise DraftConflict(sites.STALE)
     if not isinstance(platform, str) or platform not in names:
         raise ValueError('请选择当前主题的平台')
     if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
@@ -167,6 +174,9 @@ def checked(store, db, platform, version, policy, body=None):
     generation = revision(db, 'binding', store.scope['business_id']) if store.workspace else 0
     stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current.get('scores'), current['shared'], version,
                      (store.scope or {}).get('run_epoch'), generation)
+    if website:
+        _, binding_stamp = sites.target(store, db, platform)
+        stamp = identity(stamp, binding_stamp)
     if body is not None and (stamp != body.get('stamp') or not active(store, db)):
         raise DraftConflict('账号、主题或偏好已变化，请刷新后重试')
     return current, names, stamp

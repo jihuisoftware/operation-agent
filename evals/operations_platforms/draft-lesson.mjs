@@ -198,8 +198,16 @@ try {
   await clean()
   for (let pass = 1; pass <= 2; pass++) {
     await open(draftPath)
+    await expect(panel.getByText(/两次一致的长度限制/)).toContainText('标题上限 2')
     await click('验证当前空白页')
     await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
+    const target = await service.send({draftLesson:'trainingTarget'})
+    assert.equal(target.verified, pass === 2)
+    assert.deepEqual(target.limits, {title:pass === 2 ? 2 : -1, body:-1})
+    if (pass === 2) {
+      assert.equal(target.editor, plaintext ? '纯文本编辑区' : '多行文本框')
+      assert.equal(target.purpose, learned ? '新建文章' : '新建草稿')
+    }
     await clean()
   }
   await click('核对本地草稿长度')

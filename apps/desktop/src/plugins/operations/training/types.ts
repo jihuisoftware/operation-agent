@@ -78,7 +78,19 @@ export interface TrialSource {
   excerpt: string
   shortened: boolean
 }
+export interface Website {
+  origin: string
+  account_hint: string
+  verified: boolean
+  version: number
+  blocked: boolean
+  passes: number
+  limits: {title: number; body: number}
+  purpose: string
+  editor: string
+}
 export interface Catalog {
+  website?: Website
   platform: string
   platforms: Record<string, string>
   topic: string

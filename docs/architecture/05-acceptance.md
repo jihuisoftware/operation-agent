@@ -171,6 +171,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [页面检查](../../apps/desktop/src/plugins/operations/comment-dom.test.ts)覆盖第 11 条评论与长度超过 300 个字符的同文评论。可见全文仅在当前页面比较，模型输入仍按原上限截取。[回执核对](../../tests/plugins/test_operations_comment_receipts.py)在原命令已见匹配旧编号时拒绝用无编号文字判成功。重启、迟到回执和原页面记录丢失均以原许可为界。有效新编号能结清原动作，清除当前待核对提示，不再发送。
 
+## 自定义网站训练
+
+[账号与版式测试](../../tests/plugins/test_operations_training_sites.py)覆盖切换账号再切回、同账号重复检查、登录过期、未知、退出、验证页、昵称摘要、移除站点、旧版样本和生成时冻结。训练目标中不含页面地址、账号、平台编号或路径摘要。独立的标题和正文限制仅在两次验证一致时可用。
+
+[离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)分别加载固定路径与自定义路径、原生文本框与纯文本编辑区。核对第一份样本后训练室仍显示未知，第二份验证完成才使用一致的输入框上限。未验证真实平台采用的字符计数和模型生成质量。
+
 ## 采集来源与写作训练室
 
 [试写选材测试](../../tests/plugins/test_operations_training_selection.py)从超过 100 条的历史资料和另一网站的公开正文中选材，核对传给测试模型的节选、日期、引用关系和独立待审稿。错误主题、调试资料、非公开、撤回、正文不完整、同编号正文变化和生成中撤权均不能产生有效新稿。已提交版本不生成发布排期。[桌面回归](../../apps/desktop/src/plugins/operations/training/selection.test.tsx)覆盖跨页、切换平台、移除、过期链接及原版依据核对。
