@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ArticleLessonPanel } from './article-lesson'
+import * as reader from './article-reader'
 import type { ArticleResponse } from './article-reader'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
@@ -45,6 +46,36 @@ function setup() {
 
   return { guest, api, update, panel, restored }
 }
+
+it('keeps draft corroboration opt-in, consumes the preview and does not save or claim publication', async () => {
+  const { guest, api, update } = setup()
+  const preview = { preview: 'token', path: '/post/tea', title: '手冲', text: '一篇关于手冲的公开文章' }
+  const result: ArticleResponse = { ...current, draft_check: { state: 'matched', observed_at: '2026-12-22T00:00:00Z' } }
+
+  const inspect = vi.spyOn(reader, 'inspectArticle')
+    .mockResolvedValueOnce({ candidate: undefined, preview, result: { ...current, draft_available: true } })
+    .mockResolvedValueOnce({ result })
+
+  try {
+    const task = (run: (page: LessonPage) => Promise<void>) => run({
+      origin: 'https://example.org', site: 'manual-test', guest, assertCurrent: vi.fn()
+    })
+
+    render(<ArticleLessonPanel api={api} busy={false} current={current} guest={guest}
+      recent={{ search: 'one', ids: ['post_tea'] }} task={task} topic="阅读" update={update} />)
+    expect(screen.queryByText('核对网页草稿填写记录')).toBeNull()
+    fireEvent.click(screen.getByText('仅预览当前正文'))
+    const button = await screen.findByText('核对网页草稿填写记录')
+    expect(inspect).toHaveBeenCalledTimes(1)
+    fireEvent.click(button)
+    await waitFor(() => expect(update).toHaveBeenCalledWith(result, expect.stringMatching(/一致.*未登记发布/)))
+    expect(inspect.mock.calls[1][5]).toEqual({ ...preview, draft: true })
+    expect(screen.queryByText('确认公开并加入资料库')).toBeNull()
+    expect(api).not.toHaveBeenCalled()
+  } finally {
+    inspect.mockRestore()
+  }
+})
 
 it('explains a saved layout requiring a newer backend without offering unsupported actions', () => {
   const { panel, api, guest } = setup()

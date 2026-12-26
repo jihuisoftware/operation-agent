@@ -290,6 +290,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 使用临时业务库和拦截的 `draft.invalid` 合成网页，加载压缩后的桌面教学组件和真实路由。登录观察、宿主按钮及接管由夹具提供。检查页面改变后旧确认失效、验证次数、冻结和回退，验证预览取消、账号改变和超限均不填写。仅在明确确认后传送一次合成样稿，检查表单实际文本和新页面防重，并要求提交、模型调用与额外网络请求均为零。
 
+同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。
+
 ## 目录刷新与添加平台回执
 
 在仓库根目录用 Node 22、项目测试 Python 和本机 Chrome 运行[添加演练](platform-recovery.mjs)。

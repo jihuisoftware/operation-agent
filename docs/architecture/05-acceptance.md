@@ -143,6 +143,7 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 - [离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)在合成站点上加载桌面教学组件，连接临时业务库。覆盖两种版式、同页变化、独立验证、冻结和回退。监测原生字段取值、赋值、提交、模型与额外网络请求。 验证后手动核对本地草稿长度，检查标题超限、正文上限未知、私有稿隐藏与页面临时改变上限。
 - [单次填写](../../apps/desktop/src/plugins/operations/web-automation/draft-transfer.ts)在用户勾选并确认后填入合成样稿，再打开空白页面核对防重。取消、账号变化、超限、已有输入和许可过期时不传送。丢失回执后不重试。真实站点登录、受控富文本编辑、网站自动保存与发布结果仍未验收。
 - [业务迁移回归](../../tests/plugins/test_operations_web_draft_lessons.py)覆盖已读回与未收到回执两种尝试，分别连续两次导出恢复。相同站点和身份下同文仍拦截，其他站点保持独立。归档未带走登录账号、预览票据、原尝试编号或教学记录。移除防重条目后即使重算外层清单摘要也拒绝恢复。仅在本机隔离目录验证。
+- [填写记录核对](../../tests/plugins/test_operations_web_draft_checks.py)先丢弃填写回执，再用已验证的前台搜索和正文规则读取合成公开文章。核对重复消费、同网址改文、多地址同文、署名变化、早于填写的时间、换账号与跨主题隔离。核对后原尝试仍为结果未确认，未添加素材、行动或发布回执。[离线浏览器](../../evals/operations_platforms/draft-observation.mjs)使用同一临时业务，独立提供公开页，不证明第三方发布成功。
 
 ## 失联窗口在提交前结束准备
 

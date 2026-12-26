@@ -6,6 +6,7 @@ import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, t
 import { ArticleResults } from './article-results'
 import { routeOfArticle } from './article-route'
 import { ArticleVersions, layouts } from './article-versions'
+import { observationText } from './draft-observation'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
 
@@ -27,16 +28,22 @@ interface PreviewProps {
   busy: boolean
   topic: string
   comparable?: Comparison
+  draftAvailable: boolean
+  checkDraft: (item: Preview) => void
   compare: (item: Preview, fields?: boolean) => void
   save: (item: Preview) => void
   discard: () => void
 }
 
-function ArticlePreview({ item, busy, topic, comparable, compare, save, discard }: PreviewProps) {
+function ArticlePreview({ item, busy, topic, comparable, draftAvailable, checkDraft, compare, save, discard }: PreviewProps) {
   return <div className="space-y-2">
     <h4 className="break-all font-medium">{item.title}</h4>
     <p className="max-h-36 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
     <p>预览暂留本机 90 秒。确认内容公开且可使用后，保存会占用 1 条采集额度，原文和网址可用于「{topic}」后续分析和模型写稿。</p>
+    {draftAvailable && <>
+      <p>可与当前账号在本站的填写记录核对。只重新读取本页的公开文字、署名和时间，核对时仅向后台传递文字与账号摘要及时间，不加入资料库。</p>
+      <Button disabled={busy} onClick={() => checkDraft(item)} size="sm" variant="outline">核对网页草稿填写记录</Button>
+    </>}
     {comparable && <>
       <p>本主题有一份样稿登记了这个网址。核对仅记录结果和时间，不加入资料库。如需入库请重新预览。</p>
       <Button disabled={busy} onClick={() => compare(item)} size="sm" variant="outline">与已登记样稿核对</Button>
@@ -54,6 +61,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
   const [candidate, setCandidate] = useState<Candidate>()
   const [preview, setPreview] = useState<Preview>()
   const [comparable, setComparable] = useState<Comparison>()
+  const [draftAvailable, setDraftAvailable] = useState(false)
   const state = current.article
 
   useEffect(() => {
@@ -94,6 +102,7 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
       page.assertCurrent()
       setCandidate(result.candidate)
       setPreview(result.preview)
+      setDraftAvailable(result.result.draft_available === true)
       setComparable(result.result.trial_available === true ? result.result.byline_available === true ? 'byline' : 'text' : undefined)
       update(result.result, result.result.article?.blocked ? '停止读取，请重新示范正文。' : '')
     })
@@ -115,6 +124,16 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
       setCandidate(undefined)
       setPreview(undefined)
       update(result, saving ? '已保存到当前主题的资料库。' : '已确认正文步骤。请再打开两篇不同的文章，分别试跑。')
+    })
+  }
+
+  function checkDraft(item: Preview) {
+    if (!recent || !draftAvailable) {return}
+    void task(async page => {
+      setPreview(undefined)
+      const {result} = await inspectArticle(page, recent, 'read', current, api, {...item,draft:true})
+      page.assertCurrent()
+      update(result, result.draft_check ? observationText(result.draft_check) : '正文版式已变化，请重新示范。')
     })
   }
 
@@ -175,7 +194,8 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
             <Button disabled={busy} onClick={() => setCandidate(undefined)} size="sm" variant="ghost">放弃</Button>
           </div>
         )}
-        {preview && <ArticlePreview busy={busy} comparable={comparable} compare={compare} discard={() => setPreview(undefined)}
+        {preview && <ArticlePreview busy={busy} checkDraft={checkDraft} comparable={comparable}
+          compare={compare} discard={() => setPreview(undefined)} draftAvailable={draftAvailable}
           item={preview} save={accept} topic={topic} />}
       </>}
     </section>

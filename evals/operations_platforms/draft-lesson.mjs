@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { build } from 'esbuild'
+import { manuscript, publicReader } from './draft-observation.mjs'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
@@ -59,8 +60,6 @@ const bundle = await build({
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 let service
 try {
-  service = await lessonService(null, { origin })
-  const { site } = await service.send({ handshake: true })
   const context = await browser.newContext({ serviceWorkers: 'block' })
   const requests = []
   const calls = []
@@ -81,6 +80,9 @@ try {
     )
   })
   const guest = await context.newPage()
+  const observation = await publicReader(guest, origin)
+  service = await lessonService(observation.reader, observation.session)
+  const { site } = await service.send({ handshake: true })
   const panel = await context.newPage()
   let transfers = 0
   await panel.exposeFunction('inspect', code => {
@@ -148,7 +150,7 @@ try {
   }
   await click('核对本地草稿长度')
   await expect(panel.getByText('茶🍵')).toBeVisible()
-  await expect(panel.getByText('标题 3/2（超出 1） · 正文 4（上限未知）')).toBeVisible()
+  await expect(panel.getByText('标题 3/2（超出 1） · 正文 ' + manuscript.length + '（上限未知）')).toBeVisible()
   await expect(panel.locator('body')).not.toContainText(/春天的茶|私有内容/)
   await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
   await guest.evaluate(() => {
@@ -193,7 +195,7 @@ try {
   await clean()
   assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
   assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
-    '春天的茶'
+    manuscript
   ])
   await open('/drafts/new')
   await click('核对本地草稿长度')
@@ -231,8 +233,9 @@ try {
     ...Array(4).fill(origin + '/drafts/new'),
     origin + '/posts/new'
   ])
+  await observation.verify(service, site)
   console.log(
-    'Two layouts, account drift, one confirmed native fill, deduplication and rollback verified. No submits, model calls or extra requests.'
+    'Public result, byline drift and switched account verified. Two layouts, account drift, one confirmed native fill, deduplication and rollback verified. No submits, model calls or extra requests.'
   )
 } finally {
   await browser.close()

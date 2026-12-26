@@ -33,7 +33,7 @@ const fixture = [
   'policy["modules"]["content"]=True',
   'store.configure(policy,version)',
   'if sys.argv[1]=="https://draft.invalid":',
-  '    store.put("content",dict(title="茶🍵",body="春天的茶",source_ids=[],authorship=dict(kind="human_original",declared=True)))',
+  '    store.put("content",dict(title="茶🍵",body="春天的茶，先温杯再冲泡。用同一把壶记录水温和冲泡时长。",source_ids=[],authorship=dict(kind="human_original",declared=True)))',
   '    store.put("content",dict(title="私有内容",body="仅供自己查看",visibility="private"))',
   'params=dict(business_id=s["business_id"], topic_id=s["id"])',
   'page=change(directory,dict(action="add_platform", business_id=s["business_id"],account_id=s["account"],name="演示站",url=sys.argv[1]+"/"))["manual_platforms"][0]',

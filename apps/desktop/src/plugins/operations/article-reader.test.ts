@@ -149,6 +149,36 @@ it.each([
   expect(JSON.stringify([api.mock.calls, await executeJavaScript.mock.results[1].value])).not.toMatch(/shop|咖啡工作室|冲泡|"123456"/)
 })
 
+it('stops before a second article sample if the signed-in profile changed while waiting for the read permit', async () => {
+  const { guest, sample, inspect, api, assertCurrent } = setup()
+  const {preview} = await inspect()
+  document.body.insertAdjacentHTML('afterbegin','<nav><a href="https://news.example/profile/shop">我的主页</a></nav>')
+  const ready = { ...current, article: {...current.article!,wait_for_body:true} }
+  sample.mockClear()
+  api.mockClear()
+  const permit = { ...ready, mode:'read' as const,attempt:'draft-read', expires:Date.now()/1000+5 }
+  api.mockImplementation(async (action,fields)=>{
+    if(action==='article_draft_begin') {
+      expect(fields.principal).toMatch(/^[a-f0-9]{64}$/)
+
+      return {...permit,phase:'ready'}
+    }
+
+    if(action==='article_observe') {
+      document.querySelector('nav a')!.setAttribute('href','https://news.example/profile/other')
+
+      return {...permit,phase:'observe', challenge:'c'.repeat(32), draft_principal:api.mock.calls[0][1].principal as string}
+    }
+
+    return ready
+  })
+  await expect(inspectArticle({guest,origin,site:'manual-example',assertCurrent}, recent, 'read',ready,api,
+    {...preview!,draft:true})).rejects.toThrow(/账号/)
+  expect(api.mock.calls.map(([action])=>action)).toEqual(['article_draft_begin','article_observe','cancel'])
+  expect(JSON.stringify(api.mock.calls)).not.toMatch(/shop|other|冲泡/)
+  expect(sample).not.toHaveBeenCalled()
+})
+
 it('drops a byline response if the page words were replaced after the preview', async () => {
   const { inspect, api } = setup()
   const { preview } = await inspect()

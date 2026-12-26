@@ -2,6 +2,7 @@ import { type BylineReader, bylineSource } from './article-byline'
 import type { OpenOptions } from './article-navigation'
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
 import { boundedRead } from './browser-timeouts'
+import { type DraftObservation, draftPrincipal } from './draft-observation'
 import { waitForPage } from './lesson-loading'
 import { markedPlacement } from './lesson-placement'
 import { type PublicContext, publicContextSource, sensitiveLessonText } from './lesson-privacy'
@@ -63,6 +64,9 @@ export interface ArticleResponse {
   article_history?: ArticleVersion[]
   phase?: SearchPhase
   byline_available?: boolean
+  draft_available?: boolean
+  draft_principal?: string
+  draft_check?: DraftObservation
   challenge?: string
   trial_available?: boolean
   web_check?: TrialWebCheck
@@ -90,6 +94,8 @@ export interface Preview {
   text: string
   preview: string
 }
+
+type Comparison = Preview & { draft?: boolean }
 
 export interface Candidate {
   path: string
@@ -309,16 +315,52 @@ function reportedLayout(value: { layout: string } | null, mode: ArticleMode, per
   return mode === 'trial' && layout !== permit.article?.rule?.layout ? 'changed' : layout
 }
 
-function validResult(result: ArticleResponse, current: ArticleResponse, byline?: Preview) {
+function validResult(result: ArticleResponse, current: ArticleResponse, byline?: Comparison) {
   if (result.session !== current.session || !supportedArticle(result.article)) { throw new SearchInterrupted(stale) }
 
-  if (byline && !result.article.blocked && !result.web_check?.byline) {throw new SearchInterrupted(stale)}
+  if (byline && !result.article.blocked && !(byline.draft ? result.draft_check : result.web_check?.byline)) {
+    throw new SearchInterrupted(stale)
+  }
 
   return result.article
 }
 
+async function startComparison(page: LessonPage, begin: Record<string, unknown>, api: ArticleApi, item: Comparison, check: () => void) {
+  if (!item.draft) {return api('article_byline_begin', {...begin, preview: item.preview})}
+
+  if (begin.guard_version !== 1) {throw new SearchInterrupted(stale)}
+  const principal = await boundedRead(() => draftPrincipal(page), 5000, () => new SearchInterrupted(stale))
+  const words = await fingerprint('', item.title, item.text)
+  check()
+
+  return api('article_draft_begin',{...begin, preview: item.preview, principal, words})
+}
+
+async function finishComparison(page: LessonPage, fields: Record<string, unknown>, api: ArticleApi, item: Comparison, valid: () => number) {
+  if (!item.draft) {return api('article_byline_finish', fields)}
+  const principal = await boundedRead(() => draftPrincipal(page), valid() - Date.now(), () => new SearchInterrupted(stale))
+  const words = await fingerprint('', item.title, item.text)
+  valid()
+
+  return api('article_draft_finish', { ...fields, principal, words })
+}
+
+async function sampleAuthorized(page: LessonPage, path: string, approved: string, permit: ArticleResponse,
+  valid: () => number, byline?: Comparison) {
+  if (byline && !/^[a-f0-9]{32}$/.test(permit.challenge ?? '')) {throw new SearchInterrupted(stale)}
+
+  if (byline?.draft) {
+    const principal = await boundedRead(() => draftPrincipal(page), valid() - Date.now(), () => new SearchInterrupted(stale))
+
+    if (principal !== permit.draft_principal) {throw new SearchInterrupted('网页账号已改变，未读取作品署名和时间')}
+  }
+
+  return boundedRead(() => sampleArticle(page, path, approved, byline ? permit.challenge : undefined),
+    valid() - Date.now(), () => new SearchInterrupted(stale))
+}
+
 export async function inspectArticle(page: LessonPage, recent: SearchResults, mode: ArticleMode,
-  current: ArticleResponse, api: ArticleApi, byline?: Preview) {
+  current: ArticleResponse, api: ArticleApi, byline?: Comparison) {
   const path = articlePath(page, recent)
 
   if (byline && (byline.path !== path || mode !== 'read')) {throw new SearchInterrupted(stale)}
@@ -351,7 +393,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     const begin = guarded ? { ...binding, path, guard_version: 1 } : { ...binding, path }
 
     let permit = byline
-      ? await api('article_byline_begin', { ...begin, preview: byline.preview })
+      ? await startComparison(page, begin, api, byline, check)
       : await api('article_begin', { ...begin, mode })
 
     active = permit.attempt
@@ -373,11 +415,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
 
     const approved = approvedLayout(mode, path, current, permit)
 
-    if (byline && !/^[a-f0-9]{32}$/.test(permit.challenge ?? '')) {throw new SearchInterrupted(stale)}
-
-    const value = await boundedRead(() => sampleArticle(page, path, approved, byline ? permit.challenge : undefined),
-      valid() - Date.now(), () => new SearchInterrupted(stale))
-
+    const value = await sampleAuthorized(page, path, approved, permit, valid, byline)
     valid()
 
     const layout = reportedLayout(value, mode, permit)
@@ -385,7 +423,7 @@ export async function inspectArticle(page: LessonPage, recent: SearchResults, mo
     if (byline) {
       const fields = await bylineFields(path, byline, value)
       valid()
-      const result = await api('article_byline_finish', { ...binding, attempt: active, layout, ...fields })
+      const result = await finishComparison(page, { ...binding, attempt: active, layout, ...fields }, api, byline, valid)
       active = undefined
       check()
 

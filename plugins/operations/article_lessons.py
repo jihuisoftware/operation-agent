@@ -6,6 +6,7 @@ import time
 import uuid
 
 from . import article_navigation, article_sources, article_versions, phone_control, search_reading, search_lesson_quality as quality
+from . import web_draft_checks
 from .execution_pause import ExecutionPaused
 from .policy import now_iso
 from .search_lesson_access import client_attempt
@@ -25,6 +26,9 @@ FIELDS = {
     "article_compare": {"revision", "search", "path", "preview"},
     "article_byline_begin": {"revision", "search", "path", "preview"},
     "article_byline_finish": {"revision", "search", "path", "attempt", "layout", "digest", "author", "published"},
+    "article_draft_begin": {"revision", "search", "path", "preview", "guard_version", "principal", "words"},
+    "article_draft_finish": {"revision", "search", "path", "attempt", "layout", "digest", "author", "published",
+                             "principal", "words"},
     "article_restore": {"revision"}, "article_forget": {"revision"},
     "article_history": {"revision"}, "article_revert": {"revision", "version"},
 }
@@ -104,7 +108,8 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
             raise ValueError("请核对正文路径并按顺序完成示范和试跑")
         if mode == "trial" and item in article.get("examples", []):
             raise ValueError("请选择不同于示范和之前试跑的另一篇文章")
-    url = learning_origin(db, body["site"], body["account"]) + body["path"]
+    origin = learning_origin(db, body["site"], body["account"])
+    url = origin + body["path"]
     if blocked(db, url):
         raise ValueError("该链接已设置为不再采集")
     expires = min(time.time() + 5, recent["expires"])
@@ -114,7 +119,9 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
                          "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
     permit = {"attempt": attempt, "expires": expires, "mode": mode}
-    if mode == "read":
+    if body["action"] == "article_draft_begin":
+        web_draft_checks.bind(store, db, body, origin, lesson["pending"], preview)
+    elif mode == "read":
         _bind_trial(db, url, lesson["pending"], permit, preview)
     if body.get("guard_version") == 1:
         ticket = "article-" + uuid.uuid4().hex
@@ -173,7 +180,9 @@ def _observe(store, db, lesson, body, window, recent, origin):
         raise ValueError(STALE)
     pending["next"] = "article"
     grant = dict(attempt=client_attempt(pending), mode=mode, phase="observe", expires=pending["expires"])
-    if mode == "byline":
+    if mode == "draft":
+        _, _, grant["draft_principal"] = web_draft_checks.validate(store, db, body, origin, pending)
+    if mode in ("byline", "draft"):
         grant.update(mode="read", challenge=pending["challenge"])
     return grant, False
 
@@ -181,13 +190,14 @@ def _observe(store, db, lesson, body, window, recent, origin):
 def _consume(store, db, lesson, body, window, recent):
     pending = _pending(store, db, lesson, body, window, "article")
     mode, layout = pending["detail"], body["layout"]
-    if (mode == "byline") != (body["action"] == "article_byline_finish"):
+    finishes = {"byline": "article_byline_finish", "draft": "article_draft_finish"}
+    if body["action"] != finishes.get(mode, "article_finish"):
         raise ValueError(STALE)
-    if mode == "byline":
+    if mode in finishes:
         _target(lesson, recent, body["path"])
         if pending["path_hash"] != _hash(lesson, body["path"]):
             raise ValueError(STALE)
-    if layout not in (*LAYOUTS, "changed") or (mode not in ("read", "byline") and body["digest"] != ""):
+    if layout not in (*LAYOUTS, "changed") or (mode in ("teach", "trial") and body["digest"] != ""):
         raise ValueError("无法识别文章布局")
     release_account(store, db, pending["id"], body["worker"])
     return lesson.pop("pending")
@@ -197,9 +207,13 @@ def _finish(store, db, lesson, body, window, recent, origin):
     pending = _consume(store, db, lesson, body, window, recent)
     mode, layout = pending["detail"], body["layout"]
     article = lesson.get("article", {})
+    if mode == "draft" and layout != article["rule"]["layout"]:
+        web_draft_checks.validate(store, db, body, origin, pending)
     if mode != "teach" and layout != article["rule"]["layout"]:
         article["blocked"] = True
         return {}, True
+    if mode == "draft":
+        return {"draft_check": web_draft_checks.compare(store, db, body, origin, pending)}, False
     if mode == "byline":
         from .trial_web_check import compare
         if pending["digest"] != body["digest"]:
@@ -224,10 +238,22 @@ def _finish(store, db, lesson, body, window, recent, origin):
         decision["digest"] = body["digest"]
         decision["observed"] = now_iso()
     recent["decision"] = decision
-    if pending.get("trial") and "origin_token" not in recent:
+    return _options(store, db, body, origin, recent, pending, token), False
+
+
+def _options(store, db, body, origin, recent, pending, token):
+    decision = recent["decision"]
+    if decision["mode"] != "read":
+        return {"candidate": token}
+    result = {"preview": token}
+    if "origin_token" in recent:
+        return result
+    if pending.get("trial"):
         decision["trial"] = pending["trial"]
-        return {"preview": token, "trial_available": True, "byline_available": True}, False
-    return {"preview" if mode == "read" else "candidate": token}, False
+        result.update(trial_available=True, byline_available=True)
+    if web_draft_checks.offer(store, db, body, origin, decision):
+        result["draft_available"] = True
+    return result
 
 
 def _replace(lesson, rule, examples):
@@ -242,14 +268,14 @@ def _replace(lesson, rule, examples):
 
 def _confirm(store, db, lesson, body, origin, recent, window):
     route, item = _target(lesson, recent, body["path"])
-    reading = body["action"] in ("article_save", "article_compare", "article_byline_begin")
+    reading = body["action"] in ("article_save", "article_compare", "article_byline_begin", "article_draft_begin")
     token = body["preview" if reading else "candidate"]
     decision = recent.pop("decision", {})
     if (decision.get("mode") != ("read" if reading else "teach") or decision["expires"] <= time.time()
             or decision["path_hash"] != _hash(lesson, body["path"]) or not isinstance(token, str)
             or _hash(lesson, token) != decision["token"]):
         raise ValueError(STALE)
-    if body["action"] == "article_byline_begin":
+    if body["action"] in ("article_byline_begin", "article_draft_begin"):
         return _begin(store, db, lesson, body, window, recent, decision)
     if body["action"] == "article_compare":
         from .trial_web_check import compare
@@ -323,6 +349,6 @@ def handle(store, db, lesson, body, window, session, origin):
         return article_navigation.handle(store, db, lesson, body, window, recent, origin), False
     if action == "article_observe":
         return _observe(store, db, lesson, body, window, recent, origin)
-    if action in ("article_finish", "article_byline_finish"):
+    if action in ("article_finish", "article_byline_finish", "article_draft_finish"):
         return _finish(store, db, lesson, body, window, recent, origin)
     return _confirm(store, db, lesson, body, origin, recent, window)

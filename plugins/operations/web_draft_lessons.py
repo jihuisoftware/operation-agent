@@ -4,9 +4,9 @@ import re
 import time
 from uuid import uuid4
 
-from . import web_draft_transfer
+from . import web_draft_checks, web_draft_transfer
 
-SCHEMA = web_draft_transfer.SCHEMA + """
+SCHEMA = web_draft_transfer.SCHEMA + web_draft_checks.SCHEMA + """
 CREATE TABLE IF NOT EXISTS web_draft_lessons(
     topic TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
     account TEXT NOT NULL, site TEXT NOT NULL, principal TEXT NOT NULL, data TEXT NOT NULL,
@@ -50,13 +50,10 @@ def _scope(store, db, body):
     policy = web_automation._authorize(store, db, {**body, "task": "fields"}, local=True)
     scope = store.scope
     key = (scope["id"], scope["account"], body["site"], body["principal"])
-    row = db.execute("SELECT record FROM directory.account_logins WHERE account_id=? AND platform=?", key[1:3]).fetchone()
-    login = json.loads(row[0]) if row else {}
-    account = login.get("account_id", "")
-    if (login.get("state") != "logged_in" or not account or account.startswith("web-")
-            or login.get("worker") != body["worker"] or web_automation.digest(account) != body["principal"]
-            or not 0 <= time.time() - login["checked"] < 900):
+    login = web_draft_checks.recent_login(db, key[1], key[2], body["worker"])
+    if not login or web_automation.digest(login["account_id"]) != body["principal"]:
         raise ValueError("请在本窗口检查登录并核对当前账号后再识别")
+    account = login["account_id"]
     selection = db.execute("SELECT data FROM directory.preferences WHERE id='lesson-selection'").fetchone()
     return key, account, policy, [str(store.workspace.root), scope["business_id"], key, scope["run_epoch"],
                  revision(db, "binding", scope["business_id"]),
@@ -131,5 +128,5 @@ def handle(store, body):
         result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
                   "can_compare": _matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}
         if body["action"] == "compare":
-            result["drafts"] = web_draft_transfer.summaries(db, target)
+            result["drafts"] = web_draft_transfer.summaries(db, target, topic=key[0])
         return result

@@ -78,8 +78,17 @@ def _drafts(db, target):
         yield display, draft, normalized, effect
 
 
-def summaries(db, target):
-    return [display for display, *_ in _drafts(db, target)]
+def summaries(db, target, *, topic=None):
+    results = []
+    for display, _, _, effect in _drafts(db, target):
+        if topic and display.get("transfer"):
+            check = db.execute("""SELECT c.state,c.observed FROM directory.web_draft_checks c
+                JOIN directory.web_draft_transfers t ON t.effect=c.effect
+                WHERE t.topic=? AND c.effect=?""", (topic, effect)).fetchone()
+            if check:
+                display["public_check"] = {"state": check[0], "observed_at": check[1]}
+        results.append(display)
+    return results
 
 
 def _sources(db, policy, draft):
@@ -164,4 +173,7 @@ def handle(store, db, body, target, account, policy):
         db.execute("INSERT OR REPLACE INTO directory.web_draft_previews VALUES (?,?,?)",
                    (owner, _digest([approval, ticket]), body["issued"] + 90))
         return {"origin": target[0], "account": account, "title": draft["title"], "body": text, "ticket": ticket}
-    return _consume(store, db, body, owner, approval, effect, target, now)
+    from .web_draft_checks import remember
+    grant = _consume(store, db, body, owner, approval, effect, target, now)
+    remember(db, store.scope["id"], target, effect, draft["title"], text)
+    return grant

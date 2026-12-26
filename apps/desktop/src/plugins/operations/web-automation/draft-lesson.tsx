@@ -11,6 +11,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
+import { type DraftObservation, observationText } from '../draft-observation'
 import type { Api, Guest } from '../types'
 
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
@@ -37,6 +38,7 @@ interface Lesson {
 }
 
 interface DraftLength {
+  public_check?: DraftObservation
   option?: string
   transfer?: 'filled' | 'uncertain'
   title: string
@@ -137,8 +139,22 @@ interface DraftChoiceProps {
 function DraftChoice({ item, limits, run }: DraftChoiceProps) {
   const { option } = item
 
+  if (item.public_check) {
+    return (
+      <p>
+        最近核对 · {new Date(item.public_check.observed_at).toLocaleString('zh-CN')} ·{' '}
+        {observationText(item.public_check)}
+      </p>
+    )
+  }
+
   if (item.transfer) {
-    return <p>{item.transfer === 'filled' ? '曾填入网页，请手动核对是否保存。' : uncertain}</p>
+    return (
+      <p>
+        {item.transfer === 'filled' ? '曾填入网页，请手动核对是否保存。' : uncertain}
+        若已手动发布，可在「学习搜索」中搜索作品并预览公开正文，核对填写记录。
+      </p>
+    )
   }
 
   if (
