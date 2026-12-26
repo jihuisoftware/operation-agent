@@ -2,9 +2,11 @@ import { type PublicContext, publicContextSource, sensitiveLessonText } from '..
 import { inspectSiteLogin } from '../site-login'
 import type { Guest } from '../types'
 
+import { type Channel, commentRegions, outlineRegion, type Region } from './notification-regions'
 import { current, digest } from './surface'
 
 export interface ListRule {
+  channel: Channel
   path_digest: string
   list: 'ol' | 'ul' | 'list'
   marker: 'comment' | 'notification' | 'id'
@@ -20,13 +22,25 @@ interface Layout {
   count: number
   documentTime: number
   actor: string
-  basis: 'label' | 'heading' | 'linked'
+  basis: Region['basis']
+  channel: Channel
 }
 
 export interface ListSample {
   layout: Layout
+  group: Layout[]
   pathname: string
   binding: { rule: ListRule; principal: string; sample: string }
+}
+
+type Selection = Pick<ListSample, 'layout' | 'group'> & { expires: number } & (
+    { operation: 'read' } | { operation: 'mark'; marker: string }
+  )
+
+interface Reading {
+  layouts: Layout[]
+  rows?: CommentRows
+  marked?: boolean
 }
 
 // Serialized into the guest. During teaching, inspect labels and structure only.
@@ -37,8 +51,10 @@ async function scan(
   context: PublicContext,
   login: typeof inspectSiteLogin,
   privateText: typeof sensitiveLessonText,
-  approved?: Layout
-) {
+  regions: typeof commentRegions,
+  outline: typeof outlineRegion,
+  approved?: Selection
+): Promise<Reading | null> {
   const url = new URL(href)
 
   const safe = () =>
@@ -46,7 +62,9 @@ async function scan(
     context(url.origin, url.pathname) &&
     !document.querySelector(
       '.private-message,[data-private],[data-dm],[data-message-id],[data-chat],' +
-        '[data-notification-type=private i],[data-notification-type=dm i],[role=alertdialog],[aria-modal=true]'
+        '[data-notification-type=private i],[data-notification-type=dm i],[role=alertdialog],[aria-modal=true],' +
+        '[data-type=chat i],[data-type=dm i],[data-type=private i],[data-type=direct i],' +
+        '[data-notification-type=chat i],[data-notification-type=direct i]'
     )
 
   if (!safe()) {
@@ -65,88 +83,6 @@ async function scan(
       !node.closest('[hidden],[inert],[aria-hidden=true],template') &&
       (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
     )
-  }
-
-  const label =
-    /^(收到的评论|评论与回复|评论通知|收到的回复|评论和回复|Comments received|Comment notifications|Replies to you)$/i
-
-  const privateRegion =
-    '[data-type=chat i],[data-type=dm i],[data-type=private i],[data-type=direct i],' +
-    '[data-notification-type=chat i],[data-notification-type=direct i],[aria-label*=私信],[aria-label*=私聊]'
-
-  function agrees(heading: HTMLElement | null, ref: string | null) {
-    if (heading && (!visible(heading) || heading.childElementCount || privateText(heading.textContent || ''))) {
-      return false
-    }
-
-    return (
-      ref === null ||
-      Boolean(
-        ref && heading?.id === ref && [...document.querySelectorAll('[id]')].filter(el => el.id === ref).length === 1
-      )
-    )
-  }
-
-  function basisFor(node: HTMLElement): Layout['basis'] | null {
-    if (!visible(node) || node.closest('article,nav,aside,[role=feed],[role=dialog],li,[role=listitem]')) {
-      return null
-    }
-
-    const prior = node.previousElementSibling
-    const heading = prior instanceof HTMLElement && prior.matches('h1,h2,h3,[role=heading]') ? prior : null
-    const direct = node.getAttribute('aria-label')?.trim()
-    const ref = node.getAttribute('aria-labelledby')
-
-    if (!agrees(heading, ref)) {
-      return null
-    }
-
-    if (direct !== undefined && !label.test(direct)) {
-      return null
-    }
-
-    if (direct && !ref) {
-      return 'label'
-    }
-
-    if (!heading || !label.test(heading.textContent?.trim() || '')) {
-      return null
-    }
-
-    return ref ? 'linked' : 'heading'
-  }
-
-  function area() {
-    const lists = document.querySelectorAll<HTMLElement>(
-      'main :is(ol,ul,[role=list]),[role=main] :is(ol,ul,[role=list])'
-    )
-
-    if (lists.length > 40) {
-      return null
-    }
-
-    const matches = [...lists].map(root => ({ root, basis: basisFor(root) })).filter(item => item.basis)
-
-    if (matches.length !== 1) {
-      return null
-    }
-
-    const { root, basis } = matches[0]
-
-    if (
-      !basis ||
-      root.closest(privateRegion) ||
-      root.querySelector(privateRegion) ||
-      root.querySelector('ol,ul,[role=list],form,nav,header,[role=navigation],input,[role=textbox],[data-sensitive]') ||
-      !root.children.length ||
-      root.children.length > 30
-    ) {
-      return null
-    }
-
-    const list = root.matches('ol') ? 'ol' : root.matches('ul') ? 'ul' : 'list'
-
-    return { root, basis, list } as const
   }
 
   function identity(row: HTMLElement) {
@@ -204,10 +140,15 @@ async function scan(
     return field
   }
 
-  function collect(region: NonNullable<ReturnType<typeof area>>, actor: string) {
-    const { root, list, basis } = region
+  function collect(region: Region, actor: string, ids: Set<string>) {
+    const { root, list, basis, channel } = region
+    const privateRegion = '[aria-label*=私信],[aria-label*=私聊]'
+
+    if (root.closest(privateRegion) || root.querySelector(privateRegion)) {
+      return null
+    }
+
     const entries: { id: string; field: HTMLElement }[] = []
-    const ids = new Set<string>()
     let layout: Layout | undefined
 
     for (const row of root.children) {
@@ -225,44 +166,104 @@ async function scan(
         return null
       }
 
-      layout = { list, marker, body, basis, count: root.children.length, documentTime: performance.timeOrigin, actor }
+      layout = {
+        list,
+        marker,
+        body,
+        basis,
+        channel,
+        count: root.children.length,
+        documentTime: performance.timeOrigin,
+        actor
+      }
       ids.add(id)
       entries.push({ id, field })
     }
 
-    return layout && Number.isFinite(layout.documentTime) ? { layout, entries } : null
+    return layout && Number.isFinite(layout.documentTime) ? { layout, entries, root } : null
   }
 
-  const region = area()
-  const result = region && collect(region, actor)
+  function findLists(actor: string) {
+    const entries = regions(visible, privateText)
 
-  if (!result) {
-    return null
-  }
-
-  const { layout, entries } = result
-
-  if (!approved) {
-    return { layout }
-  }
-
-  if (JSON.stringify(layout) !== JSON.stringify(approved)) {
-    return null
-  }
-
-  const rows: CommentRows = []
-
-  for (const { id, field } of entries) {
-    const text = (field.innerText ?? field.textContent ?? '').trim()
-
-    if (!text || text.length > 2000 || privateText(text, 'keyword')) {
+    if (!entries) {
       return null
     }
 
-    rows.push([id, text])
+    const ids = new Set<string>()
+    const lists = []
+
+    for (const entry of entries) {
+      const list = collect(entry, actor, ids)
+
+      if (!list) {
+        return null
+      }
+
+      lists.push(list)
+    }
+
+    return lists
   }
 
-  return { layout, rows }
+  function read(entries: { id: string; field: HTMLElement }[]) {
+    const rows: CommentRows = []
+
+    for (const { id, field } of entries) {
+      const text = (field.innerText ?? field.textContent ?? '').trim()
+
+      if (!text || text.length > 2000 || privateText(text, 'keyword')) {
+        return null
+      }
+
+      rows.push([id, text])
+    }
+
+    return rows
+  }
+
+  const results = findLists(actor)
+
+  if (!results) {
+    return null
+  }
+
+  const layouts = results.map(item => item.layout)
+
+  if (!approved) {
+    return { layouts }
+  }
+
+  if (
+    !Number.isFinite(approved.expires) ||
+    Date.now() >= approved.expires ||
+    JSON.stringify(layouts) !== JSON.stringify(approved.group)
+  ) {
+    return null
+  }
+
+  const selected = results.find(item => JSON.stringify(item.layout) === JSON.stringify(approved.layout))
+
+  if (!selected) {
+    return null
+  }
+
+  const { root, entries } = selected
+
+  if (approved.operation === 'mark') {
+    return {
+      layouts,
+      marked: outline(
+        root,
+        entries.map(entry => entry.field),
+        approved.marker
+      )
+    }
+  }
+
+  const rows = read(entries)
+
+  return rows ? { layouts, rows } : null
 }
 
 function address(guest: Guest, origin: string, site: string) {
@@ -291,13 +292,15 @@ function address(guest: Guest, origin: string, site: string) {
   return url
 }
 
-async function observe(guest: Guest, url: URL, site: string, approved?: Layout) {
+async function observe(guest: Guest, url: URL, site: string, approved?: Selection) {
   const args = [
     JSON.stringify(url.href),
     JSON.stringify(site),
     publicContextSource(),
     inspectSiteLogin.toString(),
-    sensitiveLessonText.toString()
+    sensitiveLessonText.toString(),
+    commentRegions.toString(),
+    outlineRegion.toString()
   ]
 
   if (approved) {
@@ -310,33 +313,79 @@ async function observe(guest: Guest, url: URL, site: string, approved?: Layout) 
 
   current(guest, url.href)
 
-  if (!result?.layout) {
-    throw Error('无法确认本人账号和唯一的评论列表，或页面已变化、含敏感内容。请在网站核对。')
+  if (!result?.layouts?.length || result.layouts.length > 3) {
+    throw Error('无法确认本人账号或区分评论栏目。请检查重复栏目、验证码、私信和列表结构。')
   }
 
   return result
 }
 
-export async function inspectList(guest: Guest, origin: string, site: string): Promise<ListSample> {
+export async function inspectLists(guest: Guest, origin: string, site: string): Promise<ListSample[]> {
   const url = address(guest, origin, site)
-  const { layout } = await observe(guest, url, site)
-  const { actor, documentTime, list, marker, body } = layout
+  const { layouts: group } = await observe(guest, url, site)
+  const { actor, documentTime } = group[0]
   const principal = await digest(actor)
-  const path_digest = await digest([site, url.pathname, layout.basis])
   const sample = await digest([site, principal, documentTime])
+
+  const result = await Promise.all(
+    group.map(async layout => {
+      const { list, marker, body, channel } = layout
+      const path_digest = await digest([site, url.pathname, layout.basis])
+
+      return {
+        pathname: url.pathname,
+        layout,
+        group,
+        binding: { rule: { path_digest, list, marker, body, channel }, sample, principal }
+      }
+    })
+  )
+
   current(guest, url.href)
 
-  return { pathname: url.pathname, layout, binding: { rule: { path_digest, list, marker, body }, sample, principal } }
+  return result
 }
 
-export async function readList(guest: Guest, origin: string, site: string, sample: ListSample) {
+export async function markList(
+  guest: Guest,
+  origin: string,
+  site: string,
+  sample: ListSample,
+  marker: string,
+  expires: number
+) {
   const url = address(guest, origin, site)
 
   if (url.pathname !== sample.pathname) {
     throw Error('网址已变化，请重新识别')
   }
 
-  const { rows } = await observe(guest, url, site, sample.layout)
+  const { marked } = await observe(guest, url, site, {
+    layout: sample.layout,
+    group: sample.group,
+    operation: 'mark',
+    expires,
+    marker
+  })
+
+  if (!marked) {
+    throw Error('目标栏目不在当前视野中或被遮挡。请手动滚动到该栏目，再重新识别。')
+  }
+}
+
+export async function readList(guest: Guest, origin: string, site: string, sample: ListSample, expires: number) {
+  const url = address(guest, origin, site)
+
+  if (url.pathname !== sample.pathname) {
+    throw Error('网址已变化，请重新识别')
+  }
+
+  const { rows } = await observe(guest, url, site, {
+    layout: sample.layout,
+    group: sample.group,
+    operation: 'read',
+    expires
+  })
 
   if (!rows?.length || rows.length !== sample.layout.count) {
     throw Error('评论列表已变化，请重新识别')

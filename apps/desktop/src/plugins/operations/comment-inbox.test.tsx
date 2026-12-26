@@ -57,7 +57,7 @@ function setup() {
     }
 
     if (route.startsWith('/worker/web-check?')) {
-      return { generation: 3, notification_lesson: 1 }
+      return { generation: 3, notification_lesson: 1, notification_sections: 1 }
     }
 
     if (route.startsWith('/worker/notification-lesson?')) {
@@ -78,11 +78,11 @@ function setup() {
     storage: { get: (_: string, fallback: unknown) => fallback, set: vi.fn() }
   } as unknown as PluginContext
 
-  const layout = { actor: 'reader', documentTime: 10, basis: 'label', list: 'ol', body: 'p', marker: 'id', count: 1 }
+  const layout = { channel: 'main:comments', actor: 'reader', documentTime: 10, basis: 'label', list: 'ol', body: 'p', marker: 'id', count: 1 }
 
   const guest = Object.assign(render(<div />).container, {
     getURL: () => url + 'talk',
-    executeJavaScript: vi.fn(async () => ({ layout, rows: [['comment-4', '想了解绿茶']] }))
+    executeJavaScript: vi.fn(async () => ({ layouts:[layout], rows: [['comment-4', '想了解绿茶']] }))
   }) as unknown as Guest
 
   function Desk() {

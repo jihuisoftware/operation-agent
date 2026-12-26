@@ -211,7 +211,11 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 
 ## 手动网站的评论通知教学
 
-[结构检查](../../apps/desktop/src/plugins/operations/web-automation/notification-list.ts)仅接受同站静态路径，在主区域按列表标签、关联标题或紧邻标题定位唯一评论列表。识别和验证请求只传路径及标题结构的摘要、列表与编号和正文字段的枚举、页面与账号摘要以及作用域凭据。与草稿共用 [接管、独立验证和版本回退](web_lessons.py)。站点移除或主题彻底删除时清理 `web_notification_lessons`。
+[结构检查](../../apps/desktop/src/plugins/operations/web-automation/notification-list.ts)仅接受同站静态路径。[栏目识别与标记](../../apps/desktop/src/plugins/operations/web-automation/notification-regions.ts)结合主区域的分区名称、列表标签、关联标题和紧邻标题。每页最多三个候选，每栏最多 30 条。用途重复、标题矛盾、编号冲突或敏感控件会阻止选择。只向后台发送固定枚举、站内路径和标题结构的摘要、页面与账号摘要以及作用域凭据。与草稿共用[接管、独立验证和版本回退](web_lessons.py)。
+
+[栏目选择](../../apps/desktop/src/plugins/operations/web-automation/notification-sections.tsx)要求后台声明 `notification_sections`。多栏识别使用 `choices` 在同一事务读取各栏进度，`locate` 只校验当前选择。网页端再次匹配页面、身份和整组结构，检查正文是否被遮挡，用短时边框标记区域。不截屏、不滚动、不点击，也不读取正文。预览和接收入库独立核对所选栏目。
+
+[分栏存储](web_notification_sections.py)在原作用域内按栏目单独保存示范、验证、冻结与历史。旧版 `web_notification_lessons` 与新版 `web_notification_sections` 并存。首次明确采纳分栏示范时冻结旧规则。回退后用旧版重新教学会冻结同一主题、账号、网站和身份的分栏规则。两个版本移除网站或彻底删除主题时都清理教学记录。
 
 [前台教学](web_notification_lessons.py)使用 `/worker/notification-lesson`。每步重新校验当前业务和主题、在线窗口、接管、计划、最近 15 分钟的明确身份及规则版本。读取前还要检查接收评论、平台勾选和历史收件账号。预览仅将编号与正文的整体摘要送往本机后台，确认时重新读取并逐条比较。90 秒内有效的预览在入库事务中消费。已接收或其他主题占用的记录直接跳过。
 

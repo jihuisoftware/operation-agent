@@ -317,9 +317,14 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --heading
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --channels
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --channels --heading
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/notification_rollback.py
 ```
 
-两组分别使用列表标签和关联标题。脚本拦截网络，用合成网页、实际桌面组件及独立的临时业务目录检查未勾选时零正文读取、预览取消、改文拦截、换页清空、手工接收、重复跳过、冻结和恢复。断言没有命令、写许可、模型费用事件或额外网页请求。
+浏览器脚本分别使用列表标签和关联标题。脚本拦截网络，用合成网页、实际桌面组件及独立的临时业务目录检查未勾选时零正文读取、预览取消、改文拦截、换页清空、手工接收、重复跳过、冻结和恢复。加 `--channels` 验证三栏选择、遮挡、改选和未选区域零正文读取。断言没有命令、写许可、模型费用事件或额外网页请求。
+
+回退脚本从本地 Git 归档提取 `49ee0e444b` 的插件。新旧解释器分八步交替读写同一临时业务库，检查双向冻结、历史预览拒绝、独立进度、旧版移除网站和接收记录保留。子进程禁用网络。
 
 ## 手动网站空白草稿教学
 

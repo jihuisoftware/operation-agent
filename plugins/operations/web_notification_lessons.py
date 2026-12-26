@@ -3,9 +3,8 @@ import hashlib
 import json
 import re
 import time
-from uuid import uuid4
 
-from . import web_lessons
+from . import web_lessons, web_notification_sections as sections
 from .lesson_privacy import sensitive
 
 SCHEMA = """
@@ -24,28 +23,24 @@ WHEN NEW.id='pull_platforms' AND NOT EXISTS(
     INSERT INTO agent_revisions VALUES ('inbox_selection', 'manual', 1)
     ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
 END;
-"""
+""" + sections.SCHEMA
 CHANGES = ("adopt", "verify", "restore", "forget")
 STALE = "页面、评论或接收范围已变化，请重新识别"
-INVALID = "仅支持已添加网站的评论通知列表"
+INVALID = sections.INVALID
 
 
 def _validate(body):
     action = body.get("action")
-    if action not in (*CHANGES, "inspect", "prepare", "seal", "receive"):
+    if action not in (*CHANGES, "choices", "locate", "inspect", "prepare", "seal", "receive"):
         raise ValueError(INVALID)
-    keys = web_lessons.FIELDS if action == "inspect" else web_lessons.FIELDS | {"review", "issued"}
+    keys = web_lessons.FIELDS if action in ("inspect", "choices") else web_lessons.FIELDS | {"review", "issued"}
     if action == "seal":
         keys = keys | {"fingerprint"}
     if action == "receive":
         keys = keys | {"rows"}
     if set(body) != keys or not web_lessons.valid_binding(body):
         raise ValueError(INVALID)
-    rule = body["rule"]
-    if (not isinstance(rule, dict) or set(rule) != {"path_digest", "list", "body", "marker"}
-            or not web_lessons.fingerprint(rule["path_digest"]) or rule["list"] not in ("ul", "ol", "list")
-            or rule["marker"] not in ("comment", "id", "notification") or rule["body"] not in ("p", "marked")):
-        raise ValueError(INVALID)
+    sections.validate(body)
 
 
 def _review(body, stamp, state, issued, step="inspect", fingerprint=None):
@@ -82,12 +77,6 @@ def _check(body, stamp, state, now):
         raise ValueError(STALE)
 
 
-def _save(db, key, state):
-    state["revision"] = uuid4().hex
-    db.execute("INSERT OR REPLACE INTO directory.web_notification_lessons VALUES (?,?,?,?,?)",
-               (*key, json.dumps(state)))
-
-
 def _access(store, db, policy, site, account):
     from . import execution_pause, messages, site_notifications
     from .policy import notification_sources
@@ -112,6 +101,42 @@ def _receive(store, db, site, name, account, policy, rows):
     return messages.record_reviewed_comments(store, db, site, account, groups["reply"], local_day(policy))
 
 
+def _view(body, stamp, state, legacy, now):
+    view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
+    return {"state": view or None, "seen": body["sample"] in state.get("samples", []),
+            "matches": state.get("rule") == body["rule"], "issued": now, "legacy": bool(legacy),
+            "review": _review(body, stamp, state, now)}
+
+
+def _inspect(db, key, body, stamp, now):
+    state, legacy = sections.load(db, key, body["rule"])
+    return _view(body, [*stamp, legacy], state, legacy, now)
+
+
+def _act(store, db, key, account, policy, body, stamp, now):
+    action, rule = body["action"], body["rule"]
+    state, legacy = sections.load(db, key, rule)
+    _check(body, [*stamp, legacy], state, now)
+    if action == "locate":
+        return {"ok": True}
+    if action in CHANGES:
+        state = web_lessons.change(state, body)
+        sections.save(db, key, rule, state, legacy)
+        return _view(body, [*stamp, None], state, None, now)
+    if not web_lessons.matches(state, rule):
+        raise ValueError("请先在当前网站完成两次独立验证")
+    name = _access(store, db, policy, body["site"], account)
+    if action == "receive":
+        result = _receive(store, db, body["site"], name, account, policy, body["rows"])
+        sections.save(db, key, rule, state, legacy)
+        return result
+    fingerprint = body.get("fingerprint")
+    if action == "seal" and not web_lessons.fingerprint(fingerprint):
+        raise ValueError(STALE)
+    review = _review(body, [*stamp, legacy], state, body["issued"], action, fingerprint)
+    return {"issued": body["issued"], "review": review}
+
+
 def handle(store, body):
     from .session_authority import revision
     _validate(body)
@@ -123,26 +148,9 @@ def handle(store, body):
         db.execute("BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "reply")
         stamp.append(revision(db, "inbox_selection", "manual"))
-        row = db.execute("SELECT data FROM directory.web_notification_lessons WHERE " + web_lessons.KEY, key).fetchone()
-        state = json.loads(row[0]) if row else {}
         now = int(time.time())
-        if action != "inspect":
-            _check(body, stamp, state, now)
-        if action in CHANGES:
-            state = web_lessons.change(state, body)
-            _save(db, key, state)
-        if action in ("prepare", "seal", "receive"):
-            if not web_lessons.matches(state, body["rule"]):
-                raise ValueError("请先在当前网站完成两次独立验证")
-            name = _access(store, db, policy, body["site"], account)
-            if action == "receive":
-                result = _receive(store, db, body["site"], name, account, policy, body["rows"])
-                _save(db, key, state)
-                return result
-            fingerprint = body.get("fingerprint")
-            if action == "seal" and not web_lessons.fingerprint(fingerprint):
-                raise ValueError(STALE)
-            return {"issued": body["issued"], "review": _review(body, stamp, state, body["issued"], action, fingerprint)}
-        view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
-        return {"state": view or None, "seen": body["sample"] in state.get("samples", []),
-                "matches": state.get("rule") == body["rule"], "issued": now, "review": _review(body, stamp, state, now)}
+        if action == "choices":
+            return {"choices": [_inspect(db, key, {**body, "rule": rule}, stamp, now) for rule in body["rule"]]}
+        if action == "inspect":
+            return _inspect(db, key, body, stamp, now)
+        return _act(store, db, key, account, policy, body, stamp, now)

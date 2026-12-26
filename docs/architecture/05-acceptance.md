@@ -202,6 +202,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 自定义网站的评论通知教学
 
+- [按栏目纠错](../../tests/plugins/test_operations_web_notification_sections.py)覆盖同版式不同用途、跨栏误用确认、单独冻结和回退。实测[同页三栏](../../evals/operations_platforms/notification-lesson.mjs)在目标被遮挡时停止，先标出视频再改选文章，只读取文章评论。未在网页产生点击或滚动。单栏与三栏分别验证了列表标签和关联标题。
+- [回退到单列表版本](../../evals/operations_platforms/notification_rollback.py)以 `49ee0e444b` 的实际插件建立旧库。升级时不继承旧权限，回退后旧预览不能接收。第二次升级时两个栏目的进度分别保留为 2 次和 0 次。旧版重新示范会冻结分栏进度，旧版移除网站后不留教学记录，已接收的消息仍可查看。此次使用独立解释器和临时目录，未覆盖安装包切换。
 - [本地进度测试](../../apps/desktop/src/plugins/operations/site-comment-actions.test.tsx)覆盖评论状态筛选、人工接手、取消和确认办结、切换来源、跨主题只读、响应丢失后重读。消息接口检查旧修订拒绝、同一办结请求幂等和重复收件后进度保留。处理记录不给出网站已回复结论。
 - [桌面往返测试](../../apps/desktop/src/plugins/operations/comment-inbox.test.tsx)从平台菜单打开本站评论教学。打开时不自动勾选、读取或接管，接收后刷新对应列表。确认释放接管后按原业务、主题、平台和来源跳转。业务切回后的旧请求不再打开网页。
 - [服务端回归](../../tests/plugins/test_operations_web_notification_lessons.py)检查先示范再独立验证两次、冻结与回退、账号和主题切回、取消后重新勾选、暂停、关闭接收评论、正文替换、旧确认重放、重复入库、业务导出后在独立目录恢复。未产生写许可或外发动作。

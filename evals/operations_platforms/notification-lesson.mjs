@@ -7,6 +7,18 @@ import { lessonService } from './search-service.mjs'
 const origin = 'https://draft.invalid'
 const url = origin + '/talk/updates'
 const heading = process.argv.includes('--heading')
+const channels = process.argv.includes('--channels')
+
+function notificationPage() {
+  const list = (heading ? '<h2 id="comments">评论与回复</h2><ol aria-labelledby="comments">' : '<ol aria-label="收到的评论">') +
+    '<li data-comment-id="c-104"><p>请介绍春茶 🍃</p></li><li data-comment-id="c-105"><p>秋天采的呢？</p></li></ol>'
+  const other = '<section aria-label="视频互动"><ol aria-label="收到的评论">' +
+    '<li data-comment-id="v-201"><p>其他视频的问题</p></li></ol></section>' +
+    '<ol aria-label="收到的回复"><li data-comment-id="r-202"><p>另一条回复</p></li></ol>'
+  const content = channels ? '<section aria-label="文章互动">' + list + '</section>' + other : list
+
+  return '<nav><a href="/profile/demo-author">我的主页</a></nav><main>' + content + '</main>'
+}
 const bundle = await panelBundle(`
   import {createRoot} from 'react-dom/client'
   import {NotificationLesson} from './notification-lesson'
@@ -32,12 +44,7 @@ try {
       rejected.push(target)
       return route.abort()
     }
-    const page = target === url
-      ? '<nav><a href="/profile/demo-author">我的主页</a></nav>' +
-        '<main>' + (heading ? '<h2 id="comments">评论与回复</h2><ol aria-labelledby="comments">' : '<ol aria-label="收到的评论">') +
-        '<li data-comment-id="c-104"><p>请介绍春茶 🍃</p></li>' +
-        '<li data-comment-id="c-105"><p>秋天采的呢？</p></li></ol></main>'
-      : '<main></main>'
+    const page = target === url ? notificationPage() : '<main></main>'
     return route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<!doctype html>' + page })
   })
   const guest = await context.newPage()
@@ -49,7 +56,7 @@ try {
   await panel.exposeFunction('inspect', script => guest.evaluate(script))
   await panel.exposeFunction('api', (route, body) => {
     const raw = JSON.stringify(body || {})
-    assert.doesNotMatch(raw, /talk|updates|draft.invalid|demo-author/)
+    assert.doesNotMatch(raw, /talk|updates|draft.invalid|demo-author|其他视频|另一条回复|文章互动|视频互动|v-201|r-202/)
     if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
     calls.push(body?.action || route)
     return api(route, body)
@@ -59,26 +66,64 @@ try {
   await panel.addScriptTag({ content: bundle })
   await panel.evaluate(args => window.mount(...args), [site, url])
   const click = name => panel.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
-  const inspect = () => click('接管并识别评论列表')
+  const scan = () => click('接管并识别评论列表')
+  const select = () => click('标出并选择文章 · ' + (heading ? '评论与回复' : '收到的评论'))
+  const inspect = async () => {
+    await scan()
+    if (channels) await select()
+  }
   const seen = () => guest.evaluate(() => window.reads)
   const received = () => calls.filter(action => action === 'receive').length
-  async function open() {
+  async function open(first = false) {
     await panel.evaluate(() => window.moved())
     await guest.goto(url)
     await guest.evaluate(() => {
       window.reads = 0
+      window.unselectedReads = 0
+      window.clicks = 0
+      document.addEventListener('click', () => window.clicks++)
       for (const node of document.querySelectorAll('p')) {
         for (const key of ['innerText', 'textContent']) {
           const proto = key === 'innerText' ? HTMLElement.prototype : Node.prototype
           const getter = Object.getOwnPropertyDescriptor(proto, key).get
-          Object.defineProperty(node, key, { get() { window.reads++;return getter.call(this) } })
+          Object.defineProperty(node, key, { get() {
+            window.reads++
+            if (!node.closest('section[aria-label="文章互动"]')) window.unselectedReads++
+            return getter.call(this)
+          } })
         }
       }
     })
-    await inspect()
+    if (!channels || !first) return inspect()
+
+    await scan()
+    const candidates = panel.getByRole('region', { name: '可选评论栏目' })
+    await expect(candidates.getByRole('button')).toHaveCount(3)
+    await expect(panel.getByText('确认列表示范')).toHaveCount(0)
+    await expect(panel.getByText('预览本页评论')).toHaveCount(0)
+    await guest.evaluate(() => {
+      const overlay = document.createElement('div')
+      overlay.id = 'mask'
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:100;background:white'
+      document.body.append(overlay)
+    })
+    await select()
+    await expect(panel.getByRole('alert')).toContainText('遮挡')
+    await guest.evaluate(() => document.querySelector('#mask').remove())
+    await scan()
+    await click('标出并选择视频 · 收到的评论')
+    await expect(panel.getByRole('status')).toContainText('已标出')
+    const outlines = () => guest.evaluate(() => [...document.querySelectorAll('ol,p')].map(n => n.getAnimations().length))
+    assert.deepEqual(await outlines(), [0, 0, 0, 1, 1, 0, 0])
+    await click('改选栏目')
+    await select()
+    await expect(panel.getByRole('status')).toContainText('已标出')
+    assert.deepEqual(await outlines(), [1, 1, 0, 0, 0, 0, 0])
+    assert.deepEqual(await guest.evaluate(() => [window.clicks, window.reads, scrollY]), [0, 0, 0])
+    assert.equal(calls.includes('adopt'), false)
   }
 
-  await open()
+  await open(true)
   await click('确认列表示范')
   await expect(panel.getByRole('status')).toContainText('每次打开只计一次')
   assert.equal(await seen(), 0)
@@ -117,6 +162,13 @@ try {
     await expect(panel.getByRole('status')).toContainText('新增 ' + count + ' 条')
   }
   assert.equal(received(), 2)
+  if (channels) {
+    assert.deepEqual(await guest.evaluate(() => [window.clicks, window.unselectedReads, scrollY]), [0, 0, 0])
+    await scan()
+    await click('标出并选择视频 · 收到的评论')
+    await expect(panel.getByRole('button', { name:'确认列表示范' })).toBeVisible()
+    await expect(panel.getByText('预览本页评论')).toHaveCount(0)
+  }
   assert.deepEqual((await api('inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
   await guest.evaluate(() => {
     for (const row of document.querySelectorAll('li')) {
@@ -135,6 +187,7 @@ try {
   await panel.waitForFunction(() => window.finished)
   assert.equal(guest.url(), url)
   assert.deepEqual(rejected, [])
+  if (channels) console.log('Three sections. Blocked overlay, highlighted, corrected selection. No reads from other lists or page clicks.')
   console.log(heading ? 'Linked heading.' : 'Aria label.', 'Comment list verified. No body reads before opt-in. Reviewed manual inbox, drift, rollback and duplicates checked.')
 } finally {
   await browser.close()

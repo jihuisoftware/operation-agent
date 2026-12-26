@@ -13,7 +13,23 @@ import { useEffect, useRef, useState } from 'react'
 import type { CommentInbox } from '../comment-inbox'
 import type { Api, Guest } from '../types'
 
-import { type CommentRows, inspectList, type ListRule, type ListSample, readList } from './notification-list'
+import { readList } from './notification-list'
+import { channelName } from './notification-regions'
+import {
+  type Action,
+  choices,
+  describe,
+  expiry,
+  ListChoices,
+  locate,
+  type Page,
+  path,
+  proof,
+  type Receipt,
+  type Review,
+  revisit,
+  stale
+} from './notification-sections'
 import { digest } from './surface'
 
 interface Props {
@@ -26,41 +42,6 @@ interface Props {
   release: () => Promise<void>
   back: () => void
   inbox?: CommentInbox
-}
-
-interface Review {
-  review: string
-  issued: number
-}
-
-interface Receipt extends Review {
-  state: null | { version: number; passes: number; rule: ListRule; blocked?: boolean; previous?: ListRule }
-  seen: boolean
-  matches: boolean
-}
-
-interface Page {
-  version: number
-  generation: number
-  sample: ListSample
-  receipt: Receipt
-  preview?: { rows: CommentRows; seal: Review }
-}
-
-type Action = 'inspect' | 'adopt' | 'verify' | 'restore' | 'forget' | 'preview' | 'receive'
-const path = '/worker/notification-lesson'
-const stale = '页面、评论、账号或计划已变化，请重新识别。'
-
-function describe(rule: ListRule, sample: ListSample) {
-  const basis = { label: '列表标签', linked: '关联标题', heading: '相邻标题' }[sample.layout.basis]
-
-  const location =
-    rule.path_digest === sample.binding.rule.path_digest ? sample.pathname + ' · ' + basis : '其他路径或标题结构'
-
-  const style = { ol: '有序列表', ul: '无序列表', list: '列表区域' }[rule.list]
-  const marker = { comment: '评论编号', notification: '通知编号', id: '评论元素编号' }[rule.marker]
-
-  return [location, style, marker, rule.body === 'p' ? '段落正文' : '标记正文'].join(' · ')
 }
 
 function decision({ state, seen, matches }: Receipt): { label: string; action?: Action } {
@@ -102,7 +83,8 @@ function ListProgress({
   return (
     <section className="space-y-2">
       <p className="break-all">
-        本页 {sample.layout.count} 条 · {describe(sample.binding.rule, sample)}
+        {channelName(sample.binding.rule.channel)} · 本页 {sample.layout.count} 条 ·{' '}
+        {describe(sample.binding.rule, sample)}
       </p>
       {state && (
         <p className="break-all">
@@ -110,12 +92,21 @@ function ListProgress({
           {state.blocked ? '已冻结' : '已验证 ' + state.passes + '/2 次'}
         </p>
       )}
+      {receipt.legacy && <p>旧规则没有区分栏目。确认新示范将停用旧规则，各栏目需分别重新验证。</p>}
       {!action && <p role="status">{label}</p>}
       {action === 'preview' && <p>请先在「接收平台通知」中勾选本站，并开启接收评论。预览只在本机显示。</p>}
       <div className="flex flex-wrap gap-2">
         {action && (
           <Button onClick={() => run(action)} size="sm">
             {label}
+          </Button>
+        )}
+        <Button onClick={() => run('locate')} size="sm" variant="outline">
+          标出当前栏目
+        </Button>
+        {sample.group.length > 1 && (
+          <Button onClick={() => run('inspect')} size="sm" variant="outline">
+            改选栏目
           </Button>
         )}
         {state?.previous && (
@@ -160,7 +151,7 @@ function ListProgress({
             </DialogHeader>
             <p className="break-all">
               {origin}
-              {sample.pathname} · 账号 {sample.layout.actor}
+              {sample.pathname} · {channelName(sample.binding.rule.channel)} · 账号 {sample.layout.actor}
             </p>
             <ol className="max-h-[40vh] list-decimal space-y-2 overflow-auto rounded-md border py-3 pr-3 pl-9">
               {preview.rows.map(([id, text]) => (
@@ -182,10 +173,6 @@ function ListProgress({
   )
 }
 
-function proof({ review, issued }: Review) {
-  return { review, issued }
-}
-
 interface Result {
   added: number
   skipped: number
@@ -193,6 +180,9 @@ interface Result {
 
 export function NotificationLesson({ api, guest, site, worker, home, acquire, release, back, inbox }: Props) {
   const [page, setPage] = useState<Page>()
+  const [candidates, setCandidates] = useState<Page[]>([])
+  const [marker] = useState(() => crypto.randomUUID())
+  const issued = page?.receipt.issued ?? candidates[0]?.receipt.issued
   const [received, setReceived] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -206,6 +196,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     function clear() {
       session.id++
       setPage(undefined)
+      setCandidates([])
       setBusy(false)
       setError('')
       setNotice('')
@@ -228,22 +219,23 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
   }, [guest])
 
   useEffect(() => {
-    if (!page) {
+    if (!issued) {
       return
     }
 
     const timer = setTimeout(
       () => {
         setPage(undefined)
+        setCandidates([])
         setNotice('确认已过期，请重新识别。')
       },
-      (page.receipt.issued + 90) * 1000 - Date.now()
+      (issued + 90) * 1000 - Date.now()
     )
 
     return () => clearTimeout(timer)
-  }, [page])
+  }, [issued])
 
-  async function inspectPage(prior: Page | undefined, check: () => void) {
+  async function sessionFor(prior: Page | undefined, check: () => void) {
     const { version } = await api<{ version: number }>('/policy')
     check()
 
@@ -252,30 +244,24 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     }
 
     check()
-    const binding = { version, site, worker, local: true }
-    const lease = await api<{ generation: number; notification_lesson?: number }>('/worker/web-check', binding)
+    const binding = { version, site, worker, local: true as const }
+
+    const lease = await api<{ generation: number; notification_lesson?: number; notification_sections?: number }>(
+      '/worker/web-check',
+      binding
+    )
+
     check()
 
     if (lease.notification_lesson !== 1) {
       throw Error('请使用支持评论教学的配套后台')
     }
 
-    const { generation } = lease
-    const sample = await inspectList(guest, origin, site)
-    check()
-
-    if (
-      prior &&
-      (prior.version !== version ||
-        prior.generation !== generation ||
-        JSON.stringify(prior.sample) !== JSON.stringify(sample))
-    ) {
-      throw Error(stale)
+    if (lease.notification_sections !== 1) {
+      throw Error('当前后台不支持区分评论栏目，请更新后再识别。')
     }
 
-    const request = { ...binding, ...sample.binding, generation, ...(prior && proof(prior.receipt)) }
-
-    return { version, generation, request, sample }
+    return { api, guest, origin, binding: { ...binding, generation: lease.generation }, check }
   }
 
   function receivedComments(result: Result, check: () => void) {
@@ -288,12 +274,62 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
   }
 
-  async function run(action: Action) {
-    if (busy || (action !== 'inspect' && !page)) {
+  async function apply(action: Action, prior: Page, session: Awaited<ReturnType<typeof sessionFor>>) {
+    const { check } = session
+
+    if (action === 'locate') {
+      await locate(session, prior, marker)
+      setPage(prior)
+      setNotice('已标出列表和一处正文，边框将在 4 秒后消失。')
+
       return
     }
 
-    const prior = action === 'inspect' ? undefined : page
+    const request = await revisit(session, prior)
+    const { sample } = prior
+
+    if (action === 'preview' || action === 'receive') {
+      const ready = await api<Review>(path, { ...request, action: 'prepare' })
+      check()
+
+      if (!ready?.review || ready.issued !== prior.receipt.issued) {
+        throw Error(stale)
+      }
+
+      const rows = await readList(guest, origin, site, sample, expiry(ready))
+      check()
+
+      if (action === 'preview') {
+        const fingerprint = await digest(rows)
+        check()
+        const seal = await api<Review>(path, { ...request, ...proof(ready), action: 'seal', fingerprint })
+        check()
+        expiry(prior.receipt)
+        setPage({ ...prior, preview: { rows, seal } })
+      } else {
+        if (!prior.preview || JSON.stringify(prior.preview.rows) !== JSON.stringify(rows)) {
+          throw Error(stale)
+        }
+
+        const result = await api<Result>(path, { ...request, ...proof(prior.preview.seal), action, rows })
+        receivedComments(result, check)
+      }
+
+      return
+    }
+
+    const receipt = await api<Receipt>(path, { ...request, action })
+    check()
+    setPage({ ...prior, receipt, preview: undefined })
+  }
+
+  async function run(action: Action, picked?: Page) {
+    const prior = action === 'inspect' ? undefined : (picked ?? page)
+
+    if (busy || (action !== 'inspect' && !prior)) {
+      return
+    }
+
     const serial = ++runId.current.id
 
     function check() {
@@ -305,44 +341,25 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     setBusy(true)
     setReceived(false)
     setPage(undefined)
+    setCandidates([])
     setNotice('')
     setError('')
 
     try {
-      const { version, generation, request, sample } = await inspectPage(prior, check)
+      const session = await sessionFor(prior, check)
 
-      if (prior && (action === 'preview' || action === 'receive')) {
-        const ready = await api<Review>(path, { ...request, action: 'prepare' })
+      if (prior) {
+        await apply(action, prior, session)
+      } else {
+        const pages = await choices(session)
         check()
 
-        if (!ready?.review || ready.issued !== prior.receipt.issued) {
-          throw Error(stale)
-        }
-
-        const rows = await readList(guest, origin, site, sample)
-        check()
-
-        if (action === 'preview') {
-          const fingerprint = await digest(rows)
-          check()
-          const seal = await api<Review>(path, { ...request, ...proof(ready), action: 'seal', fingerprint })
-          check()
-          setPage({ ...prior, preview: { rows, seal } })
+        if (pages.length === 1) {
+          setPage(pages[0])
         } else {
-          if (!prior.preview || JSON.stringify(prior.preview.rows) !== JSON.stringify(rows)) {
-            throw Error(stale)
-          }
-
-          const result = await api<Result>(path, { ...request, ...proof(prior.preview.seal), action, rows })
-          receivedComments(result, check)
+          setCandidates(pages)
         }
-
-        return
       }
-
-      const receipt = await api<Receipt>(path, { ...request, action })
-      check()
-      setPage({ version, generation, sample, receipt })
     } catch (reason) {
       if (serial === runId.current.id) {
         setError(reason instanceof Error ? reason.message : '结果未确认，请检查消息列表。')
@@ -358,6 +375,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     const serial = ++runId.current.id
     setBusy(true)
     setPage(undefined)
+    setCandidates([])
     setError('')
 
     try {
@@ -388,7 +406,10 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
 
   return (
     <section aria-label="学习评论通知" className="space-y-2">
-      <p>请先检查登录，手动打开标有「收到的评论」「评论与回复」等名称的列表。支持 1 到 30 条带独立编号的纯文字评论。</p>
+      <p>
+        请先检查登录，手动打开标有「收到的评论」「评论与回复」等名称的列表。支持最多 3 个栏目，每栏 1 到 30
+        条带独立编号的纯文字评论。
+      </p>
       <p>示范和验证只看结构，不读取评论正文。每步请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
@@ -409,6 +430,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       {busy && <p role="status">正在核对…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {candidates.length > 0 && <ListChoices candidates={candidates} choose={entry => void run('locate', entry)} />}
       {page && (
         <ListProgress
           cancel={() => setPage({ ...page, preview: undefined })}

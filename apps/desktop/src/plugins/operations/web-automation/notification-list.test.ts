@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { Guest } from '../types'
 
-import { inspectList, readList } from './notification-list'
+import { inspectLists, markList, readList } from './notification-list'
 
 const origin = 'https://inbox.example'
 const site = 'manual-' + 'a'.repeat(32)
@@ -16,10 +16,13 @@ function setup(html = list, path = '/talk/updates') {
   vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 100, height: 30 }] as unknown as DOMRectList)
   const executeJavaScript = vi.fn(async (script: string) => (0, eval)(script))
   const guest = { getURL: () => location.href, executeJavaScript, isConnected: true } as unknown as Guest
-  const inspect = () => inspectList(guest, origin, site)
-  const read = (sample: Awaited<ReturnType<typeof inspect>>) => readList(guest, origin, site, sample)
+  const scan = () => inspectLists(guest, origin, site)
+  const inspect = async () => (await scan())[0]
 
-  return { inspect, read, executeJavaScript }
+  const read = (sample: Awaited<ReturnType<typeof inspect>>) =>
+    readList(guest, origin, site, sample, Date.now() + 90000)
+
+  return { scan, inspect, read, executeJavaScript, guest }
 }
 
 afterEach(() => {
@@ -73,6 +76,109 @@ it.each(['/dm/inbox', '/direct/messages', '/users/sam', '/talk?nav=private', '/t
     expect(executeJavaScript).not.toHaveBeenCalled()
   }
 )
+
+it('发出网页检查后再过期，网页也不能返回评论正文', async () => {
+  const { guest, inspect } = setup()
+  const sample = await inspect()
+  const text = vi.fn(() => '不可读取')
+  Object.defineProperty(document.querySelector('p')!, 'innerText', { get: text })
+  await expect(readList(guest, origin, site, sample, Date.now() - 1)).rejects.toThrow()
+  expect(text).not.toHaveBeenCalled()
+})
+
+it('同名列表使用关联的分区标题，不依赖 DOM 编号，分区标题变更需要重选', async () => {
+  const section = '<section aria-labelledby="where"><h2 id="where">文章互动</h2>' + list + '</section>'
+  const { inspect, read } = setup(section)
+  const first = await inspect()
+  expect(first.binding.rule.channel).toBe('articles:comments')
+  const heading = document.querySelector('h2')!
+  heading.id = 'different'
+  document.querySelector('section')!.setAttribute('aria-labelledby', 'different')
+  expect((await inspect()).binding.rule).toEqual(first.binding.rule)
+  heading.textContent = '视频互动'
+  await expect(read(first)).rejects.toThrow()
+  expect((await inspect()).binding.rule.channel).toBe('videos:comments')
+})
+
+it.each([
+  '<section aria-labelledby="absent">' + list + '</section>',
+  '<section aria-label="视频互动"><h2>文章互动</h2>' + list + '</section>',
+  list + '<ol aria-label="我的私信"><li>内容</li></ol>',
+  list + '<section aria-label="验证码"><ol></ol></section>'
+])('栏目标题缺失、相互矛盾或同一画面包含私密列表时暂停 %#', async html => {
+  await expect(setup(html).scan()).rejects.toThrow()
+})
+
+const video =
+  '<section aria-label="视频互动">' + list.replace('abc-23', 'v-9').replace('如何选茶？', '视频问题') + '</section>'
+
+const article = '<section aria-label="文章互动">' + list + '</section>'
+const replies = list.replace('abc-23', 'r-6').replace('收到的评论', '收到的回复')
+
+it('多列表按用途分别学习，只读取操作者选定的栏位，换序需重新识别', async () => {
+  const { scan, read } = setup(video + article + replies)
+  const secrets = vi.fn(() => '其他栏目正文')
+  Object.defineProperty(document.querySelector('p')!, 'innerText', { get: secrets })
+  const samples = await scan()
+  expect(samples.map(s => s.binding.rule.channel)).toEqual(['videos:comments', 'articles:comments', 'main:replies'])
+  expect(JSON.stringify(samples.map(s => s.binding))).not.toMatch(/文章|视频|互动|abc-23|v-9|r-6|reader|talk/)
+  expect(await read(samples[1])).toEqual([['abc-23', '如何选茶？']])
+  expect(secrets).not.toHaveBeenCalled()
+  document.querySelector('main')!.prepend(document.querySelectorAll('section')[1])
+  await expect(read(samples[1])).rejects.toThrow()
+  const fresh = await scan()
+  expect(fresh[0].binding.rule).toEqual(samples[1].binding.rule)
+  expect(await read(fresh[0])).toEqual([['abc-23', '如何选茶？']])
+  expect(secrets).not.toHaveBeenCalled()
+})
+
+it.each([
+  video + article.replace('文章互动', '视频互动'),
+  video + article.replace('abc-23', 'v-9'),
+  video + article.replace('文章互动', '用户私信'),
+  video + article.replace('<p>', '<p hidden>'),
+  article + video + replies + list.replace('abc-23', 'extra'),
+  replies + list.replace('收到的评论', '收到的回复')
+])('无法区分用途、重复编号或混入敏感区域时拒绝整个示范 %#', async html => {
+  await expect(setup(html).scan()).rejects.toThrow()
+})
+
+it('被遮挡、换账号或更换页面时不标记区域', async () => {
+  const { guest, scan } = setup(video + article)
+  const [sample] = await scan()
+  const field = document.querySelector('p')!
+  vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
+  const overlay = vi.fn<() => Element | null>(() => document.body)
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: overlay })
+  const mark = () => markList(guest, origin, site, sample, 'local', Date.now() + 90000)
+
+  try {
+    await expect(mark()).rejects.toThrow('遮挡')
+    expect(overlay).toHaveBeenCalled()
+    overlay.mockClear()
+    document.querySelector('a')!.setAttribute('href', origin + '/profile/different')
+    await expect(mark()).rejects.toThrow()
+    expect(overlay).not.toHaveBeenCalled()
+    vi.stubGlobal('location', new URL(origin + '/different'))
+    await expect(mark()).rejects.toThrow('网址')
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  }
+})
+
+it('同一页相同版式从评论变成回复时，旧选择不能读取新栏目的正文', async () => {
+  const { inspect, read } = setup()
+  const original = await inspect()
+  document.querySelector('ol')!.setAttribute('aria-label', '收到的回复')
+  const text = vi.fn(() => '新内容')
+  Object.defineProperty(document.querySelector('p')!, 'innerText', { get: text })
+  await expect(read(original)).rejects.toThrow()
+  expect(text).not.toHaveBeenCalled()
+})
+
+it('列表和相邻标题的场景冲突时不生成候选', async () => {
+  await expect(setup('<h2>收到的回复</h2>' + list).inspect()).rejects.toThrow()
+})
 
 it.each([
   '<h2>私信</h2>' + list,
