@@ -148,6 +148,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [离线 Chrome](../../evals/operations_platforms/source-refresh.mjs)加载桌面组件和构建样式，连接临时 Profile 的私有接口。覆盖窄宽窗口、长文展开、取消以及两条引用分别确认。没有自动生图或发送内容。未验证真实站点提取、外部发布或跨电脑回退。
 
+[引用历史迁移](../../tests/plugins/test_operations_portable_citations.py)在两个独立配置中连续恢复，核对原引用及补读后的正文。历史未带走无关记录、旧提取内容或私有旧版。配图重新授权后才能更新引用。移除历史、修改当前正文或降低格式号，即使重算外层摘要也会被拒绝。[旧插件回退](../../evals/operations_platforms/citation-rollback.py)在独立进程用 `01ae8f3316` 恢复普通备份并拒绝格式 7。未在第二台实体电脑验证。
+
 ## 手动网站的空白草稿字段
 
 - [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。

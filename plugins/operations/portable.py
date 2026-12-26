@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
-from . import portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
+from . import portable_citations, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -100,14 +100,16 @@ def snapshot_topic(store, db, archive, files, directory_db):
     ]
     effects, phones = portable_effects.capture(directory_db, db, store.scope)
     handoffs = portable_handoffs.capture(directory_db, db, store.scope, effects)
+    restored_policy = inactive(json.loads(policy))
     return dict(
         id=store.scope["id"],
         name=store.scope["name"],
         version=version,
-        policy=inactive(json.loads(policy)),
+        policy=restored_policy,
         objects=rows,
         receipts=receipts,
         effects=effects,
+        **portable_citations.capture(db, store.scope, restored_policy, rows),
         **portable_guard(store.scope["business_id"], store.scope["id"], effects),
         **portable_phone.capture(directory_db, db, store.scope, json.loads(policy), rows, effects, phones),
         **handoffs,
@@ -187,7 +189,7 @@ def export_business(directory, business, path):
             ]
             manifest = encoded(
                 dict(
-                    schema=_schema(topics),
+                    **portable_citations.envelope(topics, _schema(topics)),
                     business=business,
                     name=name,
                     category=category,
@@ -231,7 +233,7 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5, 6)
+        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5, 6, portable_citations.FORMAT)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -246,28 +248,30 @@ def inspect(archive):
     referenced = set()
     if len({t["id"] for t in data["topics"]}) != len(data["topics"]):
         raise ValueError("备份包含重复主题")
+    schema = portable_citations.base_schema(data)
     seen = set()
     for topic in data["topics"]:
         if not re.fullmatch("[a-f0-9]{32}", topic["id"]):
             raise ValueError("主题标识无效")
-        if data["schema"] == 1:
+        if schema == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
+        portable_citations.verify(data["business"], topic)
         expected = portable_guard(data["business"], topic["id"], topic["effects"])
         if topic.get("draft_fill_guard") != expected.get("draft_fill_guard"):
             raise ValueError("网页草稿防重记录缺失或已变化，请使用完整备份")
-        portable_phone.verify(data["business"], topic, data["schema"])
-        portable_handoffs.verify(data["business"], topic, data["schema"])
-        portable_layouts.prepare(topic, data["schema"])
-        portable_trials.verify(topic, data["schema"])
-        if data["schema"] >= 2:
+        portable_phone.verify(data["business"], topic, schema)
+        portable_handoffs.verify(data["business"], topic, schema)
+        portable_layouts.prepare(topic, schema)
+        portable_trials.verify(topic, schema)
+        if schema >= 2:
             portable_effects.check_receipts(topic)
         for row in topic["objects"]:
             if row["kind"] not in OBJECTS:
                 raise ValueError("不支持的备份记录")
             if row["kind"] in FILES:
                 referenced.add(media_name(row))
-    _check_schema(data["schema"], data["topics"])
+    _check_schema(schema, data["topics"])
     if (
         referenced != set(data["files"])
         or len(archive.infolist()) != len(referenced) + 2
@@ -306,7 +310,7 @@ def rebuild(topic, path):
             (encoded(policy), topic["version"]),
         )
         for row in topic["objects"]:
-            value = row["data"]
+            value = portable_citations.restore(db, row) if "cited_editions" in row else row["data"]
             kind = row["kind"]
             identity = row["id"]
             if kind == "content_release":

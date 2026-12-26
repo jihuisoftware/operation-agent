@@ -290,6 +290,16 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 
 演练使用临时业务库、Starlette 测试客户端和桌面实际对话框、按钮及复选框。宿主请求通过测试桥接，文案和两条长资料使用本地样本。分别在 390 和 1100 像素窗口核对正文差异、展开全文、按 Escape 取消与逐条确认。结束时验证只增加一份历史修订，没有自动排期、发布命令或提交许可。
 
+## 引用历史跨版本回退
+
+激活项目环境并准备测试环境后，从仓库根目录运行
+
+```sh
+"$__HERMES_TEST_PYTHON" evals/operations_platforms/citation-rollback.py
+```
+
+脚本从本地 Git 归档取出 `01ae8f3316` 的运营插件，在临时目录分别运行原业务、新旧客户端。旧版必须能恢复普通备份且拒绝含引用历史的备份，新版恢复后需保留旧正文和核对入口。无需切换工作分支，不连接真实平台。
+
 ## 手动网站空白草稿教学
 
 激活项目环境并准备测试环境和 Chrome 后，从仓库根目录运行

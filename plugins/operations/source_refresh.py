@@ -23,9 +23,8 @@ def _digest(data):
     return hashlib.sha256(encoded(data).encode()).hexdigest()
 
 
-def _previous(db, policy, source, editions):
-    from .organization import material_id
-
+def public_history(db, source):
+    """Walk the local chain only while the original public source identity is intact."""
     key = source["id"]
     parent = source.get("previous_revision")
     seen = set()
@@ -36,9 +35,16 @@ def _previous(db, policy, source, editions):
         if (old.get("source_id") != key or old.get("url") != source.get("url") or not old.get("text")
                 or old.get("debug_id") or old.get("revoked") or old.get("visibility", "public") != "public"):
             break
-        if material_id(policy, {**old, "id": key}) in editions:
-            return old
+        yield {**old, "id": key}
         parent = old.get("previous_revision")
+
+
+def _previous(db, policy, source, editions):
+    from .organization import material_id
+
+    for old in public_history(db, source):
+        if material_id(policy, old) in editions:
+            return old
     raise ValueError(MISSING)
 
 
