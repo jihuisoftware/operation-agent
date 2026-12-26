@@ -41,6 +41,7 @@ interface Lesson {
 }
 
 interface DraftLength {
+  training_version?: number
   public_check?: DraftObservation
   option?: string
   transfer?: 'filled' | 'uncertain'
@@ -181,7 +182,7 @@ function LengthCheck({ page, busy, run }: ReviewProps) {
       <Button disabled={busy} onClick={() => void run('compare')} size="sm" variant="outline">
         核对本地草稿长度
       </Button>
-      <p>核对当前主题最近 10 篇中的公开稿件。只有单独确认填写后，网页才会收到所选稿件的标题和正文。</p>
+      <p>核对当前主题最近 10 篇中的公开稿件和主动选定的本站训练稿。只有单独确认填写后，网页才会收到所选稿件的标题和正文。</p>
       {drafts && (
         <div role="status">
           <p>本次核对按网页输入框声明的上限计算，部分表情占两位。网站还可能有其他限制。</p>
@@ -189,6 +190,7 @@ function LengthCheck({ page, busy, run }: ReviewProps) {
           <ol className="space-y-1">
             {drafts.map((item, index) => (
               <li className="break-words" key={index}>
+                {item.training_version && <p className="text-xs">本站训练稿 · 第 {item.training_version} 版</p>}
                 <strong>{item.title}</strong>
                 <p>
                   标题 {fieldCount(item.title_units, limits.title)} · 正文 {fieldCount(item.body_units, limits.body)}
@@ -299,6 +301,7 @@ export function DraftApproval({ preview, rule, pathname, close, approve }: Appro
           {pathname} · 账号 {preview.account}
           {rule.intent && ' · ' + purposes[rule.intent]}
         </p>
+        {preview.training_version && <p>本站训练稿 · 第 {preview.training_version} 版</p>}
         {rule.body === 'plaintext' && (
           <p className="text-sm">正文将填入空白纯文本编辑区，保留换行。请核对网页是否识别这些文字，正文长度上限未知。</p>
         )}
@@ -338,9 +341,10 @@ interface LessonAccess {
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
+  draft_training?: number
 }
 
-function fieldEvidence(sample: DraftSample, lease: LessonAccess, prior?: Page) {
+function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action, prior?: Page) {
   const { rule } = sample
 
   if (rule.intent && lease.draft_paths !== 1) {
@@ -357,6 +361,7 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, prior?: Page) {
     sample: sample.sample,
     rule,
     ...(lease.draft_limits === 1 ? { field_limits: sample.limits } : {}),
+    ...(lease.draft_training === 1 && (action === 'compare' || typeof action === 'object') ? {include_training:true} : {}),
     ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
   }
 }
@@ -480,7 +485,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
       requireSamePage(prior, generation, version, sample)
 
-      const payload = { ...binding, ...fieldEvidence(sample, lease, prior) }
+      const payload = { ...binding, ...fieldEvidence(sample, lease, action, prior) }
 
       if (typeof action !== 'string' && prior) {
         const context = { api, guest, check, origin, site, sample, payload }
@@ -494,7 +499,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           const next = await previewDraft(context, action.option)
           check()
           setPage(prior)
-          setPreview(next)
+          setPreview({ ...next, training_version: prior.receipt.drafts?.find(draft => draft.option === action.option)?.training_version })
         }
 
         return

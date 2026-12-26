@@ -7,6 +7,7 @@ import { type PurposeCheck, purposeSource } from './draft-route'
 import { current, digest } from './surface'
 
 export interface Preview {
+  training_version?: number
   option: string
   ticket: string
   account: string

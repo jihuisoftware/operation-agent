@@ -46,6 +46,8 @@ def _keys(action):
 def _validate(body):
     action = body.get("action")
     keys = _keys(action)
+    if (action == "compare" or action in web_draft_transfer.EXTRA) and body.get("include_training") is True:
+        keys = keys | {"include_training"}
     if action != "entries" and "field_limits" in body:
         keys = keys | {"field_limits"}
     if (set(body) != keys
@@ -188,5 +190,6 @@ def handle(store, body):
         result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
                   "can_compare": _matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}
         if body["action"] == "compare":
-            result["drafts"] = web_draft_transfer.summaries(db, target, topic=key[0])
+            trained = web_draft_transfer.training_options(store, db, body, policy, target)
+            result["drafts"] = web_draft_transfer.summaries(db, target, topic=key[0], trained=trained)
         return result

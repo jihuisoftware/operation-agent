@@ -1,17 +1,55 @@
+import { Button, host, useValue } from '@hermes/plugin-sdk'
+
+import { $loginNavigation, $loginRequest, $loginWorkers, loginOwnerKey } from '../login-state'
 import { fieldCount, fieldLimit } from '../web-automation/draft-length'
+import { $workspaces, ownerKey } from '../workspace-state'
 
 import type { Version, Website } from './types'
 
 interface Props {
   website: Website
+  platform: string
   version?: Version
+  busy: boolean
+  refresh: () => void
 }
 
-export function WebsiteGoal({ website, version }: Props) {
+function AssistantLink({website, platform, busy}: Pick<Props,'website' | 'platform' | 'busy'>) {
+  const owner = useValue(host.state.requestOwner)
+  const current = useValue($workspaces)[ownerKey(owner)]
+  const navigation = useValue($loginNavigation)
+  const workers = useValue($loginWorkers)
+  const {target} = website
+
+  if (!target || !platform.startsWith('manual-')) {return null}
+
+  const account = {...owner,account_id:target.account}
+  const catalog = current?.catalog
+  const business = catalog?.businesses.find(b => b.id === target.business_id)
+  const page = catalog?.accounts.find(a => a.id === target.account)?.manual_platforms?.find(site => site.id === platform)
+  const connected = workers[loginOwnerKey(account)]
+
+  const ready = connected && !navigation && !busy && current?.selected?.topic_id === target.topic_id &&
+    current.selected.business_id === target.business_id && catalog?.run_epoch === target.epoch &&
+    catalog.current_business_id === target.business_id && business?.account === target.account && !business.archived &&
+    !business.paused && page && !page.needs_home_confirmation && page.url.startsWith(website.origin + '/')
+
+  return <Button disabled={!ready} onClick={() => {
+    if (ready && page) {
+      $loginRequest.set({ id:crypto.randomUUID(), owner:account, platform, url:page.url, openOnly:true, showAssistant:true })
+    }
+  }} size="sm" variant="outline">打开本站网页助手</Button>
+}
+
+export function WebsiteGoal({ website, version, busy, platform, refresh }: Props) {
   const { limits, verified } = website
 
   return <section aria-label="网站试写目标" className="tr-banner space-y-1 break-words text-sm">
-    <p>{website.origin} · {website.account_hint} · {website.purpose}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p>{website.origin} · {website.account_hint} · {website.purpose}</p>
+      <AssistantLink busy={busy} platform={platform} website={website} />
+      <Button disabled={busy} onClick={refresh} size="sm" variant="link">刷新网站状态</Button>
+    </div>
     {verified ? <>
       <p>字段规则第 {website.version} 版 · {website.editor}</p>
       <p>

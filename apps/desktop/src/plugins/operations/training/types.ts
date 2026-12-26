@@ -1,5 +1,6 @@
 import type { PluginContext, PluginStorage } from '@hermes/plugin-sdk'
 
+import type { DraftObservation } from '../draft-observation'
 import type { ScoreOption } from '../use-writing-preferences'
 
 export interface Annotation {
@@ -79,6 +80,9 @@ export interface TrialSource {
   shortened: boolean
 }
 export interface Website {
+  can_prepare?: boolean
+  target?: {topic_id: string; business_id: string; account: string; epoch: number}
+  picks?: Record<string,{state:'ready' | 'stale' | 'filled' | 'uncertain' | 'duplicate'; at:string; public_check?:DraftObservation}>
   origin: string
   account_hint: string
   verified: boolean

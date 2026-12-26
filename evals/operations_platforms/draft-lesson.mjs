@@ -9,6 +9,7 @@ import { lessonService } from './search-service.mjs'
 const origin = 'https://draft.invalid'
 const plaintext = process.argv.includes('--plaintext')
 const learned = process.argv.includes('--learn-path')
+const training = process.argv.includes('--training')
 const draftPath = learned ? '/studio/story-pad' : '/drafts/new'
 const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
@@ -22,6 +23,21 @@ const bundle = await build({
     contents: `
     import {createRoot} from 'react-dom/client'
     import {DraftLesson} from './draft-lesson'
+    import {WebCandidate} from '../training/web-candidate'
+    window.trainingPanel = workbook => {
+      const panel = createRoot(document.querySelector('main'))
+      function render(data) {
+        const item = data.sessions[0]
+        const row = item.versions[0]
+        const run = async (action, fields) => {
+          const request = {action, ...fields, request_id:crypto.randomUUID(), stamp:data.stamp, scope:data.scope, platform:data.platform}
+          render(await window.workbook(request))
+          return true
+        }
+        panel.render(<WebCandidate key={data.stamp} room={{data,run}} item={item} row={row} changed={false}/>)
+      }
+      render(workbook)
+    }
     window.openPanel = site => {
       const view = document.createElement('div')
       document.body.append(view)
@@ -95,7 +111,7 @@ try {
   })
   const guest = await context.newPage()
   const observation = await publicReader(guest, origin)
-  service = await lessonService(observation.reader, observation.session)
+  service = await lessonService(observation.reader, observation.session, { training })
   const { site } = await service.send({ handshake: true })
   const panel = await context.newPage()
   let transfers = 0
@@ -210,6 +226,40 @@ try {
     }
     await clean()
   }
+  if (training) {
+    const data = await service.send({draftLesson:'workbook'})
+    const pasted = await service.send({draftLesson:'workbook',body:{
+      action:'paste', platform:site, stamp:data.stamp, scope:data.scope, request_id:'private',
+      title:'茶🍵',body:manuscript,scene:'日常记录'
+    }})
+    await click('核对本地草稿长度')
+    await expect(panel.getByText('没有可核对的公开草稿。')).toBeVisible()
+    const desk = await context.newPage()
+    await desk.exposeFunction('workbook', body => service.send({draftLesson:'workbook',body}))
+    await desk.goto('https://panel.invalid/')
+    await desk.addScriptTag({content:bundle.outputFiles[0].text})
+    await desk.evaluate(workbook => window.trainingPanel(workbook), pasted)
+    const button = name => desk.getByRole('button', {name,exact:true})
+    const choose = async () => {
+      await button('选作网页草稿').click()
+      await desk.getByLabel('网页候选的公开依据').selectOption('tea')
+      await expect(button('仅列为本站候选')).toBeDisabled()
+      await desk.getByRole('checkbox').check()
+      await button('仅列为本站候选').click()
+      await expect(button('撤回网页候选')).toBeVisible()
+    }
+    await choose()
+    await click('核对本地草稿长度')
+    await expect(panel.getByText('本站训练稿 · 第 1 版')).toBeVisible()
+    await button('撤回网页候选').click()
+    await expect(button('选作网页草稿')).toBeVisible()
+    await click('核对本地草稿长度')
+    await expect(panel.getByText('没有可核对的公开草稿。')).toBeVisible()
+    await choose()
+    await desk.close()
+    assert.equal(transfers, 0)
+    await clean()
+  }
   await click('核对本地草稿长度')
   await expect(panel.getByText('茶🍵')).toBeVisible()
   await expect(panel.getByText('标题 3/2（超出 1） · 正文 ' + manuscript.length + '（上限未知）')).toBeVisible()
@@ -220,13 +270,14 @@ try {
   })
   await click('核对本地草稿长度')
   await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
-  assert.equal(calls.filter(x => x === 'compare').length, 1)
+  assert.equal(calls.filter(x => x === 'compare').length, training ? 4 : 1)
   await expect(panel.getByText('茶🍵')).toHaveCount(0)
   await clean()
   await check()
   await click('核对本地草稿长度')
   await click('预览并核对填写')
   await expect(panel.getByRole('dialog')).toContainText('春天的茶')
+  if (training) await expect(panel.getByRole('dialog')).toContainText('本站训练稿 · 第 1 版')
   await expect(panel.getByRole('dialog')).toContainText(draftPath)
   await expect(panel.getByRole('dialog')).toContainText('demo-author')
   await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
@@ -268,6 +319,11 @@ try {
   await click('填写一次')
   await expect(panel.getByText(/已核对两个输入框/)).toBeVisible()
   assert.equal(transfers, 1)
+  if (training) {
+    const result = await service.send({draftLesson:'workbook'})
+    assert.deepEqual(Object.values(result.website.picks).map(pick => pick.state), ['filled'])
+    console.log('Scoped exercise: private, prepared, withdrawn, prepared again and independently filled. No published manuscript.')
+  }
   await clean()
   assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
   if (plaintext) {
@@ -318,11 +374,21 @@ try {
   assert.deepEqual(requests, [
     'https://panel.invalid/',
     origin + '/',
-    ...Array(4).fill(origin + draftPath),
+    ...Array(3).fill(origin + draftPath),
+    ...(training ? ['https://panel.invalid/'] : []),
+    origin + draftPath,
     origin + '/',
     origin + '/posts/new'
   ])
   await observation.verify(service, site)
+  if (training) {
+    const result = await service.send({draftLesson:'workbook'})
+    const [picked] = Object.values(result.website.picks)
+    assert.equal(picked.state, 'filled')
+    assert.equal(picked.public_check.state, 'different')
+    assert.deepEqual(Object.keys(picked.public_check).sort(), ['observed_at','state'])
+    console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
+  }
   console.log(draftPath, plaintext ? 'Plaintext region' : 'Native textarea',
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {

@@ -325,6 +325,13 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 每种组合先在测试首页查找两个站内入口，排除私信和站外链接。链接改变时拒绝旧选择，重新查找后核对描边效果且网址不变。用测试窗口主动打开编辑页，完成验证后再回首页，只有匹配的入口显示已验证。 每次验证后重读训练目标，检查两份独立样本完成前不给出长度限制，完成后按用途和编辑区类型提供一致的长度提示。
 
+加 `--training` 时不准备正式稿件，只在私有训练室录入合成样稿。使用另一个测试面板主动选择来源，确认后撤回，再重新选择。相比普通草稿流程，还要核对选择前和撤回后的空列表、再次选择后的版次，以及读回结果和署名冲突在训练室的归属。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --training
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --training --learn-path --plaintext
+```
+
 `--plaintext` 使用多行纯文本编辑区，要求网页在确认前改成富文本时中止。核对填写后只有一个文字节点，按原文保留换行。 `--learn-path` 改用 `/studio/story-pad`，核对页面标题从写文章变成新建帖子时停止，私有教学接口不接收原始路径或标题。
 
 同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。

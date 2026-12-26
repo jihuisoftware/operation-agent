@@ -36,7 +36,11 @@ const fixture = [
   'policy["modules"]["research"]=True',
   'policy["modules"]["content"]=True',
   'store.configure(policy,version)',
-  'if sys.argv[1]=="https://draft.invalid":',
+  'if sys.argv[1]=="https://draft.invalid" and sys.argv[2]=="training":',
+  '    from plugins.operations.dashboard import training_api',
+  '    app.include_router(training_api.router,dependencies=[Depends(workspace_api.scope_dependency)])',
+  '    store.put("source",dict(title="泡茶记录",text="春季泡茶时先温杯，再核对水温和时间。",visibility="public"),"tea")',
+  'elif sys.argv[1]=="https://draft.invalid":',
   '    store.put("content",dict(title="茶🍵",body="春天的茶，先温杯再冲泡。用同一把壶记录水温和冲泡时长。",source_ids=[],authorship=dict(kind="human_original",declared=True)))',
   '    store.put("content",dict(title="私有内容",body="仅供自己查看",visibility="private"))',
   'params=dict(business_id=s["business_id"], topic_id=s["id"])',
@@ -61,7 +65,16 @@ const fixture = [
   '        if "draftLesson" in data and sys.argv[1]=="https://draft.invalid":',
   '            store.claim("desktop",busy=True)',
   '            route=data["draftLesson"]',
-  '            if route=="trainingTarget":',
+  '            if route=="workbook" and sys.argv[2]=="training":',
+  '                body=data.get("body")',
+  '                if body:',
+  '                    assert body["action"] in ("paste","prepare_web","withdraw_web") and body["platform"]==page["id"]',
+  '                    response=client.post("/writing-training",params=params,json=body)',
+  '                else:',
+  '                    response=client.get("/writing-training",params=dict(params,platform=page["id"]))',
+  '                assert not store.objects("content") and not store.objects("content_release")',
+  '                print(json.dumps([response.status_code,response.json()]))',
+  '            elif route=="trainingTarget":',
   '                from plugins.operations.training import book',
   '                target=book.catalog(store,page["id"])["website"]',
   '                print(json.dumps([200,target]))',
@@ -165,10 +178,10 @@ const fixture = [
   '    assert not db.execute("SELECT 1 FROM account_leases").fetchone()'
 ].join('\n')
 
-export async function lessonService(reader, page) {
+export async function lessonService(reader, page, { training = false } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'ops-lessons-'))
   const child = spawn(process.env.HERMES_PYTHON || process.env.__HERMES_TEST_PYTHON || 'python3',
-    ['-u', '-c', fixture, page.origin], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    ['-u', '-c', fixture, page.origin, training ? 'training' : 'ordinary'], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
       env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
       stdio: ['pipe', 'pipe', 'inherit'], timeout: page.origin === 'https://timer.example' ? 330000 : 90000 })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()

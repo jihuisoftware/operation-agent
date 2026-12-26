@@ -47,6 +47,8 @@ def target(store, db, platform):
     kind = rule.get("intent") or DIRECT.get(rule.get("path"), "draft")
     limits = lesson.get("limits") if verified else None
     view = {"origin": manual_platforms.learning_origin(db, platform, slot),
+            "target": {"topic_id":scope["id"], "business_id":scope["business_id"],
+                       "account":slot, "epoch":scope["run_epoch"]},
             "account_hint": "账号尾号 " + account[-4:], "verified": verified,
             "version": lesson.get("version", 0), "blocked": bool(lesson.get("blocked")),
             "passes": lesson.get("passes", 0), "limits": limits or {"title": -1, "body": -1},
@@ -54,7 +56,8 @@ def target(store, db, platform):
             "editor": ("纯文本编辑区" if rule.get("body") == "plaintext" else "多行文本框") if verified else ""}
     # Re-check the current login, but a healthy heartbeat must not break a generation.
     sequence = revision(db, "manual_login", slot + ":" + platform)
-    binding = digest([owner, scope["run_epoch"], view["origin"], sequence, lesson.get("revision")])
+    binding = digest([owner, scope["run_epoch"], revision(db, "binding", scope["business_id"]),
+                      view["origin"], sequence, lesson.get("revision")])
     return view, binding
 
 

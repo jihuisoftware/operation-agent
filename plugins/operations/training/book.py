@@ -40,6 +40,9 @@ def load(store, db, platform, version, policy, body=None):
 
 
 def save(db, data, current):
+    if data.get("web_picks"):
+        keep = {v["id"] for item in data["sessions"] for v in item["versions"]}
+        data["web_picks"] = {key:v for key,v in data["web_picks"].items() if key in keep}
     data["revision"] += 1
     data["active_rules"] = [{k: row[k] for k in ("scene", "state", "text")} for row in memory.compiled(data)
                             if row["state"] in ("明确要求", "已确认", "稳定")]
@@ -214,8 +217,8 @@ def catalog(store, platform, selected="", message="", *, selection=None):
             save(db, data, current)
         options = materials.catalog(db, current, platform, policy)
         if platform.startswith("manual-"):
-            from . import sites
-            options["website"], _ = sites.target(store, db, platform)
+            from . import web_candidates
+            options["website"] = web_candidates.status(store, db, data, current, policy, version)
         if chosen:
             selections.include(options, chosen)
     available = {item["id"] for item in options["sources"]}

@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS web_draft_transfers(
     effect TEXT PRIMARY KEY, document TEXT UNIQUE NOT NULL, attempt TEXT UNIQUE NOT NULL,
     review TEXT NOT NULL, started REAL NOT NULL, outcome TEXT NOT NULL, topic TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS web_draft_owner ON web_draft_transfers(topic);
+CREATE TABLE IF NOT EXISTS web_draft_choices(
+    effect TEXT PRIMARY KEY REFERENCES web_draft_transfers(effect) ON DELETE CASCADE,
+    choice TEXT NOT NULL UNIQUE);
 """
 EXTRA = {
     "preview": {"option", "limits"},
@@ -51,42 +54,61 @@ def _digest(value):
     return digest(value)
 
 
-def _drafts(db, target):
-    from .content_library import JOIN, FILTERS
+def projection(db, target, draft, option):
     from .lesson_privacy import sensitive
 
+    title, text = draft.get("title"), draft.get("body")
+    if (draft.get("debug_id") or draft.get("visibility", "public") != "public"
+            or not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 200
+            or not isinstance(text, str) or not text.strip() or len(text) > 24576):
+        return None
+    # A native textarea normalizes CRLF and CR to LF. HTML maxlength counts UTF-16 units.
+    normalized = text.replace("\r\n", "\n")
+    if sensitive(title + "\n" + normalized):
+        return None
+    display = {"title": title, "title_units": len(title.encode("utf-16-le")) // 2,
+               "body_units": len(normalized.encode("utf-16-le")) // 2}
+    effect = _digest([target, title, normalized])
+    previous = _previous(db, effect)
+    if previous:
+        display["transfer"] = previous
+    elif isinstance(draft.get("source_ids"), list):
+        display["option"] = option
+    return display, draft, normalized, effect
+
+
+def training_options(store, db, body, policy, target):
+    if body.get("include_training") is not True:
+        return ()
+    from .training.web_candidates import candidates
+    return candidates(store, db, body["site"], body["version"], policy, target)
+
+
+def _drafts(db, target, trained):
+    from .content_library import JOIN, FILTERS
+
+    yield from trained
     rows = db.execute("SELECT c.id,c.data,r.data " + JOIN + " AND " + FILTERS["drafts"] + " ORDER BY c.rowid DESC LIMIT 10")
     for row in rows:
         draft = json.loads(row[1])
-        title, text = draft.get("title"), draft.get("body")
-        if (draft.get("debug_id") or draft.get("visibility", "public") != "public"
-                or not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 200
-                or not isinstance(text, str) or not text.strip() or len(text) > 24576):
-            continue
-        # A native textarea normalizes CRLF and CR to LF. HTML maxlength counts UTF-16 units.
-        normalized = text.replace("\r\n", "\n")
-        if sensitive(title + "\n" + normalized):
-            continue
-        display = {"title": title, "title_units": len(title.encode("utf-16-le")) // 2,
-                   "body_units": len(normalized.encode("utf-16-le")) // 2}
-        effect = _digest([target, title, normalized])
-        previous = _previous(db, effect)
-        if previous:
-            display["transfer"] = previous
-        elif isinstance(draft.get("source_ids"), list):
-            display["option"] = _digest([row[0], draft, row[2]])
-        yield display, draft, normalized, effect
+        item = projection(db, target, draft, _digest([row[0], draft, row[2]]))
+        if item:
+            yield item
 
 
-def summaries(db, target, *, topic=None):
+def public_check(db, topic, effect):
+    row = db.execute("""SELECT c.state,c.observed FROM directory.web_draft_checks c
+        JOIN directory.web_draft_transfers t ON t.effect=c.effect
+        WHERE t.topic=? AND c.effect=?""", (topic, effect)).fetchone()
+    return {"state": row[0], "observed_at": row[1]} if row else None
+
+
+def summaries(db, target, *, topic=None, trained=()):
     results = []
-    for display, _, _, effect in _drafts(db, target):
+    for display, _, _, effect in _drafts(db, target, trained):
         if topic and display.get("transfer"):
-            check = db.execute("""SELECT c.state,c.observed FROM directory.web_draft_checks c
-                JOIN directory.web_draft_transfers t ON t.effect=c.effect
-                WHERE t.topic=? AND c.effect=?""", (topic, effect)).fetchone()
-            if check:
-                display["public_check"] = {"state": check[0], "observed_at": check[1]}
+            if check := public_check(db, topic, effect):
+                display["public_check"] = check
         results.append(display)
     return results
 
@@ -107,15 +129,15 @@ def check_limits(rule, limits):
         raise ValueError(CHANGED)
 
 
-def _selection(db, target, body):
+def _selection(db, target, body, trained):
     limits = body["limits"]
     check_limits(body["rule"], limits)
-    for display, draft, text, effect in _drafts(db, target):
+    for display, draft, text, effect in _drafts(db, target, trained):
         if "option" not in display or body["option"] != display["option"]:
             continue
         if any(0 <= limit < display[k + "_units"] for k, limit in limits.items()):
             raise ValueError("稿件超出输入框上限，请修改原稿后重新核对")
-        return draft, text, effect
+        return draft, text, effect, display.get("training_version")
     raise ValueError("未找到可填写的原稿，可能已变更、排期或填写过，请先核对")
 
 
@@ -152,7 +174,8 @@ def handle(store, db, body, target, account, policy):
         return _record(db, body)
     if policy["paused"] or not policy["enabled"] or not policy["modules"]["content"] or browser_work_pending(store, db):
         raise ValueError("请先启用当前计划和写稿模块，并等待其他网页任务结束")
-    draft, text, effect = _selection(db, target, body)
+    trained = training_options(store, db, body, policy, target)
+    draft, text, effect, training_version = _selection(db, target, body, trained)
     sources = _sources(db, policy, draft)
     owner = _digest([store.scope["id"], store.scope["account"], body["site"], body["worker"]])
     approval = _digest([body["review"], target, body["option"], body["limits"], effect, sources])
@@ -167,5 +190,7 @@ def handle(store, db, body, target, account, policy):
         return {"origin": target[0], "account": account, "title": draft["title"], "body": text, "ticket": ticket}
     from .web_draft_checks import remember
     grant = _consume(store, db, body, owner, approval, effect, target, now)
+    if training_version is not None:
+        db.execute("INSERT INTO directory.web_draft_choices VALUES (?,?)", (effect, body["option"]))
     remember(db, store.scope["id"], target, effect, draft["title"], text)
     return grant

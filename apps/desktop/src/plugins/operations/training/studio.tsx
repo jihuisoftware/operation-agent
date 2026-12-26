@@ -17,6 +17,7 @@ import { Marking } from './marking'
 import { SelectionPreview, sourceRequest, TrainingEvidence } from './selection-preview'
 import { findVersion, type Room, type Session, type Version } from './types'
 import { useExerciseInput } from './use-exercise-input'
+import { WebCandidate } from './web-candidate'
 
 function startLabel(paste: boolean, seed: string) {
   return paste ? '保存到训练室' : seed.trim() ? '开始试写' : 'AI 自主出题'
@@ -310,7 +311,7 @@ function MoreActions({ room, item, row, changed, remove }: ExerciseProps & { cha
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {room.data.platform !== 'xiaohongshu' && <DropdownMenuItem disabled>此平台仅支持训练</DropdownMenuItem>}
+        {room.data.platform !== 'xiaohongshu' && !room.data.website && <DropdownMenuItem disabled>此平台仅支持训练</DropdownMenuItem>}
         <DropdownMenuItem disabled={changed} onSelect={() => void run('retry')}>
           按原要求重新生成
         </DropdownMenuItem>
@@ -410,6 +411,7 @@ export function Exercise({ room, item, row }: ExerciseProps) {
         </div>
       )}
       <TrainingEvidence id={row.id} key={data.stamp} links={item.links} room={room} />
+      <WebCandidate changed={changed} item={item} key={'web:' + data.stamp} room={room} row={row} />
       {submit && !changed && !row.handoff && (
         <Submit close={() => setSubmit(false)} item={item} room={room} row={row} />
       )}

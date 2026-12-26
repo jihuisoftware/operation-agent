@@ -78,6 +78,7 @@ function Workspace({
   const [reload, refresh] = useState(0)
   const [importKey, setImport] = useState(!materialSet && initialPlatform === platform ? initialArticle : '')
   const working = useRef(false)
+  const openedVersion = useRef(false)
   const desk = useRef<HTMLDivElement>(null)
   const journal = useMemo(() => JSON.stringify(['training', host.state.requestOwner.get(), data?.scope]), [data?.scope])
   useEffect(() => {
@@ -85,9 +86,11 @@ function Workspace({
     const { signal } = controller
     setBusy('')
     setError('')
+    setNotice('')
+    setData(undefined)
 
-    if (materialSet) {setData(undefined)}
-    const pending = materialSet ? loadSelection(ctx, materialSet, platform) : ctx.rest<Catalog>(query)
+    const selection = openedVersion.current ? '' : materialSet
+    const pending = selection ? loadSelection(ctx, selection, platform) : ctx.rest<Catalog>(query)
     void pending
       .then(next => {
         if (signal.aborted) {
@@ -101,7 +104,7 @@ function Workspace({
           ''
         )
 
-        select(!materialSet && last && findVersion(next, last) ? last : '')
+        select(!selection && last && findVersion(next, last) ? last : '')
       })
       .catch(e => {
         if (!signal.aborted) {
@@ -115,6 +118,7 @@ function Workspace({
   }, [ctx, query, reload, platform, materialSet])
 
   function pick(id: string) {
+    if (id) {openedVersion.current = true}
     showLearning(false)
     browse(false)
     setNotice('')
@@ -308,7 +312,8 @@ function Workspace({
       <div className="tr-grid" data-browsing={browsing}>
         <Shelf room={room} />
         <div className="tr-center" hidden={learning} ref={desk}>
-          {data.website && <WebsiteGoal version={target?.row} website={data.website} />}
+          {data.website && <WebsiteGoal busy={locked} platform={platform} refresh={() => refresh(n => n + 1)}
+            version={target?.row} website={data.website} />}
           <fieldset className="min-w-0" disabled={locked || !data.active}>
             {target ? <Exercise key={target.row.id} {...target} room={room} /> : <NewExercise room={room} />}
           </fieldset>

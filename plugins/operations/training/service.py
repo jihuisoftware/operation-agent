@@ -42,8 +42,12 @@ def mutate(store, body):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, _ = book.load(store, db, platform, version, policy, body)
-            selected = book.manual(db, data, current, policy, body)
-            result = selected, "已保存到训练室"
+            if body["action"] in ("prepare_web", "withdraw_web"):
+                from . import web_candidates
+                result = web_candidates.change(store, db, data, current, policy, version, body)
+            else:
+                selected = book.manual(db, data, current, policy, body)
+                result = selected, "已保存到训练室"
             remember(data, body, result)
             book.save(db, data, current)
     return book.catalog(store, platform, *result)
