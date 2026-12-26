@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CommentInbox } from '../comment-inbox'
 import type { Api, Guest } from '../types'
 
+import { type Edit, type Library, manage, NotificationLibrary } from './notification-library'
 import { readList } from './notification-list'
 import { channelName } from './notification-regions'
 import {
@@ -181,8 +182,9 @@ interface Result {
 export function NotificationLesson({ api, guest, site, worker, home, acquire, release, back, inbox }: Props) {
   const [page, setPage] = useState<Page>()
   const [candidates, setCandidates] = useState<Page[]>([])
+  const [library, setLibrary] = useState<Library>()
   const [marker] = useState(() => crypto.randomUUID())
-  const issued = page?.receipt.issued ?? candidates[0]?.receipt.issued
+  const issued = page?.receipt.issued ?? candidates[0]?.receipt.issued ?? library?.issued
   const [received, setReceived] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -190,13 +192,18 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
   const runId = useRef({ id: 0 })
   const origin = new URL(home).origin
 
+  function clearViews() {
+    setPage(undefined)
+    setCandidates([])
+    setLibrary(undefined)
+  }
+
   useEffect(() => {
     const session = runId.current
 
     function clear() {
       session.id++
-      setPage(undefined)
-      setCandidates([])
+      clearViews()
       setBusy(false)
       setError('')
       setNotice('')
@@ -225,8 +232,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
 
     const timer = setTimeout(
       () => {
-        setPage(undefined)
-        setCandidates([])
+        clearViews()
         setNotice('确认已过期，请重新识别。')
       },
       (issued + 90) * 1000 - Date.now()
@@ -235,21 +241,23 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     return () => clearTimeout(timer)
   }, [issued])
 
-  async function sessionFor(prior: Page | undefined, check: () => void) {
+  async function sessionFor(hold: boolean, check: () => void) {
     const { version } = await api<{ version: number }>('/policy')
     check()
 
-    if (!prior && !(await acquire(() => false))) {
+    if (hold && !(await acquire(() => false))) {
       throw Error('已有任务正在执行，请稍后再试')
     }
 
     check()
     const binding = { version, site, worker, local: true as const }
 
-    const lease = await api<{ generation: number; notification_lesson?: number; notification_sections?: number }>(
-      '/worker/web-check',
-      binding
-    )
+    const lease = await api<{
+      generation: number
+      notification_lesson?: number
+      notification_sections?: number
+      notification_library?: number
+    }>('/worker/web-check', binding)
 
     check()
 
@@ -261,7 +269,14 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       throw Error('当前后台不支持区分评论栏目，请更新后再识别。')
     }
 
-    return { api, guest, origin, binding: { ...binding, generation: lease.generation }, check }
+    return {
+      api,
+      guest,
+      origin,
+      binding: { ...binding, generation: lease.generation },
+      check,
+      canManage: lease.notification_library === 1
+    }
   }
 
   function receivedComments(result: Result, check: () => void) {
@@ -323,10 +338,11 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     setPage({ ...prior, receipt, preview: undefined })
   }
 
-  async function run(action: Action, picked?: Page) {
-    const prior = action === 'inspect' ? undefined : (picked ?? page)
+  async function run(action: Action | 'library' | Edit, picked?: Page) {
+    const managing = action === 'library' || typeof action === 'object'
+    const prior = action === 'inspect' || managing ? undefined : (picked ?? page)
 
-    if (busy || (action !== 'inspect' && !prior)) {
+    if (busy || (!managing && action !== 'inspect' && !prior)) {
       return
     }
 
@@ -340,15 +356,22 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
 
     setBusy(true)
     setReceived(false)
-    setPage(undefined)
-    setCandidates([])
+    clearViews()
     setNotice('')
     setError('')
 
     try {
-      const session = await sessionFor(prior, check)
+      const session = await sessionFor(action === 'inspect' || action === 'library', check)
 
-      if (prior) {
+      if (managing) {
+        const result = await manage(session, action, library)
+        check()
+        setLibrary(result)
+
+        if (typeof action === 'object') {
+          setNotice(action.action === 'pause_list' ? '已停用该栏目规则。' : '已删除该栏目规则。')
+        }
+      } else if (prior) {
         await apply(action, prior, session)
       } else {
         const pages = await choices(session)
@@ -374,8 +397,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
   async function finish(showInbox: boolean) {
     const serial = ++runId.current.id
     setBusy(true)
-    setPage(undefined)
-    setCandidates([])
+    clearViews()
     setError('')
 
     try {
@@ -406,14 +428,20 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
 
   return (
     <section aria-label="学习评论通知" className="space-y-2">
-      <p>
-        请先检查登录，手动打开标有「收到的评论」「评论与回复」等名称的列表。支持最多 3 个栏目，每栏 1 到 30
-        条带独立编号的纯文字评论。
-      </p>
-      <p>示范和验证只看结构，不读取评论正文。每步请在 90 秒内确认，完成后点「结束接管」。</p>
+      {!library && (
+        <p>
+          检查登录后，手动打开「收到的评论」等列表。最多 3 栏，每栏 1 到 30
+          条带独立编号的纯文字评论。示范和验证只看结构。
+        </p>
+      )}
+      {!page && !library && !candidates.length && <p>找不到原列表时，可以在本站普通页面管理已学栏目。</p>}
+      <p>每步请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
           接管并识别评论列表
+        </Button>
+        <Button disabled={busy} onClick={() => void run('library')} size="sm" variant="outline">
+          接管并管理栏目
         </Button>
         <Button disabled={busy} onClick={back} size="sm" variant="ghost">
           返回网页助手
@@ -430,6 +458,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       {busy && <p role="status">正在核对…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {library && <NotificationLibrary library={library} origin={origin} run={edit => void run(edit)} />}
       {candidates.length > 0 && <ListChoices candidates={candidates} choose={entry => void run('locate', entry)} />}
       {page && (
         <ListProgress

@@ -223,6 +223,8 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 
 自定义网站的「评论和 @」使用[本地进度](../../apps/desktop/src/plugins/operations/site-comment-actions.tsx)和已有的[消息处理接口](message_actions.py)。办理主题可以接手和确认办结，其他主题只读。三种进度直接按消息状态筛选。办结保留历史，不能据此计为网站已回复。
 
+网页改版后可以用[栏目管理](../../apps/desktop/src/plugins/operations/web-automation/notification-library.tsx)独立查看和撤销规则。[账号核对](../../apps/desktop/src/plugins/operations/web-automation/notification-account.ts)复核前台普通页面和站内身份，无需评论列表。后台的[管理接口](web_notification_library.py)按原作用域校验登录、接管、计划和确认时限。只返回固定栏目类别、版本、进度和操作凭据。停用和删除的凭据分开，不能用于预览或收件。操作不依赖接收平台的勾选，结果未确认时重新读取状态。
+
 ## 手动网站的草稿字段教学
 
 网页助手通过 `/worker/web-check` 确认后台支持本地教学，再用 `/worker/draft-lesson` 识别、确认、验证、回退或删除。原有四种新建路径保持兼容。其他合规站内路径通过 [新建用途核对](../../apps/desktop/src/plugins/operations/web-automation/draft-route.ts) 限制路径结构并识别唯一可见的主标题。扩展规则只接受新建用途、路径摘要和字段枚举，不接收原始路径、网页标题或用户自定义脚本。每次操作重新核对前台接管、在线窗口、当前主题和计划、15 分钟内的登录观察。确认有效期 90 秒，换页、换账号或规则被其他操作更新后需重新识别。

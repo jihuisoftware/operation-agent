@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { Guest } from '../types'
 
+import { operator } from './notification-account'
 import { inspectLists, markList, readList } from './notification-list'
 
 const origin = 'https://inbox.example'
@@ -74,6 +75,25 @@ it.each(['/dm/inbox', '/direct/messages', '/users/sam', '/talk?nav=private', '/t
     const { inspect, executeJavaScript } = setup(list, path)
     await expect(inspect()).rejects.toThrow()
     expect(executeJavaScript).not.toHaveBeenCalled()
+  }
+)
+
+it('在首页核对管理身份无需旧列表，也不读取页面正文', async () => {
+  const { guest } = setup('<section><p>无关内容</p></section>', '/')
+  const read = vi.fn(() => '不可读取')
+  Object.defineProperty(document.querySelector('p')!, 'textContent', { get: read })
+  const result = await operator(guest, origin, site)
+  expect(result.actor).toBe('reader')
+  expect(read).not.toHaveBeenCalled()
+  document.querySelector('nav')!.remove()
+  await expect(operator(guest, origin, site)).rejects.toThrow('登录')
+})
+
+it.each(['<input type="password">', '<div data-private></div>', '<ol aria-label="私信"></ol>'])(
+  '安全或私密页面不提供栏目管理凭据 %#',
+  async html => {
+    const { guest } = setup(html, '/')
+    await expect(operator(guest, origin, site)).rejects.toThrow('登录')
   }
 )
 

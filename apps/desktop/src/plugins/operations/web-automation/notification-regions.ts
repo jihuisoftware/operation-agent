@@ -111,17 +111,6 @@ export function commentRegions(
     return name
   }
 
-  function publicLabels() {
-    const labels = document.querySelectorAll<HTMLElement>(
-      ':is(main,[role=main]) :is(section,[role=region],ol,ul,[role=list])[aria-label]'
-    )
-
-    return (
-      labels.length <= 80 &&
-      ![...labels].some(node => visible(node) && privateText(node.getAttribute('aria-label')!, 'field'))
-    )
-  }
-
   function adjacentHeading(root: HTMLElement) {
     const prior = root.previousElementSibling
 
@@ -168,7 +157,7 @@ export function commentRegions(
 
   const lists = document.querySelectorAll<HTMLElement>('main :is(ol,ul,[role=list]),[role=main] :is(ol,ul,[role=list])')
 
-  if (lists.length > 40 || !publicLabels()) {
+  if (lists.length > 40) {
     return null
   }
 

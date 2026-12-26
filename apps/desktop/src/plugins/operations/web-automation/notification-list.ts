@@ -1,7 +1,7 @@
-import { type PublicContext, publicContextSource, sensitiveLessonText } from '../lesson-privacy'
-import { inspectSiteLogin } from '../site-login'
+import { sensitiveLessonText } from '../lesson-privacy'
 import type { Guest } from '../types'
 
+import { address, pageSource, visible } from './notification-account'
 import { type Channel, commentRegions, outlineRegion, type Region } from './notification-regions'
 import { current, digest } from './surface'
 
@@ -46,44 +46,20 @@ interface Reading {
 // Serialized into the guest. During teaching, inspect labels and structure only.
 // The second pass needs the same document, account and structure before reading any body.
 async function scan(
-  href: string,
-  site: string,
-  context: PublicContext,
-  login: typeof inspectSiteLogin,
+  verified: Promise<{ actor: string } | null>,
+  visible: (node: HTMLElement) => boolean,
   privateText: typeof sensitiveLessonText,
   regions: typeof commentRegions,
   outline: typeof outlineRegion,
   approved?: Selection
 ): Promise<Reading | null> {
-  const url = new URL(href)
+  const page = await verified
 
-  const safe = () =>
-    location.href === href &&
-    context(url.origin, url.pathname) &&
-    !document.querySelector(
-      '.private-message,[data-private],[data-dm],[data-message-id],[data-chat],' +
-        '[data-notification-type=private i],[data-notification-type=dm i],[role=alertdialog],[aria-modal=true],' +
-        '[data-type=chat i],[data-type=dm i],[data-type=private i],[data-type=direct i],' +
-        '[data-notification-type=chat i],[data-notification-type=direct i]'
-    )
-
-  if (!safe()) {
+  if (!page) {
     return null
   }
 
-  const { state, account_id: actor } = await login(url.origin, site)
-
-  if (!safe() || state !== 'logged_in' || !actor || actor.startsWith('web-') || !/^[\w.-]{1,100}$/.test(actor)) {
-    return null
-  }
-
-  function visible(node: HTMLElement) {
-    return (
-      node.getClientRects().length > 0 &&
-      !node.closest('[hidden],[inert],[aria-hidden=true],template') &&
-      (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-    )
-  }
+  const { actor } = page
 
   function identity(row: HTMLElement) {
     const comment = row.dataset.commentId
@@ -266,38 +242,10 @@ async function scan(
   return rows ? { layouts, rows } : null
 }
 
-function address(guest: Guest, origin: string, site: string) {
-  const href = guest.getURL()
-  const url = new URL(href)
-  const path = url.pathname
-
-  const blocked =
-    /account|admin|auth|billing|captcha|chat|checkout|confirm|contact|cookie|delete|direct|email|login|logout|member|message|order|passw|payment|private|profile|publish|secret|session|setting|signin|signup|submit|token|upload|user|verify|wallet/i
-
-  if (
-    !/^manual-[a-f0-9]{32}$/.test(site) ||
-    url.protocol !== 'https:' ||
-    href !== origin + path ||
-    url.origin !== origin ||
-    !/^([/][a-z][a-z-]{0,27}){1,4}[/]?$/i.test(path) ||
-    sensitiveLessonText(path, 'field') ||
-    blocked.test(path.replaceAll('-', '')) ||
-    /[/-](dm|im|mail|pay|pm|send|sms|otp|pin|id|u|people|reset|security)(?:[/-]|$)/i.test(path)
-  ) {
-    throw Error('请在本站打开评论通知列表，网址不能带参数、锚点或个人编号。')
-  }
-
-  current(guest, href)
-
-  return url
-}
-
 async function observe(guest: Guest, url: URL, site: string, approved?: Selection) {
   const args = [
-    JSON.stringify(url.href),
-    JSON.stringify(site),
-    publicContextSource(),
-    inspectSiteLogin.toString(),
+    pageSource(url, site),
+    visible.toString(),
     sensitiveLessonText.toString(),
     commentRegions.toString(),
     outlineRegion.toString()

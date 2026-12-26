@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import web_lessons, web_notification_sections as sections
+from . import web_lessons, web_notification_library as library, web_notification_sections as sections
 from .lesson_privacy import sensitive
 
 SCHEMA = """
@@ -31,6 +31,8 @@ INVALID = sections.INVALID
 
 def _validate(body):
     action = body.get("action")
+    if action in library.ACTIONS:
+        return library.validate(body)
     if action not in (*CHANGES, "choices", "locate", "inspect", "prepare", "seal", "receive"):
         raise ValueError(INVALID)
     keys = web_lessons.FIELDS if action in ("inspect", "choices") else web_lessons.FIELDS | {"review", "issued"}
@@ -149,6 +151,8 @@ def handle(store, body):
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "reply")
         stamp.append(revision(db, "inbox_selection", "manual"))
         now = int(time.time())
+        if action in library.ACTIONS:
+            return library.handle(db, key, body, stamp, now)
         if action == "choices":
             return {"choices": [_inspect(db, key, {**body, "rule": rule}, stamp, now) for rule in body["rule"]]}
         if action == "inspect":

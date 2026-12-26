@@ -352,7 +352,8 @@ def manual_context(store, body, *, local=False):
         _authorize(store, db, {**body, 'task': 'discover'}, local=local)
         return {'generation': web_control.revision(store, db),
                 **({"draft_lesson": 1, "draft_plaintext": True, "draft_paths": 1, "draft_entries": 1,
-                    "draft_limits": 1, "draft_training": 1, "notification_lesson": 1, "notification_sections": 1}
+                    "draft_limits": 1, "draft_training": 1, "notification_lesson": 1, "notification_sections": 1,
+                    "notification_library": 1}
                    if body["site"].startswith("manual-") else {})}
 
 

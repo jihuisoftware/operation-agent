@@ -49,7 +49,8 @@ interface Binding {
   local: true
 }
 
-interface Session {
+export interface Session {
+  canManage: boolean
   api: Api
   guest: Guest
   binding: Binding
