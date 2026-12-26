@@ -115,7 +115,8 @@ const decisions: Record<string, string> = {
   approve: '批准执行',
   skip: '跳过',
   hold: '转为待审',
-  trial: '今天试一次'
+  trial: '今天试一次',
+  cancel_trial: '撤回试验，恢复原任务说明'
 }
 
 function DecisionContext({ entry }: { entry: PlanChange }) {

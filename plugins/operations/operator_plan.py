@@ -13,7 +13,7 @@ from .operator_decisions import (
 )
 from .operator_memory import records
 from .policy import local_day, now_iso
-from . import plan_undo
+from . import experiment_assignment, plan_undo
 from .operator_targets import register, presentation
 from .operator_digest import share, plan_snapshot, pending_messages
 
@@ -78,7 +78,7 @@ def scheduled(store, policy, now, steps):
             ).fetchone()
             register(store, db, row, policy)
         if any(stage in ("topics", "content", "trial") for _, stage, _ in entries):
-            attach_experiment(store, db, today, epoch)
+            experiment_assignment.attach(store, db, today, epoch)
     # A direct tick may run several stages. Read the revised order after the planner returns.
     if entries and entries[0][1] in ("study", "replan"):
         store.planning_slots = {
@@ -231,7 +231,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
 
     catalog = directory.catalog()
     instant = datetime.now(UTC)
-    operating_days = []
+    topic_days = {}
     first_topic = None
     followups, planning_limits = [], []
     tasks, reports, stops, drafts = [], [], [], []
@@ -241,7 +241,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
         store = directory.store(business, topic["id"])
         version, policy = store.policy()
         date = day or local_day(policy, instant)
-        operating_days.append(date)
+        topic_days[topic["id"]] = date
         if not topic["archived"] and first_topic is None:
             first_topic = topic["id"]
         if not card_only:
@@ -305,6 +305,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
     # The operator sees pending decisions first even when a topic has many earlier routine runs.
     from .business_strategy import context
 
+    operating_days = topic_days.values()
     strategy = context(store, min(operating_days)) if operating_days else {}
     order = {
         topic["topic_id"]: index
@@ -341,6 +342,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
         from .trial_periods import verified
 
         today = min(operating_days, default=day or now_iso()[:10])
+        experiment_assignment.annotate(experiences, tasks, topic_days, catalog["run_epoch"])
         disputed = conflicts(experiences, today)
         for row in experiences:
             if row.get("guidance") in ("avoid", "prefer") and not verified(row):
@@ -469,7 +471,7 @@ def allocate_trial(store, policy, day, entries):
         with store.connection() as db:
             locked = db.execute(
                 "SELECT 1 FROM operator_tasks t WHERE t.day=? AND epoch=? AND stage='content' "
-                "AND (state!='ready' OR instruction!='') AND NOT EXISTS "
+                f"AND (state!='ready' OR instruction!='' OR {experiment_assignment.HUMAN_CHOICE}) AND NOT EXISTS "
                 "(SELECT 1 FROM runs r WHERE r.stage=t.stage AND r.day=t.day AND r.slot=t.slot)",
                 (day, store.scope["run_epoch"]),
             ).fetchone()
@@ -492,59 +494,6 @@ def allocate_trial(store, policy, day, entries):
         else:
             entries.append(replacement)
     return entries
-
-
-def attach_experiment(store, db, day, epoch, *, key=None):
-    experiment = db.execute(
-        "SELECT id,data FROM directory.resources WHERE business_id=? AND kind='experience' "
-        "AND json_extract(data,'$.trial_day')=? AND json_extract(data,'$.topic_id')=? "
-        "AND json_extract(data,'$.trial_task_id') IS NULL AND json_extract(data,'$.status')='observing' "
-        "AND json_type(data,'$.experiment')='object' "
-        "AND (? IS NULL OR id=?) ORDER BY created LIMIT 1",
-        (store.scope["business_id"], day, store.scope["id"], key, key),
-    ).fetchone()
-    if not experiment:
-        return
-    task = db.execute(
-        "SELECT id,reason,revision FROM operator_tasks t WHERE day=? AND epoch=? AND state='ready' "
-        "AND stage IN ('topics','content','trial') AND NOT EXISTS "
-        "(SELECT 1 FROM runs r WHERE r.day=t.day AND r.stage=t.stage AND r.slot=t.slot) "
-        "AND NOT EXISTS (SELECT 1 FROM directory.resources x WHERE x.kind='experience' "
-        "AND x.business_id=? AND json_extract(x.data,'$.trial_task_id')=t.id) "
-        "ORDER BY CASE stage WHEN 'content' THEN 0 WHEN 'trial' THEN 1 ELSE 2 END,rowid LIMIT 1",
-        (day, epoch, store.scope["business_id"]),
-    ).fetchone()
-    if task:
-        row = json.loads(experiment["data"])
-        db.execute(
-            "INSERT OR IGNORE INTO directory.resources SELECT business_id,'experience_version',id||':'||?,data,created "
-            "FROM directory.resources WHERE business_id=? AND kind='experience' AND id=?",
-            (row["revision"], store.scope["business_id"], row["id"]),
-        )
-        db.execute(
-            "UPDATE directory.resources SET data=json_set(data,'$.trial_task_id',?,'$.revision',?) "
-            "WHERE business_id=? AND id=? AND kind='experience'",
-            (task["id"], row["revision"] + 1, store.scope["business_id"], row["id"]),
-        )
-        reason = "验证运营经验：" + row["statement"]
-        db.execute(
-            "UPDATE operator_tasks SET reason=?,revision=revision+1,updated=? WHERE id=?",
-            (reason, now_iso(), task["id"]),
-        )
-        store.write_event(
-            db,
-            "operator_plan_change",
-            {
-                "task_id": task["id"],
-                "day": day,
-                "actor": "operator",
-                "action": "trial",
-                "previous_reason": task["reason"],
-                "reason": reason,
-                "state": "ready",
-                "revision": task["revision"] + 1,
-            },
-        )
 
 
 def publication_slots(store, policy, now, releases):

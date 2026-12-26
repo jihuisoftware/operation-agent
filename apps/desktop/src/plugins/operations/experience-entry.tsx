@@ -41,6 +41,7 @@ export interface Experience {
   conclusion?: string
   assets: string[]
   trial_task_id?: string
+  trial_state?: 'waiting' | 'assigned' | 'locked'
   question_origin?: string
   conditions?: string
   counterexample?: string
@@ -86,10 +87,22 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
   const [direction, setDirection] = useState('higher')
   const [review, setReview] = useState('')
 
+  if (row.trial_state === 'locked') {
+    return <p className="text-sm text-muted-foreground">试验已开始或安排已变化，不能撤回原任务。可标为失效，停止后续使用。</p>
+  }
+
+  if (row.trial_state) {
+    return <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span>{row.trial_state === 'assigned' ? '撤回将恢复原任务说明，经验保留为观察中。' : '撤回后停止等待，经验保留为观察中。'}</span>
+      <Button onClick={() => void change('cancel_trial')} variant="outline">撤回今天的试验</Button>
+    </div>
+  }
+
   return (
     <details>
       <summary className="cursor-pointer">今天试一次</summary>
       <div className="grid gap-2 py-2">
+        <p className="text-sm text-muted-foreground">仅关联今天尚未执行、未经人工处理的写稿、试运营或选题任务。没有合适任务时等待，不会改动已确认的安排。</p>
         <label>
           本次只改变 <input maxLength={800} onChange={e => setVariable(e.target.value)} value={variable} />
         </label>

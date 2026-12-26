@@ -11,6 +11,25 @@ afterEach(cleanup)
 const draft = { id: 'draft', topic_id: 'topic', day: '2026-12-10', title: '活动指南', platform: '论坛',
   account: '人工发布', revision: 0, body: '正文', trial_started: '2026-12-10T08:00:00Z' }
 
+it.each(['waiting', 'assigned', 'locked'] as const)('shows the one-day trial disposition without starting another one: %s', trial_state => {
+  const change = vi.fn()
+
+  const row = { ...draft, created: draft.trial_started, category: '内容实验', statement: '试用问句标题',
+    status: 'observing', assets: [], evidence: [], trial_state,
+    experiment: {metric:'阅读',variable:'标题',control:'old',start:'2026-12-10'} }
+
+  render(<ExperienceEntry change={change} ctx={{} as PluginContext} row={row} />)
+  expect(screen.queryByText('加入今天的任务')).toBeNull()
+
+  if(trial_state==='locked'){
+    expect(screen.queryByText('撤回今天的试验')).toBeNull()
+    expect(screen.getByText(/已开始或安排已变化/)).toBeTruthy()
+  } else {
+    fireEvent.click(screen.getByRole('button',{name:'撤回今天的试验'}))
+    expect(change).toHaveBeenCalledWith('cancel_trial')
+  }
+})
+
 it('distinguishes historical, date-only and timed trial evidence from the review date', () => {
   const base = { definition: '有效咨询', unit: '次', value: 2, baseline: 1, window_hours: 24 }
   const first = '2026-12-10T15:00:00Z'

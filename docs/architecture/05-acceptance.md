@@ -137,6 +137,10 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 
+## 单日经验试验
+
+[分配与撤回测试](../../tests/plugins/test_operations_trial_assignment.py)覆盖人工修改、批准、撤销调整、未分配、同日重复请求、已启动和分配后再编辑。只有未开始且仍是原版本的任务允许恢复原说明，取消不调整任务指令、权限或额度。历史继续保留。[经验卡片](../../apps/desktop/src/plugins/operations/metric-windows.test.tsx)区分等待、已关联和不可撤回状态。
+
 ## 主动评论候选防重
 
 [候选测试](../../tests/plugins/test_operations_comment_candidates.py)覆盖同一笔记多次出现、模型拒绝、同账号跨主题和账号位置、恢复后的历史目标、生成提案期间被其他位置占用。重复目标不占详情和模型次数，独立候选仍能继续。账号额度不足仍停止。已办结目标仅在本主题的新人工请求中允许重新检查。测试使用临时业务和本地模拟网页，不向平台提交。

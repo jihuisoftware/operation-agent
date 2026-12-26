@@ -190,6 +190,8 @@ def _change_experience(row, action, body, day):
         if "choice_reason" in body:
             row["choice_reason"] = str(body["choice_reason"])[:400]
     elif action in ("adopt", "observe", "trial"):
+        if action == "trial" and row.get("trial_day") == day:
+            raise ValueError("今天已有这条经验的试验，请先核对原安排")
         if action != "observe" and row.get("valid_until") and row["valid_until"] < day:
             raise ValueError("请先核对过期经验并更新有效期")
         row.update(
@@ -206,6 +208,7 @@ def _change_experience(row, action, body, day):
         if action == "trial":
             from .operator_experiments import specification
 
+            row["trial_epoch"] = body["epoch"]
             row["experiment"] = specification(row, body, day)
             row.update(
                 observations=[],
@@ -235,11 +238,12 @@ def _trial_owner(store, key):
 
 def decide(store, kind, key, body):
     from .policy import local_day
+    from . import experiment_assignment
 
     business = store.scope["business_id"]
     action = body.get("action")
     trial = kind == "experience" and action == "trial"
-    if trial:
+    if kind == "experience" and action in ("trial", "cancel_trial"):
         store = _trial_owner(store, key)
     day = local_day(store.policy()[1])
     with store.connection() as db:
@@ -259,6 +263,8 @@ def decide(store, kind, key, body):
             from .platform_discovery import transition
 
             transition(row, action, day)
+        elif action == "cancel_trial":
+            row = experiment_assignment.cancel(store, db, row, body, day)
         else:
             row = _change_experience(row, action, body, day)
         row.update(revision=row["revision"] + 1, last_action=action)
@@ -270,9 +276,7 @@ def decide(store, kind, key, body):
                 (business, key),
             )
         if trial:
-            from .operator_plan import attach_experiment
-
-            attach_experiment(store, db, day, store.scope["run_epoch"], key=key)
+            experiment_assignment.attach(store, db, day, store.scope["run_epoch"], key=key)
             row = json.loads(
                 db.execute(
                     "SELECT data FROM directory.resources WHERE business_id=? "
