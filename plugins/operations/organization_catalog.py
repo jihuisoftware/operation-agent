@@ -22,7 +22,7 @@ def catalog(store, query='', category='', cursor=0):
         record = db.execute("SELECT data FROM objects WHERE kind='organization' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
                             "ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()
     latest = json.loads(record[0]) if record else None
-    counts_keys = ('added', 'reused', 'awaiting_document', 'pending')
+    counts_keys = ('added', 'reused', 'awaiting_document', 'pending', 'reused_segments', 'reused_batches')
     latest_counts = {k: latest[k] for k in counts_keys if k in latest} if latest else {}
     return {'latest_counts': latest_counts, 'version': version, 'topic': policy['topic'], 'day': local_day(policy),
             'total': len(pairs), 'organized': sum(counts.values()),

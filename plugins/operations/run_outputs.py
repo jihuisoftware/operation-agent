@@ -123,6 +123,10 @@ def capture(db, run, result):
     counts = {k: result.get(k) for k in FIELDS[stage]}
     if any(type(value) is not int or value < 0 for value in counts.values()):
         return
+    if stage == "organize":
+        for key in ("reused_segments", "reused_batches"):
+            if type(result.get(key)) is int and result[key] >= 0:
+                counts[key] = result[key]
     signature = result.get("signature") if stage in ("topics", "content") else None
     if not isinstance(signature, str) or not re.fullmatch("[a-f0-9]{64}", signature):
         signature = None
@@ -220,7 +224,7 @@ def flags(previous, current):
     volume = {"research": "attempted", "organize": "total", "topics": "sources"}.get(stage)
     if volume and difference(volume):
         yield "volume_changed"
-    if difference("duplicate_content" if stage == "research" else "reused"):
+    if difference("duplicate_content" if stage == "research" else "reused") or difference("reused_segments"):
         yield "reuse_changed"
     if any(
         difference(k) < 0

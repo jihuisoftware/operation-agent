@@ -205,7 +205,7 @@ class Store:
             data.update(business_id=self.scope["business_id"], topic_id=self.scope["id"])
         return data
 
-    def put(self, kind, data, identity=None, *, report_detail=None):
+    def put(self, kind, data, identity=None, *, report_detail=None, segment_plan=None):
         data = self._record(data)
         if kind=='content' and getattr(self,'assistant_draft_request',None):
             data['require_operator_release']=True
@@ -217,6 +217,8 @@ class Store:
                 db.execute('BEGIN IMMEDIATE')
             key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
             changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            if changed and segment_plan is not None:
+                segment_plan.commit(db, kind)
             if changed and report_detail is not None:
                 from .daily_close import check_owner
                 check_owner(self, db, key, data)

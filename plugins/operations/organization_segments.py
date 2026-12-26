@@ -61,35 +61,49 @@ def checkpoint_id(policy, item):
     return 'organization-part:' + hashlib.sha256(encoded([PROTOCOL, policy['topic'], item['id'], item['text']]).encode()).hexdigest()
 
 
-def organize_long(store, policy, day, version, source, budget):
-    from .organization import save_rows, INSTRUCTION
+def _classify(store, policy, day, version, plan, pieces, budget):
+    from .organization import INSTRUCTION
     from .organization_formats import request_rows
-    pieces = segments(source)
-    complete = {piece['id']: load(store, checkpoint_id(policy, piece)) for piece in pieces}
+    instruction = INSTRUCTION + '每条是长文的一段；只整理该段，不把其他段未出现的内容断言为原文缺失。'
     calls = 0
-    for group in batches(policy, [piece for piece in pieces if not complete[piece['id']]]):
+    plan.inherit(instruction, batches(policy, pieces))
+    # Repack the remaining gaps so a partial response still needs only one bounded retry batch.
+    for group in batches(policy, [piece for piece in pieces if piece["id"] not in plan.complete]):
         if calls >= budget:
-            return False, calls
+            break
+        plan.check()
+        data, batch = plan.prepare(instruction, group)
         calls += 1
-        rows = request_rows(store, policy, day, INSTRUCTION + '每条是长文的一段；只整理该段，不把其他段未出现的内容断言为原文缺失。', request_data(policy, group), group, phase='segments')
+        rows = request_rows(store, policy, day, instruction, data, group, phase='segments')
         if store.policy() != (version, policy):
             raise ValueError('整理期间规则已变更，未保存本批结果')
+        plan.check()
         for row in rows:
-            piece = next(item for item in group if item['id'] == row['source_id'])
+            piece = plan.by_id[row['source_id']]
             identity = checkpoint_id(policy, piece)
-            store.put('organization_part', {**row, 'day': day, 'source_id': source['id'], 'segment_id': piece['id'],
-                                            'created': now_iso()}, identity)
-            complete[piece['id']] = row
-    if not all(complete.values()) or calls >= budget:
-        return False, calls
-    summaries = [complete[piece['id']] for piece in pieces]
-    merged, used = merge_summaries(store, policy, day, version, source, summaries, budget - calls)
+            store.put('organization_part',plan.part(piece, row, batch),identity)
+            plan.complete[piece['id']] = row
+    return calls
+
+
+def organize_long(store, policy, day, version, source, budget):
+    from .organization import save_rows
+    from .organization_checkpoints import SegmentPlan
+    pieces = segments(source)
+    plan = SegmentPlan(store, policy, day, version, source, pieces)
+    calls = _classify(store, policy, day, version, plan, pieces, budget)
+    if len(plan.complete) != len(pieces) or calls >= budget:
+        return False, calls, {}
+    summaries = [plan.complete[piece['id']] for piece in pieces]
+    merged, used = merge_summaries(store, policy, day, version, source, summaries, budget - calls, plan)
     if merged:
         if any(row.get('format_incomplete') for row in summaries):
             merged.update(format_incomplete=True, format_warnings=['部分分段存在无法兼容的字段'])
             merged['uncertainties'].append('部分分段整理字段未完整识别，不能据此断言原文未提及相关内容。')
-        save_rows(store, policy, day, version, [source], [{**merged, 'source_id': source['id']}], segments_total=len(pieces))
-    return bool(merged), calls + used
+        plan.confirm()
+        save_rows(store, policy, day, version, [source], [{**merged, 'source_id': source['id']}],
+                  segments_total=len(pieces), segment_plan=plan)
+    return bool(merged), calls + used, plan.metrics() if merged else {}
 
 
 def summary_source(source, rows):
@@ -112,7 +126,7 @@ def merge_groups(policy, source, rows):
     return groups
 
 
-def merge_summaries(store, policy, day, version, source, rows, budget):
+def merge_summaries(store, policy, day, version, source, rows, budget, plan):
     from .organization import INSTRUCTION, material_id
     from .organization_formats import request_rows, OrganizationCapacityError
     calls = 0
@@ -136,6 +150,7 @@ def merge_summaries(store, policy, day, version, source, rows, budget):
                 continue
             if calls >= budget:
                 return None, calls
+            plan.confirm()
             calls += 1
             values = request_rows(store, policy, day, INSTRUCTION + 'sources.text 是同一文档连续分段的摘要。合并全部提供段落，保留后半部分的重要事实；未提及不能当作原文缺失。', data, [source], phase='merge')
             if not values:
@@ -143,7 +158,8 @@ def merge_summaries(store, policy, day, version, source, rows, budget):
             if store.policy() != (version, policy):
                 raise ValueError('整理期间规则已变更，未保存合并结果')
             cached = values[0]
-            store.put('organization_merge', {**cached, 'day': day, 'created': now_iso()}, identity)
+            plan.confirm()
+            store.put('organization_merge', {**cached, 'day': day, 'created': now_iso()}, identity, segment_plan=plan)
             reduced.append(cached)
         if len(reduced) == 1:
             if incomplete:

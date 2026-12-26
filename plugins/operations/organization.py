@@ -69,7 +69,7 @@ def _batch(store, policy, day, version, sources, *, retry=False):
     return missing
 
 
-def save_rows(store, policy, day, version, sources, rows, *, segments_total=1):
+def save_rows(store, policy, day, version, sources, rows, *, segments_total=1, segment_plan=None):
     if store.policy() != (version, policy):
         raise ValueError('整理期间规则已变更，未保存本批结果')
     by_id = {source['id']: source for source in sources}
@@ -80,20 +80,25 @@ def save_rows(store, policy, day, version, sources, rows, *, segments_total=1):
                   'created': now_iso(), 'source_signature': identity, 'reuse_signature': organization_reuse.signature(policy, source), 'text_truncated': bool(source.get('truncated')),
                   'source_revision': source.get('text_revision'),
                   'coverage': {'complete': not source.get('truncated', False), 'segments_total': segments_total,
-                               'segments_completed': segments_total}}, identity)
+                               'segments_completed': segments_total,
+                               **(segment_plan.metrics() if segment_plan else {})}}, identity,
+                  segment_plan=segment_plan)
 
 
 def _run_batches(store, policy, day, version, pairs, pending, budget):
     from .organization_segments import batches, fits, organize_long
     queue = deque((batch, False) for batch in batches(policy, pending))
     added, calls, failure, limited = 0, 0, '', False
+    reused = {"reused_batches": 0, "reused_segments": 0}
     while queue and calls < budget:
         batch, retry = queue.popleft()
         store.progress('正在补试缺失来源' if retry else '正在整理来源',
                        {'completed': len(pairs) - len(pending) + added, 'total': len(pairs), 'batch_size': len(batch)})
         try:
             if len(batch) == 1 and not fits(policy, batch):
-                done, used = organize_long(store, policy, day, version, batch[0], budget - calls)
+                done, used, metrics = organize_long(store, policy, day, version, batch[0], budget - calls)
+                for key, value in metrics.items():
+                    reused[key] += value
                 calls += used
                 added += int(done)
                 limited = limited or (not done and calls >= budget)
@@ -107,7 +112,7 @@ def _run_batches(store, policy, day, version, pairs, pending, budget):
         if not retry:
             for source in reversed(missing):
                 queue.appendleft(([source], True))
-    return added, bool(queue) or limited, failure
+    return added, bool(queue) or limited, failure, reused
 
 
 def organize(store, policy, day, version):
@@ -126,9 +131,9 @@ def organize(store, policy, day, version):
     # Leave the configured downstream modules a chance to consume the partial collection.
     reserved = sum(cost for stage, cost in (('industry', 2), ('topics', 1), ('content', 2), ('publish', 1)) if policy['modules'][stage])
     batches = max(0, remaining_calls(store, policy, day) - reserved)
-    added, budget_exhausted, failure = _run_batches(store, policy, day, version, pairs, pending, batches)
+    added, budget_exhausted, failure, segment_reuse = _run_batches(store, policy, day, version, pairs, pending, batches)
     current = materials(store, policy, day, include_history=True)
-    result = {'total': len(current), 'added': added, 'reused': reused,
+    result = {'total': len(current), 'added': added, 'reused': reused, **segment_reuse,
               'awaiting_document': sum(requires_repair(source) for source, row in current if row is None), 'organized': sum(row is not None for _, row in current),
               'usable': sum(bool(row and row['relevant']) for _, row in current), 'pending': sum(row is None for _, row in current)}
     result['format_adjusted'] = sum(bool(row and row.get('format_warnings')) for _, row in current)
@@ -141,6 +146,8 @@ def organize(store, policy, day, version):
     remaining = failure or remaining
     result['detail'] = (f"模型新整理 {added} 条，复用整理 {reused} 条；已整理 {result['organized']}/{result['total']} 条，相关资料 {result['usable']} 条，"
                         f"待整理 {result['pending']} 条。" + (remaining if result['pending'] else ''))
+    if result['reused_segments']:
+        result['detail'] += f" 长文更新复用 {result['reused_batches']} 批共 {result['reused_segments']} 段，整篇已合并。"
     if result['format_adjusted']:
         result['detail'] += f"有效资料中 {result['format_adjusted']} 条已做格式兼容，其中 {result['format_incomplete']} 条跳过了部分字段，限制已写入资料依据。"
     store.put('organization', {**result, 'day': day, 'scope_topic': policy['topic'], 'version': version, 'created': now_iso(),

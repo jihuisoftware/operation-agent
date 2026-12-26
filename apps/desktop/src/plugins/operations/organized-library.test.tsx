@@ -46,12 +46,12 @@ it('opens the selected material and returns focus after either dismissal', async
   expect(detail.getByText(second.url, { exact: false })).toBeTruthy()
   expect(detail.getByRole('button', { name: '复制完整整理记录' })).toBeTruthy()
   fireEvent.keyDown(dialog, { key: 'Escape' })
-  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  await waitFor(() => expect(trigger.ownerDocument.activeElement).toBe(trigger))
   expect(screen.queryByRole('dialog')).toBeNull()
 
   fireEvent.click(trigger)
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '关闭' }))
-  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  await waitFor(() => expect(trigger.ownerDocument.activeElement).toBe(trigger))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
@@ -64,4 +64,21 @@ it('discards old profile responses after the owning context changes', async () =
   expect(await screen.findByText('新 Profile 资料')).toBeTruthy()
   resolve(data('旧 Profile 私有资料'))
   await waitFor(() => expect(screen.queryByText('旧 Profile 私有资料')).toBeNull())
+})
+
+it('区分整篇复用与同址修订复用的分段，详情仍属于当前来源',async()=>{
+  const base=data('工程手册')
+
+  const catalog = {...base,
+    latest_counts:{added:1,reused:0,reused_segments:8,reused_batches:2,awaiting_document:0,pending:0},
+    items:[{...base.items[0],coverage:{complete:true,segments_total:9,segments_completed:9,reused_segments:8,reused_batches:2}}]}
+
+  render(<OrganizedLibrary ctx={{rest:async()=>catalog} as unknown as PluginContext}/>)
+  await screen.findByText(/更新长文时复用 2 批共 8 段/)
+  expect(screen.getByText(/整篇复用 0/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'查看整理详情与来源'}))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/已整理 9 \/ 9 段/)).toBeTruthy()
+  expect(dialog.getByText(/其中 8 段沿用同一来源上版的整理结果/)).toBeTruthy()
+  expect(dialog.getByText(/https:\/\/example.org\/source/)).toBeTruthy()
 })

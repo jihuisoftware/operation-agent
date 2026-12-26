@@ -3,6 +3,7 @@ from importlib import import_module
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -30,6 +31,14 @@ def _execute(prefix, source, module, operation, stage):
     print(json.dumps(stage(directory.store(), operation, json.load(sys.stdin))))
 
 
+def _run(filename, root, runtime, operation, data):
+    python, source, env = runtime
+    cmd = [*python, "-B", str(Path(filename).resolve()), operation, str(source)]
+    result = subprocess.run(cmd, cwd=root, env=env, input=json.dumps(data), text=True,
+                            stdout=subprocess.PIPE, check=True, timeout=60)
+    return json.loads(result.stdout)
+
+
 def replay(filename, prefix, revision, module, operations, stage):
     if len(sys.argv) == 3:
         operation, source = sys.argv[1:]
@@ -42,9 +51,25 @@ def replay(filename, prefix, revision, module, operations, stage):
         versions = {"active": active, "legacy": archived_plugin(root, active, revision)}
         data = {}
         for operation, version in operations.items():
-            python, source, env = versions[version]
-            cmd = [*python, "-B", str(Path(filename).resolve()), operation, str(source)]
-            result = subprocess.run(cmd, cwd=root, env=env, input=json.dumps(data), text=True,
-                                    stdout=subprocess.PIPE, check=True, timeout=60)
-            data = json.loads(result.stdout)
+            data = _run(filename, root, versions[version], operation, data)
             print(operation, "ok")
+
+
+def paired(filename, prefix, revision, module, stage, compare):
+    """Run the same workload twice, starting at the same path with the same seeded IDs."""
+    if len(sys.argv) == 3:
+        operation, source = sys.argv[1:]
+        enforce(operation in ("seed", "measure"), "未知演练步骤")
+        return _execute(prefix, Path(source), module, operation, stage)
+    enforce(len(sys.argv) == 1, "演练不接受外部路径")
+    with TemporaryDirectory(prefix=prefix) as folder:
+        root = Path(folder).resolve()
+        active = interpreter(None, None, isolated_profile(root))
+        legacy = archived_plugin(root, active, revision)
+        sample = _run(filename, root, legacy, "seed", {})
+        shutil.copytree(root / "home", root / "seed")
+        before = _run(filename, root, legacy, "measure", sample)
+        (root / "home").rename(root / "baseline")
+        (root / "seed").rename(root / "home")
+        after = _run(filename, root, active, "measure", sample)
+        compare(before, after)

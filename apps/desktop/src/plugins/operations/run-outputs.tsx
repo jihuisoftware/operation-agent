@@ -12,6 +12,8 @@ const indicators: Record<string, Record<string, string>> = {
     total: '整理范围',
     added: '本轮新整理',
     reused: '复用整理',
+    reused_batches: '复用分段批次',
+    reused_segments: '复用长文段落',
     organized: '已整理',
     usable: '相关资料',
     format_incomplete: '部分字段缺失',

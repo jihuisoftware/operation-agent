@@ -141,6 +141,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 任务回执与模型消耗
 
+[长文修订对照](../../evals/operations_platforms/organization_pair.py)用相同临时配置和九段样本交替核对 `d42adec6dd` 与开发版。两版均完成 6 个样本，分类、摘要、事实和引用一致。初次整理、全文修改及标题变化各 4 次请求不变，单批局部修改从 4 次降至 2 次，两批修改从 4 次降至 3 次。合计从 24 次降至 19 次，输入消息从 325,109 字符降至 244,091 字符。[断点与授权测试](../../tests/plugins/test_operations_organization_revisions.py)另覆盖缺段重试、撤权和最终提交时旧资料被移除。未接入实际模型计量或账单，仅能说明这些样本上的请求变化。
+
 [产出验证](../../tests/plugins/test_operations_run_outputs.py)区分任务结束、成稿检查和自动审核。核对复用、正文与图片评分、生产输入变化、审核规则调整和后续编辑。后台实际执行[采集到日报](../../tests/plugins/test_operations_turn_receipts.py)并核对各阶段数量，另在[整日流程](../../tests/plugins/test_operations_workflow.py)复核同文第二次执行沿用原稿。缺失记录不补猜，发生接管中断的已结算请求按原任务核对。
 
 [回退演练](../../evals/operations_platforms/receipt_rollback.py)使用独立解释器交替加载 `38ee2beb09` 和开发版插件。旧版能读取原消耗，升级后不从可编辑的旧稿件推断历史审核结果。使用旧版修改稿件后再次升级，原对照记录保持一致。合成用量和评分只用于验证计算和保护条件。

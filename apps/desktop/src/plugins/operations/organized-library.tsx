@@ -12,11 +12,10 @@ import {
   Input,
   type PluginContext
 } from '@hermes/plugin-sdk'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+
 import { useMaterialRemoval } from './material-removal'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-
 import { ReferencePreview } from './source-image-preview'
-
 import { SourcePagination } from './source-pagination'
 
 const PAGE_SIZE = 24
@@ -36,10 +35,18 @@ interface Material {
   created: string
   source_day: string
   text_truncated: boolean
+  coverage?: { complete: boolean; segments_total: number; segments_completed: number; reused_segments?: number }
   images?: { id?: string; url: string; state: string }[]
 }
 interface Catalog {
-  latest_counts?: { added?: number; reused?: number; awaiting_document?: number; pending?: number }
+  latest_counts?: {
+    added?: number
+    reused?: number
+    reused_segments?: number
+    reused_batches?: number
+    awaiting_document?: number
+    pending?: number
+  }
   topic: string
   total: number
   organized: number
@@ -68,12 +75,14 @@ export function OrganizedLibrary({
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const cursor = (page - 1) * PAGE_SIZE
+
   const removal = useMaterialRemoval({
     ctx,
     kind: 'organized',
     rows: (data?.items ?? []).map(r => ({ id: r.id, day: r.source_day })),
     refresh: () => setRevision(n => n + 1)
   })
+
   useEffect(() => {
     let disposed = false
     let busy = false
@@ -158,9 +167,12 @@ export function OrganizedLibrary({
             ))}
           </div>
           <p className="text-sm text-muted-foreground">
-            最近整理：模型新整理 {data.latest_counts?.added ?? '未记录'}， 跨日复用{' '}
+            最近一次新整理 {data.latest_counts?.added ?? '未记录'}，整篇复用{' '}
             {data.latest_counts?.reused ?? '未记录'}，待补正文 {data.latest_counts?.awaiting_document ?? '未记录'}，
             待整理 {data.latest_counts?.pending ?? '未记录'}。
+            {!!data.latest_counts?.reused_segments && (
+              <span>更新长文时复用 {data.latest_counts.reused_batches} 批共 {data.latest_counts.reused_segments} 段，整篇已重新汇总。</span>
+            )}
           </p>
           <form
             className="flex flex-wrap gap-2"
@@ -216,9 +228,9 @@ export function OrganizedLibrary({
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data.items.map(row => (
               <MaterialCard
-                remove={removal.control(row.id, row.title || row.summary)}
                 ctx={ctx}
                 key={row.id}
+                remove={removal.control(row.id, row.title || row.summary)}
                 row={row}
               />
             ))}
@@ -227,9 +239,9 @@ export function OrganizedLibrary({
           <SourcePagination
             key={page}
             label="整理资料分页"
+            onPageChange={setPage}
             page={page}
             totalPages={Math.max(1, Math.ceil(data.matching / PAGE_SIZE))}
-            onPageChange={setPage}
           />
         </>
       )}
@@ -240,6 +252,7 @@ export function OrganizedLibrary({
 function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material; remove: ReactNode }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const title = row.title || '未命名来源'
+
   const groups: [string, string[]][] = [
     ['事实陈述（未独立核实）', row.facts],
     ['作者观点', row.opinions],
@@ -283,6 +296,14 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 break-words text-sm select-text">
+            {row.coverage && row.coverage.segments_total > 1 && (
+              <p className="text-xs text-muted-foreground">
+                已整理 {row.coverage.segments_completed} / {row.coverage.segments_total} 段。
+                {!!row.coverage.reused_segments && (
+                  <span>其中 {row.coverage.reused_segments} 段沿用同一来源上版的整理结果，汇总已按本版原文顺序更新。</span>
+                )}
+              </p>
+            )}
             {row.summary && (
               <div>
                 <h4 className="font-medium">文章摘要</h4>
