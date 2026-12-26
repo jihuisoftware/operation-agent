@@ -10,11 +10,21 @@ router = APIRouter()
 @router.get('/runs/{identity}/receipts')
 def run_receipts(identity: str, business_id: str, topic_id: str):
     from ..run_receipts import read
+    return _read_run(identity, business_id, topic_id, read)
+
+
+@router.get('/runs/{identity}/comparison')
+def run_comparison(identity: str, business_id: str, topic_id: str, baseline: str = "", before: str = ""):
+    from ..run_comparison import compare
+    return _read_run(identity, business_id, topic_id, compare, baseline=baseline, before=before)
+
+
+def _read_run(identity, business_id, topic_id, read, **options):
     from .request_errors import checked_resource
     store = Store()
     if (store.scope["business_id"], store.scope["id"]) != (business_id, topic_id):
         raise HTTPException(404, "原始任务不存在或不属于当前主题")
-    return checked_resource(lambda: read(store, identity))
+    return checked_resource(lambda: read(store, identity, **options))
 
 
 @router.get('/runs/{identity}/detail')

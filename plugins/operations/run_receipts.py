@@ -4,48 +4,12 @@ from dataclasses import dataclass, field
 import json
 
 from .manual import LABELS
+from .run_groups import family, group_for
 from . import agent_receipts
 from .run_scope import CALL_FILTER, model_role
 from .task_consumption import Stage, attempt_details, budget_receipts, usage_fields
 
 STATES = {"running", "completed", "skipped", "needs_attention", "paused", "interrupted", "failed", "cancelled"}
-SCHEDULED = ("daily:", "poll:", "operator:")
-
-
-def _manual_slot(row, declared, by_id, pairs):
-    slot = row["slot"]
-    if slot in declared:
-        return slot
-    # Only recognise suffixes emitted by the retry and resume handlers. A user
-    # request ID can itself contain colons, percent signs or underscores.
-    base, _, attempt = slot.rpartition(":resume:")
-    if attempt.isdecimal() and (base, row["stage"]) in pairs:
-        slot = base
-    base, _, parent = slot.rpartition(":retry:")
-    original = by_id.get(parent)
-    if original and original["stage"] == row["stage"] and original["slot"].split(":retry:", 1)[0] == base:
-        return base
-    return slot
-
-
-def _group(db, identity):
-    anchor = db.execute("SELECT id,day,stage,slot,version,state FROM runs WHERE id=?", (identity,)).fetchone()
-    if not anchor:
-        raise KeyError("原始任务不存在或不属于当前主题")
-    day, version = anchor["day"], anchor["version"]
-    slot = anchor["slot"]
-    if not slot.startswith((*SCHEDULED, "manual:")):
-        return anchor, "single", [anchor]
-    rows = db.execute("SELECT id,stage,slot,state FROM runs WHERE day=? AND version=? ORDER BY rowid",
-                      (day, version)).fetchall()
-    if slot.startswith(SCHEDULED):
-        return anchor, "scheduled", [row for row in rows if row["slot"].startswith(SCHEDULED)]
-    declared = {r[0] for r in db.execute("SELECT id FROM objects WHERE kind='manual_run' AND json_extract(data,'$.day')=?",
-                                        (day,))}
-    by_id = {r["id"]: r for r in rows}
-    pairs = {(r["slot"], r["stage"]) for r in rows}
-    batch = _manual_slot(anchor, declared, by_id, pairs)
-    return anchor, "manual", [r for r in rows if _manual_slot(r, declared, by_id, pairs) == batch]
 
 
 def _stage(row):
@@ -107,6 +71,7 @@ class Ledger:
                 self.selected.states[_state(row)] += 1
 
     def meters(self, run, role):
+        self.total.runs.add(run)
         yield self.total
         group = self.by_id[run]
         yield group.totals
@@ -119,7 +84,7 @@ class Ledger:
         scope = store.scope or {}
         return {
             "scope": {"business_id": scope.get("business_id", ""), "topic_id": scope.get("id", "")},
-            "version": anchor["version"], "day": anchor["day"], "group": group,
+            "version": anchor["version"], "day": anchor["day"], "group": group, "comparison": family(anchor),
             "run": dict(self.selected.fields(), id=self.anchor, stage=_stage(anchor), state=_state(anchor),
                         **agent_receipts.project(records, self.turns)),
             "total": self.total.fields() if self.total.requests else None,
@@ -180,17 +145,22 @@ class Signals:
                 meter.incomplete = meter.unpriced = True
 
 
-def read(store, identity):
+def signals_for(db, ledger):
     signals = Signals()
+    events = db.execute(f"""SELECT kind,data FROM events WHERE {CALL_FILTER}
+        AND json_extract(data,'$.run_id') IN (SELECT value FROM json_each(?)) ORDER BY id""",
+                        (json.dumps(list(ledger.by_id)),))
+    for kind, data in events:
+        signals.add(kind, json.loads(data))
+    return signals
+
+
+def read(store, identity):
     with store.connection() as db:
         db.execute("BEGIN")
-        anchor, group, rows = _group(db, identity)
+        anchor, group, rows = group_for(db, identity)
         ledger = Ledger(rows, identity)
-        events = db.execute(f"""SELECT kind,data FROM events WHERE {CALL_FILTER}
-            AND json_extract(data,'$.run_id') IN (SELECT value FROM json_each(?)) ORDER BY id""",
-                            (json.dumps(list(ledger.by_id)),))
-        for kind, data in events:
-            signals.add(kind, json.loads(data))
+        signals = signals_for(db, ledger)
         receipts = budget_receipts(store, db, signals.owners)
         records = agent_receipts.records(db, identity)
     signals.project(ledger, receipts, attempt_details(store, receipts))

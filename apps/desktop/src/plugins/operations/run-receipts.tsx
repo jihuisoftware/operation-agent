@@ -1,42 +1,14 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
-import { type AgentTurn, AgentTurns } from './agent-turns'
+import { AgentTurns } from './agent-turns'
 import { stageLabels } from './blueprint-types'
-import { modelRoleLabel, type ModelUsage, UsageFacts } from './overview-activity'
+import { modelRoleLabel, UsageFacts } from './overview-activity'
 import { RunState, runStates } from './overview-ui'
+import { RunComparison } from './run-comparison'
+import type { Snapshot, Step, Totals } from './run-receipt-types'
 import type { StageRun } from './types'
 import { type OperationScope, scopePath } from './workspace-state'
-
-interface Totals extends ModelUsage {
-  requests: number
-  followups: number
-  exempt: number
-  pending: number
-  images: number
-  missing_details: boolean
-}
-
-interface Role extends Totals {
-  role: string
-}
-
-interface Step {
-  stage: string
-  states: Record<string, number>
-  roles: Role[]
-  usage: Totals | null
-}
-
-interface Snapshot {
-  scope: OperationScope
-  day: string
-  version: number
-  group: 'manual' | 'scheduled' | 'single'
-  run: Step & { id: string; state: string; turns?: AgentTurn[]; missing_turns?: number }
-  stages: Step[]
-  total: Totals | null
-}
 
 interface Props {
   ctx: PluginContext
@@ -141,7 +113,7 @@ function Related({ data }: { data: Snapshot }) {
   )
 }
 
-function Receipt({ data, run }: { data: Snapshot; run: StageRun }) {
+function Receipt({ data, run, ctx }: { data: Snapshot; run: StageRun; ctx: PluginContext }) {
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
       <section aria-label="本次执行回执" className="space-y-1">
@@ -155,6 +127,14 @@ function Receipt({ data, run }: { data: Snapshot; run: StageRun }) {
         <Breakdown step={data.run} />
         <AgentTurns missing={data.run.missing_turns} turns={data.run.turns} />
       </section>
+      {data.comparison && (
+        <RunComparison
+          ctx={ctx}
+          family={data.comparison}
+          label={labels[data.run.stage] || '当前步骤'}
+          snapshot={data}
+        />
+      )}
       <Related data={data} />
       <p>按本地回执核对，含失败和中断。追加请求共用同一轮用量，费用按币种分别汇总。底层请求可能包含重试。</p>
     </div>
@@ -229,7 +209,7 @@ export function RunReceipts({ ctx, scope, run }: Props) {
           {error}
         </p>
       )}
-      {data && <Receipt data={data} run={run} />}
+      {data && <Receipt ctx={ctx} data={data} run={run} />}
     </div>
   )
 }

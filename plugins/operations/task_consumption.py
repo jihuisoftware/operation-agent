@@ -32,7 +32,7 @@ def budget_receipts(store, db, identities):
     return receipts
 
 
-def attempt_details(store, ids):
+def attempt_details(store, ids, *, routes=False):
     if not ids or not store.usage_db_path:
         return {}
     # The detailed runtime ledger is optional after a restore. Don't create it or
@@ -41,12 +41,14 @@ def attempt_details(store, ids):
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("""
+            route_columns = """,min(c.model) AS model,max(c.model) AS last_model,
+                                min(c.provider) AS provider,max(c.provider) AS last_provider""" if routes else ""
+            rows = db.execute(f"""
                 SELECT t.id,t.run_id,count(*) AS attempts,
                        sum(c.error_type!='') AS errors,
                        sum(c.total_tokens) AS tokens,sum(c.prompt_tokens) AS prompt,
                        sum(c.cache_read_tokens) AS reads,sum(c.cache_write_tokens) AS writes,
-                       sum(c.output_tokens) AS output
+                       sum(c.output_tokens) AS output{route_columns}
                 FROM token_usage_tasks t JOIN token_usage_calls c ON c.task_id=t.id
                 WHERE t.business_id=? AND t.topic_id=? AND t.id IN (SELECT value FROM json_each(?))
                 GROUP BY t.id""", ((store.scope or {}).get("business_id", ""), topic_id(store),
@@ -57,10 +59,12 @@ def attempt_details(store, ids):
 
 
 def _amounts(costs, divisor=1):
-    return "、".join(f"{_number(amount / divisor)} {unit}" for unit, amount in sorted(costs.items()))
+    return "、".join(f"{number(amount / divisor)} {unit}" for unit, amount in sorted(costs.items()))
 
 
-def _number(value):
+def number(value):
+    if not value:
+        return "0"
     if value.as_tuple().exponent < -8:
         return format(value, ".8g")
     return format(value.normalize(), "f")
@@ -137,7 +141,7 @@ class Stage:
         if self.incomplete:
             parts.append("用量待核对")
         elif completed:
-            mean = f"每次完成平均 {_number(Decimal(self.tokens) / completed)} Token"
+            mean = f"每次完成平均 {number(Decimal(self.tokens) / completed)} Token"
             if not self.unpriced:
                 mean += "，" + _amounts(self.costs, completed)
             parts.append(mean)
@@ -175,7 +179,7 @@ def _role_events(db, day, groups):
 def usage_fields(group):
     item = {"tokens": group.tokens if group.tokens or not group.incomplete else None,
             "incomplete": group.incomplete, "unpriced": group.unpriced,
-            "costs": {unit: _number(value) for unit, value in sorted(group.costs.items())}}
+            "costs": {unit: number(value) for unit, value in sorted(group.costs.items())}}
     if group.attempts and not group.missing_details:
         item.update(attempts=group.attempts, errors=group.errors)
         if not group.incomplete:
