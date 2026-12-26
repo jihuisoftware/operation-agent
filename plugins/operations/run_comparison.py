@@ -2,8 +2,9 @@
 from decimal import Decimal
 import json
 
-from . import run_groups
+from . import run_groups, run_outputs
 from .run_receipts import Ledger, signals_for
+from .run_scope import unfinished
 from .task_consumption import attempt_details, budget_receipts, number
 
 
@@ -43,8 +44,9 @@ class Sample:
         self.stage, = self.ledger.stages.values()
         self.signals = signals_for(db, self.ledger)
         self.errors = _output_errors(db, self.ledger.by_id)
+        self.output = run_outputs.Outputs(db, rows[0]["stage"], rows)
         self.done = self.stage.states["completed"]
-        self.open = any(not row["ended"] or row["state"] == "running" for row in rows)
+        self.open = any(unfinished(row) for row in rows)
         self.rate = None if self.open else Decimal(self.done) / len(rows)
 
     def measure(self, receipts, details):
@@ -73,7 +75,8 @@ class Sample:
     def view(self):
         return {
             **_stamp(self.rows[0]), "attempts": len(self.rows), "completed": self.done, "rate": _percent(self.rate),
-            "output_errors": self.errors, "without_usage": self.without_usage, **self.stage.fields(),
+            "output_errors": self.errors, "without_usage": self.without_usage, "output": self.output.view(),
+            **self.stage.fields(),
             "tokens_each": number(self.tokens_each) if self.tokens_each is not None else None,
             "costs_each": {k: number(v) for k, v in sorted(self.costs_each.items())} if self.costs_each else None,
         }
@@ -81,6 +84,7 @@ class Sample:
 
 def _flags(previous, current):
     samples = (previous, current)
+    yield from run_outputs.flags(previous.output, current.output)
     if any(s.open for s in samples):
         yield "running"
     if any(s.stage.states.keys() & {"paused", "needs_attention", "other"} for s in samples):
@@ -109,6 +113,7 @@ def _change(previous, current):
     if current.routes and previous.routes:
         routes = "same" if current.routes == previous.routes else "changed"
     change = {"completion_points": None, "tokens_each": None, "costs_each": None, "routes": routes, "flags": flags}
+    change["inputs"] = run_outputs.inputs(previous.output, current.output)
     if current.rate is not None and previous.rate is not None:
         change["completion_points"] = _percent(current.rate - previous.rate)
     comparable = not flags and routes == "same"

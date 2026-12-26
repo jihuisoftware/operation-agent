@@ -241,3 +241,39 @@ it('可翻到更早的对照批次，并返回较新一组', async () => {
   expect(target.calls.at(-1)).not.toContain('before=')
   expect(screen.getByLabelText<HTMLSelectElement>('选择对照批次').value).toBe(previous.id)
 })
+
+it('同类步骤显示实际产出与缺口，明确区分历史未留存和零新增', async () => {
+  const target = page(async () => ({
+    ...result,
+    previous: { ...result.previous, output: null },
+    current: {
+      ...result.current,
+      output: {
+        observations: 1,
+        expected: 1,
+        counts: { attempted: 3, succeeded: 2, new: 0, failed: 1, duplicate_content: 2, private: 'must-not-display' },
+        scores: {}
+      }
+    },
+    change: {
+      routes: 'same',
+      inputs: 'unknown',
+      completion_points: '0',
+      tokens_each: null,
+      costs_each: null,
+      flags: ['output_unknown']
+    }
+  }))
+
+  render(target.ui)
+  fireEvent.click(await open())
+  const table = within(await screen.findByRole('table', { name: '批次完成率和模型消耗' }))
+  const row = table.getByRole('row', { name: /新增资料/ })
+  expect(
+    within(row)
+      .getAllByRole('cell')
+      .map(node => node.textContent)
+  ).toEqual(['未留存', '0'])
+  expect(screen.getByText(/有步骤缺少产出记录/)).toBeTruthy()
+  expect(screen.queryByText(/must-not-display/)).toBeNull()
+})

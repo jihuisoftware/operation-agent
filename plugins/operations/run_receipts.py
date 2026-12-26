@@ -5,6 +5,7 @@ import json
 
 from .manual import LABELS
 from .run_groups import family, group_for
+from .run_outputs import Outputs
 from . import agent_receipts
 from .run_scope import CALL_FILTER, model_role
 from .task_consumption import Stage, attempt_details, budget_receipts, usage_fields
@@ -80,12 +81,12 @@ class Ledger:
             yield self.selected.totals
             yield self.selected.roles[role]
 
-    def result(self, store, anchor, group, records):
+    def result(self, store, anchor, group, records, output):
         scope = store.scope or {}
         return {
             "scope": {"business_id": scope.get("business_id", ""), "topic_id": scope.get("id", "")},
             "version": anchor["version"], "day": anchor["day"], "group": group, "comparison": family(anchor),
-            "run": dict(self.selected.fields(), id=self.anchor, stage=_stage(anchor), state=_state(anchor),
+            "run": dict(self.selected.fields(), id=self.anchor, stage=_stage(anchor), state=_state(anchor), output=output,
                         **agent_receipts.project(records, self.turns)),
             "total": self.total.fields() if self.total.requests else None,
             "stages": [dict(data.fields(), stage=name) for name, data in self.stages.items()],
@@ -163,5 +164,6 @@ def read(store, identity):
         signals = signals_for(db, ledger)
         receipts = budget_receipts(store, db, signals.owners)
         records = agent_receipts.records(db, identity)
+        output = Outputs(db, anchor["stage"], [anchor]).view()
     signals.project(ledger, receipts, attempt_details(store, receipts))
-    return ledger.result(store, anchor, group, records)
+    return ledger.result(store, anchor, group, records, output)

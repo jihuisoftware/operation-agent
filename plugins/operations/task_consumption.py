@@ -10,6 +10,7 @@ import sqlite3
 from .manual import LABELS
 from .model_budget_ledger import known_tokens, prefix, topic_id
 from .model_budget_receipts import price
+from .run_scope import unfinished
 
 
 def budget_receipts(store, db, identities):
@@ -234,7 +235,7 @@ def lines(scope, receipts):
               "按有调用记录的运营步骤统计。总消耗含失败、中断和图像生成，除以完成次数得到平均值。输入和输出只统计文字与视觉请求。", ""]
     for key, stage in groups.items():
         completed = sum(runs[run]["state"] == "completed" for run in stage.runs)
-        if any(not runs[run]["ended"] for run in stage.runs):
+        if any(unfinished(runs[run]) for run in stage.runs):
             stage.incomplete = stage.unpriced = True
         output.append(stage.line(LABELS.get(key, "其他步骤"), completed))
     return output

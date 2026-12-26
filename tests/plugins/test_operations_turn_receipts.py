@@ -159,6 +159,10 @@ def test_manual_pipeline_keeps_the_real_agent_and_auxiliary_calls_with_their_own
     assert cards["research"]["run"]["usage"]["exempt"] == 2
     assert cards["organize"]["run"]["roles"][0]["role"] == "other"
     assert cards["topics"]["run"]["turns"][0]["role"] == "topics"
+    assert cards["research"]["run"]["output"]["counts"]["new"] == 1
+    assert cards["organize"]["run"]["output"]["counts"]["usable"] == 1
+    assert cards["topics"]["run"]["output"]["counts"]["candidates"] == 1
+    assert cards["content"]["run"]["output"]["counts"]["generated"] == 1
     writing = cards["content"]["run"]["turns"]
     assert [turn["phase"] for turn in writing] == ["writing_outline", "writing_outline", "writing_draft"]
     assert [turn["session"] for turn in writing] == [1, 1, 1]

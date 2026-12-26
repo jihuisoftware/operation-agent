@@ -104,6 +104,13 @@ def test_full_day_is_traceable_idempotent_and_reports_actual_outcomes(store, mon
         # A new request with identical inputs reuses the unapproved manuscript and its check.
         assert len(store.objects("content")) == 1
         assert len(store.objects("report")) == 2
+        from plugins.operations.run_comparison import compare
+        with store.connection() as db:
+            draft_run, = db.execute("SELECT id FROM runs WHERE stage='content' AND slot='manual:second-click'").fetchone()
+        costs = compare(store, draft_run)
+        assert costs["previous"]["output"]["counts"]["generated"] == 1
+        assert costs["current"]["output"]["counts"]["reused"] == 1
+        assert "reuse_changed" in costs["change"]["flags"] and costs["change"]["costs_each"] is None
     else:
         for hour, minute in ((1, 5), (1, 45), (2, 5), (3, 5), (13, 5), (14, 5)):
             store.claim("simulated-desktop", busy=True)

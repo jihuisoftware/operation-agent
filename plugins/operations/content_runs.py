@@ -58,7 +58,7 @@ def _generate(store, identity, version, policy):
         state = 'paused' if isinstance(exc, ExecutionPaused) else 'failed'
         detail = str(exc)
         store.event('content_generation_error', {'error': detail})
-    store.finish_run(run, state, detail)
+    store.finish_run(run, state, detail, result=record.get("result"))
     record.update(state=state, detail=detail, ended=now_iso())
     with store.connection() as db:
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(record), identity))

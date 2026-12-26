@@ -141,6 +141,10 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 任务回执与模型消耗
 
+[产出验证](../../tests/plugins/test_operations_run_outputs.py)区分任务结束、成稿检查和自动审核。核对复用、正文与图片评分、生产输入变化、审核规则调整和后续编辑。后台实际执行[采集到日报](../../tests/plugins/test_operations_turn_receipts.py)并核对各阶段数量，另在[整日流程](../../tests/plugins/test_operations_workflow.py)复核同文第二次执行沿用原稿。缺失记录不补猜，发生接管中断的已结算请求按原任务核对。
+
+[回退演练](../../evals/operations_platforms/receipt_rollback.py)使用独立解释器交替加载 `38ee2beb09` 和开发版插件。旧版能读取原消耗，升级后不从可编辑的旧稿件推断历史审核结果。使用旧版修改稿件后再次升级，原对照记录保持一致。合成用量和评分只用于验证计算和保护条件。
+
 [批次比较](../../tests/plugins/test_operations_run_comparison.py)覆盖业务、主题和阶段隔离，按执行方式区分批次，重试、恢复、跳过、未结束、费用缺失、换模型、不同币种和输出错误处理。[桌面测试](../../apps/desktop/src/plugins/operations/run-comparison.test.tsx)验证按需请求、翻页、选取对照、返回历史、错批次和迟到响应。费用和用量来自隔离测试数据，未核对真实账单或认定优化幅度。
 
 [专用会话验证](../../tests/plugins/test_operations_turn_receipts.py)使用隔离目录、真实 Agent 会话和本地模型传输，按同一批次运行采集、整理、选题、写作和日报。第一次提纲可解析但字段不合规，第二次修正与正文沿用同一会话，历史前缀保持一致。重复提交相同批次未增加调用。另测决策只剩一次请求时的工具限制、拒绝稿外原文、单轮调用、响应解析失败和诊断丢失。场景不包含真实模型账单或平台提交。

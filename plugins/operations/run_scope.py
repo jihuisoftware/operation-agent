@@ -24,6 +24,12 @@ def belongs(data, batch, run_ids):
     return not batch or data.get('debug_id') == batch or data.get('manual_run_id') == batch or data.get('run_id') in run_ids
 
 
+def unfinished(row):
+    # Lease recovery records an interruption without inventing an end time.
+    # Reservations still determine whether its actual spend is known.
+    return row["state"] == "running" or (not row["ended"] and row["state"] != "interrupted")
+
+
 class ReportScope:
     def __init__(self, store, day):
         self.store, self.day, self.batch = store, day, store.manual_run_id

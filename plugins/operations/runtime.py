@@ -229,7 +229,7 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
         state, detail = describe(stage, result)
         from .resume_artifacts import produced
         produced(store, stage, result)
-        store.finish_run(identity, state, detail)
+        store.finish_run(identity, state, detail, result=result)
     except ExecutionPaused as exc:
         store.finish_run(identity, 'paused', str(exc))
         previous = getattr(store, 'report_phase', 'completed')

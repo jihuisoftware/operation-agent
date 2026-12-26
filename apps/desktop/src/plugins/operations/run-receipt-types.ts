@@ -24,13 +24,20 @@ export interface Step {
   usage: Totals | null
 }
 
+export interface RunOutput {
+  observations: number
+  expected: number
+  counts: Record<string, number>
+  scores: { text?: string; visual?: string }
+}
+
 export interface Snapshot {
   comparison?: Family | null
   scope: OperationScope
   day: string
   version: number
   group: 'manual' | 'scheduled' | 'single'
-  run: Step & { id: string; state: string; turns?: AgentTurn[]; missing_turns?: number }
+  run: Step & { id: string; state: string; turns?: AgentTurn[]; missing_turns?: number; output?: RunOutput | null }
   stages: Step[]
   total: Totals | null
 }

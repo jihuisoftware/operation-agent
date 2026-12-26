@@ -6,6 +6,7 @@ import { stageLabels } from './blueprint-types'
 import { modelRoleLabel, UsageFacts } from './overview-activity'
 import { RunState, runStates } from './overview-ui'
 import { RunComparison } from './run-comparison'
+import { RunOutputs } from './run-outputs'
 import type { Snapshot, Step, Totals } from './run-receipt-types'
 import type { StageRun } from './types'
 import { type OperationScope, scopePath } from './workspace-state'
@@ -125,6 +126,7 @@ function Receipt({ data, run, ctx }: { data: Snapshot; run: StageRun; ctx: Plugi
         </div>
         {data.run.state !== run.state && <p>任务状态已变化，请刷新核对。</p>}
         <Breakdown step={data.run} />
+        <RunOutputs output={data.run.output} stage={data.run.stage} />
         <AgentTurns missing={data.run.missing_turns} turns={data.run.turns} />
       </section>
       {data.comparison && (

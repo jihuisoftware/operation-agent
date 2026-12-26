@@ -167,3 +167,15 @@ it('区分会话轮次、工具登记与未完成的读取，未知工具和错�
   expect(rounds.getByText(/另有 1 轮缺少会话回执/)).toBeTruthy()
   expect(screen.queryByText(/private-tool|raw-secret/)).toBeNull()
 })
+
+it('在执行回执展示本次选题的依据、候选与复用数量', async () => {
+  const output = { observations: 1, expected: 1, counts: { sources: 12, candidates: 5, reused: 3 }, scores: {} }
+  render(view(async () => ({ ...report, run: { ...selected, output } })).ui)
+  fireEvent.click(await screen.findByRole('button', { name: '核对执行与消耗' }))
+  const section = within(await screen.findByRole('region', { name: '本次产出' }))
+  expect(section.getByText('选题依据')).toBeTruthy()
+  expect(section.getByText('12')).toBeTruthy()
+  expect(section.getByText('5')).toBeTruthy()
+  expect(section.getByText('复用候选')).toBeTruthy()
+  expect(section.getByText('3')).toBeTruthy()
+})

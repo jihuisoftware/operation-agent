@@ -1,14 +1,8 @@
 """Exercise the actual pre-section and current plugin in separate offline interpreters."""
 import hashlib
 import json
-import os
-from pathlib import Path
-import subprocess
-import sys
-from tempfile import TemporaryDirectory
-
-from package_upgrade import archived_plugin, enforce, interpreter, isolated_profile
-from upgrade_probe import offline
+from package_upgrade import enforce
+from version_steps import replay
 
 BEFORE_SECTIONS = "49ee0e444b5a57a31e62b93c6dff18bb8b43e8bb"
 RULE = dict(list="ul", marker="comment", path_digest="c" * 64, body="p")
@@ -151,40 +145,8 @@ def stage(store, operation, data):
     return data
 
 
-def execute(operation, source):
-    root = Path.cwd()
-    enforce(root.name.startswith("operations-notification-rollback-") and Path(os.environ["HOME"]) == root / "home"
-            and Path(os.environ["HERMES_HOME"]) == root / "home/profile", "仅使用独立演练目录")
-    sys.addaudithook(offline)
-    import plugins
-    if source == root / "legacy":
-        plugins.__path__.insert(0, str(source / "plugins"))
-    from plugins.operations import web_notification_lessons, workspaces
-    for module in (web_notification_lessons, workspaces):
-        enforce(Path(module.__file__).resolve().is_relative_to(source), "演练插件版本不正确")
-    directory = workspaces.Workspaces()
-    enforce(directory.root.is_relative_to(root), "演练数据越界")
-    print(json.dumps(stage(directory.store(), operation, json.load(sys.stdin))))
-
-
-def run(root):
-    active = interpreter(None, None, isolated_profile(root))
-    legacy = archived_plugin(root, active, BEFORE_SECTIONS)
-    data = {}
-    for operation, runtime in [("seed", legacy), ("upgrade", active), ("rollback", legacy),
-                               ("resume", active), ("retrain", legacy), ("check_switch", active),
-                               ("remove", legacy), ("audit", active)]:
-        python, source, env = runtime
-        cmd = [*python, "-B", str(Path(__file__).resolve()), operation, str(source)]
-        result = subprocess.run(cmd, cwd=root, env=env, input=json.dumps(data), text=True,
-                                stdout=subprocess.PIPE, check=True, timeout=30)
-        data = json.loads(result.stdout)
-        print(operation, "ok")
-
-
 if __name__ == "__main__":
-    if len(sys.argv) == 3:
-        execute(sys.argv[1], Path(sys.argv[2]))
-    else:
-        with TemporaryDirectory(prefix="operations-notification-rollback-") as folder:
-            run(Path(folder).resolve())
+    replay(__file__, "operations-notification-rollback-", BEFORE_SECTIONS, "web_notification_lessons", {
+        "seed": "legacy", "upgrade": "active", "rollback": "legacy", "resume": "active",
+        "retrain": "legacy", "check_switch": "active", "remove": "legacy", "audit": "active",
+    }, stage)

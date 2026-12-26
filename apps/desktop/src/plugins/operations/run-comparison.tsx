@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import { modelRoleLabel } from './overview-activity'
 import { runStates } from './overview-ui'
-import type { Family, Snapshot, Step } from './run-receipt-types'
+import { outputRows } from './run-outputs'
+import type { Family, RunOutput, Snapshot, Step } from './run-receipt-types'
 import { recentRunsLink } from './workspace-navigation'
 import { scopePath } from './workspace-state'
 
@@ -14,6 +15,7 @@ interface Choice {
   started: string
 }
 interface Sample extends Choice, Omit<Step, 'stage'> {
+  output?: RunOutput | null
   completed: number
   attempts: number
   rate: string | null
@@ -23,6 +25,7 @@ interface Sample extends Choice, Omit<Step, 'stage'> {
   costs_each: Record<string, string> | null
 }
 interface Change {
+  inputs?: 'unknown' | 'same' | 'changed'
   completion_points: string | null
   tokens_each: string | null
   costs_each: Record<string, string> | null
@@ -57,6 +60,16 @@ const families: Record<Family, string> = {
 }
 
 const notices: Record<string, string> = {
+  output_unknown: '有步骤缺少产出记录',
+  inputs_changed: '生产输入不同',
+  inputs_unknown: '无法核对生产输入',
+  review_changed: '自动审核规则不同',
+  not_ready: '有稿件未通过成稿检查',
+  scores_missing: '缺少完整的正文或图片评分',
+  quality_lower: '审核通过比例或评分下降',
+  volume_changed: '每次执行处理的资料数量不同',
+  reuse_changed: '每次执行复用或重复的数量不同',
+  output_lower: '有效产出减少或资料缺口增加',
   running: '还有任务未结束，完成率尚未确定',
   unresolved: '有暂停、待处理或状态不明的执行',
   no_completion: '有批次没有完成记录，无法计算单次消耗',
@@ -85,15 +98,22 @@ function count(value: number | null | undefined) {
   return value == null ? pending : value.toLocaleString()
 }
 
-function rows(sample: Sample) {
+function rows(sample: Sample, stage: string) {
   const { usage } = sample
   const prices = amounts(usage?.costs)
   const known = count(usage?.tokens)
+  const outputs = outputRows(stage, sample.output)
+
+  if (outputs.length) {
+    const info = sample.output
+    outputs.unshift(['产出记录覆盖', info ? info.observations + ' / ' + info.expected : '未留存'])
+  }
 
   return [
     ['计划版本', String(sample.version)],
     ['完成率', sample.rate === null ? '执行中' : sample.rate + '%'],
     ['已完成 / 全部执行', sample.completed + ' / ' + sample.attempts],
+    ...outputs,
     [
       '各状态',
       Object.entries(sample.states)
@@ -119,8 +139,8 @@ function rows(sample: Sample) {
   ]
 }
 
-function ComparisonTable({ previous, current }: { previous: Sample; current: Sample }) {
-  const before = rows(previous)
+function ComparisonTable({ previous, current, stage }: { previous: Sample; current: Sample; stage: string }) {
+  const before = rows(previous, stage)
 
   return (
     <div className="overflow-x-auto rounded-md border">
@@ -141,7 +161,7 @@ function ComparisonTable({ previous, current }: { previous: Sample; current: Sam
           </tr>
         </thead>
         <tbody>
-          {rows(current).map(([key, value], i) => (
+          {rows(current, stage).map(([key, value], i) => (
             <tr className="border-t" key={key}>
               <th className="p-2 font-normal" scope="row">
                 {key}
@@ -185,6 +205,7 @@ function Findings({ change }: { change: Change }) {
         </p>
       )}
       <p>{[routes[change.routes], ...reasons].join('。')}。</p>
+      {change.inputs === 'same' && <p>已核对本步骤保存的生产输入标识一致。</p>}
     </div>
   )
 }
@@ -354,11 +375,16 @@ export function RunComparison({ ctx, snapshot, family, label }: Props) {
                 </Button>
               </div>
               <Findings change={data.change} />
-              <ComparisonTable current={data.current} previous={previous} />
+              <ComparisonTable current={data.current} previous={previous} stage={data.stage} />
+              {(previous.output || data.current.output) && (
+                <p>产出按每次执行结束时的记录合计。多次执行可能涉及同一份资料或稿件，评分仅在该批记录完整时显示。</p>
+              )}
               <p>
                 只比较当前步骤。完成率按全部执行记录计算，包括重试、跳过、暂停和取消。每次完成的消耗含失败尝试。缓存已计入输入。
               </p>
-              <p>未核实输入样本、单价版本和内容质量，差额仅描述本地回执，不能证明优化幅度或实际账单节省。</p>
+              <p>
+                差额只描述本地回执。生产输入标识和自动评分不能完整证明内容质量相同，单价版本也未核实，请另核对实际账单。
+              </p>
             </>
           )}
         </>

@@ -18,6 +18,7 @@ from .execution.layout_holds import SCHEMA as LAYOUT_SCHEMA
 from .worker_rotation import TOPIC_SCHEMA as POLL_SCHEMA
 from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .run_scope import CALL_INDEX
+from .run_outputs import SCHEMA as RUN_OUTPUT_SCHEMA
 from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
 
 SCHEMA = """
@@ -61,7 +62,7 @@ CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands B
  INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA + QUALITY_SCHEMA + LAYOUT_SCHEMA + CALL_INDEX
+""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA + QUALITY_SCHEMA + LAYOUT_SCHEMA + CALL_INDEX + RUN_OUTPUT_SCHEMA
 
 
 def encoded(value):
@@ -283,10 +284,10 @@ class Store:
             self.progress("开始执行")
         return identity if changed else None
 
-    def finish_run(self, identity, state, detail=""):
+    def finish_run(self, identity, state, detail="", *, result=None):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT stage,state,detail FROM runs WHERE id=?', (identity,)).fetchone()
+            row = db.execute('SELECT id,day,version,stage,state,detail FROM runs WHERE id=?', (identity,)).fetchone()
             if row and row['stage'] == 'report' and state == 'failed':
                 from .daily_close import reconcile
                 if reconcile(self, db, identity):
@@ -294,6 +295,9 @@ class Store:
             if row and (row['state'] in ('cancelled','interrupted')
                         or (row['stage'] == 'report' and row['state'] == 'completed')):
                 state, detail = row['state'], row['detail']
+            if row and self.current_run_id == identity and row["state"] == "running" and state in ("completed", "needs_attention"):
+                from .run_outputs import capture
+                capture(db, row, result)
             db.execute("UPDATE runs SET state=?,detail=?,ended=? WHERE id=?", (state, detail, now_iso(), identity))
         from .progress import update
         update(self, identity, state, detail)
