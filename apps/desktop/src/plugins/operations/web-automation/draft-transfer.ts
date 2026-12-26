@@ -3,7 +3,7 @@ import { inspectSiteLogin } from '../site-login'
 import type { Api, Guest } from '../types'
 
 import { type DraftSample, fields, inspectDraft } from './draft-fields'
-import { creationPurpose } from './draft-route'
+import { type PurposeCheck, purposeSource } from './draft-route'
 import { current, digest } from './surface'
 
 export interface Preview {
@@ -56,7 +56,7 @@ async function place(
   scan: typeof fields,
   login: typeof inspectSiteLogin,
   sensitive: typeof sensitiveLessonText,
-  purpose: typeof creationPurpose
+  purpose: PurposeCheck
 ) {
   if (location.href !== input.url || document.hidden) {
     return false
@@ -131,7 +131,7 @@ async function deliver(context: TransferContext, preview: Preview, expires: numb
   }
 
   const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
-    creationPurpose.toString()]
+    purposeSource()]
 
   const success = await guest.executeJavaScript('(' + place.toString() + ')(' + args.join(',') + ')')
   check()

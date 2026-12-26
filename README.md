@@ -186,7 +186,9 @@
   <a href="docs/assets/readme/add-platform-dialog.png"><img src="docs/assets/readme/add-platform-dialog.png" width="55%" alt="添加平台弹窗，输入平台名称或网址后点击确认添加"></a>
 </p>
 
-自定义平台目前支持在「运营画面」中手动登录和浏览。
+公开预览版 v0.3.0 支持在「运营画面」中手动登录和浏览。
+
+**源码开发版**还可以在已添加的 HTTPS 网站上[查找写作入口并示范草稿页](docs/user-guide.md#在自定义网站学习草稿页开发版)。助手会标出候选入口。你打开空白页示范后，还要在两份独立的空白页上验证。选稿并单独确认后才能填写，发布仍由你完成。
 
 </details>
 
@@ -254,7 +256,7 @@
 
 ## 源码运行
 
-[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。公开安装包仍为 v0.3.0。
+[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。后续功能进展见[开发交接记录](docs/handoffs/2026-12-26-operations-v050.md)。公开安装包仍为 v0.3.0。
 
 想了解业务交接、每日计划和平台试运营的设计目标，可以查阅[自主运营升级计划](docs/operations-agent-upgrade-plan.md)。
 

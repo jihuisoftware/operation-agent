@@ -44,6 +44,8 @@ def lesson(tmp_path, monkeypatch):
                         principal=web_automation.digest(login["account_id"]), generation=generation)
             if prior:
                 body.update(review=prior["review"], issued=prior["issued"])
+            if action == "entries" and rule is None:
+                body.pop("rule")
             response = client.post(path, params=scope, json={**body, **extra})
             assert response.status_code == code, response.text
             return response.json()
@@ -149,6 +151,36 @@ def _verified_draft(store, call):
     assert "早春" not in json.dumps(comparison, ensure_ascii=False)
     choice = dict(option=comparison["drafts"][0]["option"], limits={"title": 3, "body": -1})
     return item, comparison, choice
+
+
+def test_entry_lookup_returns_progress_only_for_the_held_account_without_learning_or_granting(lesson):
+    store, call, login, _ = lesson
+    assert call("entries", rule=None) == {"state": None}
+    call("entries", code=400)
+    call("entries", rule=None, path="/unstored", code=400)
+    call("entries", rule=None, links=["/write"], code=400)
+    call("entries", rule=None, worker="unknown", code=400)
+    call("adopt", prior=call())
+    first = call("verify", 2, prior=call(sample=2))
+    entry = call("entries", 3, rule=None)
+    assert entry == {"state":{"route":{"path":RULE["path"]},"passes":1,"blocked":False,"version":1}}
+    assert call(sample=2)["state"] == first["state"]
+    call("verify", 3, prior=call(sample=3))
+    assert call("entries", rule=None)["state"]["passes"] == 2
+    replacement = dict(RULE, path="learned", intent="post", path_digest="a"*64)
+    drift = call("verify", 4, replacement, call(sample=4, rule=replacement))
+    assert call("entries", rule=None)["state"]["blocked"]
+    call("adopt", 4, replacement, drift)
+    assert call("entries", rule=None)["state"]["route"] == {
+        "path":"learned","intent":"post","path_digest":"a"*64}
+    login_status.observe(store, dict(login, account_id="different"))
+    call("entries", rule=None, code=400)
+    login_status.observe(store, login)
+    readiness.takeover(store, "desk", False)
+    call("entries", rule=None, code=400)
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM directory.web_draft_transfers UNION ALL SELECT 1 FROM actions "
+                              "UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
 
 
 def test_learned_editor_keeps_only_a_scoped_digest_and_binds_every_decision_to_its_purpose(lesson):

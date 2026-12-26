@@ -2,7 +2,7 @@ import { sensitiveLessonText } from '../lesson-privacy'
 import { inspectSiteLogin } from '../site-login'
 import type { Guest } from '../types'
 
-import { creationPurpose, draftAddress, draftRoute, type DraftRoute } from './draft-route'
+import { draftAddress, draftRoute, type DraftRoute, type PurposeCheck, purposeSource } from './draft-route'
 import { current, digest } from './surface'
 
 export interface DraftRule extends DraftRoute {
@@ -22,7 +22,7 @@ export interface DraftSample {
 
 // Runs inside the guest. Return only structural codes and native limits. Never read a
 // field value, extract markup, click buttons or trigger a site's autosave.
-export function fields(url: string, sensitive: typeof sensitiveLessonText, purpose: typeof creationPurpose, learned: boolean) {
+export function fields(url: string, sensitive: typeof sensitiveLessonText, purpose: PurposeCheck, learned: boolean) {
   if (
     location.href !== url ||
     document.querySelector(
@@ -145,7 +145,7 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
   const { pathname, learned } = draftAddress(href, origin, site)
 
   current(guest, href)
-  const args = [JSON.stringify(href), sensitiveLessonText.toString(), creationPurpose.toString(), JSON.stringify(learned)]
+  const args = [JSON.stringify(href), sensitiveLessonText.toString(), purposeSource(), JSON.stringify(learned)]
   const scan = '(' + fields.toString() + ')(' + args.join(',') + ')'
   const login = '(' + inspectSiteLogin.toString() + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(site) + ')'
 

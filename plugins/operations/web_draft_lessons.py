@@ -31,17 +31,29 @@ def _route(rule):
             and re.fullmatch("[a-f0-9]{64}", rule["path_digest"]))
 
 
+def _keys(action):
+    if action == "entries":
+        return FIELDS - {"rule"}
+    if action == "inspect":
+        return FIELDS
+    if action in ("adopt", "verify", "forget", "restore", "compare"):
+        return FIELDS | {"review", "issued"}
+    if isinstance(action, str) and action in web_draft_transfer.EXTRA:
+        return FIELDS | {"review", "issued"} | web_draft_transfer.EXTRA[action]
+    raise ValueError("仅支持已添加网站的空白草稿字段教学")
+
+
 def _validate(body):
     action = body.get("action")
-    extra = web_draft_transfer.EXTRA.get(action, set()) if isinstance(action, str) else set()
-    if ((not extra and action not in ("inspect", "adopt", "verify", "forget", "restore", "compare"))
-            or set(body) != (FIELDS if action == "inspect" else FIELDS | {"review", "issued"} | extra)
+    if (set(body) != _keys(action)
             or body["local"] is not True or type(body["generation"]) is not int or type(body["version"]) is not int
             or not isinstance(body["worker"], str) or not body["worker"]
             or not isinstance(body["site"], str) or not re.fullmatch(r"manual-[a-f0-9]{32}", body["site"])
             or any(not isinstance(body[k], str) or not re.fullmatch("[a-f0-9]{64}", body[k])
                    for k in ("principal", "sample"))):
         raise ValueError("仅支持已添加网站的空白草稿字段教学")
+    if action == "entries":
+        return
     rule = body["rule"]
     if (not isinstance(rule, dict) or not _route(rule)
             or rule["title"] not in ("title", "headline")
@@ -107,13 +119,25 @@ def _matches(state, rule):
     return state.get("passes") == 2 and not state.get("blocked") and state["rule"] == rule
 
 
+def _progress(state):
+    if "rule" not in state:
+        return {"state": None}
+    # All candidate links stay in the guest and its local panel. Return only
+    # enough of the active rule for a local comparison, never an approval.
+    route = {k: v for k, v in state["rule"].items() if k in ("path", "path_digest", "intent")}
+    return {"state": {"route": route, "passes": state["passes"], "version": state["version"],
+                      "blocked": bool(state.get("blocked"))}}
+
+
 def handle(store, body):
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] == "entries" else "BEGIN IMMEDIATE")
         key, account, policy, stamp = _scope(store, db, body)
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + KEY, key).fetchone()
         state = json.loads(row[0]) if row else {}
+        if body["action"] == "entries":
+            return _progress(state)
         now = int(time.time())
         if body["action"] != "inspect":
             issued = body["issued"]

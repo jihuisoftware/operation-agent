@@ -76,6 +76,12 @@ try {
     if (route.request().method() !== 'GET') return route.abort()
     const page = body => route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<!doctype html>' + body })
     if (url === 'https://panel.invalid/') return page('<main></main>')
+    if (url === origin + '/') return page(
+      '<nav><a href="/profile/demo-author">我的主页</a> ' +
+        '<a id="new" href="' + draftPath + '">写文章</a> ' +
+        '<a href="/posts/new">发帖</a> ' +
+        '<a href="/messages/new">写文章</a> ' +
+        '<a href="https://external.invalid/new">写文章</a></nav>')
     if (![origin + draftPath, origin + '/posts/new'].includes(url)) return route.abort()
     const fields = url.endsWith('/posts/new')
       ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
@@ -143,9 +149,29 @@ try {
       }
     })
     await panel.evaluate(url => window.navigate(url), guest.url())
-    await check()
+    if (path === '/') await click('接管并查找新建入口')
+    else await check()
   }
+  await open('/')
+  const choices = panel.getByRole('region', { name: '候选新建入口' })
+  await expect(choices.getByRole('button')).toHaveCount(2)
+  await expect(choices).not.toContainText('/messages/new')
+  await expect(choices.getByText(/待示范/)).toHaveCount(2)
+  await guest.evaluate(() => { document.querySelector('#new').href = '/studio/changed' })
+  await click('标出入口 ' + draftPath)
+  await expect(panel.getByRole('alert')).toContainText('入口已变化')
+  await expect(choices).toHaveCount(0)
+  await clean()
+  await guest.evaluate(path => { document.querySelector('#new').href = path }, draftPath)
+  await click('接管并查找新建入口')
+  await click('标出入口 ' + draftPath)
+  await expect(choices.getByRole('status')).toContainText('已在网页中标出')
+  assert.equal(await guest.evaluate(() => document.querySelector('#new').getAnimations().length), 1)
+  assert.equal(guest.url(), origin + '/')
+  assert.equal(calls.includes('adopt'), false)
+  await clean()
   await open(draftPath)
+  await expect(choices).toHaveCount(0)
   await expect(panel.getByRole('button', { name: teach })).toBeVisible()
   if (learned) {
     await expect(panel.getByText(/当前页 · 新建文章/)).toContainText(draftPath)
@@ -255,6 +281,10 @@ try {
     ['fill', 'record']
   )
   await clean()
+  await open('/')
+  await expect(choices.getByText(/路径已验证/)).toHaveCount(1)
+  await expect(choices.getByText(/待示范/)).toHaveCount(1)
+  await clean()
   await open('/posts/new')
   await click('确认变化并冻结')
   await click('保存为新版本')
@@ -279,7 +309,9 @@ try {
   )
   assert.deepEqual(requests, [
     'https://panel.invalid/',
+    origin + '/',
     ...Array(4).fill(origin + draftPath),
+    origin + '/',
     origin + '/posts/new'
   ])
   await observation.verify(service, site)

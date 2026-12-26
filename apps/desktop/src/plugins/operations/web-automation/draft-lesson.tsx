@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type DraftObservation, observationText } from '../draft-observation'
 import type { Api, Guest } from '../types'
 
+import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from './draft-entries'
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
 import { purposes } from './draft-route'
 import { fillDraft, type Preview, previewDraft, uncertain } from './draft-transfer'
@@ -84,7 +85,7 @@ function description(rule: DraftRule, current: DraftSample) {
 }
 
 type Action =
-  'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | { option: string } | { approved: Preview }
+  'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | { option: string } | { approved: Preview } | EntryRequest
 
 interface ReviewProps {
   page: Page
@@ -336,6 +337,7 @@ interface LessonAccess {
   draft_lesson?: number
   draft_plaintext?: boolean
   draft_paths?: number
+  draft_entries?: number
 }
 
 function compatible(rule: DraftRule, lease: LessonAccess) {
@@ -350,6 +352,7 @@ function compatible(rule: DraftRule, lease: LessonAccess) {
 
 export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
   const [preview, setPreview] = useState<Preview>()
+  const [discovery, setDiscovery] = useState<Discovery>()
   const [notice, setNotice] = useState('')
   const filling = useRef(false)
   const [page, setPage] = useState<Page>()
@@ -358,11 +361,22 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   const sequence = useRef({ id: 0 })
 
   useEffect(() => {
+    if (!discovery) {return}
+
+    const timer = setTimeout(() => {
+      setDiscovery(found => found === discovery ? undefined : found)
+    }, discovery.expires - performance.now())
+
+    return () => clearTimeout(timer)
+  }, [discovery])
+
+  useEffect(() => {
     const lifecycle = sequence.current
 
     function clear() {
       lifecycle.id++
       setPreview(undefined)
+      setDiscovery(undefined)
       setNotice(filling.current ? uncertain : '')
       setPage(undefined)
       setBusy(false)
@@ -384,13 +398,37 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     }
   }, [guest])
 
+  async function session(hold: boolean, check: () => void) {
+    check()
+    const version = (await api<{ version: number }>('/policy')).version
+    check()
+
+    if (hold && !(await acquire(() => false))) {
+      throw Error('已有任务正在执行，请稍后再试')
+    }
+
+    check()
+    const binding = { site, worker, version, local: true }
+    const lease = await api<LessonAccess>('/worker/web-check', binding)
+    check()
+
+    if (lease.draft_lesson !== 1) {
+      throw Error('请使用支持草稿教学的配套后台')
+    }
+
+    return { binding, lease }
+  }
+
   async function run(action: Action) {
-    if (busy || filling.current || (action !== 'inspect' && !page)) {
+    const finding = typeof action === 'object' && 'discover' in action
+
+    if (busy || filling.current || (!finding && action !== 'inspect' && !page)) {
       return
     }
 
     const id = ++sequence.current.id
     setPreview(undefined)
+    setDiscovery(undefined)
     setNotice('')
     setBusy(true)
     setError('')
@@ -408,21 +446,20 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         }
       }
 
-      check()
-      const version = (await api<{ version: number }>('/policy')).version
-      check()
+      const { binding, lease } = await session(action === 'inspect' || (finding && !action.mark), check)
+      const { version } = binding
+      const { generation } = lease
 
-      if (action === 'inspect' && !(await acquire(() => false))) {
-        throw Error('已有任务正在执行，请稍后再试')
-      }
+      if (finding) {
+        if (lease.draft_entries !== 1) {
+          throw Error('当前后台不支持查找新建入口，请更新后再试。')
+        }
 
-      check()
-      const binding = { site, worker, version, local: true }
-      const lease = await api<LessonAccess>('/worker/web-check', binding)
-      check()
+        const found = await discoverEntries({ guest, api, home, check, binding, generation }, action)
+        check()
+        setDiscovery(found)
 
-      if (lease.draft_lesson !== 1) {
-        throw Error('请使用支持草稿教学的配套后台')
+        return
       }
 
       const sample = await inspectDraft(guest, origin, site)
@@ -430,7 +467,6 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
       compatible(sample.rule, lease)
 
-      const generation = lease.generation
       const prior = action === 'inspect' ? undefined : page
 
       requireSamePage(prior, generation, version, sample)
@@ -481,9 +517,12 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
   return (
     <section aria-label="草稿字段教学" className="space-y-2">
-      <p>请先检查登录，在本站手动打开空白编辑页。支持标题框与多行文本框，或明确标注正文的纯文本编辑区。示范与验证不填写、不截图，也不调用模型。</p>
+      <p>请先检查登录。在已添加的网站首页查找新建入口，或手动打开空白编辑页。查找和示范不点击链接、不填写、不截图，也不调用模型。</p>
       <p>也能学习有「新建草稿」「写文章」或「新建帖子」等明确标题的站内路径。网址不能带参数。识别后请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => void run({ discover: true })} size="sm" variant="outline">
+          接管并查找新建入口
+        </Button>
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
           接管并识别空白草稿页
         </Button>
@@ -494,6 +533,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           disabled={busy}
           onClick={() => {
             setPage(undefined)
+            setDiscovery(undefined)
             setBusy(true)
             void release()
               .then(back)
@@ -508,6 +548,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {discovery && <DraftEntries discovery={discovery} run={run} />}
       {preview && page && (
         <DraftApproval
           approve={() => void run({ approved: preview })}

@@ -19,8 +19,8 @@ export interface DraftRoute {
 
 // Inspect a static editor location only. Account IDs, query strings and action
 // URLs do not belong in a reusable field demonstration.
-function candidate(path: string) {
-  if (!/^([/][a-z][a-z-]{0,27}){1,4}[/]?$/i.test(path) || sensitiveLessonText(path, 'field')) {
+export function safeDraftPath(path: string, sensitive: typeof sensitiveLessonText) {
+  if (!/^([/][a-z][a-z-]{0,27}){1,4}[/]?$/i.test(path) || sensitive(path, 'field')) {
     return false
   }
 
@@ -35,7 +35,7 @@ export function draftAddress(href: string, origin: string, site: string) {
   const learned = !builtIn.has(pathname)
 
   if (!/^manual-[a-f0-9]{32}$/.test(site) || url.protocol !== 'https:' || url.origin !== origin ||
-      href !== origin + pathname || (learned && !candidate(pathname))) {
+      href !== origin + pathname || (learned && !safeDraftPath(pathname, sensitiveLessonText))) {
     throw Error('请在本站打开空白新建页，网址不能带参数、锚点或个人编号。')
   }
 
@@ -43,7 +43,24 @@ export function draftAddress(href: string, origin: string, site: string) {
 }
 
 // Serialized into the guest. Only a bounded purpose code crosses this boundary.
-export function creationPurpose(form: HTMLFormElement, sensitive: typeof sensitiveLessonText, learned: boolean) {
+export function classifyEntry(title: string): DraftPurpose | null {
+  if (/^(新建草稿|创建草稿|new draft|create draft)$/i.test(title)) {return 'draft'}
+
+  if (/^(写文章|新建文章|撰写文章|创建文章|new article|write (an )?article|create article)$/i.test(title)) {return 'article'}
+
+  if (/^(发帖|新建帖子|撰写帖子|创建帖子|new post|write (a )?post|create post)$/i.test(title)) {return 'post'}
+
+  return null
+}
+
+export type PurposeCheck = (form: HTMLFormElement, sensitive: typeof sensitiveLessonText, learned: boolean) =>
+  DraftPurpose | null | undefined
+
+export function purposeSource() {
+  return '(' + creationPurpose.toString() + ').bind(null,' + classifyEntry.toString() + ')'
+}
+
+function creationPurpose(classify: typeof classifyEntry, form: HTMLFormElement, sensitive: typeof sensitiveLessonText, learned: boolean) {
   const roots = document.querySelectorAll('main,[role="main"]')
   const root = roots[0]
 
@@ -75,13 +92,7 @@ export function creationPurpose(form: HTMLFormElement, sensitive: typeof sensiti
     return null
   }
 
-  if (/^(新建草稿|创建草稿|new draft|create draft)$/i.test(title)) {return 'draft'}
-
-  if (/^(写文章|新建文章|撰写文章|创建文章|new article|write (an )?article|create article)$/i.test(title)) {return 'article'}
-
-  if (/^(发帖|新建帖子|撰写帖子|创建帖子|new post|write (a )?post|create post)$/i.test(title)) {return 'post'}
-
-  return null
+  return classify(title)
 }
 
 export async function draftRoute(site: string, pathname: string, intent: unknown): Promise<DraftRoute> {
