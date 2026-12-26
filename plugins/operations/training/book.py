@@ -201,16 +201,20 @@ def stats(data):
             "problems": [f"{article_scores.CHANGE[k]} × {n}" for k, n in problems.most_common(5)]}
 
 
-def catalog(store, platform, selected="", message=""):
+def catalog(store, platform, selected="", message="", *, selection=None):
     from ..topics import catalog as topics
     version, policy = store.policy()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         data, current, names, stamp = load(store, db, platform, version, policy)
+        from . import selections
+        chosen = selections.prepare(store, db, policy, version, selection) if selection is not None else []
         enabled = active(store, db)
         if enabled and expire(data):
             save(db, data, current)
         options = materials.catalog(db, current, platform, policy)
+        if chosen:
+            selections.include(options, chosen)
     available = {item["id"] for item in options["sources"]}
     proposals = [dict(title=t["title"], sources=t["source_ids"]) for t in topics(store)["candidates"]
                  if set(t["source_ids"]) <= available]

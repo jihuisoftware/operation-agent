@@ -14,7 +14,9 @@ import { useState } from 'react'
 import { AssetImage } from '../asset-image'
 
 import { Marking } from './marking'
+import { SelectionPreview, sourceRequest, TrainingEvidence } from './selection-preview'
 import { findVersion, type Room, type Session, type Version } from './types'
+import { useExerciseInput } from './use-exercise-input'
 
 function startLabel(paste: boolean, seed: string) {
   return paste ? '保存到训练室' : seed.trim() ? '开始试写' : 'AI 自主出题'
@@ -22,34 +24,20 @@ function startLabel(paste: boolean, seed: string) {
 
 export function NewExercise({ room }: { room: Room }) {
   const { data, run, storage, journal } = room
-  const [mode, setMode] = useState<string>(() => storage.get(journal + ':mode', '自由试写'))
-  const [seed, setSeed] = useState<string>(() => storage.get(journal + ':seed:' + mode, ''))
+  const { mode, seed, sources, setSources, selectMode, update, chooseTopic, clear } = useExerciseInput(room)
   const [title, setTitle] = useState<string>(() => storage.get(journal + ':title', ''))
-
-  const selectMode = (name: string) => {
-    storage.set(journal + ':mode', name)
-    setMode(name)
-    setSeed(storage.get(journal + ':seed:' + name, ''))
-  }
-
   const [scene, setScene] = useState(data.scenes[0])
   const [focus, setFocus] = useState('开头')
   const [count, setCount] = useState(1)
-  const [sources, setSources] = useState<string[]>([])
   const paste = mode === '粘贴文章'
-
-  const update = (value: string) => {
-    setSeed(value)
-    storage.set(journal + ':seed:' + mode, value)
-  }
 
   const create = async () => {
     const ok = await (paste
       ? run('paste', { title, body: seed, scene })
-      : run('generate', { mode, seed, scene, focus, count, sources }))
+      : run('generate', { mode, seed, scene, focus, count, ...sourceRequest(data, sources) }))
 
     if (ok) {
-      storage.remove(journal + ':seed:' + mode)
+      clear()
 
       if (paste) {
         storage.remove(journal + ':title')
@@ -62,11 +50,12 @@ export function NewExercise({ room }: { room: Room }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>{paste ? '粘贴要批改的文章' : '想写点什么？'}</h2>
         <select aria-label="训练方式" className="tr-select" onChange={e => selectMode(e.target.value)} value={mode}>
-          {['自由试写', '专项训练', '独立考试', '粘贴文章'].map(name => (
+          {['自由试写', '专项训练', '独立考试', ...(data.selection ? [] : ['粘贴文章'])].map(name => (
             <option key={name}>{name}</option>
           ))}
         </select>
       </div>
+      {data.selection && <SelectionPreview ids={sources} remove={id => setSources(sources.filter(key => key !== id))} selection={data.selection} />}
       {mode === '独立考试' && (
         <p className="tr-banner">AI 使用已确认的写作记忆和当前偏好。批改前隐藏总结，不提供以前的批改原文。</p>
       )}
@@ -101,40 +90,7 @@ export function NewExercise({ room }: { room: Room }) {
       <details className="tr-options" key={mode} open={mode === '专项训练'}>
         <summary>{paste ? '写作场景' : '选题、资料与写作设置'}</summary>
         <div className="tr-options-body">
-          {!paste && (
-            <div className="tr-source-options">
-              <Topics data={data} setSources={setSources} update={update} />
-              <label className="tr-input-label">
-                采集资料
-                <select
-                  aria-label="采集资料"
-                  className="tr-select"
-                  onChange={e => {
-                    if (e.target.value) {
-                      setSources([...new Set([...sources, e.target.value])])
-                    }
-                  }}
-                  value=""
-                >
-                  <option value="">{data.sources.length ? '添加引用资料' : '暂无可用资料'}</option>
-                  {data.sources.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-          {!paste && sources.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {sources.map(id => (
-                <button className="tr-pill" key={id} onClick={() => setSources(sources.filter(s => s !== id))}>
-                  {data.sources.find(s => s.id === id)?.title} ×
-                </button>
-              ))}
-            </div>
-          )}
+          {!paste && <SourceChoices chooseTopic={chooseTopic} data={data} setSources={setSources} sources={sources} />}
           <div className="flex flex-wrap items-center gap-3">
             <label className="tr-input-label">
               写作场景
@@ -169,15 +125,34 @@ export function NewExercise({ room }: { room: Room }) {
           </div>
         </div>
       </details>
-      <div className="tr-footer">
-        <p className="max-w-sm text-xs leading-5 text-muted-foreground">
-          {paste ? '可直接手改、评分或设为范文。' : '生成和批改会使用已配置的模型额度，请勿填写隐私或凭据。'}
-        </p>
-        <Button disabled={paste && (!title.trim() || !seed.trim())} onClick={() => void create()}>
-          <Codicon name={paste ? 'save' : 'sparkle'} />
-          {startLabel(paste, seed)}
-        </Button>
-      </div>
+      <StartExercise count={sources.length} create={create} fromLibrary={Boolean(data.selection)} paste={paste}
+        seed={seed} title={title} />
+    </div>
+  )
+}
+
+interface StartProps {
+  count: number
+  create: () => Promise<void>
+  fromLibrary: boolean
+  paste: boolean
+  seed: string
+  title: string
+}
+
+function StartExercise({ count, create, fromLibrary, paste, seed, title }: StartProps) {
+  const disabled = paste ? !title.trim() || !seed.trim() : fromLibrary && !count
+
+  return (
+    <div className="tr-footer">
+      <p className="max-w-sm text-xs leading-5 text-muted-foreground">
+        {!paste && count > 0 && <span>本轮引用 {count} 条资料。</span>}
+        {paste ? '可直接手改、评分或设为范文。' : '生成和批改会使用已配置的模型额度，请勿填写隐私或凭据。'}
+      </p>
+      <Button disabled={disabled} onClick={() => void create()}>
+        <Codicon name={paste ? 'save' : 'sparkle'} />
+        {startLabel(paste, seed)}
+      </Button>
     </div>
   )
 }
@@ -434,6 +409,7 @@ export function Exercise({ room, item, row }: ExerciseProps) {
           </Button>
         </div>
       )}
+      <TrainingEvidence id={row.id} key={data.stamp} links={item.links} room={room} />
       {submit && !changed && !row.handoff && (
         <Submit close={() => setSubmit(false)} item={item} room={room} row={row} />
       )}
@@ -455,15 +431,51 @@ export function Exercise({ room, item, row }: ExerciseProps) {
   )
 }
 
-function Topics({
-  data,
-  update,
-  setSources
-}: {
+interface ChoicesProps {
   data: Room['data']
-  update: (value: string) => void
-  setSources: (ids: string[]) => void
-}) {
+  sources: string[]
+  setSources: (sources:string[]) => void
+  chooseTopic: (seed:string, sources:string[]) => void
+}
+
+function SourceChoices({data, sources, setSources, chooseTopic}: ChoicesProps) {
+  return <>
+    <div className="tr-source-options">
+      <Topics choose={chooseTopic} data={data} />
+      <label className="tr-input-label">
+        采集资料
+        <select
+          aria-label="采集资料"
+          className="tr-select"
+          onChange={e => {
+            if (e.target.value && sources.length < 10) {
+              setSources([...new Set([...sources, e.target.value])])
+            }
+          }}
+          value=""
+        >
+          <option value="">{data.sources.length ? '添加引用资料' : '暂无可用资料'}</option>
+          {data.sources.map(s => (
+            <option disabled={sources.includes(s.id) || sources.length >= 10} key={s.id} value={s.id}>
+              {s.title}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+    {sources.length > 0 && (
+      <div className="flex flex-wrap gap-1">
+        {sources.map(id => (
+          <button className="tr-pill" key={id} onClick={() => setSources(sources.filter(s => s !== id))}>
+            {data.sources.find(s => s.id === id)?.title} ×
+          </button>
+        ))}
+      </div>
+    )}
+  </>
+}
+
+function Topics({ data, choose }: { data: Room['data']; choose: (title:string, sources:string[]) => void }) {
   return (
     <label className="tr-input-label">
       已有选题
@@ -474,8 +486,7 @@ function Topics({
           const t = e.target.value && data.topics[Number(e.target.value)]
 
           if (t) {
-            update(t.title)
-            setSources(t.sources)
+            choose(t.title, t.sources)
           }
         }}
         value=""

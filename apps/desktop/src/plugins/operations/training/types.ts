@@ -68,6 +68,16 @@ export interface Work {
   revision: string
   scene: string
 }
+export interface TrialSource {
+  id: string
+  title: string
+  site?: string
+  signature: string
+  day: string
+  published_at?: string
+  excerpt: string
+  shortened: boolean
+}
 export interface Catalog {
   platform: string
   platforms: Record<string, string>
@@ -82,7 +92,9 @@ export interface Catalog {
   paused: boolean
   can_undo: boolean
   works: Work[]
-  sources: { id: string; title: string }[]
+  sources: { id: string; title: string; signature?: string }[]
+  selection?: TrialSource[]
+  materialSet?: string
   images: { id: string; name: string }[]
   topics: { title: string; sources: string[] }[]
   rules: Rule[]
@@ -113,6 +125,7 @@ export interface Room {
   journal: string
   selected: string
   openReview: (id: string) => void
+  evidence: (id: string) => Promise<TrialSource[]>
 }
 export const latest = (item: Session) => item.versions[item.versions.length - 1]
 

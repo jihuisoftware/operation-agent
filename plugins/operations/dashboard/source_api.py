@@ -20,8 +20,8 @@ def unblock_source(body:dict):
 
 @router.get("")
 def catalog(q: str = Query(default="", max_length=200), cursor: int = Query(default=0, ge=0),
-            page: int | None = Query(default=None, ge=1)):
-    return source_library.catalog(Store(), q, cursor, page=page)
+            page: int | None = Query(default=None, ge=1), training: bool = False):
+    return source_library.catalog(Store(), q, cursor, page=page, training=training)
 
 
 @router.get("/images/{identity}")

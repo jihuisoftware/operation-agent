@@ -7,9 +7,11 @@ import { type ArticleSummary, PhoneArticleLinks } from './phone-article-links'
 import { type Source, SourceDetail } from './source-detail'
 import { ReferencePreview } from './source-image-preview'
 import { SourcePagination } from './source-pagination'
+import { type SelectionOffer, useTrainingSelection } from './source-training'
 import { WorkspaceReferences } from './workspace-references'
 
 interface Catalog {
+  training?: SelectionOffer
   phone_articles?: ArticleSummary
   blocked?: string[]
   latest_collection?: CollectionSummaryData | null
@@ -39,6 +41,8 @@ export function SourceLibrary({
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [selected, setSelected] = useState<string | null>(initialSelected)
+  const trial = useTrainingSelection(data?.training)
+  const picking = trial.enabled
 
   const reload = () => {
     setSelected(null)
@@ -65,7 +69,7 @@ export function SourceLibrary({
       busy = true
 
       try {
-        const result = await ctx.rest<Catalog>(`/sources?q=${encodeURIComponent(query)}&page=${page}`)
+        const result = await ctx.rest<Catalog>(`/sources?q=${encodeURIComponent(query)}&page=${page}${picking ? '&training=true' : ''}`)
 
         if (!disposed) {
           setPage(result.page)
@@ -94,7 +98,7 @@ export function SourceLibrary({
       disposed = true
       clearInterval(timer)
     }
-  }, [ctx, query, page, revision])
+  }, [ctx, query, page, revision, picking])
 
   const reuse = async (source: Source) => {
     if (!data) {
@@ -127,9 +131,14 @@ export function SourceLibrary({
           <Codicon name="library" />
           来源素材库
         </h2>
-        <Button onClick={() => setRevision(value => value + 1)} variant="ghost">
-          刷新素材
-        </Button>
+        <div className="flex gap-2">
+          <Button aria-pressed={picking} onClick={trial.toggle} variant="outline">
+            {picking ? '退出选材' : '选择试写资料'}
+          </Button>
+          <Button onClick={() => setRevision(value => value + 1)} variant="ghost">
+            刷新素材
+          </Button>
+        </div>
       </header>
       <p className="text-sm text-muted-foreground">
         采集资料自动保存图文。当天同主题资料经整理归类后用于选题；历史资料可设为当前主题的长期素材，跨天复用。参考图片不等于已获发布授权。
@@ -154,6 +163,7 @@ export function SourceLibrary({
           搜索
         </Button>
       </form>
+      {picking && data && (data.training ? trial.toolbar : <p role="alert">当前业务未启用或后台暂不支持从素材库试写。</p>)}
       {removal.toolbar}
       <ExcludedSources ctx={ctx} links={data?.blocked ?? []} refresh={reload} />
       {error && (
@@ -173,6 +183,7 @@ export function SourceLibrary({
               <article className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/20 p-4" key={source.id}>
                 <ReferencePreview ctx={ctx} image={source.images?.find(image => image.id)} />
                 <h3 className="line-clamp-2 min-h-[2lh] font-medium">{source.title}</h3>
+                {trial.control(source)}
                 <p className="line-clamp-2 break-words text-sm text-muted-foreground">
                   {source.excerpt || source.summary || source.error || '暂无正文'}
                 </p>

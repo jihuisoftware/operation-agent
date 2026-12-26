@@ -312,6 +312,16 @@ async function exercise(browser, layout, prefix, scope = 'region-list') {
         assert.equal(sample.preview.path, detail + 'public')
         const saved = await api('article_save', { search: recent.search, ...sample.preview })
         assert.match(saved.source_id, /^[a-f0-9]{64}$/)
+        if (opening) {
+          const materials = await service.send({ prepareSources: saved.source_id })
+          assert.equal(materials.length, 1)
+          assert.equal(materials[0].id, saved.source_id)
+          assert.equal(materials[0].title, title)
+          assert.equal(materials[0].site, new URL(origin).hostname)
+          assert.equal(materials[0].excerpt, Array.from(text).slice(0, 1600).join(''))
+          assert.equal(materials[0].shortened, Array.from(text).length > 1600)
+          console.log('Approved edition matches training preview. No model calls, extra collection charges or persistent pins.')
+        }
         if (sdk) {
           if (layout !== 'article') await phoneArticle(sdk, apk, service, origin, false, route, paired, lastSlot)
           const linked = await service.send({ linked: saved.source_id })

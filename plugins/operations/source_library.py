@@ -64,7 +64,7 @@ def reuse_locked(db, identity, body):
     return data
 
 
-def catalog(store, query="", cursor=0, *, page=None):
+def catalog(store, query="", cursor=0, *, page=None, training=False):
     from .phone_articles import catalog as phone_catalog
     version, policy = store.policy()
     selected = pins(store, policy["topic"])
@@ -81,6 +81,9 @@ def catalog(store, query="", cursor=0, *, page=None):
             page = min(max(1, page), total_pages)
             rows = db.execute("SELECT rowid,id,data FROM objects WHERE " + condition +
                               " ORDER BY rowid DESC LIMIT 25 OFFSET ?", (query, query, (page - 1) * 24)).fetchall()
+        if training:
+            from .training.selections import offers
+            articles.update(offers(store, db, policy, version, rows[:24]))
     with store.connection() as db:
         blocked=[r[0] for r in db.execute("SELECT json_extract(data,'$.url') FROM objects WHERE kind='source_block' ORDER BY created DESC")]
         latest = db.execute("SELECT data FROM objects WHERE kind='collection_run' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC LIMIT 1", (policy['topic'],)).fetchone()

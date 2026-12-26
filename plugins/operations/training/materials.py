@@ -1,6 +1,7 @@
 """Resolve topic-owned text and evidence again before generation and handoff."""
 import json
 import re
+from urllib.parse import urlsplit
 
 from .. import analysis_publication
 from ..publication_sources import document
@@ -33,6 +34,16 @@ def read_article(db, prefs, platform, key):
     return item[1]
 
 
+def _site(address):
+    if not isinstance(address, str):
+        return ""
+    try:
+        url = urlsplit(address)
+        return (url.hostname or "") if url.scheme in ("https", "http") else ""
+    except ValueError:
+        return ""
+
+
 def source(db, policy, key, signature=None):
     if not isinstance(key, str) or not key:
         raise ValueError("请选择资料")
@@ -40,7 +51,9 @@ def source(db, policy, key, signature=None):
     if signature is not None and signature != current:
         raise ValueError("引用资料已变化或不可用，请重新选择")
     return {"id": key, "signature": current, "title": str(item.get("title") or "未命名资料")[:100],
-            "text": item["text"][:1600]}
+            "text": item["text"][:1600], "shortened": len(item["text"]) > 1600,
+            "day": str(item.get("day") or "")[:10], "published_at": str(item.get("published_at") or "")[:32],
+            "site": _site(item.get("url"))}
 
 
 def catalog(db, current, platform, policy):
@@ -53,7 +66,7 @@ def catalog(db, current, platform, policy):
             item = source(db, policy, row[0])
         except ValueError:
             continue
-        sources.append({"id": item["id"], "title": item["title"]})
+        sources.append({k: item[k] for k in ("id", "title", "signature")})
     images = []
     for key, raw in db.execute("SELECT id,data FROM objects WHERE kind='asset' ORDER BY rowid DESC LIMIT 150"):
         asset = json.loads(raw)

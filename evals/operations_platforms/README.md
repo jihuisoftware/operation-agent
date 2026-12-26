@@ -95,6 +95,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mj
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mjs --article-open
 ```
 
+`article.mjs --article-open` 还会将确认入库的文章交给训练室选材预览，核对资料编号、站点、标题和节选，确认没有发生第二次采集扣次、模型调用或长期复用。
+
 普通离线 [Chrome 正文演练](article.mjs)最后一组还会在日文社区栏目模拟两次改版。预期只有完成过验证的历史步骤可以恢复。选择最早的分区正文后，旧搜索结果失效，重新搜索并在原栏目验证两篇文章后可预览。
 
 在仓库根目录使用项目测试解释器运行[双进程演练](article_rollback.py)。默认提取本地 `c434aef98d` 的运营插件。若已解压且核验该提交构建的 v0.4.0 Mac 预览包，可将 `OLD_APP` 设为其中的应用路径，第二条命令会使用包内解释器与后台。

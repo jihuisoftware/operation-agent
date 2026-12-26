@@ -13,6 +13,21 @@ def read(platform: str = "xiaohongshu"):
     return checked_resource(lambda: book.catalog(Store(), platform))
 
 
+@router.post("/selection")
+def prepare(body: dict):
+    def preview():
+        if set(body) != {"platform", "selection"} or not isinstance(body["selection"], list):
+            raise ValueError("请从素材库重新选择资料")
+        return book.catalog(Store(), body["platform"], selection=body["selection"])
+    return checked_resource(preview)
+
+
 @router.post("")
 def change(body: dict):
     return checked_resource(lambda: service.mutate(Store(), body))
+
+
+@router.post("/evidence")
+def evidence(body: dict):
+    from ..training import selections
+    return checked_resource(lambda: selections.evidence(Store(), body))

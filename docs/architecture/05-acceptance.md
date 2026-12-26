@@ -171,6 +171,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [页面检查](../../apps/desktop/src/plugins/operations/comment-dom.test.ts)覆盖第 11 条评论与长度超过 300 个字符的同文评论。可见全文仅在当前页面比较，模型输入仍按原上限截取。[回执核对](../../tests/plugins/test_operations_comment_receipts.py)在原命令已见匹配旧编号时拒绝用无编号文字判成功。重启、迟到回执和原页面记录丢失均以原许可为界。有效新编号能结清原动作，清除当前待核对提示，不再发送。
 
+## 采集来源与写作训练室
+
+[试写选材测试](../../tests/plugins/test_operations_training_selection.py)从超过 100 条的历史资料和另一网站的公开正文中选材，核对传给测试模型的节选、日期、引用关系和独立待审稿。错误主题、调试资料、非公开、撤回、正文不完整、同编号正文变化和生成中撤权均不能产生有效新稿。已提交版本不生成发布排期。[桌面回归](../../apps/desktop/src/plugins/operations/training/selection.test.tsx)覆盖跨页、切换平台、移除、过期链接及原版依据核对。
+
+[离线 Chrome 正文演练](../../evals/operations_platforms/article.mjs)在日语目录栏目里经过示范、两份独立验证、预览与明确入库。训练室接口读回同一条公开资料的版本节选，只扣一次资料额度，无长期复用、模型调用或自动发布。未使用真实网站或付费模型评估写作质量。
+
 ## 公开稿件的来源版本
 
 - [后台回归](../../tests/plugins/test_operations_publication_sources.py)使用临时业务、实际来源与本地图片。检查同文转私有、撤回、调试数据、跨主题、正文不完整、视觉审核途中改文，以及拿到命令后来源失效。失效后不应新增写许可或提交记录。历史稿件增加引用时同时核对保留和新增的版本。

@@ -6,14 +6,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
 import { Coach } from './coach'
+import { backToSources, expired, loadSelection } from './selection'
 import { Shelf } from './shelf'
 import { Exercise, NewExercise } from './studio'
-import { type Catalog, findVersion, type Room } from './types'
+import { type Catalog, findVersion, type Room, type TrialSource } from './types'
 
 interface Props {
   ctx: PluginContext
   initialArticle: string
   initialPlatform: string
+  materialSet?: string
 }
 
 export function WritingTraining(props: Props) {
@@ -22,7 +24,7 @@ export function WritingTraining(props: Props) {
   const [platform, setPlatform] = useState(props.initialPlatform)
   const path = scope ? scopePath('/writing-training', scope) : '/writing-training'
   const query = path + (scope ? '&' : '?') + 'platform=' + encodeURIComponent(platform)
-  const key = JSON.stringify([ownerKey(owner), query, props.initialArticle])
+  const key = JSON.stringify([ownerKey(owner), query, props.initialArticle, props.materialSet])
 
   return <Workspace {...props} key={key} path={path} platform={platform} query={query} switchPlatform={setPlatform} />
 }
@@ -34,6 +36,7 @@ function Workspace({
   platform,
   switchPlatform,
   initialArticle,
+  materialSet,
   initialPlatform
 }: Props & {
   path: string
@@ -49,7 +52,7 @@ function Workspace({
   const [browsing, browse] = useState(false)
   const [busy, setBusy] = useState('')
   const [reload, refresh] = useState(0)
-  const [importKey, setImport] = useState(initialPlatform === platform ? initialArticle : '')
+  const [importKey, setImport] = useState(!materialSet && initialPlatform === platform ? initialArticle : '')
   const working = useRef(false)
   const desk = useRef<HTMLDivElement>(null)
   const journal = useMemo(() => JSON.stringify(['training', host.state.requestOwner.get(), data?.scope]), [data?.scope])
@@ -58,8 +61,10 @@ function Workspace({
     const { signal } = controller
     setBusy('')
     setError('')
-    void ctx
-      .rest<Catalog>(query)
+
+    if (materialSet) {setData(undefined)}
+    const pending = materialSet ? loadSelection(ctx, materialSet, platform) : ctx.rest<Catalog>(query)
+    void pending
       .then(next => {
         if (signal.aborted) {
           return
@@ -72,18 +77,18 @@ function Workspace({
           ''
         )
 
-        select(last && findVersion(next, last) ? last : '')
+        select(!materialSet && last && findVersion(next, last) ? last : '')
       })
       .catch(e => {
         if (!signal.aborted) {
-          setError(detail(e))
+          setError(e instanceof Error && e.message === expired ? expired : detail(e))
         }
       })
 
     return () => {
       controller.abort()
     }
-  }, [ctx, query, reload])
+  }, [ctx, query, reload, platform, materialSet])
 
   function pick(id: string) {
     showLearning(false)
@@ -169,6 +174,7 @@ function Workspace({
       <div className="p-6" role="status">
         {error || '正在打开写作训练室…'}
         {error && retry}
+        {error && materialSet && <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>}
       </div>
     )
   }
@@ -184,6 +190,15 @@ function Workspace({
     run,
     storage: ctx.storage,
     journal,
+    evidence: async version_id => {
+      const endpoint = path.replace('/writing-training', '/writing-training/evidence')
+
+      const result = await ctx.rest<{items:TrialSource[]}>(endpoint, {
+        method:'POST',body:{version_id, platform:data.platform,scope:data.scope,stamp:data.stamp}
+      })
+
+      return result.items
+    },
     openReview: id => {
       const link = new URLSearchParams(path.split('?')[1] || '')
       link.set('tab', 'drafts')

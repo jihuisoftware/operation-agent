@@ -2,8 +2,8 @@ import { Button, Codicon, host, type PluginContext, useValue } from '@hermes/plu
 import { lazy, Suspense } from 'react'
 import { Navigate, useLocation, useSearchParams } from 'react-router'
 
-import { openWriter } from './writing/navigation'
 import { useOwnerContext } from './use-owner-context'
+import { openWriter } from './writing/navigation'
 
 const DirectMessages = lazy(() => import('./direct-messages').then(m => ({ default: m.DirectMessages })))
 const MessagePage = lazy(() => import('./message-page').then(m => ({ default: m.MessagePage })))
@@ -73,21 +73,28 @@ export function SectionPage(props: SectionProps) {
   const [params] = useSearchParams()
   const location = useLocation()
   const old = params.get('tab') || ''
+
   if (props.section === 'interactions' && ['reply', 'dm', 'inbox', 'follow'].includes(old)) {
     const next = new URLSearchParams(params)
     next.set('tab', 'messages')
     const record = params.get('record') || params.get('action') || params.get('selected')
-    if (record) next.set('record', record)
+
+    if (record) {next.set('record', record)}
     next.set(old === 'inbox' ? 'state' : 'source', old === 'inbox' ? 'attention' : old)
+
     return <Navigate replace to={location.pathname + '?' + next} />
   }
+
   if (props.section === 'interactions' && old === 'unverified') {
     const next = new URLSearchParams(params)
     next.set('tab', 'history')
     next.set('historyView', 'operations.unverified')
-    if (!next.has('record') && next.has('action')) next.set('record', next.get('action')!)
+
+    if (!next.has('record') && next.has('action')) {next.set('record', next.get('action')!)}
+
     return <Navigate replace to={'/cron?' + next} />
   }
+
   return <SectionContent {...props} />
 }
 
@@ -99,28 +106,29 @@ interface SectionHeaderProps {
 
 function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
   const config = sections[section]
+
   return (
     <header className="flex flex-wrap items-center gap-2 p-4">
       <Codicon name={config.icon} />
       <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
       {section === 'analysis' && (
-        <Button variant="outline" onClick={() => host.navigate('/overview?tab=reports')}>
+        <Button onClick={() => host.navigate('/overview?tab=reports')} variant="outline">
           查看运营日报
         </Button>
       )}
       {section === 'interactions' && (
-        <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'direct' ? 'messages' : 'direct')}>
+        <Button onClick={() => selectTab(tab === 'direct' ? 'messages' : 'direct')} size="sm" variant="ghost">
           {tab === 'direct' ? '返回消息列表' : '私信'}
         </Button>
       )}
       {section === 'interactions' && (
-        <Button size="sm" variant="ghost" onClick={() => selectTab(tab === 'comment' ? 'messages' : 'comment')}>
+        <Button onClick={() => selectTab(tab === 'comment' ? 'messages' : 'comment')} size="sm" variant="ghost">
           {tab === 'comment' ? '返回消息列表' : '主动评论'}
         </Button>
       )}
       {section === 'content' && (
         <>
-          <Button variant="ghost" onClick={() => host.navigate('/artifacts')}>
+          <Button onClick={() => host.navigate('/artifacts')} variant="ghost">
             成果文件
           </Button>
           <Button onClick={() => openWriter()}>新建作品</Button>
@@ -132,6 +140,7 @@ function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
 
 function selectedTab(section: Section, key: string | null) {
   const tabs = sections[section].tabs
+
   return tabs.find(([id]) => id === key)?.[0] ?? tabs[0][0]
 }
 
@@ -142,6 +151,7 @@ function SectionContent({ ctx, section }: SectionProps) {
 
   const [params, setParams] = useSearchParams()
   const config = sections[section]
+
   const tab = selectedTab(
     section,
     params.get('tab') ?? (section === 'content' && params.has('record') ? 'drafts' : null)
@@ -152,7 +162,7 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'trainingPlatform', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
+      for (const field of ['record', 'trainingPlatform', 'materialSet', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
         next.delete(field)
       }
 
@@ -162,14 +172,17 @@ function SectionContent({ ctx, section }: SectionProps) {
   const selectPublicationStatus = (value: string) =>
     setParams(previous => {
       const next = new URLSearchParams(previous)
-      for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) next.delete(key)
-      if (value !== 'all') next.set('status', value)
+
+      for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) {next.delete(key)}
+
+      if (value !== 'all') {next.set('status', value)}
+
       return next
     })
 
   return (
     <main className="flex h-full min-w-0 flex-col" key={JSON.stringify(owner)}>
-      <SectionHeader section={section} tab={tab} selectTab={selectTab} />
+      <SectionHeader section={section} selectTab={selectTab} tab={tab} />
       {section !== 'interactions' && (
         <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
           {config.tabs.map(([key, label]) => (
@@ -194,11 +207,11 @@ function SectionContent({ ctx, section }: SectionProps) {
           }
         >
           <SectionPanel
-            section={section}
-            tab={tab}
             bound={bound}
             params={params}
+            section={section}
             selectPublicationStatus={selectPublicationStatus}
+            tab={tab}
           />
         </Suspense>
       </div>
@@ -261,19 +274,20 @@ function ContentPanel({bound,params,selectPublicationStatus,tab}:Omit<PanelProps
   return tab === 'topics' ? (
     <TopicsPanel ctx={bound} />
   ) : tab === 'training' ? (
-    <WritingTraining ctx={bound} initialArticle={params.get('record') || ''} initialPlatform={params.get('trainingPlatform') || 'xiaohongshu'} />
+    <WritingTraining ctx={bound} initialArticle={params.get('record') || ''} initialPlatform={params.get('trainingPlatform') || 'xiaohongshu'}
+      materialSet={params.get('materialSet') || ''} />
   ) : tab === 'all' ? (
     <WorkGallery ctx={bound} />
   ) : tab === 'writing' ? (
     <WritingList ctx={bound} />
   ) : (
     <ContentLibrary
-      initialCursor={params.get('before')}
-      focusId={params.get('focus')}
-      onStatusChange={selectPublicationStatus}
       ctx={bound}
+      focusId={params.get('focus')}
+      initialCursor={params.get('before')}
       initialStatus={params.get('status')}
       key={params.toString()}
+      onStatusChange={selectPublicationStatus}
       record={params.get('record') || ''}
       tab={tab}
     />
