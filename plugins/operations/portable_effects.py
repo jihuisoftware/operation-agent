@@ -108,6 +108,7 @@ def _phone_replies(db, topic):
 
 
 def capture(directory_db, db, scope):
+    from .web_draft_transfer import portable_holds
     rows = [dict(row) for row in directory_db.execute(
         "SELECT " + ",".join(FIELDS) + " FROM transfer_effects WHERE business=? AND topic=?",
         (scope["business_id"], scope["id"]))]
@@ -119,6 +120,7 @@ def capture(directory_db, db, scope):
     phones = dict(_phone_replies(directory_db, scope["id"]))
     rows.extend(phones.values())
     rows.extend(portable_layouts.capture(db))
+    rows.extend(portable_holds(directory_db, scope["id"]))
     return rows, {key: record["id"] for key, record in phones.items()}
 
 
@@ -131,6 +133,9 @@ def legacy(topic):
 
 
 def _valid_state(row):
+    if row["operation"] == "draft_fill":
+        return (row["state"] == "held" and row["effect"] and row["effect"][:16] == row["reference"]
+                and not row["title"] and not row["reviewed"])
     if row["operation"] == portable_handoffs.TRIAL:
         return (bool(row["effect"]) and row["state"] in ("pending", "absent", "applied")
                 and bool(row["reviewed"]) == (row["state"] != "pending"))

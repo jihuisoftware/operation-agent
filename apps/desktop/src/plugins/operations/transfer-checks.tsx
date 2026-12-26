@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { loadWorkspaces, ownerKey, type WorkspaceBusiness } from './workspace-state'
 
 const labels = { publish: '发布', comment: '评论', reply: '回复', like: '点赞', follow: '关注', dm: '私信',
-  publish_layout: '图文发布页面', comment_layout: '主动评论页面', trial_handoff: '手机试稿交接' }
+  publish_layout: '图文发布页面', comment_layout: '主动评论页面', trial_handoff: '手机试稿交接', draft_fill: '网页草稿填写' }
 
-const states = { pending: '待核对', applied: '已提交', absent: '确认未提交', reviewed: '页面已核对' }
+const states = { pending: '待核对', applied: '已提交', absent: '确认未提交', reviewed: '页面已核对', held: '已保留防重记录' }
 type Decision = { action: 'resolve'; id: string; outcome: 'applied' | 'absent' } |
   { action: 'review_trial'; id: string; review: string; outcome: 'applied' | 'absent' } |
   { action: 'review_layout'; id: string; review: string }
@@ -126,6 +126,7 @@ function RecordSummary({ row }: { row: Item }) {
   return <>
     <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {reported ? '已登记发布' : states[row.state]}</p>
     {row.platform && <p className="break-all">试运营平台 · {row.platform}</p>}
+    {row.operation === 'draft_fill' && <p>请到原网站检查草稿箱。迁移记录无法确认网站是否保存，也不会重新填写或发布。</p>}
     {row.title && <p className="break-all">{row.title}</p>}
     <p className="text-xs text-muted-foreground">{trial ? '核对编号' : '原记录编号前缀'} {row.reference}{row.reviewed && ' · 已人工核对'}</p>
     {reported && <p>已保留同文防重记录，没有恢复试运营授权。此处显示的是原稿日期，发布结果来自人工登记。</p>}

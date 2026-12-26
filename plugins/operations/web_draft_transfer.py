@@ -1,6 +1,7 @@
 """Explicit one-off text handoff to a manually held editor. No publish command or retry."""
 import json
 import time
+from datetime import UTC, datetime
 from uuid import uuid4
 
 SCHEMA = """
@@ -18,6 +19,31 @@ EXTRA = {
 }
 CHANGED = "稿件、输入框或确认信息已变化，请重新核对"
 REPLAY = "此页或同一账号的相同稿件已有填写记录，请到网站核对，不会重复填写"
+
+
+def portable_holds(directory, topic):
+    # A read-back proves the field contents, never the site's save status. Carry
+    # only a non-executable duplicate guard, including attempts with no reply.
+    for effect, started in directory.execute(
+            "SELECT effect,started FROM web_draft_transfers WHERE topic=?", (topic,)):
+        yield dict(id=uuid4().hex, operation="draft_fill", state="held", effect=effect,
+                   day=datetime.fromtimestamp(started, UTC).date().isoformat(), reference=effect[:16],
+                   title="", reviewed="")
+
+
+def portable_guard(business, topic, effects):
+    keys = sorted(row["effect"] for row in effects if row["operation"] == "draft_fill")
+    return {"draft_fill_guard": _digest([business, topic, keys])} if keys else {}
+
+
+def _previous(db, effect):
+    row = db.execute("SELECT outcome FROM directory.web_draft_transfers WHERE effect=?", (effect,)).fetchone()
+    if row:
+        return row[0]
+    if db.execute("""SELECT 1 FROM directory.transfer_effects
+            WHERE operation='draft_fill' AND state='held' AND effect=? LIMIT 1""", (effect,)).fetchone():
+        return "uncertain"
+    return None
 
 
 def _digest(value):
@@ -44,9 +70,9 @@ def _drafts(db, target):
         display = {"title": title, "title_units": len(title.encode("utf-16-le")) // 2,
                    "body_units": len(normalized.encode("utf-16-le")) // 2}
         effect = _digest([target, title, normalized])
-        previous = db.execute("SELECT outcome FROM directory.web_draft_transfers WHERE effect=?", (effect,)).fetchone()
+        previous = _previous(db, effect)
         if previous:
-            display["transfer"] = previous[0]
+            display["transfer"] = previous
         elif isinstance(draft.get("source_ids"), list):
             display["option"] = _digest([row[0], draft, row[2]])
         yield display, draft, normalized, effect

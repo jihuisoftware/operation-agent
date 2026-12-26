@@ -15,6 +15,7 @@ from . import portable_effects, portable_handoffs, portable_layouts, portable_ph
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
+from .web_draft_transfer import portable_guard
 
 OBJECTS = {
     "content",
@@ -107,6 +108,7 @@ def snapshot_topic(store, db, archive, files, directory_db):
         objects=rows,
         receipts=receipts,
         effects=effects,
+        **portable_guard(store.scope["business_id"], store.scope["id"], effects),
         **portable_phone.capture(directory_db, db, store.scope, json.loads(policy), rows, effects, phones),
         **handoffs,
         **portable_trials.capture(db, rows),
@@ -251,6 +253,9 @@ def inspect(archive):
         if data["schema"] == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
+        expected = portable_guard(data["business"], topic["id"], topic["effects"])
+        if topic.get("draft_fill_guard") != expected.get("draft_fill_guard"):
+            raise ValueError("网页草稿防重记录缺失或已变化，请使用完整备份")
         portable_phone.verify(data["business"], topic, data["schema"])
         portable_handoffs.verify(data["business"], topic, data["schema"])
         portable_layouts.prepare(topic, data["schema"])

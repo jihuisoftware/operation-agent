@@ -1,5 +1,7 @@
 """A foreground demonstration is structural evidence, never a grant to fill or submit."""
+import hashlib
 import json
+from zipfile import ZipFile
 
 import pytest
 from starlette.testclient import TestClient
@@ -215,3 +217,45 @@ def test_partial_or_changed_source_and_superseded_review_cannot_be_sent(lesson):
     with store.connection() as db:
         db.execute("UPDATE objects SET kind='recycled_source' WHERE id=?", (source,))
     call("preview", prior=comparison, code=400, **choice)
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_portable_draft_hold_survives_two_moves_without_permissions_or_an_account(lesson, tmp_path, recorded):
+    from plugins.operations import portable, web_draft_transfer
+
+    store, call, login, _ = lesson
+    _, comparison, choice = _verified_draft(store, call)
+    preview = call("preview", prior=comparison, **choice)
+    result = call("fill", prior=comparison, ticket=preview["ticket"], accept_autosave=True, **choice)
+    if recorded:
+        call("record", prior=comparison, attempt=result["attempt"])
+    business, topic = store.scope["business_id"], store.scope["id"]
+    principal = web_automation.digest(login["account_id"])
+    directory = store.workspace
+    for move in range(2):
+        path = tmp_path / f"business-{move}.zip"
+        portable.export_business(directory, business, path)
+        with ZipFile(path) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        effects = manifest["topics"][0]["effects"]
+        assert [(row["operation"], row["state"]) for row in effects] == [("draft_fill", "held")]
+        for value in (preview["ticket"], result["attempt"], login["account_id"], principal, login["platform"]):
+            assert value not in json.dumps(manifest)
+        directory = Workspaces(tmp_path / f"copy-{move}")
+        portable.restore(directory, path)
+        with directory.store(business, topic).connection() as db:
+            assert not db.execute("SELECT 1 FROM directory.web_draft_previews").fetchone()
+            assert not db.execute("SELECT 1 FROM directory.web_draft_lessons").fetchone()
+            assert not db.execute("SELECT 1 FROM directory.principal_leases").fetchone()
+            same, = web_draft_transfer.summaries(db, ("https://draft.example", principal))
+            assert same.get("transfer") == "uncertain" and "option" not in same
+            other, = web_draft_transfer.summaries(db, ("https://other.example", principal))
+            assert "option" in other
+    effects.clear()
+    raw = json.dumps(manifest).encode()
+    damaged = tmp_path / "missing.zip"
+    with ZipFile(damaged, "w") as archive:
+        archive.writestr("manifest.json", raw)
+        archive.writestr("manifest.sha256", hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError, match="草稿"):
+        portable.verify(damaged)

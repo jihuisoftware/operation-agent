@@ -26,6 +26,18 @@ afterEach(() => {
   $workspaces.set({})
 })
 
+it('shows an imported draft hold without claiming publication or offering to resend', async () => {
+  const item = { ...record, operation: 'draft_fill', state: 'held', title: '' }
+  const rest = vi.fn(async () => ({ items: [item], counts: { held: 1 }, page: 0 }))
+  render(<TransferChecks business={{ ...business, transfer_checks: { pending: 0, total: 1 } }}
+    ctx={{ rest } as unknown as PluginContext} epoch={7} owner={owner} />)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  await screen.findByText(/网页草稿填写 · 已保留防重记录/)
+  expect(screen.getByText(/网站是否保存/)).toBeTruthy()
+  expect(screen.queryByText('已提交')).toBeNull()
+  expect(screen.queryByText('未提交')).toBeNull()
+})
+
 it('shows an already reported phone handoff without another outcome prompt', async () => {
   const trial = {...record, operation:'trial_handoff', platform:'coffee.example', state:'applied', reviewed:'2026-12-21'}
   const rest = vi.fn(async () => ({items:[trial], counts:{applied:1}, page:0}))
