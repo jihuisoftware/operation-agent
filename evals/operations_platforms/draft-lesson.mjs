@@ -70,7 +70,7 @@ try {
     if (![origin + '/drafts/new', origin + '/posts/new'].includes(url)) return route.abort()
     const fields = url.endsWith('/posts/new')
       ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
-      : '<input name="title" placeholder="标题"><textarea name="body" placeholder="正文"></textarea>'
+      : '<input name="title" maxlength="2" placeholder="标题"><textarea name="body" placeholder="正文"></textarea>'
     return page(
       '<nav><a href="/profile/demo-author">我的主页</a></nav><main><form>' +
         fields +
@@ -79,7 +79,10 @@ try {
   })
   const guest = await context.newPage()
   const panel = await context.newPage()
-  await panel.exposeFunction('inspect', code => guest.evaluate(code))
+  await panel.exposeFunction('inspect', code => {
+    assert.doesNotMatch(code, /茶🍵|春天的茶|私有内容/)
+    return guest.evaluate(code)
+  })
   await panel.exposeFunction('api', async (route, body) => {
     assert.doesNotMatch(JSON.stringify(body ?? {}), /demo-author|private-input|draft\.invalid|<input/)
     calls.push(body?.action ?? route)
@@ -127,6 +130,7 @@ try {
   await check()
   await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
   await expect(panel.getByRole('button', { name: '验证当前空白页' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '核对本地草稿长度' })).toHaveCount(0)
   await clean()
   for (let pass = 1; pass <= 2; pass++) {
     await open('/drafts/new')
@@ -134,6 +138,18 @@ try {
     await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
     await clean()
   }
+  await click('核对本地草稿长度')
+  await expect(panel.getByText('茶🍵')).toBeVisible()
+  await expect(panel.getByText('标题 3/2（超出 1） · 正文 4（上限未知）')).toBeVisible()
+  await expect(panel.locator('body')).not.toContainText(/春天的茶|私有内容/)
+  await guest.evaluate(() => {
+    document.querySelector('input').maxLength = 4
+  })
+  await click('核对本地草稿长度')
+  await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
+  assert.equal(calls.filter(x => x === 'compare').length, 1)
+  await expect(panel.getByText('茶🍵')).toHaveCount(0)
+  await clean()
   await open('/posts/new')
   await click('确认变化并冻结')
   await click('保存为新版本')

@@ -84,6 +84,33 @@ def test_two_independent_pages_freeze_and_revert_without_any_input_or_submission
         assert not db.execute("SELECT 1 FROM web_draft_lessons").fetchone()
 
 
+def test_length_check_only_projects_public_current_drafts_after_verification(lesson):
+    store, call, _, _ = lesson
+    current = store.put("content", {"title": "茶🍵", "body": "春天\r\n茶🍵"})
+    for extra in ({"debug_id": "debug"}, {"visibility": "private"}, {"body": "验证码"},
+                  {"body": ""}, {"title": "银行卡"}):
+        store.put("content", {"title": "不可见", "body": "不公开", **extra})
+    pending = store.put("content", {"title": "已排期", "body": "不会显示"})
+    store.put("content_release", {"state": "scheduled"}, "content-release:" + pending)
+    first = call("adopt", prior=call())
+    call("compare", prior=first, code=400)
+    call("verify", 2, prior=call(sample=2))
+    verified = call("verify", 3, prior=call(sample=3))
+    assert verified["can_compare"] and "drafts" not in verified
+    result = call("compare", 3, prior=verified)
+    assert result["drafts"] == [{"title": "茶🍵", "title_units": 3, "body_units": 6}]
+    assert result["state"] == verified["state"]
+    assert "春天" not in json.dumps(result, ensure_ascii=False)
+    store.put("content", {"title": "修订", "body": "新", "parent_content_id": current, "revision_index": 1})
+    assert [v["title"] for v in call("compare", 3, prior=result)["drafts"]] == ["修订"]
+    changed = call(sample=4, rule=OTHER)
+    assert not changed["can_compare"]
+    call("compare", 4, OTHER, changed, code=400)
+    blocked = call("verify", 4, OTHER, changed)
+    call("compare", 3, prior=verified, code=400)
+    assert not blocked["can_compare"]
+
+
 def test_mismatched_scope_expired_reviews_and_extra_input_are_rejected(lesson):
     store, call, login, _ = lesson
     preview = call()

@@ -26,6 +26,18 @@ afterEach(() => {
   window.document.body.replaceChildren()
 })
 
+it('distinguishes a zero maxlength from a missing limit and rechecks live changes', async () => {
+  const { inspect } = setup()
+  const title = window.document.querySelector('input')!
+  title.maxLength = 0
+  const first = await inspect()
+  expect(first.limits).toEqual({ title: 0, body: -1 })
+  title.maxLength = 5
+  const changed = await inspect()
+  expect(changed.limits).toEqual({ title: 5, body: -1 })
+  expect(changed.sample).toBe(first.sample)
+})
+
 it('recognizes the two blank fields without changing values or firing form events', async () => {
   const { inspect } = setup()
   const input = vi.spyOn(HTMLInputElement.prototype, 'value', 'set')

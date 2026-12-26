@@ -25,7 +25,15 @@ interface Lesson {
   previous?: DraftRule
 }
 
+interface DraftLength {
+  title: string
+  title_units: number
+  body_units: number
+}
+
 interface Receipt {
+  can_compare?: boolean
+  drafts?: DraftLength[]
   state: Lesson | null
   seen: boolean
   review: string
@@ -46,7 +54,7 @@ function description(rule: DraftRule) {
   return rule.path + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
 }
 
-type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore'
+type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare'
 
 interface ReviewProps {
   page: Page
@@ -87,6 +95,44 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
   return { action: 'verify', label: '验证当前空白页' }
 }
 
+function count(units: number, limit: number) {
+  if (limit < 0) {
+    return units + '（上限未知）'
+  }
+
+  return units + '/' + limit + (units > limit ? '（超出 ' + (units - limit) + '）' : '')
+}
+
+function LengthCheck({ page, busy, run }: ReviewProps) {
+  const { drafts } = page.receipt
+  const { limits } = page.sample
+
+  return (
+    <section aria-label="本地草稿长度">
+      <Button disabled={busy} onClick={() => void run('compare')} size="sm" variant="outline">
+        核对本地草稿长度
+      </Button>
+      <p>从当前主题最近 10 篇草稿中核对公开稿件。标题仅在本机显示，正文留在本地，网页不会收到稿件。</p>
+      {drafts && (
+        <div role="status">
+          <p>本次核对按网页输入框声明的上限计算，部分表情占两位。网站还可能有其他限制。</p>
+          {drafts.length === 0 && <p>没有可核对的公开草稿。</p>}
+          <ol className="space-y-1">
+            {drafts.map((item, index) => (
+              <li className="break-words" key={index}>
+                <strong>{item.title}</strong>
+                <p>
+                  标题 {count(item.title_units, limits.title)} · 正文 {count(item.body_units, limits.body)}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </section>
+  )
+}
+
 function DraftReview({ page, busy, run }: ReviewProps) {
   const [choice, setChoice] = useState<'restore' | 'forget'>()
   const state = page.receipt.state
@@ -102,6 +148,7 @@ function DraftReview({ page, busy, run }: ReviewProps) {
         </p>
       )}
       {note && <p role="status">{note}</p>}
+      {page.receipt.can_compare && <LengthCheck busy={busy} page={page} run={run} />}
       <div className="flex flex-wrap gap-2">
         {action && (
           <Button disabled={busy} onClick={() => void run(action)} size="sm">
@@ -227,7 +274,9 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         ...binding,
         generation,
         action,
-        ...sample,
+        principal: sample.principal,
+        sample: sample.sample,
+        rule: sample.rule,
         ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
       })
 

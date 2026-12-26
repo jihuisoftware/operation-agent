@@ -15,11 +15,12 @@ export interface DraftSample {
   principal: string
   sample: string
   rule: DraftRule
+  limits: { title: number; body: number }
 }
 
 const paths = ['/drafts/new', '/draft/new', '/articles/new', '/posts/new']
 
-// Runs inside the guest. Return only fixed structural codes. Never read a
+// Runs inside the guest. Return only structural codes and native limits. Never read a
 // field value, extract markup, click buttons or trigger a site's autosave.
 function fields(url: string, sensitive: typeof sensitiveLessonText) {
   if (
@@ -94,6 +95,8 @@ function fields(url: string, sensitive: typeof sensitiveLessonText) {
   return {
     title: title.name,
     body: body.name,
+    titleLimit: title.maxLength,
+    bodyLimit: body.maxLength,
     order: controls[0] === title ? 'title-first' : 'body-first',
     documentTime: performance.timeOrigin
   }
@@ -128,6 +131,7 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
   if (
     !shape ||
     !Number.isFinite(shape.documentTime) ||
+    ![shape.titleLimit, shape.bodyLimit].every(value => Number.isSafeInteger(value) && value >= -1) ||
     !['title', 'headline'].includes(shape.title) ||
     !['body', 'content'].includes(shape.body) ||
     !['title-first', 'body-first'].includes(shape.order)
@@ -148,5 +152,10 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
   const sample = await digest([site, principal, shape.documentTime])
   current(guest, href)
 
-  return { principal, sample, rule: { path: url.pathname, title: shape.title, body: shape.body, order: shape.order } }
+  return {
+    principal,
+    sample,
+    rule: { path: url.pathname, title: shape.title, body: shape.body, order: shape.order },
+    limits: { title: shape.titleLimit, body: shape.bodyLimit }
+  }
 }

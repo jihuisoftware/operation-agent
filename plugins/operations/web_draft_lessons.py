@@ -22,7 +22,7 @@ KEY = "topic=? AND account=? AND site=? AND principal=?"
 
 def _validate(body):
     action = body.get("action")
-    if (action not in ("inspect", "adopt", "verify", "forget", "restore")
+    if (action not in ("inspect", "adopt", "verify", "forget", "restore", "compare")
             or set(body) != (FIELDS if action == "inspect" else FIELDS | {"review", "issued"})
             or body["local"] is not True or type(body["generation"]) is not int or type(body["version"]) is not int
             or not isinstance(body["worker"], str) or not body["worker"]
@@ -94,6 +94,32 @@ def _change(state, body):
     return {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
 
 
+def _draft_lengths(db):
+    from .content_library import JOIN, FILTERS
+    from .lesson_privacy import sensitive
+
+    rows = db.execute("SELECT c.data " + JOIN + " AND " + FILTERS["drafts"] + " ORDER BY c.rowid DESC LIMIT 10")
+    results = []
+    for row in rows:
+        draft = json.loads(row[0])
+        title, text = draft.get("title"), draft.get("body")
+        if (draft.get("debug_id") or draft.get("visibility", "public") != "public"
+                or not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 200
+                or not isinstance(text, str) or not text.strip() or len(text) > 24576):
+            continue
+        # A native textarea normalizes CRLF and CR to LF. HTML maxlength counts UTF-16 units.
+        normalized = text.replace("\r\n", "\n")
+        if sensitive(title + "\n" + normalized):
+            continue
+        results.append({"title": title, "title_units": len(title.encode("utf-16-le")) // 2,
+                        "body_units": len(normalized.encode("utf-16-le")) // 2})
+    return results
+
+
+def _matches(state, rule):
+    return state.get("passes") == 2 and not state.get("blocked") and state["rule"] == rule
+
+
 def handle(store, body):
     _validate(body)
     with store.connection() as db:
@@ -107,11 +133,17 @@ def handle(store, body):
             if (type(issued) is not int or not 0 <= now - issued < 90
                     or body["review"] != _review(body, stamp, state, issued)):
                 raise ValueError(STALE)
+        if body["action"] not in ("inspect", "compare"):
             state = _change(state, body)
             # A deletion must also invalidate outstanding confirmations for an empty slot.
             state["revision"] = uuid4().hex
             db.execute("INSERT OR REPLACE INTO directory.web_draft_lessons VALUES (?,?,?,?,?)",
                        (*key, json.dumps(state)))
         view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
-        return {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
-                "seen": body["sample"] in state.get("samples", [])}
+        result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
+                  "can_compare": _matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}
+        if body["action"] == "compare":
+            if not result["can_compare"]:
+                raise ValueError("请先在当前页面核对并验证草稿字段")
+            result["drafts"] = _draft_lengths(db)
+        return result
