@@ -1247,10 +1247,11 @@ it.each([
 })
 
 it.each([
-  ['post', 'article', 1],
-  ['zh-Hant/article', 'article', 1],
-  ['ja/post', 'article-body', 2]
-] as const)('keeps a preview local until confirmation for the exact %s path', async (route, layout, protocol) => {
+  ['post', 'article', 1, true],
+  ['post', 'article', 1, false],
+  ['zh-Hant/article', 'article', 1, false],
+  ['ja/post', 'article-body', 2, false]
+] as const)('keeps a preview local until confirmation for the exact %s path (%s v%d, navigated %s)', async (route, layout, protocol, navigated) => {
   const origin = 'https://public.example'
   const page = { id: 'manual-reading', name: '公共文库', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1259,7 +1260,7 @@ it.each([
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
   const rule = { path: '/find', parameter: 'q', layout: 'list' }
-  const article = { protocol, version: 1, passes: 2, rule: { route, layout } }
+  const article = { protocol, version: 1, passes: 2, rule: { route, layout }, supports_open: true }
   const articlePath = '/' + route + '/demo'
   const saved = { origin, rule, passes: 2, revision: 6, session: 'b'.repeat(64), article }
   const events: Record<string, unknown>[] = []
@@ -1272,6 +1273,14 @@ it.each([
     if (!path.startsWith('/workspaces/search-lesson')) { return { command: null } }
     const body = options!.body!
     events.push(body)
+
+    if (body.action === 'finish') {
+      expect(body.links).toEqual(['plain'])
+
+      if (navigated) {guest.dispatchEvent(new Event('did-navigate-in-page'))}
+
+      return { ...saved, article_choices: [{ index: 0 }] }
+    }
 
     if (body.action === 'article_begin') {
       return { ...saved, attempt: 'read', expires: Date.now() / 1000 + 5, mode: body.mode }
@@ -1310,7 +1319,7 @@ it.each([
   guest.getURL = () => url
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce({ safe: true }).mockResolvedValueOnce({ safe: true })
-    .mockResolvedValueOnce({ layout: 'list', ids: [route.replace('/', '-') + '_demo'] })
+    .mockResolvedValueOnce({ layout: 'list', ids: [route.replace('/', '-') + '_demo'], links: ['plain'] })
     .mockResolvedValue({ layout, title: '公开文章', text })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
@@ -1318,9 +1327,12 @@ it.each([
   fireEvent.click(panel.getByRole('button', { name: '仅搜索一次' }))
   await panel.findByRole('button', { name: '仅预览当前正文' })
 
+  expect(Boolean(panel.queryByRole('button', { name: '打开结果 1' }))).toBe(!navigated)
+
   if (protocol === 2) { expect(panel.getByText(/文章页头和单独标记的正文区/)).toBeTruthy() }
   url = origin + articlePath
   fireEvent(guest, new Event('did-start-navigation'))
+  expect(panel.queryByRole('button', { name: '打开结果 1' })).toBeNull()
   fireEvent.click(panel.getByRole('button', { name: '仅预览当前正文' }))
   await panel.findByText(text)
   expect(JSON.stringify(events)).not.toContain(text)

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { requiresForm } from './search-form'
 import { demonstrateSearch, type LessonPage, recheckSearchSample, resultLayouts, type SearchRule, type SearchSections } from './search-lesson-reader'
 import type { Guest } from './types'
+import { useSearchPage } from './use-search-page'
 
 type Sample = Awaited<ReturnType<typeof demonstrateSearch>>
 
@@ -38,21 +39,24 @@ export function useSearchSample(guest: Guest) {
     updateSample(undefined)
   }, [])
 
-  useEffect(() => {
-    if (!current) { return }
-    const timer = offer ? setTimeout(discard, offer.expires - performance.now()) : undefined
-    guest.addEventListener('did-start-navigation', discard)
-    guest.addEventListener('did-navigate-in-page', discard)
+  const clearPending = useCallback(() => {
+    if (pending.current) { discard() }
+  }, [discard])
 
-    return () => {
-      clearTimeout(timer)
-      guest.removeEventListener('did-start-navigation', discard)
-      guest.removeEventListener('did-navigate-in-page', discard)
-    }
-  }, [current, discard, guest, offer])
+  useSearchPage(guest, clearPending)
+
+  useEffect(() => {
+    if (!offer) { return }
+
+    const timer = setTimeout(() => {
+      if (pending.current === offer) { discard() }
+    }, offer.expires - performance.now())
+
+    return () => clearTimeout(timer)
+  }, [discard, offer])
 
   function setSample(result: Sample) {
-    pending.current = result
+    pending.current = requiresForm(result.rule.path) ? result : undefined
     updateSample(result)
   }
 

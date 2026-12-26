@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ArticleLessonPanel } from './article-lesson'
 import { articleLinksEnabled, choicesFromSearch } from './article-navigation'
-import type { ArticleResponse, SearchResults } from './article-reader'
+import type { ArticleResponse } from './article-reader'
 import type { LoginOwner } from './login-state'
 import { discoverEntries, probeEntry, sameEntry } from './search-discovery'
 import { type DiscoveryProps, LessonKeyword, SearchDiscoveryPanel } from './search-discovery-panel'
@@ -14,6 +14,7 @@ import { describeRule, PreviousVersions, type SavedVersion } from './search-less
 import { ReadingList, useReadingList } from './search-reading'
 import { type ScheduledSearch, SearchSchedule } from './search-schedule'
 import type { Guest } from './types'
+import { useSearchResults } from './use-search-page'
 import { $workspaces, type ManualPlatform, type OperationScope, ownerKey, scopePath } from './workspace-state'
 
 interface LessonProps {
@@ -104,7 +105,7 @@ function LessonHeading({ lesson, topic, origin, locked, pause, change }: Heading
 function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session) {
   const [lesson, setLesson] = useState<Lesson>()
   const reading = useReadingList(lesson)
-  const [recent, setRecent] = useState<SearchResults>()
+  const { recent, setRecent, page: resultPage } = useSearchResults(guest)
   const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
@@ -128,7 +129,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     setWord('')
     setError('')
     setMessage('')
-  }, [cancelActive, discard])
+  }, [cancelActive, discard, setRecent])
 
   useEffect(() => {
     const hidden = () => { if (document.hidden) { pause('unknown') } }
@@ -139,21 +140,6 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       cancelActive()
     }
   }, [cancelActive, pause])
-
-  useEffect(() => {
-    if (!recent?.options) {return}
-    const clearLinks = () => setRecent(value => value === recent ? { search: value.search, ids: value.ids } : value)
-    const events = ['did-start-navigation', 'did-navigate-in-page']
-    const timeout = setTimeout(clearLinks, 300000)
-
-    for (const event of events) {guest.addEventListener(event, clearLinks)}
-
-    return () => {
-      clearTimeout(timeout)
-
-      for (const event of events) {guest.removeEventListener(event, clearLinks)}
-    }
-  }, [guest, recent])
 
   const api = async (action: string, fields: Record<string, unknown> = {}) => {
     const confirmation = action.startsWith('article_') || action.startsWith('schedule_') ||
@@ -387,9 +373,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
           permit.rule.layout !== saved.layout) { throw new Error('搜索规则已改变，请重新打开') }
 
         let snapshot: LinkSnapshot | undefined
+        let capturedPage: number | undefined
 
         const capture = mode === 'search' && articleLinksEnabled(permit)
-          ? (value: LinkSnapshot) => { snapshot = value }
+          ? (value: LinkSnapshot) => {
+            snapshot = value
+            capturedPage = resultPage.current
+          }
           : undefined
 
         const observation = await replaySearch(authorizedPage(reader, permit, api), saved, keyword, capture).catch(async error => {
@@ -415,7 +405,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         if (mode === 'search' && observation.ids.length) {
           const options = choicesFromSearch(result, observation.ids, snapshot)
           reading.remember(result, options, observation.ids)
-          setRecent({ search: attempt, ids: [...observation.ids], options })
+          setRecent({
+            search: attempt,
+            ids: [...observation.ids],
+            options: capturedPage === resultPage.current ? options : undefined
+          })
         }
 
         setLesson(result)
