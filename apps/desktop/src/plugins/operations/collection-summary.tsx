@@ -25,6 +25,7 @@ export interface CollectionSummaryData {
   agent_rounds?: number
   evaluated?: number
   scored?: number
+  changed_candidates?: number
   min_score?: number
   qualified?: number
   queries?: { query: string; language: string; keyword: string }[]
@@ -63,6 +64,9 @@ function CollectionPlan({ data }: { data: CollectionSummaryData }) {
     <p className="text-xs text-muted-foreground">本批调用模型 {data.agent_calls ?? 0} 次 · 检索 {data.agent_rounds ?? 0} 轮 · 提交评估 {data.evaluated ?? 0} 条
       {data.scored !== undefined && t('collectionSummary.scored', data.scored)}
       {data.qualified !== undefined && <> · 可读取 {data.qualified} 条</>}</p>
+    {!!data.changed_candidates && <p className="text-xs text-muted-foreground">
+      {data.changed_candidates} 条候选已变化或不在本轮列表中，未沿用先前评分。
+    </p>}
   </div>
 }
 

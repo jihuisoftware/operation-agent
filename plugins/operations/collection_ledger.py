@@ -62,7 +62,8 @@ def check_persisted(db, policy):
         raise ValueError('运营规则变更，停止采集')
 
 
-def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_source=_ANY_SOURCE, max_attempts=3):
+def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_source=_ANY_SOURCE, max_attempts=3,
+            scout=None):
     """Charge before network I/O; a crash does not refund an attempted request."""
     check(store, policy)
     identity = 'collection-attempt:' + hashlib.sha256(f'{day}:{url}'.encode()).hexdigest()
@@ -70,7 +71,7 @@ def reserve(store, policy, day, url, *, recheck=False, claim=None, expected_sour
         db.execute('BEGIN IMMEDIATE')
         check_persisted(db, policy)
         from .recycle_materials import blocked
-        if blocked(db,url):
+        if blocked(db,url) or (scout and not scout.available(db, url)):
             return None
         row = db.execute('SELECT data FROM objects WHERE id=?', (identity,)).fetchone()
         attempts = json.loads(row[0])['attempts'] if row else 0

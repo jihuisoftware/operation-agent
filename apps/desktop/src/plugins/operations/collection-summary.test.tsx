@@ -28,8 +28,9 @@ it('distinguishes submitted, scored and eligible candidates using the recorded t
   render(<CollectionSummary ctx={{} as PluginContext} data={{
     started: '2026-12-23T01:00:00Z', state: 'completed', limit: 100, succeeded: 1, new: 1, failed: 0, already_read: 0,
     retried: 0, not_attempted: 29, duplicate_content: 0, search_errors: 0, agent: true,
-    evaluated: 30, scored: 12, qualified: 6, min_score: 55
+    evaluated: 30, scored: 12, qualified: 6, min_score: 55, changed_candidates: 2
   }} />)
+  expect(screen.getByText(/2 条候选已变化/)).toBeTruthy()
   expect(screen.getByText(/提交评估 30 条.*已评分 12 条.*可读取 6 条/)).toBeTruthy()
   expect(screen.getByText(/初筛达到 55 分/)).toBeTruthy()
 })

@@ -7,22 +7,22 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import model
+from . import collection_strategy, model
 from .agent_tools import AgentTools
 from .collection_candidates import candidates
 from .collection_language import PHRASE, plan
-from .collection_ledger import check, check_persisted, load, save
+from .collection_ledger import check
 from .collection_revisit import ordered, priority
 from .collection_search import choose
 from .collection_settings import request_guard
 from .model_errors import ModelOutputError, ModelServiceUnavailable
-from .policy import now_iso
 from .store import encoded
 from .writing_agent import TextSession, text_model_settings
 
 SECONDS = 300
 TIMEOUT_REASON = "本轮采集达到 5 分钟时限"
 LIMIT_REASON = "本轮采集达到模型请求上限，未完成评分，已停止新增检索和读取"
+STALE_PLAN = "本轮采集计划已失效，未采用迟到的评分"
 MIN_SCORE = 70
 DAY = 86400
 INSTRUCTION = (
@@ -56,9 +56,9 @@ class CollectionTools(AgentTools):
     tool_limit = 2
 
     def dispatch(self, name, args, **kwargs):
-        if self.research.at_limit():
-            self.research.model_stop = LIMIT_REASON
-            return '{"error":"本轮采集已达到请求上限"}'
+        if stop := self.research.request_block():
+            self.research.model_stop = stop
+            return encoded({"error": stop})
         if self.scoring:
             self.research.model_stop = "模型在评分阶段仍请求检索"
         return super().dispatch(name, args, **kwargs)
@@ -73,10 +73,9 @@ class CollectionTools(AgentTools):
         def send_request(request):
             scout = self.research
             self._check_access()
-            if scout.at_limit():
-                scout.model_stop = LIMIT_REASON
-            stop = TIMEOUT_REASON if scout.expired() else scout.model_stop
+            stop = TIMEOUT_REASON if scout.expired() else scout.request_block() or scout.model_stop
             if stop:
+                scout.model_stop = stop
                 agent.interrupt(hard_cancel=True)
                 raise ModelServiceUnavailable(stop)
             # Preserve the tool schema and cached conversation prefix. Also close
@@ -104,34 +103,32 @@ class CollectionAgent:
         self.used, self.rechecks = used, rechecks
         self.deadline = time.monotonic() + SECONDS
         self.rounds = self.calls = self.tokens = 0
-        self.call_limit = self._request_limit()
+        with store.connection() as db:
+            self.call_limit = request_guard(db)["limit"]
         self.model_stop = ""
         self.directions = list(dict.fromkeys([policy["topic"], *policy["keywords"]]))[:16]
         self.key = "collection-agent:" + digest([policy[k] for k in
             ("topic", "keywords", "goal", "audience", "sources", "rss_sources")])
-        self.cache = load(store, self.key) or {}
-        # Invalidate old decisions without releasing URL cooldowns or the active lease.
-        rubric = digest(INSTRUCTION)
-        if self.cache.get("rubric") != rubric:
-            self.cache = {"rubric": rubric, "cooldown": self.cache.get("cooldown", {})}
-        self.cache["cooldown"] = {k: v for k, v in self.cache.get("cooldown", {}).items() if v > time.time()}
-        self.scores = {k: v for k, v in self.cache.get("scores", {}).items() if v[1] > time.time()}
+        self.lease = None
         self.offered = {}
         self.pool = {}
         self.ids = {}
         self.stats.update(query_limit=min(stats["query_limit"], 12), agent=True, used=used, min_score=MIN_SCORE)
 
-    def _request_limit(self):
+    def request_block(self):
+        # Check the lease and opt-in limit in a single read snapshot.
         with self.store.connection() as db:
-            return request_guard(db)["limit"]
-
-    def at_limit(self):
+            db.execute("BEGIN")
+            if not collection_strategy.current(db, self.key, self.lease):
+                return STALE_PLAN
+            limit = request_guard(db)["limit"]
         # A lower limit takes effect before the next request. Raising it must
         # not expand a conversation that is already in progress.
-        limit = self._request_limit()
         if limit is not None and (self.call_limit is None or limit < self.call_limit):
             self.call_limit = limit
-        return self.call_limit is not None and self.calls >= self.call_limit
+        if self.call_limit is not None and self.calls >= self.call_limit:
+            return LIMIT_REASON
+        return None
 
     def last_request(self):
         return self.call_limit is not None and self.calls + 1 >= self.call_limit
@@ -187,10 +184,10 @@ class CollectionAgent:
         self._ordered(True)
         items = []
         for url, row in sorted(self.pool.items(), key=self._priority):
-            if self.ids[url] in self.scores or url in self.offered.values() or not self._eligible(url):
+            if self.ids[url] in self.scores or self.ids[url] in self.offered.values() or not self._eligible(url):
                 continue
             number = len(self.offered) + 1
-            self.offered[number] = url
+            self.offered[number] = self.ids[url]
             items.append([number, (urlsplit(url).hostname or "")[:45], excerpt(row.get("title"), 42),
                           excerpt(row.get("description"), 48), excerpt(row.get("published_at"), 10)])
             if len(items) == 15:
@@ -215,23 +212,28 @@ class CollectionAgent:
         if not isinstance(result.get("scores"), list) or not self.rounds:
             raise ModelOutputError("采集未返回有效来源评分")
         scores = {}
+        present = set(self.ids.values())
+        changed = set(self.offered.values()) - present
         for pair in result["scores"][:30]:
             if not isinstance(pair, list) or len(pair) != 2 or not all(type(n) is int for n in pair):
                 continue
             number, score = pair
-            url = self.offered.get(number)
-            if url in self.ids and 0 <= score <= 100:
-                scores[self.ids[url]] = [score, time.time() + 7 * DAY]
-        if result["scores"] and not scores:
+            identity = self.offered.get(number)
+            if identity in present and 0 <= score <= 100:
+                scores[identity] = [score, time.time() + 7 * DAY]
+        if result["scores"] and not scores and not changed:
             raise ModelOutputError("采集评分没有对应的候选")
         # A shortlist is not a negative verdict on every omitted source.
-        self.stats["scored"] = len(scores)
-        self.scores.update(scores)
-        self.stats["plan"] = excerpt(result.get("plan"), 160)
+        summary = excerpt(result.get("plan"), 160)
         incomplete = len(scores) < len(self.offered) or (self.stats["search_errors"] and not self.offered)
         lifetime = 3600 if incomplete else DAY
-        self.cache.update(plan=self.stats["plan"], scores=self.scores, until=time.time() + lifetime)
-        save(self.store, "collection_strategy", self.key, self.cache)
+        if self.expired() or not collection_strategy.publish(
+                self.store, self.policy, self.key, self.lease, self.cache, summary, scores, lifetime):
+            self.stats["reason"] = STALE_PLAN
+            return False
+        self.scores = self.cache["scores"]
+        self.stats.update(scored=len(scores), plan=summary, changed_candidates=len(changed))
+        return True
 
     def _ranked(self):
         rated = [(self.scores[key][0], url) for url, key in self.ids.items()
@@ -239,21 +241,14 @@ class CollectionAgent:
         rated.sort(key=lambda item: -item[0])
         self.stats["qualified"] = len(rated)
         if not rated:
-            self.stats["reason"] = "本轮没有符合标准且可读取的来源"
+            self.stats["reason"] = ("候选已变化，旧评分不能用于新内容" if self.stats.get("changed_candidates")
+                                    else "本轮没有符合标准且可读取的来源")
         return [(url, self.pool[url]) for _, url in rated]
 
-    def _claim(self):
-        # Charge the opportunity before opening a paid session. A stopped process
-        # must not leave a permanent lock or start a new conversation on every tick.
-        with self.store.connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            check_persisted(db, self.policy)
-            now = time.time()
-            return db.execute("""INSERT INTO objects(id,kind,data,created) VALUES (?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET data=excluded.data,created=excluded.created
-                WHERE json_extract(objects.data,'$.expires')<=?""",
-                (self.key + ":lease", "collection_strategy_lease", encoded({"expires": now + SECONDS}),
-                 now_iso(), now)).rowcount
+    def available(self, db, url):
+        candidate = self.ids[url]
+        return collection_strategy.available(db, self.key, digest(url), candidate, self.scores.get(candidate),
+                                             self.cache.get("until") if "plan" in self.cache else None)
 
     def _fallback(self, reason):
         self.stats["reason"] = reason + "，使用常规采集"
@@ -270,8 +265,11 @@ class CollectionAgent:
         check(self.store, self.policy)
         if self.expired():
             return []
-        if (self.call_limit is not None and self.calls >= self.call_limit
-                and not isinstance(exc, AuthenticationRefused)):
+        block = self.request_block()
+        if block == STALE_PLAN:
+            self.stats["reason"] = STALE_PLAN
+            return []
+        if block == LIMIT_REASON and not isinstance(exc, AuthenticationRefused):
             self.stats["reason"] = LIMIT_REASON
             self.stats["agent_error"] = True
             return []
@@ -288,32 +286,36 @@ class CollectionAgent:
             return []
         self.language = plan(self.store, self.policy, self.day, suggest=False)
         self.stats["english_reason"] = self.language[1]
-        if self.cache.get("until", 0) > time.time():
+        configured = self.call_limit != 0 and bool(text_model_settings().get("default"))
+        self.cache, self.lease = collection_strategy.acquire(
+            self.store, self.policy, self.key, digest(INSTRUCTION), SECONDS, allow_model=configured)
+        self.scores = self.cache["scores"]
+        if "plan" in self.cache:
             self.stats.update(plan=self.cache["plan"], plan_reused=True)
             self._ordered(False)
             return self._ranked()
         if self.call_limit == 0:
             return self._fallback("本主题已关闭采集模型请求")
-        if not text_model_settings().get("default"):
+        if not configured:
             return self._fallback("未配置文本模型")
-        if not self._claim():
+        if not self.lease:
             self.stats["reason"] = "同一计划正在采集或刚尝试过，5 分钟内不重复启动"
             return []
         self.store.progress("正在按主题目标制定采集计划并评估来源")
         try:
-            self._evaluate()
+            if not self._evaluate():
+                return []
         except (ModelServiceUnavailable, ModelOutputError) as exc:
             return self._scoring_failed(exc)
         return self._ranked()
 
-    def observe(self, url, record):
+    def observe(self, db, url, record):
         if not record["error"]:
             return
         error = str(record["error"]).lower()
         if "404" in error or "timeout" in error or "timed out" in error or "504" in error:
             delay = 7 * DAY if "404" in error else 3600
-            self.cache.setdefault("cooldown", {})[digest(url)] = time.time() + delay
-            save(self.store, "collection_strategy", self.key, self.cache)
+            collection_strategy.defer(self.store, db, self.key, digest(url), delay)
 
     def finish(self):
         stats = self.stats

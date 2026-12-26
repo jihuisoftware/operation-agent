@@ -79,6 +79,8 @@ def read(store, policy, day, url, candidate, attempt, previous, fingerprints, la
             identity=source_key(db,identity)
             write(store, db, 'source', identity, record)
             save_observation(db, record, identity, unchanged)
+        if scout:
+            scout.observe(db, url, record)
         store.write_event(db, 'source_attempt', {'day': day, 'scope_topic': policy['topic'], 'url': url,
                           'attempt': attempt, 'state': record['state'], 'error': error,
                           'source_id': identity if text else None, 'duplicate_of': prior_id})
@@ -128,7 +130,8 @@ def collect(store, policy, day, *, agent=False):
             attempt = None
             if used < stats['limit'] and stats['attempted'] < stats['read_limit']:
                 attempt = reserve(store, policy, day, url, recheck=url in history, claim=identity,
-                                  expected_source=(history.get(url) or {}).get('source_id'), max_attempts=2 if agent else 3)
+                                  expected_source=(history.get(url) or {}).get('source_id'), max_attempts=2 if agent else 3,
+                                  scout=scout)
             if attempt is None:
                 stats['not_attempted'] += 1
                 continue
@@ -139,8 +142,6 @@ def collect(store, policy, day, *, agent=False):
             stats['rechecks' if url in history else 'new_reads'] += 1
             record = read(store, policy, day, url, candidate, attempt, prior, fingerprints, history.get(url), identity,
                           scout=scout)
-            if scout:
-                scout.observe(url, record)
             if record['read_outcome'] in ('changed', 'unchanged'):
                 stats[record['read_outcome']] += 1
             success = bool(record['text'])
