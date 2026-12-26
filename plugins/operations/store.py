@@ -219,7 +219,7 @@ class Store:
                 apply_brief(db, data)
             if changed and kind == "metric":
                 from .metric_corrections import retire_advice
-                retire_advice(self, db, data)
+                retire_advice(self, db, data, key)
             if changed and kind == "report" and self.workspace and not data.get("debug_id"):
                 from .operator_notices import enqueue
                 enqueue(self, db, "report", [self.scope["id"], identity],

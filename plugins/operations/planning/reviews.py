@@ -6,6 +6,9 @@ SCHEMA = """
 CREATE INDEX IF NOT EXISTS resource_review_day ON resources(
  business_id,json_extract(data,'$.topic_id'),json_extract(data,'$.review_on'))
  WHERE kind IN ('candidate','experience');
+CREATE INDEX IF NOT EXISTS daily_comparison_day ON resources(
+ business_id,json_extract(data,'$.topic_id'),json_extract(data,'$.evidence[0].day'))
+ WHERE kind='experience' AND json_extract(data,'$.category')='内容实验';
 """
 DUE = """ FROM directory.resources WHERE business_id=:business AND kind IN ('candidate','experience')
     AND json_extract(data,'$.topic_id')=:topic AND json_extract(data,'$.review_on')<=:day

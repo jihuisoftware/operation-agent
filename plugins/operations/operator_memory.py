@@ -48,18 +48,8 @@ def save(db, business, kind, row):
     )
 
 
-def remember(store, category, statement, evidence, *, platform="", assets=(), key=None):
-    if (
-        not store.workspace
-        or not isinstance(category, str)
-        or category not in CATEGORIES
-        or not isinstance(statement, str)
-        or not statement.strip()
-    ):
-        return
-    business = store.scope["business_id"]
-    key = key or identity(category, statement, evidence)
-    row = {
+def observation(store, category, statement, evidence, platform, assets, key):
+    return {
         "id": key,
         "topic_id": store.scope["id"],
         "category": category,
@@ -71,6 +61,20 @@ def remember(store, category, statement, evidence, *, platform="", assets=(), ke
         "revision": 1,
         "created": now_iso(),
     }
+
+
+def remember(store, category, statement, evidence, *, platform="", assets=(), key=None):
+    if (
+        not store.workspace
+        or not isinstance(category, str)
+        or category not in CATEGORIES
+        or not isinstance(statement, str)
+        or not statement.strip()
+    ):
+        return
+    business = store.scope["business_id"]
+    key = key or identity(category, statement, evidence)
+    row = observation(store, category, statement, evidence, platform, assets, key)
     with store.workspace.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if active(store, db):
@@ -224,7 +228,7 @@ def _change_experience(row, action, body, day):
     return row
 
 
-def _trial_owner(store, key):
+def experience_owner(store, key):
     with store.workspace.connection() as db:
         row = db.execute(
             "SELECT json_extract(data,'$.topic_id') FROM resources "
@@ -243,8 +247,8 @@ def decide(store, kind, key, body):
     business = store.scope["business_id"]
     action = body.get("action")
     trial = kind == "experience" and action == "trial"
-    if kind == "experience" and action in ("trial", "cancel_trial"):
-        store = _trial_owner(store, key)
+    if kind == "experience" and action in ("trial", "cancel_trial", "refresh_metrics"):
+        store = experience_owner(store, key)
     day = local_day(store.policy()[1])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -259,12 +263,17 @@ def decide(store, kind, key, body):
         row = json.loads(saved[0])
         if row["revision"] != body.get("revision"):
             raise ValueError("记录已变化，请刷新")
+        if row.get("unverified_metric") and action in ("adopt", "trial"):
+            raise ValueError("原指标依据已失效，请先核对新读数")
         if kind == "candidate":
             from .platform_discovery import transition
 
             transition(row, action, day)
         elif action == "cancel_trial":
             row = experiment_assignment.cancel(store, db, row, body, day)
+        elif action == "refresh_metrics":
+            from .learning import daily_comparisons
+            row = daily_comparisons.refresh(store, db, row, body)
         else:
             row = _change_experience(row, action, body, day)
         row.update(revision=row["revision"] + 1, last_action=action)

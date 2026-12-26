@@ -55,11 +55,13 @@ def _retire_trial(db, business, item, replaced):
     save(db, business, "experience", item)
 
 
-def retire_advice(store, db, incoming):
+def retire_advice(store, db, incoming, identity):
     """Run inside the successful metric insert, including operator-reported trials."""
     key = basis(incoming)
     if not key or not incoming.get("day") or not store.workspace:
         return
+    from .learning.daily_comparisons import invalidate
+    invalidate(store, db, incoming["day"], key, identity)
     rows = list(_candidates(db, store.scope, incoming["day"]))
     if not rows:
         return

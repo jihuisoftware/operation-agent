@@ -30,6 +30,40 @@ it.each(['waiting', 'assigned', 'locked'] as const)('shows the one-day trial dis
   }
 })
 
+it.each([true,false])('explains stale evidence and only accepts an explicitly reviewed comparison, ready %s', async ready=>{
+  const row={...draft, created:draft.trial_started, category:'内容实验',statement:'原判断',
+    status:'adopted',evidence:[],assets:[],unverified_metric:true,metric_change:'本期读数发生变化',
+    guidance:'observe' as const, experiment:{metric:'咨询',variable:'配图',control:'无配图',start:'2026-12-10'}}
+
+  const rest=vi.fn().mockResolvedValue({
+    day:'2026-12-12',platform:'forum',account_id:'store',name:'咨询',definition:'去重咨询',unit:'次',window_hours:24,
+    sample_size:ready?2:1,missing:1,conflicts:1,
+    ...(ready?{comparison:'stamp',text:'新判断',evidence:[{content_id:'tea',value:0,source:'录入'}]}:{})
+  })
+
+  const change=vi.fn()
+  render(<ExperienceEntry change={change} ctx={{rest} as unknown as PluginContext} row={row}/>)
+  expect(screen.queryByText('以后都这样')).toBeNull()
+  expect(screen.queryByText('加入今天的任务')).toBeNull()
+  expect(screen.getByText(/本期读数发生变化/)).toBeTruthy()
+  expect(screen.queryByText(/积累下一期样本|等待可用任务/)).toBeNull()
+  expect(rest).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('核对最新读数'))
+  await screen.findByText(/去重咨询/)
+  expect(change).not.toHaveBeenCalled()
+
+  if (!ready) {
+    expect(screen.getByText(/至少两篇/)).toBeTruthy()
+    expect(screen.queryByText('更新为观察中')).toBeNull()
+
+    return
+  }
+
+  expect(screen.getByText(/0次/)).toBeTruthy()
+  fireEvent.click(screen.getByText('更新为观察中'))
+  expect(change).toHaveBeenCalledWith('refresh_metrics',{comparison:'stamp'})
+})
+
 it('distinguishes historical, date-only and timed trial evidence from the review date', () => {
   const base = { definition: '有效咨询', unit: '次', value: 2, baseline: 1, window_hours: 24 }
   const first = '2026-12-10T15:00:00Z'

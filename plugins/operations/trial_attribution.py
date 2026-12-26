@@ -14,7 +14,10 @@ def _disputed(prefix=""):
 
 
 SCHEMA = f"""CREATE INDEX IF NOT EXISTS trial_disputes ON objects(
-    json_extract(data,'$.platform')) WHERE {_disputed()};"""
+    json_extract(data,'$.platform')) WHERE {_disputed()};
+CREATE INDEX IF NOT EXISTS metric_day_scope ON objects(
+    json_extract(data,'$.day'),json_extract(data,'$.platform'),json_extract(data,'$.account_id'),
+    json_extract(data,'$.name'),created DESC) WHERE kind='metric';"""
 LEGACY = f"""FROM objects INDEXED BY trial_disputes
              WHERE {_disputed()} AND json_extract(data,'$.web_check.isolated') IS NOT 1"""
 
@@ -54,6 +57,11 @@ def generation(db, business, prefix="directory."):
     return revision(db, "trial_metrics", business, prefix)
 
 
+def advance_generation(db, business):
+    db.execute("""INSERT INTO directory.agent_revisions VALUES ('trial_metrics',?,1)
+                  ON CONFLICT(kind,owner) DO UPDATE SET version=version+1""", (business,))
+
+
 def _retire_findings(store, db, ids):
     from .operator_memory import save
 
@@ -88,8 +96,7 @@ def reconcile(store, db, receipt, check):
         check["disputes"] = current
     if prior == current and (not current or receipt.get("web_check", {}).get("isolated")):
         return
-    db.execute("""INSERT INTO directory.agent_revisions VALUES ('trial_metrics',?,1)
-                  ON CONFLICT(kind,owner) DO UPDATE SET version=version+1""", (store.scope["business_id"],))
+    advance_generation(db, store.scope["business_id"])
     if not current:
         return
     ids = {r[0] for r in db.execute("""SELECT id FROM objects WHERE kind='metric'

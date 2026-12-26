@@ -2,6 +2,7 @@ import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { AssetImage } from './asset-image'
+import { BasisSummary, type ComparisonBasis, DailyComparison } from './daily-comparison'
 import { DeleteIcon } from './delete-icon'
 import { type SampleRange, TrialTimes } from './metric-samples'
 
@@ -32,6 +33,9 @@ export interface Experience {
   choice_reason?: string
   statement: string
   source_type?: string
+  daily_comparison?: ComparisonBasis
+  unverified_metric?: boolean
+  metric_change?: string
   outcome?: string
   stale?: boolean
   conflicts?: { id: string; statement: string; status: string }[]
@@ -137,11 +141,13 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
   return (
     <>
       <h3 className="font-medium">
-        {row.category} · {states[row.status] || row.status} {row.platform} · {formatTimestamp(row.created)}
+        {row.category} · {row.unverified_metric ? '暂停使用' : states[row.status] || row.status} {row.platform} · {formatTimestamp(row.created)}
       </h3>
       {row.question && <p>授权问题 · {row.question}</p>}
       {row.question_origin && <p>研究问题 · {row.question_origin}</p>}
       <p>{row.statement}</p>
+      {row.daily_comparison && <BasisSummary basis={row.daily_comparison} />}
+      {row.unverified_metric && <p className="text-sm" role="status">{row.metric_change || '原指标依据待核对'}。原决定为「{states[row.status] || row.status}」，当前不用于计划。</p>}
       {row.source_type && (
         <p className="text-sm">
           依据类型 · {row.source_type}
@@ -177,7 +183,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
         </p>
       ))}
       {row.outcome && <p>试验归类 · {row.outcome}</p>}
-      {row.guidance && (
+      {row.guidance && !row.unverified_metric && (
         <p>
           后续计划 ·{' '}
           {{ prefer: '优先小范围复用', avoid: '避免重复，尝试其他方案', observe: '积累下一期样本' }[row.guidance]}
@@ -193,8 +199,8 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
       {row.valid_until && <p>有效至 {row.valid_until}</p>}
       {row.experiment && (
         <p>
-          试验 · {row.experiment.variable} · 观察{row.experiment.metric} ·{' '}
-          {row.trial_task_id ? '已关联任务' : '等待可用任务'}
+          {row.unverified_metric ? '原试验' : '试验'} · {row.experiment.variable} · 观察{row.experiment.metric}
+          {!row.unverified_metric && (row.trial_task_id ? ' · 已关联任务' : ' · 等待可用任务')}
         </p>
       )}
       {row.comparisons?.map((c, i) => (
@@ -202,8 +208,8 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
           {c.definition} · {c.sample_size} 篇样本
         </p>
       ))}
-      {row.review_on && <p>复盘日期 {row.review_on}</p>}
-      {row.conclusion && <p>{revised ? '原复盘（指标已更新）' : '本轮复盘'} · {row.conclusion}</p>}
+      {row.review_on && !row.unverified_metric && <p>复盘日期 {row.review_on}</p>}
+      {row.conclusion && <p>{revised || row.unverified_metric ? '原复盘（指标已更新）' : '本轮复盘'} · {row.conclusion}</p>}
     </>
   )
 }
@@ -285,13 +291,14 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
         </div>
       </details>
       <fieldset className="flex flex-wrap items-center gap-2" disabled={dirty}>
-        <TrialForm change={change} row={row} />
-        <Button onClick={() => void change('adopt')} variant="outline">
+        {row.metric_change && !row.trial_state && row.status !== 'expired' && <DailyComparison change={change} ctx={ctx} row={row} />}
+        {(!row.unverified_metric || row.trial_state) && <TrialForm change={change} row={row} />}
+        {!row.unverified_metric && <><Button onClick={() => void change('adopt')} variant="outline">
           {row.question ? '授权自动答复' : '以后都这样'}
         </Button>
         <Button onClick={() => void change('observe')} variant="outline">
           继续观察
-        </Button>
+        </Button></>}
         <Button onClick={() => void change('expire')} variant="ghost">
           标为失效
         </Button>

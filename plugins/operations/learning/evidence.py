@@ -136,6 +136,7 @@ def conflicts(rows, day):
     for row in rows:
         if (
             row["status"] not in ("observing", "adopted")
+            or row.get("unverified_metric")
             or row.get("question")
             or (row.get("valid_until") and row["valid_until"] < day)
         ):

@@ -202,12 +202,11 @@ def apply(store, day, decisions, tasks, evidence, *, signals=None, expected=None
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         from .planning import limits
-        from .outcomes import StageSkipped
         from .operator_learning import queue
 
         current = limits.read(store, db)
-        if expected is not None and current != expected:
-            raise StageSkipped("经营范围、账号或平台技能已变化，保留原计划")
+        if expected is not None:
+            current.check(expected)
         if current.stopped:
             return 0
         if decision:

@@ -41,7 +41,7 @@ def reindex(db, business):
             "DELETE FROM experience_terms WHERE business=? AND experience=?",
             (business, key),
         )
-        if row.get("question") or row["status"] in ("expired", "removed"):
+        if row.get("question") or row.get("unverified_metric") or row["status"] in ("expired", "removed"):
             continue
         words = terms(row["statement"])
         if row["category"] == "长期偏好":
@@ -71,7 +71,8 @@ def candidates(store, day, query, platform, words):
            SELECT experience, count(*) AS score FROM experience_terms
            WHERE business=? AND term IN (SELECT value FROM json_each(?)) GROUP BY experience)
            SELECT data FROM hits JOIN resources ON business_id=? AND kind='experience' AND id=experience
-           WHERE (json_extract(data,'$.status')='adopted' OR
+           WHERE coalesce(json_extract(data,'$.unverified_metric'),0)=0
+           AND (json_extract(data,'$.status')='adopted' OR
                   (json_extract(data,'$.trial_day')=? AND json_extract(data,'$.trial_task_id')=?))
            AND (coalesce(json_extract(data,'$.topic_only'),0)=0 OR json_extract(data,'$.topic_id')=?)
            AND coalesce(json_extract(data,'$.platform'),'') IN ('',?)

@@ -60,6 +60,12 @@ def experience_history(key: str):
         return learning_history(db, store.scope["business_id"], key)
 
 
+@router.get("/operator/experiences/{key}/comparison")
+def compare_experience(key: str, revision: int):
+    from ..learning.daily_comparisons import preview
+    return checked(lambda: preview(Store(), key, revision))
+
+
 @router.post("/operator/experiences")
 def add_experience(body: dict):
     from ..operator_memory import author

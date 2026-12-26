@@ -6,18 +6,33 @@ import json
 from .metric_basis import Readings, basis
 
 
-def review(store, day, *, scope=None):
-    from .learning.observations import backfill, FIELDS
-    from .trial_attribution import excluded_ids
+def samples(db, day, *, scope=None, only=None):
+    from .run_scope import belongs
+    from .trial_attribution import ELIGIBLE
 
-    backfill(store)
-    with store.connection() as db:
-        excluded = excluded_ids(db)
-    groups = defaultdict(Readings)
-    for metric in scope.objects("metric") if scope else store.objects("metric", day):
+    narrowed = """AND json_extract(data,'$.platform')=? AND json_extract(data,'$.account_id')=?
+                  AND json_extract(data,'$.name')=?""" if only else ""
+    params = (day, only.platform, only.account_id, only.name) if only else (day,)
+    for identity, raw in db.execute(f"""SELECT id,data FROM objects WHERE kind='metric'
+            AND json_extract(data,'$.day')=? {narrowed} AND {ELIGIBLE} ORDER BY created DESC,rowid DESC""", params):
+        metric = {**json.loads(raw), "id": identity}
+        if scope and not belongs(metric, scope.batch, scope.run_ids):
+            continue
         key = basis(metric)
-        if key and metric.get("day") == day and metric.get("id") not in excluded:
-            groups[key].add(metric)
+        if key and (only is None or only == key):
+            yield key, metric
+
+
+def readings(db, day, *, scope=None, only=None):
+    groups = defaultdict(Readings)
+    for key, metric in samples(db, day, scope=scope, only=only):
+        groups[key].add(metric)
+    return groups
+
+
+def comparisons(db, groups):
+    from .learning.observations import FIELDS
+
     suggestions = []
     for key, readings in groups.items():
         metrics = readings.valid
@@ -38,14 +53,13 @@ def review(store, day, *, scope=None):
         )
     if suggestions:
         ids = list({e["content_id"] for item in suggestions for e in item["evidence"]})
-        with store.connection() as db:
-            titles = dict(
-                db.execute(
-                    "SELECT id,json_extract(data,'$.title') FROM objects WHERE kind='content' "
-                    "AND id IN (SELECT value FROM json_each(?))",
-                    (json.dumps(ids),),
-                )
+        titles = dict(
+            db.execute(
+                "SELECT id,json_extract(data,'$.title') FROM objects WHERE kind='content' "
+                "AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
             )
+        )
         for item in suggestions:
             for evidence in item["evidence"]:
                 evidence["title"] = titles.get(evidence["content_id"])
@@ -60,6 +74,24 @@ def review(store, day, *, scope=None):
                 f"按{item['name']}（{item['definition']}）比较，"
                 f"「{top['title'] or top['content_id']}」为 {top['value']}{item['unit']}，{rank}。"
             )
+    return suggestions
+
+
+def review(store, day, *, scope=None):
+    from .business_run import active
+    from .learning import daily_comparisons
+    from .learning.observations import backfill
+
+    backfill(store)
+    with store.connection() as db:
+        # Save the observation against the exact snapshot used to compare
+        # readings. A concurrent correction must either precede or retire it.
+        db.execute("BEGIN IMMEDIATE" if store.workspace else "BEGIN")
+        groups = readings(db, day, scope=scope)
+        suggestions = comparisons(db, groups)
+        if suggestions and store.workspace and active(store, db) and not getattr(store, "debug_id", None):
+            complete = readings(db, day) if scope and scope.batch else groups
+            daily_comparisons.remember(store, db, day, suggestions, groups, complete)
     conflicts = sum(group.conflicts for group in groups.values())
     result = {
         "day": day,
@@ -76,21 +108,4 @@ def review(store, day, *, scope=None):
         result,
         f"review:{day}" + (f":manual:{scope.batch}" if scope and scope.batch else ""),
     )
-    from .operator_memory import remember, identity
-
-    for item in suggestions:
-        legacy = [
-            {k: r.get(k) for k in ("id", "content_id", "value", "source", "title")}
-            for r in item["evidence"]
-        ]
-        # Re-running an old report must keep the original ID and its human decision.
-        key = identity("内容实验", item["text"], legacy)
-        remember(
-            store,
-            "内容实验",
-            item["text"],
-            item["evidence"],
-            platform=item["platform"],
-            key=key,
-        )
     return result

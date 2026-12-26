@@ -311,6 +311,7 @@ def lessons(store, day):
                 """SELECT data FROM resources
               WHERE business_id=? AND kind='experience' AND json_extract(data,'$.topic_id')=?
               AND json_extract(data,'$.status') IN ('observing','adopted')
+              AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
               AND json_extract(data,'$.guidance') IN ('prefer','avoid')
               AND json_extract(data,'$.last_review')<? AND coalesce(nullif(json_extract(data,'$.valid_until'),''),?)>=?
               ORDER BY created DESC""",

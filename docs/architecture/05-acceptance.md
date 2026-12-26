@@ -137,6 +137,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 
+## 日报经验和补录
+
+[临时业务回归](../../tests/plugins/test_operations_daily_experience.py)核对重复导入、跨时区的同一时刻、不同主题下的相同编号、人工批次和旧版经验。较早的采样、不同账号和私有数据不替换原经验。补录改变可比样本后，原日报可查，旧经验和缓存的经营策略停止参与计划。再次补录后，前次预览不能提交。原任务与权限保持不变。
+
+[桌面核对](../../apps/desktop/src/plugins/operations/metric-windows.test.tsx)覆盖零值、冲突后样本不足和明确接受新比较。接受后回到观察中，须另行采纳。未验证真实平台转化或付费模型效果。
+
 ## 单日经验试验
 
 [分配与撤回测试](../../tests/plugins/test_operations_trial_assignment.py)覆盖人工修改、批准、撤销调整、未分配、同日重复请求、已启动和分配后再编辑。只有未开始且仍是原版本的任务允许恢复原说明，取消不调整任务指令、权限或额度。历史继续保留。[经验卡片](../../apps/desktop/src/plugins/operations/metric-windows.test.tsx)区分等待、已关联和不可撤回状态。

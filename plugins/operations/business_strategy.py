@@ -35,11 +35,14 @@ FLEXIBLE = {
 }
 
 
+def windows(day):
+    start = date.fromisoformat(day)
+    return (start - timedelta(days=13)).isoformat(), (start - timedelta(days=6)).isoformat(), day
+
+
 def changes(db, day):
     """Keep the latest weekly reading per comparable manuscript and external post."""
-    start = date.fromisoformat(day)
-    previous = (start - timedelta(days=13)).isoformat()
-    boundary = (start - timedelta(days=6)).isoformat()
+    previous, boundary, _ = windows(day)
     series = defaultdict(lambda: (Readings(), Readings()))
     for row in db.execute(
         f"""SELECT id,data FROM objects WHERE kind='metric' AND {ELIGIBLE} AND json_extract(data,'$.day') BETWEEN ? AND ?

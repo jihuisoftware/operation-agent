@@ -95,6 +95,12 @@ class Limits:
     lessons: tuple
     disputed: int
 
+    def check(self, expected):
+        if self.revisions[-1] != expected.revisions[-1]:
+            raise StageSkipped("经营指标已更新，保留原计划，本轮建议未采用")
+        if self != expected:
+            raise StageSkipped("经营范围、账号或平台技能已变化，保留原计划")
+
     def summary(self):
         # No site IDs, URLs, keywords, credentials or account identifiers in this view.
         result = [text for text in (self.stopped, self.issue) if text]

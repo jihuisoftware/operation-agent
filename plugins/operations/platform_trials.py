@@ -164,7 +164,7 @@ def record(store, key, body):
                 raise ValueError("同一稿件已有该口径、时长和采样时刻的记录")
             from .metric_corrections import retire_advice
 
-            retire_advice(store, db, metric)
+            retire_advice(store, db, metric, ident)
             receipt["measurements"].append({**sample, "id": ident})
         else:
             raise ValueError("请先登记人工发布，再记录观察指标")
