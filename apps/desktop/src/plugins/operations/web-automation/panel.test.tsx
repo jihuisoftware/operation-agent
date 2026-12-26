@@ -23,7 +23,7 @@ it('账号核对和自动保存许可须主动勾选，取消按钮的按键不�
   const approve=vi.fn()
   const preview = {title:'茶',body:'新茶', account:'author',origin:'https://books.example',ticket:'local',option:'demo'}
   const rule = {path:'/drafts/new', title:'title', body:'plaintext', order:'title-first'} as const
-  render(<DraftApproval approve={approve} close={close} preview={preview} rule={rule}/>)
+  render(<DraftApproval approve={approve} close={close} pathname={rule.path} preview={preview} rule={rule}/>)
   expect(screen.getByText(/空白纯文本编辑区/)).toBeTruthy()
   const confirm=screen.getByRole('button',{name:'填写一次'})
   const cancel=screen.getByRole('button',{name:'取消'})
@@ -38,11 +38,14 @@ it('账号核对和自动保存许可须主动勾选，取消按钮的按键不�
   expect(approve).toHaveBeenCalledOnce()
 })
 
-it('旧版只支持原生表单时，不向它提交纯文本编辑区的示范', async () => {
+it.each([
+  {path: '/drafts/new', body: 'plaintext', intent: undefined, message: /当前后台不支持纯文本编辑区/},
+  {path: '/studio/story-pad', body: 'body', intent: 'article', message: /当前后台不支持学习新建路径/}
+])('不向旧后台提交不兼容的字段示范 $path', async ({path, body, intent, message}) => {
   const guest = Object.assign(render(<div />).container, {
-    getURL: () => 'https://books.example/drafts/new',
+    getURL: () => 'https://books.example' + path,
     executeJavaScript: vi.fn(async () => ({
-      shape: {documentTime: 10, title: 'title', body: 'plaintext', titleLimit: -1, bodyLimit: -1, order: 'title-first'},
+      shape: {documentTime: 10, title: 'title', body, intent, titleLimit: -1, bodyLimit: -1, order: 'title-first'},
       account: {state: 'logged_in', account_id: 'reader'}
     }))
   }) as unknown as Guest
@@ -51,7 +54,7 @@ it('旧版只支持原生表单时，不向它提交纯文本编辑区的示范'
   render(<DraftLesson acquire={async () => true} api={api as unknown as Api} back={vi.fn()} guest={guest}
     home="https://books.example/" release={vi.fn()} site={'manual-' + 'a'.repeat(32)} worker="desk" />)
   fireEvent.click(screen.getByText('接管并识别空白草稿页'))
-  await screen.findByText(/当前后台不支持纯文本编辑区/)
+  await screen.findByText(message)
   expect(api.mock.calls.map(([path]) => path)).toEqual(['/policy','/worker/web-check'])
 })
 

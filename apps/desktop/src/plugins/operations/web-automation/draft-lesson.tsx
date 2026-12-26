@@ -15,6 +15,7 @@ import { type DraftObservation, observationText } from '../draft-observation'
 import type { Api, Guest } from '../types'
 
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
+import { purposes } from './draft-route'
 import { fillDraft, type Preview, previewDraft, uncertain } from './draft-transfer'
 import { current } from './surface'
 
@@ -73,11 +74,13 @@ function requireSamePage(prior: Page | undefined, generation: number, version: n
   }
 }
 
-function description(rule: DraftRule) {
+function description(rule: DraftRule, current: DraftSample) {
   const title = '标题（' + rule.title + '）'
   const body = rule.body === 'plaintext' ? '正文（纯文本编辑区）' : '正文（' + rule.body + '）'
+  const path = rule.path_digest === current.rule.path_digest ? current.pathname : '其他已学路径'
+  const address = rule.intent ? purposes[rule.intent] + ' · ' + path : rule.path
 
-  return rule.path + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
+  return address + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
 }
 
 type Action =
@@ -97,18 +100,20 @@ interface Decision {
 
 function decision({ sample, receipt: { state, seen } }: Page): Decision {
   if (!state || state.blocked) {
-    return { action: 'adopt', label: state ? '保存为新版本' : '确认字段示范' }
+    return { action: 'adopt', label: state ? '保存为新版本' : sample.rule.intent ? '确认学习这个新建页' : '确认字段示范' }
   }
 
   const { rule } = state
 
   if (
     rule.path !== sample.rule.path ||
+    rule.intent !== sample.rule.intent ||
+    rule.path_digest !== sample.rule.path_digest ||
     rule.order !== sample.rule.order ||
     rule.title !== sample.rule.title ||
     rule.body !== sample.rule.body
   ) {
-    return { action: 'verify', label: '确认变化并冻结', note: '编辑区、位置或路径与原规则不同。核对变化后将冻结原版本。' }
+    return { action: 'verify', label: '确认变化并冻结', note: '页面用途、编辑区、位置或路径与原规则不同。核对变化后将冻结原版本。' }
   }
 
   if (state.passes === 2) {
@@ -210,10 +215,15 @@ function DraftReview({ page, busy, run }: ReviewProps) {
 
   return (
     <div className="space-y-2">
-      <p>当前页 · {description(page.sample.rule)}</p>
+      <p className="break-all">当前页 · {description(page.sample.rule, page.sample)}</p>
+      {page.sample.rule.intent && (
+        <p className="text-xs text-muted-foreground">
+          请核对网址和新建用途。这里只保存路径摘要和用途，不保存页面标题或原始路径。请在同一地址另开两份空白页验证。
+        </p>
+      )}
       {state && (
         <p>
-          版本 {state.version} · {description(state.rule)} ·{' '}
+          版本 {state.version} · {description(state.rule, page.sample)} ·{' '}
           {state.blocked ? '已冻结' : '已验证 ' + state.passes + '/2 次'}
         </p>
       )}
@@ -241,7 +251,7 @@ function DraftReview({ page, busy, run }: ReviewProps) {
           confirmLabel={choice === 'restore' ? '恢复并重新验证' : '确认删除'}
           description={
             choice === 'restore' && state?.previous
-              ? description(state.previous) + '。恢复后需重新验证两次。'
+              ? description(state.previous, page.sample) + '。恢复后需重新验证两次。'
               : '删除当前主题和网站账号的字段规则及上个版本，保留网站和本地稿件。'
           }
           dismissOnConfirm
@@ -258,13 +268,14 @@ function DraftReview({ page, busy, run }: ReviewProps) {
 interface ApprovalProps {
   preview: Preview
   rule: DraftRule
+  pathname: string
   close: () => void
   approve: () => void
 }
 
 // ConfirmDialog treats Enter/Space on any focused control as acceptance. External
 // text transfer requires an explicit opt-in and a separate submit gesture.
-export function DraftApproval({ preview, rule, close, approve }: ApprovalProps) {
+export function DraftApproval({ preview, rule, pathname, close, approve }: ApprovalProps) {
   const [accepted, setAccepted] = useState(false)
 
   return (
@@ -285,7 +296,8 @@ export function DraftApproval({ preview, rule, close, approve }: ApprovalProps) 
         </DialogHeader>
         <p className="break-all">
           {preview.origin}
-          {rule.path} · 账号 {preview.account}
+          {pathname} · 账号 {preview.account}
+          {rule.intent && ' · ' + purposes[rule.intent]}
         </p>
         {rule.body === 'plaintext' && (
           <p className="text-sm">正文将填入空白纯文本编辑区，保留换行。请核对网页是否识别这些文字，正文长度上限未知。</p>
@@ -317,6 +329,23 @@ export function DraftApproval({ preview, rule, close, approve }: ApprovalProps) 
       </DialogContent>
     </Dialog>
   )
+}
+
+interface LessonAccess {
+  generation: number
+  draft_lesson?: number
+  draft_plaintext?: boolean
+  draft_paths?: number
+}
+
+function compatible(rule: DraftRule, lease: LessonAccess) {
+  if (rule.intent && lease.draft_paths !== 1) {
+    throw Error('当前后台不支持学习新建路径，请更新后重新示范。')
+  }
+
+  if (rule.body === 'plaintext' && lease.draft_plaintext !== true) {
+    throw Error('当前后台不支持纯文本编辑区，请更新后重新示范。')
+  }
 }
 
 export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
@@ -389,7 +418,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
       check()
       const binding = { site, worker, version, local: true }
-      const lease = await api<{ generation: number; draft_lesson?: number; draft_plaintext?: boolean }>('/worker/web-check', binding)
+      const lease = await api<LessonAccess>('/worker/web-check', binding)
       check()
 
       if (lease.draft_lesson !== 1) {
@@ -399,9 +428,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const sample = await inspectDraft(guest, origin, site)
       check()
 
-      if (sample.rule.body === 'plaintext' && lease.draft_plaintext !== true) {
-        throw Error('当前后台不支持纯文本编辑区，请更新后重新示范。')
-      }
+      compatible(sample.rule, lease)
 
       const generation = lease.generation
       const prior = action === 'inspect' ? undefined : page
@@ -455,7 +482,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   return (
     <section aria-label="草稿字段教学" className="space-y-2">
       <p>请先检查登录，在本站手动打开空白编辑页。支持标题框与多行文本框，或明确标注正文的纯文本编辑区。示范与验证不填写、不截图，也不调用模型。</p>
-      <p>支持 /drafts/new、/draft/new、/articles/new、/posts/new。每次识别后请在 90 秒内确认，完成后点「结束接管」。</p>
+      <p>也能学习有「新建草稿」「写文章」或「新建帖子」等明确标题的站内路径。网址不能带参数。识别后请在 90 秒内确认，完成后点「结束接管」。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
           接管并识别空白草稿页
@@ -486,6 +513,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           approve={() => void run({ approved: preview })}
           close={() => setPreview(undefined)}
           key={preview.ticket}
+          pathname={page.sample.pathname}
           preview={preview}
           rule={page.sample.rule}
         />

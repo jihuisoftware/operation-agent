@@ -8,6 +8,9 @@ import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
 const plaintext = process.argv.includes('--plaintext')
+const learned = process.argv.includes('--learn-path')
+const draftPath = learned ? '/studio/story-pad' : '/drafts/new'
+const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
   ? '<div role="textbox" aria-multiline="true" aria-label="文章正文" contenteditable="plaintext-only" style="white-space:pre-wrap;min-height:5em"></div>'
   : '<textarea name="body" placeholder="正文"></textarea>'
@@ -73,12 +76,13 @@ try {
     if (route.request().method() !== 'GET') return route.abort()
     const page = body => route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<!doctype html>' + body })
     if (url === 'https://panel.invalid/') return page('<main></main>')
-    if (![origin + '/drafts/new', origin + '/posts/new'].includes(url)) return route.abort()
+    if (![origin + draftPath, origin + '/posts/new'].includes(url)) return route.abort()
     const fields = url.endsWith('/posts/new')
       ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
       : '<input name="title" maxlength="2" placeholder="标题">' + editor
     return page(
-      '<nav><a href="/profile/demo-author">我的主页</a></nav><main><form>' +
+      '<nav><a href="/profile/demo-author">我的主页</a></nav><main>' +
+        (learned && url === origin + draftPath ? '<h1>写文章</h1>' : '') + '<form>' +
         fields +
         '<button>提交</button></form></main>'
     )
@@ -99,6 +103,7 @@ try {
   })
   await panel.exposeFunction('api', async (route, body) => {
     assert.doesNotMatch(JSON.stringify(body ?? {}), /茶🍵|春天的茶|demo-author|private-input|draft\.invalid|<input/)
+    assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章/)
     calls.push(body?.action ?? route)
     return service.send({ draftLesson: route, body })
   })
@@ -140,15 +145,25 @@ try {
     await panel.evaluate(url => window.navigate(url), guest.url())
     await check()
   }
-  await open('/drafts/new')
-  await expect(panel.getByRole('button', { name: '确认字段示范' })).toBeVisible()
+  await open(draftPath)
+  await expect(panel.getByRole('button', { name: teach })).toBeVisible()
+  if (learned) {
+    await expect(panel.getByText(/当前页 · 新建文章/)).toContainText(draftPath)
+    await guest.evaluate(() => { document.querySelector('h1').textContent = '新建帖子' })
+    await click(teach)
+    await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
+    assert.equal(calls.includes('adopt'), false)
+    await guest.evaluate(() => { document.querySelector('h1').textContent = '写文章' })
+    await check()
+    await expect(panel.getByText(/当前页 · 新建文章/)).toContainText('标题（title）')
+  }
   await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'headline'))
-  await click('确认字段示范')
+  await click(teach)
   await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
   assert.equal(calls.includes('adopt'), false)
   await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'title'))
   await check()
-  await click('确认字段示范')
+  await click(teach)
   await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
   await check()
   await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
@@ -156,7 +171,7 @@ try {
   await expect(panel.getByRole('button', { name: '核对本地草稿长度' })).toHaveCount(0)
   await clean()
   for (let pass = 1; pass <= 2; pass++) {
-    await open('/drafts/new')
+    await open(draftPath)
     await click('验证当前空白页')
     await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
     await clean()
@@ -178,6 +193,7 @@ try {
   await click('核对本地草稿长度')
   await click('预览并核对填写')
   await expect(panel.getByRole('dialog')).toContainText('春天的茶')
+  await expect(panel.getByRole('dialog')).toContainText(draftPath)
   await expect(panel.getByRole('dialog')).toContainText('demo-author')
   await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
   await panel.getByRole('checkbox').check()
@@ -230,7 +246,7 @@ try {
       manuscript
     ])
   }
-  await open('/drafts/new')
+  await open(draftPath)
   await click('核对本地草稿长度')
   await expect(panel.getByText(/曾填入网页/)).toBeVisible()
   await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
@@ -263,11 +279,11 @@ try {
   )
   assert.deepEqual(requests, [
     'https://panel.invalid/',
-    ...Array(4).fill(origin + '/drafts/new'),
+    ...Array(4).fill(origin + draftPath),
     origin + '/posts/new'
   ])
   await observation.verify(service, site)
-  console.log(plaintext ? 'Plaintext region' : 'Native textarea',
+  console.log(draftPath, plaintext ? 'Plaintext region' : 'Native textarea',
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()

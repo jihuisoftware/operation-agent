@@ -192,10 +192,72 @@ it('distinguishes a different order, field names and exact path', async () => {
   })
 })
 
-it.each(['/messages/new', '/drafts/new?token=private', '/drafts/new#private', '/posts/publish', '/checkout'])(
+it.each([
+  ['/studio/story-pad', '写文章', 'article'],
+  ['/zh-cn/clubs/compose/', '新建帖子', 'post'],
+  ['/contribute', 'New draft', 'draft']
+])('infers the editor purpose on a manually demonstrated path %s', async (path, heading, intent) => {
+  const { inspect } = setup('<h1>' + heading + '</h1>' + editor, path)
+  const sample = await inspect()
+  expect(sample.pathname).toBe(path)
+  expect(sample.rule).toMatchObject({ path: 'learned', intent, path_digest: expect.stringMatching(/^[a-f0-9]{64}$/) })
+  expect(JSON.stringify(sample.rule)).not.toContain(path)
+  expect(JSON.stringify(sample.rule)).not.toContain(heading)
+  expect((await inspect()).rule).toEqual(sample.rule)
+})
+
+it.each([
+  '', '<h1 hidden>写文章</h1>', '<h1>编辑旧文章</h1>', '<h1>确认发布</h1>', '<h1>新建私信</h1>',
+  '<h1>写文章</h1><h1>新建帖子</h1>', '<h1>写文章<a>修改</a></h1>', '<h1>评论</h1>'
+])('requires a unique visible creation heading without collecting arbitrary text %#', async heading => {
+  const { inspect } = setup(heading + editor, '/studio/story-pad')
+  await expect(inspect()).rejects.toThrow()
+})
+
+it.each(['/drafts/new', '/studio/story-pad'])('an explicit private or payment purpose overrides the editor shape on %s', async path => {
+  const { inspect } = setup('<h1>撰写私信</h1>' + editor, path)
+  await expect(inspect()).rejects.toThrow()
+  window.document.querySelector('h1')!.textContent = '写文章'
+  window.document.querySelector('form')!.setAttribute('aria-label', '付款申请')
+  await expect(inspect()).rejects.toThrow()
+})
+
+it.each(['after grant', 'at final scan'])('a change in page purpose %s prevents either field from being filled', async timing => {
+  const { guest, inspect } = setup('<h1>写文章</h1>' + editor, '/studio/story-pad')
+  const sample = await inspect()
+  vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
+
+  const execute = guest.executeJavaScript
+
+  const changePurpose = () => { window.document.querySelector('h1')!.textContent = '新建帖子' }
+
+  guest.executeJavaScript = async (code: string) => {
+    if (timing === 'at final scan' && code.includes('批准的样稿')) { changePurpose() }
+
+    return execute(code)
+  }
+
+  const api = vi.fn(async () => {
+    if (timing === 'after grant') {changePurpose()}
+
+    return { attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5 }
+  })
+
+  const preview = { origin, account: 'reader', title: '茶', body: '批准的样稿', option: 'a', ticket: 'b' }
+  const context = { api: api as unknown as Api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+  await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(window.document.querySelector('input')?.value).toBe('')
+  expect(window.document.querySelector('textarea')?.value).toBe('')
+})
+
+it.each(['/messages/new', '/drafts/new?token=private', '/drafts/new#private', '/posts/publish', '/checkout',
+  '/profile/new', '/member/abcd', '/settings/story', '/comment/create', '/inbox/compose', '/studio/123/edit',
+  '/private/start', '/order/submit', '/dm/new', '/compose?to=somebody', '/studio/%2e/compose'])(
   'never inspects an unapproved destination %s',
   async path => {
-    const { inspect, executeJavaScript } = setup(editor, path)
+    const { inspect, executeJavaScript, guest } = setup('<h1>写文章</h1>' + editor, path)
+    guest.getURL = () => origin + path
     await expect(inspect()).rejects.toThrow()
     expect(executeJavaScript).not.toHaveBeenCalled()
   }

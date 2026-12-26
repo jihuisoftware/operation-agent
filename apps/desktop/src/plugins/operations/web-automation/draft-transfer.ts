@@ -3,6 +3,7 @@ import { inspectSiteLogin } from '../site-login'
 import type { Api, Guest } from '../types'
 
 import { type DraftSample, fields, inspectDraft } from './draft-fields'
+import { creationPurpose } from './draft-route'
 import { current, digest } from './surface'
 
 export interface Preview {
@@ -54,7 +55,8 @@ async function place(
   input: TextInput,
   scan: typeof fields,
   login: typeof inspectSiteLogin,
-  sensitive: typeof sensitiveLessonText
+  sensitive: typeof sensitiveLessonText,
+  purpose: typeof creationPurpose
 ) {
   if (location.href !== input.url || document.hidden) {
     return false
@@ -66,11 +68,12 @@ async function place(
     return false
   }
 
-  const live = scan(input.url, sensitive)
   const { rule, limits, documentTime } = input.shape
+  const live = scan(input.url, sensitive, purpose, rule.path === 'learned')
 
   if (
     !live ||
+    live.intent !== rule.intent ||
     live.documentTime !== documentTime ||
     live.title !== rule.title ||
     live.body !== rule.body ||
@@ -105,7 +108,7 @@ async function deliver(context: TransferContext, preview: Preview, expires: numb
   const { origin, guest, site, sample, check } = context
   const live = await inspectDraft(guest, origin, site)
   check()
-  const url = origin + sample.rule.path
+  const url = origin + sample.pathname
   current(guest, url)
 
   if (
@@ -127,7 +130,9 @@ async function deliver(context: TransferContext, preview: Preview, expires: numb
     expires
   }
 
-  const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString()]
+  const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
+    creationPurpose.toString()]
+
   const success = await guest.executeJavaScript('(' + place.toString() + ')(' + args.join(',') + ')')
   check()
 

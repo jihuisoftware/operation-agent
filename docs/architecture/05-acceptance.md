@@ -186,6 +186,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 手动网站的空白草稿字段
 
+- [新建页示范](../../apps/desktop/src/plugins/operations/web-automation/draft-route.ts)在四种原有路径外，按空白表单、唯一主标题和站内账号识别用途。原路径与新路径分别验证两种正文编辑区。更改用途后，示范确认、已生成的预览和最终填入前检查均会停止。后台契约拒绝未核准字段、自由网址和未知用途。旧后台不接收扩展规则。
+
 - [纯文本编辑区](../../apps/desktop/src/plugins/operations/web-automation/draft-fields.test.ts)验证空白、多行、明确的正文语义、保留换行、字面文本及只读保护。与原生文本框各做一轮离线 Chrome 演练，改变编辑器或账号时停止。每轮只有单次明确确认的合成填稿，无提交和额外网络请求。
 
 - [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。

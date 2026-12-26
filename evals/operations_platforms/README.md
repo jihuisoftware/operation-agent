@@ -315,11 +315,13 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --plaintext
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --learn-path
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --learn-path --plaintext
 ```
 
 使用临时业务库和拦截的 `draft.invalid` 合成网页，加载压缩后的桌面教学组件和真实路由。登录观察、宿主按钮及接管由夹具提供。检查页面改变后旧确认失效、验证次数、冻结和回退，验证预览取消、账号改变和超限均不填写。仅在明确确认后传送一次合成样稿，检查表单实际文本和新页面防重，并要求提交、模型调用与额外网络请求均为零。
 
-`--plaintext` 使用多行纯文本编辑区，要求网页在确认前改成富文本时中止。核对填写后只有一个文字节点，按原文保留换行。
+`--plaintext` 使用多行纯文本编辑区，要求网页在确认前改成富文本时中止。核对填写后只有一个文字节点，按原文保留换行。 `--learn-path` 改用 `/studio/story-pad`，核对页面标题从写文章变成新建帖子时停止，私有教学接口不接收原始路径或标题。
 
 同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。
 

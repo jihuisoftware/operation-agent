@@ -22,6 +22,15 @@ STALE = "页面、账号或草稿步骤已变化，请重新识别"
 KEY = "topic=? AND account=? AND site=? AND principal=?"
 
 
+def _route(rule):
+    base = {"path", "title", "body", "order"}
+    if rule.get("path") in PATHS:
+        return set(rule) == base
+    return (set(rule) == base | {"intent", "path_digest"} and rule["path"] == "learned"
+            and rule["intent"] in ("article", "post", "draft") and isinstance(rule["path_digest"], str)
+            and re.fullmatch("[a-f0-9]{64}", rule["path_digest"]))
+
+
 def _validate(body):
     action = body.get("action")
     extra = web_draft_transfer.EXTRA.get(action, set()) if isinstance(action, str) else set()
@@ -34,8 +43,8 @@ def _validate(body):
                    for k in ("principal", "sample"))):
         raise ValueError("仅支持已添加网站的空白草稿字段教学")
     rule = body["rule"]
-    if (not isinstance(rule, dict) or set(rule) != {"path", "title", "body", "order"}
-            or rule["path"] not in PATHS or rule["title"] not in ("title", "headline")
+    if (not isinstance(rule, dict) or not _route(rule)
+            or rule["title"] not in ("title", "headline")
             or rule["body"] not in ("body", "content", "plaintext") or rule["order"] not in ("title-first", "body-first")):
         raise ValueError("不支持此草稿版式")
 

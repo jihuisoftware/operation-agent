@@ -151,6 +151,41 @@ def _verified_draft(store, call):
     return item, comparison, choice
 
 
+def test_learned_editor_keeps_only_a_scoped_digest_and_binds_every_decision_to_its_purpose(lesson):
+    store, call, _, _ = lesson
+    address = "/studio/story-pad"
+    rule = dict(RULE, path="learned", intent="article", path_digest=web_automation.digest(address))
+    store.put("content", dict(title="随笔", body="春茶", source_ids=[], authorship={"kind":"human_original","declared":True}))
+    for invalid in (dict(RULE, path=address), dict(RULE, path="learned"), dict(rule, path=address),
+                    dict(rule, path_digest=address), dict(rule, intent="publish"), dict(rule, intent="message"),
+                    dict(rule, heading="写一篇文章"), dict(rule, path="/drafts/new")):
+        call(rule=invalid, code=400)
+    first = call(rule=rule)
+    taught = call("adopt", rule=rule, prior=first)
+    assert not taught["can_compare"]
+    call("compare", rule=rule, prior=taught, code=400)
+    for sample in (2, 3):
+        passed = call("verify", sample, rule, call(sample=sample, rule=rule))
+    assert passed["can_compare"] and "permit" not in passed
+    comparison = call("compare", 3, rule, passed)
+    choice = {"option":comparison["drafts"][0]["option"],"limits":{"title":-1,"body":-1}}
+    preview = call("preview", 3, rule, comparison, **choice)
+    consent = dict(choice, ticket=preview["ticket"], accept_autosave=True)
+    for replacement in (dict(rule, intent="post"), dict(rule, path_digest="b" * 64)):
+        now = call(sample=3, rule=replacement)
+        assert not now["can_compare"]
+        call("fill", 3, replacement, comparison, code=400, **consent)
+        call("fill", 3, replacement, now, code=400, **consent)
+    changed = dict(rule, intent="draft")
+    frozen = call("verify", 4, changed, call(sample=4, rule=changed))
+    assert frozen["state"]["blocked"]
+    call("fill", 3, rule, comparison, code=400, **consent)
+    with store.connection() as db:
+        data, = db.execute("SELECT data FROM directory.web_draft_lessons").fetchone()
+        assert address not in data and json.loads(data)["rule"] == rule
+        assert not db.execute("SELECT 1 FROM directory.web_draft_transfers").fetchone()
+
+
 def test_plaintext_body_requires_its_own_demonstration_and_never_reuses_an_old_grant(lesson):
     store, call, _, _ = lesson
     _, comparison, choice = _verified_draft(store, call)

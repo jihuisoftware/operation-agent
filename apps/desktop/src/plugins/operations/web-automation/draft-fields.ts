@@ -2,16 +2,17 @@ import { sensitiveLessonText } from '../lesson-privacy'
 import { inspectSiteLogin } from '../site-login'
 import type { Guest } from '../types'
 
+import { creationPurpose, draftAddress, draftRoute, type DraftRoute } from './draft-route'
 import { current, digest } from './surface'
 
-export interface DraftRule {
-  path: string
+export interface DraftRule extends DraftRoute {
   title: 'title' | 'headline'
   body: 'body' | 'content' | 'plaintext'
   order: 'title-first' | 'body-first'
 }
 
 export interface DraftSample {
+  pathname: string
   documentTime: number
   principal: string
   sample: string
@@ -19,11 +20,9 @@ export interface DraftSample {
   limits: { title: number; body: number }
 }
 
-const paths = ['/drafts/new', '/draft/new', '/articles/new', '/posts/new']
-
 // Runs inside the guest. Return only structural codes and native limits. Never read a
 // field value, extract markup, click buttons or trigger a site's autosave.
-export function fields(url: string, sensitive: typeof sensitiveLessonText) {
+export function fields(url: string, sensitive: typeof sensitiveLessonText, purpose: typeof creationPurpose, learned: boolean) {
   if (
     location.href !== url ||
     document.querySelector(
@@ -125,14 +124,16 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText) {
   }
 
   const region = editor(body)
+  const intent = purpose(form, sensitive, learned)
 
-  if (!region) {
+  if (!region || intent === null) {
     return null
   }
 
   return {
     title: title.name,
     titleLimit: title.maxLength,
+    intent,
     ...region,
     order: controls[0] === title ? 'title-first' : 'body-first',
     documentTime: performance.timeOrigin
@@ -141,20 +142,11 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText) {
 
 export async function inspectDraft(guest: Guest, origin: string, site: string): Promise<DraftSample> {
   const href = guest.getURL()
-  const url = new URL(href)
-
-  if (
-    !site.startsWith('manual-') ||
-    url.protocol !== 'https:' ||
-    url.origin !== origin ||
-    !paths.includes(url.pathname) ||
-    href !== origin + url.pathname
-  ) {
-    throw Error('请在本站打开支持的空白草稿页，网址不能带参数。')
-  }
+  const { pathname, learned } = draftAddress(href, origin, site)
 
   current(guest, href)
-  const scan = '(' + fields.toString() + ')(' + JSON.stringify(href) + ',' + sensitiveLessonText.toString() + ')'
+  const args = [JSON.stringify(href), sensitiveLessonText.toString(), creationPurpose.toString(), JSON.stringify(learned)]
+  const scan = '(' + fields.toString() + ')(' + args.join(',') + ')'
   const login = '(' + inspectSiteLogin.toString() + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(site) + ')'
 
   const result = await guest.executeJavaScript(
@@ -174,7 +166,7 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
     (shape.body === 'plaintext' && shape.bodyLimit !== -1) ||
     !['title-first', 'body-first'].includes(shape.order)
   ) {
-    throw Error('没有找到唯一的空白标题和正文框，或页面存在敏感控件。请手动核对。')
+    throw Error('没有找到唯一的空白标题和正文框，或页面存在敏感控件。新路径还需明确的新建页标题。')
   }
 
   if (
@@ -186,15 +178,17 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
     throw Error('无法核对登录账号，请先在当前窗口检查登录。')
   }
 
+  const route = await draftRoute(site, pathname, shape.intent)
   const principal = await digest(id)
   const sample = await digest([site, principal, shape.documentTime])
   current(guest, href)
 
   return {
+    pathname,
     documentTime: shape.documentTime,
     principal,
     sample,
-    rule: { path: url.pathname, title: shape.title, body: shape.body, order: shape.order },
+    rule: { ...route, title: shape.title, body: shape.body, order: shape.order },
     limits: { title: shape.titleLimit, body: shape.bodyLimit }
   }
 }
