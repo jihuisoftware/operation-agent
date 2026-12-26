@@ -137,6 +137,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [接口回归](../../tests/plugins/test_operations_search_lessons.py)确认颠倒编号顺序仍算重复，迟到回执、取消清理和伪造原因不能重复记数。[今日安排](../../tests/plugins/test_operations_plan_limits.py)只显示按主题汇总的原因及换词建议，重复相同原因不会刷新计划，成功后提示消失。改排生成期间出现新的试跑问题时，原计划保留。旧版没有原因的失败仍只计入失败总数。以上为源码与离线 Chrome 的结果，未在 `9441363579` 包中提供。
 
+## 主动评论候选防重
+
+[候选测试](../../tests/plugins/test_operations_comment_candidates.py)覆盖同一笔记多次出现、模型拒绝、同账号跨主题和账号位置、恢复后的历史目标、生成提案期间被其他位置占用。重复目标不占详情和模型次数，独立候选仍能继续。账号额度不足仍停止。已办结目标仅在本主题的新人工请求中允许重新检查。测试使用临时业务和本地模拟网页，不向平台提交。
+
+[桌面回归](../../apps/desktop/src/plugins/operations/debug/action-blocker.test.tsx)核对调试批次与事件的业务和主题一致时才可跳转，旧记录、异常编号和其他主题均不提供原评论链接。
+
 ## 公开稿件的来源版本
 
 - [后台回归](../../tests/plugins/test_operations_publication_sources.py)使用临时业务、实际来源与本地图片。检查同文转私有、撤回、调试数据、跨主题、正文不完整、视觉审核途中改文，以及拿到命令后来源失效。失效后不应新增写许可或提交记录。历史稿件增加引用时同时核对保留和新增的版本。

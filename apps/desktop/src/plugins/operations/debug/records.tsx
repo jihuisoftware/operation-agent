@@ -59,14 +59,25 @@ export function errorLog(detail: Detail) {
   }
 }
 
-export function SkippedComments({ events }: Pick<Detail, 'events'>) {
+function priorComment(run: Run, data: Record<string, unknown>) {
+  const { business_id, topic_id } = run
+  const id = data.prior_action_id
+
+  if (!business_id || !topic_id || data.business_id !== business_id || data.topic_id !== topic_id ||
+    typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) {return}
+
+  return '/interactions?' + new URLSearchParams({tab:'comment',record:id,business_id,topic_id})
+}
+
+export function SkippedComments({ events, run }: Pick<Detail, 'events' | 'run'>) {
   const rows = events.flatMap(event => {
     if (event.kind !== 'comment_skipped' || !event.data || typeof event.data !== 'object') { return [] }
-    const { target, title, reason } = event.data as Record<string, unknown>
+    const data = event.data as Record<string, unknown>
+    const { target, title, reason } = data
 
     if (typeof target !== 'string' || typeof reason !== 'string') { return [] }
 
-    return [{ id: event.id, target, title: typeof title === 'string' ? title : '', reason }]
+    return [{ id: event.id, target, title: typeof title === 'string' ? title : '', reason, path: priorComment(run, data) }]
   })
 
   if (!rows.length) { return null }
@@ -74,9 +85,10 @@ export function SkippedComments({ events }: Pick<Detail, 'events'>) {
   return <details className="space-y-2">
     <summary className="cursor-pointer">主动评论跳过原因（{rows.length}）</summary>
     <ul className="space-y-2">
-      {rows.map(row => <li className="break-words" key={row.id}>
-        <p>{row.title || row.target}</p>
-        <p className="text-sm text-muted-foreground">{row.reason}{row.title && ` · ${row.target}`}</p>
+      {rows.map(({id, title, target, reason, path}) => <li className="break-words" key={id}>
+        <p>{title || target}</p>
+        <p className="text-sm text-muted-foreground">{reason}{title && ` · ${target}`}</p>
+        {path && <Button onClick={()=>host.navigate(path)} size="sm" variant="link">查看原评论记录</Button>}
       </li>)}
     </ul>
   </details>
@@ -93,7 +105,7 @@ export function DebugRecord({ detail }: { detail: Detail }) {
       {hasErrors && <CopyButton label="仅复制错误日志" text={() => json(errors)}>仅复制错误日志</CopyButton>}
     </div>
     <p className="whitespace-pre-wrap">{detail.run.detail}</p>
-    <SkippedComments events={detail.events} />
+    <SkippedComments events={detail.events} run={detail.run} />
     <ManuscriptLink result={detail.run.result} run={detail.run} />
     <PauseOriginLink pause={detail.run.pause_status} />
     {detail.run.selected_tasks && <p className="text-sm">本次所选项目（{detail.run.selected_tasks.length} 项）：{detail.run.selected_tasks.map(id => detail.run.steps?.find(step => step.id === id)?.title || id).join('、')}</p>}

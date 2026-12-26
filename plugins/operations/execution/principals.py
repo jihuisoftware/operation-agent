@@ -25,6 +25,10 @@ CREATE TRIGGER IF NOT EXISTS principal_publication_insert AFTER INSERT ON accoun
 """
 
 
+class ReservedEffect(ValueError):
+    """An existing reservation blocks one target, not the entire account."""
+
+
 def publication_owner(db, slot):
     """Only a platform observation can bind an account-wide calendar."""
     row = db.execute("""SELECT a.identity,l.record FROM directory.accounts a
@@ -100,7 +104,7 @@ def check(db, slot, payload):
         if db.execute("""SELECT 1 FROM directory.principal_targets
                       WHERE platform=? AND principal=? AND operation=? AND target_hash=? AND slot!=? LIMIT 1""",
                       (*key(payload, operation), slot)).fetchone():
-            raise ValueError("此平台账号已在其他账号位置办理同一目标，请先核对原记录，不能重复执行")
+            raise ReservedEffect("此平台账号已在其他账号位置办理同一目标，请先核对原记录，不能重复执行")
 
 
 def record(db, slot, topic, payload, charge, identity, *, prefix="directory."):

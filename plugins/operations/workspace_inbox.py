@@ -3,12 +3,18 @@ import json
 from .policy import now_iso
 
 
+def claimed_elsewhere(db, account, topic, kind, targets):
+    return {r[0] for r in db.execute("""SELECT target FROM directory.account_claims
+        WHERE account_id=? AND kind=? AND topic_id!=?
+        AND target IN (SELECT value FROM json_each(?))""", (account, kind, topic, json.dumps(targets)))}
+
+
 def candidates(store, kind, items):
     if not store.workspace:
         return items
     with store.connection() as db:
         account = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
-        claimed = {r[0] for r in db.execute('SELECT target FROM directory.account_claims WHERE account_id=? AND kind=? AND topic_id!=?', (account, kind, store.scope['id']))}
+        claimed = claimed_elsewhere(db, account, store.scope["id"], kind, [item["id"] for item in items])
     return [item for item in items if item['id'] not in claimed]
 
 

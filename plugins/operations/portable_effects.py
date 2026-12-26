@@ -42,7 +42,7 @@ def check(db, payload):
                           WHERE effect=? AND state IN ('pending','applied') ORDER BY state LIMIT 1""",
                          (effect,)).fetchone()
         if row:
-            raise ValueError(APPLIED if row[0] == "applied" else PENDING)
+            raise principals.ReservedEffect(APPLIED if row[0] == "applied" else PENDING)
 
 
 def _reference(source):

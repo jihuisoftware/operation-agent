@@ -8,6 +8,8 @@ from PIL import Image
 
 from . import comment_generation, interaction_intake, session_authority
 from .action_admission import ActionDeferred
+from .comment_candidates import duplicate, prior_notes
+from .execution.principals import ReservedEffect
 from .debug_authorization import action_limit
 from .model_budget import remaining_calls
 from .outcomes import StageSkipped
@@ -117,10 +119,15 @@ def _attempt(store, policy, day, version, account, item):
               "inventory_url": item.get("inventory_url"), "keywords": policy["keywords"], "comment_context": context}
     try:
         identity = store.reserve_action(action, version, day)
+    except ReservedEffect as exc:
+        return duplicate(str(exc))
     except ActionDeferred as exc:
-        return _skip(str(exc))
+        blocker = exc.result["blocking_action"]
+        if store.workspace and blocker.get("topic_id") != store.scope["id"]:
+            return duplicate("共用账号的其他主题仍有评论在处理，请稍后核对")
+        return duplicate(str(exc), blocker["id"])
     if not identity:
-        return _skip("该笔记已处理或由其他主题负责")
+        return duplicate("该笔记已处理或由其他主题负责")
     result = browser(store, "interact", action, identity)
     return {**result, "action_id": identity}
 
@@ -129,40 +136,27 @@ def _record(store, item, account, day, outcome):
     skipped = outcome.get("state") == "skipped"
     reason = outcome.get("reason", "") if skipped else ""
     target = item["id"]
-    store.put("inbox", {**item, "account_id": account, "day": day, "kind": "comment",
-                       "state": "needs_review" if skipped else "proposed", "reason": reason},
-              f"{account}:comment:{target}")
+    if not outcome.get("duplicate_target"):
+        store.put("inbox", {**item, "account_id": account, "day": day, "kind": "comment",
+                           "state": "needs_review" if skipped else "proposed", "reason": reason},
+                  f"{account}:comment:{target}")
     if skipped:
-        store.event("comment_skipped", {"day": day, "target": target, "reason": reason,
-                                        "title": " ".join(str(item.get("text", "")).split())[:64]})
+        event = {"day": day, "target": target, "reason": reason,
+                 "title": " ".join(str(item.get("text", "")).split())[:64]}
+        if outcome.get("prior_action_id"):
+            event["prior_action_id"] = outcome["prior_action_id"]
+        store.event("comment_skipped", event)
     return {**outcome, "target": target}
 
 
-def _prior_notes(store, account, candidates):
-    # Skip known reservations before spending any of the limited detail reads.
-    # A manual run still observes pending results, even when it may revisit a settled note.
-    import json
-
-    with store.connection() as db:
-        rows = db.execute("""
-            SELECT DISTINCT json_extract(data,'$.target') FROM actions
-            WHERE kind='comment' AND json_extract(data,'$.account_id')=?
-              AND json_extract(data,'$.target') IN (SELECT value FROM json_each(?))
-              AND (?=0 OR state IN ('unknown','submitted','executing','queued'))
-        """, (account, json.dumps([item["id"] for item in candidates]), int(bool(store.manual_run_id))))
-        return {row[0] for row in rows}
-
-
 def run_comments(store, policy, day, version, account):
-    from .workspace_inbox import candidates as owned_candidates
-
     store.progress("处理阶段：检查主动评论候选")
     inventory = interaction_intake.inventory(store, policy, day, "comment", account)
-    items = [{**row, "inventory_url": inventory.get("url")} for row in inventory["items"][:30]]
-    candidates = owned_candidates(store, "comment", items)
+    candidates = [{**row, "inventory_url": inventory.get("url")} for row in inventory["items"][:30]
+                  if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip()]
     if not candidates:
         raise StageSkipped("没有可用的主动评论候选")
-    prior = _prior_notes(store, account, candidates)
+    prior = prior_notes(store, account, candidates)
     limit = action_limit(store, policy, "comment")
     # One decision per detail page. Bound exploration even if every note is declined.
     read_limit = max(3, limit * 2)
@@ -170,7 +164,7 @@ def run_comments(store, policy, day, version, account):
     attempted = read = 0
     for item in candidates:
         if item["id"] in prior:
-            outcome = _skip("已有该账号的处理记录，请查看原评论")
+            outcome = prior[item["id"]]
         elif attempted >= limit:
             outcome = _skip("本轮评论尝试已达上限")
         elif read >= read_limit:
@@ -182,5 +176,6 @@ def run_comments(store, policy, day, version, account):
             store.progress("正在读取候选笔记详情", {"target": item["id"]})
             outcome = _attempt(store, policy, day, version, account, item)
             attempted += int(bool(outcome.get("action_id")))
+        prior[item["id"]] = duplicate("本轮已检查或跳过相同笔记，不重复读取")
         results.append(_record(store, item, account, day, outcome))
     return results
