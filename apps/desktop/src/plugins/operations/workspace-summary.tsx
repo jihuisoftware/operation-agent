@@ -8,7 +8,17 @@ import { destinations } from './task-destinations'
 import { useOwnerContext } from './use-owner-context'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
 
+interface DispatchIncident {
+  state: 'blocked' | 'recovered'
+  failures: number
+  detail: string
+  since: string
+  last_at: string
+  recovered_at?: string
+}
+
 export interface SummaryRow {
+  dispatch?: DispatchIncident
   rerun?: PlanRerun | null
   unavailable?: boolean
   waiting_window?: boolean
@@ -99,11 +109,32 @@ function TopicControls({ ctx, row, disabled, refresh }: {
   </>
 }
 
+function DispatchStatus({ issue }: { issue?: DispatchIncident }) {
+  if (!issue) { return null }
+
+  if (issue.state === 'recovered' && issue.recovered_at) {
+    return <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer">调度检查已恢复 · {formatTimestamp(issue.recovered_at)}</summary>
+      <p>此前调度失败 {issue.failures} 次，原任务结果仍需核对。</p>
+      <p>{issue.detail} · 最近失败于 {formatTimestamp(issue.last_at)}</p>
+    </details>
+  }
+
+  return <div className="space-y-1 rounded border p-2">
+    <p className="font-medium">调度受阻 · 失败 {issue.failures} 次</p>
+    <p>{issue.detail}</p>
+    <p className="text-xs text-muted-foreground">
+      首次 {formatTimestamp(issue.since)} · 最近 {formatTimestamp(issue.last_at)}
+    </p>
+  </div>
+}
+
 function TopicAttention({ row, go }: { row: SummaryRow; go: (path: string) => void }) {
   const { blocker, unverified } = row
   const destination = blocker && destinations[blocker.kind]
 
   return <>
+    <DispatchStatus issue={row.dispatch} />
     {blocker && destination && <p>{blocker.detail} {blocker.at && formatTimestamp(blocker.at)}
       <Button onClick={() => go(destination[1])} size="sm" variant="link">{destination[0]}</Button></p>}
     {!!unverified?.count && <Button onClick={() => go('/content?tab=published&status=unverified')} size="sm" variant="link">
@@ -129,11 +160,18 @@ export function WorkspaceSummary({ ctx, showAll = false }: { ctx: PluginContext;
     <Button aria-pressed={all} onClick={() => setAll(!all)} size="sm" variant="ghost">{all ? '全部业务' : '当前业务'} · 点击切换范围</Button>
     {error && <p className="text-destructive" role="alert">{error}</p>}
     <div className="grid gap-3 sm:grid-cols-2">{rows.filter(r => all || r.business_id === current?.selected?.business_id).map(row => {
-      if (row.unavailable) {return <article key={row.id}>{row.name} · 状态暂不可用
-        <Button onClick={() => void refresh()} size="sm" variant="link">重试</Button></article>}
+      const business = current?.catalog?.businesses.find(b => b.id === row.business_id)
+
+      if (row.unavailable) {
+        return <article className="space-y-2 rounded border p-3" key={row.id}>
+          <span>{business?.name} / {row.name}</span>
+          <p>主题状态暂不可用</p>
+          <DispatchStatus issue={row.dispatch} />
+          <Button onClick={() => void refresh()} size="sm" variant="link">刷新状态</Button>
+        </article>
+      }
 
       const go = (path: string) => host.navigate(scopePath(path, { business_id: row.business_id, topic_id: row.id }))
-      const business = current?.catalog?.businesses.find(b => b.id === row.business_id)
       const archived = Boolean(row.archived || (row.business_archived ?? business?.archived))
       const businessPaused = Boolean(row.business_paused ?? business?.paused)
       const status = summaryStatus(row, archived, businessPaused)

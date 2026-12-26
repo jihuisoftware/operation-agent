@@ -3,8 +3,9 @@
 from datetime import UTC, datetime
 import json
 import logging
-import sqlite3
+import time
 
+from . import dispatch_status
 from .model_budget_ledger import TokenBudgetReached
 
 
@@ -31,7 +32,6 @@ def _current_store(directory, topic, stores, epoch):
 
 def dispatch(now=None):
     from .workspaces import Workspaces, bind_scope
-    from .runtime import tick
     from .scheduling import waiting_for_wake
 
     directory = Workspaces()
@@ -66,11 +66,12 @@ def dispatch(now=None):
         coordinate(directory, catalog, topics, now, stores=stores)
     reserved = False
     results = []
+    previous = dispatch_status.reports(directory, catalog)
     for topic in topics:
         with bind_scope(topic["business_id"], topic["id"]):
             try:
                 store = _current_store(directory, topic, stores, catalog["run_epoch"])
-            except (ValueError, sqlite3.Error, OSError) as exc:
+            except dispatch_status.TOPIC_ERRORS as exc:
                 logging.getLogger(__name__).exception(
                     "Topic unavailable: %s", topic["id"]
                 )
@@ -80,50 +81,17 @@ def dispatch(now=None):
                         "topic_id": topic["id"],
                         "name": topic["name"],
                         "state": "failed",
-                        "detail": str(exc),
+                        "detail": dispatch_status.failed(directory, topic, catalog["run_epoch"], cursor, exc),
                     }
                 )
                 continue
             if store is None:
                 continue
-            with directory.connection() as db:
-                request = db.execute(
-                    "SELECT * FROM requests WHERE topic_id=? AND state IN ('pending','running') ORDER BY rowid LIMIT 1",
-                    (topic["id"],),
-                ).fetchone()
-                if request:
-                    db.execute(
-                        "UPDATE requests SET state='running' WHERE id=? AND topic_id=?",
-                        (request["id"], topic["id"]),
-                    )
             store.defer_optional = reserved
-            try:
-                detail = tick(
-                    store,
-                    now,
-                    request_id=request["id"] if request else None,
-                    scheduled=True,
-                )
-                state = (
-                    "pending"
-                    if detail in {"已有运营任务执行中", "手动批次执行中"}
-                    else "completed"
-                )
-            except TokenBudgetReached as exc:
-                detail, state = str(exc), "pending"
-            except Exception as exc:
-                logging.getLogger(__name__).exception(
-                    "Topic dispatcher failed: %s", topic["id"]
-                )
-                detail, state = str(exc), "failed"
-                store.event("dispatcher_error", {"error": detail})
+            state, detail = _run_topic(store, topic, now, cursor)
             reserved = reserved or getattr(store, "claimed_optional", False)
-            if request:
-                with directory.connection() as db:
-                    db.execute(
-                        "UPDATE requests SET state=?,detail=? WHERE id=? AND topic_id=? AND state='running'",
-                        (state, detail, request["id"], topic["id"]),
-                    )
+            if previous.get(topic["id"], {}).get("state") == "blocked" and state == "completed":
+                dispatch_status.completed(store, topic, cursor)
             results.append(
                 {
                     "business_id": topic["business_id"],
@@ -134,6 +102,69 @@ def dispatch(now=None):
                 }
             )
     return json.dumps(results, ensure_ascii=False)
+
+
+def _owns_lease(store, db, token):
+    from .business_run import active
+
+    return active(store, db) and db.execute(
+        "SELECT 1 FROM leases WHERE id='account' AND token=? AND expires>?", (token, time.time())
+    ).fetchone() is not None
+
+
+def _claim(store, request_id, token):
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not _owns_lease(store, db, token):
+            return False
+        return db.execute("""UPDATE directory.requests SET state='running' WHERE topic_id=? AND id=?
+             AND state IN ('pending','running')""", (store.scope["id"], request_id)).rowcount
+
+
+def _settle(store, request_id, token, state, detail):
+    # The owner records the result before releasing the lease. A competing
+    # dispatcher that merely observed a busy topic must not reopen this row.
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not _owns_lease(store, db, token):
+            return False
+        return db.execute("""UPDATE directory.requests SET state=?,detail=? WHERE topic_id=? AND id=?
+             AND state='running'""", (state, detail, store.scope["id"], request_id)).rowcount
+
+
+def _run_topic(store, topic, now, cursor):
+    from .runtime import BUSY, execution_lease, leased_step
+
+    directory, epoch = store.workspace, store.scope["run_epoch"]
+    with directory.connection() as db:
+        request = db.execute("""SELECT id FROM requests WHERE topic_id=? AND state IN ('pending','running')
+                             ORDER BY rowid LIMIT 1""", (topic["id"],)).fetchone()
+    request_id = request["id"] if request else None
+    token = None
+    try:
+        with execution_lease(store, now) as token:
+            if not token:
+                return "pending", BUSY
+            if request_id and not _claim(store, request_id, token):
+                return "pending", "手动请求或执行权已变化，等待下次调度"
+            try:
+                state, detail = leased_step(store, now, request_id, scheduled=True)
+            except TokenBudgetReached as exc:
+                state, detail = "pending", str(exc)
+            except Exception as exc:
+                logging.getLogger(__name__).exception("Topic dispatcher failed: %s", topic["id"])
+                state, detail = "failed", dispatch_status.failed(directory, topic, epoch, cursor, exc, store)
+            if request_id and not _settle(store, request_id, token, state, detail):
+                return "pending", "本轮执行权已变化，等待核对原批次记录"
+            return state, detail
+    except dispatch_status.TOPIC_ERRORS as exc:
+        logging.getLogger(__name__).exception("Topic lease or receipt unavailable: %s", topic["id"])
+        detail = dispatch_status.failed(directory, topic, epoch, cursor, exc, store)
+        if request_id and token is None:
+            with store.workspace.connection() as db:
+                db.execute("""UPDATE requests SET state='failed',detail=?
+                           WHERE topic_id=? AND id=? AND state='pending'""", (detail, topic["id"], request_id))
+        return "failed", detail
 
 
 def request_run(store, request_id):

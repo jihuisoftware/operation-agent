@@ -2,11 +2,11 @@
 
 from datetime import UTC, datetime
 import re
-import sqlite3
 
 from .business_folders import binding, online
 from .publication_status import UNVERIFIED_PUBLICATION_SQL
 from .daily_tasks import period
+from . import dispatch_status
 from .manual import LABELS
 
 
@@ -144,9 +144,14 @@ def topic_row(directory, topic, now):
 def summary(directory):
     now = datetime.now(UTC)
     items = []
-    for topic in directory.catalog()["topics"]:
+    catalog = directory.catalog()
+    reports = dispatch_status.reports(directory, catalog)
+    for topic in catalog["topics"]:
         try:
-            items.append(topic_row(directory, topic, now))
-        except (sqlite3.Error, ValueError, OSError):
-            items.append({**topic, "unavailable": True, "counts": {}, "running": []})
+            row = topic_row(directory, topic, now)
+        except dispatch_status.TOPIC_ERRORS:
+            row = {**topic, "unavailable": True, "counts": {}, "running": []}
+        if topic["id"] in reports and topic["business_id"] == catalog["current_business_id"]:
+            row["dispatch"] = reports[topic["id"]]
+        items.append(row)
     return {"items": items}

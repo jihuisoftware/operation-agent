@@ -2,12 +2,12 @@
 
 from collections import defaultdict
 import logging
-import sqlite3
 from datetime import date, timedelta
 import json
 from statistics import mean
 
 from .business_run import current
+from .dispatch_status import TOPIC_ERRORS
 from .metric_basis import Readings, basis
 from .operator_memory import identity, save
 from .planning import reviews
@@ -222,7 +222,7 @@ def coordinate(directory, catalog, topics, now, *, stores=None):
                 row = topic_context(store, policy, now, version)
                 row["rank"], row["reason"] = rank(row, now)
                 summaries[topic["id"]] = row
-        except (ValueError, sqlite3.Error, OSError):
+        except TOPIC_ERRORS:
             logging.getLogger(__name__).exception(
                 "无法读取主题的经营数据 %s", topic["id"]
             )

@@ -481,6 +481,45 @@ it('queues only the selected missing report even with no previous snapshots', as
   expect(screen.queryByRole('button', {name:/补生成 2026-11-28/})).toBeNull()
 })
 
+it('keeps a dispatch failure visible while its topic cannot open and refreshes without rerunning it', async () => {
+  let repaired = false
+
+  const issue = { state: 'blocked', failures: 2, reason: 'storage', detail: '请检查磁盘空间。',
+    since: '2026-12-15T11:00:00Z', last_at: '2026-12-16T12:30:00Z' }
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') {return catalog}
+
+    if (path === '/workspaces/summary') {
+      return {items: catalog.topics.map(t => ({
+        ...t, version: 2, enabled: true, paused: false, counts: {}, running: [],
+        unavailable: !repaired && t.id === 'two',
+        dispatch: t.id === 'one' ? undefined : repaired
+          ? {...issue, state: 'recovered', recovered_at: '2026-12-16T13:04:00Z'} : issue
+      }))}
+    }
+
+    throw new Error('意外请求')
+  })
+
+  render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}>
+    <OverviewPage ctx={{rest} as unknown as PluginContext} />
+  </MemoryRouter>)
+  const summary = within((await screen.findByText('业务运行汇总')).closest('details')!)
+  const broken = within((await summary.findByText('乙业务 / 同名主题')).closest('article')!)
+  const healthy = within(summary.getByText('甲业务 / 同名主题').closest('article')!)
+  expect(broken.getByText(/调度受阻.*2 次/)).toBeTruthy()
+  expect(broken.getByText(/请检查磁盘空间/)).toBeTruthy()
+  expect(broken.queryByText('继续今日任务')).toBeNull()
+  expect(healthy.queryByText(/调度受阻/)).toBeNull()
+  repaired = true
+  fireEvent.click(broken.getByRole('button', { name: '刷新状态' }))
+  await screen.findByText(/调度检查已恢复/)
+  expect(screen.queryByText(/调度受阻/)).toBeNull()
+  expect(screen.getByText(/原任务结果仍需核对/)).toBeTruthy()
+  expect(rest.mock.calls.some(([path]) => path.includes('/control'))).toBe(false)
+})
+
 it('opens the overview system-schedule link with the summary expanded across businesses', async () => {
   const rest = vi.fn(async (path: string) => {
     if (path === '/workspaces') {return catalog}

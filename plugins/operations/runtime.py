@@ -1,4 +1,5 @@
 """A cron-owned tick; no plugin polling thread or separate scheduling authority."""
+from contextlib import contextmanager
 from datetime import datetime, UTC
 from pathlib import Path
 import logging
@@ -53,41 +54,61 @@ def tick(store=None, now=None, *, request_id=None, scheduled=False):
     if store is None:
         from .workspace_runtime import dispatch
         return dispatch(now)
-    from .manual import cron_request_id, run
-    store = store or Store()
+    from .manual import cron_request_id
     now = now or datetime.now(UTC)
-    store.execution_now = now
     request_id = request_id or (None if scheduled else cron_request_id(store))
+    with execution_lease(store, now) as token:
+        if not token:
+            return BUSY
+        return leased_step(store, now, request_id, scheduled)[1]
+
+
+BUSY = "已有运营任务执行中"
+
+
+@contextmanager
+def execution_lease(store, now):
     from .workspace_execution import check_running
+
+    store.execution_now = now
     check_running(store)
     token = uuid.uuid4().hex
     if not store.lease(token):
-        return "已有运营任务执行中"
+        yield None
+        return
     try:
-        from .plan_reruns import drain as drain_rerun
-        if not request_id:
-            rerun = drain_rerun(store, now)
-            if rerun is not None:
-                return rerun
-        from .progress import bind
-        bind(store, now, request_id)
-        from .assistant_retry import drain as drain_retry
-        retry=drain_retry(store,now) if not request_id else None
-        if retry is not None:
-            return retry
-        from .quick_start import drain
-        quick = drain(store, now)
-        if quick is not None:
-            return quick
-        from .assistant_flow import pin
-        day = local_day(store.policy()[1], now)
-        pin(store, day, 'manual:' + request_id if request_id else 'day:' + day)
-        if request_id:
-            return run(store, now, request_id, one_stage=scheduled)
-        return _tick(store, now, one_stage=scheduled)
+        yield token
     finally:
         store.execution_id = None
         store.release(token)
+
+
+def leased_step(store, now, request_id, scheduled):
+    from .plan_reruns import drain as drain_rerun
+    from .progress import bind
+    from .assistant_retry import drain as drain_retry
+    from .quick_start import drain
+    from .assistant_flow import pin
+    from .manual import advance
+
+    if not request_id:
+        rerun = drain_rerun(store, now)
+        if rerun is not None:
+            return "completed", rerun
+    bind(store, now, request_id)
+    retry = drain_retry(store, now) if not request_id else None
+    if retry is not None:
+        return "completed", retry
+    quick = drain(store, now)
+    if quick is not None:
+        # A quick first run has its own batch ID. It cannot settle a queued request.
+        return ("pending" if request_id else "completed"), quick
+    day = local_day(store.policy()[1], now)
+    pin(store, day, 'manual:' + request_id if request_id else 'day:' + day)
+    if request_id:
+        state, detail = advance(store, now, request_id, one_stage=scheduled)
+        return ("pending" if state == "running" else "completed"), detail
+    return "completed", _tick(store, now, one_stage=scheduled)
 
 
 def _tick(store, now, *, one_stage=False):
