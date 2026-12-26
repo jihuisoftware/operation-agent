@@ -29,6 +29,7 @@ flowchart TD
   Teach --> Sources
   Teach --> Preview[核对接收范围并预览本页评论]
   Preview --> Inbox[确认后进入人工消息列表]
+  Inbox --> Handle[人工接手和本地办结]
   Assist[混合定位与网页经验] --> Desktop
 ```
 

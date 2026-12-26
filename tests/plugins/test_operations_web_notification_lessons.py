@@ -175,3 +175,34 @@ def test_business_transfer_contains_no_inbox_login_or_learning_authority(lesson,
     with other.connection() as db:
         assert not db.execute("SELECT 1 FROM directory.web_notification_lessons").fetchone()
     assert messages.listing(other, account_view=True)["total"] == 0
+
+
+def test_local_processing_is_revision_checked_and_never_becomes_a_reply(lesson):
+    from fastapi import HTTPException
+    from plugins.operations.dashboard import message_api
+
+    store, call, login, _ = lesson
+    site = login["platform"]
+    save_pull_platforms({"platforms": [site]})
+    teach(call)
+    call("receive", prior=preview(call), rows=ROWS)
+    page = message_api.listing(source="reply", platform=site, state="manual")
+    current = page["items"][0]
+    ident, revision = current["id"], current["revision"]
+    with pytest.raises(HTTPException) as blocked:
+        message_api.update(ident, {"operation": "generate", "revision": revision})
+    assert blocked.value.status_code == 400
+    assert message_api.update(ident, {"operation": "take", "revision": revision})["ok"]
+    working, = message_api.listing(source="reply", platform=site, state="working")["items"]
+    with pytest.raises(HTTPException) as stale:
+        message_api.update(ident, {"operation": "handle", "revision": revision})
+    assert stale.value.status_code == 409
+    for _ in range(2):
+        assert message_api.update(ident, {"operation": "handle", "revision": working["revision"]})["ok"]
+    assert call("receive", prior=preview(call), rows=ROWS)["added"] == 0
+    done, = message_api.listing(source="reply", platform=site, state="handled")["items"]
+    detail = message_api.detail(ident)
+    assert done["id"] == ident and not detail["reply"] and not detail["action_id"]
+    assert [h["event"] for h in detail["history"]] == ["take", "handle"]
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()

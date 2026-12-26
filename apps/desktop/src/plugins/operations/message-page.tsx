@@ -10,6 +10,7 @@ import { type Observation, ObservationList, PhoneObservations, PhoneReply, type 
 import { PlatformAppIcon } from './platform-app-icon'
 import { PullMenu } from './pull-menu'
 import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-platforms'
+import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
 import { SourcePagination } from './source-pagination'
 import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
@@ -56,12 +57,15 @@ function ReceiveHint({ selected, syncing }: { selected: Platform[]; syncing: boo
   </p>
 }
 
-function MessageStatusTabs({ platform, state, disabled, select }: {
+function MessageStatusTabs({ platform, source, state, disabled, select }: {
   platform: string
+  source: string
   state: string
   disabled: boolean
   select: (value: string) => void
 }) {
+  if (siteComments(platform, source)) {return <CommentFilters disabled={disabled} select={select} state={state} />}
+
   if (intakeOnly(platform)) {return null}
 
   return <nav aria-label="消息状态" className="flex flex-wrap gap-2">
@@ -119,7 +123,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   const platform = params.get('platform') || ''
 
   const source = params.get('source') === 'dm' ? '' : params.get('source') || '',
-    state = intakeOnly(platform) ? '' : statusFilter(params.get('state')),
+    state = statusFilter(params.get('state'), platform, source),
     selected = params.get('record') || ''
 
   const pageNumber = params.get('page') || '1'
@@ -171,7 +175,9 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
 
       if (key !== 'record') {next.delete('record')}
 
-      if (key === 'platform' && intakeOnly(value)) {next.delete('state')}
+      if ((key === 'platform' && (intakeOnly(value) || intakeOnly(platform))) ||
+          (key === 'source' && intakeOnly(platform))) {next.delete('state')}
+
       next.delete('before')
 
       if (key !== 'record' && key !== 'page') {next.delete('page')}
@@ -213,7 +219,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
 
   return (
     <section aria-label="消息处理" className="space-y-3 p-4">
-      <MessageStatusTabs disabled={!!batch} platform={platform} select={value => navigate('state', value)} state={state} />
+      <MessageStatusTabs disabled={!!batch} platform={platform} select={value => navigate('state', value)} source={source} state={state} />
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto font-semibold">消息处理 {page && `（${page.total}）`}</h2>
         <label>
@@ -303,8 +309,10 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
   </>
 }
 
-function statusFilter(value: string | null) {
-  if (!value) {return ''}
+function statusFilter(value: string | null, platform: string, source: string) {
+  if (siteComments(platform, source)) {return siteProgress(value)}
+
+  if (!value || intakeOnly(platform)) {return ''}
 
   if (Object.keys(reviewStates).some(key => value === 'flow_' + key)) {return value}
 
@@ -321,6 +329,8 @@ function messageStatus(row: Message) {
 
   if (row.state === 'phone_returned') {return '手机已交还'}
 
+  if (siteComments(row.platform, row.kind)) {return commentStatus(row.state)}
+
   if (intakeOnly(row.platform)) {return '仅接收'}
 
   if (row.kind === 'reaction') {return ''}
@@ -335,6 +345,12 @@ function statusPrefix(row: Message) {
 }
 
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string, value?: string) => Promise<void> }) {
+  if (siteComments(row.platform, row.kind)) {
+    if (row.read_only || row.action_id) {return null}
+
+    return <SiteCommentActions busy={busy} change={change} key={row.id + row.revision} state={row.state} text={row.text}/>
+  }
+
   if (!row.flow_state || !['reply','follow'].includes(row.kind)) {return null}
   const working = row.state === 'working'
 
@@ -462,7 +478,7 @@ function MessageDetail({
       }
 
       if (!request.signal.aborted) {
-        if (typeof operation !== 'string' || operation === 'stop_preparation') { setRecord(undefined) }
+        if (typeof operation !== 'string' || operation === 'stop_preparation' || siteComments(row.platform, row.kind)) { setRecord(undefined) }
         saved()
       }
     } catch (e) {
@@ -474,6 +490,9 @@ function MessageDetail({
       } else if (operation === 'stop_preparation') {
         setRecord(undefined)
         setError('结束结果未确认，请重新读取原通知，勿重复提交。')
+      } else if (siteComments(row.platform, row.kind)) {
+        setRecord(undefined)
+        setError('本地处理结果未确认，请重新读取原消息核对进度。')
       } else {setError(String(e))}
     } finally {
       if (!request.signal.aborted) {setBusy(false)}
