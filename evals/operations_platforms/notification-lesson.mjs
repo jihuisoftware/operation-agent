@@ -1,0 +1,142 @@
+/** Minified desktop lesson + two Chrome documents + private, temporary topic API. */
+import assert from 'node:assert/strict'
+import { chromium, expect } from '@playwright/test'
+import { panelBundle } from './lesson-host.mjs'
+import { lessonService } from './search-service.mjs'
+
+const origin = 'https://draft.invalid'
+const url = origin + '/talk/updates'
+const heading = process.argv.includes('--heading')
+const bundle = await panelBundle(`
+  import {createRoot} from 'react-dom/client'
+  import {NotificationLesson} from './notification-lesson'
+  window.mount = (site, url) => {
+    const guest = Object.assign(document.createElement('div'), {getURL:()=>url, executeJavaScript:window.inspect})
+    document.body.append(guest)
+    window.moved = () => guest.dispatchEvent(new Event('did-start-navigation'))
+    createRoot(document.querySelector('main')).render(
+      <NotificationLesson guest={guest} site={site} home="https://draft.invalid/" worker="desktop"
+        api={window.api} acquire={()=>window.api("acquire")} release={()=>window.api("release")}
+        back={()=>{window.finished=true}}/>)
+  }
+`)
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+let service
+try {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const rejected = []
+  await context.route('**/*', route => {
+    const target = route.request().url()
+    if (![url, 'https://panel.invalid/'].includes(target) || route.request().method() !== 'GET') {
+      rejected.push(target)
+      return route.abort()
+    }
+    const page = target === url
+      ? '<nav><a href="/profile/demo-author">我的主页</a></nav>' +
+        '<main>' + (heading ? '<h2 id="comments">评论与回复</h2><ol aria-labelledby="comments">' : '<ol aria-label="收到的评论">') +
+        '<li data-comment-id="c-104"><p>请介绍春茶 🍃</p></li>' +
+        '<li data-comment-id="c-105"><p>秋天采的呢？</p></li></ol></main>'
+      : '<main></main>'
+    return route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<!doctype html>' + page })
+  })
+  const guest = await context.newPage()
+  const panel = await context.newPage()
+  service = await lessonService(null, { origin }, { comments: true })
+  const { site } = await service.send({ handshake: true })
+  const calls = []
+  const api = (draftLesson, body) => service.send({ draftLesson, body })
+  await panel.exposeFunction('inspect', script => guest.evaluate(script))
+  await panel.exposeFunction('api', (route, body) => {
+    const raw = JSON.stringify(body || {})
+    assert.doesNotMatch(raw, /talk|updates|draft.invalid|demo-author/)
+    if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
+    calls.push(body?.action || route)
+    return api(route, body)
+  })
+
+  await panel.goto('https://panel.invalid/')
+  await panel.addScriptTag({ content: bundle })
+  await panel.evaluate(args => window.mount(...args), [site, url])
+  const click = name => panel.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
+  const inspect = () => click('接管并识别评论列表')
+  const seen = () => guest.evaluate(() => window.reads)
+  const received = () => calls.filter(action => action === 'receive').length
+  async function open() {
+    await panel.evaluate(() => window.moved())
+    await guest.goto(url)
+    await guest.evaluate(() => {
+      window.reads = 0
+      for (const node of document.querySelectorAll('p')) {
+        for (const key of ['innerText', 'textContent']) {
+          const proto = key === 'innerText' ? HTMLElement.prototype : Node.prototype
+          const getter = Object.getOwnPropertyDescriptor(proto, key).get
+          Object.defineProperty(node, key, { get() { window.reads++;return getter.call(this) } })
+        }
+      }
+    })
+    await inspect()
+  }
+
+  await open()
+  await click('确认列表示范')
+  await expect(panel.getByRole('status')).toContainText('每次打开只计一次')
+  assert.equal(await seen(), 0)
+  for (let pass = 1; pass <= 2; pass++) {
+    await open()
+    await click('验证本页列表')
+    await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
+    assert.equal(await seen(), 0)
+  }
+  await click('预览本页评论')
+  await expect(panel.getByRole('alert')).toBeVisible()
+  assert.equal(await seen(), 0)
+  assert.deepEqual(await api('inbox'), [])
+  await api('enableComments')
+  const preview = async () => {
+    await inspect()
+    await click('预览本页评论')
+    await expect(panel.getByRole('dialog')).toContainText('请介绍春茶 🍃')
+  }
+  await preview()
+  await click('取消')
+  await expect(panel.getByRole('dialog')).toHaveCount(0)
+  await preview()
+  await guest.evaluate(() => { document.querySelector('p').firstChild.nodeValue = '临时修改' })
+  await click('确认接收 2 条')
+  await expect(panel.getByRole('alert')).toContainText('已变化')
+  assert.equal(received(), 0)
+  await guest.evaluate(() => { document.querySelector('p').firstChild.nodeValue = '请介绍春茶 🍃' })
+  await preview()
+  await panel.evaluate(() => window.moved())
+  await expect(panel.getByRole('dialog')).toHaveCount(0)
+  assert.deepEqual(await api('inbox'), [])
+  for (const count of [2, 0]) {
+    await preview()
+    await click('确认接收 2 条')
+    await expect(panel.getByRole('status')).toContainText('新增 ' + count + ' 条')
+  }
+  assert.equal(received(), 2)
+  assert.deepEqual((await api('inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
+  await guest.evaluate(() => {
+    for (const row of document.querySelectorAll('li')) {
+      row.dataset.notificationId = row.dataset.commentId
+      delete row.dataset.commentId
+    }
+  })
+  await inspect()
+  await click('确认列表变化并冻结')
+  await click('用本页重新示范')
+  await click('回退列表规则')
+  await click('恢复并重新验证')
+  await expect(panel.getByText(/版本 3/)).toContainText('已验证 0/2 次')
+  await expect(panel.getByText('预览本页评论')).toHaveCount(0)
+  await click('结束接管')
+  await panel.waitForFunction(() => window.finished)
+  assert.equal(guest.url(), url)
+  assert.deepEqual(rejected, [])
+  console.log(heading ? 'Linked heading.' : 'Aria label.', 'Comment list verified. No body reads before opt-in. Reviewed manual inbox, drift, rollback and duplicates checked.')
+} finally {
+  await browser.close()
+  await service?.close()
+}

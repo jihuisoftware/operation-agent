@@ -152,6 +152,16 @@ def web_check(body: dict):
 @router.post('/worker/draft-lesson')
 def draft_lesson(body: dict, business_id: str, topic_id: str):
     from ..web_draft_lessons import handle
+    return _lesson(handle, body, business_id, topic_id)
+
+
+@router.post('/worker/notification-lesson')
+def notification_lesson(body: dict, business_id: str, topic_id: str):
+    from ..web_notification_lessons import handle
+    return _lesson(handle, body, business_id, topic_id)
+
+
+def _lesson(handle, body, business_id, topic_id):
     store = Store()
     if (store.scope["business_id"], store.scope["id"]) != (business_id, topic_id):
         raise HTTPException(400, "请选择教学所属的业务和主题")

@@ -200,6 +200,11 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [引用历史迁移](../../tests/plugins/test_operations_portable_citations.py)在两个独立配置中连续恢复，核对原引用及补读后的正文。历史未带走无关记录、旧提取内容或私有旧版。配图重新授权后才能更新引用。移除历史、修改当前正文或降低格式号，即使重算外层摘要也会被拒绝。[旧插件回退](../../evals/operations_platforms/citation-rollback.py)在独立进程用 `01ae8f3316` 恢复普通备份并拒绝格式 7。未在第二台实体电脑验证。
 
+## 自定义网站的评论通知教学
+
+- [服务端回归](../../tests/plugins/test_operations_web_notification_lessons.py)检查先示范再独立验证两次、冻结与回退、账号和主题切回、取消后重新勾选、暂停、关闭接收评论、正文替换、旧确认重放、重复入库、业务导出后在独立目录恢复。未产生写许可或外发动作。
+- [结构回归](../../apps/desktop/src/plugins/operations/web-automation/notification-list.test.ts)覆盖可见列表标签、标题关联、隐藏内容、多义列表、私信标记、异常编号及敏感文本。[离线 Chrome](../../evals/operations_platforms/notification-lesson.mjs)将实际面板、网页脚本、临时业务库连通。选择前不读正文，确认前不传正文，重复接收仅保留两条人工消息。尚未使用真实站点验证，不代表支持任意列表、私信或自动回复。
+
 ## 手动网站的空白草稿字段
 
 - [入口查找](../../apps/desktop/src/plugins/operations/web-automation/draft-entries.test.tsx)验证同站、用途和登录身份，排除外站、私有、重复和异常结果。四种离线 Chrome 组合均从首页查找两个合规入口，先改变地址确认旧选择失效，再标出选定入口，不触发点击或导航。完成示范与验证后回到首页，只有匹配的入口显示「路径已验证」。

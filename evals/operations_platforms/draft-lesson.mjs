@@ -1,8 +1,7 @@
 /** Offline interaction between the real draft panel, guest reader and private topic API. */
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
-import { build } from 'esbuild'
+import { panelBundle } from './lesson-host.mjs'
 import { manuscript, publicReader } from './draft-observation.mjs'
 import { lessonService } from './search-service.mjs'
 
@@ -15,12 +14,7 @@ const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
   ? '<div role="textbox" aria-multiline="true" aria-label="文章正文" contenteditable="plaintext-only" style="white-space:pre-wrap;min-height:5em"></div>'
   : '<textarea name="body" placeholder="正文"></textarea>'
-const resolveDir = fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/web-automation/', import.meta.url))
-const bundle = await build({
-  stdin: {
-    loader: 'tsx',
-    resolveDir,
-    contents: `
+const bundle = await panelBundle(`
     import {createRoot} from 'react-dom/client'
     import {DraftLesson} from './draft-lesson'
     import {WebCandidate} from '../training/web-candidate'
@@ -50,35 +44,7 @@ const bundle = await build({
         worker="desktop" api={window.api} acquire={()=>window.api("acquire")} release={()=>window.api("release")}
         back={()=>{window.finished=true}}/>)
     }
-  `
-  },
-  bundle: true,
-  write: false,
-  minify: true,
-  jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"' },
-  plugins: [
-    {
-      name: 'offline-buttons',
-      setup(builder) {
-        builder.onResolve({ filter: /^@hermes\/plugin-sdk$/ }, () => ({ path: 'host', namespace: 'local' }))
-        builder.onLoad({ filter: /.*/, namespace: 'local' }, () => ({
-          resolveDir,
-          loader: 'tsx',
-          contents: `
-      export const Button='button'
-      export const DialogContent='div', DialogDescription='p', DialogTitle='h2', DialogHeader='header', DialogFooter='footer'
-      export const Dialog=({children})=><section role="dialog">{children}</section>
-      export const Checkbox=({checked,onCheckedChange})=><input type="checkbox" checked={checked} onChange={e=>onCheckedChange(e.target.checked)}/>
-      export function ConfirmDialog({onConfirm,confirmLabel,children,onClose}) {
-        return <section role="dialog">{children}<button onClick={onConfirm}>{confirmLabel}</button><button onClick={onClose}>取消</button></section>
-      }
-    `
-        }))
-      }
-    }
-  ]
-})
+  `)
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 let service
@@ -130,7 +96,7 @@ try {
     return service.send({ draftLesson: route, body })
   })
   await panel.goto('https://panel.invalid/')
-  await panel.addScriptTag({ content: bundle.outputFiles[0].text })
+  await panel.addScriptTag({ content: bundle })
   await panel.evaluate(id => window.openPanel(id), site)
   const click = name => panel.getByRole('button', { name, exact: true }).click({ timeout: 8000 })
   const check = () => click('接管并识别空白草稿页')
@@ -237,7 +203,7 @@ try {
     const desk = await context.newPage()
     await desk.exposeFunction('workbook', body => service.send({draftLesson:'workbook',body}))
     await desk.goto('https://panel.invalid/')
-    await desk.addScriptTag({content:bundle.outputFiles[0].text})
+    await desk.addScriptTag({content:bundle})
     await desk.evaluate(workbook => window.trainingPanel(workbook), pasted)
     const button = name => desk.getByRole('button', {name,exact:true})
     const choose = async () => {

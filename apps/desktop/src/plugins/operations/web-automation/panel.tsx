@@ -10,6 +10,7 @@ import { type Goal, observe, parse, perform } from './assistant'
 import type { Candidate } from './controls'
 import { DraftLesson } from './draft-lesson'
 import { guardedScreenshot } from './fallback'
+import { NotificationLesson } from './notification-lesson'
 import { Experience } from './report'
 import { digest, inspect } from './surface'
 
@@ -66,7 +67,8 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
   const [error, setError] = useState('')
   const [links, setLinks] = useState<Candidate[]>([])
   const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState(false)
+  const [lesson, setLesson] = useState<'draft' | 'notification'>()
+  const Lesson = lesson === 'notification' ? NotificationLesson : DraftLesson
   const request = useValue($assistantRequest)
   useEffect(() => {
     if (request?.platform === site && sameLoginOwner(request.owner, owner)) {
@@ -359,11 +361,11 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
       >
         {open ? '收起网页助手' : '网页助手 · 探索与学习'}
       </Button>
-      {open && draft && <div className="max-h-72 overflow-auto px-3 pb-3">
-        <DraftLesson acquire={acquire} api={api} back={() => setDraft(false)} guest={guest}
+      {open && lesson && <div className="max-h-72 overflow-auto px-3 pb-3">
+        <Lesson acquire={acquire} api={api} back={() => setLesson(undefined)} guest={guest}
           home={home} release={release} site={site} worker={worker} />
       </div>}
-      {open && !draft && (
+      {open && !lesson && (
         <div className="max-h-72 space-y-2 overflow-auto px-3 pb-3">
           <p className="text-muted-foreground">
             普通模式使用本地控件。混合模式会复用经验，必要时将目标文字或精简栏目名交给模型。不会发布或发送。
@@ -408,12 +410,14 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
             ))}
           </div>
           <div className="flex flex-wrap gap-2">
-            {site.startsWith('manual-') && <Button disabled={busy} onClick={() => {
-              setPlan(null)
-              setVisual(false)
-              setLinks([])
-              setDraft(true)
-            }} size="sm" variant="outline">学习草稿字段</Button>}
+            {site.startsWith('manual-') && (['draft', 'notification'] as const).map(type => (
+              <Button disabled={busy} key={type} onClick={() => {
+                setPlan(null)
+                setVisual(false)
+                setLinks([])
+                setLesson(type)
+              }} size="sm" variant="outline">{type === 'draft' ? '学习草稿字段' : '学习评论通知'}</Button>
+            ))}
             {busy ? (
               <Button onClick={stop} size="sm">
                 停止

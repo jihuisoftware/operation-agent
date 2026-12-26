@@ -2,7 +2,7 @@
 import json
 import re
 
-from .. import login_status, manual_platforms, web_draft_checks, web_draft_lessons
+from .. import login_status, manual_platforms, web_draft_checks, web_lessons
 from ..operator_targets import account_identity
 from ..session_authority import revision
 from ..web_automation import digest
@@ -40,7 +40,7 @@ def target(store, db, platform):
     if not account:
         raise DraftConflict(STALE)
     owner = (scope["id"], slot, platform, digest(account))
-    row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_draft_lessons.KEY, owner).fetchone()
+    row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_lessons.KEY, owner).fetchone()
     lesson = json.loads(row[0]) if row else {}
     rule = lesson.get("rule", {})
     verified = bool(rule and lesson.get("passes") == 2 and not lesson.get("blocked"))

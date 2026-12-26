@@ -35,12 +35,14 @@ const fixture = [
   '    policy.update(work_start="00:00",work_end="23:59",timezone="UTC" if datetime.now(UTC).hour<22 else "Asia/Shanghai")',
   'policy["modules"]["research"]=True',
   'policy["modules"]["content"]=True',
+  'if sys.argv[2]=="comments":',
+  '    policy["modules"]["dm"]=True',
   'store.configure(policy,version)',
   'if sys.argv[1]=="https://draft.invalid" and sys.argv[2]=="training":',
   '    from plugins.operations.dashboard import training_api',
   '    app.include_router(training_api.router,dependencies=[Depends(workspace_api.scope_dependency)])',
   '    store.put("source",dict(title="泡茶记录",text="春季泡茶时先温杯，再核对水温和时间。",visibility="public"),"tea")',
-  'elif sys.argv[1]=="https://draft.invalid":',
+  'elif sys.argv[1]=="https://draft.invalid" and sys.argv[2]=="ordinary":',
   '    store.put("content",dict(title="茶🍵",body="春天的茶，先温杯再冲泡。用同一把壶记录水温和冲泡时长。",source_ids=[],authorship=dict(kind="human_original",declared=True)))',
   '    store.put("content",dict(title="私有内容",body="仅供自己查看",visibility="private"))',
   'params=dict(business_id=s["business_id"], topic_id=s["id"])',
@@ -65,7 +67,15 @@ const fixture = [
   '        if "draftLesson" in data and sys.argv[1]=="https://draft.invalid":',
   '            store.claim("desktop",busy=True)',
   '            route=data["draftLesson"]',
-  '            if route=="workbook" and sys.argv[2]=="training":',
+  '            if route=="enableComments" and sys.argv[2]=="comments":',
+  '                workspace_api.save_pull_platforms({"platforms":[page["id"]]})',
+  '                print(json.dumps([200,True]))',
+  '            elif route=="inbox" and sys.argv[2]=="comments":',
+  '                from plugins.operations import messages',
+  '                items=messages.listing(store,account_view=True,platform=page["id"])["items"]',
+  '                assert all(r["kind"]=="reply" and r["state"]=="manual" and r["flow_state"] is None for r in items)',
+  '                print(json.dumps([200,[r["text"] for r in items]]))',
+  '            elif route=="workbook" and sys.argv[2]=="training":',
   '                body=data.get("body")',
   '                if body:',
   '                    assert body["action"] in ("paste","prepare_web","withdraw_web") and body["platform"]==page["id"]',
@@ -91,7 +101,7 @@ const fixture = [
   '            elif route=="/policy":',
   '                print(json.dumps([200,dict(version=store.policy()[0])]))',
   '            else:',
-  '                assert route in ("/worker/web-check","/worker/draft-lesson")',
+  '                assert route in ("/worker/web-check","/worker/notification-lesson" if sys.argv[2]=="comments" else "/worker/draft-lesson")',
   '                response=client.post(route,params=params,json=data["body"])',
   '                print(json.dumps([response.status_code,response.json()]))',
   '            continue',
@@ -178,10 +188,10 @@ const fixture = [
   '    assert not db.execute("SELECT 1 FROM account_leases").fetchone()'
 ].join('\n')
 
-export async function lessonService(reader, page, { training = false } = {}) {
+export async function lessonService(reader, page, { training = false, comments = false } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'ops-lessons-'))
   const child = spawn(process.env.HERMES_PYTHON || process.env.__HERMES_TEST_PYTHON || 'python3',
-    ['-u', '-c', fixture, page.origin, training ? 'training' : 'ordinary'], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    ['-u', '-c', fixture, page.origin, comments ? 'comments' : training ? 'training' : 'ordinary'], { cwd: fileURLToPath(new URL('../../', import.meta.url)),
       env: { PATH: process.env.PATH, HOME: home, HERMES_HOME: home, HERMES_RUNTIME_DIR: home, PYTHONDONTWRITEBYTECODE: '1' },
       stdio: ['pipe', 'pipe', 'inherit'], timeout: page.origin === 'https://timer.example' ? 330000 : 90000 })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()

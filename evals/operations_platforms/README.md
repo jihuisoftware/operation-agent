@@ -310,6 +310,17 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 
 脚本从本地 Git 归档取出 `01ae8f3316` 的运营插件，在临时目录分别运行原业务、新旧客户端。旧版必须能恢复普通备份且拒绝含引用历史的备份，新版恢复后需保留旧正文和核对入口。无需切换工作分支，不连接真实平台。
 
+## 手动网站评论通知教学
+
+准备项目测试环境、桌面依赖和本机 Chrome，在已激活的仓库根目录运行
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --heading
+```
+
+两组分别使用列表标签和关联标题。脚本拦截网络，用合成网页、实际桌面组件及独立的临时业务目录检查未勾选时零正文读取、预览取消、改文拦截、换页清空、手工接收、重复跳过、冻结和恢复。断言没有命令、写许可、模型费用事件或额外网页请求。
+
 ## 手动网站空白草稿教学
 
 激活项目环境并准备测试环境和 Chrome 后，从仓库根目录运行

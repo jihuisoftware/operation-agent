@@ -34,9 +34,6 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
     if platform != "xiaohongshu":
         kind = platform + ":" + kind
     initialize(store)
-    from .run_scope import annotate
-
-    accepted = []
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if notification_check is not None:
@@ -56,65 +53,87 @@ def read_items(store, kind, account, items, *, auto, day, platform="xiaohongshu"
             from .reply_variants import resolve
 
             items = resolve(db, table(store), slot, account, items)
-        for item in items:
-            target = item.get("id")
-            if (
-                not isinstance(target, str)
-                or not target.strip()
-                or (kind == "dm" and item.get("inbound") is not True)
-                or (kind == "follow" and item.get("follows_me") is not True)
-            ):
+        accepted, _ = _record_items(store, db, slot, account, kind, items, auto, day)
+        return accepted
+
+
+def record_reviewed_comments(store, db, site, account, items, day):
+    """The held-page caller validates the review inside this same write transaction."""
+    slot = slot_for(store, db)
+    _notification_identity(db, site, slot, account)
+    kind = site + ":reply"
+    # A later preview can never overwrite evidence for an already claimed message.
+    _, added = _record_items(store, db, slot, account, kind, items, False, day, new_only=True)
+    return {"added": added, "skipped": len(items) - added}
+
+
+def _record_items(store, db, slot, account, kind, items, auto, day, *, new_only=False):
+    from .run_scope import annotate
+
+    accepted = []
+    added = 0
+    for item in items:
+        target = item.get("id")
+        if (
+            not isinstance(target, str)
+            or not target.strip()
+            or (kind == "dm" and item.get("inbound") is not True)
+            or (kind == "follow" and item.get("follows_me") is not True)
+        ):
+            continue
+        ident = message_id(slot, account, kind, target)
+        if store.workspace:
+            claim = db.execute(
+                "SELECT topic_id FROM directory.account_claims WHERE account_id=? AND kind=? AND target=?",
+                (slot, kind, target),
+            ).fetchone()
+            if claim and claim[0] != owner(store):
                 continue
-            ident = message_id(slot, account, kind, target)
-            if store.workspace:
-                claim = db.execute(
-                    "SELECT topic_id FROM directory.account_claims WHERE account_id=? AND kind=? AND target=?",
-                    (slot, kind, target),
-                ).fetchone()
-                if claim and claim[0] != owner(store):
-                    continue
-            stamp = now_iso()
+        stamp = now_iso()
+        inserted = db.execute(
+            f"INSERT OR IGNORE INTO {table(store)}(id,slot,account,kind,target,topic,status,item,created,updated) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                ident,
+                slot,
+                account,
+                kind,
+                target,
+                owner(store),
+                "auto",
+                json.dumps(annotate(store, {**item, "day": day})),
+                stamp,
+                stamp,
+            ),
+        )
+        if new_only and not inserted.rowcount:
+            continue
+        added += inserted.rowcount
+        row = db.execute(f"SELECT topic,status,item FROM {table(store)} WHERE id=?", (ident,)).fetchone()
+        shared_inbox.web(store, db, kind, ident, item, row["topic"])
+        if row["topic"] != owner(store):
+            continue
+        if kind == "dm" and json.loads(row["item"]).get("thread_id") != item.get("thread_id"):
+            raise Conflict("私信标识对应多个会话，请在平台处理")
+        if store.workspace:
             db.execute(
-                f"INSERT OR IGNORE INTO {table(store)}(id,slot,account,kind,target,topic,status,item,created,updated) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (
-                    ident,
-                    slot,
-                    account,
-                    kind,
-                    target,
-                    owner(store),
-                    "auto",
-                    json.dumps(annotate(store, {**item, "day": day})),
-                    stamp,
-                    stamp,
-                ),
+                "INSERT OR IGNORE INTO directory.account_claims VALUES(?,?,?,?,'')",
+                (slot, kind, target, owner(store)),
             )
-            row = db.execute(f"SELECT topic,status,item FROM {table(store)} WHERE id=?", (ident,)).fetchone()
-            shared_inbox.web(store, db, kind, ident, item, row["topic"])
-            if row["topic"] != owner(store):
-                continue
-            if kind == "dm" and json.loads(row["item"]).get("thread_id") != item.get("thread_id"):
-                raise Conflict("私信标识对应多个会话，请在平台处理")
-            if store.workspace:
-                db.execute(
-                    "INSERT OR IGNORE INTO directory.account_claims VALUES(?,?,?,?,'')",
-                    (slot, kind, target, owner(store)),
-                )
-            if kind == "follow" and item.get("already_following") and row["status"] in ("auto","manual","working"):
-                db.execute(f"UPDATE {table(store)} SET status='followed',reason='平台已显示关注关系',revision=revision+1,updated=? WHERE id=?", (stamp, ident))
-            elif row["status"] == "auto":
-                if not auto:
-                    divert(store, db, ident, "仅接收消息，等待人工处理")
-                else:
-                    accepted.append(item)
-            payload = {**json.loads(row["item"]), **item}
-            if json.loads(row["item"]) != payload:
-                db.execute(
-                    f"UPDATE {table(store)} SET item=?,updated=?,revision=revision+1 WHERE id=?",
-                    (json.dumps(payload), stamp, ident),
-                )
-    return accepted
+        if kind == "follow" and item.get("already_following") and row["status"] in ("auto","manual","working"):
+            db.execute(f"UPDATE {table(store)} SET status='followed',reason='平台已显示关注关系',revision=revision+1,updated=? WHERE id=?", (stamp, ident))
+        elif row["status"] == "auto":
+            if not auto:
+                divert(store, db, ident, "仅接收消息，等待人工处理")
+            else:
+                accepted.append(item)
+        payload = {**json.loads(row["item"]), **item}
+        if json.loads(row["item"]) != payload:
+            db.execute(
+                f"UPDATE {table(store)} SET item=?,updated=?,revision=revision+1 WHERE id=?",
+                (json.dumps(payload), stamp, ident),
+            )
+    return accepted, added
 
 
 def pending(store, account, kind, *, auto):
@@ -223,13 +242,18 @@ def _verify_platform(store, db, platform, slot, account, version, auto):
     _notification_identity(db, platform, slot, account)
 
 
-def _notification_identity(db, platform, slot, account):
+def check_notification_identity(db, platform, slot, account):
     key = f"notification-identity:{platform}:{slot}"
     if platform != "zhihu":
         previous = db.execute("SELECT data FROM directory.preferences WHERE id=?", (key,)).fetchone()
         if previous and previous[0] != account:
             label = "微博" if platform == "weibo" else "平台"
             raise ValueError(label + "登录账号与当前业务上次收件账号不一致，请切回原账号")
+    return key
+
+
+def _notification_identity(db, platform, slot, account):
+    key = check_notification_identity(db, platform, slot, account)
     db.execute("INSERT OR REPLACE INTO directory.preferences VALUES (?,?)", (key, account))
 
 

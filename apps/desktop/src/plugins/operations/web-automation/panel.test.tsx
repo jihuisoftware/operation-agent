@@ -58,7 +58,10 @@ it.each([
   expect(api.mock.calls.map(([path]) => path)).toEqual(['/policy','/worker/web-check'])
 })
 
-it('只在手动平台主动选择草稿教学时检查兼容性，旧后台不检查字段或调用模型', async () => {
+it.each([
+  ['学习草稿字段', '接管并识别空白草稿页', '草稿教学'],
+  ['学习评论通知', '接管并识别评论列表', '评论教学']
+])('只在手动平台主动选择%s时检查兼容性，旧后台不读取页面或调用模型', async (lesson, inspect, feature) => {
   const owner = { profile: 'one', connectionId: 'local', account_id: 'slot' }
   const selected = { business_id: 'biz', topic_id: 'current' }
   const catalog = { current_business_id: 'biz', businesses: [{ id: 'biz', account: 'slot' }] } as WorkspaceCatalog
@@ -75,17 +78,17 @@ it('只在手动平台主动选择草稿教学时检查兼容性，旧后台不�
 
   const view = render(<WebAssistant {...props} site="zhihu" />)
   fireEvent.click(screen.getByText('网页助手 · 探索与学习'))
-  expect(screen.queryByText('学习草稿字段')).toBeNull()
+  expect(screen.queryByText(lesson)).toBeNull()
   view.rerender(<WebAssistant {...props} site={'manual-' + 'a'.repeat(32)} />)
   fireEvent.click(screen.getByText('网页助手 · 探索与学习'))
-  fireEvent.click(screen.getByText('学习草稿字段'))
+  fireEvent.click(screen.getByText(lesson))
   expect(rest).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByText('接管并识别空白草稿页'))
-  await screen.findByText(/请使用支持草稿教学的配套后台/)
+  fireEvent.click(screen.getByText(inspect))
+  await screen.findByText('请使用支持' + feature + '的配套后台')
   expect(rest.mock.calls.map(([path]) => path.split('?')[0])).toEqual(['/policy','/worker/web-check'])
   expect(guest.executeJavaScript).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', {name:'结束接管'}))
-  await screen.findByText('学习草稿字段')
+  await screen.findByText(lesson)
   expect(props.release).toHaveBeenCalledOnce()
 })
 

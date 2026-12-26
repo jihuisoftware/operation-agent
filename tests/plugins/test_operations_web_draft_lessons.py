@@ -1,4 +1,5 @@
 """A foreground demonstration is structural evidence, never a grant to fill or submit."""
+from contextlib import contextmanager
 import hashlib
 import json
 from zipfile import ZipFile
@@ -15,13 +16,19 @@ OTHER = dict(path="/articles/new", title="headline", body="content", order="body
 
 @pytest.fixture
 def lesson(tmp_path, monkeypatch):
+    with held_lesson(tmp_path, monkeypatch, "draft-lesson", RULE, research=True, content=True) as ctx:
+        yield ctx
+
+
+@contextmanager
+def held_lesson(tmp_path, monkeypatch, endpoint, shape, **modules):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("{}")
     from hermes_cli import web_server
     directory = Workspaces()
     store = directory.store()
     version, policy = store.policy()
-    policy["modules"].update(research=True, content=True)
+    policy["modules"].update(modules)
     store.configure(dict(policy, enabled=True, topic="茶", goal="整理资料"), version)
     slot = store.scope["account"]
     owner = dict(business_id=store.scope["business_id"], account_id=slot)
@@ -34,12 +41,12 @@ def lesson(tmp_path, monkeypatch):
     binding = dict(site=site, worker="desk", version=store.policy()[0], local=True)
     generation = web_automation.manual_context(store, binding, local=True)["generation"]
     scope = dict(business_id=owner["business_id"], topic_id=store.scope["id"])
-    path = "/api/plugins/operations/worker/draft-lesson"
+    path = "/api/plugins/operations/worker/" + endpoint
     with TestClient(web_server.app) as client:
         assert client.post(path, params=scope, json={}).status_code in (401, 403)
         client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
 
-        def call(action="inspect", sample=1, rule=RULE, prior=None, code=200, **extra):
+        def call(action="inspect", sample=1, rule=shape, prior=None, code=200, **extra):
             body = dict(binding, action=action, sample=web_automation.digest(sample) if type(sample) is int else sample, rule=rule,
                         principal=web_automation.digest(login["account_id"]), generation=generation)
             if prior:
