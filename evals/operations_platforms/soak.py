@@ -15,7 +15,7 @@ import time
 
 import psutil
 
-from soak_evidence import check_boundary, Journal, NS, review, WEEK
+from soak_evidence import Journal, NS, review, WEEK
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = Path(__file__).resolve().parent
@@ -47,9 +47,11 @@ def preflight(root):
             bundle.extractall(snapshot, filter="data")
         import plugins
         plugins.__path__.insert(0, str(snapshot / "plugins"))
-    output = subprocess.check_output([sys.executable, str(SUITE / "portable-rollback.py")], cwd=ROOT,
-                                     stderr=subprocess.STDOUT, timeout=150)
-    (root / "rollback.log").write_bytes(output)
+    receipt = root / "rollback.log"
+    with receipt.open("xb") as log:
+        subprocess.run([sys.executable, str(SUITE / "portable-rollback.py")], cwd=ROOT,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=150, check=True)
+    output = receipt.read_bytes()
     return {"revision": revision, "pinned": not dirty, "rollback": hashlib.sha256(output).hexdigest()}
 
 
@@ -62,19 +64,19 @@ def stop(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def drive(workload, journal, target, interval, start):
+def drive(workload, journal, target, interval):
     process = psutil.Process()
     first = None
-    previous = start
     while True:
         begin = time.monotonic_ns()
+        journal.before_tick()
         if shutil.disk_usage(workload.root).free < 1024 ** 3:
+            journal.phase = "storage"
             raise RuntimeError("磁盘可用空间低于 1 GiB")
         sample = workload.tick()
         item = journal.emit("tick", **sample, rss=process.memory_info().rss, cpu_seconds=time.process_time(),
                             work_ms=(time.monotonic_ns() - begin) / 1e6)
-        check_boundary(previous, item, interval)
-        first, previous = first or item, item
+        first = first or item
         elapsed = min(item[k] - first[k] for k in ("monotonic_ns", "wall_ns"))
         if elapsed >= target * NS:
             return
@@ -95,20 +97,20 @@ def execute(root, target, interval):
     signal.signal(signal.SIGTERM, stop)
     with (root / "journal.jsonl").open("xb") as output:
         journal = Journal(output)
-        start = journal.emit("start", schema=1, target=target, interval=interval, pid=os.getpid(), **prepared)
+        journal.emit("start", schema=1, target=target, interval=interval, pid=os.getpid(), **prepared)
         try:
             workload = Workload(root)
             try:
-                drive(workload, journal, target, interval, start)
+                drive(workload, journal, target, interval)
             finally:
                 workload.close()
+            journal.emit("end")
         except KeyboardInterrupt:
             journal.emit("interrupted")
             return 130
         except Exception as exc:
-            journal.emit("failed", reason=type(exc).__name__)
+            journal.emit("failed", reason=type(exc).__name__, phase=journal.phase)
             raise
-        journal.emit("end")
     result = review(root)
     (root / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result), flush=True)

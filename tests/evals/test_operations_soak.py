@@ -113,3 +113,54 @@ def test_damaged_log_and_two_short_processes_cannot_be_combined(tmp_path):
 def test_latency_does_not_report_percentiles_from_short_runs():
     assert "p95" not in latency(list(range(7)))
     assert latency(list(range(100, 0, -1)))["p95"] == 95
+
+
+def test_legacy_failure_keeps_clock_evidence_even_if_temporary_receipt_was_removed(tmp_path, monkeypatch):
+    from evals.operations_platforms import soak_evidence as evidence
+    from types import SimpleNamespace
+
+    wall = iter([100 * NS, 136 * NS])
+    steady = iter([10 * NS, 20 * NS])
+    monkeypatch.setattr(evidence, "time", SimpleNamespace(time_ns=lambda: next(wall), monotonic_ns=lambda: next(steady)))
+    with (tmp_path / "journal.jsonl").open("xb") as output:
+        start(output, tmp_path).emit("failed", reason="RuntimeError")
+    (tmp_path / "rollback.log").unlink()
+    result = review(tmp_path)
+    assert result["state"] == "failed" and not result["eligible_for_week_review"]
+    assert result["reads"] == 0 and result["elapsed_seconds"] == 0
+    assert result["failure"]["wall_seconds"] == 36 and result["failure"]["steady_seconds"] == 10
+    assert result["failure"]["boundary"] == "休眠或系统时钟跳变"
+    assert result["failure"]["rollback"] == "missing"
+    (tmp_path / "rollback.log").write_bytes(b"different")
+    with pytest.raises(ValueError, match="回滚"):
+        review(tmp_path)
+
+
+@pytest.mark.parametrize("phase", ["before_tick", "tick", "end"])
+def test_clock_change_stops_before_work_and_never_writes_a_partial_tick(tmp_path, monkeypatch, phase):
+    from evals.operations_platforms import soak_evidence as evidence
+    from types import SimpleNamespace
+
+    wall = iter([100 * NS, 136 * NS, 137 * NS])
+    steady = iter([10 * NS, 20 * NS, 21 * NS])
+    monkeypatch.setattr(evidence, "time", SimpleNamespace(time_ns=lambda: next(wall), monotonic_ns=lambda: next(steady)))
+    with (tmp_path / "journal.jsonl").open("xb") as output:
+        journal = start(output, tmp_path)
+        with pytest.raises(ValueError, match="休眠"):
+            if phase == "before_tick":
+                journal.before_tick()
+            else:
+                journal.emit(phase)
+        journal.emit("failed", reason="ValueError", phase=journal.phase)
+    result = review(tmp_path)
+    assert result["failure"]["phase"] == phase
+    assert result["failure"]["rollback"] == "verified" and result["reads"] == 0
+    assert not result["eligible_for_week_review"]
+
+
+def test_missing_receipt_cannot_be_used_for_a_normal_run(tmp_path):
+    with (tmp_path / "journal.jsonl").open("xb") as output:
+        start(output, tmp_path).emit("end")
+    (tmp_path / "rollback.log").unlink()
+    with pytest.raises(ValueError, match="缺少回滚记录"):
+        review(tmp_path)

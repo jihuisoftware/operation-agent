@@ -121,29 +121,37 @@ def phone_history(root, env):
     print("v6 recovery: interrupted restore retried, v1 and v5 readers refused, 2 assignments, 1 late result, 1 pending")
 
 
-def exercise(root, *, layout=False):
+def exercise(root, *, drift=None):
     sys.path.insert(0, str(ROOT))
     os.environ.update(HOME=str(root), HERMES_HOME=str(root / "isolated"), HERMES_RUNTIME_DIR=str(root / "runtime"))
     from plugins.operations import portable, portable_effects
     from plugins.operations.workspaces import Workspaces
     from tests.plugins.test_operations_principal_ledger import setup, DAY
     from tests.plugins.test_operations import action
+    from tests.plugins.test_operations_publication_independence import manuscript
 
     from plugins.operations.execution import layout_holds
     from tests.plugins.test_operations_write_attempts import grant, poll
 
+    layout = drift in ("publish", "legacy_comment")
+    kind = "publish" if drift == "publish" else "comment"
     expected = 2 if layout else 1
     env = {key: os.environ[key] for key in ("PATH", "HOME", "HERMES_HOME", "HERMES_RUNTIME_DIR")}
     env.update(PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
     store = setup(Workspaces(root / "source"))
     business = store.scope["business_id"]
     store.workspace.create("第二主题", business=business)
-    store.reserve_action(action(), 1, DAY)
-    if layout:
+    proposal = manuscript("original") if kind == "publish" else action()
+    action_id = store.reserve_action(proposal, 1, DAY)
+    if drift:
         command = poll(store)["command"]
-        grant(store, command, comment_baseline={"target": action()["target"], "ids": []})
-        store.acknowledge(command["id"], "web", {"state": "unknown", "error_code": "COMMENT_LAYOUT_CHANGED",
+        fields = {} if kind == "publish" else {"comment_baseline": {"target": proposal["target"], "ids": []}}
+        grant(store, command, **fields)
+        store.acknowledge(command["id"], "web", {"state": "unknown", "error_code": layout_holds.DRIFT[kind],
                           "submitted": True, "dispatch_state": "submission_started"}, write_attempt=command["write_attempt"])
+        if drift == "legacy_comment":
+            # A legacy hold without a command binding cannot be scoped to one note.
+            store.put("block", {"kind": kind, "action_id": action_id, "version": 1, "error_code": layout_holds.DRIFT[kind]})
     else:
         assert store.claim("web")
     result = portable.export_business(store.workspace, business, root / "migration.zip")
@@ -157,22 +165,30 @@ def exercise(root, *, layout=False):
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     restored = reopened.store(business, store.scope["id"])
     assert restored.scope["paused"] and not restored.claim("web")
+    request = dict(business=business, epoch=reopened.catalog()["run_epoch"])
+    entries = portable_effects.review(reopened, dict(request, action="list"))["items"]
+    if drift == "comment":
+        original, = entries
+        assert original["operation"] == "comment" and original["state"] == "pending"
+        assert not restored.blocked("comment", 1)
+        with restored.connection() as db:
+            assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
+        print("Comment held for result review only, no global layout freeze, no command or permit.")
+        return
     if layout:
-        assert restored.blocked("comment", 1)
-        request = dict(business=business, epoch=reopened.catalog()["run_epoch"])
-        entries = portable_effects.review(reopened, dict(request, action="list"))["items"]
-        original, = [r for r in entries if r["operation"] == "comment"]
-        check, = [r for r in entries if r["operation"] == "comment_layout"]
+        assert restored.blocked(kind, 1)
+        original, = [r for r in entries if r["operation"] == kind]
+        check, = [r for r in entries if r["operation"] == kind + "_layout"]
         assert check["awaiting_result"] and not check["review"]
         reviewed = portable_effects.review(reopened, dict(request, action="resolve", id=original["id"], outcome="applied"))
-        assert restored.blocked("comment", 1)
-        check, = [r for r in reviewed["items"] if r["operation"] == "comment_layout"]
+        assert restored.blocked(kind, 1)
+        check, = [r for r in reviewed["items"] if r["operation"] == kind + "_layout"]
         result = portable_effects.review(reopened, dict(request, action="review_layout", id=check["id"], review=check["review"]))
         assert result["counts"] == {"reviewed": 1, "applied": 1}
         with restored.connection() as db:
-            assert not layout_holds.summary(db, "comment")
+            assert not layout_holds.summary(db, kind)
             assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
-        print("v3 recovery: both legacy readers refused the archive and directory. Separate reviews, zero commands or grants.")
+        print("v3 recovery:", drift, "both legacy readers refused the archive and directory. Separate reviews, zero commands or grants.")
         return
     print("Abrupt exit after first link: no partial business, retry installed two paused topics.")
     print("v0.3.0 opened an ordinary directory, refused the protected directory and archive.")
@@ -182,8 +198,9 @@ def exercise(root, *, layout=False):
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="operations-rollback-") as temp:
         exercise(Path(temp))
-    with TemporaryDirectory(prefix="operations-rollback-") as temp:
-        exercise(Path(temp), layout=True)
+    for kind in ("comment", "publish", "legacy_comment"):
+        with TemporaryDirectory(prefix="operations-rollback-") as temp:
+            exercise(Path(temp), drift=kind)
     with TemporaryDirectory(prefix="operations-rollback-") as temp:
         root = Path(temp).resolve()
         os.environ.update(HOME=str(root), HERMES_HOME=str(root / "isolated"), HERMES_RUNTIME_DIR=str(root / "runtime"))

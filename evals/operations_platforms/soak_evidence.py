@@ -25,16 +25,30 @@ class Journal:
         self.run = uuid4().hex
         self.sequence = 0
         self.previous = ""
+        self.phase = "setup"
+
+    def before_tick(self):
+        self.phase = "before_tick"
+        sample = {"wall_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
+        check_boundary(self.last, sample, self.interval)
+        self.phase = "workload"
 
     def emit(self, kind, **data):
         record = dict(data, kind=kind, run=self.run, seq=self.sequence, previous=self.previous,
                       wall_ns=time.time_ns(), monotonic_ns=time.monotonic_ns())
+        if kind == "start":
+            self.interval = data["interval"]
+        elif kind in ("tick", "end"):
+            # A sleep during work must not turn an invalid sample into a recorded success.
+            self.phase = kind
+            check_boundary(self.last, record, self.interval)
         line = json.dumps(record, sort_keys=True, allow_nan=False).encode() + b"\n"
         self.output.write(line)
         self.output.flush()
         os.fsync(self.output.fileno())
         self.sequence += 1
         self.previous = hashlib.sha256(line).hexdigest()
+        self.last = record
         return record
 
 
@@ -147,12 +161,27 @@ def _time(event):
     return datetime.fromtimestamp(event["wall_ns"] / NS, UTC).isoformat() if event else None
 
 
+def _failure(previous, event, interval, receipt):
+    detail = {"phase": event.get("phase", "unknown"), "reason": event.get("reason", "unknown"),
+              "rollback": "verified" if receipt else "missing",
+              "wall_seconds": (event["wall_ns"] - previous["wall_ns"]) / NS,
+              "steady_seconds": (event["monotonic_ns"] - previous["monotonic_ns"]) / NS}
+    try:
+        check_boundary(previous, event, interval)
+    except ValueError as exc:
+        detail["boundary"] = str(exc)
+    return detail
+
+
 def review(root):
     stream = records(Path(root) / "journal.jsonl")
     head = next(stream, None)
     check(head and head["kind"] == "start" and head["schema"] == 1, "缺少启动记录")
-    rollback = (Path(root) / "rollback.log").read_bytes()
-    check(rollback and hashlib.sha256(rollback).hexdigest() == head["rollback"], "回滚记录与启动凭据不符")
+    receipt = Path(root) / "rollback.log"
+    present = receipt.is_file()
+    if present:
+        rollback = receipt.read_bytes()
+        check(rollback and hashlib.sha256(rollback).hexdigest() == head["rollback"], "回滚记录与启动凭据不符")
     interval = head["interval"]
     check(1 <= interval <= 30 and 1 <= head["target"] <= WEEK, "无效运行参数")
     first = last = None
@@ -160,10 +189,13 @@ def review(root):
     days, reads, polls, queues = [], {}, [], []
     peak = gap = 0
     state = "incomplete"
+    failure = None
     for event in stream:
         check(state == "incomplete", "终止后出现其他记录")
         if event["kind"] in ("failed", "interrupted"):
             state = event["kind"]
+            if state == "failed":
+                failure = _failure(previous, event, interval, present)
             continue
         gap = max(gap, check_boundary(previous, event, interval))
         previous = event
@@ -178,6 +210,7 @@ def review(root):
         polls.extend(event["poll_ms"])
         queues.append(event["queue_ms"])
         peak = max(peak, event["rss"])
+    check(present or state == "failed", "缺少回滚记录")
     elapsed = min(last[k] - first[k] for k in ("monotonic_ns", "wall_ns")) / NS if first else 0
     result = {"run": head["run"], "revision": head["revision"], "pinned": head["pinned"],
               "first_tick": _time(first), "last_tick": _time(last),
@@ -187,6 +220,8 @@ def review(root):
               "cpu_seconds": last["cpu_seconds"] if last else 0,
               "rss_change_bytes": last["rss"] - first["rss"] if last else 0,
               "eligible_for_week_review": False}
+    if failure:
+        result["failure"] = failure
     if state == "ended":
         check(elapsed >= head["target"], "实测时间不足")
         result["reports"] = reconcile(Path(root), days, reads)
