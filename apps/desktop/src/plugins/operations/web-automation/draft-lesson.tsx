@@ -293,7 +293,7 @@ export function DraftApproval({ preview, rule, pathname, close, approve }: Appro
         <DialogHeader>
           <DialogTitle>仅向当前网页填写一次？</DialogTitle>
           <DialogDescription>
-            网站可能立即自动保存或处理文字。只填写标题和正文，不上传图片，不点击发布。
+            网站可能立即自动保存或处理文字。只填写标题和正文，不上传图片，不点击发布。请留在当前窗口，等待页面重绘后核对结果。
           </DialogDescription>
         </DialogHeader>
         <p className="break-all">
@@ -494,7 +494,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           filling.current = true
           await fillDraft(context, action.approved)
           check()
-          setNotice('已核对两个输入框的文字。未点击提交，网站是否保存请手动检查。')
+          setNotice('已核对两个输入框，页面重绘后标题和正文仍与预览一致。未点击提交，请手动检查网站是否保存。')
         } else {
           const next = await previewDraft(context, action.option)
           check()

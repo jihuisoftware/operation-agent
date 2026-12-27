@@ -9,6 +9,9 @@ const origin = 'https://draft.invalid'
 const plaintext = process.argv.includes('--plaintext')
 const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
+const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
+assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift))
+const outcome = drift ? 'uncertain' : 'filled'
 const draftPath = learned ? '/studio/story-pad' : '/drafts/new'
 const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
@@ -282,13 +285,40 @@ try {
   await click('预览并核对填写')
   await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
   await panel.getByRole('checkbox').check()
+  if (drift) {
+    await guest.evaluate(mode => {
+      const title = document.querySelector('input')
+      const body = document.querySelector('textarea,[contenteditable]')
+      const heading = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      const text = body instanceof HTMLTextAreaElement
+        ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+        : Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')
+      const onFrame = () => {
+        if (!heading.get.call(title)) return requestAnimationFrame(onFrame)
+        setTimeout(() => {
+          if (mode === 'reset') text.set.call(body, '手动接管')
+          if (mode === 'replace') body.replaceWith(body.cloneNode(true))
+          if (mode === 'account') document.querySelector('nav a').href = '/profile/other'
+          if (mode === 'captcha') document.querySelector('main').setAttribute('data-captcha', '')
+          window.changed = mode
+        }, 100)
+      }
+      requestAnimationFrame(onFrame)
+    }, drift)
+  }
   await click('填写一次')
-  await expect(panel.getByText(/已核对两个输入框/)).toBeVisible()
+  if (drift) {
+    await expect(panel.getByRole('alert')).toContainText('填写结果未确认')
+    assert.equal(await guest.evaluate(() => window.changed), drift)
+    assert.equal(calls.includes('record'), false)
+  } else {
+    await expect(panel.getByText(/已核对两个输入框/)).toBeVisible()
+  }
   assert.equal(transfers, 1)
   if (training) {
     const result = await service.send({draftLesson:'workbook'})
-    assert.deepEqual(Object.values(result.website.picks).map(pick => pick.state), ['filled'])
-    console.log('Scoped exercise: private, prepared, withdrawn, prepared again and independently filled. No published manuscript.')
+    assert.deepEqual(Object.values(result.website.picks).map(pick => pick.state), [outcome])
+    console.log('Scoped training exercise:', outcome, 'No published manuscript.')
   }
   await clean()
   assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
@@ -296,19 +326,19 @@ try {
     assert.deepEqual(await guest.evaluate(() => {
       const region = document.querySelector('[contenteditable]')
       return [region.childNodes.length, region.firstChild.nodeType, region.firstChild.nodeValue]
-    }), [1, 3, manuscript])
+    }), [1, 3, drift === 'reset' ? '手动接管' : manuscript])
   } else {
     assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
-      manuscript
+      drift === 'reset' ? '手动接管' : manuscript
     ])
   }
   await open(draftPath)
   await click('核对本地草稿长度')
-  await expect(panel.getByText(/曾填入网页/)).toBeVisible()
+  await expect(panel.getByText(drift ? /填写结果未确认/ : /曾填入网页/)).toBeVisible()
   await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
   assert.deepEqual(
     calls.filter(x => ['fill', 'record'].includes(x)),
-    ['fill', 'record']
+    drift ? ['fill'] : ['fill', 'record']
   )
   await clean()
   await open('/')
@@ -350,12 +380,12 @@ try {
   if (training) {
     const result = await service.send({draftLesson:'workbook'})
     const [picked] = Object.values(result.website.picks)
-    assert.equal(picked.state, 'filled')
+    assert.equal(picked.state, outcome)
     assert.equal(picked.public_check.state, 'different')
     assert.deepEqual(Object.keys(picked.public_check).sort(), ['observed_at','state'])
     console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
   }
-  console.log(draftPath, plaintext ? 'Plaintext region' : 'Native textarea',
+  console.log(draftPath, plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()

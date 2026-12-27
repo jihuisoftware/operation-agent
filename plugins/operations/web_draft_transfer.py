@@ -22,6 +22,7 @@ EXTRA = {
 }
 CHANGED = "稿件、输入框或确认信息已变化，请重新核对"
 REPLAY = "此页或同一账号的相同稿件已有填写记录，请到网站核对，不会重复填写"
+TRANSFER_SECONDS = 5
 
 
 def portable_holds(directory, topic):
@@ -142,8 +143,13 @@ def _selection(db, target, body, trained):
 
 
 def _record(db, body):
+    # A delayed first response cannot confirm a page beyond the grant. A lost
+    # response for an already recorded attempt can still be acknowledged.
+    now = time.time()
     updated = db.execute("""UPDATE directory.web_draft_transfers SET outcome='filled'
-        WHERE attempt=? AND review=?""", (body["attempt"], body["review"]))
+        WHERE attempt=? AND review=? AND document=?
+          AND (outcome='filled' OR (outcome='uncertain' AND started<=? AND ? < min(started+?,?)))""",
+        (body["attempt"], body["review"], body["sample"], now, now, TRANSFER_SECONDS, body["issued"] + 90))
     if not updated.rowcount:
         raise ValueError(CHANGED)
     return {"transfer": "filled"}
@@ -156,7 +162,7 @@ def _consume(store, db, body, owner, approval, effect, target, now):
             (owner, _digest([approval, body["ticket"]]), now)).rowcount:
         raise ValueError(CHANGED)
     attempt = uuid4().hex
-    expires = min(now + 5, body["issued"] + 90)
+    expires = min(now + TRANSFER_SECONDS, body["issued"] + 90)
     if expires <= now:
         raise ValueError(CHANGED)
     # Cross-topic and across site removal/re-addition. Losing the response never frees the claim.

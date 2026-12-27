@@ -2,7 +2,7 @@ import { sensitiveLessonText } from '../lesson-privacy'
 import { inspectSiteLogin } from '../site-login'
 import type { Api, Guest } from '../types'
 
-import { type DraftSample, fields, inspectDraft } from './draft-fields'
+import { type DraftSample, fields, inspectDraft, type WrittenFields } from './draft-fields'
 import { type PurposeCheck, purposeSource } from './draft-route'
 import { current, digest } from './surface'
 
@@ -70,29 +70,30 @@ async function place(
   }
 
   const { rule, limits, documentTime } = input.shape
-  const live = scan(input.url, sensitive, purpose, rule.path === 'learned')
 
-  if (
-    !live ||
-    live.intent !== rule.intent ||
-    live.documentTime !== documentTime ||
-    live.title !== rule.title ||
-    live.body !== rule.body ||
-    live.order !== rule.order ||
-    live.titleLimit !== limits.title ||
-    live.bodyLimit !== limits.body
-  ) {
-    return false
+  function matches(written?: WrittenFields) {
+    const live = scan(input.url, sensitive, purpose, rule.path === 'learned', written)
+
+    return live && live.intent === rule.intent && live.documentTime === documentTime &&
+      live.title === rule.title && live.body === rule.body && live.order === rule.order &&
+      live.titleLimit === limits.title && live.bodyLimit === limits.body &&
+      !document.hidden && Date.now() < input.expires
   }
+
+  if (!matches()) {return false}
 
   const title = document.querySelector<HTMLInputElement>('form input')
   const plain = rule.body === 'plaintext'
-  const body = document.querySelector(plain ? 'form div[contenteditable]' : 'form textarea')
 
-  if (!title || !body || Date.now() >= input.expires || document.hidden) {
+  const body = document.querySelector<HTMLDivElement | HTMLTextAreaElement>(
+    plain ? 'form div[contenteditable]' : 'form textarea'
+  )
+
+  if (!title?.form || !body) {
     return false
   }
 
+  const form = title.form
   const heading = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
 
   const text = plain
@@ -102,7 +103,26 @@ async function place(
   heading.set!.call(title, input.title)
   text.set!.call(body, input.body)
 
-  return heading.get!.call(title) === input.title && text.get!.call(body) === input.body
+  const written = { title, body, form, literal: plain ? body.firstChild : null }
+  const identical = () => heading.get!.call(title) === input.title && text.get!.call(body) === input.body
+
+  if (!identical()) {return false}
+
+  // A controlled editor can restore its old state on the next render or
+  // shortly afterwards. The remaining checks are read-only and return a boolean.
+  for (const delay of [0, 300]) {
+    await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, delay)))
+
+    if (location.href !== input.url || document.hidden || Date.now() >= input.expires) {return false}
+
+    const live = await login(location.origin, 'manual-draft')
+
+    if (live.state !== 'logged_in' || live.account_id !== input.account || !matches(written) || !identical()) {
+      return false
+    }
+  }
+
+  return true
 }
 
 async function deliver(context: TransferContext, preview: Preview, expires: number, started: number) {
@@ -128,17 +148,33 @@ async function deliver(context: TransferContext, preview: Preview, expires: numb
     account: preview.account,
     title: preview.title,
     body: preview.body,
-    expires
+    expires: Math.min(expires, Date.now() + 5000 - (performance.now() - started))
   }
 
   const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
     purposeSource()]
 
-  const success = await guest.executeJavaScript('(' + place.toString() + ')(' + args.join(',') + ')')
-  check()
+  // Backgrounded guests may suspend animation frames. Do not hold the panel
+  // open past the grant or promote a late answer to a confirmed transfer.
+  let timer: number | undefined
 
-  if (success !== true) {
-    throw Error(uncertain)
+  try {
+    const success = await Promise.race([
+      guest.executeJavaScript('(' + place.toString() + ')(' + args.join(',') + ')'),
+      new Promise<false>(resolve => {
+        timer = window.setTimeout(() => resolve(false), input.expires - Date.now())
+      })
+    ])
+
+    check()
+    current(guest, url)
+
+    if (success !== true || !window.document.hasFocus() || Date.now() >= input.expires ||
+        performance.now() - started >= 5000) {
+      throw Error(uncertain)
+    }
+  } finally {
+    window.clearTimeout(timer)
   }
 }
 

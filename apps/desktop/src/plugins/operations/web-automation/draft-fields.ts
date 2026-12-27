@@ -20,9 +20,23 @@ export interface DraftSample {
   limits: { title: number; body: number }
 }
 
-// Runs inside the guest. Return only structural codes and native limits. Never read a
-// field value, extract markup, click buttons or trigger a site's autosave.
-export function fields(url: string, sensitive: typeof sensitiveLessonText, purpose: PurposeCheck, learned: boolean) {
+// Only the writing script can retain these node references across a repaint.
+export interface WrittenFields {
+  form: HTMLFormElement
+  title: HTMLInputElement
+  body: HTMLTextAreaElement | HTMLDivElement
+  literal: ChildNode | null
+}
+
+// Serialized into the guest. Inspection always requires empty fields. During
+// readback only the exact nodes just written may be occupied.
+export function fields(
+  url: string,
+  sensitive: typeof sensitiveLessonText,
+  purpose: PurposeCheck,
+  learned: boolean,
+  written?: WrittenFields
+) {
   if (
     location.href !== url ||
     document.querySelector(
@@ -43,6 +57,7 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText, purpo
   const form = forms[0]
 
   if (
+    (written && written.form !== form) ||
     !form.closest('main,[role="main"]') ||
     form.matches('[target],[onsubmit]') ||
     (form.hasAttribute('action') && form.getAttribute('action') !== location.pathname)
@@ -68,7 +83,7 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText, purpo
   function native(node: HTMLInputElement | HTMLTextAreaElement) {
     return (
       !node.hasAttribute('contenteditable') &&
-      node.matches(':placeholder-shown') &&
+      (written ? node === written.title || node === written.body : node.matches(':placeholder-shown')) &&
       safe(node) &&
       !Array.from(node.labels ?? []).some(
         label =>
@@ -81,13 +96,17 @@ export function fields(url: string, sensitive: typeof sensitiveLessonText, purpo
   const bodyLabel = /^(正文|文章正文|请输入正文|Body|Content)$/i
 
   function plain(node: HTMLDivElement) {
-    // A rich editor may own hidden model state. Only accept an explicitly
-    // plain, multiline editing host, with no children to replace.
+    // Never treat rendered markup as the approved literal, even if it looks identical.
+    const content = written
+      ? node === written.body && node.childNodes.length === 1 && node.firstChild === written.literal &&
+        written.literal?.nodeType === Node.TEXT_NODE
+      : !node.hasChildNodes()
+
     return (
       node.matches('div[contenteditable="plaintext-only" i][role="textbox"][aria-multiline="true"]') &&
       !node.closest('label,[is],[data-lexical-editor],[data-slate-editor],.ProseMirror') &&
       !node.matches('[maxlength],[data-maxlength],[aria-valuemax]') &&
-      !node.hasChildNodes() &&
+      content &&
       !node.shadowRoot &&
       bodyLabel.test(node.getAttribute('aria-label')?.trim() || '') &&
       ['pre', 'pre-wrap', 'break-spaces'].includes(window.getComputedStyle(node).whiteSpace) &&

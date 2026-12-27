@@ -291,6 +291,33 @@ def test_explicit_transfer_claim_survives_response_loss_and_new_blank_pages(less
     call("preview", 8, prior=call(sample=8), code=400, **choice)
 
 
+@pytest.mark.parametrize("already_confirmed", [False, True])
+def test_late_confirmation_never_promotes_an_uncertain_transfer(lesson, monkeypatch, already_confirmed):
+    from types import SimpleNamespace
+    from plugins.operations import web_draft_transfer
+
+    store, call, _, _ = lesson
+    _, comparison, choice = _verified_draft(store, call)
+    preview = call("preview", prior=comparison, **choice)
+    consent = dict(choice, ticket=preview["ticket"], accept_autosave=True)
+    grant = call("fill", prior=comparison, **consent)
+    receipt = dict(attempt=grant["attempt"])
+    if already_confirmed:
+        assert call("record", prior=comparison, **receipt)["transfer"] == "filled"
+
+    monkeypatch.setattr(web_draft_transfer, "time", SimpleNamespace(time=lambda: grant["expires"]))
+    if already_confirmed:
+        assert call("record", prior=comparison, **receipt)["transfer"] == "filled"
+    else:
+        call("record", prior=comparison, code=400, **receipt)
+    draft = call("compare", 5, prior=call(sample=5))["drafts"][0]
+    assert draft["transfer"] == ("filled" if already_confirmed else "uncertain")
+    assert "option" not in draft
+    call("fill", prior=comparison, code=400, **consent)
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone()
+
+
 def test_transfer_requires_a_live_review_and_unchanged_current_manuscript(lesson):
     store, call, _, _ = lesson
     item, comparison, choice = _verified_draft(store, call)

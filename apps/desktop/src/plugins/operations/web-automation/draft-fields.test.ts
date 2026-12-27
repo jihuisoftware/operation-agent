@@ -104,6 +104,122 @@ it('teaches an empty plain text region without reading it, then transfers litera
   await expect(inspect()).rejects.toThrow()
 })
 
+it.each(['reset', 'replacement', 'account', 'busy', 'limits', 'private', 'focus', 'new route'])(
+  'does not confirm a draft when the page changes after the native setters run: %s',
+  async drift => {
+    const { guest, inspect, executeJavaScript } = setup()
+    const sample = await inspect()
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const body = document.querySelector('textarea')!
+    const native = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+
+    const write = vi.spyOn(HTMLTextAreaElement.prototype, 'value', 'set').mockImplementation(function (
+      this: HTMLTextAreaElement, value: string
+    ) {
+      native.call(this, value)
+      queueMicrotask(() => {
+        if (drift === 'reset') {native.call(body, '手动接管的内容')}
+
+        if (drift === 'replacement') {body.replaceWith(body.cloneNode(true))}
+
+        if (drift === 'account') {document.querySelector('nav a')!.setAttribute('href', origin + '/profile/other')}
+
+        if (drift === 'busy') {body.setAttribute('aria-busy', 'true')}
+
+        if (drift === 'limits') {body.maxLength = 300}
+
+        if (drift === 'private') {body.placeholder = '私信'}
+
+        if (drift === 'focus') {focus.mockReturnValue(false)}
+
+        if (drift === 'new route') {vi.stubGlobal('location', new URL(origin + '/posts/new'))}
+      })
+    })
+
+    const calls: string[] = []
+
+    const api = (async (_: string, request: { action: string }) => {
+      calls.push(request.action)
+
+      return request.action === 'fill' ? { attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5 } : { transfer: 'filled' }
+    }) as Api
+
+    const preview = { origin, account: 'reader', title: '茶', body: '正式稿件', option: 'a', ticket: 'b' }
+    const context = { api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+    await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual(['fill'])
+    expect(executeJavaScript.mock.calls.filter(([code]) => code.includes('正式稿件'))).toHaveLength(1)
+    expect(body.value).toBe(drift === 'reset' ? '手动接管的内容' : '正式稿件')
+  }
+)
+
+it('times out a suspended guest and ignores its late confirmation without resending', async () => {
+  const { inspect, guest } = setup()
+  const sample = await inspect()
+  const execute = guest.executeJavaScript
+  const preview = { origin, account: 'reader', title: '茶', body: '核对超时', option: 'a', ticket: 'b' }
+  const actions: string[] = []
+
+  const api = (async (_: string, request: { action: string }) => {
+    actions.push(request.action)
+
+    return { attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5, transfer: 'filled' }
+  }) as Api
+
+  let confirm!: (result: boolean) => void
+  let entered!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const suspended = new Promise<boolean>(resolve => { confirm = resolve })
+  let writes = 0
+
+  guest.executeJavaScript = async (code: string) => {
+    if (!code.includes(preview.body)) {return execute(code)}
+
+    writes++
+    entered()
+
+    return suspended
+  }
+
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+  try {
+    const pending = fillDraft({ api, guest, site, origin, check: vi.fn(), sample, payload: {} }, preview)
+    const rejected = expect(pending).rejects.toThrow(uncertain)
+    await Promise.race([started, pending])
+    await vi.advanceTimersByTimeAsync(5001)
+    await rejected
+    confirm(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(writes).toBe(1)
+    expect(actions).toEqual(['fill'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('leaves a replacement rich editor untouched even when its visible text is identical', async () => {
+  const { guest, inspect } = setup(plain)
+  const sample = await inspect()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const region = document.querySelector('form div')!
+
+  const observer = new MutationObserver(() => {
+    observer.disconnect()
+    region.innerHTML = '<p>网页重绘</p>'
+  })
+
+  observer.observe(region, { childList: true })
+  const api = vi.fn(async () => ({ attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5, transfer: 'filled' }))
+  const preview = { origin, account: 'reader', title: '茶', body: '网页重绘', option: 'a', ticket: 'b' }
+  const context = { api: api as unknown as Api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+  await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(region.querySelector('p')?.textContent).toBe('网页重绘')
+})
+
 it.each([
   plain.replace('plaintext-only', 'true'),
   plain.replace('aria-multiline="true"', ''),
