@@ -51,14 +51,22 @@ def acknowledge(db, receipts):
         )
 
 
-def _claim(store, db, worker):
+def _due(store, db, include_inbox):
+    from .carryover_inbox import available
+
+    if db.execute("SELECT 1 FROM actions WHERE state IN ('submitted','unknown') LIMIT 1").fetchone():
+        return True
+    return include_inbox and available(store, db)
+
+
+def _claim(store, db, worker, include_inbox):
     from ..business_run import active
     from ..daily_tasks import period
     from ..operator_memory import identity
     from ..web_control import account_state, scope_account
     from .carryover import summary
 
-    if not db.execute("SELECT 1 FROM actions WHERE state IN ('submitted','unknown') LIMIT 1").fetchone():
+    if not _due(store, db, include_inbox):
         return None
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
     now = time.time()
@@ -84,9 +92,12 @@ def _claim(store, db, worker):
         return None
     if account_state(db, scope["account"], cleanup=False)["held"]:
         return None
-    backlog = summary(db, day)
-    if not backlog["count"]:
+    backlog = summary(store, db, policy, day, include_inbox=include_inbox)
+    inbox = backlog.get("inbox", {})
+    total = backlog["count"] + inbox.get("total", 0)
+    if not total:
         return None
+    oldest = min(filter(None, (backlog["oldest_day"], inbox.get("oldest_day"))))
     key = identity("carryover", business, topic, day, epoch)
     db.execute(
         """INSERT INTO directory.carryover_notices(topic,day,business,epoch,id,worker,expires)
@@ -102,14 +113,14 @@ def _claim(store, db, worker):
         "scope": dict(topic_id=topic, business_id=business),
         "carryover_day": day,
         "created": moment.isoformat(),
-        "message": f"{scope['name']} · 跨日待核对 {backlog['count']} 条，最早 {backlog['oldest_day']}。请核对原记录，不重发。",
+        "message": f"{scope['name']} · 跨日待核对 {total} 条，最早 {oldest}。请核对原记录，不重发。",
     }
 
 
-def collect(store, db, worker, reminders):
+def collect(store, db, worker, reminders, *, include_inbox):
     if reminders is None or len(reminders) >= 5:
         return
     with _delivery(db):
-        item = _claim(store, db, worker)
+        item = _claim(store, db, worker, include_inbox)
         if item:
             reminders.append(item)

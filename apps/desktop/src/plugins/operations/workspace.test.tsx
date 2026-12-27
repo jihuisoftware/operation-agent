@@ -526,7 +526,10 @@ it('opens the overview system-schedule link with the summary expanded across bus
 
     if (path === '/workspaces/summary') {return { items: catalog.topics.map(t => ({
       ...t, version: 2, enabled: true, paused: false, counts: {source: 9}, running: [], unverified: {count:2,oldest_day:'2026-11-07'},
-      carryover: {day:'2026-11-10',count:4,publications:1,interactions:3,oldest_day:'2026-11-06'},
+      carryover: t.id === 'one'
+        ? {day:'2026-11-09',count:0,publications:0,interactions:0,oldest_day:null,
+           inbox:{total:2,manual:1,approved:1,oldest_day:'2026-11-02'}}
+        : {day:'2026-11-10',count:4,publications:1,interactions:3,oldest_day:'2026-11-06'},
       report_gaps:{count:3,oldest_day:'2026-11-04'},
       blocker:{kind:'providers',stage:'topics',detail:'模型凭据不可用',at:null}
     })) }}
@@ -539,6 +542,8 @@ it('opens the overview system-schedule link with the summary expanded across bus
   expect(summary.open).toBe(true)
   expect(await within(summary).findByText('甲业务 / 同名主题')).toBeTruthy()
   expect(within(summary).getByText('乙业务 / 同名主题')).toBeTruthy()
+  fireEvent.click(within(summary).getByRole('button',{name:/跨日待核对 2 条.*通知 2.*2026-11-02/}))
+  expect(host.navigate).toHaveBeenLastCalledWith('/cron?tab=history&historyView=operations.unverified&carryover=2026-11-09&business_id=a&topic_id=one')
   const card = within(within(summary).getByText('乙业务 / 同名主题').closest('article')!)
   fireEvent.click(card.getByRole('button', { name: /9 条采集来源/ }))
   expect(host.navigate).toHaveBeenLastCalledWith('/materials?tab=sources&business_id=b&topic_id=two')

@@ -5,6 +5,7 @@ import json
 
 from ..attention import SOURCES
 from ..policy import local_day, stored_policy
+from . import carryover_inbox
 from .quality import annotate
 
 # Use the same evidence boundary as the overview. The action date determines
@@ -14,25 +15,31 @@ PENDING = f"""state IN ('submitted','unknown') AND day < ?
     AND {SOURCES["unverified"][1]}"""
 
 
-def summary(db, day):
+def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None):
     count, publications, oldest = db.execute(
         f"SELECT count(*),count(*) FILTER (WHERE kind='publish'),min(day) FROM actions WHERE {PENDING}",
         (day,),
     ).fetchone()
-    return dict(
+    # Old clients use these fields as an action-only denominator. Notifications
+    # have their own cursor and can encompass several steps on the same message.
+    result = dict(
         day=day, count=count, publications=publications, interactions=count - publications, oldest_day=oldest
     )
+    if include_inbox and (inbox := carryover_inbox.backlog(store, db, policy, day, inbox_before)):
+        result["inbox"] = inbox
+    return result
 
 
-def listing(store, before, day):
+def listing(store, before, day, inbox_before=0):
     with store.connection() as db:
         db.execute("BEGIN")
         settings = db.execute("SELECT data FROM settings WHERE id=1").fetchone()
-        today = local_day(stored_policy(json.loads(settings[0])))
+        policy = stored_policy(json.loads(settings[0]))
+        today = local_day(policy)
         cutoff = date.fromisoformat(day).isoformat() if day else today
         if cutoff > today:
             raise ValueError("请选择不晚于本主题今天的运营日")
-        info = summary(db, cutoff)
+        info = summary(store, db, policy, cutoff, inbox_before=inbox_before)
         rows = db.execute(
             f"""SELECT rowid AS cursor,id,kind,state,day,created FROM actions
                 WHERE {PENDING} AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 26""",
@@ -46,10 +53,13 @@ def listing(store, before, day):
                 del item["id"]
     scope = store.scope
     owner = dict(business_id=scope["business_id"], topic_id=scope["id"]) if scope else None
-    return dict(
+    page = dict(
         scope=owner,
         day=cutoff,
         total=info["count"],
         items=items,
         next=items[-1]["cursor"] if len(rows) > 25 else None,
     )
+    if "inbox" in info:
+        page["inbox"] = info["inbox"]
+    return page

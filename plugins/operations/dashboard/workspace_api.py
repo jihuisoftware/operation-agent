@@ -208,6 +208,7 @@ def poll_account(body: dict, directory: Workspaces = Depends(scope_dependency)):
         return poll(directory, account, worker, body.get('busy') is True, takeover=intent,
                     wake_only=body.get('wake_only') is True, notify=body.get('operator_notices') is True,
                     notice_ack=body.get('notice_ack'), carryover=body.get('carryover_notices') is True,
+                    carryover_inbox=body.get('carryover_inbox') is True,
                     read_protocol=body.get('read_protocol'),
                     write_protocol=body.get('write_protocol'), web_protocol=body.get('web_protocol'))
     except UnknownAccount as exc:

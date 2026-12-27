@@ -1,12 +1,13 @@
 """Inexpensive, topic-scoped evidence for the home dashboard and daily guidance."""
 
 from datetime import UTC, datetime
+import json
 import re
 
 from .business_folders import binding, online
 from .publication_status import UNVERIFIED_PUBLICATION_SQL
 from .execution import carryover
-from .policy import local_day
+from .policy import local_day, stored_policy
 from .daily_tasks import period
 from . import dispatch_status
 from .manual import LABELS
@@ -104,8 +105,10 @@ def current_blocker(store, db, policy, now):
 
 def topic_row(directory, topic, now):
     store = directory.store(topic["business_id"], topic["id"])
-    version, policy = store.policy()
     with store.connection() as db:
+        db.execute("BEGIN")
+        version,raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+        policy = stored_policy(json.loads(raw))
         counts = dict(db.execute("SELECT kind,count(*) FROM objects GROUP BY kind"))
         running = [
             dict(r) for r in db.execute("SELECT * FROM runs WHERE state='running'")
@@ -119,7 +122,9 @@ def topic_row(directory, topic, now):
         pending, oldest = db.execute(
             f"SELECT count(*),min(day) FROM actions WHERE kind='publish' AND {UNVERIFIED_PUBLICATION_SQL}"
         ).fetchone()
-        outstanding = carryover.summary(db, local_day(policy, now))
+        outstanding = carryover.summary(store, db, policy, local_day(policy, now))
+        # Release the inbox snapshot before checking the external work folder.
+        db.commit()
         from .plan_reruns import latest as latest_rerun
         rerun = latest_rerun(db)
         blocker = current_blocker(store, db, policy, now)

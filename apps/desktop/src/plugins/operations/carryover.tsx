@@ -2,6 +2,7 @@ import { Button, formatTimestamp, host, type PluginContext } from '@hermes/plugi
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
+import { CarryoverInbox, type Inbox, validInbox } from './carryover-inbox'
 import { type Timing, WaitTime } from './execution-quality'
 import { UNVERIFIED_HISTORY_PATH } from './workspace-navigation'
 import { type OperationScope, scopePath } from './workspace-state'
@@ -17,6 +18,7 @@ interface Entry {
 }
 
 interface Page {
+  inbox?: Inbox
   scope: OperationScope
   day: string
   total: number
@@ -57,6 +59,7 @@ export function Carryover({ ctx, day }: { ctx: PluginContext; day: string }) {
   const business = params.get('business_id')
   const topic = params.get('topic_id')
   const [cursor, setCursor] = useState(0)
+  const [inboxCursor,setInboxCursor]=useState(0)
   const [revision, setRevision] = useState(0)
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
@@ -65,6 +68,8 @@ export function Carryover({ ctx, day }: { ctx: PluginContext; day: string }) {
     setError('')
     setPage(undefined)
     const query = new URLSearchParams({ before: String(cursor), day })
+
+    if(inboxCursor){query.set('inbox_before',String(inboxCursor))}
     void ctx
       .rest<Page>('/attention/carryover?' + query)
       .then(result => {
@@ -76,7 +81,7 @@ export function Carryover({ ctx, day }: { ctx: PluginContext; day: string }) {
           result.day !== day ||
           !business || result.scope?.business_id !== business ||
           !topic || result.scope?.topic_id !== topic ||
-          !Array.isArray(result.items) ||
+          !Array.isArray(result.items) || !validInbox(result.inbox,day) ||
           result.items.some(row => row.kind !== 'dm' && !row.id)
         ) {
           throw Error('跨日清单不可用，请刷新或更新后台。')
@@ -93,29 +98,31 @@ export function Carryover({ ctx, day }: { ctx: PluginContext; day: string }) {
     return () => {
       active = false
     }
-  }, [ctx, cursor, day, revision, business, topic])
+  }, [ctx, cursor, inboxCursor, day, revision, business, topic])
 
   return (
     <section aria-label="跨日待核对" className="space-y-3 p-4">
       <header className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-semibold">跨日待核对{page && '（' + page.total + '）'}</h2>
+        <h2 className="mr-auto font-semibold">跨日待核对{page && '（' + (page.total+(page.inbox?.total??0)) + '）'}</h2>
         <Button onClick={() => setRevision(value => value + 1)} size="sm" variant="ghost">
           刷新
         </Button>
       </header>
       <p className="text-muted-foreground">
-        按当前主题时区，列出 {day} 之前发起、结果仍待核对的发布和互动。请先查看原回执，避免重复提交。
+        按当前主题时区，列出 {day} 之前发起、结果仍待核对的发布、互动和通知。请先查看原回执，避免重复提交。
       </p>
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p role="status">正在加载…</p>}
       {page && (
         <>
+          <CarryoverInbox cursor={inboxCursor} inbox={page.inbox} move={setInboxCursor} scope={page.scope}/>
+          {page.inbox&&page.total>0&&<h3 className="font-semibold">其他动作（{page.total}）</h3>}
           <ol className="space-y-4">
             {page.items.map(row => (
               <Original key={row.cursor} row={row} scope={page.scope} />
             ))}
           </ol>
-          {!page.items.length && (
+          {!page.items.length && (!page.inbox||page.total>0) && (
             <p role="status">{page.total ? '本页已无待核对记录。' : '此前运营日没有待核对的动作。'}</p>
           )}
           {page.next !== null && (

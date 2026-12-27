@@ -20,7 +20,11 @@ export function AttentionPage({ ctx, kind }: { ctx: PluginContext; kind: Attenti
   const record = kind === 'unverified' ? params.get('record') || '' : ''
   const rollover = kind === 'unverified' && !record ? params.get('carryover') : null
 
-  if (rollover) {return <Carryover ctx={ctx} day={rollover} key={rollover} />}
+  if (rollover) {
+    const key=JSON.stringify([params.get('business_id'),params.get('topic_id'),rollover])
+
+    return <Carryover ctx={ctx} day={rollover} key={key} />
+  }
 
   return <Items ctx={ctx} day={day} key={kind + day + record} kind={kind} record={record} />
 }

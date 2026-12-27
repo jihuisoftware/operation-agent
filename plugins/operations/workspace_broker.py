@@ -17,7 +17,7 @@ def _protocols(read, write):
 
 
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
-         read_protocol=None, write_protocol=None, web_protocol=None, carryover=False):
+         read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False):
     from .execution import writes
     from .business_run import current
     _protocols(read_protocol, write_protocol)
@@ -56,7 +56,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             if store.scope["run_epoch"] != epoch or store.scope["account"] != account:
                 continue
             alerts = reminders if notify and carryover and not (busy or wake_only or control["held"]) else None
-            report, events, pending, writer = _refresh(store, worker, wake_only, cancellations, alerts)
+            report, events, pending, writer = _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox)
             if writer:
                 writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
             if pending and not command:
@@ -88,7 +88,7 @@ def _reference(scope, epoch, writer):
     return {"scope": scope, "epoch": epoch, "kind": writer["kind"], "action_id": writer["action_id"]}
 
 
-def _refresh(store, worker, wake_only, cancellations, alerts):
+def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox):
     from . import kanban_receipts
     from .batch_cancellation import worker_commands
     from .execution import carryover_notices
@@ -103,7 +103,7 @@ def _refresh(store, worker, wake_only, cancellations, alerts):
         events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
             "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
         pending, writer = rotation.remember(store, db, report, events)
-        carryover_notices.collect(store, db, worker, alerts)
+        carryover_notices.collect(store, db, worker, alerts, include_inbox=carryover_inbox)
         # Board receipt lookup may open another reader. Publish the heartbeat first.
         db.commit()
         db.execute("BEGIN")

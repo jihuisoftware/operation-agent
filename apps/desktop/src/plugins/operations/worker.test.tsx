@@ -281,7 +281,7 @@ it('keeps the hidden guest mounted and heartbeats without claiming another task 
   expect(rest).toHaveBeenCalledWith(
     '/workspaces/worker/poll',
     expect.objectContaining({
-      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, carryover_notices: true, notice_ack: [] },
+      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, carryover_notices: true, carryover_inbox:true, notice_ack: [] },
       owner: workerOwner
     })
   )
@@ -742,7 +742,7 @@ it('跨日提醒重复投递只显示一次，主动打开同业务另一主题�
   expect(host.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: receipt.message }))
   expect(host.navigate).not.toHaveBeenCalled()
   expect(executeBrowser).not.toHaveBeenCalled()
-  expect(bodies.at(-1)).toMatchObject({ carryover_notices: true, notice_ack: [receipt.id] })
+  expect(bodies.at(-1)).toMatchObject({ carryover_notices: true, carryover_inbox:true, notice_ack: [receipt.id] })
   const reminder = vi.mocked(host.notify).mock.calls[0][0]
   reminder.action!.onClick()
   expect(host.navigate).toHaveBeenCalledExactlyOnceWith(

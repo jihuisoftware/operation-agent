@@ -355,6 +355,15 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 
 ## 跨日提醒与旧版人工核对
 
+通知的跨版本演练独立运行。在激活仓库根目录执行下列命令，用本地提交 `a4588100a4` 和当前插件轮流打开同一份隔离业务库。核对未签收的纯通知提醒不交给旧窗口，新窗口重领保持原编号，签收重启后不重复。次日再提醒，回退旧版办结后不再重领。全程检查没有模型请求、写许可和外发动作。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/carryover_inbox_rollback.py
+scripts/run_tests.sh tests/plugins/test_operations_carryover_inbox.py
+```
+
+第二条命令同时对照一条未决通知在加入历史记录前后的查询开销。测试记录 SQLite 虚拟机执行步数，不把步数当作耗时或模型费用。
+
 在已激活的仓库根目录运行下列命令。脚本从本地 Git 读取 `8568cb0c3e`，使用独立目录和八个离线子进程轮换新旧插件。依次核对旧库升级、未签收断线、旧版办结一条、重领剩余条目、签收后重启、次日重查以及旧版全部办结后不再提醒。全程检查没有外发命令或写许可。
 
 ```sh

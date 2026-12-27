@@ -92,9 +92,9 @@ def report(day: str):
 
 
 @router.get('/attention/{kind}')
-def attention_items(kind: str, before: int = 0, day: str = '', record: str = ''):
+def attention_items(kind: str, before: int = 0, day: str = '', record: str = '', inbox_before: int = 0):
     from ..attention import listing
-    return checked(lambda: listing(Store(), kind, before, day, record))
+    return checked(lambda: listing(Store(), kind, before, day, record, inbox_before=inbox_before))
 
 
 @router.post('/attention/inbox/handled')

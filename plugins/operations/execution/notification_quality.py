@@ -13,7 +13,7 @@ from ..messages import handover_revision
 FIELDS = ("requested", "attempts", "checks", "claimed", "confirmed", "verified_by_check",
           "queued", "executing", "pending", "absent", "blocked", "cancelled")
 REQUESTS = {"execution_requested", "retry_requested", "verify_requested"}
-_FIELDS = """c.id, c.state, c.worker IS NOT NULL AS claimed,
+COMMAND_FIELDS = """c.id, c.state, c.worker IS NOT NULL AS claimed,
           json_extract(c.payload,'$.verify_only') AS checking,
           json_extract(c.payload,'$.proposal.actions') AS steps,
           (SELECT json_group_array(key) FROM json_each(c.payload,'$.previously_verified')) AS already_done,
@@ -30,7 +30,7 @@ def _commands(store, db, day):
     # day, plus unresolved notifications from any earlier day. Include all
     # attempts for these messages so later read-only checks can close old work.
     return db.execute(f"""
-        SELECT {_FIELDS}, m.id AS message, m.kind, m.history, m.status, {handover_revision(store)} AS phone_recheck
+        SELECT {COMMAND_FIELDS}, m.id AS message, m.kind, m.history, m.status, {handover_revision(store)} AS phone_recheck
         FROM commands c JOIN {table(store)} m ON m.id=json_extract(c.payload,'$.message_id')
         WHERE c.kind='message_review' AND m.topic=? AND m.action_id=''
           AND m.kind IN (SELECT value FROM json_each(?))
@@ -48,6 +48,7 @@ class Step:
     claimed: bool = False
     verified_by_check: bool = False
     since: str = ""
+    day: str = ""
 
     def apply(self, name, command, receipt):
         if self.state == "confirmed":
@@ -60,6 +61,7 @@ class Step:
             self.attempts += 1
             self.claimed |= bool(command["claimed"])
             self.since = ""
+            self.day = command["day"]
         if receipt and receipt.get("evidence", {}).get(name):
             self.state = "confirmed"
             self.verified_by_check = bool(command["checking"])
@@ -151,7 +153,7 @@ def _step_label(name, step, latest, permits):
     return step.state
 
 
-def _latest_request(history):
+def latest_request(history):
     for event in reversed(history):
         if event.get("event") in ("approved", "proposal"):
             return None
@@ -176,10 +178,10 @@ def progress(store, db, row):
     if row["kind"] not in SOURCES or row["action_id"] or row["topic"] != owner(store):
         return {}
     history = json.loads(row["history"])
-    key = _latest_request(history)
+    key = latest_request(history)
     if not key:
         return {}
-    latest = db.execute(f"""SELECT {_FIELDS} FROM commands c WHERE c.id=? AND c.kind='message_review'
+    latest = db.execute(f"""SELECT {COMMAND_FIELDS} FROM commands c WHERE c.id=? AND c.kind='message_review'
                             AND json_extract(c.payload,'$.message_id')=? AND json_extract(c.payload,'$.account_id')=?
                             AND json_extract(c.payload,'$.phone_check') IS NULL""",
                         (key, row["id"], row["account"])).fetchone()
@@ -205,6 +207,21 @@ def progress(store, db, row):
     return result
 
 
+def _awaiting(db, item, history, step):
+    _reopen(db, item["phone_recheck"], history[-1].get("web_recheck_at"), step)
+    return step.state == "pending" and (item["phone_recheck"] or item["status"] in ("review_verify", "review_queued"))
+
+
+def outstanding(db, item, history, commands):
+    """Only unresolved steps of the latest approval; a read-only probe cannot redate the write."""
+    approvals = list(_approvals(commands, history))
+    if not approvals:
+        return {}
+    requests, receipts = approvals[-1]
+    return {name: step.day for name, step in _steps(requests, receipts).items()
+            if _awaiting(db, item, history, step)}
+
+
 def report(store, db, day, now):
     groups = {}
     pending = {"total": 0, "oldest": None, "untimed": 0}
@@ -217,12 +234,10 @@ def report(store, db, day, now):
         for index, (requests, receipts) in enumerate(approvals):
             for name, step in _steps(requests, receipts).items():
                 latest = index == len(approvals) - 1
-                if latest:
-                    _reopen(db, item["phone_recheck"], history[-1].get("web_recheck_at"), step)
+                awaiting = latest and _awaiting(db, item, history, step)
                 if requests[0]["day"] == day:
                     _observe(groups.setdefault((platform, name), Counter()), step)
-                if (latest and step.state == "pending"
-                        and (item["phone_recheck"] or item["status"] in ("review_verify", "review_queued"))):
+                if awaiting:
                     _pending(pending, step, message, now)
     return {"pending": pending, "groups": [
         {"platform": platform, "step": name, **{field: counts[field] for field in FIELDS},

@@ -27,10 +27,10 @@ def counts(store, db, day):
             for key, (table, where) in SOURCES.items()}}
 
 
-def listing(store, kind, before=0, day='', record=''):
-    if kind == 'carryover' and not record and before >= 0:
+def listing(store, kind, before=0, day='', record='', *, inbox_before=0):
+    if kind == 'carryover' and not record and before >= 0 and inbox_before >= 0:
         from .execution import carryover
-        return carryover.listing(store, before, day)
+        return carryover.listing(store, before, day, inbox_before)
     if kind == 'inbox':
         from .messages import listing as message_list
         page = message_list(store, state='attention', before=before)
