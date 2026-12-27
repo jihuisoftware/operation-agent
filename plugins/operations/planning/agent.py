@@ -36,8 +36,17 @@ class DecisionTools(PlanningTools):
                 raise ValueError("运营范围或指标已变化")
 
 
-def decide(store, policy, day, instruction, data, *, expected, metrics, sources):
+def decide(store, policy, day, instruction, data, *, expected, metrics, sources, prior, due):
+    from ..operator_research import memory_input
+
+    instruction += GUIDANCE
+    # Use the same enriched message for the version check and the model.
+    prepared = memory_input(store, day, instruction, data)
+    used = prior.include(prepared, due)
     tools = DecisionTools(store, policy, day, expected, metrics, sources)
     store.progress("正在核对运营证据和待办安排", {"tasks": len(data["tasks"]), "sources": len(data["sources"])})
+    with store.connection() as db:
+        db.execute("BEGIN")
+        used.check(db, day)
     with closing(PlanningSession(tools)) as session:
-        return model.generate(store, policy, day, instruction + GUIDANCE, data, completion=session)
+        return model.generate(store, policy, day, instruction, prepared, completion=session), used

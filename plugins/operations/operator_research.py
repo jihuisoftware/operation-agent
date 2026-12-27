@@ -25,16 +25,15 @@ def decision_pass(store, policy, day, *, initial):
     from .operator_planning import inputs, apply
     from .business_strategy import context
     from .strategy.choices import INSTRUCTION, opportunities
-    from .planning import brief, limits
+    from .planning import brief, guidance, limits
     from .planning.readings import Decision
-    from .operator_experiments import lessons
     from .operator_evidence import passages
-    import json
 
     access = limits.capture(store, policy)
     if initial:
         from .learning.preferences import learn_from_edits
         learn_from_edits(store, day)
+    prior, trials = guidance.capture(store, day)
     tasks, messages, metrics, due = inputs(store, day)
     if not initial and not tasks:
         return {}, [], 0
@@ -53,7 +52,7 @@ def decision_pass(store, policy, day, *, initial):
         "operating_day": day,
         "planning_limits": access.summary(),
         "business_plan": brief.business(context(store, day), store.scope["id"]),
-        "prior_trials": lessons(store, day),
+        "prior_trials": trials,
         "goal": policy["goal"],
         "audience": policy["audience"],
         "topic": policy["topic"],
@@ -67,19 +66,8 @@ def decision_pass(store, policy, day, *, initial):
             {k: r[k] for k in ("id", "section", "title")} for r in evidence
         ],
     }
-    with store.workspace.connection() as db:
-        prior = [
-            json.loads(r[0])
-            for r in db.execute(
-                "SELECT json_remove(data,'$.metric_ids') FROM resources WHERE business_id=? AND kind='weekly' AND json_extract(data,'$.topic_id')=? "
-                "AND json_extract(data,'$.day')<=? ORDER BY created DESC LIMIT 1",
-                (store.scope["business_id"], store.scope["id"], day),
-            )
-        ]
-    if prior and prior[0].get("superseded"):
-        prior = []
-    if prior:
-        data["weekly_direction"] = prior[0]
+    if prior.weekly:
+        data["weekly_direction"] = prior.weekly
     from .login_status import catalog
 
     data["platforms"] = [
@@ -127,11 +115,12 @@ def decision_pass(store, policy, day, *, initial):
             }
             for r in due
         ]
-    if prior:
+    if prior.weekly:
         instruction += "结合 weekly_direction 的建议和调整条件决定本日具体任务，有新证据时修正判断。"
     instruction+="结合 objectives 的季度、月、周目标，说明具体工作对应的目标。每个试验只改变一个变量，遵循指定指标、复盘和停止条件。目标和偏好不能授权外部操作。"
     data = brief.compact(data)
-    response = decide(store, policy, day, instruction, data, expected=access, metrics=metrics, sources=admitted)
+    response, used = decide(store, policy, day, instruction, data, expected=access, metrics=metrics,
+                            sources=admitted, prior=prior, due=due)
     for field in ("experiences", "platforms", "reviews", "plan"):
         if not isinstance(response.get(field, []), list):
             raise ValueError("经营研读结果字段格式异常：" + field)
@@ -167,7 +156,7 @@ def decision_pass(store, policy, day, *, initial):
         labels,
         signals={m["id"]: m["occurrences"] for m in messages},
         expected=access,
-        decision=Decision(metrics, due if initial else None, response, admitted),
+        decision=Decision(metrics, due if initial else None, response, admitted, used),
         gaps=response.get("gaps", []),
         source_ids={row["id"] for row in evidence + messages},
     )

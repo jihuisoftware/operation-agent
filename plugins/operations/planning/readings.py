@@ -7,6 +7,7 @@ from ..metric_samples import projected
 from ..outcomes import StageSkipped
 from ..trial_attribution import ELIGIBLE
 from .evidence import Sources
+from .guidance import Guidance
 
 
 def readings(db, day):
@@ -32,8 +33,11 @@ class Decision:
     due: list | None
     response: dict
     sources: Sources | None = None
+    guidance: Guidance | None = None
 
     def check(self, db, day):
+        if self.guidance:
+            self.guidance.check(db, day)
         if readings(db, day) != self.metrics:
             raise StageSkipped("经营指标已更新，保留原计划，本轮建议未采用")
         if self.sources:

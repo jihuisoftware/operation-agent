@@ -303,22 +303,29 @@ def lessons(store, day):
     if not store.workspace:
         return []
     with store.workspace.connection() as db:
-        from itertools import islice
+        return trial_inputs(verified_trials(db, store.scope, day))
 
-        candidates = (
-            json.loads(r[0])
-            for r in db.execute(
-                """SELECT data FROM resources
+
+def verified_trials(db, scope, day):
+    from itertools import islice
+
+    candidates = (
+        json.loads(r[0])
+        for r in db.execute(
+            """SELECT data FROM resources
               WHERE business_id=? AND kind='experience' AND json_extract(data,'$.topic_id')=?
               AND json_extract(data,'$.status') IN ('observing','adopted')
               AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
               AND json_extract(data,'$.guidance') IN ('prefer','avoid')
               AND json_extract(data,'$.last_review')<? AND coalesce(nullif(json_extract(data,'$.valid_until'),''),?)>=?
               ORDER BY created DESC""",
-                (store.scope["business_id"], store.scope["id"], day, day, day),
-            )
+            (scope["business_id"], scope["id"], day, day, day),
         )
-        rows = list(islice(filter(verified, candidates), 6))
+    )
+    return list(islice(filter(verified, candidates), 6))
+
+
+def trial_inputs(rows):
     return [
         {
             "id": r["id"],
