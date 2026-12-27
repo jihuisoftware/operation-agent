@@ -439,10 +439,12 @@ def detail(store, ident, *, account_view=False):
             from .follower_messages import eligibility
             result['matching_terms'], result['follow_disabled_reason'] = eligibility(store, db, row, store.policy()[1])
         if row["action_id"]:
+            from .execution import action_revisions
             action = db.execute(
-                "SELECT id,kind,version,day,state,result FROM actions WHERE id=?", (row["action_id"],)
+                "SELECT * FROM actions WHERE id=?", (row["action_id"],)
             ).fetchone()
-            result["action"] = dict(action) if action else None
+            fields = ("id", "kind", "version", "day", "state", "result")
+            result["action"] = action_revisions.present(store, action, fields) if action else None
         return result
 
 

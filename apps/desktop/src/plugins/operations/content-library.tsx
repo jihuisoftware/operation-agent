@@ -2,6 +2,7 @@ import { Button,Codicon,formatTimestamp, host, type PluginContext, useValue } fr
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { publicationStepName } from './action-evidence'
+import { confirmUnpublished, revisionBody } from './action-revision'
 import { AssetImage } from './asset-image'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { ContentPreview } from './content-preview'
@@ -247,7 +248,7 @@ function PublicationControls({ ctx, row, tab, refresh, paused }: Pick<ContentCar
 
   if (tab !== 'published' || (!row.can_retry && !failed)) {return null}
 
-  return <RetryPublication ctx={ctx} id={row.id} needsConfirmation={!row.can_retry} pause={row.publish_pause} refresh={refresh} />
+  return <RetryPublication ctx={ctx} id={row.id} needsConfirmation={!row.can_retry} pause={row.publish_pause} refresh={refresh} revision={row.action_revision} />
 }
 
 function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,remove, onHold, paused, restore}: ContentCardProps) {
@@ -311,12 +312,13 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
 interface RetryProps {
   ctx: PluginContext
   id: string
+  revision?: string
   needsConfirmation: boolean
   pause?: string | null
   refresh: () => Promise<unknown>
 }
 
-function RetryPublication({ ctx, id, refresh, needsConfirmation, pause }: RetryProps) {
+function RetryPublication({ ctx, id, refresh, needsConfirmation, pause, revision }: RetryProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -335,11 +337,10 @@ function RetryPublication({ ctx, id, refresh, needsConfirmation, pause }: RetryP
     setError('')
 
     try {
-      if (needsConfirmation) {await ctx.rest(`/actions/${encodeURIComponent(id)}/resolve`, {
-        method: 'POST', body: {state: 'confirmed_not_published', evidence: '操作员在重发时确认原稿未发布'}
-      })}
-
-      await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {}, timeoutMs: PUBLICATION_RETRY_MS })
+      const expected = needsConfirmation ? await confirmUnpublished(ctx, id, revision) : revision
+      await ctx.rest(`/actions/${encodeURIComponent(id)}/retry`, {
+        method: 'POST', body: revisionBody(expected), timeoutMs: PUBLICATION_RETRY_MS
+      })
     } catch (reason) {
       setError(String(reason))
     } finally {

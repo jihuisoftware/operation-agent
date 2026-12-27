@@ -92,7 +92,8 @@ def library(section: str, before: int = 0, filter: str = '', record: str = '', c
         rows = result.fetchmany(100)
         data = {'actions': [], 'next': str(rows[-1]['cursor']) if result.fetchone() is not None else None}
         if table == 'actions':
-            data['actions'] = [dict(r) for r in rows if not filter or filter == 'published' or r['kind'] == filter]
+            from ..execution.action_revisions import present
+            data['actions'] = [present(store, r) for r in rows if not filter or filter == 'published' or r['kind'] == filter]
         elif section == 'content':
             data.update(content_data(db, rows))
         elif table == 'objects':

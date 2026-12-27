@@ -7,11 +7,12 @@ import time
 
 from .policy import local_day, now_iso, permitted
 from .store import encoded
+from .execution.action_revisions import check as check_revision
 
 
-def resolve_action(store, identity, state, evidence):
+def resolve_action(store, identity, state, evidence, *, expected=None):
     from .action_history import resolve
-    result = resolve(store, identity, state, evidence)
+    result = resolve(store, identity, state, evidence, expected=expected, return_revision=expected is not None)
     from .workspace_execution import sync_actions
     with store.connection() as db:
         sync_actions(store, db)
@@ -40,10 +41,7 @@ def _queue_retry(store, identity, expected, *, checked_probe=None):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM actions WHERE id=?", (identity,)).fetchone()
-        if expected:
-            from .assistant_scope import fingerprint
-            if not row or fingerprint(dict(row))!=expected:
-                raise ValueError('动作已变化，请重新核对')
+        check_revision(row, expected)
         from .publication_attempts import retryable
         known_failure = (row and row['kind'] == 'publish'
                          and retryable(db, dict(row), operator=True))
@@ -127,9 +125,11 @@ def _queue_retry(store, identity, expected, *, checked_probe=None):
     return command
 
 
-def cancel_action(store, identity):
+def cancel_action(store, identity, *, expected=None):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if expected is not None:
+            check_revision(db.execute("SELECT * FROM actions WHERE id=?", (identity,)).fetchone(), expected)
         changed = db.execute("UPDATE actions SET state='cancelled' WHERE id=? AND state='queued'", (identity,)).rowcount
         if not changed:
             raise ValueError("动作已开始或已结束，不能假定取消成功；请暂停并核对结果")

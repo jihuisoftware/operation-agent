@@ -1,6 +1,7 @@
 import { Button, Codicon, formatTimestamp, host, LogView, type PluginContext, PreviewImage, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
+import { revisionBody } from './action-revision'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { PublicationSamples, readingMetrics, type WebMetrics } from './publication-samples'
 import type { RecordRow } from './types'
@@ -218,7 +219,9 @@ function OwnedInspector({ ctx, row, refresh, owner, listOwnsRetry, publicationQu
     setError('')
 
     try {
-      await ctx.rest(`/actions/${row.id}/retry`, {method:'POST', body:{}, owner, timeoutMs: PUBLICATION_RETRY_MS})
+      await ctx.rest(`/actions/${encodeURIComponent(row.id)}/retry`, {
+        method: 'POST', body: revisionBody(row.action_revision), owner, timeoutMs: PUBLICATION_RETRY_MS
+      })
     } catch (reason) { setError(String(reason)) }
     finally {
       setRevision(n => n + 1)

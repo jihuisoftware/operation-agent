@@ -59,9 +59,9 @@ def record(kind: str, body: dict):
 @router.post("/actions/{identity}/{operation}")
 def manage_action(identity: str, operation: str, body: dict | None = None):
     from ..execution import layout_holds, lost_window, phone_metrics, publication_metrics
+    from ..execution.action_revisions import expected
     store = Store()
-    # `retry`/`cancel` carry no fields: an absent body must not be a 422 before the
-    # operation check, or the button fails with Pydantic's `loc: ["body"]` error.
+    # Older retry/cancel clients send no body. Check revisions only when supplied.
     body = body or {}
     handlers = {
         "stop-preparation": lambda: lost_window.stop(store, identity, body),
@@ -69,9 +69,10 @@ def manage_action(identity: str, operation: str, body: dict | None = None):
         "resume-publishing": lambda: layout_holds.resume(store, identity, "publish", body),
         "withdraw-sample": lambda: phone_metrics.withdraw(store, identity, body),
         "sample": lambda: publication_metrics.request(store, identity, body),
-        "resolve": lambda: service.resolve_action(store, identity, body["state"], body["evidence"]),
-        "retry": lambda: service.retry_action(store, identity),
-        "cancel": lambda: service.cancel_action(store, identity),
+        "resolve": lambda: service.resolve_action(store, identity, body["state"], body["evidence"],
+                                                 expected=expected(store, body)),
+        "retry": lambda: service.retry_action(store, identity, expected=expected(store, body)),
+        "cancel": lambda: service.cancel_action(store, identity, expected=expected(store, body)),
     }
     if operation not in handlers:
         raise HTTPException(400, "不支持的操作")

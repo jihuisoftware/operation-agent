@@ -91,11 +91,12 @@ def handle_inbox(store, identity):
 def attach_origins(store, db, items):
     if not items:
         return
+    from .execution.action_revisions import revision
     from .message_storage import table, owner
     keys = json.dumps([item['id'] for item in items])
     ids = ' IN (SELECT value FROM json_each(?))'
     targets = {r['id']: r for r in db.execute(
-        "SELECT id,json_extract(data,'$.content.id') AS manuscript,coalesce(json_extract(data,'$.content.title'),"
+        "SELECT *,json_extract(data,'$.content.id') AS manuscript,coalesce(json_extract(data,'$.content.title'),"
         "json_extract(data,'$.item.text'),json_extract(data,'$.target'),target) AS name FROM actions WHERE id" + ids, (keys,))}
     submissions = dict(db.execute(
         "SELECT json_extract(data,'$.action_id'),max(created) FROM objects WHERE kind='browser_step' "
@@ -114,6 +115,8 @@ def attach_origins(store, db, items):
         linked.update({(r['action_id'],r['kind']):r['id'] for r in history})
     for item in items:
         identity, kind = item['id'], item['kind']
+        if kind != 'dm':
+            item['action_revision'] = revision(store, targets[identity])
         result = json.loads(item['result'])
         item.update(target_name=targets[identity]['name'], submitted_at=submissions.get(identity),
                     evidence=result.get('evidence') or result.get('error') or '')

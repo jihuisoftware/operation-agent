@@ -5,7 +5,8 @@ from .policy import now_iso
 from .store import encoded
 
 
-def resolve(store, identity, state, evidence, *, actor='本机操作员', expected=None, dm_request=None):
+def resolve(store, identity, state, evidence, *, actor='本机操作员', expected=None, dm_request=None,
+            return_revision=False):
     if state not in {'published', 'confirmed', 'confirmed_not_published', 'failed'} or not isinstance(evidence, str) or not evidence.strip():
         raise ValueError('请选择核对结果并填写证据或说明')
     if len(evidence) > 8000:
@@ -20,9 +21,8 @@ def resolve(store, identity, state, evidence, *, actor='本机操作员', expect
             raise ValueError('该动作当前不能人工核对')
         if (row['kind'] == 'publish' and state == 'confirmed') or (row['kind'] != 'publish' and state == 'published'):
             raise ValueError('核对结果与动作类型不匹配')
-        from .assistant_scope import fingerprint
-        if expected and fingerprint(dict(row)) != expected:
-            raise ValueError('核验记录已变化，请刷新')
+        from .execution.action_revisions import check
+        check(row, expected)
         if row["kind"]=="dm":
             from .direct_messages import matched_action
             if not dm_request or matched_action(store,db,dm_request)!=identity:
@@ -46,4 +46,9 @@ def resolve(store, identity, state, evidence, *, actor='本机操作员', expect
             sync_actions(store,db)
         log={**conclusion,'evidence':'私信页人工核对'} if row['kind']=='dm' else conclusion
         db.execute("INSERT INTO events(at,kind,data) VALUES (?, 'manual_resolution', ?)", (conclusion['at'], encoded(log)))
+        if return_revision:
+            # A follow-up retry must refer to this commit, not another window's later decision.
+            from .execution.action_revisions import revision
+            updated = db.execute("SELECT * FROM actions WHERE id=?", (identity,)).fetchone()
+            return {**conclusion, "action_revision": revision(store, updated)}
     return conclusion

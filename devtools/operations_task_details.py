@@ -5,6 +5,7 @@ import sqlite3
 from fastapi import HTTPException
 from plugins.operations.policy import now_iso
 from plugins.operations.store import encoded
+from plugins.operations.execution.action_revisions import present
 
 ARTIFACTS = ('source', 'organized_source', 'organization', 'organization_part', 'organization_merge',
              'analytics_report', 'industry_report', 'industry_batch', 'brief', 'content', 'content_revision_attempt', 'writing_outline', 'check', 'report', 'model_trace')
@@ -70,7 +71,7 @@ def view(store, batch, task, after=0, *, full=False):
                             'ORDER BY id LIMIT ?', (after, batch, task, identities, -1 if full else 201)).fetchall()
         items = db.execute("SELECT id,kind,created,data FROM objects WHERE kind IN (SELECT value FROM json_each(?)) AND "
                            "json_extract(data,'$.run_id') IN (SELECT value FROM json_each(?)) ORDER BY created,rowid", (json.dumps(ARTIFACTS), identities)).fetchall()
-        actions = [dict(row) for row in db.execute("SELECT * FROM actions WHERE json_extract(data,'$.manual_run_id')=? AND kind=? ORDER BY created", (batch, task))]
+        actions = [present(store, row) for row in db.execute("SELECT * FROM actions WHERE json_extract(data,'$.manual_run_id')=? AND kind=? ORDER BY created", (batch, task))]
         notes = [json.loads(row[0]) for row in db.execute("SELECT data FROM objects WHERE kind='debug_note' AND json_extract(data,'$.batch_id')=? "
                                                         "AND json_extract(data,'$.task')=? ORDER BY created,rowid", (batch, task))]
     page = events if full else events[:200]

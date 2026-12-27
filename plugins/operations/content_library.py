@@ -7,7 +7,7 @@ from .attention import CONTENT as NEEDS_WORK
 from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
-from .execution import layout_holds
+from .execution import action_revisions, layout_holds
 from . import draft_feedback, publication_sources
 from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
@@ -44,10 +44,12 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
         raise ValueError('内容筛选条件无效')
     size = 24 if compact else 100
     with store.connection() as db:
+        if filter == 'published':
+            db.execute("BEGIN")
         counts = {key: db.execute('SELECT count(*) ' + JOIN + ' AND ' + condition).fetchone()[0] for key, condition in FILTERS.items() if key}
         counts['published'] = db.execute("SELECT count(*) FROM actions WHERE kind='publish'").fetchone()[0]
         if filter == 'published':
-            return publications(db, before, record, status, size, compact, counts)
+            return publications(store, db, before, record, status, size, compact, counts)
         condition = NEEDS_WORK if filter == 'needs_work' else (CURRENT if record and filter != 'pending' else FILTERS[filter])
         if filter == 'needs_work':
             counts['needs_work'] = db.execute("SELECT count(*) FROM objects c WHERE c.kind='content' AND " + NEEDS_WORK).fetchone()[0]
@@ -90,7 +92,7 @@ def active(db):
                 or db.execute("SELECT 1 FROM objects WHERE kind='publication_tracking' AND json_extract(data,'$.state') IN ('active','checking','queued') LIMIT 1").fetchone())
 
 
-def publications(db, before, record, status, size, compact, counts):
+def publications(store, db, before, record, status, size, compact, counts):
     from . import publication_progress as progress
     states = STATES[status]
     state_filter = '1=1' if not states else 'a.state IN (' + ','.join('?' for _ in states) + ')'
@@ -120,9 +122,10 @@ def publications(db, before, record, status, size, compact, counts):
                       f" AND (?='' OR a.id=?) AND (?=0 OR {cursor}{compare}?) ORDER BY {cursor} {direction} LIMIT ?",
                       (*params, record, record, before, int(before or 0), size + 1)).fetchall()
     page = rows[:size]
-    actions = summaries(page) if compact else [dict(r) for r in page]
+    actions = summaries(page) if compact else [action_revisions.present(store, r) for r in page]
     notice = layout_holds.summary(db, 'publish')
     if compact:
+        action_revisions.annotate(store, db, actions)
         pause = layout_holds.message('publish') if notice else None
         for item in actions:
             item['publish_step'] = json.loads(item['publish_step']) if item['publish_step'] else None
@@ -174,7 +177,7 @@ def detail(store, identity, *, publication=False):
         from .publication_waiting import annotate
         annotate(db, [content])
         options = editor_options(db, content)
-    return {'content': content, **options, 'action': dict(action) if action else None}
+    return {'content': content, **options, 'action': action_revisions.present(store, action) if action else None}
 
 
 def editor_options(db, content):

@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { ActionEvidence, PublicationStatus } from './action-evidence'
 import { ActionInspector } from './action-inspector'
+import { revisionBody } from './action-revision'
 import type { RecordRow } from './types'
 import { openWriter } from './writing/navigation'
 
@@ -36,7 +37,7 @@ export function ActionManager({ rows, ...props }: ManagementProps & { rows: Reco
   return (
     <div className="grid gap-3">
       {rows.map(row => (
-        <ActionCard {...props} key={row.id} row={row} />
+        <ActionCard {...props} key={JSON.stringify([row.id, row.action_revision])} row={row} />
       ))}
     </div>
   )
@@ -63,7 +64,10 @@ function ActionCard({ ctx, row, refresh, onError, listOwnsRetry, publicationQueu
     setPending(true)
 
     try {
-      await ctx.rest(`/actions/${row.id}/${operation}`, { method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence } })
+      const guard = revisionBody(row.action_revision)
+      await ctx.rest(`/actions/${encodeURIComponent(row.id)}/${operation}`, {
+        method: 'POST', body: { state: resolution, evidence: operation === 'resolve' ? note : evidence, ...guard }
+      })
       await refresh()
     } catch (error) {
       if (operation === 'retry') {await refresh()}

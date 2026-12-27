@@ -43,6 +43,7 @@ export interface Policy {
 
 export interface RecordRow {
   id: string
+  action_revision?: string
   [key: string]: unknown
 }
 export interface StageRun extends RecordRow {
