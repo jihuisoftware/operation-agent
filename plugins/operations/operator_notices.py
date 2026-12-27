@@ -2,9 +2,10 @@
 
 import time
 from .business_run import current
+from .execution import carryover_notices
 from .policy import now_iso
 
-SCHEMA = """
+SCHEMA = carryover_notices.SCHEMA + """
 CREATE TABLE IF NOT EXISTS operator_notices(
  id TEXT PRIMARY KEY, business TEXT NOT NULL, epoch INTEGER NOT NULL, topic TEXT NOT NULL,
  message TEXT NOT NULL, report_id TEXT, created TEXT NOT NULL, worker TEXT, expires REAL NOT NULL DEFAULT 0, delivered TEXT);
@@ -56,16 +57,15 @@ def claim(directory, db, account, worker, acknowledged):
         ).fetchone()
     ):
         return []
-    if isinstance(acknowledged, list):
+    if isinstance(acknowledged, list) and acknowledged:
+        receipts = [(now_iso(), key, business, epoch, worker)
+                    for key in acknowledged[:20] if isinstance(key, str)]
         db.executemany(
             "UPDATE operator_notices SET delivered=? WHERE id=? AND business=? AND epoch=? "
             "AND worker=? AND delivered IS NULL",
-            [
-                (now_iso(), key, business, epoch, worker)
-                for key in acknowledged[:20]
-                if isinstance(key, str)
-            ],
+            receipts,
         )
+        carryover_notices.acknowledge(db, receipts)
     now = time.time()
     if acknowledged:
         db.execute(

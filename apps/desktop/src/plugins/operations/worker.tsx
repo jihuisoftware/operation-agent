@@ -24,7 +24,7 @@ import { useWorkerDiagnostics } from './use-worker-diagnostics'
 import { WebAssistant } from './web-automation/panel'
 import { WorkerBoundary } from './worker-boundary'
 import { AccountViewHeader, currentWriter, type WriteOwner } from './workspace-browser-header'
-import { recordAction } from './workspace-notices'
+import { operatorDestination, recordAction, type Reminder } from './workspace-notices'
 import { $workspaceBrowser, $workspaces, loadWorkspaces, type OperationScope, ownerKey, scopePath } from './workspace-state'
 import { currentWrite, withAttempt } from './write-session'
 
@@ -201,11 +201,11 @@ function Worker({
         takeover?: WebControlState
         execution_block?: ExecutionBlock | null
         cancel_commands?: string[]
-        operator_notices?: { id: string; message: string; scope: OperationScope; report_id?: string | null }[]
+        operator_notices?: Reminder[]
         latest_report?: ReportNotice
         publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
       }>('/worker/poll', {
-        worker, read_protocol: 2, write_protocol: 1, web_protocol: 1, operator_notices: true, notice_ack: acknowledged,
+        worker, read_protocol: 2, write_protocol: 1, web_protocol: 1, operator_notices: true, carryover_notices: true, notice_ack: acknowledged,
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
@@ -238,9 +238,7 @@ function Worker({
 
       for (const reminder of result.operator_notices || []) {
         if (!reminders.has(reminder.id)) {
-          const destination = reminder.report_id
-            ? '/overview?tab=reports&record=' + encodeURIComponent(reminder.report_id)
-            : '/operator'
+          const destination = operatorDestination(reminder)
 
           host.notify({ kind: 'info', ...noticeIdentity(ctx,scope,reminder.scope), message: reminder.message, action: recordAction(scope, reminder.scope, destination) })
           reminders.add(reminder.id)

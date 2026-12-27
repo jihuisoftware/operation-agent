@@ -353,6 +353,14 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 
 脚本从本地 Git 归档取出 `01ae8f3316` 的运营插件，在临时目录分别运行原业务、新旧客户端。旧版必须能恢复普通备份且拒绝含引用历史的备份，新版恢复后需保留旧正文和核对入口。无需切换工作分支，不连接真实平台。
 
+## 跨日提醒与旧版人工核对
+
+在已激活的仓库根目录运行下列命令。脚本从本地 Git 读取 `8568cb0c3e`，使用独立目录和八个离线子进程轮换新旧插件。依次核对旧库升级、未签收断线、旧版办结一条、重领剩余条目、签收后重启、次日重查以及旧版全部办结后不再提醒。全程检查没有外发命令或写许可。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/carryover_rollback.py
+```
+
 ## 手动网站评论通知教学
 
 准备项目测试环境、桌面依赖和本机 Chrome，在已激活的仓库根目录运行

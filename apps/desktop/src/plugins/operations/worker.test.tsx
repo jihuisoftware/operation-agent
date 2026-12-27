@@ -281,7 +281,7 @@ it('keeps the hidden guest mounted and heartbeats without claiming another task 
   expect(rest).toHaveBeenCalledWith(
     '/workspaces/worker/poll',
     expect.objectContaining({
-      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, notice_ack: [] },
+      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, carryover_notices: true, notice_ack: [] },
       owner: workerOwner
     })
   )
@@ -712,6 +712,45 @@ it('acknowledges a stable login interruption and ignores a late old execution re
   }))
   await act(async () => { finish({ state: 'confirmed' }); await vi.advanceTimersByTimeAsync(1) })
   expect(acknowledgements()).toHaveLength(1)
+})
+
+it('跨日提醒重复投递只显示一次，主动打开同业务另一主题的清单', async () => {
+  vi.useFakeTimers()
+
+  const receipt = {
+    id: 'one-reminder', message: '书店 · 跨日待核对 3 条', carryover_day: '2026-11-04',
+    scope: { business_id: 'b', topic_id: 'other' }
+  }
+
+  const bodies: Record<string, unknown>[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+    if (path === '/workspaces') {return catalog}
+
+    if (path === '/workspaces/worker/poll') {
+      bodies.push(options!.body!)
+
+      return { command: null, operator_notices: [receipt] }
+    }
+
+    return {}
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await showReadyWorker()
+  await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+  expect(host.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: receipt.message }))
+  expect(host.navigate).not.toHaveBeenCalled()
+  expect(executeBrowser).not.toHaveBeenCalled()
+  expect(bodies.at(-1)).toMatchObject({ carryover_notices: true, notice_ack: [receipt.id] })
+  const reminder = vi.mocked(host.notify).mock.calls[0][0]
+  reminder.action!.onClick()
+  expect(host.navigate).toHaveBeenCalledExactlyOnceWith(
+    '/cron?tab=history&historyView=operations.unverified&carryover=2026-11-04&business_id=b&topic_id=other'
+  )
+  act(() => route.set({ connectionId: 'local', profile: 'other' }))
+  reminder.action!.onClick()
+  expect(host.navigate).toHaveBeenCalledTimes(1)
 })
 
 it('shows an idle connection after a successful heartbeat instead of waiting for a command', async () => {
