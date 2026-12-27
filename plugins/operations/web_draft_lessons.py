@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 
 from . import web_draft_checks, web_draft_transfer, web_lessons
+from .web_lesson_library import LessonLibrary
 from .web_lessons import FIELDS, STALE
 
 SCHEMA = web_draft_transfer.SCHEMA + web_draft_checks.SCHEMA + """
@@ -18,6 +19,7 @@ WHEN NEW.archived=3 BEGIN
 END;
 """
 PATHS = ("/drafts/new", "/draft/new", "/articles/new", "/posts/new")
+LIBRARY = LessonLibrary("draft-library", "pause_draft", "erase_draft", "草稿规则或当前账号已变化，请重新查看")
 
 
 def _route(rule):
@@ -48,6 +50,8 @@ def _keys(action):
 
 def _validate(body):
     action = body.get("action")
+    if action in LIBRARY.actions:
+        return LIBRARY.validate(body)
     keys = _keys(action)
     if (action == "compare" or action in web_draft_transfer.EXTRA) and body.get("include_training") is True:
         keys = keys | {"include_training"}
@@ -102,16 +106,34 @@ def _progress(state):
                       "blocked": bool(state.get("blocked"))}}
 
 
+def _save(db, key, state):
+    # A deletion must also invalidate outstanding confirmations for an empty slot.
+    state["revision"] = uuid4().hex
+    db.execute("INSERT OR REPLACE INTO directory.web_draft_lessons VALUES (?,?,?,?,?)",
+               (*key, json.dumps(state)))
+
+
+def _manage(db, key, body, stamp, state, now):
+    states = {"draft": state} if "rule" in state else {}
+    if body["action"] != "library":
+        state = LIBRARY.change(body, stamp, states, now)
+        _save(db, key, state)
+        states = {"draft": state} if "rule" in state else {}
+    return LIBRARY.catalog(body, stamp, states, now)
+
+
 def handle(store, body):
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN" if body["action"] in ("entries", "locate") else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library") else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "fields")
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_lessons.KEY, key).fetchone()
         state = json.loads(row[0]) if row else {}
         if body["action"] == "entries":
             return _progress(state)
         now = int(time.time())
+        if body["action"] in LIBRARY.actions:
+            return _manage(db, key, body, stamp, state, now)
         if body["action"] != "inspect":
             issued = body["issued"]
             if (type(issued) is not int or not 0 <= now - issued < 90
@@ -129,10 +151,7 @@ def handle(store, body):
                 return web_draft_transfer.handle(store, db, body, target, account, policy)
         elif body["action"] != "inspect":
             state = web_lessons.change(state, body, verified=_verified)
-            # A deletion must also invalidate outstanding confirmations for an empty slot.
-            state["revision"] = uuid4().hex
-            db.execute("INSERT OR REPLACE INTO directory.web_draft_lessons VALUES (?,?,?,?,?)",
-                       (*key, json.dumps(state)))
+            _save(db, key, state)
         view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
         result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
                   "can_compare": web_lessons.matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}

@@ -31,8 +31,8 @@ INVALID = sections.INVALID
 
 def _validate(body):
     action = body.get("action")
-    if action in library.ACTIONS:
-        return library.validate(body)
+    if action in library.RULES.actions:
+        return library.RULES.validate(body)
     if action not in (*CHANGES, "choices", "locate", "inspect", "prepare", "seal", "receive"):
         raise ValueError(INVALID)
     keys = web_lessons.FIELDS if action in ("inspect", "choices") else web_lessons.FIELDS | {"review", "issued"}
@@ -151,7 +151,7 @@ def handle(store, body):
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "reply")
         stamp.append(revision(db, "inbox_selection", "manual"))
         now = int(time.time())
-        if action in library.ACTIONS:
+        if action in library.RULES.actions:
             return library.handle(db, key, body, stamp, now)
         if action == "choices":
             return {"choices": [_inspect(db, key, {**body, "rule": rule}, stamp, now) for rule in body["rule"]]}

@@ -7,7 +7,7 @@ import { NotificationLesson } from './notification-lesson'
 
 afterEach(cleanup)
 
-function setup(supported = true) {
+function setup(supported = true, allChannels = false) {
   const calls: Record<string, unknown>[] = []
   const old = { channel: 'legacy', version: 1, passes: 0, blocked: true, erase: 'old' }
   const active = { channel: 'articles:replies', version: 3, passes: 2, blocked: false, pause: 'freeze', erase: 'erase' }
@@ -42,7 +42,14 @@ function setup(supported = true) {
 
     return {
       issued: Math.floor(Date.now() / 1000),
-      items: [old, pause ? { ...active, blocked: true, pause: undefined } : active]
+      items: allChannels
+        ? [
+            old,
+            ...['main', 'articles', 'videos', 'posts'].flatMap(area =>
+              ['comments', 'replies', 'combined'].map(purpose => ({ ...active, channel: area + ':' + purpose }))
+            )
+          ]
+        : [old, pause ? { ...active, blocked: true, pause: undefined } : active]
     }
   }) as Api
 
@@ -95,6 +102,12 @@ it('接管变更后不能确认之前发起的规则删除，换页会关闭管�
   expect(screen.queryByRole('button', { name: '确认删除规则' })).toBeNull()
   expect(screen.queryByText('旧版单列表')).toBeNull()
   expect(calls.map(c => c.action)).toEqual(['library', 'library'])
+})
+
+it('管理范围覆盖不同页面学过的全部栏目和旧版列表', async () => {
+  setup(true, true)
+  await screen.findByRole('button', { name: '停用帖子 · 评论与回复' })
+  expect(screen.getAllByRole('button', { name: /^删除/ })).toHaveLength(13)
 })
 
 it('后台缺少管理能力时只给出升级提示', async () => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { manuscript, publicReader } from './draft-observation.mjs'
+import { retireDraft } from './draft-library.mjs'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
@@ -18,6 +19,7 @@ const heading = linked
     : '<input name="title" placeholder="标题" maxlength="2">'
 const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
+const manageOnly = process.argv.includes('--library')
 const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
 assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift) || (linked && drift === 'caption'))
 const outcome = drift ? 'uncertain' : 'filled'
@@ -112,7 +114,12 @@ try {
     assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章|customHeading|customText|renamedHeading|local-caption|文章标题|文章正文/)
     if (body?.rule?.title === 'semantic') assert.match(body.rule.field_digest, /^[a-f0-9]{64}$/)
     calls.push(body?.action ?? route)
-    return service.send({ draftLesson: route, body })
+    const result = await service.send({ draftLesson: route, body })
+    if (['library', 'pause_draft', 'erase_draft'].includes(body?.action)) {
+      assert.doesNotMatch(JSON.stringify([body, result]), /demo-author|draft\.invalid|story-pad|茶🍵|path_digest|field_digest|ticket|option/)
+      if (body.action === 'erase_draft') throw Error('Simulated loss after the service committed')
+    }
+    return result
   })
   await panel.goto('https://panel.invalid/')
   await panel.addScriptTag({ content: bundle })
@@ -418,27 +425,31 @@ try {
   await expect(choices.getByText(/路径已验证/)).toHaveCount(1)
   await expect(choices.getByText(/待示范/)).toHaveCount(1)
   await clean()
-  await open('/posts/new')
-  await click('确认变化并冻结')
-  await click('保存为新版本')
-  await click('回退字段规则')
-  await click('恢复并重新验证')
-  await expect(panel.getByText(/版本 3.*已验证 0\/2 次/)).toBeVisible()
-  await clean()
-  await guest.evaluate(() => {
-    document.querySelector('textarea').value = 'private-input'
-    window.events = []
-  })
-  const count = calls.filter(x => x === 'inspect').length
-  await check()
-  await expect(panel.getByRole('alert')).toContainText('空白标题')
-  assert.equal(calls.filter(x => x === 'inspect').length, count)
-  await clean()
+  if (manageOnly) {
+    await retireDraft({guest,panel,service,calls,click,clean})
+  } else {
+    await open('/posts/new')
+    await click('确认变化并冻结')
+    await click('保存为新版本')
+    await click('回退字段规则')
+    await click('恢复并重新验证')
+    await expect(panel.getByText(/版本 3.*已验证 0\/2 次/)).toBeVisible()
+    await clean()
+    await guest.evaluate(() => {
+      document.querySelector('textarea').value = 'private-input'
+      window.events = []
+    })
+    const count = calls.filter(x => x === 'inspect').length
+    await check()
+    await expect(panel.getByRole('alert')).toContainText('空白标题')
+    assert.equal(calls.filter(x => x === 'inspect').length, count)
+    await clean()
+  }
   await click('结束接管')
   await expect.poll(() => panel.evaluate(() => window.finished)).toBe(true)
   assert.deepEqual(
     calls.filter(x => ['adopt', 'verify', 'restore'].includes(x)),
-    ['adopt', 'verify', 'verify', 'verify', 'adopt', 'restore']
+    ['adopt', 'verify', 'verify', ...(manageOnly ? [] : ['verify', 'adopt', 'restore'])]
   )
   assert.deepEqual(requests, [
     'https://panel.invalid/',
@@ -447,7 +458,7 @@ try {
     ...(training ? ['https://panel.invalid/'] : []),
     origin + draftPath,
     origin + '/',
-    origin + '/posts/new'
+    ...(manageOnly ? [] : [origin + '/posts/new'])
   ])
   await observation.verify(service, site)
   if (training) {
@@ -460,7 +471,7 @@ try {
   }
   console.log(draftPath, linked ? 'linked' : semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
     calls.filter(x => x === 'locate').length, 'location checks,',
-    'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
+    'verified: one explicit transfer, no submits, model calls or extra requests. Deduplication and public evidence checked.')
 } finally {
   await browser.close()
   await service?.close()

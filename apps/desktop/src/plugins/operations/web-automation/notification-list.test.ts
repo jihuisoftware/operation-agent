@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { Guest } from '../types'
 
-import { operator } from './notification-account'
+import { operator } from './lesson-account'
 import { inspectLists, markList, readList } from './notification-list'
 
 const origin = 'https://inbox.example'

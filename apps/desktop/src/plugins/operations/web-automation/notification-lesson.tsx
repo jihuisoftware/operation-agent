@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CommentInbox } from '../comment-inbox'
 import type { Api, Guest } from '../types'
 
-import { type Edit, type Library, manage, NotificationLibrary } from './notification-library'
+import { type Edit, LessonLibrary, type Library, manage } from './lesson-library'
 import { readList } from './notification-list'
 import { channelName } from './notification-regions'
 import {
@@ -364,12 +364,12 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       const session = await sessionFor(action === 'inspect' || action === 'library', check)
 
       if (managing) {
-        const result = await manage(session, action, library)
+        const result = await manage('comments', session, action, library)
         check()
         setLibrary(result)
 
         if (typeof action === 'object') {
-          setNotice(action.action === 'pause_list' ? '已停用该栏目规则。' : '已删除该栏目规则。')
+          setNotice(action.action === 'pause' ? '已停用该栏目规则。' : '已删除该栏目规则。')
         }
       } else if (prior) {
         await apply(action, prior, session)
@@ -458,7 +458,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
       {busy && <p role="status">正在核对…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {library && <NotificationLibrary library={library} origin={origin} run={edit => void run(edit)} />}
+      {library && <LessonLibrary library={library} origin={origin} run={edit => void run(edit)} />}
       {candidates.length > 0 && <ListChoices candidates={candidates} choose={entry => void run('locate', entry)} />}
       {page && (
         <ListProgress

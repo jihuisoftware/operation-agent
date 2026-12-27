@@ -50,17 +50,19 @@ def client(store, site, active):
     access = web_automation.manual_context(store, binding, local=True)
     enforce((access.get("draft_semantic") == 1) == active, "草稿字段能力声明错误")
     enforce((access.get("draft_locate") == 1) == active, "字段定位能力声明错误")
+    enforce((access.get("draft_library") == 1) == active, "草稿管理能力声明错误")
 
     def call(action, rule, sample=1, prior=None, **extra):
         body = dict(
             binding,
             principal=web_automation.digest("local-person"),
             generation=access["generation"],
-            rule=rule,
             sample=web_automation.digest(sample),
             action=action,
             **extra,
         )
+        if rule is not None:
+            body["rule"] = rule
         if prior:
             body.update(review=prior["review"], issued=prior["issued"])
         return web_draft_lessons.handle(store, body)
@@ -153,7 +155,56 @@ def audit(store, data):
         )
 
 
-steps = {f.__name__: f for f in (old_preview, teach_labels, downgrade, interrupted, restore_rule, audit)}
+def retire(store, data):
+    call = client(store, data["site"], True)
+    data["before_pause"] = call("inspect", OLD, 12)
+    view = call("library", None, 13)
+    (rule,) = view["items"]
+    result = call("pause_draft", None, 13, issued=view["issued"], review=rule["pause"], channel="draft")
+    (stopped,) = result["items"]
+    enforce(stopped["blocked"] and "pause" not in stopped, "停用未生效")
+    data["erase"] = dict(issued=result["issued"], review=stopped["erase"], channel="draft")
+
+
+def check_paused(store, data):
+    call = client(store, data["site"], False)
+    deny(call, "library", None)
+    current = call("inspect", OLD, 12)
+    enforce(current["state"]["blocked"] and not current["can_compare"], "旧版恢复了已停用的规则")
+    deny(call, "compare", OLD, sample=12, prior=data["before_pause"])
+    data["paused_review"] = current
+
+
+def erase(store, data):
+    call = client(store, data["site"], True)
+    enforce(not call("erase_draft", None, 13, **data["erase"])["items"], "原规则仍然存在")
+    deny(call, "erase_draft", None, sample=13, **data["erase"])
+
+
+def legacy_relearn(store, data):
+    call = client(store, data["site"], False)
+    enforce(call("inspect", OLD, 12)["state"] is None, "旧版重新显示已删除规则")
+    deny(call, "adopt", OLD, sample=12, prior=data["paused_review"])
+    call("adopt", OLD, 14, call("inspect", OLD, 14))
+    (row,) = compare(call, OLD, 15)["drafts"]
+    enforce(row.get("transfer") == "uncertain" and "option" not in row, "旧版重学后解除待核对限制")
+
+
+steps = {
+    f.__name__: f
+    for f in (
+        old_preview,
+        teach_labels,
+        downgrade,
+        interrupted,
+        restore_rule,
+        retire,
+        check_paused,
+        erase,
+        legacy_relearn,
+        audit,
+    )
+}
 
 
 def stage(store, operation, data):
@@ -173,6 +224,10 @@ if __name__ == "__main__":
             "downgrade": "legacy",
             "interrupted": "active",
             "restore_rule": "legacy",
+            "retire": "active",
+            "check_paused": "legacy",
+            "erase": "active",
+            "legacy_relearn": "legacy",
             "audit": "active",
         },
         stage,

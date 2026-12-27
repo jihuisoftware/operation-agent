@@ -1,7 +1,6 @@
 import { Button } from '@hermes/plugin-sdk'
 
-import type { Api, Guest } from '../types'
-
+import type { LibrarySession as Session } from './lesson-library'
 import { type CommentRows, inspectLists, type ListRule, type ListSample, markList } from './notification-list'
 import { channelName } from './notification-regions'
 
@@ -39,23 +38,6 @@ export function describe(rule: ListRule, sample: ListSample) {
   const marker = { comment: '评论编号', notification: '通知编号', id: '评论元素编号' }[rule.marker]
 
   return [location, style, marker, rule.body === 'p' ? '段落正文' : '标记正文'].join(' · ')
-}
-
-interface Binding {
-  site: string
-  worker: string
-  generation: number
-  version: number
-  local: true
-}
-
-export interface Session {
-  canManage: boolean
-  api: Api
-  guest: Guest
-  binding: Binding
-  origin: string
-  check: () => void
 }
 
 export function proof({ review, issued }: Review) {

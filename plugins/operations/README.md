@@ -239,7 +239,7 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 
 自定义网站的「评论和 @」使用[本地进度](../../apps/desktop/src/plugins/operations/site-comment-actions.tsx)和已有的[消息处理接口](message_actions.py)。办理主题可以接手和确认办结，其他主题只读。三种进度直接按消息状态筛选。办结保留历史，不能据此计为网站已回复。
 
-网页改版后可以用[栏目管理](../../apps/desktop/src/plugins/operations/web-automation/notification-library.tsx)独立查看和撤销规则。[账号核对](../../apps/desktop/src/plugins/operations/web-automation/notification-account.ts)复核前台普通页面和站内身份，无需评论列表。后台的[管理接口](web_notification_library.py)按原作用域校验登录、接管、计划和确认时限。只返回固定栏目类别、版本、进度和操作凭据。停用和删除的凭据分开，不能用于预览或收件。操作不依赖接收平台的勾选，结果未确认时重新读取状态。
+网页改版后可以用[栏目管理](../../apps/desktop/src/plugins/operations/web-automation/lesson-library.tsx)独立查看和撤销规则。[账号核对](../../apps/desktop/src/plugins/operations/web-automation/lesson-account.ts)复核前台普通页面和站内身份，无需评论列表。后台的[管理接口](web_notification_library.py)按原作用域校验登录、接管、计划和确认时限。只返回固定栏目类别、版本、进度和操作凭据。停用和删除的凭据分开，不能用于预览或收件。操作不依赖接收平台的勾选，结果未确认时重新读取状态。
 
 ## 手动网站的草稿字段教学
 
@@ -254,6 +254,8 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 `draft_paths` 对应新建页教学协议。识别、验证、预览和填写会再次核对路径及用途。确认时显示本次真实地址，历史版本只在摘要一致时显示同一地址。站点切换路径、用途、控件或顺序均需要重新核对，填写前的最后一次页面检查也会核验用途。
 
 业务目录的 `web_draft_lessons` 按主题、账号槽、站点和站内身份摘要隔离。示范页不计入两次验证。版式变化经确认后冻结，替换时最多保留上一条已验证版式。删除规则只留修订标记以拒绝过期确认。移除站点或彻底删除主题时清理记录。该流程不生成命令、写许可或模型工具。
+
+`draft_library: 1` 支持在原编辑页消失后独立管理。`library` 只返回当前账号规则的版本、验证进度、是否停用、有无历史及操作凭据。`pause_draft` 和 `erase_draft` 通过[独立确认](web_lesson_library.py)核对业务、主题、窗口、账号、样本、动作、记录及 90 秒时限。草稿与评论使用独立的确认范围。变更写入新修订号，删除后不复用旧确认。网页停用与删除不会清理填写记录或发放新许可。
 
 已验证且当前版式一致时，`compare` 在用户点击后只读查询当前主题的草稿列表。复用 `content_library` 的版本和排期筛选，返回符合条件的标题、UTF-16 长度、选择摘要或防重状态。确认前再次读取原生字段的 `maxlength`。数值发生变化时旧预览失效。
 

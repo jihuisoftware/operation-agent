@@ -19,6 +19,7 @@ import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
 import { fieldCount, fieldLimit } from './draft-length'
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
+import { type Edit, LessonLibrary, type Library, manage } from './lesson-library'
 import { current } from './surface'
 
 interface Props {
@@ -362,6 +363,7 @@ interface LessonAccess {
   draft_plaintext?: boolean
   draft_semantic?: number
   draft_locate?: number
+  draft_library?: number
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
@@ -397,6 +399,7 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action,
 export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
   const [preview, setPreview] = useState<Preview>()
   const [discovery, setDiscovery] = useState<Discovery>()
+  const [library, setLibrary] = useState<Library>()
   const [notice, setNotice] = useState('')
   const [marker] = useState(() => crypto.randomUUID())
   const filling = useRef(false)
@@ -416,12 +419,24 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   }, [discovery])
 
   useEffect(() => {
+    if (!library) {return}
+
+    const timer = setTimeout(() => {
+      setLibrary(undefined)
+      setNotice('确认已过期，请重新管理草稿规则。')
+    }, (library.issued + 90) * 1000 - Date.now())
+
+    return () => clearTimeout(timer)
+  }, [library])
+
+  useEffect(() => {
     const lifecycle = sequence.current
 
     function clear() {
       lifecycle.id++
       setPreview(undefined)
       setDiscovery(undefined)
+      setLibrary(undefined)
       setNotice(filling.current ? uncertain : '')
       setPage(undefined)
       setBusy(false)
@@ -453,7 +468,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     }
 
     check()
-    const binding = { site, worker, version, local: true }
+    const binding = { site, worker, version, local: true as const }
     const lease = await api<LessonAccess>('/worker/web-check', binding)
     check()
 
@@ -484,16 +499,53 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     }
   }
 
-  async function run(action: Action) {
+  async function handlePage(action: Action, origin: string, check: () => void) {
+    const finding = typeof action === 'object' && 'discover' in action
+    const { binding, lease } = await session(action === 'inspect' || (finding && !action.mark), check)
+    const { version } = binding
+    const { generation } = lease
+
+    if (finding) {
+      if (lease.draft_entries !== 1) {
+        throw Error('当前后台不支持查找新建入口，请更新后再试。')
+      }
+
+      const found = await discoverEntries({ guest, api, home, check, binding, generation }, action)
+      check()
+      setDiscovery(found)
+
+      return
+    }
+
+    const sample = await inspectDraft(guest, origin, site)
+    check()
+    const prior = action === 'inspect' ? undefined : page
+    requireSamePage(prior, generation, version, sample)
+    const payload = { ...binding, ...fieldEvidence(sample, lease, action, prior) }
+
+    if (typeof action !== 'string' && prior) {
+      await handleField({ api, guest, check, origin, site, sample, payload }, action, prior, lease)
+
+      return
+    }
+
+    const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
+    check()
+    setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1, canLocate: lease.draft_locate === 1 })
+  }
+
+  async function run(action: Action | 'library' | Edit) {
+    const managing = action === 'library' || (typeof action === 'object' && 'row' in action)
     const finding = typeof action === 'object' && 'discover' in action
 
-    if (busy || filling.current || (!finding && action !== 'inspect' && !page)) {
+    if (busy || filling.current || (!managing && !finding && action !== 'inspect' && !page)) {
       return
     }
 
     const id = ++sequence.current.id
     setPreview(undefined)
     setDiscovery(undefined)
+    setLibrary(undefined)
     setNotice('')
     setBusy(true)
     setError('')
@@ -512,41 +564,25 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         }
       }
 
-      const { binding, lease } = await session(action === 'inspect' || (finding && !action.mark), check)
-      const { version } = binding
-      const { generation } = lease
-
-      if (finding) {
-        if (lease.draft_entries !== 1) {
-          throw Error('当前后台不支持查找新建入口，请更新后再试。')
-        }
-
-        const found = await discoverEntries({ guest, api, home, check, binding, generation }, action)
-        check()
-        setDiscovery(found)
+      if (!managing) {
+        await handlePage(action, origin, check)
 
         return
       }
 
-      const sample = await inspectDraft(guest, origin, site)
+      const { binding, lease } = await session(action === 'library', check)
+
+      const result = await manage('draft', {
+        api, guest, check, origin, binding: {...binding, generation: lease.generation},
+        canManage: lease.draft_library === 1
+      }, action, library)
+
       check()
+      setLibrary(result)
 
-      const prior = action === 'inspect' ? undefined : page
-
-      requireSamePage(prior, generation, version, sample)
-
-      const payload = { ...binding, ...fieldEvidence(sample, lease, action, prior) }
-
-      if (typeof action !== 'string' && prior) {
-        await handleField({ api, guest, check, origin, site, sample, payload }, action, prior, lease)
-
-        return
+      if (action !== 'library') {
+        setNotice(action.action === 'pause' ? '已停用草稿规则。' : '已删除草稿规则。')
       }
-
-      const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
-
-      check()
-      setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1, canLocate: lease.draft_locate === 1 })
     } catch (reason) {
       if (sequence.current.id === id) {
         setPage(undefined)
@@ -563,14 +599,19 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
   return (
     <section aria-label="草稿字段教学" className="space-y-2">
-      <p>请先检查登录。在已添加的网站首页查找新建入口，或手动打开空白编辑页。查找和示范不点击链接、不填写、不截图，也不调用模型。</p>
-      <p>也能学习有「新建草稿」「写文章」或「新建帖子」等明确标题的站内路径。网址不能带参数。识别后请在 90 秒内确认，完成后点「结束接管」。</p>
+      {!library && (
+        <p>请先检查登录。可在本站首页查找新建入口，或手动打开空白编辑页。若编辑页已改版或消失，可在本站普通页面管理草稿规则。</p>
+      )}
+      <p>请在 90 秒内确认，完成后点「结束接管」。查找、示范和管理都不会填写或提交稿件。</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => void run({ discover: true })} size="sm" variant="outline">
           接管并查找新建入口
         </Button>
         <Button disabled={busy} onClick={() => void run('inspect')} size="sm">
           接管并识别空白草稿页
+        </Button>
+        <Button disabled={busy} onClick={() => void run('library')} size="sm" variant="outline">
+          接管并管理草稿规则
         </Button>
         <Button disabled={busy} onClick={back} size="sm" variant="ghost">
           返回网页助手
@@ -580,6 +621,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
           onClick={() => {
             setPage(undefined)
             setDiscovery(undefined)
+            setLibrary(undefined)
             setBusy(true)
             void release()
               .then(back)
@@ -594,6 +636,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {library && <LessonLibrary library={library} origin={new URL(home).origin} run={edit => void run(edit)} />}
       {discovery && <DraftEntries discovery={discovery} run={run} />}
       {preview && page && (
         <DraftApproval

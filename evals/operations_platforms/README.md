@@ -401,6 +401,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 `--linked` 将标题通过 `label for` 关联，把正文框直接放在另一个标签内。在验证后更名、隐藏标签，确认旧版式不能继续使用。加入 `--drift=caption` 可验证填写后更改可见标签时保留未确认记录。可用 `--linked --learn-path --training` 检查训练来源和账号隔离。
 
+加 `--library` 可验证原编辑页不可用时的[草稿规则管理](draft-library.mjs)。脚本在填写和防重复核后移除写作入口，先在敏感页面尝试查看，再到普通页面取消停用、换账号、停用和删除。模拟删除已提交但响应丢失，核对重读后的状态及原稿核对记录。可以组合 `--linked --learn-path --training --drift=caption`。
+
 每组都会在正式示范前依次标出标题框和正文框，检查切换标记、光标、网址、滚动位置、原生取值和输入事件。随后用遮挡层阻止标记，确认失效后重新识别。对新字段名，还要在改名后核对变化提示并再次标出标题框，期间不能增加验证次数。
 
 ```sh
@@ -408,7 +410,7 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_fields_rollback.py
 ```
 
-第二条命令在临时主题内交替运行 Git 归档 `2493d97ff9` 和当前源插件，检查旧预览、标签示范、旧版拒收、消费许可后中断、回退重验和再次升级后的防重状态。使用合成稿件，未向网页交付。
+第二条命令在临时主题内交替运行 Git 归档 `2493d97ff9` 和当前源插件，检查旧预览、标签示范、旧版拒收、消费许可后中断、回退重验、独立停用和删除、旧版重学及再次升级后的防重状态。使用合成稿件，未向网页交付。
 
 同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。
 

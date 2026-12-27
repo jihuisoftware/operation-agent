@@ -246,7 +246,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 - [重绘后核对](../../evals/operations_platforms/draft-lesson.mjs)在离线 Chrome 中运行十二组，含四组按标签识别的字段。六组稳定页面经重绘核对后确认文字。其余六组在填入后延迟复原正文、等文替换编辑区、切换账号或出现验证码，均保留未确认。各组只传送一次，重开页面不能再次填写。另测冻结的页面、失焦、晚到的首次回执及已登记回执的重复查询。
 - [可见标签核对](../../apps/desktop/src/plugins/operations/web-automation/draft-fields.test.ts)覆盖原生关联标签、直接包裹控件的标签、重复编号、隐藏、矛盾与示范后改名。另用四组离线 Chrome 演练验证普通稿和训练稿各一次稳定读回，另两组分别在写入后更改标签和还原正文，均保留未确认。网页标签、控件编号与原始名称不进入教学接口。
 - [标出标题和正文](../../apps/desktop/src/plugins/operations/web-automation/draft-locate.test.tsx)与[后台复核](../../tests/plugins/test_operations_web_draft_lessons.py)覆盖旧后台、原确认到期、切换账号、页面遮挡、同址导航、输入内容和过时结果。十六组离线 Chrome 各自标出两个字段，检查没有滚动、聚焦、点击、读写字段值或改变验证进度。遮挡时停止。八组正式确认后核对文字成功，其余八组在编辑区或身份变化时保留待核对。评论分栏的两组浏览器演练复核了共用的描边逻辑。
-- [标签识别与回退](../../evals/operations_platforms/draft_fields_rollback.py)在同一临时目录交替加载旧版 `2493d97ff9` 和开发版。旧版预览在改版后失效，旧版无法核准新规则。新版消费许可后模拟失联，回退并重新验证原版式，再次升级仍只保留一条未确认记录。没有连接真实站点或发送稿件。
+- [标签识别与回退](../../evals/operations_platforms/draft_fields_rollback.py)在同一临时目录交替加载旧版 `2493d97ff9` 和开发版。旧版预览在改版后失效，旧版无法核准新规则。新版消费许可后模拟失联，回退并重新验证原版式，再次升级仍只保留一条未确认记录。十步演练还覆盖独立停用后旧版拒绝使用、删除后过期确认被拒，以及旧版重新学习后仍不能重复传送。没有连接真实站点或发送稿件。
+- [草稿规则独立管理](../../tests/plugins/test_operations_web_draft_library.py)与[桌面回归](../../apps/desktop/src/plugins/operations/web-automation/draft-library.test.tsx)核对角色、主题、接管、凭据用途、规则修订、换页和身份切换。四组[离线浏览器演练](../../evals/operations_platforms/draft-library.mjs)移除入口后从普通页面停用规则，再模拟删除回执丢失。只重读状态，不重复删除。正式稿与训练稿的填写核对记录保留。
 - [业务迁移回归](../../tests/plugins/test_operations_web_draft_lessons.py)覆盖已读回与未收到回执两种尝试，分别连续两次导出恢复。相同站点和身份下同文仍拦截，其他站点保持独立。归档未带走登录账号、预览票据、原尝试编号或教学记录。移除防重条目后即使重算外层清单摘要也拒绝恢复。仅在本机隔离目录验证。
 - [填写记录核对](../../tests/plugins/test_operations_web_draft_checks.py)先丢弃填写回执，再用已验证的前台搜索和正文规则读取合成公开文章。核对重复消费、同网址改文、多地址同文、署名变化、早于填写的时间、换账号与跨主题隔离。核对后原尝试仍为结果未确认，未添加素材、行动或发布回执。[离线浏览器](../../evals/operations_platforms/draft-observation.mjs)使用同一临时业务，独立提供公开页，不证明第三方发布成功。
 

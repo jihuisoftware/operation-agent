@@ -42,7 +42,7 @@ export function visible(node: HTMLElement) {
   )
 }
 
-// Shared by the list reader and the independent management screen. Never inspect list rows here.
+// Shared by the list reader and lesson management. Never inspect list rows or draft text here.
 async function activePage(
   href: string,
   site: string,
@@ -66,6 +66,7 @@ async function activePage(
 
   const safe = () =>
     location.href === href &&
+    !document.hidden &&
     context(url.origin, url.pathname) &&
     publicLabels() &&
     !document.querySelector(
@@ -103,10 +104,11 @@ export function pageSource(url: URL, site: string) {
 
 export async function operator(guest: Guest, origin: string, site: string) {
   const url = address(guest, origin, site, true)
-  const page: Awaited<ReturnType<typeof activePage>> = await guest.executeJavaScript(pageSource(url, site))
+  const page: Awaited<ReturnType<typeof activePage>> = await guest.executeJavaScript(pageSource(url, site)).catch(() => null)
   current(guest, url.href)
 
-  if (!page || !Number.isFinite(page.documentTime)) {
+  if (!page || !Number.isFinite(page.documentTime) || typeof page.actor !== 'string' ||
+      !/^[\w.-]{1,100}$/.test(page.actor) || page.actor.startsWith('web-')) {
     throw Error('无法确认本站登录账号，或页面存在敏感区域。请打开普通页面并重新检查登录。')
   }
 

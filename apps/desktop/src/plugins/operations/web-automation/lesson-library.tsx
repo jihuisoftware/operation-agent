@@ -1,0 +1,256 @@
+import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
+import { useState } from 'react'
+
+import type { Api, Guest } from '../types'
+
+import { operator } from './lesson-account'
+import { type Channel, channelName } from './notification-regions'
+
+const groups = {
+  comments: {
+    path: '/worker/notification-lesson',
+    pause: 'pause_list',
+    erase: 'erase_list',
+    name: '评论栏目',
+    unsupported: '当前后台还不支持独立管理栏目，请先更新。',
+    unknown: '栏目变更结果未确认。请点「接管并管理栏目」重新查看当前状态。',
+    note: '仅管理当前主题的规则。停用或删除会作废对应的预览，保留已接收的消息。',
+    remove: '将删除本栏当前规则和历史版本，无法撤销。已接收的消息不受影响。',
+    stop: '会立即停止使用本栏规则。再次使用需回到对应页面重新示范并验证两次。'
+  },
+  draft: {
+    path: '/worker/draft-lesson',
+    pause: 'pause_draft',
+    erase: 'erase_draft',
+    name: '草稿规则',
+    unsupported: '当前后台还不支持独立管理草稿规则，请先更新。',
+    unknown: '草稿规则变更结果未确认。请点「接管并管理草稿规则」重新查看当前状态。',
+    note: '仅影响当前主题和站内账号。停用或删除后，原预览失效。稿件和已有的填写记录仍保留。',
+    remove: '将删除本主题在此账号下的当前草稿规则和历史版本，无法撤销。不会删除稿件或解除同文防重。',
+    stop: '将立即停止使用这版规则，保留历史版本。再次使用需在空白草稿页重新示范并验证两次。'
+  }
+} as const
+
+type Group = keyof typeof groups
+const stale = '页面、账号或计划已变化，请重新查看规则。'
+
+export interface LibrarySession {
+  canManage: boolean
+  api: Api
+  guest: Guest
+  origin: string
+  check: () => void
+  binding: { site: string; worker: string; version: number; generation: number; local: true }
+}
+
+interface Entry {
+  channel: Channel | 'legacy' | 'draft'
+  version: number
+  blocked: boolean
+  previous: boolean
+  passes: number
+  pause?: string
+  erase: string
+}
+
+interface Catalog {
+  issued: number
+  items: Entry[]
+}
+
+export interface Library extends Catalog {
+  group: Group
+  actor: string
+  sample: string
+  generation: number
+  version: number
+}
+
+export interface Edit {
+  row: Entry
+  action: 'pause' | 'erase'
+}
+
+function requestFor(group: Group, edit: Edit, current: Library | undefined, sample: string, session: LibrarySession) {
+  const { version, generation } = session.binding
+
+  if (
+    !current ||
+    current.group !== group ||
+    current.sample !== sample ||
+    current.version !== version ||
+    current.generation !== generation ||
+    !current.items.includes(edit.row) ||
+    Date.now() >= (current.issued + 90) * 1000
+  ) {
+    throw Error(stale)
+  }
+
+  const review = edit.row[edit.action]
+
+  if (!review) {
+    throw Error(stale)
+  }
+
+  return { action: groups[group][edit.action], channel: edit.row.channel, issued: current.issued, review }
+}
+
+function validEntry(group: Group, row: Entry) {
+  const channel =
+    group === 'draft'
+      ? row.channel === 'draft'
+      : /^(legacy|(main|articles|videos|posts):(comments|replies|combined))$/.test(row.channel)
+
+  return (
+    channel &&
+    Number.isSafeInteger(row.version) &&
+    [0, 1, 2].includes(row.passes) &&
+    typeof row.blocked === 'boolean' &&
+    typeof row.erase === 'string' &&
+    (row.blocked ? row.pause === undefined : typeof row.pause === 'string')
+  )
+}
+
+function validate(group: Group, result: Catalog, action: 'library' | Edit) {
+  if (
+    !Number.isSafeInteger(result.issued) ||
+    !Array.isArray(result.items) ||
+    Date.now() >= (result.issued + 90) * 1000
+  ) {
+    throw Error(stale)
+  }
+
+  // The library spans all taught pages, not just one page's visible lists.
+  const seen = new Set<string>()
+
+  for (const row of result.items) {
+    if (!validEntry(group, row) || seen.has(row.channel)) {
+      throw Error(stale)
+    }
+
+    seen.add(row.channel)
+  }
+
+  if (action !== 'library') {
+    const changed = result.items.find(row => row.channel === action.row.channel)
+
+    if (action.action === 'pause' ? !changed?.blocked : changed) {
+      throw Error(stale)
+    }
+  }
+}
+
+export async function manage(
+  group: Group,
+  session: LibrarySession,
+  action: 'library' | Edit,
+  current?: Library
+): Promise<Library> {
+  const { guest, binding, api, origin, check } = session
+  const labels = groups[group]
+
+  if (!session.canManage) {
+    throw Error(labels.unsupported)
+  }
+
+  const { actor, sample, principal } = await operator(guest, origin, binding.site)
+  check()
+  const request = action === 'library' ? { action } : requestFor(group, action, current, sample, session)
+
+  try {
+    const result = await api<Catalog>(labels.path, { ...binding, sample, principal, ...request })
+    check()
+    const fresh = await operator(guest, origin, binding.site)
+    check()
+
+    if (fresh.sample !== sample) {
+      throw Error(stale)
+    }
+
+    validate(group, result, action)
+
+    return { ...result, actor, sample, group, version: binding.version, generation: binding.generation }
+  } catch (error) {
+    if (action === 'library') {
+      throw error
+    }
+
+    throw Error(labels.unknown)
+  }
+}
+
+function label(row: Entry) {
+  if (row.channel === 'draft') {
+    return '草稿字段'
+  }
+
+  return row.channel === 'legacy' ? '旧版单列表' : channelName(row.channel)
+}
+
+interface Props {
+  library: Library
+  run: (edit: Edit) => void
+  origin: string
+}
+
+export function LessonLibrary({ library, run, origin }: Props) {
+  const [edit, setEdit] = useState<Edit>()
+  const erase = edit?.action === 'erase'
+  const copy = groups[library.group]
+
+  return (
+    <section aria-label={'已学' + copy.name} className="space-y-2">
+      <p className="break-all">
+        {origin} · 账号 {library.actor}
+      </p>
+      <p>{copy.note}</p>
+      {!library.items.length && <p role="status">当前账号在本主题没有已学的{copy.name}。</p>}
+      <ul className="space-y-1">
+        {library.items.map(row => (
+          <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2" key={row.channel}>
+            <div>
+              <strong>{label(row)}</strong>
+              <p className="text-muted-foreground">
+                版本 {row.version} · {row.blocked ? '已停用' : '已验证 ' + row.passes + '/2 次'}
+                {row.previous && ' · 有历史版本'}
+              </p>
+            </div>
+            <div className="flex gap-1">
+              {row.pause && (
+                <Button
+                  aria-label={'停用' + label(row)}
+                  onClick={() => setEdit({ action: 'pause', row })}
+                  size="sm"
+                  variant="outline"
+                >
+                  停用
+                </Button>
+              )}
+              <Button
+                aria-label={'删除' + label(row)}
+                onClick={() => setEdit({ action: 'erase', row })}
+                size="sm"
+                variant="ghost"
+              >
+                删除
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {edit && (
+        <ConfirmDialog
+          cancelLabel="取消"
+          confirmLabel={erase ? '确认删除规则' : '确认停用规则'}
+          description={origin + ' · 账号 ' + library.actor + '。' + (erase ? copy.remove : copy.stop)}
+          destructive={erase}
+          dismissOnConfirm
+          onClose={() => setEdit(undefined)}
+          onConfirm={() => run(edit)}
+          open
+          title={(erase ? '删除' : '停用') + '「' + label(edit.row) + '」的规则？'}
+        />
+      )}
+    </section>
+  )
+}
