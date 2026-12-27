@@ -13,7 +13,10 @@ router = APIRouter(prefix="/messages")
 
 @router.get("")
 def listing(source: str = "", state: str = "", before: str = "0", platform: str = "", page: int | None = None):
-    return checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform, page=page))
+    result = checked_resource(lambda: messages.listing(Store(), source, state, before, account_view=True, platform=platform, page=page))
+    if source == "reply" and platform.startswith("manual-"):
+        result["site_answers"] = 1
+    return result
 
 
 def _owner(request):
@@ -30,6 +33,23 @@ def phone_observations(request: Request, before: int = 0):
 @router.post("/phone-observations")
 def register_phone_observation(request: Request, body: dict):
     return checked(lambda: shared_inbox.handle(_owner(request), body))
+
+
+@router.get("/site-answers")
+def answer_book(platform: str, page: int = 1):
+    from ..site_answer_book import catalog
+    return checked(lambda: catalog(Store(), platform, page))
+
+
+@router.post("/site-answers")
+def withdraw_answer(body: dict):
+    from ..site_answer_book import withdraw
+    try:
+        return withdraw(Store(), body)
+    except messages.Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/{identity:path}")

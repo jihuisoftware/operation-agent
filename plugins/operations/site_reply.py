@@ -6,12 +6,13 @@ import re
 import time
 from uuid import uuid4
 
-from . import messages
+from . import messages, site_answers
 from .lesson_privacy import sensitive
 from .policy import local_day, stored_policy
 from .web_automation import digest
 
 OPERATIONS = {
+    **site_answers.OPERATIONS,
     "site_suggest": {"confirmed", "fact"},
     "site_review": {"text"},
     "site_copy": set(),
@@ -33,38 +34,20 @@ class Review:
     token: str
     state: str
     draft: dict
+    book: tuple
 
 
 def _identity(store, db, row, site, policy):
-    from .manual_platforms import selected_topic
     from .session_authority import revision
     from .web_notification_lessons import comment_access
 
-    if not selected_topic(store, db) or row["slot"] != store.scope["account"]:
+    book, actor, stamp = site_answers.account(store, db, site)
+    if row["slot"] != book[1] or row["account"] != actor:
         raise messages.Conflict(STALE)
-    slot, account = row["slot"], row["account"]
-    comment_access(store, db, policy, site, account)
-    login = db.execute(
-        "SELECT record FROM directory.account_logins WHERE account_id=? AND platform=?", (slot, site)
-    ).fetchone()
-    record = json.loads(login[0]) if login else {}
-    if (
-        not account
-        or account.startswith("web-")
-        or record.get("state") != "logged_in"
-        or record.get("account_id") != account
-        or not 0 <= time.time() - record.get("checked", 0) < 900
-    ):
-        raise messages.Conflict("请先在运营平台检查本站登录，并确认与原收件账号一致")
+    comment_access(store, db, policy, site, actor)
     if policy["deadline"] and local_day(policy) > policy["deadline"][:10]:
         raise messages.Conflict("运营计划已过期")
-    return [
-        store.scope["run_epoch"],
-        revision(db, "binding", store.scope["business_id"]),
-        revision(db, "manual_login", slot + ":" + site),
-        revision(db, "topic_review", row["topic"]),
-        revision(db, "inbox_selection", "manual"),
-    ]
+    return book, [*stamp, revision(db, "inbox_selection", "manual")]
 
 
 def key(ident):
@@ -85,7 +68,7 @@ def _review(store, db, row):
         raise messages.Conflict(STALE)
     version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     policy = stored_policy(json.loads(raw))
-    identity = _identity(store, db, row, site, policy)
+    book, identity = _identity(store, db, row, site, policy)
     text = json.loads(row["item"]).get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or sensitive(text, keyword=True):
         raise ValueError("评论可能包含敏感信息，请人工处理")
@@ -108,9 +91,11 @@ def _review(store, db, row):
     if draft.get("owner") != owner:
         draft = {}
     state = draft.get("state", "available")
-    if (
-        state == "pending"
-        and not db.execute(
+    # Taking the comment revokes the outstanding generation. The operator
+    # may start writing immediately, even while the provider is returning.
+    if state == "pending" and (
+        row["status"] == "working"
+        or not db.execute(
             "SELECT 1 FROM leases WHERE id='account' AND token=? AND expires>?", (draft["lease"], time.time())
         ).fetchone()
     ):
@@ -118,7 +103,7 @@ def _review(store, db, row):
     message = messages.present(row)["revision"]
     scope = digest([str(store.workspace.root), owner, message, version, identity])
     token = digest([scope, draft.get("nonce"), state])
-    return Review(ident, message, text, version, policy, owner, scope, token, state, draft)
+    return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book)
 
 
 def offer(store, db, row):
@@ -130,9 +115,9 @@ def offer(store, db, row):
         return {"state": "unavailable", "reason": str(error)}
     if current.state == "pending":
         return {"state": "pending"}
-    if current.state == "available" and row["status"] == "working":
-        return None
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
+    if current.state in ("available", "question", "reviewed"):
+        result["answer"] = site_answers.offer(db, current)
     if current.state in ("available", "question") and row["status"] == "manual":
         from .model_budget_ledger import TokenBudgetReached, budget_days
 
@@ -202,6 +187,8 @@ def handle(store, ident, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         review = _expected(store, db, ident, body)
+        if action in site_answers.OPERATIONS:
+            return site_answers.apply(store, db, review, body)
         if action != "site_suggest":
             return _local(store, db, review, body)
         from .conversation_owner import require_agent

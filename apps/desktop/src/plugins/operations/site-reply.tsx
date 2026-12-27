@@ -13,8 +13,10 @@ import {
 import { useEffect, useRef, useState } from 'react'
 
 import { sensitiveLessonText } from './lesson-privacy'
+import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer, type SaveAnswer } from './site-answers'
 
 export interface SiteReplyOffer {
+  answer?: AnswerOffer
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable'
   review?: string
   text?: string
@@ -94,13 +96,15 @@ function Consent({ comment, question, cancel, submit }: ConsentProps) {
 
 interface EditorProps {
   offer: SiteReplyOffer
+  comment:string
+  save:SaveAnswer
   busy: boolean
   review: (text: string) => void
   copy: () => Promise<string>
   onCopyError: () => void
 }
 
-function Editor({ offer, busy, review, copy, onCopyError }: EditorProps) {
+function Editor({ offer, busy, review, copy, onCopyError, comment, save }: EditorProps) {
   const [text, setText] = useState(offer.text || '')
   const reviewed = offer.state === 'reviewed' && text === offer.text
   const invalid = sensitiveLessonText(text, 'keyword')
@@ -144,6 +148,7 @@ function Editor({ offer, busy, review, copy, onCopyError }: EditorProps) {
           复核并保存
         </Button>
       )}
+      {reviewed && offer.answer && <RememberAnswer answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save} text={text}/>}
     </>
   )
 }
@@ -157,7 +162,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   const { review } = offer
 
   async function save(
-    operation: 'site_review' | 'site_suggest' | 'site_discard',
+    operation: 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation,
     fields: Record<string, unknown> = {}
   ) {
     if (busy || pending.current) {
@@ -247,10 +252,12 @@ export function SiteReply(props: Props) {
       {['suggested', 'reviewed'].includes(state) && (
         <Editor
           busy={busy || saving}
+          comment={comment}
           copy={copy}
           offer={offer}
           onCopyError={() => setError('复制未确认，请重新查看拟稿并核对剪贴板。')}
           review={text => void save('site_review', { text })}
+          save={save}
         />
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -258,6 +265,7 @@ export function SiteReply(props: Props) {
           <span role="status">正在处理回复草稿…</span>
         ) : (
           <>
+            {offer.answer && suggestLabel[state] && <LocalReplies answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save}/>}
             {manual && !offer.reason && suggestLabel[state] && (
               <Button disabled={busy} onClick={() => setModal('request')} size="sm" variant="outline">
                 {suggestLabel[state]}

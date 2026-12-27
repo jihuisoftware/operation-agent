@@ -10,6 +10,7 @@ import { type Observation, ObservationList, PhoneObservations, PhoneReply, type 
 import { PlatformAppIcon } from './platform-app-icon'
 import { PullMenu } from './pull-menu'
 import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-platforms'
+import { SiteAnswerBook } from './site-answer-book'
 import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
 import { SiteReply, type SiteReplyOffer } from './site-reply'
 import { SourcePagination } from './source-pagination'
@@ -114,6 +115,7 @@ interface Message {
   history?: { event: string; at: string; state?: string; text?: string; topic?: string; request?: { to?: string } }[]
 }
 interface Page {
+  site_answers?:number
   items: Message[]
   total: number
   page: number
@@ -242,6 +244,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           <Button className="rounded-r-none" disabled={!!batch || saving || syncing || !pullPlatforms.length} onClick={() => void receive()} size="sm">{syncing ? '正在接收…' : '接收平台通知'}</Button>
           <PullMenu busy={syncing} selection={selection}/>
         </div>
+        <SiteAnswerBook ctx={ctx} platform={platform} protocol={page?.site_answers} refresh={refresh} source={source} />
         {!intakeOnly(platform) && <MessageBatchActions
           busy={batch}
           complete={(operation, count) => {

@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from . import web_lessons, web_notification_library as library, web_notification_sections as sections
+from . import site_answers, web_lessons, web_notification_library as library, web_notification_sections as sections
 from .lesson_privacy import sensitive
 
 SCHEMA = """
@@ -23,7 +23,7 @@ WHEN NEW.id='pull_platforms' AND NOT EXISTS(
     INSERT INTO agent_revisions VALUES ('inbox_selection', 'manual', 1)
     ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
 END;
-""" + sections.SCHEMA
+""" + sections.SCHEMA + site_answers.SCHEMA
 CHANGES = ("adopt", "verify", "restore", "forget")
 STALE = "页面、评论或接收范围已变化，请重新识别"
 INVALID = sections.INVALID

@@ -361,6 +361,19 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/carryover_rollback.py
 ```
 
+## 本站答复的请求对照与回退
+
+在已激活仓库根目录运行。使用本地 Git 提交 `076fbe038a` 和当前插件，在隔离目录通过本地模型传输处理同一组评论。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_answers_pair.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_answers_rollback.py
+```
+
+第一组使用同一份旧库快照，逐条拟稿或选用已明确保存的完全相同问题的答复，复核后检查复制结果、请求次数和预算台账。六条评论中有两个重复问题，另有只差标点的近似问题。仅统计这组固定输入的请求变化，不能推算真实费用和质量。
+
+第二组交替打开六个进程，验证旧版收件与拟稿、新版记住答复、旧版拒绝复用请求并办结原评论、新版复用、旧版删除网站和新版复查清理。两组都检查未产生外发命令、动作或许可。
+
 ## 自定义网站评论拟稿的跨版回退
 
 执行下列命令，在六个隔离进程中交替运行本地 Git 提交 `546bb2c9f1` 和当前源码。旧版教学并接收一条评论，新版通过本地测试传输调用一次无工具的运营会话，保存人工复核后的改文。回退后旧版接手，再升级时只接受当前修订的复制请求。旧版办结后再次升级，检查消息已关闭，未出现第二次模型调用、外发命令、写许可或发布动作。

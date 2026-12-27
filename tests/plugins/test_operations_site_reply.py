@@ -199,12 +199,19 @@ def test_operator_takeover_wins_against_in_flight_work(inbox, monkeypatch):
             with pytest.raises(HTTPException):
                 message_api.update(ident, request)
             message_api.update(ident, dict(operation="take", revision=row["revision"]))
+            held = message_api.detail(ident)
+            assert held["site_reply"]["state"] == "available" and not held["site_reply"]["text"]
+            with pytest.raises(HTTPException) as rejected:
+                message_api.update(ident, decision(held, fact="", confirmed=True))
+            assert rejected.value.status_code == 409
+            message_api.update(ident, decision(held, "site_author", text="由我跟进。", confirmed=True))
         finally:
             proceed.set()
         with pytest.raises(HTTPException):
             job.result(timeout=30)
     current = message_api.detail(ident)
-    assert current["state"] == "working" and not current.get("site_reply")
+    assert current["state"] == "working" and current["site_reply"]["text"] == "由我跟进。"
+    assert current["site_reply"]["state"] == "reviewed"
     assert REPLY not in str(current) and len(calls) == 1
     unchanged(store, ident)
 
