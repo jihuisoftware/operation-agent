@@ -23,7 +23,7 @@ import { useWebTakeover, type WebControlState } from './use-web-takeover'
 import { useWorkerDiagnostics } from './use-worker-diagnostics'
 import { WebAssistant } from './web-automation/panel'
 import { WorkerBoundary } from './worker-boundary'
-import { AccountViewHeader, currentWriter, type WriteOwner } from './workspace-browser-header'
+import { AccountViewHeader, currentWriter, type HeartbeatIssues, type WriteOwner } from './workspace-browser-header'
 import { operatorDestination, recordAction, type Reminder } from './workspace-notices'
 import { $workspaceBrowser, $workspaces, loadWorkspaces, type OperationScope, ownerKey, scopePath } from './workspace-state'
 import { currentWrite, withAttempt } from './write-session'
@@ -79,6 +79,7 @@ function Worker({
   const [status, setStatus] = useState('等待连接')
   const [taskLabel, setTaskLabel] = useState('')
   const [writer, setWriter] = useState<WriteOwner>()
+  const [issues, setIssues] = useState<HeartbeatIssues>()
   const container = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
   const execution = useRef<ActiveBrowserExecution>({ pending: null })
@@ -197,6 +198,7 @@ function Worker({
         write_block?: string
         write_owner?: WriteOwner
         heartbeat_topics?: string[]
+        heartbeat_issues?: HeartbeatIssues
         command: (BrowserCommand & { scope?: OperationScope; topic_name?: string }) | null
         takeover?: WebControlState
         execution_block?: ExecutionBlock | null
@@ -213,6 +215,7 @@ function Worker({
 
       if (!ownsRoute()) { return }
       power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
+      setIssues(result.heartbeat_issues)
 
       readEndpoint = result.read_endpoint
       // The manual guest can load before this window's first successful poll.
@@ -309,6 +312,7 @@ function Worker({
       } catch (error) {
         if (ownsPoll && ownsRoute()) {
           power.heartbeat(revision, sentAt, false)
+          setIssues(undefined)
           setLesson(undefined)
           setWriter(undefined)
         }
@@ -361,7 +365,7 @@ function Worker({
       ref={surface}
       style={browserDockStyle(visible)}
     >
-      <AccountViewHeader scope={scope} taskLabel={taskLabel} windowKey={lessonKey} writer={visible ? writer : undefined} />
+      <AccountViewHeader issues={visible ? issues : undefined} scope={scope} taskLabel={taskLabel} windowKey={lessonKey} writer={visible ? writer : undefined} />
       {visible && <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />}
       <PlatformPageFrame name="小红书" visible={visible && pages.active === 'xiaohongshu'}>
         <BrowserToolbar

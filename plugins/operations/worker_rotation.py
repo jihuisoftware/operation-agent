@@ -99,6 +99,13 @@ def plan(db, account, worker, business, epoch, wake):
     return hints
 
 
+def invalidate(db, account, epoch, issues):
+    # plan() advanced the shared sweep clock before checking each topic. A
+    # failed refresh must not leave yesterday's projection looking fresh.
+    db.executemany("DELETE FROM broker_topics WHERE topic=? AND account=? AND epoch=?",
+                   [(issue["topic_id"], account, epoch) for issue in issues])
+
+
 def remember(store, db, report, notices):
     # Project the owning action while the topic is already open. Never reopen
     # all sibling topics on an idle poll just to resolve a busy account.

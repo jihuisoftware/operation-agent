@@ -1,8 +1,14 @@
 """One account heartbeat, shared topic hints and per-claim rotation."""
+from dataclasses import dataclass, field
 import json
+from typing import TYPE_CHECKING
 
 from .worker_heartbeat import heartbeat
 from . import worker_rotation as rotation
+
+
+if TYPE_CHECKING:
+    from .workspaces import Workspaces
 
 
 class UnknownAccount(ValueError):
@@ -42,44 +48,91 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
         hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
-    command, reports, notices, cancellations = None, [], [], []
+    sweep = _TopicSweep(directory, account, epoch, worker, wake_only, carryover_inbox)
+    command, reports, notices = None, [], []
     heartbeat_topics = []
     writers = {}
     for topic in rotation.ordered(topics, previous):
         scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
         label = topic['business_name'] + ' / ' + topic['name']
         hint = hints.get(topic["id"])
-        if hint and (not hint["queued"] or command or busy):
-            report, events = rotation.projection(hint)
-        else:
-            store = directory.store(topic["business_id"], topic["id"])
-            if store.scope["run_epoch"] != epoch or store.scope["account"] != account:
-                continue
-            alerts = reminders if notify and carryover and not (busy or wake_only or control["held"]) else None
-            report, events, pending, writer = _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox)
-            if writer:
-                writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
-            if pending and not command:
-                claimed = store.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
+        alerts = reminders if notify and carryover and not (busy or wake_only or control["held"]) else None
+        observed = sweep.observe(topic, hint, busy or command is not None, alerts)
+        if not observed:
+            continue
+        report, events, writer, candidate = observed
+        if writer:
+            writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
+        # Never fall through to another topic on an uncertain claim or account lease.
+        if candidate and not command:
+            claimed = candidate.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
                                       read_endpoint=endpoint, turn=turn, web_protocol=web_protocol)
-                if claimed:
-                    command = {**claimed, "scope": scope, "topic_name": label}
-                elif not busy:
-                    busy = rotation.occupied(directory, account, turn)
+            if claimed:
+                command = {**claimed, "scope": scope, "topic_name": label}
+            elif not busy:
+                busy = rotation.occupied(directory, account, turn)
         heartbeat_topics.append(topic["id"])
         if report:
             reports.append({**report, "record_id": report["id"], "id": topic["id"] + ":" + report["id"],
                             "scope": scope, "label": label})
         for event in events:
             notices.append({**event, "id": topic["id"] + ":" + str(event["id"]), "scope": scope, "label": label})
-    from .execution_pause import account_block
-    with directory.connection() as db:
-        db.execute("BEGIN")
-        execution_block = account_block(db, account) if topics else None
-        write_status = writes.busy_status(directory, db, account, worker, endpoint, writers) if write_protocol else {}
-    return {**({"read_endpoint": endpoint} if endpoint else {}), **write_status,
-            'heartbeat_topics': heartbeat_topics, 'operator_notices': reminders, 'command': command, 'cancel_commands': cancellations, 'execution_block': execution_block, 'latest_report': max(reports, key=lambda r: r['created']) if reports and not notify else None,
-            'publication_notices': notices, 'takeover': control}
+    status = sweep.status(business, topics, endpoint, writers, write_protocol)
+    return {
+        **status,
+        "heartbeat_topics": heartbeat_topics,
+        "operator_notices": reminders,
+        "command": command,
+        "cancel_commands": sweep.cancellations,
+        "latest_report": max(reports, key=lambda r: r["created"]) if reports and not notify else None,
+        "publication_notices": notices,
+        "takeover": control,
+    }
+
+
+@dataclass
+class _TopicSweep:
+    directory: "Workspaces"
+    account: str
+    epoch: int
+    worker: str
+    wake_only: bool
+    include_inbox: bool
+    cancellations: list[str] = field(default_factory=list)
+    issues: list[dict] = field(default_factory=list)
+
+    def observe(self, topic, hint, skip_queue, alerts):
+        from . import dispatch_status
+
+        try:
+            if hint and (not hint["queued"] or skip_queue):
+                report, events = rotation.projection(hint)
+                return report, events, None, None
+            store = self.directory.store(topic["business_id"], topic["id"])
+            if store.scope["run_epoch"] != self.epoch or store.scope["account"] != self.account:
+                return None
+            report, events, pending, writer = _refresh(
+                store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox
+            )
+            return report, events, writer, store if pending else None
+        except dispatch_status.TOPIC_ERRORS as error:
+            self.issues.append({"topic_id": topic["id"], "reason": dispatch_status.reason(error)})
+            return None
+
+    def status(self, business, topics, endpoint, writers, write_protocol):
+        from .execution import writes
+        from .execution_pause import account_block
+
+        result = {"read_endpoint": endpoint} if endpoint else {}
+        with self.directory.connection() as db:
+            db.execute("BEGIN IMMEDIATE" if self.issues else "BEGIN")
+            if self.issues:
+                rotation.invalidate(db, self.account, self.epoch, self.issues)
+                result["heartbeat_issues"] = {"business_id": business, "epoch": self.epoch, "topics": self.issues}
+            result["execution_block"] = account_block(db, self.account) if topics else None
+            if write_protocol:
+                result.update(writes.busy_status(self.directory, db, self.account, self.worker, endpoint, writers))
+        return result
 
 
 def _reference(scope, epoch, writer):
@@ -96,16 +149,20 @@ def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         heartbeat(db, worker, wake_only)
-        cancellations.extend(worker_commands(db, worker))
+        cancelled = worker_commands(db, worker)
         row = db.execute("""SELECT id,created,json_extract(data,'$.day') AS day FROM objects
                           WHERE kind='report' ORDER BY created DESC LIMIT 1""").fetchone()
         report = dict(row) if row else None
         events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
             "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
         pending, writer = rotation.remember(store, db, report, events)
-        carryover_notices.collect(store, db, worker, alerts, include_inbox=carryover_inbox)
+        staged = alerts.copy() if alerts is not None else None
+        carryover_notices.collect(store, db, worker, staged, include_inbox=carryover_inbox)
         # Board receipt lookup may open another reader. Publish the heartbeat first.
         db.commit()
+        cancellations.extend(cancelled)
+        if staged is not None:
+            alerts[:] = staged
         db.execute("BEGIN")
         changed = kanban_receipts.changed(db)
     kanban_receipts.sync(store, changed)

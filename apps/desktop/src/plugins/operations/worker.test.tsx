@@ -753,6 +753,33 @@ it('跨日提醒重复投递只显示一次，主动打开同业务另一主题�
   expect(host.navigate).toHaveBeenCalledTimes(1)
 })
 
+it('identifies an unavailable topic in the owning account until its next successful heartbeat', async () => {
+  vi.useFakeTimers()
+  const active = { ...catalog, current_business_id: 'b', run_epoch: 3 }
+  const issues = { business_id: 'b', epoch: 3, topics: [{ topic_id: 't', reason: 'storage' }] }
+  let heartbeat: typeof issues | undefined = issues
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') { return active }
+
+    return { command: null, heartbeat_issues: heartbeat, heartbeat_topics: heartbeat ? [] : ['t'] }
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await showReadyWorker()
+  expect(screen.getByText(/「主题」暂时无法刷新/).textContent).toContain('目录权限')
+  heartbeat = { ...issues, epoch: 2 }
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(screen.queryByText(/暂时无法刷新/)).toBeNull()
+  heartbeat = { ...issues, topics: [{ topic_id: 't', reason: 'configuration' }] }
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(screen.getByText(/「主题」暂时无法刷新/).textContent).toContain('主题设置')
+  heartbeat = undefined
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(screen.queryByText(/暂时无法刷新/)).toBeNull()
+  expect(screen.getByText('执行窗口已连接，等待任务')).toBeTruthy()
+})
+
 it('shows an idle connection after a successful heartbeat instead of waiting for a command', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('crypto', { randomUUID: () => 'worker', subtle: { digest: async () => new Uint8Array([1, 2]).buffer } })

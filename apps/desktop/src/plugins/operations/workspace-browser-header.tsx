@@ -24,8 +24,15 @@ function record(writer: WriteOwner) {
   return writer.kind === 'notification' ? writer.message_id : writer.action_id
 }
 
+export interface HeartbeatIssues {
+  business_id: string
+  epoch: number
+  topics: { topic_id: string; reason: 'storage' | 'configuration' }[]
+}
+
 interface HeaderProps {
   scope: CronBlueprintOwner & { account_id?: string }
+  issues?: HeartbeatIssues
   taskLabel: string
   writer?: WriteOwner
   windowKey?: string
@@ -74,12 +81,29 @@ function OccupyingAction({ scope, writer, topic }: { scope: CronBlueprintOwner; 
   </div>
 }
 
-export function AccountViewHeader({ scope, taskLabel, writer, windowKey }: HeaderProps) {
+function heartbeatWarning(catalog: WorkspaceCatalog, account: string, issues?: HeartbeatIssues) {
+  if (!issues || issues.epoch !== catalog.run_epoch || issues.business_id !== catalog.current_business_id) { return }
+  const business = catalog.businesses.find(b => b.id === issues.business_id && b.account === account && !b.archived)
+
+  if (!business) { return }
+  const reasons = new Map(issues.topics.map(item => [item.topic_id, item.reason]))
+  const topics = catalog.topics.filter(t => t.business_id === business.id && !t.archived && reasons.has(t.id))
+
+  if (!topics.length) { return }
+  const first = topics[0]
+  const subject = topics.length === 1 ? `「${first.name}」` : `「${first.name}」等 ${topics.length} 个主题`
+  const checks = new Set(topics.map(t => reasons.get(t.id) === 'storage' ? '磁盘空间和目录权限' : '主题设置'))
+
+  return `${subject}暂时无法刷新，正在重试。请检查${[...checks].join('、')}。`
+}
+
+export function AccountViewHeader({ scope, issues, taskLabel, writer, windowKey }: HeaderProps) {
   const state = useValue($workspaces)[ownerKey(scope)]
   const gateway = useValue(host.state.gateway)
 
   if (!scope.account_id || !state?.catalog) { return null }
   const topic = gateway === 'open' && windowKey && topicName(state.catalog, scope.account_id, writer)
+  const warning = gateway === 'open' && heartbeatWarning(state.catalog, scope.account_id, issues)
 
   return <div className="space-y-1 border-b p-2 text-xs">
     <label>查看账号 <select aria-label="运营画面账号" className="rounded border bg-background p-1" onChange={e => showAccount(scope, e.target.value)} value={scope.account_id}>
@@ -88,5 +112,6 @@ export function AccountViewHeader({ scope, taskLabel, writer, windowKey }: Heade
     {topic && writer && <OccupyingAction key={JSON.stringify([windowKey, writer.epoch, writer.scope.topic_id, writer.kind, record(writer)])}
       scope={scope} topic={topic} writer={writer} />}
     {!topic && taskLabel && <p>最近执行主题：{taskLabel}</p>}
+    {warning && <p className="break-all text-destructive" role="status">{warning}</p>}
   </div>
 }
