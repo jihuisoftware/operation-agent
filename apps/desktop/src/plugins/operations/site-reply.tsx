@@ -15,12 +15,15 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { CommentReference } from './comment-inbox'
 import { CommentOriginLink } from './comment-origin-link'
 import { sensitiveLessonText } from './lesson-privacy'
-import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer, type SaveAnswer } from './site-answers'
+import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer } from './site-answers'
+import { CheckAttempt, type CheckOperation, ReportAttempt } from './site-reply-checks'
 
 export interface SiteReplyOffer {
   origin?: CommentReference
   answer?: AnswerOffer
-  state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable'
+  state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable' | 'checking'
+  reported_at?:string
+  can_report?:boolean
   review?: string
   text?: string
   reason?: string
@@ -102,7 +105,7 @@ interface EditorProps {
   link: ReactNode
   offer: SiteReplyOffer
   comment:string
-  save:SaveAnswer
+  save:(action:AnswerOperation|CheckOperation,fields:Record<string,unknown>)=>Promise<void>
   busy: boolean
   review: (text: string) => void
   copy: () => Promise<string>
@@ -155,12 +158,14 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save }:
         </Button>
       )}
       {reviewed && offer.answer && <RememberAnswer answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save} text={text}/>}
+      {reviewed && offer.can_report && <ReportAttempt busy={busy} comment={comment} submit={save} text={text}/>}
     </>
   )
 }
 
 function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   const [error, setError] = useState('')
+  const [reloadLabel, setReloadLabel] = useState('重新查看拟稿')
   const [saving, setSaving] = useState(false)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [ctx, revision, id])
@@ -168,7 +173,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   const { review } = offer
 
   async function save(
-    operation: 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation,
+    operation: 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation | CheckOperation,
     fields: Record<string, unknown> = {}
   ) {
     if (busy || pending.current) {
@@ -191,7 +196,9 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
       }
     } catch {
       if (!request.signal.aborted) {
-        setError('拟稿结果未确认，请重新查看原消息。不会自动重试。')
+        const check = operation === 'site_attempt' || operation === 'site_conclude'
+        setReloadLabel(check?'重新读取核对进度':'重新查看拟稿')
+        setError(check?'登记结果未确认，请重新查看核对进度，勿重复提交。':'拟稿结果未确认，请重新查看原消息。不会自动重试。')
       }
     } finally {
       pending.current = null
@@ -215,13 +222,17 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
     return result.text
   }
 
-  return { error, setError, saving, save, copy }
+  return { error, setError, saving, save, copy,reloadLabel }
 }
 
 function ReplyBody({offer,comment,busy,id,site,actions}: Props & {actions:ReturnType<typeof useActions>}){
   const {saving,save,copy,setError}=actions
   const disabled=busy||saving
   const link=offer.origin && <CommentOriginLink busy={disabled} site={site} target={{...offer.origin,message:id}}/>
+
+  if(offer.state==='checking'){
+    return <CheckAttempt at={offer.reported_at} busy={disabled} comment={comment} link={link} submit={save} text={offer.text||''}/>
+  }
 
   if (!['suggested','reviewed'].includes(offer.state)){return link??null}
 
@@ -263,7 +274,7 @@ export function SiteReply(props: Props) {
           size="sm"
           variant="outline"
         >
-          重新查看拟稿
+          {actions.reloadLabel}
         </Button>
       </div>
     )
@@ -272,6 +283,8 @@ export function SiteReply(props: Props) {
   if (!review) {
     return null
   }
+
+  if(state==='checking'){return <ReplyBody {...props} actions={actions}/>}
 
   return (
     <section aria-label="网站评论回复草稿" className="space-y-2">

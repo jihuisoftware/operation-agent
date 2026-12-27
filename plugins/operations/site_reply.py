@@ -6,13 +6,14 @@ import re
 import time
 from uuid import uuid4
 
-from . import messages, site_answers
+from . import messages, site_answers, site_reply_checks
 from .lesson_privacy import sensitive
-from .policy import local_day, stored_policy
+from .policy import local_day, now_iso, stored_policy
 from .web_automation import digest
 
 OPERATIONS = {
     **site_answers.OPERATIONS,
+    **site_reply_checks.OPERATIONS,
     "site_suggest": {"confirmed", "fact"},
     "site_review": {"text"},
     "site_copy": set(),
@@ -44,9 +45,11 @@ def _identity(store, db, row, site, policy):
     book, actor, stamp = site_answers.account(store, db, site)
     if row["slot"] != book[1] or row["account"] != actor:
         raise messages.Conflict(STALE)
-    comment_access(store, db, policy, site, actor)
-    if policy["deadline"] and local_day(policy) > policy["deadline"][:10]:
-        raise messages.Conflict("运营计划已过期")
+    # Local reconciliation must remain possible if the operator stops intake.
+    if row["status"] != "site_checking":
+        comment_access(store, db, policy, site, actor)
+        if policy["deadline"] and local_day(policy) > policy["deadline"][:10]:
+            raise messages.Conflict("运营计划已过期")
     return book, [*stamp, revision(db, "inbox_selection", "manual")]
 
 
@@ -61,7 +64,7 @@ def review_for(store, db, row):
         or not re.fullmatch("manual-[a-f0-9]{32}", site)
         or kind != "reply"
         or row["topic"] != store.scope["id"]
-        or row["status"] not in ("manual", "working")
+        or row["status"] not in ("manual", "working", "site_checking")
         or row["action_id"]
         or row["state"] != row["status"]
     ):
@@ -91,6 +94,8 @@ def review_for(store, db, row):
     if draft.get("owner") != owner:
         draft = {}
     state = draft.get("state", "available")
+    if (row["status"] == "site_checking") != (state == "checking"):
+        raise messages.Conflict("原评论和待核对草稿不一致，请先在网站核对，勿重新提交")
     # Taking the comment revokes the outstanding generation. The operator
     # may start writing immediately, even while the provider is returning.
     if state == "pending" and (
@@ -107,7 +112,7 @@ def review_for(store, db, row):
 
 
 def offer(store, db, row):
-    if row["status"] not in ("manual", "working") or row["action_id"]:
+    if row["status"] not in ("manual", "working", "site_checking") or row["action_id"]:
         return None
     try:
         current = review_for(store, db, row)
@@ -116,6 +121,10 @@ def offer(store, db, row):
     if current.state == "pending":
         return {"state": "pending"}
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
+    if current.state == "reviewed":
+        result["can_report"] = True
+    if current.state == "checking":
+        result["reported_at"] = current.draft["reported_at"]
     from .site_comment_origin import reference
 
     if ref := reference(current, row):
@@ -146,6 +155,8 @@ def _expected(store, db, ident, body):
 def save(store, db, review, state, **fields):
     from .collection_ledger import write
 
+    if state == "reviewed":
+        fields["reviewed_at"] = now_iso()
     write(
         store, db, KIND, key(review.ident), dict(state=state, owner=review.owner, nonce=uuid4().hex, **fields)
     )
@@ -191,6 +202,8 @@ def handle(store, ident, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         review = _expected(store, db, ident, body)
+        if action in site_reply_checks.OPERATIONS:
+            return site_reply_checks.change(store, db, review, body)
         if action in site_answers.OPERATIONS:
             return site_answers.apply(store, db, review, body)
         if action != "site_suggest":

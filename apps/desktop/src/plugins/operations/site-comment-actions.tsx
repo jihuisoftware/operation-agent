@@ -1,7 +1,7 @@
 import { Button, ConfirmDialog } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-const progress: Record<string, string> = { manual: '待接手', working: '处理中', handled: '已处理' }
+const progress: Record<string, string> = { manual: '待接手', working: '处理中', site_checking: '回复待核对', handled: '已处理' }
 
 export function siteComments(platform: string | undefined, kind: string) {
   return kind === 'reply' && /^manual-[a-f0-9]{32}$/.test(platform || '')

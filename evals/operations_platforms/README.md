@@ -382,6 +382,14 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_reply_rollback.py
 ```
 
+## 手动回复登记与回退
+
+在已激活的仓库根目录执行。脚本交替使用本地提交 `088263a38c` 和当前插件，旧版收件并保存手写稿，新版登记手动尝试，旧版尝试沿用旧凭据。核对为未发出后仍需重新复核。再次登记并选择停止处理后保留两次结论，检查没有网站动作、写许可和模型请求。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_reply_checks_rollback.py
+```
+
 ## 从已复核回复定位原评论
 
 在项目测试环境中执行下列命令。每次演练只访问拦截后的合成站点，临时业务库中生成一份手写并复核的草稿，复制结果由测试面板接收，系统剪贴板保持不变。

@@ -14,7 +14,7 @@ STATE = """CASE WHEN status!='action' THEN status
  WHEN delivery IN ('unknown','submitted') OR delivery IS NULL THEN 'verify'
  ELSE 'manual' END"""
 STATES = ("auto", "manual", "working", "phone_assigned", "phone_returned", "sending", "verify",
-          "replied", "handled", "archived", "followed", "ignored")
+          "replied", "handled", "archived", "followed", "ignored", "site_checking")
 
 
 class Conflict(ValueError):
@@ -300,7 +300,7 @@ def filters(kind, state, platform=""):
         where.append("(" + DISPLAY + ")=?")
         args.append(state[5:])
     elif state == "attention":
-        where.append("state IN ('manual','working','phone_assigned','phone_returned')")
+        where.append("state IN ('manual','working','site_checking','phone_assigned','phone_returned')")
     elif state:
         where.append("state=?")
         args.append(state)
@@ -422,9 +422,12 @@ def detail(store, ident, *, account_view=False):
         if result.get("read_only"):
             return result
         if account_view and row["kind"].startswith("manual-") and result["kind"] == "reply":
+            from . import site_reply_checks
             from .site_reply import offer
             if suggestion := offer(store, db, row):
                 result["site_reply"] = suggestion
+            if any(item.get("event")=="site_conclude" for item in result["history"]):
+                result["site_results"] = site_reply_checks.history(store,db,row)
         if result.get("proposal"):
             from .execution.lost_window import notification_offer
             from .execution.notification_quality import progress

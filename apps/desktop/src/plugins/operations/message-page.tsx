@@ -13,6 +13,7 @@ import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-pl
 import { SiteAnswerBook } from './site-answer-book'
 import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
 import { SiteReply, type SiteReplyOffer } from './site-reply'
+import { type SiteResult,SiteResults } from './site-reply-checks'
 import { SourcePagination } from './source-pagination'
 import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
@@ -81,6 +82,7 @@ function MessageStatusTabs({ platform, source, state, disabled, select }: {
 }
 
 interface Message {
+  site_results?:SiteResult[]
   site_reply?: SiteReplyOffer
   lost_window?: LostWindow
   review_steps?: ReviewSteps
@@ -408,12 +410,13 @@ function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsP
     {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
       <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
     {!!row.site_reply && siteComments(row.platform, row.kind) && !row.read_only && !row.action_id &&
-      ['manual','working'].includes(row.state) && (
+      ['manual','working','site_checking'].includes(row.state) && (
         <SiteReply busy={busy} comment={row.text} ctx={ctx} id={row.id}
           key={JSON.stringify([row.id, row.revision, row.site_reply.review, row.site_reply.state])}
           manual={row.state === 'manual'} offer={row.site_reply} refresh={refresh} revision={row.revision} site={row.platform!} />
     )}
     <ReviewPanel busy={busy} change={change} row={row} />
+    {!row.read_only&&<SiteResults items={row.site_results}/>}
   </>
 }
 
@@ -535,7 +538,7 @@ function MessageDetail({
                   {formatTimestamp(h.at)} ·{' '}
                   {
                     (
-                      { preparation_stopped:'提交前结束准备，退回待审核',
+                      { site_attempt:'手动回复登记',site_conclude:'人工核对',preparation_stopped:'提交前结束准备，退回待审核',
                         phone_edited:'收到手机实际回复摘要',phone_reply_verified:'网页已核对相同回复',phone_preview:'手机回复预览', phone_assigned:'交给手机回复',phone_returned:'确认未发并交还网页',
                         phone_reply: '人工登记手机已回复', retry_requested: '重新执行', take: '人工接手', handle: '标记已处理', transfer: '转交主题', legacy: '旧记录', ignore: '忽略关注' } as Record<
                         string,
