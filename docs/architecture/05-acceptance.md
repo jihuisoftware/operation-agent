@@ -906,4 +906,5 @@ DMG 校验、构建目录和 ZIP 解压副本的清单与严格签名均通过�
 - [跨日清单](../../tests/plugins/test_operations_carryover.py)核对同一时刻不同时区、相同动作编号、多页结果、隐私、手工办结及发布核验口径。[桌面测试](../../apps/desktop/src/plugins/operations/attention-page.test.tsx)检查按主题打开原动作、私信专用入口与拒绝错主题结果。未接入真实站点。
 - [桌面提醒](../../tests/plugins/test_operations_carryover_notices.py)覆盖运营时段、人工接管、双窗口竞争、超时重领、旧窗口迟到回执、普通通知优先和写入异常。[跨版演练](../../evals/operations_platforms/carryover_rollback.py)从旧库升级，退回旧版办结一条，再升级查余量，重启后检查去重，跨日后再次回退办结剩余记录。八步均在独立目录离线执行。
 - [人工核对并发](../../tests/plugins/test_operations_action_revisions.py)验证同编号跨主题、状态未变但核对证据更新、其他窗口补充结论、排队记录变化及同一版本重复重试。[桌面验证](../../apps/desktop/src/plugins/operations/action-revision.test.tsx)覆盖说明清空、确认后使用新版本及返回缺失时停机。旧客户端省略版本字段时不具备此项防护。
+- [普通与快速开发流程](../../tests/devtools/test_operations_pipeline_http.py)使用隔离配置、私有 HTTP、模拟执行窗口和模型响应。实际加载设计插件，从授权图片生成封面，核对审核后的稿件版本、图片顺序与内容摘要。评论必须先读同账号的原帖，任务页与互动库的动作版本一致。[选定步骤](../../tests/devtools/test_operations_selection.py)覆盖读帖时失去登录后零评论提案、零互动命令与零写许可。此处不计真实平台和付费模型的成功率。
 - 新一轮真实验收需另记平台、客户端版本、设备与系统版本、业务范围、审批依据、动作与尝试编号、许可、终端实际接收次数、回执、扣费、核对时延和回滚结果。仅保存脱敏证据，不能将模拟服务接收数标为真实平台回执。

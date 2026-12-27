@@ -13,13 +13,27 @@ from starlette.testclient import TestClient
 
 from devtools import operations_debug as debug
 from plugins.operations.policy import DEFAULT
-from tests.plugins.operations_support import organized_response
+from tests.plugins.operations_support import organized_response, passing_cover_review
 from tests.waiting import wait_until
 
 
+def cover_response(parts):
+    assert parts[0]['type'] == 'text'
+    assert all(part['image_url']['url'].startswith('data:image/') for part in parts[1:])
+    if len(parts) == 3:
+        return passing_cover_review()
+    assert len(parts) == 2
+    return dict(purpose='daily', cover_choice='design_new', template='xiaohongshu',
+                palette='blue', reason='原图没有路线信息，需要在封面标明主题')
+
+
 def model(**kwargs):
-    data = json.loads(kwargs['messages'][1]['content'])
-    if 'allowed' in data and 'message' in data:
+    content = kwargs['messages'][1]['content']
+    data = content if isinstance(content, list) else json.loads(content)
+    if isinstance(data, list):
+        assert kwargs['task'] == 'vision'
+        result = cover_response(data)
+    elif 'allowed' in data and 'message' in data:
         result = {'actions': [], 'reason': '等待运营人员决定', 'reply': ''}
     elif data.get('task') == 'industry_analysis':
         from tests.plugins.operations_support import industry_response as finding
@@ -84,6 +98,8 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
             'version': catalog['version'], 'policy': policy, 'request_id': 'apply-acceptance', 'mode': 'enable'})
         version = applied['version']
         request('POST', '/worker/poll', {'worker': 'simulated-desktop', 'busy': True})
+        request('POST', '/platforms/observe', dict(worker='simulated-desktop', platform='xiaohongshu',
+                                                  state='logged_in', account_id='me'))
         body = {'task': 'pipeline', 'tasks': list(debug.TASKS), 'version': version, 'request_id': 'http-acceptance', 'mode': mode,
                 **({'external_actions': 'execute_once'} if mode == 'quick' else {})}
         commands = []
@@ -96,6 +112,8 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
                 payload = command["payload"]
                 if command["kind"] == "account":
                     answer = {"state": "logged_in", "account_id": "me"}
+                elif command["kind"] == "inbox" and payload.get("read_comment"):
+                    answer = {"account_id": "me", "target": "comment:1", "ready": True, "body": "步行路线几点开放？"}
                 elif command["kind"] == "inbox":
                     answer = {"account_id":"me","notification_source":payload.get("notification_source"),
                               "items":[{"id":payload["kind"]+":1","text":"步行，开放时间？","follows_me":True}]}
@@ -122,11 +140,18 @@ def test_blueprint_to_report_through_authenticated_profile_http(tmp_path, monkey
         assert result['external_actions']=={'total':1,'confirmed':1}
         assert request('GET','/policy')['policy']['allowed']==policy['allowed']
         assert 'comment' in live_seen
+        reads = [c for c in commands if c["kind"] == "inbox" and c["payload"].get("read_comment")]
+        assert [c["payload"]["target"] for c in reads] == ["comment:1"]
+        assert commands.index(reads[0]) < next(i for i,c in enumerate(commands) if c["kind"] == "interact")
+        (comment,) = request("GET", "/debug/" + result["id"] + "/tasks/comment")["actions"]
+        (stored,) = request("GET", "/library/interactions")["actions"]
+        assert comment["id"] == stored["id"] and comment["action_revision"] == stored["action_revision"]
         assert not any(c['kind'] in ('publish','message_review') for c in commands)
         assert len(request('GET', '/sources')['items']) == 1
         assert request('GET', '/organized-sources')['usable'] == 1
         assert '已核对成功 1 次' in report
         draft=next(item for item in request('GET','/state')['content'] if item['id']==result['content_id'])
+        assert draft['cover_origin'] == 'designer' and draft['asset_ids'][0] != asset['id']
         path='/content/'+draft['id']
         release=request('POST',path+'/approve',{'content_revision':fingerprint(draft),'expected_revision':0,'version':version})
         assert release['reviewer']=='human'

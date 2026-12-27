@@ -7,10 +7,11 @@ from fastapi import HTTPException
 
 from devtools import operations_debug as debug
 from plugins.operations import workflow
+from plugins.operations.login_status import observe
 from plugins.operations.policy import DEFAULT, local_day
 from plugins.operations.store import Store
 from tests.devtools.test_operations_pipeline import model
-from tests.plugins.operations_support import prepare_materials
+from tests.plugins.operations_support import approved_image, prepare_materials
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def selected_environment(tmp_path, monkeypatch):
     policy['modules'] = {kind: True for kind in policy['modules']}
     policy['allowed'] = {kind: False for kind in policy['allowed']}
     store.configure(policy, 0)
-    store.put('asset', {'authorized': True, 'name': '自有图片.png'}, 'image')
+    approved_image(store, '自有图片.png')
     from tools import web_tools
     monkeypatch.setattr(web_tools, 'web_search_tool', lambda *args, **kwargs: json.dumps({'data': {'web': []}}))
     async def extract(*args, **kwargs):
@@ -49,6 +50,9 @@ def selected_environment(tmp_path, monkeypatch):
         payload = command['payload']
         if command['kind'] == 'account':
             result = {'state': 'logged_in', 'account_id': 'me'}
+        elif command['kind'] == 'inbox' and payload.get('read_comment'):
+            assert payload['target'] == 'comment:1' and payload['account_id'] == 'me'
+            result = {'account_id': 'me', 'target': 'comment:1', 'ready': True, 'body': '步行路线几点开放？'}
         elif command['kind'] == 'inbox':
             result = {'items': [{'id': payload['kind'] + ':1', 'text': '步行，开放时间？', 'inbound': True, 'follows_me': True}]}
         else:
@@ -58,6 +62,7 @@ def selected_environment(tmp_path, monkeypatch):
         return original(self, identity)
     monkeypatch.setattr(debug.DebugStore, 'command', consume)
     store.claim('simulated-desktop', busy=True)
+    observe(store, dict(worker='simulated-desktop', platform='xiaohongshu', state='logged_in', account_id='me'))
     return store, calls, submitted
 
 
@@ -74,8 +79,9 @@ def source(store):
 
 def ready_draft(store):
     source(store)
+    image = store.objects('asset')[0]['id']
     return store.put('content', {'day': local_day(store.policy()[1]), 'version': 1, 'title': '原草稿', 'body': '开放时间为九点。',
-                                'ready': True, 'source_ids': ['existing-source'], 'asset_ids': ['image']}, 'original-ready-draft')
+                                'ready': True, 'source_ids': ['existing-source'], 'asset_ids': [image]}, 'original-ready-draft')
 
 
 def test_research_and_report_run_in_catalog_order_without_other_models_or_grants(selected_environment):
@@ -132,6 +138,27 @@ def test_selected_external_grant_does_not_include_other_action_kinds(selected_en
     assert [step['id'] for step in result['steps']] == ['comment']
     assert [payload['kind'] for payload in submitted] == ['comment']
     assert [row['actions'] for row in store.objects('debug_action_grant')] == [['comment']]
+
+
+def test_single_comment_grant_does_not_override_login_loss_during_the_read(selected_environment, monkeypatch):
+    from plugins.operations.session_authority import STALE
+
+    store, calls, submitted = selected_environment
+    consume = debug.DebugStore.command
+
+    def interrupted(self, identity):
+        response = consume(self, identity)
+        if json.loads(response["payload"]).get("read_comment"):
+            observe(store, dict(worker='simulated-desktop', platform='xiaohongshu', state='logged_out'))
+        return response
+
+    monkeypatch.setattr(debug.DebugStore, 'command', interrupted)
+    result = debug.execute(request('lost-login', ['comment']))
+    assert result['steps'][0]['state'] == 'failed' and STALE in result['steps'][0]['detail']
+    assert not submitted and not calls
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM write_permits").fetchone()
+        assert not db.execute("SELECT 1 FROM commands WHERE kind='interact'").fetchone()
 
 
 def test_request_replay_compares_the_normalized_selection(selected_environment):

@@ -14,7 +14,8 @@ from plugins.operations.store import Store
 def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("development:\n  operations_debug: true\n")
-    from tests.plugins.operations_support import install_test_designer
+    from plugins.operations.login_status import observe
+    from tests.plugins.operations_support import approved_image, install_test_designer
     install_test_designer(monkeypatch)
     store = Store()
     policy = deepcopy(DEFAULT)
@@ -23,7 +24,7 @@ def environment(tmp_path, monkeypatch):
     policy["modules"] = {k: True for k in policy["modules"]}
     policy["allowed"] = {k: True for k in policy["allowed"]}
     store.configure(policy, 0)
-    store.put("asset", {"authorized": True, "name": "自有图片.png"}, "image")
+    approved_image(store, "自有图片.png")
     from tools import web_tools
     monkeypatch.setattr(web_tools, "web_search_tool", lambda *a, **k: json.dumps({"data": {"web": []}}))
     async def extract(*args, **kwargs):
@@ -43,7 +44,10 @@ def environment(tmp_path, monkeypatch):
             command = worker.claim('simulated-desktop')
         assert command["id"] == identity
         payload = command["payload"]
-        if command["kind"] == "inbox":
+        if command["kind"] == "inbox" and payload.get("read_comment"):
+            assert payload["target"] == "comment:1" and payload["account_id"] == "me"
+            result = {"account_id": "me", "target": "comment:1", "ready": True, "body": "步行路线几点开放？"}
+        elif command["kind"] == "inbox":
             result = {"account_id":"me", "notification_source":payload.get("notification_source"),"items": [{"id": payload["kind"] + ":1", "text": "步行，开放时间？", "inbound": True, "follows_me": True}]}
         else:
             submitted.append(payload)
@@ -52,6 +56,7 @@ def environment(tmp_path, monkeypatch):
         return original(self, identity)
     monkeypatch.setattr(debug.DebugStore, "command", consume)
     store.claim("simulated-desktop", busy=True)
+    observe(store, dict(worker="simulated-desktop", platform="xiaohongshu", state="logged_in", account_id="me"))
     return store, submitted
 
 
@@ -66,6 +71,7 @@ def model(**kwargs):
         from tests.plugins.operations_support import organized_response
         result = organized_response(data)
     elif "candidates" in data:
+        assert data["candidates"][0]["body"] == "步行路线几点开放？"
         result = {"actions": [{"id": data["candidates"][0]["id"], "text": "开放时间为九点。", "knowledge_ids": [0]}]}
     elif "content" in data:
         result = {"pass": True, "reason": "来源一致"}
@@ -120,13 +126,10 @@ def test_failed_topics_blocks_old_content_publish_but_independent_steps_and_repo
     store, submitted = environment
     day = local_day(store.policy()[1])
     store.put("content", {"day": day, "title": "旧草稿", "body": "不能冒充本轮结果", "ready": True}, "old")
-    from agent import auxiliary_client
-    def fail_topics(**kwargs):
-        data = json.loads(kwargs["messages"][1]["content"])
-        if "candidates" not in data and "allowed" not in data and data.get('task') not in ('organize_sources', 'industry_analysis'):
-            raise ValueError("选题模型不可用")
-        return model(**kwargs)
-    monkeypatch.setattr(auxiliary_client, "call_llm", fail_topics)
+    from unittest.mock import Mock
+    from plugins.operations import topic_agent
+
+    monkeypatch.setattr(topic_agent, "PlanningSession", lambda access: Mock(side_effect=ValueError("选题模型不可用")))
     result = debug.execute({"task": "pipeline", "tasks": list(debug.TASKS), "version": 1, "request_id": "failed"})
     assert result["state"] == "failed"
     steps = {s["id"]: s for s in result["steps"]}
@@ -231,7 +234,9 @@ def test_partial_collection_preserves_usable_evidence_for_following_steps(enviro
     monkeypatch.setattr(web_tools, 'web_search_tool', lambda *a, **k: '{"error":"搜索服务不可用"}')
     result = debug.execute({'task': 'pipeline', 'tasks': list(debug.TASKS), 'version': 1, 'request_id': 'partial-research'})
     steps = {step['id']: step for step in result['steps']}
-    assert steps['research']['state'] == 'needs_attention'
+    assert steps['research']['state'] == 'completed'
+    assert steps['research']['result']['search_errors'] > 0
+    assert '部分失败' in steps['research']['detail']
     assert steps['research']['result']['usable'] == 1
     assert steps['organize']['state'] == steps['topics']['state'] == 'completed'
     assert result['state'] == 'needs_attention'
