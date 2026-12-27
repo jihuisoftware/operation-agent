@@ -5,6 +5,8 @@ import re
 
 from .business_folders import binding, online
 from .publication_status import UNVERIFIED_PUBLICATION_SQL
+from .execution import carryover
+from .policy import local_day
 from .daily_tasks import period
 from . import dispatch_status
 from .manual import LABELS
@@ -117,6 +119,7 @@ def topic_row(directory, topic, now):
         pending, oldest = db.execute(
             f"SELECT count(*),min(day) FROM actions WHERE kind='publish' AND {UNVERIFIED_PUBLICATION_SQL}"
         ).fetchone()
+        outstanding = carryover.summary(db, local_day(policy, now))
         from .plan_reruns import latest as latest_rerun
         rerun = latest_rerun(db)
         blocker = current_blocker(store, db, policy, now)
@@ -138,6 +141,7 @@ def topic_row(directory, topic, now):
         "report_gaps": gaps,
         "rerun": rerun,
         "unverified": {"count": pending, "oldest_day": oldest},
+        "carryover": outstanding,
     }
 
 

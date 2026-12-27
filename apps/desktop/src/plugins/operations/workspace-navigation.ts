@@ -1,9 +1,13 @@
-import { host, type CronBlueprintOwner } from '@hermes/plugin-sdk'
+import { type CronBlueprintOwner, host } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 import { $workspaceDirty, $workspaces, type OperationScope, ownerKey, scopePath } from './workspace-state'
 
 export const UNVERIFIED_HISTORY_PATH = '/cron?tab=history&historyView=operations.unverified'
+
+export function carryoverPath(day: string) {
+  return UNVERIFIED_HISTORY_PATH + '&carryover=' + encodeURIComponent(day)
+}
 
 export const WORKSPACES_PATH = '/operations/workspaces'
 
@@ -40,8 +44,9 @@ export function dirtyScope(owner: CronBlueprintOwner) {
 }
 
 export function guardWorkspaceChange(owner: CronBlueprintOwner, action: () => void, discardLabel = '放弃修改并切换') {
-  if (ownerKey(owner) !== ownerKey(host.state.requestOwner.get())) return
+  if (ownerKey(owner) !== ownerKey(host.state.requestOwner.get())) {return}
   const key = dirtyScope(owner)
+
   if (key) {
     $pendingLeave.set({ key, owner: ownerKey(owner), discardLabel, proceed: action })
   } else {
@@ -53,7 +58,8 @@ export function discardAndContinue() {
   const pending = $pendingLeave.get()
   $pendingLeave.set(null)
   const owner = host.state.requestOwner.get()
-  if (!pending || pending.owner !== ownerKey(owner) || pending.key !== dirtyScope(owner)) return
+
+  if (!pending || pending.owner !== ownerKey(owner) || pending.key !== dirtyScope(owner)) {return}
   $workspaceDirty.set({ ...$workspaceDirty.get(), [pending.owner]: undefined })
   pending.proceed()
 }

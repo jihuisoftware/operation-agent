@@ -28,6 +28,9 @@ def counts(store, db, day):
 
 
 def listing(store, kind, before=0, day='', record=''):
+    if kind == 'carryover' and not record and before >= 0:
+        from .execution import carryover
+        return carryover.listing(store, before, day)
     if kind == 'inbox':
         from .messages import listing as message_list
         page = message_list(store, state='attention', before=before)

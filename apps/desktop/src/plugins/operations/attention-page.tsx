@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { stageLabels } from './blueprint-types'
+import { Carryover } from './carryover'
 import { type Timing, WaitTime } from './execution-quality'
 import { ActionManager } from './management'
 import type { RecordRow } from './types'
@@ -17,6 +18,9 @@ export function AttentionPage({ ctx, kind }: { ctx: PluginContext; kind: Attenti
   const day = kind === 'failed_today' ? params.get('day') || '' : ''
 
   const record = kind === 'unverified' ? params.get('record') || '' : ''
+  const rollover = kind === 'unverified' && !record ? params.get('carryover') : null
+
+  if (rollover) {return <Carryover ctx={ctx} day={rollover} key={rollover} />}
 
   return <Items ctx={ctx} day={day} key={kind + day + record} kind={kind} record={record} />
 }

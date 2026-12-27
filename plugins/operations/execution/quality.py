@@ -34,6 +34,7 @@ WHEN NEW.kind='manual_conclusion' BEGIN
     WHERE action_id=json_extract(NEW.data,'$.action_id') AND first_check IS NULL;
 END;
 CREATE INDEX IF NOT EXISTS action_quality_day ON actions(day,kind);
+CREATE INDEX IF NOT EXISTS pending_action_day ON actions(day,kind) WHERE state IN ('submitted','unknown');
 """
 
 FIELDS = ("total", "claimed", "confirmed", "confirmed_claimed", "queued", "executing", "unresolved",

@@ -6,6 +6,7 @@ import { PlanDialogButton } from './plan-dialog'
 import { type PlanRerun, PlanRerunButton } from './plan-rerun'
 import { destinations } from './task-destinations'
 import { useOwnerContext } from './use-owner-context'
+import { carryoverPath } from './workspace-navigation'
 import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './workspace-state'
 
 interface DispatchIncident {
@@ -24,6 +25,7 @@ export interface SummaryRow {
   waiting_window?: boolean
   blocker?: { kind: 'verify_model' | 'files' | 'folder' | 'providers' | 'task_detail'; stage: string; detail: string; at?: string | null } | null
   unverified?: { count: number; oldest_day: string | null }
+  carryover?: { day: string; count: number; publications: number; interactions: number; oldest_day: string | null }
   report_gaps?: { count: number; oldest_day: string | null }
   version: number;
   id: string; business_id: string; name: string; enabled: boolean; paused: boolean; archived: number
@@ -130,7 +132,7 @@ function DispatchStatus({ issue }: { issue?: DispatchIncident }) {
 }
 
 function TopicAttention({ row, go }: { row: SummaryRow; go: (path: string) => void }) {
-  const { blocker, unverified } = row
+  const { blocker, carryover, unverified } = row
   const destination = blocker && destinations[blocker.kind]
 
   return <>
@@ -139,6 +141,11 @@ function TopicAttention({ row, go }: { row: SummaryRow; go: (path: string) => vo
       <Button onClick={() => go(destination[1])} size="sm" variant="link">{destination[0]}</Button></p>}
     {!!unverified?.count && <Button onClick={() => go('/content?tab=published&status=unverified')} size="sm" variant="link">
       待核验发布 {unverified.count} 条 · 最早 {unverified.oldest_day}</Button>}
+    {!!carryover?.count && <div className="text-sm">
+      <Button className="whitespace-normal text-left" onClick={() => go(carryoverPath(carryover.day))} size="sm" variant="link">
+        跨日待核对 {carryover.count} 条 · 发布 {carryover.publications} · 互动 {carryover.interactions} · 最早 {carryover.oldest_day}
+      </Button>
+    </div>}
     {!!row.report_gaps?.count && <Button onClick={() => go('/overview?tab=reports')} size="sm" variant="link">
       待生成日报 {row.report_gaps.count} 份 · 最早 {row.report_gaps.oldest_day}</Button>}
   </>

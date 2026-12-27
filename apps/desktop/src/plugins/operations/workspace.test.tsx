@@ -526,6 +526,7 @@ it('opens the overview system-schedule link with the summary expanded across bus
 
     if (path === '/workspaces/summary') {return { items: catalog.topics.map(t => ({
       ...t, version: 2, enabled: true, paused: false, counts: {source: 9}, running: [], unverified: {count:2,oldest_day:'2026-11-07'},
+      carryover: {day:'2026-11-10',count:4,publications:1,interactions:3,oldest_day:'2026-11-06'},
       report_gaps:{count:3,oldest_day:'2026-11-04'},
       blocker:{kind:'providers',stage:'topics',detail:'模型凭据不可用',at:null}
     })) }}
@@ -543,6 +544,8 @@ it('opens the overview system-schedule link with the summary expanded across bus
   expect(host.navigate).toHaveBeenLastCalledWith('/materials?tab=sources&business_id=b&topic_id=two')
   fireEvent.click(card.getByRole('button', { name: /待核验发布 2 条/ }))
   expect(host.navigate).toHaveBeenLastCalledWith('/content?tab=published&status=unverified&business_id=b&topic_id=two')
+  fireEvent.click(card.getByRole('button', { name: /跨日待核对 4 条.*发布 1.*互动 3.*2026-11-06/ }))
+  expect(host.navigate).toHaveBeenLastCalledWith('/cron?tab=history&historyView=operations.unverified&carryover=2026-11-10&business_id=b&topic_id=two')
   fireEvent.click(card.getByRole('button', { name: /待生成日报 3 份/ }))
   expect(host.navigate).toHaveBeenLastCalledWith('/overview?tab=reports&business_id=b&topic_id=two')
   fireEvent.click(card.getByRole('button', { name: '检查模型配置' }))
