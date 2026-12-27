@@ -397,6 +397,15 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 在同一命令中追加 `--drift=reset`、`--drift=replace`、`--drift=account` 或 `--drift=captcha`，分别在填写后模拟网站重置正文、替换编辑控件、切换账号和显示验证码。每次只选一种。脚本要求原稿只传送一次、没有成功回执，重开编辑页仍提示结果未确认并阻止重复填写。可与 `--plaintext`、`--learn-path` 和 `--training` 组合使用。
 
+`--semantic` 在测试页面改用自定义字段名和匹配的无障碍标签。演练检查原名未离开网页、验证后改名时提示冻结、确认后只填写一次。可与训练、路径、纯文本和页面变化选项组合。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --semantic --training --learn-path --plaintext
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_fields_rollback.py
+```
+
+第二条命令在临时主题内交替运行 Git 归档 `2493d97ff9` 和当前源插件，检查旧预览、标签示范、旧版拒收、消费许可后中断、回退重验和再次升级后的防重状态。使用合成稿件，未向网页交付。
+
 同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。
 
 ## 目录刷新与添加平台回执

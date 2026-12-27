@@ -79,8 +79,9 @@ function requireSamePage(prior: Page | undefined, generation: number, version: n
 }
 
 function description(rule: DraftRule, current: DraftSample) {
-  const title = '标题（' + rule.title + '）'
-  const body = rule.body === 'plaintext' ? '正文（纯文本编辑区）' : '正文（' + rule.body + '）'
+  const title = rule.title === 'semantic' ? '标题（标签识别）' : '标题（' + rule.title + '）'
+  const bodyName = { plaintext: '纯文本编辑区', semantic: '标签识别', body: 'body', content: 'content' }
+  const body = '正文（' + bodyName[rule.body] + '）'
   const path = rule.path_digest === current.rule.path_digest ? current.pathname : '其他已学路径'
   const address = rule.intent ? purposes[rule.intent] + ' · ' + path : rule.path
 
@@ -113,6 +114,7 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
     rule.path !== sample.rule.path ||
     rule.intent !== sample.rule.intent ||
     rule.path_digest !== sample.rule.path_digest ||
+    rule.field_digest !== sample.rule.field_digest ||
     rule.order !== sample.rule.order ||
     rule.title !== sample.rule.title ||
     rule.body !== sample.rule.body
@@ -213,6 +215,9 @@ function DraftReview({ page, busy, run }: ReviewProps) {
   return (
     <div className="space-y-2">
       <p className="break-all">当前页 · {description(page.sample.rule, page.sample)}</p>
+      {page.sample.rule.field_digest && (
+        <p className="text-xs text-muted-foreground">按占位提示和无障碍标签识别。请核对标题、正文和顺序。网站的原始字段名不会发送到后台。</p>
+      )}
       {page.sample.rule.intent && (
         <p className="text-xs text-muted-foreground">
           请核对网址和新建用途。这里只保存路径摘要和用途，不保存页面标题或原始路径。请在同一地址另开两份空白页验证。
@@ -338,6 +343,7 @@ interface LessonAccess {
   generation: number
   draft_lesson?: number
   draft_plaintext?: boolean
+  draft_semantic?: number
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
@@ -346,6 +352,10 @@ interface LessonAccess {
 
 function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action, prior?: Page) {
   const { rule } = sample
+
+  if (rule.field_digest && lease.draft_semantic !== 1) {
+    throw Error('当前后台不支持按标签识别草稿，请更新后重新示范。')
+  }
 
   if (rule.intent && lease.draft_paths !== 1) {
     throw Error('当前后台不支持学习新建路径，请更新后重新示范。')

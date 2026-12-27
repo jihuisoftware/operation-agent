@@ -6,8 +6,9 @@ import { draftAddress, draftRoute, type DraftRoute, type PurposeCheck, purposeSo
 import { current, digest } from './surface'
 
 export interface DraftRule extends DraftRoute {
-  title: 'title' | 'headline'
-  body: 'body' | 'content' | 'plaintext'
+  title: 'title' | 'headline' | 'semantic'
+  body: 'body' | 'content' | 'plaintext' | 'semantic'
+  field_digest?: string
   order: 'title-first' | 'body-first'
 }
 
@@ -93,7 +94,40 @@ export function fields(
     )
   }
 
+  const titleLabel = /^(标题|文章标题|请输入标题|Title|Headline)$/i
   const bodyLabel = /^(正文|文章正文|请输入正文|Body|Content)$/i
+
+  function labelled(node: HTMLInputElement | HTMLTextAreaElement, role: RegExp) {
+    const label = node.getAttribute('aria-label')?.trim() || ''
+    const name = node.name
+    const unsafe = /auth|account|card|chat|comment|contact|cookie|direct|email|inbox|login|mail|message|order|otp|pass|pay|phone|private|profile|publish|reply|secret|session|sms|submit|token|verify|wallet|^dm|^pm|^msg|^pwd|私信|评论|回复|支付|订单|登录|发布/i
+
+    if (!role.test(label) || (name && !/^[a-z][a-z_-]{0,47}$/i.test(name)) ||
+        /^(title|headline|body|content|plaintext|dm|pm|im)$/i.test(name) ||
+        [name, node.id, node.title].some(value => unsafe.test(value.replace(/[_-]/g, '')))) {
+      return false
+    }
+
+    // A contradictory visible label takes precedence over accessibility hints.
+    return Array.from(node.labels ?? []).every(container => {
+      const visible = Array.from(container.childNodes).filter(child => child !== node)
+        .map(child => child.textContent).join('').trim()
+
+      return role.test(visible)
+    })
+  }
+
+  function fieldKind(node: HTMLInputElement | HTMLTextAreaElement, role: RegExp, names: string[]) {
+    if (!native(node) || !role.test(node.placeholder.trim())) {return null}
+
+    if (names.includes(node.name)) {
+      const hint = node.getAttribute('aria-label')?.trim()
+
+      return !hint || role.test(hint) ? node.name : null
+    }
+
+    return labelled(node, role) ? 'semantic' : null
+  }
 
   function plain(node: HTMLDivElement) {
     // Never treat rendered markup as the approved literal, even if it looks identical.
@@ -116,47 +150,78 @@ export function fields(
 
   function editor(node: HTMLTextAreaElement | HTMLDivElement) {
     if (node instanceof HTMLTextAreaElement) {
-      if (!native(node) || !bodyLabel.test(node.placeholder.trim())) {
-        return null
-      }
+      const body = fieldKind(node, bodyLabel, ['body', 'content'])
 
-      return { body: node.name, bodyLimit: node.maxLength }
+      return body ? { body, bodyLimit: node.maxLength } : null
     }
 
     return plain(node) ? { body: 'plaintext', bodyLimit: -1 } : null
   }
 
-  const title = form.querySelector<HTMLInputElement>('input[name=title],input[name=headline]')
+  function pair() {
+    const title = form.querySelector('input')
+    const body = form.querySelector<HTMLTextAreaElement | HTMLDivElement>('textarea,div[contenteditable]')
 
-  const body = form.querySelector<HTMLTextAreaElement | HTMLDivElement>(
-    'textarea[name=body],textarea[name=content],div[contenteditable]'
-  )
+    if (!title || title.type !== 'text' || !body || (title.name && title.name === body.getAttribute('name'))) {
+      return null
+    }
 
-  if (
-    !title ||
-    title.type !== 'text' ||
-    !native(title) ||
-    !/^(标题|文章标题|请输入标题|Title|Headline)$/i.test(title.placeholder.trim()) ||
-    !body
-  ) {
-    return null
+    return { title, body }
   }
 
+  const nodes = pair()
+
+  if (!nodes) {return null}
+
+  const { title, body } = nodes
+  const heading = fieldKind(title, titleLabel, ['title', 'headline'])
   const region = editor(body)
   const intent = purpose(form, sensitive, learned)
 
-  if (!region || intent === null) {
+  if (!heading || !region || intent === null) {
     return null
   }
 
+  const semantic = heading === 'semantic' || region.body === 'semantic'
+
+  const binding = semantic ? JSON.stringify([location.origin, ...[title, body].map(node => [
+    node.getAttribute('name'), node.getAttribute('placeholder'), node.getAttribute('aria-label')
+  ])]) : null
+
   return {
-    title: title.name,
+    title: heading,
+    binding,
     titleLimit: title.maxLength,
     intent,
     ...region,
     order: controls[0] === title ? 'title-first' : 'body-first',
     documentTime: performance.timeOrigin
   }
+}
+
+// Raw site identifiers must never leave the guest. The digest only identifies
+// the demonstrated shape, and grants no authority to transfer text.
+async function describe(
+  current: ReturnType<typeof fields>,
+  hash: typeof digest,
+  login: typeof inspectSiteLogin,
+  origin: string,
+  site: string
+) {
+  if (!current) {return null}
+
+  const { binding, ...shape } = current
+  const proof = binding ? { field_digest: await hash(binding) } : {}
+
+  return { shape: { ...shape, ...proof }, account: await login(origin, site) }
+}
+
+function validBinding(shape: DraftRule) {
+  if (shape.title === 'semantic' || shape.body === 'semantic') {
+    return typeof shape.field_digest === 'string' && /^[a-f0-9]{64}$/.test(shape.field_digest)
+  }
+
+  return shape.field_digest === undefined
 }
 
 export async function inspectDraft(guest: Guest, origin: string, site: string): Promise<DraftSample> {
@@ -166,11 +231,8 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
   current(guest, href)
   const args = [JSON.stringify(href), sensitiveLessonText.toString(), purposeSource(), JSON.stringify(learned)]
   const scan = '(' + fields.toString() + ')(' + args.join(',') + ')'
-  const login = '(' + inspectSiteLogin.toString() + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(site) + ')'
-
-  const result = await guest.executeJavaScript(
-    '((shape) => shape && (' + login + ').then(account => ({shape, account})))(' + scan + ')'
-  )
+  const inputs = [scan, digest.toString(), inspectSiteLogin.toString(), JSON.stringify(origin), JSON.stringify(site)]
+  const result = await guest.executeJavaScript('(' + describe.toString() + ')(' + inputs.join(',') + ')')
 
   current(guest, href)
   const shape = result?.shape
@@ -180,8 +242,9 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
     !shape ||
     !Number.isFinite(shape.documentTime) ||
     ![shape.titleLimit, shape.bodyLimit].every(value => Number.isSafeInteger(value) && value >= -1) ||
-    !['title', 'headline'].includes(shape.title) ||
-    !['body', 'content', 'plaintext'].includes(shape.body) ||
+    !['title', 'headline', 'semantic'].includes(shape.title) ||
+    !['body', 'content', 'plaintext', 'semantic'].includes(shape.body) ||
+    !validBinding(shape) ||
     (shape.body === 'plaintext' && shape.bodyLimit !== -1) ||
     !['title-first', 'body-first'].includes(shape.order)
   ) {
@@ -207,7 +270,8 @@ export async function inspectDraft(guest: Guest, origin: string, site: string): 
     documentTime: shape.documentTime,
     principal,
     sample,
-    rule: { ...route, title: shape.title, body: shape.body, order: shape.order },
+    rule: { ...route, title: shape.title, body: shape.body, order: shape.order,
+      ...(shape.field_digest ? {field_digest: shape.field_digest} : {}) },
     limits: { title: shape.titleLimit, body: shape.bodyLimit }
   }
 }

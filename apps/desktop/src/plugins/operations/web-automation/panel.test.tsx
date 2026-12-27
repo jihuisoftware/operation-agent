@@ -39,13 +39,15 @@ it('账号核对和自动保存许可须主动勾选，取消按钮的按键不�
 })
 
 it.each([
+  {path: '/drafts/new', body: 'semantic', intent: undefined, message: /当前后台不支持按标签识别草稿/},
   {path: '/drafts/new', body: 'plaintext', intent: undefined, message: /当前后台不支持纯文本编辑区/},
   {path: '/studio/story-pad', body: 'body', intent: 'article', message: /当前后台不支持学习新建路径/}
 ])('不向旧后台提交不兼容的字段示范 $path', async ({path, body, intent, message}) => {
   const guest = Object.assign(render(<div />).container, {
     getURL: () => 'https://books.example' + path,
     executeJavaScript: vi.fn(async () => ({
-      shape: {documentTime: 10, title: 'title', body, intent, titleLimit: -1, bodyLimit: -1, order: 'title-first'},
+      shape: {documentTime: 10, title: 'title', body, intent, titleLimit: -1, bodyLimit: -1, order: 'title-first',
+        ...(body === 'semantic' ? {field_digest:'a'.repeat(64)} : {})},
       account: {state: 'logged_in', account_id: 'reader'}
     }))
   }) as unknown as Guest

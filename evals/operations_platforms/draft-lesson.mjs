@@ -7,6 +7,12 @@ import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
 const plaintext = process.argv.includes('--plaintext')
+const semantic = process.argv.includes('--semantic')
+const titleField = semantic ? 'customHeading' : 'title'
+const bodyField = semantic ? 'customText' : 'body'
+const heading = semantic
+  ? '<input name="customHeading" placeholder="标题" aria-label="文章标题" maxlength="2">'
+  : '<input name="title" placeholder="标题" maxlength="2">'
 const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
 const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
@@ -16,7 +22,9 @@ const draftPath = learned ? '/studio/story-pad' : '/drafts/new'
 const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
   ? '<div role="textbox" aria-multiline="true" aria-label="文章正文" contenteditable="plaintext-only" style="white-space:pre-wrap;min-height:5em"></div>'
-  : '<textarea name="body" placeholder="正文"></textarea>'
+  : semantic
+    ? '<textarea name="customText" placeholder="正文" aria-label="文章正文"></textarea>'
+    : '<textarea name="body" placeholder="正文"></textarea>'
 const bundle = await panelBundle(`
     import {createRoot} from 'react-dom/client'
     import {DraftLesson} from './draft-lesson'
@@ -70,7 +78,7 @@ try {
     if (![origin + draftPath, origin + '/posts/new'].includes(url)) return route.abort()
     const fields = url.endsWith('/posts/new')
       ? '<textarea name="content" placeholder="Content"></textarea><input name="headline" placeholder="Title">'
-      : '<input name="title" maxlength="2" placeholder="标题">' + editor
+      : heading + editor
     return page(
       '<nav><a href="/profile/demo-author">我的主页</a></nav><main>' +
         (learned && url === origin + draftPath ? '<h1>写文章</h1>' : '') + '<form>' +
@@ -84,17 +92,20 @@ try {
   const { site } = await service.send({ handshake: true })
   const panel = await context.newPage()
   let transfers = 0
-  await panel.exposeFunction('inspect', code => {
+  await panel.exposeFunction('inspect', async code => {
     assert.doesNotMatch(code, /私有内容/)
     if (/茶🍵|春天的茶/.test(code)) {
       assert.equal(calls.at(-1), 'fill')
       assert.equal(++transfers, 1)
     }
-    return guest.evaluate(code)
+    const result = await guest.evaluate(code)
+    assert.doesNotMatch(JSON.stringify(result) ?? '', /customHeading|customText|renamedHeading/)
+    return result
   })
   await panel.exposeFunction('api', async (route, body) => {
     assert.doesNotMatch(JSON.stringify(body ?? {}), /茶🍵|春天的茶|demo-author|private-input|draft\.invalid|<input/)
-    assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章/)
+    assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章|customHeading|customText|renamedHeading/)
+    if (body?.rule?.title === 'semantic') assert.match(body.rule.field_digest, /^[a-f0-9]{64}$/)
     calls.push(body?.action ?? route)
     return service.send({ draftLesson: route, body })
   })
@@ -166,13 +177,14 @@ try {
     assert.equal(calls.includes('adopt'), false)
     await guest.evaluate(() => { document.querySelector('h1').textContent = '写文章' })
     await check()
-    await expect(panel.getByText(/当前页 · 新建文章/)).toContainText('标题（title）')
+    await expect(panel.getByText(/当前页 · 新建文章/)).toContainText(semantic ? '标题（标签识别）' : '标题（title）')
   }
-  await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'headline'))
+  if (semantic) await expect(panel.getByText(/按占位提示和无障碍标签识别/)).toBeVisible()
+  await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), semantic ? 'renamedHeading' : 'headline')
   await click(teach)
   await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
   assert.equal(calls.includes('adopt'), false)
-  await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'title'))
+  await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), titleField)
   await check()
   await click(teach)
   await expect(panel.getByText(/同一页面只计一次/)).toBeVisible()
@@ -193,6 +205,16 @@ try {
       assert.equal(target.editor, plaintext ? '纯文本编辑区' : '多行文本框')
       assert.equal(target.purpose, learned ? '新建文章' : '新建草稿')
     }
+    await clean()
+  }
+  if (semantic) {
+    await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'renamedHeading'))
+    await check()
+    await expect(panel.getByRole('button', {name:'确认变化并冻结'})).toBeVisible()
+    await expect(panel.getByRole('button', {name:'核对本地草稿长度'})).toHaveCount(0)
+    await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), titleField)
+    await check()
+    await expect(panel.getByText(/字段已验证/)).toBeVisible()
     await clean()
   }
   if (training) {
@@ -321,14 +343,14 @@ try {
     console.log('Scoped training exercise:', outcome, 'No published manuscript.')
   }
   await clean()
-  assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('title')), ['茶🍵'])
+  assert.deepEqual(await guest.evaluate(name => new FormData(document.querySelector('form')).getAll(name), titleField), ['茶🍵'])
   if (plaintext) {
     assert.deepEqual(await guest.evaluate(() => {
       const region = document.querySelector('[contenteditable]')
       return [region.childNodes.length, region.firstChild.nodeType, region.firstChild.nodeValue]
     }), [1, 3, drift === 'reset' ? '手动接管' : manuscript])
   } else {
-    assert.deepEqual(await guest.evaluate(() => new FormData(document.querySelector('form')).getAll('body')), [
+    assert.deepEqual(await guest.evaluate(name => new FormData(document.querySelector('form')).getAll(name), bodyField), [
       drift === 'reset' ? '手动接管' : manuscript
     ])
   }
@@ -385,7 +407,7 @@ try {
     assert.deepEqual(Object.keys(picked.public_check).sort(), ['observed_at','state'])
     console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
   }
-  console.log(draftPath, plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
+  console.log(draftPath, semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()

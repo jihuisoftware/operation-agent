@@ -57,30 +57,37 @@ async function place(
   scan: typeof fields,
   login: typeof inspectSiteLogin,
   sensitive: typeof sensitiveLessonText,
-  purpose: PurposeCheck
+  purpose: PurposeCheck,
+  hash: typeof digest
 ) {
-  if (location.href !== input.url || document.hidden) {
-    return false
+  function active() {
+    return location.href === input.url && !document.hidden && Date.now() < input.expires
   }
 
-  const account = await login(location.origin, 'manual-draft')
+  async function signedIn() {
+    const account = await login(location.origin, 'manual-draft')
 
-  if (account.state !== 'logged_in' || account.account_id !== input.account) {
-    return false
+    return account.state === 'logged_in' && account.account_id === input.account
   }
+
+  if (!active()) {return false}
 
   const { rule, limits, documentTime } = input.shape
+  const binding = scan(input.url, sensitive, purpose, rule.path === 'learned')?.binding
+
+  if (binding === undefined || (binding ? await hash(binding) : undefined) !== rule.field_digest) {
+    return false
+  }
 
   function matches(written?: WrittenFields) {
     const live = scan(input.url, sensitive, purpose, rule.path === 'learned', written)
 
-    return live && live.intent === rule.intent && live.documentTime === documentTime &&
+    return live && live.binding === binding && live.intent === rule.intent && live.documentTime === documentTime &&
       live.title === rule.title && live.body === rule.body && live.order === rule.order &&
-      live.titleLimit === limits.title && live.bodyLimit === limits.body &&
-      !document.hidden && Date.now() < input.expires
+      live.titleLimit === limits.title && live.bodyLimit === limits.body && active()
   }
 
-  if (!matches()) {return false}
+  if (!(await signedIn()) || !matches()) {return false}
 
   const title = document.querySelector<HTMLInputElement>('form input')
   const plain = rule.body === 'plaintext'
@@ -113,11 +120,7 @@ async function place(
   for (const delay of [0, 300]) {
     await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, delay)))
 
-    if (location.href !== input.url || document.hidden || Date.now() >= input.expires) {return false}
-
-    const live = await login(location.origin, 'manual-draft')
-
-    if (live.state !== 'logged_in' || live.account_id !== input.account || !matches(written) || !identical()) {
+    if (!active() || !(await signedIn()) || !matches(written) || !identical()) {
       return false
     }
   }
@@ -152,7 +155,7 @@ async function deliver(context: TransferContext, preview: Preview, expires: numb
   }
 
   const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
-    purposeSource()]
+    purposeSource(), digest.toString()]
 
   // Backgrounded guests may suspend animation frames. Do not hold the panel
   // open past the grant or promote a late answer to a confirmed transfer.

@@ -22,6 +22,11 @@ PATHS = ("/drafts/new", "/draft/new", "/articles/new", "/posts/new")
 
 def _route(rule):
     base = {"path", "title", "body", "order"}
+    if rule.get("title") == "semantic" or rule.get("body") == "semantic":
+        stamp = rule.get("field_digest")
+        if not isinstance(stamp, str) or not re.fullmatch("[a-f0-9]{64}", stamp):
+            return False
+        base.add("field_digest")
     if rule.get("path") in PATHS:
         return set(rule) == base
     return (set(rule) == base | {"intent", "path_digest"} and rule["path"] == "learned"
@@ -58,8 +63,8 @@ def _validate(body):
 def _validate_rule(body):
     rule = body["rule"]
     if (not isinstance(rule, dict) or not _route(rule)
-            or rule["title"] not in ("title", "headline")
-            or rule["body"] not in ("body", "content", "plaintext") or rule["order"] not in ("title-first", "body-first")):
+            or rule["title"] not in ("title", "headline", "semantic")
+            or rule["body"] not in ("body", "content", "plaintext", "semantic") or rule["order"] not in ("title-first", "body-first")):
         raise ValueError("不支持此草稿版式")
     if "field_limits" in body:
         web_draft_transfer.check_limits(rule, body["field_limits"])

@@ -260,6 +260,35 @@ def test_plaintext_body_requires_its_own_demonstration_and_never_reuses_an_old_g
         assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone()
 
 
+def test_semantic_pair_is_bound_to_a_site_specific_layout_without_accepting_raw_field_names(lesson):
+    store, call, _, _ = lesson
+    rule = dict(RULE, title="semantic", body="semantic", field_digest="a"*64)
+    for invalid in (dict(RULE, field_digest="b"*64), dict(RULE, title="semantic"),
+                    dict(rule, field_digest="postHeading"), dict(rule, body="rich"), dict(rule, names=["entry"])):
+        call(rule=invalid, code=400)
+    store.put("content", dict(title="茶🍵", body="早春记录", source_ids=[],
+                              authorship=dict(kind="human_original", declared=True)))
+    first = call("adopt", rule=rule, prior=call(rule=rule))
+    call("verify", rule=rule, prior=first, code=400)
+    for sample in (2, 3):
+        verified = call("verify", sample, rule, call(sample=sample, rule=rule))
+        assert verified["can_compare"] == (sample == 3)
+    view = call("compare", 3, rule, verified)
+    choice = dict(option=view["drafts"][0]["option"], limits={"title": 3, "body": -1})
+    ticket = call("preview", 3, rule, view, **choice)["ticket"]
+    changed = dict(rule, field_digest="b"*64)
+    call("fill", 3, changed, view, code=400, ticket=ticket, accept_autosave=True, **choice)
+    drift = call("verify", 4, changed, call(sample=4,rule=changed))
+    assert drift["state"]["blocked"]
+    call("fill", 3, rule, view, code=400, ticket=ticket, accept_autosave=True, **choice)
+    version = call("adopt", 4, changed, drift)
+    back = call("restore", 4, changed, version)
+    assert back["state"]["rule"] == rule and back["state"]["passes"] == 0
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM directory.web_draft_transfers").fetchone()
+        assert not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM write_permits").fetchone()
+
+
 def test_explicit_transfer_claim_survives_response_loss_and_new_blank_pages(lesson):
     store, call, login, _ = lesson
     _, comparison, choice = _verified_draft(store, call)
