@@ -4,7 +4,7 @@ import re
 import time
 from uuid import uuid4
 
-from . import web_draft_checks, web_draft_transfer, web_lessons
+from . import web_draft_checks, web_draft_history, web_draft_transfer, web_lessons
 from .web_lesson_library import LessonLibrary
 from .web_lessons import FIELDS, STALE
 
@@ -50,6 +50,8 @@ def _keys(action):
 
 def _validate(body):
     action = body.get("action")
+    if action == "history":
+        return web_draft_history.validate(body)
     if action in LIBRARY.actions:
         return LIBRARY.validate(body)
     keys = _keys(action)
@@ -125,8 +127,10 @@ def _manage(db, key, body, stamp, state, now):
 def handle(store, body):
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library") else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library", "history") else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "fields")
+        if body["action"] == "history":
+            return web_draft_history.read(db, key, body)
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_lessons.KEY, key).fetchone()
         state = json.loads(row[0]) if row else {}
         if body["action"] == "entries":

@@ -10,7 +10,7 @@ const open = () => click('接管并管理草稿规则')
 
 afterEach(cleanup)
 
-function setup(supported = true) {
+function setup(supported = true, history = true) {
   const calls: Record<string, unknown>[] = []
   let actor = 'demo-member'
   let generation = 5
@@ -32,12 +32,37 @@ function setup(supported = true) {
     }
 
     if (path === '/worker/web-check') {
-      return { generation, draft_lesson: 1, draft_library: supported ? 1 : undefined }
+      return {
+        generation,
+        draft_lesson: 1,
+        draft_library: supported ? 1 : undefined,
+        draft_history: history ? 1 : undefined
+      }
     }
 
     expect(path).toBe('/worker/draft-lesson')
     calls.push(body)
     await delayed
+
+    if (body.action === 'history') {
+      const item = {
+        started: '2026-12-23T08:00:00+00:00',
+        training: true,
+        transfer: 'uncertain',
+        public_check: { state: 'matched', observed_at: '2026-12-24T09:00:00+00:00' }
+      }
+
+      const filled = { ...item, training: false, transfer: 'filled', public_check: null }
+
+      return {
+        total: 11,
+        uncertain: 1,
+        uncertain_only: body.uncertain_only,
+        page: body.page,
+        pages: body.uncertain_only ? 1 : 2,
+        items: body.page === 2 || body.uncertain_only ? [item] : Array(10).fill(filled)
+      }
+    }
 
     if (body.action === 'pause_draft') {
       paused = true
@@ -196,4 +221,58 @@ it('读取期间网站无导航切换身份时不展示原用户的管理信息'
   await screen.findByRole('alert')
   expect(screen.queryByRole('region', { name: '已学草稿规则' })).toBeNull()
   expect(screen.queryByText(/demo-member/)).toBeNull()
+})
+
+it('没有规则仍可按需核对填写记录，公开页一致也不把未确认改成已发布', async () => {
+  const { calls } = setup()
+  await open()
+  await click('删除草稿字段')
+  await click('确认删除规则')
+  await screen.findByText(/没有已学的草稿规则/)
+  expect(calls.map(row => row.action)).toEqual(['library', 'erase_draft'])
+  fireEvent.click(screen.getByRole('button', { name: '查看填写记录' }))
+  await screen.findByText(/共 11 条.*未确认 1 条/)
+  expect(screen.getAllByText(/已读回文字/)).toHaveLength(10)
+  await click('下一页')
+  await screen.findByText(/第 2 页/)
+  expect(screen.getByText(/训练稿.*填写未确认/)).toBeTruthy()
+  expect(screen.getByText(/公开页的标题、正文、署名均一致/)).toBeTruthy()
+  expect(screen.queryByText(/已发布成功/)).toBeNull()
+  await click('只看填写未确认')
+  await screen.findByRole('button', { name: '查看全部记录' })
+  expect(screen.queryByRole('button', { name: '下一页' })).toBeNull()
+  expect(calls.map(r => r.action)).toEqual(['library', 'erase_draft', 'history', 'history', 'history'])
+  expect(calls.at(-1)).toMatchObject({ page: 1, uncertain_only: true })
+  expect(JSON.stringify(calls.slice(2))).not.toMatch(/review|ticket|option|demo-member|desk.example|drafts/)
+})
+
+it('填写记录等待期间切换账号后不显示过期的结果', async () => {
+  const { calls, delay, changeActor } = setup()
+  await open()
+  await screen.findByRole('region', { name: '已学草稿规则' })
+  let resume!: () => void
+
+  const pending = new Promise<void>(r => {
+    resume = r
+  })
+
+  delay(pending)
+  fireEvent.click(screen.getByRole('button', { name: '查看填写记录' }))
+  await vi.waitFor(() => expect(calls).toHaveLength(2))
+  changeActor()
+  await act(async () => {
+    resume()
+    await pending
+  })
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/已读回文字/)).toBeNull()
+  expect(screen.queryByRole('region', { name: '已学草稿规则' })).toBeNull()
+})
+
+it('支持旧版规则管理但不提供填写记录的后台仍可正常管理', async () => {
+  const { calls } = setup(true, false)
+  await open()
+  await screen.findByRole('button', { name: '停用草稿字段' })
+  expect(screen.queryByRole('button', { name: '查看填写记录' })).toBeNull()
+  expect(calls.map(c => c.action)).toEqual(['library'])
 })

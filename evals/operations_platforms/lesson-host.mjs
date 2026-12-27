@@ -25,6 +25,7 @@ export async function panelBundle(contents) {
             loader: 'tsx',
             contents: `
         export const Button='button'
+        export const formatTimestamp=value=>new Date(value).toLocaleString('zh-CN')
         export const DialogContent='div', DialogDescription='p', DialogTitle='h2', DialogHeader='header', DialogFooter='footer'
         export const Dialog=({children})=><section role="dialog">{children}</section>
         export const Checkbox=({checked,onCheckedChange})=><input type="checkbox" checked={checked} onChange={e=>onCheckedChange(e.target.checked)}/>

@@ -28,9 +28,13 @@ def _hash(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def owner_key(topic, target):
+    return _hash([topic, target])
+
+
 def remember(db, topic, target, effect, title, text):
     db.execute("INSERT INTO directory.web_draft_origins VALUES (?,?,?)",
-               (effect, _hash([topic, target]), _hash(["", title, text])))
+               (effect, owner_key(topic, target), _hash(["", title, text])))
 
 
 def recent_login(db, slot, site, worker):
@@ -50,7 +54,7 @@ def _owner(store, db, body, origin):
     if not login:
         return None
     actor = digest(login["account_id"])
-    owner = _hash([store.scope["id"], (origin, actor)])
+    owner = owner_key(store.scope["id"], (origin, actor))
     return owner, login, actor
 
 

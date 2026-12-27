@@ -71,18 +71,32 @@ export interface Edit {
   action: 'pause' | 'erase'
 }
 
-function requestFor(group: Group, edit: Edit, current: Library | undefined, sample: string, session: LibrarySession) {
-  const { version, generation } = session.binding
+export async function checkedAccount(group: Group, session: LibrarySession, current?: Library) {
+  if (!session.canManage) {
+    throw Error(groups[group].unsupported)
+  }
+
+  const { binding, guest, origin, check } = session
+  check()
+  const account = await operator(guest, origin, binding.site)
+  check()
 
   if (
-    !current ||
-    current.group !== group ||
-    current.sample !== sample ||
-    current.version !== version ||
-    current.generation !== generation ||
-    !current.items.includes(edit.row) ||
-    Date.now() >= (current.issued + 90) * 1000
+    current &&
+    (current.group !== group ||
+      current.sample !== account.sample ||
+      current.version !== binding.version ||
+      current.generation !== binding.generation ||
+      Date.now() >= (current.issued + 90) * 1000)
   ) {
+    throw Error(stale)
+  }
+
+  return account
+}
+
+function requestFor(group: Group, edit: Edit, current: Library | undefined) {
+  if (!current || !current.items.includes(edit.row)) {
     throw Error(stale)
   }
 
@@ -146,22 +160,14 @@ export async function manage(
   action: 'library' | Edit,
   current?: Library
 ): Promise<Library> {
-  const { guest, binding, api, origin, check } = session
+  const { binding, api } = session
   const labels = groups[group]
-
-  if (!session.canManage) {
-    throw Error(labels.unsupported)
-  }
-
-  const { actor, sample, principal } = await operator(guest, origin, binding.site)
-  check()
-  const request = action === 'library' ? { action } : requestFor(group, action, current, sample, session)
+  const { actor, sample, principal } = await checkedAccount(group, session, action === 'library' ? undefined : current)
+  const request = action === 'library' ? { action } : requestFor(group, action, current)
 
   try {
     const result = await api<Catalog>(labels.path, { ...binding, sample, principal, ...request })
-    check()
-    const fresh = await operator(guest, origin, binding.site)
-    check()
+    const fresh = await checkedAccount(group, session)
 
     if (fresh.sample !== sample) {
       throw Error(stale)

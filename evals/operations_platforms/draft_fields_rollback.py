@@ -51,6 +51,7 @@ def client(store, site, active):
     enforce((access.get("draft_semantic") == 1) == active, "草稿字段能力声明错误")
     enforce((access.get("draft_locate") == 1) == active, "字段定位能力声明错误")
     enforce((access.get("draft_library") == 1) == active, "草稿管理能力声明错误")
+    enforce((access.get("draft_history") == 1) == active, "填写记录能力声明错误")
 
     def call(action, rule, sample=1, prior=None, **extra):
         body = dict(
@@ -140,6 +141,8 @@ def restore_rule(store, data):
 
 def audit(store, data):
     call = client(store, data["site"], True)
+    history = call("history", None, 17, page=1, uncertain_only=True)
+    enforce(history == data["original_history"], "回退、删除和重学后填写记录已变化")
     (row,) = call("compare", OLD, 11, call("inspect", OLD, 11))["drafts"]
     enforce(row["transfer"] == "uncertain" and "option" not in row, "重新升级后允许重复填写")
     with store.connection() as db:
@@ -157,6 +160,11 @@ def audit(store, data):
 
 def retire(store, data):
     call = client(store, data["site"], True)
+    history = call("history", None, 13, page=1, uncertain_only=True)
+    enforce(history["total"] == history["uncertain"] == 1, "回退后待核对记录遗漏")
+    (entry,) = history["items"]
+    enforce(entry["transfer"] == "uncertain" and not entry["public_check"], "中断误作已完成")
+    data["original_history"] = history
     data["before_pause"] = call("inspect", OLD, 12)
     view = call("library", None, 13)
     (rule,) = view["items"]
@@ -169,6 +177,7 @@ def retire(store, data):
 def check_paused(store, data):
     call = client(store, data["site"], False)
     deny(call, "library", None)
+    deny(call, "history", None, page=1, uncertain_only=False)
     current = call("inspect", OLD, 12)
     enforce(current["state"]["blocked"] and not current["can_compare"], "旧版恢复了已停用的规则")
     deny(call, "compare", OLD, sample=12, prior=data["before_pause"])

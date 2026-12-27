@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { manuscript, publicReader } from './draft-observation.mjs'
-import { retireDraft } from './draft-library.mjs'
+import { readReceipts, retireDraft } from './draft-library.mjs'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
@@ -118,6 +118,11 @@ try {
     if (['library', 'pause_draft', 'erase_draft'].includes(body?.action)) {
       assert.doesNotMatch(JSON.stringify([body, result]), /demo-author|draft\.invalid|story-pad|茶🍵|path_digest|field_digest|ticket|option/)
       if (body.action === 'erase_draft') throw Error('Simulated loss after the service committed')
+    }
+    if (body?.action === 'history') {
+      assert.doesNotMatch(JSON.stringify(result), /tea|draft\.invalid|demo-author|春天|茶🍵|effect|attempt|digest|review|ticket|choice|option/)
+      assert.equal(result.total, 1)
+      assert.equal(result.uncertain, drift ? 1 : 0)
     }
     return result
   })
@@ -427,6 +432,8 @@ try {
   await clean()
   if (manageOnly) {
     await retireDraft({guest,panel,service,calls,click,clean})
+    await readReceipts({guest,panel,click,calls,training,outcome}, false)
+    await clean()
   } else {
     await open('/posts/new')
     await click('确认变化并冻结')
@@ -461,6 +468,21 @@ try {
     ...(manageOnly ? [] : [origin + '/posts/new'])
   ])
   await observation.verify(service, site)
+  if (manageOnly) {
+    // Return to the same signed-in account after checking that the public
+    // reader rejected the identity switch. No navigation or new editor.
+    await guest.evaluate(() => { document.querySelector('nav a').href='/profile/demo-author' })
+    await panel.evaluate(url => {
+      window.finished=false
+      window.navigate(url)
+    }, guest.url())
+    await click('接管并管理草稿规则')
+    await expect(panel.getByText(/没有已学的草稿规则/)).toBeVisible()
+    await readReceipts({guest,panel,click,calls,training,outcome}, true)
+    await click('结束接管')
+    await expect.poll(() => panel.evaluate(() => window.finished)).toBe(true)
+    console.log('Read-only history and latest byline check retained after deletion. Original result unchanged.')
+  }
   if (training) {
     const result = await service.send({draftLesson:'workbook'})
     const [picked] = Object.values(result.website.picks)

@@ -16,10 +16,11 @@ import type { Api, Guest } from '../types'
 
 import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from './draft-entries'
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
+import { type DraftCatalog, DraftHistory, type HistoryRequest, loadDraftCatalog } from './draft-history'
 import { fieldCount, fieldLimit } from './draft-length'
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
-import { type Edit, LessonLibrary, type Library, manage } from './lesson-library'
+import { type Edit, LessonLibrary } from './lesson-library'
 import { current } from './surface'
 
 interface Props {
@@ -92,6 +93,11 @@ function description(rule: DraftRule, current: DraftSample) {
 
 type FieldAction = { option: string } | { approved: Preview } | { locate: DraftField }
 type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | FieldAction | EntryRequest
+type Management = 'library' | Edit | HistoryRequest
+
+function managesRules(action: Action | Management): action is Management {
+  return action === 'library' || (typeof action === 'object' && ('row' in action || 'history' in action))
+}
 
 interface ReviewProps {
   page: Page
@@ -364,6 +370,7 @@ interface LessonAccess {
   draft_semantic?: number
   draft_locate?: number
   draft_library?: number
+  draft_history?: number
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
@@ -399,7 +406,7 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action,
 export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
   const [preview, setPreview] = useState<Preview>()
   const [discovery, setDiscovery] = useState<Discovery>()
-  const [library, setLibrary] = useState<Library>()
+  const [library, setLibrary] = useState<DraftCatalog>()
   const [notice, setNotice] = useState('')
   const [marker] = useState(() => crypto.randomUUID())
   const filling = useRef(false)
@@ -534,8 +541,24 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1, canLocate: lease.draft_locate === 1 })
   }
 
-  async function run(action: Action | 'library' | Edit) {
-    const managing = action === 'library' || (typeof action === 'object' && 'row' in action)
+  async function handleManagement(action: Management, origin: string, check: () => void) {
+    const { binding, lease } = await session(action === 'library', check)
+
+    const result = await loadDraftCatalog({
+      api, guest, check, origin, binding: { ...binding, generation: lease.generation },
+      canManage: lease.draft_library === 1
+    }, lease.draft_history === 1, action, library)
+
+    check()
+    setLibrary(result)
+
+    if (action !== 'library' && 'row' in action) {
+      setNotice(action.action === 'pause' ? '已停用草稿规则。' : '已删除草稿规则。')
+    }
+  }
+
+  async function run(action: Action | Management) {
+    const managing = managesRules(action)
     const finding = typeof action === 'object' && 'discover' in action
 
     if (busy || filling.current || (!managing && !finding && action !== 'inspect' && !page)) {
@@ -564,24 +587,10 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         }
       }
 
-      if (!managing) {
+      if (managing) {
+        await handleManagement(action, origin, check)
+      } else {
         await handlePage(action, origin, check)
-
-        return
-      }
-
-      const { binding, lease } = await session(action === 'library', check)
-
-      const result = await manage('draft', {
-        api, guest, check, origin, binding: {...binding, generation: lease.generation},
-        canManage: lease.draft_library === 1
-      }, action, library)
-
-      check()
-      setLibrary(result)
-
-      if (action !== 'library') {
-        setNotice(action.action === 'pause' ? '已停用草稿规则。' : '已删除草稿规则。')
       }
     } catch (reason) {
       if (sequence.current.id === id) {
@@ -637,6 +646,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {library && <LessonLibrary library={library} origin={new URL(home).origin} run={edit => void run(edit)} />}
+      {library && <DraftHistory catalog={library} onRead={request => void run(request)} />}
       {discovery && <DraftEntries discovery={discovery} run={run} />}
       {preview && page && (
         <DraftApproval

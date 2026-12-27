@@ -59,3 +59,24 @@ export async function retireDraft({ guest, panel, service, calls, click, clean }
     'Missing editor: sensitive screen, cancellation, account switch, pause and lost deletion response checked.'
   )
 }
+
+export async function readReceipts({ guest, panel, click, calls, training, outcome }, checked) {
+  const here = guest.url()
+  const begin = calls.length
+  const history = panel.getByRole('region', { name: '本站填写记录' })
+  const result = outcome === 'filled' ? '已读回文字' : '填写未确认'
+  const source = training ? '训练稿' : '普通稿件'
+  await click('查看填写记录')
+  await expect(history).toContainText(source + ' · ' + result)
+  if (checked) await expect(history).toContainText('公开署名与填写账号不一致')
+  else await expect(history).not.toContainText('网页核对')
+  await click('只看填写未确认')
+  await expect(history).toContainText(outcome === 'filled' ? '没有填写未确认的记录' : source + ' · ' + result)
+  await click('查看全部记录')
+  await expect(history).toContainText(source + ' · ' + result)
+  assert.deepEqual(
+    calls.slice(begin).filter(action => !['/policy', '/worker/web-check'].includes(action)),
+    ['history', 'history', 'history']
+  )
+  assert.equal(guest.url(), here)
+}
