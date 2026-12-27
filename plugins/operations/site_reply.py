@@ -54,7 +54,7 @@ def key(ident):
     return "site-reply:" + ident
 
 
-def _review(store, db, row):
+def review_for(store, db, row):
     site, _, kind = row["kind"].partition(":")
     if (
         not store.workspace
@@ -110,12 +110,16 @@ def offer(store, db, row):
     if row["status"] not in ("manual", "working") or row["action_id"]:
         return None
     try:
-        current = _review(store, db, row)
+        current = review_for(store, db, row)
     except ValueError as error:
         return {"state": "unavailable", "reason": str(error)}
     if current.state == "pending":
         return {"state": "pending"}
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
+    from .site_comment_origin import reference
+
+    if ref := reference(current, row):
+        result["origin"] = ref
     if current.state in ("available", "question", "reviewed"):
         result["answer"] = site_answers.offer(db, current)
     if current.state in ("available", "question") and row["status"] == "manual":
@@ -129,7 +133,7 @@ def offer(store, db, row):
 
 
 def _load(store, db, ident):
-    return _review(store, db, messages.lookup(store, db, ident))
+    return review_for(store, db, messages.lookup(store, db, ident))
 
 
 def _expected(store, db, ident, body):

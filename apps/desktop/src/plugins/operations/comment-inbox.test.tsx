@@ -29,7 +29,7 @@ function switchTo(epoch: number) {
   $workspaces.set({ [ownerKey(owner)]: { selected, catalog } })
 }
 
-function setup() {
+function setup(focus = false) {
   switchTo(10)
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   const openManual = vi.fn()
@@ -49,7 +49,15 @@ function setup() {
     if (route.startsWith('/messages?')) {
       reads()
 
+      if (focus) {
+        return { items: [comment()], total: 1, page: 1, total_pages: 1 }
+      }
+
       return { items: [], total: 0, page: 1, total_pages: 1 }
+    }
+
+    if (focus && route.startsWith('/messages/' + comment().id)) {
+      return comment()
     }
 
     if (route.startsWith('/policy?')) {
@@ -78,11 +86,20 @@ function setup() {
     storage: { get: (_: string, fallback: unknown) => fallback, set: vi.fn() }
   } as unknown as PluginContext
 
-  const layout = { channel: 'main:comments', actor: 'reader', documentTime: 10, basis: 'label', list: 'ol', body: 'p', marker: 'id', count: 1 }
+  const layout = {
+    channel: 'main:comments',
+    actor: 'reader',
+    documentTime: 10,
+    basis: 'label',
+    list: 'ol',
+    body: 'p',
+    marker: 'id',
+    count: 1
+  }
 
   const guest = Object.assign(render(<div />).container, {
     getURL: () => url + 'talk',
-    executeJavaScript: vi.fn(async () => ({ layouts:[layout], rows: [['comment-4', '想了解绿茶']] }))
+    executeJavaScript: vi.fn(async () => ({ layouts: [layout], rows: [['comment-4', '想了解绿茶']] }))
   }) as unknown as Guest
 
   function Desk() {
@@ -178,4 +195,59 @@ it('切换业务再切回后丢弃旧的教学导航，不自动打开网页或�
   expect(f.openManual).not.toHaveBeenCalled()
   expect(f.acquire).not.toHaveBeenCalled()
   expect(f.guest.executeJavaScript).not.toHaveBeenCalled()
+})
+
+function comment() {
+  return {
+    id: '7'.repeat(64),
+    state: 'manual',
+    text: '哪天开放？',
+    kind: 'reply',
+    account: 'reader',
+    platform: site,
+    action_id: '',
+    revision: '1:',
+    site_reply: {
+      state: 'reviewed',
+      review: 'review-secret',
+      text: '周末开放。',
+      origin: { channel: 'main:comments', match: '1'.repeat(64), reviewed: true }
+    }
+  }
+}
+
+it('从已复核回复回到原评论，只转交定位标识，打开面板不接管也不读网页', async () => {
+  const f = setup(true)
+  fireEvent.click(await screen.findByText('哪天开放？'))
+  fireEvent.click(await screen.findByRole('button', { name: '到网站核对原评论' }))
+  const pending = $loginRequest.get()
+  expect(pending?.platform).toBe(site)
+  expect(JSON.stringify(pending)).not.toMatch(/哪天开放|周末开放|review-secret/)
+  f.desk()
+  await screen.findByRole('button', { name: '接管并标出原评论' })
+  expect(f.openManual).toHaveBeenCalledWith(site, true)
+  expect(f.acquire).not.toHaveBeenCalled()
+  expect(f.guest.executeJavaScript).not.toHaveBeenCalled()
+  expect(f.navigate).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: '结束接管并返回原评论' }))
+  await waitFor(() =>
+    expect(f.navigate).toHaveBeenCalledWith(
+      '/interactions?tab=messages&platform=' +
+        site +
+        '&source=reply&record=' +
+        comment().id +
+        '&business_id=tea&topic_id=green'
+    )
+  )
+})
+
+it('未复核的改文不会把旧回复带回网站', async () => {
+  setup(true)
+  fireEvent.click(await screen.findByText('哪天开放？'))
+  const input = await screen.findByDisplayValue('周末开放。')
+  fireEvent.change(input, { target: { value: '需核对新的安排。' } })
+  expect(screen.queryByText('到网站核对原评论')).toBeNull()
+  expect(screen.queryByText('复制已复核回复')).toBeNull()
+  expect($loginRequest.get()).toBeNull()
 })

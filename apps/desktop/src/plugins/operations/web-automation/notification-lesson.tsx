@@ -10,9 +10,6 @@ import {
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
-import type { CommentInbox } from '../comment-inbox'
-import type { Api, Guest } from '../types'
-
 import { type Edit, LessonLibrary, type Library, manage } from './lesson-library'
 import { readList } from './notification-list'
 import { channelName } from './notification-regions'
@@ -31,19 +28,8 @@ import {
   revisit,
   stale
 } from './notification-sections'
+import { type LessonProps, openSession } from './notification-session'
 import { digest } from './surface'
-
-interface Props {
-  api: Api
-  guest: Guest
-  site: string
-  worker: string
-  home: string
-  acquire: (interrupt: () => boolean) => Promise<boolean>
-  release: () => Promise<void>
-  back: () => void
-  inbox?: CommentInbox
-}
 
 function decision({ state, seen, matches }: Receipt): { label: string; action?: Action } {
   if (!state || state.blocked) {
@@ -179,7 +165,8 @@ interface Result {
   skipped: number
 }
 
-export function NotificationLesson({ api, guest, site, worker, home, acquire, release, back, inbox }: Props) {
+export function NotificationLesson(props: LessonProps) {
+  const { api, guest, site, home, release, back, inbox } = props
   const [page, setPage] = useState<Page>()
   const [candidates, setCandidates] = useState<Page[]>([])
   const [library, setLibrary] = useState<Library>()
@@ -241,44 +228,6 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     return () => clearTimeout(timer)
   }, [issued])
 
-  async function sessionFor(hold: boolean, check: () => void) {
-    const { version } = await api<{ version: number }>('/policy')
-    check()
-
-    if (hold && !(await acquire(() => false))) {
-      throw Error('已有任务正在执行，请稍后再试')
-    }
-
-    check()
-    const binding = { version, site, worker, local: true as const }
-
-    const lease = await api<{
-      generation: number
-      notification_lesson?: number
-      notification_sections?: number
-      notification_library?: number
-    }>('/worker/web-check', binding)
-
-    check()
-
-    if (lease.notification_lesson !== 1) {
-      throw Error('请使用支持评论教学的配套后台')
-    }
-
-    if (lease.notification_sections !== 1) {
-      throw Error('当前后台不支持区分评论栏目，请更新后再识别。')
-    }
-
-    return {
-      api,
-      guest,
-      origin,
-      binding: { ...binding, generation: lease.generation },
-      check,
-      canManage: lease.notification_library === 1
-    }
-  }
-
   function receivedComments(result: Result, check: () => void) {
     if (result.added > 0) {
       inbox?.received()
@@ -289,7 +238,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
   }
 
-  async function apply(action: Action, prior: Page, session: Awaited<ReturnType<typeof sessionFor>>) {
+  async function apply(action: Action, prior: Page, session: Awaited<ReturnType<typeof openSession>>) {
     const { check } = session
 
     if (action === 'locate') {
@@ -361,7 +310,7 @@ export function NotificationLesson({ api, guest, site, worker, home, acquire, re
     setError('')
 
     try {
-      const session = await sessionFor(action === 'inspect' || action === 'library', check)
+      const session = await openSession(props, action === 'inspect' || action === 'library', check)
 
       if (managing) {
         const result = await manage('comments', session, action, library)

@@ -1,6 +1,8 @@
 import type { CronBlueprintOwner, LoginDiagnostic } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
+import type { CommentTarget } from './comment-inbox'
+
 export interface LoginObservation {
   state: 'logged_in' | 'logged_out' | 'verification' | 'unknown'
   account_id: string
@@ -31,6 +33,7 @@ export interface LoginRequest {
   openOnly?: boolean
   showAssistant?:boolean
   commentScope?: string
+  commentTarget?: CommentTarget
   owner: LoginOwner
   platform: string
   url: string

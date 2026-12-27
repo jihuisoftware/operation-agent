@@ -1,6 +1,4 @@
 """Operator-reviewed comment lists on registered sites. No navigation or sending."""
-import hashlib
-import json
 import re
 import time
 
@@ -30,16 +28,19 @@ INVALID = sections.INVALID
 
 
 def _validate(body):
+    from .site_comment_origin import FIELDS
     action = body.get("action")
     if action in library.RULES.actions:
         return library.RULES.validate(body)
-    if action not in (*CHANGES, "choices", "locate", "inspect", "prepare", "seal", "receive"):
+    if action not in (*CHANGES, *FIELDS, "choices", "locate", "inspect", "prepare", "seal", "receive"):
         raise ValueError(INVALID)
     keys = web_lessons.FIELDS if action in ("inspect", "choices") else web_lessons.FIELDS | {"review", "issued"}
     if action == "seal":
         keys = keys | {"fingerprint"}
     if action == "receive":
         keys = keys | {"rows"}
+    if action in FIELDS:
+        keys = keys | FIELDS[action]
     if set(body) != keys or not web_lessons.valid_binding(body):
         raise ValueError(INVALID)
     sections.validate(body)
@@ -65,7 +66,8 @@ def _rows(rows):
             raise ValueError("评论标识重复、正文无效或可能包含敏感内容，请在平台核对")
         seen.add(ident)
     # Arrays of strings have identical compact JSON encodings in the desktop and here.
-    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    from .site_comment_origin import compact
+    return compact(rows)
 
 
 def _check(body, stamp, state, now):
@@ -92,13 +94,15 @@ def comment_access(store, db, policy, site, account):
     return scope["name"]
 
 
-def _receive(store, db, site, name, account, policy, rows):
-    from . import messages, site_notifications
+def _receive(store, db, site, name, account, policy, body):
+    from . import messages, site_notifications, site_comment_origin
     from .policy import local_day
 
+    rows = body["rows"]
     entries = [{"id": ident, "text": text} for ident, text in rows]
     result = {"notification_platform": site, "platform_identity": account, "groups": {"reply": entries}}
     _, groups = site_notifications.normalize(result, site, ["reply"], name)
+    site_comment_origin.remember(body["rule"], rows, groups["reply"])
     return messages.record_reviewed_comments(store, db, site, account, groups["reply"], local_day(policy))
 
 
@@ -115,6 +119,7 @@ def _inspect(db, key, body, stamp, now):
 
 
 def _act(store, db, key, account, policy, body, stamp, now):
+    from . import site_comment_origin
     action, rule = body["action"], body["rule"]
     state, legacy = sections.load(db, key, rule)
     _check(body, [*stamp, legacy], state, now)
@@ -129,8 +134,10 @@ def _act(store, db, key, account, policy, body, stamp, now):
     from .execution_pause import guard
     guard(store, web=True, db=db)
     name = comment_access(store, db, policy, body["site"], account)
+    if action in site_comment_origin.FIELDS:
+        return site_comment_origin.handle(store,db,body)
     if action == "receive":
-        result = _receive(store, db, body["site"], name, account, policy, body["rows"])
+        result = _receive(store, db, body["site"], name, account, policy, body)
         sections.save(db, key, rule, state, legacy)
         return result
     fingerprint = body.get("fingerprint")

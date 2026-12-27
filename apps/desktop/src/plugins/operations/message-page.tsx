@@ -411,7 +411,7 @@ function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsP
       ['manual','working'].includes(row.state) && (
         <SiteReply busy={busy} comment={row.text} ctx={ctx} id={row.id}
           key={JSON.stringify([row.id, row.revision, row.site_reply.review, row.site_reply.state])}
-          manual={row.state === 'manual'} offer={row.site_reply} refresh={refresh} revision={row.revision} />
+          manual={row.state === 'manual'} offer={row.site_reply} refresh={refresh} revision={row.revision} site={row.platform!} />
     )}
     <ReviewPanel busy={busy} change={change} row={row} />
   </>

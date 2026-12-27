@@ -4,6 +4,7 @@ import type { Guest } from '../types'
 import { outlineRegion } from './field-outline'
 import { address, pageSource, visible } from './lesson-account'
 import { type Channel, commentRegions, type Region } from './notification-regions'
+import {type Matcher, matchingSource, type RowCheck} from './notification-target'
 import { current, digest } from './surface'
 
 export interface ListRule {
@@ -35,26 +36,28 @@ export interface ListSample {
 }
 
 type Selection = Pick<ListSample, 'layout' | 'group'> & { expires: number } & (
-    { operation: 'read' } | { operation: 'mark'; marker: string }
+    { operation: 'read' } | { operation: 'mark'; marker: string } | RowCheck
   )
 
 interface Reading {
   layouts: Layout[]
   rows?: CommentRows
   marked?: boolean
+  proof?: string
 }
 
 // Serialized into the guest. During teaching, inspect labels and structure only.
 // The second pass needs the same document, account and structure before reading any body.
 async function scan(
-  verified: Promise<{ actor: string } | null>,
+  verify: () => Promise<{ actor: string } | null>,
   visible: (node: HTMLElement) => boolean,
   privateText: typeof sensitiveLessonText,
   regions: typeof commentRegions,
   outline: typeof outlineRegion,
-  approved?: Selection
+  approved?: Selection,
+  match?: Matcher
 ): Promise<Reading | null> {
-  const page = await verified
+  const page = await verify()
 
   if (!page) {
     return null
@@ -227,6 +230,23 @@ async function scan(
 
   const { root, entries } = selected
 
+  if (approved.operation === 'single') {
+    const expected = JSON.stringify(approved.layout)
+    const group = JSON.stringify(approved.group)
+
+    const fresh = (login: {actor:string}|null) => {
+      const active=login&&findLists(login.actor)
+
+      if (!active || JSON.stringify(active.map(item=>item.layout))!==group) {return}
+
+      return active.find(item=>JSON.stringify(item.layout)===expected)?.entries
+    }
+
+    const checked=await match?.(approved,entries,verify,fresh,read,outline)
+
+    return checked ? { layouts,...checked } : null
+  }
+
   if (approved.operation === 'mark') {
     return {
       layouts,
@@ -245,7 +265,7 @@ async function scan(
 
 async function observe(guest: Guest, url: URL, site: string, approved?: Selection) {
   const args = [
-    pageSource(url, site),
+    '()=>'+pageSource(url, site),
     visible.toString(),
     sensitiveLessonText.toString(),
     commentRegions.toString(),
@@ -255,6 +275,8 @@ async function observe(guest: Guest, url: URL, site: string, approved?: Selectio
   if (approved) {
     args.push(JSON.stringify(approved))
   }
+
+  if (approved?.operation === 'single') {args.push(matchingSource())}
 
   const result: Awaited<ReturnType<typeof scan>> = await guest.executeJavaScript(
     '(' + scan.toString() + ')(' + args.join(',') + ')'
@@ -293,6 +315,14 @@ export async function inspectLists(guest: Guest, origin: string, site: string): 
   current(guest, url.href)
 
   return result
+}
+
+export async function checkRow(guest:Guest,origin:string,site:string,sample:ListSample,request:RowCheck) {
+  const url = address(guest, origin, site)
+
+  if(url.pathname!==sample.pathname){throw Error('网页已变化，请重新识别')}
+
+  return observe(guest,url,site,{...request,group:sample.group,layout:sample.layout})
 }
 
 export async function markList(

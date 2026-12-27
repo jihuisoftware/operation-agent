@@ -355,7 +355,7 @@ def manual_context(store, body, *, local=False):
                     "draft_limits": 1, "draft_training": 1, "draft_locate": 1, "draft_library": 1, "draft_history": 1,
                     "draft_public": 1,
                     "notification_lesson": 1, "notification_sections": 1,
-                    "notification_library": 1}
+                    "notification_library": 1, "notification_origin": 1}
                    if body["site"].startswith("manual-") else {})}
 
 

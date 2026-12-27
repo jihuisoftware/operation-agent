@@ -2,7 +2,7 @@ import { Button, Checkbox, Input, type PluginContext, useValue } from '@hermes/p
 import { useEffect, useRef, useState } from 'react'
 
 import { workerRequestTimeout } from '../browser-timeouts'
-import { commentInbox } from '../comment-inbox'
+import { commentInbox, type CommentTarget } from '../comment-inbox'
 import { $assistantRequest, type LoginOwner, sameLoginOwner } from '../login-state'
 import type { Api, Guest, OperationsState } from '../types'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
@@ -12,6 +12,7 @@ import type { Candidate } from './controls'
 import { DraftLesson } from './draft-lesson'
 import { guardedScreenshot } from './fallback'
 import { NotificationLesson } from './notification-lesson'
+import { NotificationOrigin } from './notification-origin'
 import { Experience } from './report'
 import { digest, inspect } from './surface'
 
@@ -68,8 +69,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
   const [error, setError] = useState('')
   const [links, setLinks] = useState<Candidate[]>([])
   const [open, setOpen] = useState(false)
-  const [lesson, setLesson] = useState<'draft' | 'notification'>()
-  const Lesson = lesson === 'notification' ? NotificationLesson : DraftLesson
+  const [lesson, setLesson] = useState<'draft' | 'notification' | CommentTarget>()
   const request = useValue($assistantRequest)
   const inbox = commentInbox(owner, site, home)
   useEffect(() => {
@@ -81,7 +81,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
         setPlan(null)
         setLinks([])
         setVisual(false)
-        setLesson('notification')
+        setLesson(request.commentTarget ?? 'notification')
       }
 
       setOpen(true)
@@ -357,6 +357,8 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
     setError('已停止后续操作，已发出的请求仍可能返回')
   }
 
+  const props = {acquire, api, back: () => setLesson(undefined),guest,home,inbox,release,site,worker}
+
   return (
     <div className="shrink-0 border-b text-xs">
       <Button
@@ -373,8 +375,9 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
         {open ? '收起网页助手' : '网页助手 · 探索与学习'}
       </Button>
       {open && lesson && <div className="max-h-72 overflow-auto px-3 pb-3">
-        <Lesson acquire={acquire} api={api} back={() => setLesson(undefined)} guest={guest}
-          home={home} inbox={inbox} release={release} site={site} worker={worker} />
+        {typeof lesson === 'object'
+          ? <NotificationOrigin {...props} key={lesson.match} target={lesson} />
+          : lesson === 'notification' ? <NotificationLesson {...props} /> : <DraftLesson {...props} />}
       </div>}
       {open && !lesson && (
         <div className="max-h-72 space-y-2 overflow-auto px-3 pb-3">

@@ -25,6 +25,12 @@ export async function panelBundle(contents) {
             loader: 'tsx',
             contents: `
         export const Button='button'
+        export function CopyButton({text,disabled,children}) {
+          return <button disabled={disabled} onClick={async()=>{
+            const value = await text()
+            if (value) window.copies.push(value)
+          }}>{children}</button>
+        }
         export const formatTimestamp=value=>new Date(value).toLocaleString('zh-CN')
         export const DialogContent='div', DialogDescription='p', DialogTitle='h2', DialogHeader='header', DialogFooter='footer'
         export const Dialog=({children})=><section role="dialog">{children}</section>

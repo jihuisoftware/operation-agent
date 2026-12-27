@@ -3,9 +3,8 @@
 import json
 import re
 import time
-from uuid import uuid4
 
-from . import article_lessons, web_draft_checks, web_lessons
+from . import article_lessons, web_draft_checks, web_lessons, web_page_permits
 from .lesson_privacy import sensitive
 from .manual_platforms import learning_origin
 from .recycle_materials import blocked
@@ -77,30 +76,6 @@ def _scope(store, db, body, route):
     return owner, account, digest([stamp, reader, binding])
 
 
-def _issue(db, slot, stamp, field, now, expiry):
-    nonce = uuid4().hex
-    db.execute("DELETE FROM directory.web_draft_previews WHERE expires<=?", (now,))
-    db.execute(
-        "INSERT OR REPLACE INTO directory.web_draft_previews VALUES (?,?,?)",
-        (slot, digest([stamp, field, nonce]), expiry),
-    )
-    return {field: nonce, "expires": expiry}
-
-
-def _consume(db, slot, stamp, field, body, now):
-    token = body[field]
-    if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
-        raise ValueError(STALE)
-    row = db.execute(
-        """DELETE FROM directory.web_draft_previews
-                         WHERE owner=? AND approval=? AND expires>? RETURNING expires""",
-        (slot, digest([stamp, field, token]), now),
-    ).fetchone()
-    if not row:
-        raise ValueError(STALE)
-    return row[0]
-
-
 def _challenge(ticket):
     # Only the independent byline challenge is exposed to the guest document.
     return digest(["public-author", ticket])[:32]
@@ -126,12 +101,12 @@ def handle(store, body):
         slot = digest(["public-check", owner])
         now = time.time()
         if body["action"] == "public_inspect":
-            return _issue(db, slot, stamp, "review", now, now + 90)
+            return web_page_permits.issue(db, slot, stamp, "review", now, now + 90)
         if body["action"] == "public_read":
-            expires = _consume(db, slot, stamp, "review", body, now)
-            grant = _issue(db, slot, stamp, "ticket", now, min(now + 5, expires))
+            expires = web_page_permits.consume(db, slot, stamp, "review", body, now, STALE)
+            grant = web_page_permits.issue(db, slot, stamp, "ticket", now, min(now + 5, expires))
             return {**grant, "challenge": _challenge(grant["ticket"])}
-        _consume(db, slot, stamp, "ticket", body, now)
+        web_page_permits.consume(db, slot, stamp, "ticket", body, now, STALE)
         # A negative comparison spends the same single read as a match.
         try:
             return _finish(db, store.scope["id"], body, owner, account)

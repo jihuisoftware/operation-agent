@@ -10,12 +10,15 @@ import {
   DialogTitle,
   type PluginContext
 } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
+import type { CommentReference } from './comment-inbox'
+import { CommentOriginLink } from './comment-origin-link'
 import { sensitiveLessonText } from './lesson-privacy'
 import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer, type SaveAnswer } from './site-answers'
 
 export interface SiteReplyOffer {
+  origin?: CommentReference
   answer?: AnswerOffer
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable'
   review?: string
@@ -29,6 +32,7 @@ const suggestLabel: Partial<Record<SiteReplyOffer['state'], string>> = {
 }
 
 interface Props {
+  site: string
   ctx: PluginContext
   busy: boolean
   id: string
@@ -95,6 +99,7 @@ function Consent({ comment, question, cancel, submit }: ConsentProps) {
 }
 
 interface EditorProps {
+  link: ReactNode
   offer: SiteReplyOffer
   comment:string
   save:SaveAnswer
@@ -104,7 +109,7 @@ interface EditorProps {
   onCopyError: () => void
 }
 
-function Editor({ offer, busy, review, copy, onCopyError, comment, save }: EditorProps) {
+function Editor({ link, offer, busy, review, copy, onCopyError, comment, save }: EditorProps) {
   const [text, setText] = useState(offer.text || '')
   const reviewed = offer.state === 'reviewed' && text === offer.text
   const invalid = sensitiveLessonText(text, 'keyword')
@@ -138,6 +143,7 @@ function Editor({ offer, busy, review, copy, onCopyError, comment, save }: Edito
         />
       </label>
       <p className="text-sm text-muted-foreground">保存或复制都不会发送，请回到网站核对原评论后自行处理。</p>
+      {text === offer.text && link}
       {invalid && <p role="alert">草稿可能包含敏感内容，请先移除。</p>}
       {reviewed ? (
         <CopyButton disabled={busy} label="复制已复核回复" onCopyError={onCopyError} text={verifiedCopy}>
@@ -212,10 +218,32 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   return { error, setError, saving, save, copy }
 }
 
+function ReplyBody({offer,comment,busy,id,site,actions}: Props & {actions:ReturnType<typeof useActions>}){
+  const {saving,save,copy,setError}=actions
+  const disabled=busy||saving
+  const link=offer.origin && <CommentOriginLink busy={disabled} site={site} target={{...offer.origin,message:id}}/>
+
+  if (!['suggested','reviewed'].includes(offer.state)){return link??null}
+
+  return (
+    <Editor
+      busy={disabled}
+      comment={comment}
+      copy={copy}
+      link={link}
+      offer={offer}
+      onCopyError={() => setError('复制未确认，请重新查看拟稿并核对剪贴板。')}
+      review={text => void save('site_review', { text })}
+      save={save}
+    />
+  )
+}
+
 export function SiteReply(props: Props) {
   const { comment, offer, busy, refresh, manual } = props
   const [modal, setModal] = useState<'request' | 'discard'>()
-  const { error, setError, saving, save, copy } = useActions(props)
+  const actions=useActions(props)
+  const { error, setError, saving, save } = actions
   const { state, review } = offer
 
   if (state === 'unavailable') {
@@ -249,17 +277,7 @@ export function SiteReply(props: Props) {
     <section aria-label="网站评论回复草稿" className="space-y-2">
       {state === 'question' && <p>回复前请核实 · {offer.text}</p>}
       {offer.reason && <p className="text-sm text-muted-foreground">暂不能拟稿 · {offer.reason}</p>}
-      {['suggested', 'reviewed'].includes(state) && (
-        <Editor
-          busy={busy || saving}
-          comment={comment}
-          copy={copy}
-          offer={offer}
-          onCopyError={() => setError('复制未确认，请重新查看拟稿并核对剪贴板。')}
-          review={text => void save('site_review', { text })}
-          save={save}
-        />
-      )}
+      <ReplyBody {...props} actions={actions} />
       <div className="flex flex-wrap items-center gap-2">
         {saving ? (
           <span role="status">正在处理回复草稿…</span>

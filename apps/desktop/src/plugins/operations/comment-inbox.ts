@@ -3,15 +3,26 @@ import { atom } from 'nanostores'
 import { useEffect, useState } from 'react'
 
 import type { LoginOwner } from './login-state'
+import type { Channel } from './web-automation/notification-regions'
 import { $workspaces, ownerKey, scopeKey, scopePath } from './workspace-state'
 
 // Only the mounted inbox needs invalidating. Never put comment text or a review in a shared store.
 const arrivals = atom<{ scope: string; site: string } | null>(null)
 
+export interface CommentReference {
+  match: string
+  channel: Channel
+  reviewed: boolean
+}
+
+export interface CommentTarget extends CommentReference {
+  message: string
+}
+
 export interface CommentInbox {
   key: string
   received: () => void
-  open: () => boolean
+  open: (record?: string) => boolean
 }
 
 function session(owner: LoginOwner) {
@@ -73,12 +84,13 @@ export function commentInbox(owner: LoginOwner, site: string, home: string): Com
   return {
     key: scope,
     received: () => arrivals.set({ scope, site }),
-    open() {
+    open(record) {
       if (target(owner, site, home)?.scope !== scope) {
         return false
       }
 
-      host.navigate(scopePath('/interactions?tab=messages&platform=' + site + '&source=reply', selected))
+      const entry = record ? '&record=' + encodeURIComponent(record) : ''
+      host.navigate(scopePath('/interactions?tab=messages&platform=' + site + '&source=reply' + entry, selected))
 
       return true
     }

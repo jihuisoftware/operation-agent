@@ -382,6 +382,20 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_reply_rollback.py
 ```
 
+## 从已复核回复定位原评论
+
+在项目测试环境中执行下列命令。每次演练只访问拦截后的合成站点，临时业务库中生成一份手写并复核的草稿，复制结果由测试面板接收，系统剪贴板保持不变。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --origin
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --origin --heading
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --origin --channels
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --origin --channels --heading
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/notification_origin_rollback.py
+```
+
+前四组在原收件后把另一条改成相同文字，调换列表顺序。检查遮挡时零正文读取、原编号独立描边、改文后边框消失、文字不符时不复制和恢复原文后再次核对。脚本核实网页没有收到后台凭据或回复文本。最后一组使用本地提交 `12ee023c27` 与当前插件交替处理同一份记录，验证旧收件不会被新规则重新归属、旧版可以本地查看草稿，接手和办结会使旧引用失效。
+
 ## 手动网站评论通知教学
 
 准备项目测试环境、桌面依赖和本机 Chrome，在已激活的仓库根目录运行

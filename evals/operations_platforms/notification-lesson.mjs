@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { lessonService } from './search-service.mjs'
+import { locateOriginal } from './notification-origin.mjs'
 
 const origin = 'https://draft.invalid'
 const url = origin + '/talk/updates'
@@ -22,14 +23,22 @@ function notificationPage() {
 const bundle = await panelBundle(`
   import {createRoot} from 'react-dom/client'
   import {NotificationLesson} from './notification-lesson'
+  import {NotificationOrigin} from './notification-origin'
   window.mount = (site, url) => {
     const guest = Object.assign(document.createElement('div'), {getURL:()=>url, executeJavaScript:window.inspect})
     document.body.append(guest)
     window.moved = () => guest.dispatchEvent(new Event('did-start-navigation'))
-    createRoot(document.querySelector('main')).render(
+    const root=createRoot(document.querySelector('main'))
+    window.copies=[]
+    const lesson=()=>root.render(
       <NotificationLesson guest={guest} site={site} home="https://draft.invalid/" worker="desktop"
         api={window.api} acquire={()=>window.api("acquire")} release={()=>window.api("release")}
         back={()=>{window.finished=true}}/>)
+    window.focusOriginal=target=>root.render(<NotificationOrigin guest={guest} target={target}
+      site={site} home="https://draft.invalid/" worker="desktop" api={window.api}
+      acquire={()=>window.api("acquire")} release={()=>window.api("release")} back={lesson}
+      inbox={{open:id=>{window.returned=id;return true}}} />)
+    lesson()
   }
 `)
 
@@ -53,13 +62,25 @@ try {
   const { site } = await service.send({ handshake: true })
   const calls = []
   const api = (draftLesson, body) => service.send({ draftLesson, body })
-  await panel.exposeFunction('inspect', script => guest.evaluate(script))
+  const secrets=[]
+  await panel.exposeFunction('inspect', async script => {
+    assert.doesNotMatch(script,/周末整理一份春茶笔记/)
+    assert.ok(!secrets.some(value=>script.includes(value)))
+    const result=await guest.evaluate(script)
+    if (calls.at(-1)?.startsWith('comment_')) {
+      assert.doesNotMatch(JSON.stringify(result),/春茶|秋天|c-104|c-105/)
+    }
+    return result
+  })
   await panel.exposeFunction('api', (route, body) => {
     const raw = JSON.stringify(body || {})
     assert.doesNotMatch(raw, /talk|updates|draft.invalid|demo-author|其他视频|另一条回复|文章互动|视频互动|v-201|r-202/)
     if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
     calls.push(body?.action || route)
-    return api(route, body)
+    return api(route, body).then(result=>{
+      if(body?.action==='comment_begin')secrets.push(result.ticket)
+      return result
+    })
   })
 
   await panel.goto('https://panel.invalid/')
@@ -79,6 +100,7 @@ try {
     await guest.goto(url)
     await guest.evaluate(() => {
       window.reads = 0
+      window.readIds = []
       window.unselectedReads = 0
       window.clicks = 0
       document.addEventListener('click', () => window.clicks++)
@@ -88,6 +110,7 @@ try {
           const getter = Object.getOwnPropertyDescriptor(proto, key).get
           Object.defineProperty(node, key, { get() {
             window.reads++
+            window.readIds.push(node.closest('li')?.dataset.commentId)
             if (!node.closest('section[aria-label="文章互动"]')) window.unselectedReads++
             return getter.call(this)
           } })
@@ -170,6 +193,11 @@ try {
     await expect(panel.getByText('预览本页评论')).toHaveCount(0)
   }
   assert.deepEqual((await api('inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
+  if(process.argv.includes('--origin')){
+    const target=await api('chooseOrigin')
+    secrets.push(target.message,target.match)
+    await locateOriginal({guest,panel,target,calls,click})
+  }
   await guest.evaluate(() => {
     for (const row of document.querySelectorAll('li')) {
       row.dataset.notificationId = row.dataset.commentId
