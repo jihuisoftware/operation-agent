@@ -6,6 +6,7 @@ import type { CommentTarget } from '../comment-inbox'
 import { sensitiveLessonText } from '../lesson-privacy'
 
 import { checkRow } from './notification-list'
+import { type EvidenceGrant, verifyResponse } from './notification-receipt'
 import { channelName } from './notification-regions'
 import { choices, expiry, type Page, path, revisit, stale } from './notification-sections'
 import { type LessonProps, openSession } from './notification-session'
@@ -20,7 +21,7 @@ interface Grant {
   selector: string
   ticket: string
 }
-interface Result {
+interface Result extends Partial<EvidenceGrant> {
   matched: boolean
   text?: string
 }
@@ -47,6 +48,22 @@ function grantDeadline(permit: Grant, page: Page) {
   return expires
 }
 
+function purpose(session: Session, target: CommentTarget, prior?: Page) {
+  if (!prior) {
+    return 'locate'
+  }
+
+  if (target.check_reply && session.canCheckReply) {
+    return 'check_reply'
+  }
+
+  if (!target.check_reply && target.reviewed) {
+    return 'copy'
+  }
+
+  throw Error('当前后台不支持核对本人回复，请更新后重新打开原消息。')
+}
+
 async function locate(session: Session, target: CommentTarget, marker: string, prior?: Page) {
   const { api, guest, origin, binding, check } = session
 
@@ -60,7 +77,7 @@ async function locate(session: Session, target: CommentTarget, marker: string, p
     throw Error('请打开原评论所属的栏目。版式改变或未通过两次验证时，请先回到评论教学。')
   }
 
-  const intent = { message: target.message, match: target.match, purpose: prior ? 'copy' : 'locate' }
+  const intent = { message: target.message, match: target.match, purpose: purpose(session, target, prior) }
   const request = { ...(await revisit(session, page)), ...intent }
   const started = performance.now()
   const permit = await api<Grant>(path, { ...request, action: 'comment_begin' })
@@ -106,6 +123,12 @@ async function locate(session: Session, target: CommentTarget, marker: string, p
     throw Error(mismatch)
   }
 
+  if (intent.purpose === 'check_reply') {
+    const notice = await verifyResponse(session, page.sample, request, sample, proof, result, remaining)
+
+    return { page: undefined, notice, text: '' }
+  }
+
   const { marked } = await observe(proof)
   remaining()
 
@@ -123,7 +146,7 @@ async function locate(session: Session, target: CommentTarget, marker: string, p
     throw Error(stale)
   }
 
-  return { page, text: prior ? result.text : '' }
+  return { page, text: prior ? result.text : '', notice: '' }
 }
 
 export function NotificationOrigin(props: Props) {
@@ -132,6 +155,7 @@ export function NotificationOrigin(props: Props) {
   const [marker] = useState(() => crypto.randomUUID())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const serial = useRef({ id: 0 })
 
   useEffect(() => {
@@ -141,6 +165,7 @@ export function NotificationOrigin(props: Props) {
       session.id++
       setBusy(false)
       setError('')
+      setNotice('')
       setPage(undefined)
     }
 
@@ -175,7 +200,7 @@ export function NotificationOrigin(props: Props) {
   }, [page])
 
   async function run(prior?: Page) {
-    if (busy || (prior && !target.reviewed)) {
+    if (busy) {
       return ''
     }
 
@@ -199,6 +224,7 @@ export function NotificationOrigin(props: Props) {
       const result = await locate(session, target, marker, prior)
       check()
       setPage(result.page)
+      setNotice(result.notice)
 
       return result.text ?? ''
     } catch (reason) {
@@ -250,9 +276,14 @@ export function NotificationOrigin(props: Props) {
       <strong>核对原评论 · {channelName(target.channel)}</strong>
       <p>请手动打开收到原评论的列表并检查登录。核对只读取匹配编号的评论，不点击、填写或发送。</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={busy} onClick={() => void run()} size="sm">
+        <Button disabled={busy || !!notice} onClick={() => void run()} size="sm">
           接管并标出原评论
         </Button>
+        {target.check_reply && page && (
+          <Button disabled={busy} onClick={() => void run(page)} size="sm">
+            只读核对本人回复
+          </Button>
+        )}
         {target.reviewed && page && (
           <CopyButton
             disabled={busy}
@@ -275,6 +306,10 @@ export function NotificationOrigin(props: Props) {
       ) : (
         page && <p role="status">编号和原文一致，原评论已标出 4 秒。请自行核对回复位置。</p>
       )}
+      {target.check_reply && page && (
+        <p>点击核对本人回复后，助手会比对原评论下本人的公开回复、署名和时间。不会发送内容。</p>
+      )}
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </section>
   )

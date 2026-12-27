@@ -94,6 +94,8 @@ def review_for(store, db, row):
     if draft.get("owner") != owner:
         draft = {}
     state = draft.get("state", "available")
+    if state == "observed":
+        state = "checking"
     if (row["status"] == "site_checking") != (state == "checking"):
         raise messages.Conflict("原评论和待核对草稿不一致，请先在网站核对，勿重新提交")
     # Taking the comment revokes the outstanding generation. The operator
@@ -125,6 +127,7 @@ def offer(store, db, row):
         result["can_report"] = True
     if current.state == "checking":
         result["reported_at"] = current.draft["reported_at"]
+        result["observation"] = current.draft.get("observation")
     from .site_comment_origin import reference
 
     if ref := reference(current, row):

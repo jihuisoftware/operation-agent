@@ -275,7 +275,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {!page && !error && <p role="status">正在读取消息…</p>}
-      {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} listPolling={waiting} revision={revision} saved={refresh} /> : null} items={page.items} selected={selected}
+      {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} listPolling={waiting} revision={revision+commentRevision} saved={refresh} /> : null} items={page.items} selected={selected}
         toggle={id => navigate('record', id)} />}
       {page && <SourcePagination key={page.page} label="互动消息分页" onPageChange={value => navigate('page', String(value))} page={page.page}
         totalPages={page.total_pages} />}

@@ -58,6 +58,8 @@ def _conclude(store, db, review, body):
         raise ValueError("请明确选择核对结论")
     note = site_reply.safe_text(body["note"], 300)
     original = review.draft
+    if original["state"] == "observed" and result == "not_sent":
+        raise messages.Conflict("网页已有本人回复的线索，不能退回重发。请核对后办结或停止处理。")
     at = now_iso()
     record = {
         "result": result,
@@ -65,6 +67,7 @@ def _conclude(store, db, review, body):
         "at": at,
         "reported_at": original["reported_at"],
         "principal": review.book[-1],
+        "observation": original.get("observation"),
     }
     write(store, db, KIND, "site-result:" + review.ident + ":" + original["attempt"], record)
     if result == "not_sent":
@@ -102,6 +105,6 @@ def history(store, db, row):
         (KIND, "site-result:" + row["id"] + ":*", digest(account)),
     )
     return [
-        {key: data[key] for key in ("result", "note", "at", "reported_at")}
+        {key: data.get(key) for key in ("result", "note", "at", "reported_at", "observation")}
         for data in (json.loads(item[0]) for item in items)
     ]

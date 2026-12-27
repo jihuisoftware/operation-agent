@@ -16,9 +16,11 @@ import type { CommentReference } from './comment-inbox'
 import { CommentOriginLink } from './comment-origin-link'
 import { sensitiveLessonText } from './lesson-privacy'
 import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer } from './site-answers'
+import type {SiteObservation} from './site-observation'
 import { CheckAttempt, type CheckOperation, ReportAttempt } from './site-reply-checks'
 
 export interface SiteReplyOffer {
+  observation?:SiteObservation|null
   origin?: CommentReference
   answer?: AnswerOffer
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable' | 'checking'
@@ -231,7 +233,7 @@ function ReplyBody({offer,comment,busy,id,site,actions}: Props & {actions:Return
   const link=offer.origin && <CommentOriginLink busy={disabled} site={site} target={{...offer.origin,message:id}}/>
 
   if(offer.state==='checking'){
-    return <CheckAttempt at={offer.reported_at} busy={disabled} comment={comment} link={link} submit={save} text={offer.text||''}/>
+    return <CheckAttempt at={offer.reported_at} busy={disabled} comment={comment} link={link} observation={offer.observation} submit={save} text={offer.text||''}/>
   }
 
   if (!['suggested','reviewed'].includes(offer.state)){return link??null}

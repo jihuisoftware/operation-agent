@@ -1,5 +1,6 @@
 import type { outlineRegion } from './field-outline'
 import type { CommentRows } from './notification-list'
+import { type ReadReply, replySource } from './notification-self-reply'
 import { digest } from './surface'
 
 export interface RowCheck {
@@ -9,6 +10,7 @@ export interface RowCheck {
   expires: number
   marker?: string
   proof?: string
+  replyChallenge?: string
 }
 
 interface Entry {
@@ -21,6 +23,7 @@ type Login = { actor: string } | null
 // after the identifier lookup and a new login, document and layout check.
 async function matchRow(
   hash: typeof digest,
+  reply: ReadReply | null,
   request: RowCheck,
   entries: Entry[],
   verify: () => Promise<Login>,
@@ -64,7 +67,7 @@ async function matchRow(
 
   const proof = await hash([request.challenge, target.key, original.text])
 
-  if (!request.marker) {
+  if (!request.marker && !reply) {
     return { proof }
   }
 
@@ -79,7 +82,11 @@ async function matchRow(
     return null
   }
 
-  return { marked: outline(null, [current.field], request.marker, 'comment') }
+  if (reply) {
+    return reply(current, target.id, target.key, async () => observe(await verify()))
+  }
+
+  return request.marker ? { marked: outline(null, [current.field], request.marker, 'comment') } : null
 }
 
 export type Matcher = (
@@ -91,6 +98,8 @@ export type Matcher = (
   outline: typeof outlineRegion
 ) => ReturnType<typeof matchRow>
 
-export function matchingSource() {
-  return '(' + matchRow.toString() + ').bind(null,' + digest.toString() + ')'
+export function matchingSource(request: RowCheck, actor: string) {
+  const reader = request.replyChallenge ? replySource(request.replyChallenge, actor, request.expires) : 'null'
+
+  return '(' + matchRow.toString() + ').bind(null,' + digest.toString() + ',' + reader + ')'
 }

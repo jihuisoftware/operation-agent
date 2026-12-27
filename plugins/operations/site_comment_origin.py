@@ -10,6 +10,7 @@ from .web_automation import digest
 FIELDS = {
     "comment_begin": {"message", "match", "purpose"},
     "comment_finish": {"message", "match", "purpose", "ticket", "proof"},
+    "reply_finish": {"message", "match", "purpose", "ticket", "proof", "evidence"},
 }
 STALE = "原评论、办理进度或已复核回复已变化，请回到消息处理重新选择"
 
@@ -42,6 +43,7 @@ def reference(current, row):
         "match": digest(["origin", current.token, origin]),
         "channel": origin["channel"],
         "reviewed": current.state == "reviewed",
+        "check_reply": current.state == "checking" and bool(current.draft.get("reviewed_at")),
     }
 
 
@@ -51,7 +53,8 @@ def _source(store, db, body):
     if (
         not web_lessons.fingerprint(body["message"])
         or not web_lessons.fingerprint(body["match"])
-        or body["purpose"] not in ("locate", "copy")
+        or body["purpose"] not in ("locate", "copy", "check_reply")
+        or (body["action"] == "reply_finish" and body["purpose"] != "check_reply")
     ):
         raise ValueError(STALE)
     row = messages.lookup(store, db, body["message"])
@@ -62,6 +65,7 @@ def _source(store, db, body):
         or ref["match"] != body["match"]
         or current.book[2:] != (body["site"], body["principal"])
         or (body["purpose"] == "copy" and not ref["reviewed"])
+        or (body["purpose"] == "check_reply" and not ref["check_reply"])
     ):
         raise ValueError(STALE)
     origin = json.loads(row["item"])["site_origin"]
@@ -71,7 +75,7 @@ def _source(store, db, body):
 
 
 def handle(store, db, body):
-    from . import web_page_permits
+    from . import site_reply_evidence, web_page_permits
 
     current, ident = _source(store, db, body)
     slot = digest(["comment-locate", current.book])
@@ -85,11 +89,15 @@ def handle(store, db, body):
         challenge = digest(["comment-selector", result["ticket"]])
         return {**result, "challenge": challenge, "selector": compact([challenge, ident])}
 
-    web_page_permits.consume(db, slot, stamp, "ticket", body, now, STALE)
+    if body["action"] == "reply_finish":
+        return site_reply_evidence.finish(store, db, body, current, ident, slot, stamp, now)
+    expires = web_page_permits.consume(db, slot, stamp, "ticket", body, now, STALE)
     challenge = digest(["comment-selector", body["ticket"]])
     if body["proof"] != compact([challenge, ident, current.text]):
         # A mismatch also spends this decision. No approval, message or action changes.
         return {"matched": False}
     if body["purpose"] == "copy":
         return {"matched": True, "text": current.draft["text"]}
+    if body["purpose"] == "check_reply":
+        return site_reply_evidence.grant(db, slot, stamp, body["proof"], now, expires)
     return {"matched": True}

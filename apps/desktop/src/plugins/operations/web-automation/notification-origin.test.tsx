@@ -27,7 +27,7 @@ afterEach(() => {
   Reflect.deleteProperty(doc, 'elementFromPoint')
 })
 
-function setup(supported = true) {
+function setup(supported = true, checking = false, lost = false) {
   vi.stubGlobal('location', new URL(origin + '/comments'))
   const write = vi.fn(async () => {})
   vi.stubGlobal('hermesDesktop', { writeClipboard: write })
@@ -88,6 +88,7 @@ function setup(supported = true) {
         generation: 7,
         notification_lesson: 1,
         notification_sections: 1,
+        notification_reply_check: 1,
         notification_origin: supported ? 1 : undefined
       }
     }
@@ -118,13 +119,26 @@ function setup(supported = true) {
       onFinish()
       const matched = body.proof === (await digest([challenge, row, text]))
 
+      if (matched && body.purpose === 'check_reply') {
+        return { matched, ticket: 'd'.repeat(32), challenge: 'e'.repeat(64), expires: Date.now() / 1000 + 3 }
+      }
+
       return { matched, text: matched && body.purpose === 'copy' ? reply : undefined }
+    }
+
+    if (body.action === 'reply_finish') {
+      if (lost) {
+        throw Error('connection closed')
+      }
+
+      return { state: 'matched', at: '2026-11-25T12:30:00Z' }
     }
 
     throw Error('unexpected')
   }) as Api
 
   const open = vi.fn(() => true)
+  const received = vi.fn()
   const release = vi.fn(async () => {})
   const back = vi.fn()
   render(
@@ -134,15 +148,16 @@ function setup(supported = true) {
       back={back}
       guest={guest}
       home={origin + '/'}
-      inbox={{ key: 'scope', received: vi.fn(), open }}
+      inbox={{ key: 'scope', received, open }}
       release={release}
       site={site}
-      target={target}
+      target={checking ? { ...target, reviewed: false, check_reply: true } : target}
       worker="desk"
     />
   )
 
   return {
+    received,
     field,
     other,
     read,
@@ -277,5 +292,141 @@ it('网页复用同一行展示另一条评论时立即取消原标记', async (
   await screen.findByText(/编号和原文一致/)
   f.field.parentElement!.dataset.commentId = 'replacement'
   await waitFor(() => expect(f.cancel).toHaveBeenCalledOnce())
+  expect(f.write).not.toHaveBeenCalled()
+})
+
+it('只带父编号的另一段正文不足以区分评论与回复', async () => {
+  const f = setup(true, true)
+  f.field.parentElement!.insertAdjacentHTML(
+    'beforeend',
+    '<div data-parent-id="other"><p>另一条来源不明的正文</p></div>'
+  )
+  await locate()
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy(), { timeout: 1500 })
+  expect(f.calls).toEqual([])
+  expect(f.read).not.toHaveBeenCalled()
+})
+
+const sent = '2026-11-25T10:00:00Z'
+const selfReply = '可以先泡两分钟。'
+
+function websiteReply(lost = false) {
+  const f = setup(true, true, lost)
+  f.field.parentElement!.insertAdjacentHTML(
+    'beforeend',
+    '<blockquote aria-label="我的回复" data-reply-id="native-2" data-reply-to="target">' +
+      '<a rel="author" href="/profile/owner">我</a><time itemprop="datePublished" datetime="' +
+      sent +
+      '">刚才</time>' +
+      '<p itemprop="text">' +
+      selfReply +
+      '</p></blockquote>'
+  )
+  const region = doc.querySelector<HTMLElement>('blockquote')!
+  const field = region.querySelector<HTMLElement>('p')!
+  const watched = vi.fn(() => field.textContent)
+  Object.defineProperty(field, 'innerText', { get: watched })
+  const byline = region.querySelector('a')!
+  const time = region.querySelector('time')!
+  vi.spyOn(byline, 'getBoundingClientRect').mockReturnValue(new DOMRect(15, 50, 40, 15))
+  vi.spyOn(time, 'getBoundingClientRect').mockReturnValue(new DOMRect(95, 50, 40, 15))
+  vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(15, 90, 120, 26))
+  Object.defineProperty(doc, 'elementFromPoint', {
+    configurable: true,
+    value: (x: number, y: number) => (y < 40 ? f.field : y < 80 ? (x < 90 ? byline : time) : field)
+  })
+
+  return { ...f, region, watched, answer: field }
+}
+
+it('用户单独选择后才核对本人回复，网页不返回原文和账号编号', async () => {
+  const f = websiteReply()
+  await locate()
+  await screen.findByText(/编号和原文一致/)
+  expect(f.watched).not.toHaveBeenCalled()
+  expect(screen.queryByText('重新核对并复制回复')).toBeNull()
+  await click('只读核对本人回复')
+  await screen.findByText(/网页回复与已复核文字一致/)
+  const challenge = 'e'.repeat(64)
+  const native = await digest('target')
+  const identity = await digest([native, 'native-2'])
+
+  const evidence = {
+    identity,
+    posted: sent,
+    author: await digest([challenge, 'author', await digest('owner')]),
+    words: await digest([challenge, 'reply', native, identity, sent, selfReply])
+  }
+
+  expect(f.calls.at(-1)).toMatchObject({
+    action: 'reply_finish',
+    purpose: 'check_reply',
+    ticket: 'd'.repeat(32),
+    evidence
+  })
+  expect(JSON.stringify([f.calls, f.returned])).not.toMatch(/怎么冲泡|可以先泡|native-2/)
+  expect(JSON.stringify(f.inspect.mock.calls)).not.toContain('d'.repeat(32))
+  expect(f.other).not.toHaveBeenCalled()
+  expect(f.write).not.toHaveBeenCalled()
+})
+
+it.each(['foreign', 'parent', 'time', 'duplicate', 'covered', 'changed', 'draft', 'byline'])(
+  '检查自己回复前发生 %s 时停止，不取回复文字',
+  async reason => {
+    const f = websiteReply()
+    await locate()
+    await screen.findByText(/编号和原文一致/)
+    f.after(() => {
+      if (reason === 'draft') {
+        f.region.dataset.status = 'pending'
+      }
+
+      if (reason === 'byline') {
+        Object.defineProperty(doc, 'elementFromPoint', {
+          configurable: true,
+          value: (_x: number, y: number) => (y < 80 ? f.field : f.answer)
+        })
+      }
+
+      if (reason === 'foreign') {
+        f.region.querySelector('a')!.setAttribute('href', '/profile/other')
+      }
+
+      if (reason === 'parent') {
+        f.region.dataset.replyTo = 'same'
+      }
+
+      if (reason === 'time') {
+        f.region.querySelector('time')!.removeAttribute('datetime')
+      }
+
+      if (reason === 'duplicate') {
+        f.region.after(f.region.cloneNode(true))
+      }
+
+      if (reason === 'covered') {
+        Object.defineProperty(doc, 'elementFromPoint', { configurable: true, value: () => f.field })
+      }
+
+      if (reason === 'changed') {
+        f.field.textContent = '新原文'
+      }
+    })
+    await click('只读核对本人回复')
+    await screen.findByRole('alert')
+    expect(f.watched).not.toHaveBeenCalled()
+    expect(f.calls.some(body => body.action === 'reply_finish')).toBe(false)
+    expect(f.write).not.toHaveBeenCalled()
+  }
+)
+
+it('网页比对结果丢失后通知原消息重读，不二次核对或复制', async () => {
+  const f = websiteReply(true)
+  await locate()
+  await screen.findByText(/编号和原文一致/)
+  await click('只读核对本人回复')
+  await screen.findByText(/核对记录未确认/)
+  expect(f.received).toHaveBeenCalledOnce()
+  expect(f.calls.filter(body => body.action === 'reply_finish')).toHaveLength(1)
   expect(f.write).not.toHaveBeenCalled()
 })

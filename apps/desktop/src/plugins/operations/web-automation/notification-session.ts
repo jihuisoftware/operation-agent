@@ -14,7 +14,7 @@ export interface LessonProps {
 }
 
 export async function openSession(
-  { api, guest, site, worker, home, acquire }: LessonProps,
+  { api, guest, site, worker, home, acquire, inbox }: LessonProps,
   hold: boolean,
   check: () => void
 ) {
@@ -35,6 +35,7 @@ export async function openSession(
     notification_sections?: number
     notification_library?: number
     notification_origin?: number
+    notification_reply_check?: number
   }>('/worker/web-check', binding)
 
   check()
@@ -54,6 +55,8 @@ export async function openSession(
     binding: { ...binding, generation: lease.generation },
     check,
     canManage: lease.notification_library === 1,
+    refreshInbox: inbox?.received,
+    canCheckReply: lease.notification_reply_check === 1,
     canLocateComment: lease.notification_origin === 1
   }
 }

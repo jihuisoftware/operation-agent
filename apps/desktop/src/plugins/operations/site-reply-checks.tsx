@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useState } from 'react'
 
 import { sensitiveLessonText } from './lesson-privacy'
+import { canReopen, observationText, type SiteObservation } from './site-observation'
 
 export type CheckOperation = 'site_attempt' | 'site_conclude'
 type Submit = (operation: CheckOperation, fields: Record<string, unknown>) => Promise<void>
@@ -55,6 +56,7 @@ export function ReportAttempt({ busy, comment, text, submit }: Props) {
 const outcomes = { replied: '人工核对已回复', not_sent: '人工确认未发出', stop: '未确认，停止处理' }
 
 export interface SiteResult {
+  observation?: SiteObservation | null
   at: string
   result: keyof typeof outcomes
   note: string
@@ -63,10 +65,23 @@ export interface SiteResult {
 
 interface DecisionProps extends Props {
   at?: string
+  observation?: SiteObservation | null
   link?: ReactNode
 }
 
-export function CheckAttempt({ busy, comment, text, submit, link, at }: DecisionProps) {
+function Observation({ value }: { value?: SiteObservation | null }) {
+  if (!value) {
+    return null
+  }
+
+  return (
+    <p className="text-sm">
+      网页核对 · {formatTimestamp(value.at)} · {observationText(value)} 请人工核实，勿重复提交。
+    </p>
+  )
+}
+
+export function CheckAttempt({ busy, comment, text, submit, link, at, observation }: DecisionProps) {
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState('')
   const [note, setNote] = useState('')
@@ -84,6 +99,7 @@ export function CheckAttempt({ busy, comment, text, submit, link, at }: Decision
         已登记手动尝试{at ? ' · ' + formatTimestamp(at) : ''}。请在网站核对原评论和自己的回复，勿重复提交。
       </p>
       <p className="whitespace-pre-wrap break-words">登记时的回复 · {text}</p>
+      <Observation value={observation} />
       <div className="flex flex-wrap gap-2">
         {link}
         <Button disabled={busy} onClick={show} size="sm">
@@ -111,7 +127,7 @@ export function CheckAttempt({ busy, comment, text, submit, link, at }: Decision
               >
                 <option value="">请选择实际结果</option>
                 <option value="replied">我已核对本人回复，办结</option>
-                <option value="not_sent">我已确认未发出，退回草稿复核</option>
+                {canReopen(observation) && <option value="not_sent">我已确认未发出，退回草稿复核</option>}
                 <option value="stop">无法确认，停止处理且不再回复</option>
               </select>
             </label>
@@ -169,6 +185,7 @@ export function SiteResults({ items }: { items?: SiteResult[] }) {
             <p>
               {outcomes[item.result]} · {formatTimestamp(item.at)}
             </p>
+            <Observation value={item.observation} />
             <p className="whitespace-pre-wrap break-words">{item.note}</p>
             <p className="text-sm text-muted-foreground">登记时间 · {formatTimestamp(item.reported_at)}</p>
           </li>

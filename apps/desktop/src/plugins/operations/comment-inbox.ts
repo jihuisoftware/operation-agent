@@ -10,6 +10,7 @@ import { $workspaces, ownerKey, scopeKey, scopePath } from './workspace-state'
 const arrivals = atom<{ scope: string; site: string } | null>(null)
 
 export interface CommentReference {
+  check_reply?:boolean
   match: string
   channel: Channel
   reviewed: boolean

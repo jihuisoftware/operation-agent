@@ -160,3 +160,12 @@ it('网站待核对有独立筛选', async () => {
   await screen.findByText(comment)
   expect(rest.mock.calls.some(([path]) => path.includes('state=site_checking'))).toBe(true)
 })
+
+it('观察到本人回复时只允许人工办结或停止，不能选择未发出', async () => {
+  setup('site_checking', 'matched')
+  fireEvent.click(await screen.findByText(comment))
+  await screen.findByText(/网页回复与已复核文字一致/)
+  await click('记录核对结论')
+  expect(screen.queryByRole('option', { name: /确认未发出/ })).toBeNull()
+  expect(screen.getByRole('option', { name: /我已核对本人回复/ })).toBeTruthy()
+})

@@ -4,6 +4,7 @@ import type { Guest } from '../types'
 import { outlineRegion } from './field-outline'
 import { address, pageSource, visible } from './lesson-account'
 import { type Channel, commentRegions, type Region } from './notification-regions'
+import type { ReplyDigest } from './notification-self-reply'
 import {type Matcher, matchingSource, type RowCheck} from './notification-target'
 import { current, digest } from './surface'
 
@@ -40,6 +41,7 @@ type Selection = Pick<ListSample, 'layout' | 'group'> & { expires: number } & (
   )
 
 interface Reading {
+  evidence?: ReplyDigest
   layouts: Layout[]
   rows?: CommentRows
   marked?: boolean
@@ -84,6 +86,29 @@ async function scan(
     return { id, marker } as const
   }
 
+  function originalBody(row: HTMLElement) {
+    const fields: HTMLElement[] = []
+
+    for (const field of row.querySelectorAll<HTMLElement>('p,[data-comment-body]')) {
+      const nested = field.closest('[data-reply-id],[data-reply-to],[data-parent-id],[data-reply-body]')
+
+      if (!nested || nested === row || !row.contains(nested)) {
+        fields.push(field)
+
+        continue
+      }
+
+      // Do not silently narrow an ambiguous multi-paragraph comment.
+      const reply = field.closest('[data-reply-id][aria-label]:is([data-reply-to],[data-parent-id])')
+
+      if (!reply || reply.parentElement !== row || !reply.matches('article,section,div,blockquote')) {
+        return null
+      }
+    }
+
+    return fields.length === 1 ? fields[0] : null
+  }
+
   function item(row: Element) {
     if (
       !(row instanceof HTMLElement) ||
@@ -102,11 +127,10 @@ async function scan(
       }
     }
 
-    const bodies = row.querySelectorAll<HTMLElement>('p,[data-comment-body]')
-    const field = bodies[0]
+    const field = originalBody(row)
 
     if (
-      bodies.length !== 1 ||
+      !field ||
       !field.matches('p,span,div') ||
       !visible(field) ||
       field.childNodes.length !== 1 ||
@@ -276,7 +300,7 @@ async function observe(guest: Guest, url: URL, site: string, approved?: Selectio
     args.push(JSON.stringify(approved))
   }
 
-  if (approved?.operation === 'single') {args.push(matchingSource())}
+  if (approved?.operation === 'single') {args.push(matchingSource(approved,approved.layout.actor))}
 
   const result: Awaited<ReturnType<typeof scan>> = await guest.executeJavaScript(
     '(' + scan.toString() + ')(' + args.join(',') + ')'

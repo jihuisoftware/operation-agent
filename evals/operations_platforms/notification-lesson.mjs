@@ -4,11 +4,13 @@ import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { lessonService } from './search-service.mjs'
 import { locateOriginal } from './notification-origin.mjs'
+import { checkSelfReply } from './notification-self-reply.mjs'
 
 const origin = 'https://draft.invalid'
 const url = origin + '/talk/updates'
 const heading = process.argv.includes('--heading')
 const channels = process.argv.includes('--channels')
+const checking = process.argv.includes('--check-reply')
 
 function notificationPage() {
   const list = (heading ? '<h2 id="comments">评论与回复</h2><ol aria-labelledby="comments">' : '<ol aria-label="收到的评论">') +
@@ -30,6 +32,7 @@ const bundle = await panelBundle(`
     window.moved = () => guest.dispatchEvent(new Event('did-start-navigation'))
     const root=createRoot(document.querySelector('main'))
     window.copies=[]
+    window.refreshes=0
     const lesson=()=>root.render(
       <NotificationLesson guest={guest} site={site} home="https://draft.invalid/" worker="desktop"
         api={window.api} acquire={()=>window.api("acquire")} release={()=>window.api("release")}
@@ -37,7 +40,7 @@ const bundle = await panelBundle(`
     window.focusOriginal=target=>root.render(<NotificationOrigin guest={guest} target={target}
       site={site} home="https://draft.invalid/" worker="desktop" api={window.api}
       acquire={()=>window.api("acquire")} release={()=>window.api("release")} back={lesson}
-      inbox={{open:id=>{window.returned=id;return true}}} />)
+      inbox={{received:()=>{window.refreshes++},open:id=>{window.returned=id;return true}}} />)
     lesson()
   }
 `)
@@ -68,7 +71,7 @@ try {
     assert.ok(!secrets.some(value=>script.includes(value)))
     const result=await guest.evaluate(script)
     if (calls.at(-1)?.startsWith('comment_')) {
-      assert.doesNotMatch(JSON.stringify(result),/春茶|秋天|c-104|c-105/)
+      assert.doesNotMatch(JSON.stringify(result),/春茶|秋天|c-104|c-105|candidate-reply/)
     }
     return result
   })
@@ -78,7 +81,7 @@ try {
     if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
     calls.push(body?.action || route)
     return api(route, body).then(result=>{
-      if(body?.action==='comment_begin')secrets.push(result.ticket)
+      if(result.ticket)secrets.push(result.ticket)
       return result
     })
   })
@@ -193,10 +196,15 @@ try {
     await expect(panel.getByText('预览本页评论')).toHaveCount(0)
   }
   assert.deepEqual((await api('inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
-  if(process.argv.includes('--origin')){
+  if(process.argv.includes('--origin')||checking){
     const target=await api('chooseOrigin')
     secrets.push(target.message,target.match)
     await locateOriginal({guest,panel,target,calls,click})
+    if(checking){
+      const pending=await api('reportReply',{id:target.message})
+      secrets.push(pending.match)
+      await checkSelfReply({guest,panel,target:pending,calls,click,api})
+    }
   }
   await guest.evaluate(() => {
     for (const row of document.querySelectorAll('li')) {
@@ -239,7 +247,7 @@ try {
   await click('删除' + channel)
   await click('确认删除规则')
   await expect(library).toContainText('没有已学')
-  assert.deepEqual((await api('inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
+  assert.deepEqual((await api(checking?'checkedInbox':'inbox')).sort(), ['秋天采的呢？', '请介绍春茶 🍃'])
   assert.equal(await seen(), reads)
   assert.equal(await guest.evaluate(() => window.clicks), 0)
   console.log('Missing list managed safely. Sensitive screen, cancel and wrong login stopped. Two manual messages retained.')
