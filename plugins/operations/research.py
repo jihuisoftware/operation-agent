@@ -18,11 +18,22 @@ def save_brief(store, day, result, sources, *, scope_topic=None, version=None):
     for fact in result.get("facts", []):
         if not isinstance(fact, dict) or not fact.get("source_ids") or not set(fact["source_ids"]) <= set(known):
             raise ValueError("信息结论缺少有效来源依据")
+    if result.get("publication_feedback") and "topics" in result:
+        # Older clients cannot check withdrawal. Keep the immutable recommendations
+        # outside their automatic selection path. User selections are independent.
+        result = dict(result)
+        result["feedback_topics"] = result.pop("topics")
     return store.put("brief", {"day": day, "result": result, "source_ids": list(known),
                                "scope_topic": scope_topic, "version": version})
 
 
-def apply_brief(db, brief):
+def proposals(result):
+    if result.get("publication_feedback") and "feedback_topics" in result:
+        return result["feedback_topics"]
+    return result.get("topics", [])
+
+
+def apply_brief(store, db, brief):
     """Validate and update live source rows in the transaction inserting the brief."""
     from .agent_evidence import source_in
     from .outcomes import StageSkipped
@@ -31,6 +42,9 @@ def apply_brief(db, brief):
     if db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0] != brief["version"]:
         raise StageSkipped("选题期间规则已变更，未保存新结果")
     result = brief["result"]
+    if refs := result.get("publication_feedback"):
+        from .topic_feedback import check
+        check(store, db, refs)
     policy = {"topic": brief["scope_topic"]}
     current = {}
     for item in result["organized_evidence"]:

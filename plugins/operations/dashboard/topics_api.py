@@ -1,7 +1,8 @@
 """Explicit topic regeneration stays behind the shared authenticated workspace scope."""
 from fastapi import APIRouter
 
-from .request_errors import checked
+from .request_errors import checked, checked_resource
+from .. import topic_feedback
 from ..store import Store
 from ..topic_runs import run
 
@@ -17,6 +18,16 @@ def generate(body: dict):
 def topics_catalog():
     from plugins.operations.topics import catalog
     return checked(lambda: catalog(Store()))
+
+
+@router.get("/feedback")
+def feedback_catalog():
+    return checked_resource(lambda: topic_feedback.catalog(Store()))
+
+
+@router.post("/feedback")
+def feedback_change(body: dict):
+    return checked_resource(lambda: topic_feedback.change(Store(), body))
 
 
 @router.post("/select")

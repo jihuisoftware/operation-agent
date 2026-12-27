@@ -27,7 +27,8 @@ def _topics(db, run):
     # validated entries. Reuse must have its own matching application event.
     rows = db.execute(
         """SELECT id,json_array_length(data,'$.result.organized_evidence') AS sources,
-        json_array_length(data,'$.result.topics') AS candidates,json_extract(data,'$.result.input_signature') AS signature
+        coalesce(json_array_length(data,'$.result.feedback_topics'),json_array_length(data,'$.result.topics'))
+        AS candidates,json_extract(data,'$.result.input_signature') AS signature
         FROM objects WHERE kind='brief' AND json_extract(data,'$.run_id')=? AND json_extract(data,'$.version')=?
         AND json_extract(data,'$.day')=? LIMIT 2""",
         (run["id"], run["version"], run["day"]),

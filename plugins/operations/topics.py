@@ -5,10 +5,10 @@ import uuid
 from .topic_agent import GUIDANCE, generate
 from .outcomes import StageSkipped
 from .policy import local_day, now_iso
-from .research import save_brief
+from .research import proposals, save_brief
 from .organization import production_evidence
 from .store import encoded
-from . import model_inputs as inputs, topic_scoring
+from . import model_inputs as inputs, topic_feedback, topic_scoring
 
 
 def generate_topics(store, policy, day, version, *, force=False):
@@ -48,6 +48,9 @@ def generate_topics(store, policy, day, version, *, force=False):
     if request:
         instruction += '只补齐 requested_count 个新选题，避开 used_titles 中今天已写的题目和同义改写。'
     titles = [inputs.fields(row, ("id", "title", "day")) for row in history]
+    feedback = topic_feedback.attach(store, titles, history)
+    if feedback:
+        instruction += topic_feedback.GUIDANCE
     data = inputs.checked(store, "topics", {
         **request,
         "operating_day": day, "analysis": inputs.analysis(analysis, evidence),
@@ -59,20 +62,27 @@ def generate_topics(store, policy, day, version, *, force=False):
     from .operator_evidence import grounded_input
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     # A published body can affect deduplication even when only its title is in the prompt.
-    signature = fingerprint(day, version, instruction, {**data, "recent_content": history}, analysis)
+    lineage = {**data, "recent_content": history}
+    if feedback:
+        lineage["publication_feedback"] = feedback
+    signature = fingerprint(day, version, instruction, lineage, analysis)
     cached = find(store, day, signature)
     if cached and not force:
         return reuse(store, cached, day, signature)
     from .model_errors import ModelOutputError, ModelServiceUnavailable
     try:
-        result = generate(store, policy, day, instruction, data)
+        result = generate(store, policy, day, instruction, data, **({"feedback": feedback} if feedback else {}))
     except (ModelServiceUnavailable, ModelOutputError) as exc:
         from .topic_recovery import recover
-        partial = recover(store, policy, day, version, exc, **request)
+        partial = recover(store, policy, day, version, exc, feedback=feedback, **request)
         if partial:
             return partial
         raise
     result['input_signature'] = signature
+    result.pop("publication_feedback", None)
+    result.pop("feedback_topics", None)
+    if feedback:
+        result["publication_feedback"] = feedback
     guard(store, version)
     from .analytics import valid
     if analysis and not valid(store, analysis, policy, day):
@@ -95,10 +105,10 @@ def candidates(brief, *, published=None):
     # Legacy briefs can contain plain titles. New proposals must cite their own evidence.
     rows = []
     known = brief.get("source_ids", [])
-    proposals = brief.get("result", {}).get("topics", [])
-    if not isinstance(proposals, list):
+    suggestions = proposals(brief.get("result", {}))
+    if not isinstance(suggestions, list):
         raise ValueError("选题结果应为候选列表")
-    for item in proposals[:12]:
+    for item in suggestions[:12]:
         if isinstance(item, str):
             item = {"title": item}
         if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
@@ -126,6 +136,7 @@ def catalog_snapshot(store, policy, day):
     policy = policy or current
     day = day or local_day(policy)
     with store.connection() as db:
+        db.execute("BEGIN")
         rows = {}
         for kind in ("brief", "topic_selection"):
             row = db.execute(
@@ -135,15 +146,18 @@ def catalog_snapshot(store, policy, day):
                 "ORDER BY created DESC,rowid DESC LIMIT 1",
                 (kind, day, policy["topic"], getattr(store, "debug_id", None))).fetchone()
             rows[kind] = {**json.loads(row["data"]), "id": row["id"]} if row else None
-    brief = rows["brief"]
+        brief = rows["brief"]
+        refs = brief["result"].get("publication_feedback") if brief else None
+        stale = not topic_feedback.current(store, db, refs)
     return {"version": version, "day": day, "scope_topic": policy["topic"],
-            "brief_id": brief["id"] if brief else None, "candidates": candidates(brief) if brief else [],
+            "brief_id": brief["id"] if brief else None, "candidates": candidates(brief) if brief and not stale else [],
+            "feedback_versions": dict(refs) if refs and not stale else {}, "feedback_stale": stale,
             "score_dimensions": topic_scoring.dimensions(),
             "selected": rows["topic_selection"]}, brief
 
 
 def select(store, body):
-    current = catalog(store)
+    current, brief = catalog_snapshot(store, None, None)
     if "candidate_index" in body:
         index = body["candidate_index"]
         if body.get("brief_id") != current["brief_id"] or type(index) is not int or not 0 <= index < len(current["candidates"]):
@@ -161,6 +175,8 @@ def select(store, body):
         version = db.execute("SELECT version FROM settings WHERE id=1").fetchone()[0]
         if version != body.get("version") or version != current["version"]:
             raise ValueError("运营规则已变更，请刷新选题页")
+        if "candidate_index" in body and not topic_feedback.current(store, db, brief["result"].get("publication_feedback")):
+            raise ValueError("候选选题已变化，请刷新后选择")
         db.execute("INSERT INTO objects VALUES (?, 'topic_selection', ?, ?)", (identity, encoded(chosen), chosen["created"]))
     return {"id": identity, **chosen}
 
@@ -192,6 +208,8 @@ def writing_choice(store, policy, day, data, brief, used=()):
     usable = {}
     with store.connection() as db:
         db.execute("BEGIN")
+        if not topic_feedback.current(store, db, brief["result"].get("publication_feedback")):
+            return None
         for item in pending:
             for key in item["source_ids"]:
                 if key not in usable:
@@ -223,6 +241,8 @@ def production_topic(store, policy, day):
     chosen = writing_choice(store, policy, day, data, brief)
     if chosen:
         return chosen
+    if data.get("feedback_stale"):
+        raise StageSkipped(topic_feedback.STALE)
     if data["candidates"]:
         raise StageSkipped("候选选题的来源资料均不可用，请重新生成选题或手动指定题目")
     if policy["modules"].get("topics"):

@@ -7,6 +7,7 @@ from .policy import local_day
 
 
 def report(store):
+    from .research import proposals
     _, policy = store.policy()
     topic, end = policy['topic'], local_day(policy)
     start = (date.fromisoformat(end) - timedelta(days=6)).isoformat()
@@ -26,7 +27,7 @@ def report(store):
                                "AND json_extract(data,'$.debug_id') IS NULL", (start, end, topic))
         relevant_documents = {digest or identity for identity, digest in documents if identity in relevant}
         known = {term for b in batches for q in b.get('queries', []) for term in q.get('keywords', [q['keyword']])}
-        cited = {identity for b in records('brief') if not b.get('debug_id') for entry in b.get('result', {}).get('topics', [])
+        cited = {identity for b in records('brief') if not b.get('debug_id') for entry in proposals(b.get('result', {}))
                  if isinstance(entry, dict) for identity in (entry.get('source_ids') or [])}
         en, unknown = 0, 0
         for identity in cited:

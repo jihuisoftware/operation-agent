@@ -1,4 +1,6 @@
 """Small read model for the Profile overview; never load collected source bodies."""
+import json
+
 from .attention import counts as pending_counts
 from .blueprints import timeline
 from .login_status import catalog as login_catalog
@@ -16,7 +18,7 @@ def overview(store):
     messages.initialize(store)
     with store.connection() as db:
         db.execute("BEGIN")
-        counts = _counts(db, day)
+        counts = _counts(store, db, day)
         activity = daily_activity(db, day)
         counts["model_calls"] = sum(activity["roles"].values())
         pending = pending_counts(store, db, day)
@@ -49,7 +51,8 @@ def overview(store):
     }
 
 
-def _counts(db, day):
+def _counts(store, db, day):
+    from .topic_feedback import current
     rows = db.execute(
         "SELECT kind,json_extract(data,'$.state') AS state,count(*) AS n FROM objects "
         "WHERE json_extract(data,'$.day')=? AND kind IN ('source','content') GROUP BY kind,state", (day,))
@@ -62,9 +65,11 @@ def _counts(db, day):
         else:
             counts["content"] += row["n"]
     brief = db.execute(
-        "SELECT json_array_length(data,'$.result.topics') FROM objects WHERE kind='brief' "
+        "SELECT coalesce(json_array_length(data,'$.result.feedback_topics'),json_array_length(data,'$.result.topics')),"
+        "data -> '$.result.publication_feedback' FROM objects WHERE kind='brief' "
         "AND json_extract(data,'$.day')=? ORDER BY created DESC,rowid DESC LIMIT 1", (day,)).fetchone()
-    counts["topics"] = (brief[0] or 0) if brief else 0
+    if brief and (not brief[1] or current(store, db, json.loads(brief[1]))):
+        counts["topics"] = brief[0] or 0
     for row in db.execute(
         "SELECT kind,count(*) AS n FROM actions WHERE day=? AND "
         f"((kind='publish' AND {PLATFORM_PUBLISHED_SQL}) OR (kind!='publish' AND state IN ('published','confirmed'))) GROUP BY kind", (day,)):

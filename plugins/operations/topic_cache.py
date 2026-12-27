@@ -17,14 +17,15 @@ def find(store, day, signature):
 
 def reuse(store, row, day, signature):
     from .outcomes import StageSkipped
-    if not row['result'].get('topics'):
+    from .research import proposals, save_brief
+    count = len(proposals(row["result"]))
+    if not count:
         raise StageSkipped('资料已整理，但没有符合主题的选题；可补充来源或手动指定题目')
-    from .research import save_brief
     sources = [source for source in store.objects('source') if source['id'] in row['source_ids']]
     result = {**row['result'], 'reused_from': row['id'], 'input_signature': signature}
     identity = save_brief(store, day, result, sources, scope_topic=row['scope_topic'], version=row['version'])
     store.event('topics_reused', {'day': day, 'brief_id': identity, 'reused_from': row['id'], 'source_ids': row['source_ids']})
-    return f"复用已完成选题 {len(result.get('topics', []))} 个；输入未变，本次未调用模型"
+    return f"复用已完成选题 {count} 个；输入未变，本次未调用模型"
 
 
 def guard(store, version):

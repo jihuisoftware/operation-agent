@@ -18,7 +18,7 @@ def verified_candidates(brief, usable):
             if row['source_ids'] and set(row['source_ids']) <= usable]
 
 
-def recover(store, policy, day, version, error, *, requested_count=12, used_titles=()):
+def recover(store, policy, day, version, error, *, requested_count=12, used_titles=(), feedback=()):
     from .industry import production_context, preferred_sources
     from .organization import production_evidence
     from .model_inputs import evidence as project
@@ -30,6 +30,8 @@ def recover(store, policy, day, version, error, *, requested_count=12, used_titl
         if brief.get('debug_id') not in (None, getattr(store, 'debug_id', None)):
             continue
         if brief.get('scope_topic') != policy['topic'] or brief.get('version') != version:
+            continue
+        if brief['result'].get('publication_feedback', []) != list(feedback):
             continue
         analysis = brief['result'].get('analysis_context')
         if analysis and (not context or not valid(store, analysis, policy, day)):
@@ -53,6 +55,8 @@ def save_partial(store, policy, day, version, brief, candidates, sources, eviden
               'organization_ids': [row['organization_id'] for row in used], 'organized_evidence': used,
               'reused_from': brief['id'], 'origin_day': brief['day'], 'revalidated_at': now_iso(),
               'partial': True, 'error': str(error)}
+    if refs := brief['result'].get('publication_feedback'):
+        result['publication_feedback'] = refs
     guard(store, version)
     identity = save_brief(store, day, result, selected, scope_topic=policy['topic'], version=version)
     outcome = {'brief_id': identity, 'usable': len(candidates), 'state': 'needs_attention',

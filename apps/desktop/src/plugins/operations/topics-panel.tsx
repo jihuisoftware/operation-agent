@@ -1,6 +1,8 @@
 import { Badge, Button, Codicon, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { TopicFeedback } from './topic-feedback'
+
 interface Topic {
   title: string
   reason: string
@@ -22,6 +24,8 @@ interface TopicCatalog {
   candidates: Topic[]
   selected: Topic | null
   score_dimensions?: ScoreDimension[]
+  feedback_versions?: Record<string, number>
+  feedback_stale?: boolean
 }
 
 function TopicScore({ topic, dimensions }: { topic: Topic; dimensions?: ScoreDimension[] }) {
@@ -119,6 +123,8 @@ export function TopicsPanel({ ctx }: { ctx: PluginContext }) {
       <div className="flex flex-wrap items-center gap-2"><Badge>当前选题</Badge><strong>{data.selected?.title || (data.candidates[0]?.title || '尚未确定')}</strong>
         <span className="text-xs text-muted-foreground">{data.selected ? '用户已指定' : data.candidates.length ? '默认使用首个推荐' : '可手动输入，或单独执行选题策划'}</span></div>
       <h3 className="font-medium">自动推荐</h3>
+      <TopicFeedback ctx={ctx} onChange={() => setRevision(value => value + 1)} supplied={data.feedback_versions} />
+      {data.feedback_stale && <p className="text-sm" role="status">本批选题参考的反馈已变化或原作不可用。已停用自动推荐，请重新生成选题。已指定的题目保持不变。</p>}
       <div className="flex flex-wrap gap-2">
         <Button disabled={pending} onClick={() => void generate(false)}>生成选题（优先复用）</Button>
         <Button disabled={pending} onClick={() => void generate(true)} variant="outline">重新生成选题</Button>
@@ -126,7 +132,7 @@ export function TopicsPanel({ ctx }: { ctx: PluginContext }) {
       <p className="text-xs text-muted-foreground">输入未变化时优先复用今天的结果；重新生成会再次调用模型并计入正常预算。已指定的选题与已有草稿保持不变。</p>
       {data.candidates.some(topic => topic.score != null) &&
         <p className="text-xs text-muted-foreground">推荐分由 AI 根据本轮资料评估，仅用于排序。展开分数可查看各项得分。</p>}
-      {!data.candidates.length && <p className="text-muted-foreground">暂无候选。采集并整理归类后，需执行独立的“选题策划”模块。</p>}
+      {!data.candidates.length && !data.feedback_stale && <p className="text-muted-foreground">暂无候选。采集并整理归类后，需执行独立的“选题策划”模块。</p>}
       {data.candidates.map((topic, index) => <article className="space-y-2 border-b pb-4" key={`${data.brief_id}:${index}`}>
         <div className="flex items-center justify-between gap-3"><h4 className="min-w-0 break-words font-medium">{index + 1}. {topic.title}</h4>
           <Button disabled={pending} onClick={() => void choose({ candidate_index: index, brief_id: data.brief_id })} variant="outline">选用</Button></div>

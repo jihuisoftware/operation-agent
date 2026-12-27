@@ -227,7 +227,7 @@ class Store:
                            (data["details_id"], encoded(self._record(report_detail)), now_iso()))
             if changed and kind == "brief" and data.get("result", {}).get("organized_evidence"):
                 from .research import apply_brief
-                apply_brief(db, data)
+                apply_brief(self, db, data)
             if changed and kind == "metric":
                 from .metric_corrections import retire_advice
                 retire_advice(self, db, data, key)

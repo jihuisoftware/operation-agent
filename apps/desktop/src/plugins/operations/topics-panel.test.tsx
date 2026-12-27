@@ -1,4 +1,4 @@
-import type { PluginContext } from '@hermes/plugin-sdk'
+import { host, type PluginContext } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -89,4 +89,71 @@ it('explains each recommendation score and distinguishes a zero from missing rat
   expect(screen.getByText('用户痛点 22 / 25')).toBeTruthy()
   expect(screen.getByText('推荐分 0 / 100')).toBeTruthy()
   expect(screen.getAllByText('暂无完整评分')).toHaveLength(1)
+})
+
+it('shows which post directions went into planning and withdraws without regenerating or changing a selection', async () => {
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+  const origin = { business_id: 'biz', topic_id: 'kitchen', action_id: 'abc&tab=all' }
+
+  const post = { key: 'opaque', title: '厨房抽屉分区', revision: 4, day: '2026-12-21', direction: 'extend', origin, metrics: [
+    { name: '咨询', unit: '次', value: 0, definition: '去重', window_hours: 24, day: '2026-12-22' },
+    { name: '收藏', unit: '次', value: null, definition: '净收藏', window_hours: 48, day: '2026-12-23', conflict: true }
+  ] }
+
+  let active = true
+
+  const rest = vi.fn(async (path: string, options?: { method: string; body: unknown }) => {
+    if (path === '/topics') {
+      return { version: 1, day: '2026-12-23', scope_topic: '厨房', selected: { title: '确定的题目' }, candidates: [],
+        feedback_versions: active ? { opaque: 4 } : {}, feedback_stale: !active }
+    }
+
+    if (path !== '/topics/feedback') { throw new Error('不应调用其他功能') }
+
+    if (options?.method === 'POST') { active = false }
+
+    return { items: [active ? post : { ...post, direction: '', revision: 5 }] }
+  })
+
+  render(<TopicsPanel ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByRole('button', { name: '根据已发布作品调整选题' }))
+  expect(await screen.findByText('本批选题已提供')).toBeTruthy()
+  expect(screen.getByText('咨询 · 0次')).toBeTruthy()
+  expect(screen.getByText('收藏 · 同一时刻读数冲突，待核对')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '查看原发布记录' }))
+  expect(navigate).toHaveBeenCalledExactlyOnceWith('/content?tab=published&record=abc%26tab%3Dall&business_id=biz&topic_id=kitchen')
+  navigate.mockRestore()
+  expect(screen.getByRole('button', { name: '继续深挖' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '撤回反馈' }))
+  expect(await screen.findByText(/已停用自动推荐/)).toBeTruthy()
+  expect(screen.queryByText('本批选题已提供')).toBeNull()
+  expect(screen.getByText('确定的题目')).toBeTruthy()
+  expect(rest.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual([
+    ['/topics/feedback', { method: 'POST', body: { key: 'opaque', revision: 4, direction: '' } }]
+  ])
+})
+
+it('reloads a competing feedback change without replaying the rejected write', async () => {
+  const post = { key: 'post', title: '厨房动线', revision: 0, day: '2026-12-21', direction: '',
+    origin: { business_id: 'biz', topic_id: 'kitchen', action_id: 'abc' } }
+
+  const rest = vi.fn(async (path: string, options?: { method: string }) => {
+    if (path === '/topics') { return { day: '2026-12-23', scope_topic: '厨房', candidates: [] } }
+
+    if (options?.method === 'POST') {
+      post.revision += 1
+      post.direction = 'avoid'
+      throw new Error('反馈已在其他窗口修改')
+    }
+
+    return { items: [{ ...post }] }
+  })
+
+  render(<TopicsPanel ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByRole('button', { name: '根据已发布作品调整选题' }))
+  fireEvent.click(await screen.findByRole('button', { name: '换个角度' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('请先刷新作品')
+  fireEvent.click(screen.getByRole('button', { name: '刷新作品' }))
+  expect((await screen.findByRole('button', { name: '减少同类' })).getAttribute('aria-pressed')).toBe('true')
+  expect(rest.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
 })

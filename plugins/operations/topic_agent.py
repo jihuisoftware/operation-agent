@@ -3,7 +3,7 @@ from contextlib import closing
 
 from . import model
 from .model_errors import ModelOutputError
-from .planning.session import PlanningSession, PlanningTools
+from .planning.session import PinnedSession, PinnedTools, PlanningSession, PlanningTools
 
 GUIDANCE = (
     "查询资料只用原生工具调用，不把工具请求或标签写入正文。最终回答只输出选题 JSON 对象。"
@@ -15,12 +15,28 @@ GUIDANCE = (
 )
 
 
-def generate(store, policy, day, instruction, data):
+class FeedbackTools(PinnedTools):
+    def __init__(self, store, policy, day, references):
+        super().__init__(store, policy, day, "topics")
+        self.references = references
+
+    def validate_evidence(self, db):
+        from .topic_feedback import check
+        check(self.store, db, self.references)
+
+
+def generate(store, policy, day, instruction, data, *, feedback=None):
     from .model_budget import remaining_calls
     from .planning.tool_response import parsed_calls
 
-    access = PlanningTools(store, policy, day, "topics")
-    with closing(PlanningSession(access)) as session:
+    if feedback:
+        access = FeedbackTools(store, policy, day, feedback)
+        access.check_current()
+        session = PinnedSession(access)
+    else:
+        access = PlanningTools(store, policy, day, "topics")
+        session = PlanningSession(access)
+    with closing(session):
         try:
             return model.generate(store, policy, day, instruction, data, completion=session)
         except ModelOutputError as exc:
