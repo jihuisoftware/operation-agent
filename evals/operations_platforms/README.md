@@ -361,6 +361,14 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/carryover_rollback.py
 ```
 
+## 自定义网站评论拟稿的跨版回退
+
+执行下列命令，在六个隔离进程中交替运行本地 Git 提交 `546bb2c9f1` 和当前源码。旧版教学并接收一条评论，新版通过本地测试传输调用一次无工具的运营会话，保存人工复核后的改文。回退后旧版接手，再升级时只接受当前修订的复制请求。旧版办结后再次升级，检查消息已关闭，未出现第二次模型调用、外发命令、写许可或发布动作。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_reply_rollback.py
+```
+
 ## 手动网站评论通知教学
 
 准备项目测试环境、桌面依赖和本机 Chrome，在已激活的仓库根目录运行

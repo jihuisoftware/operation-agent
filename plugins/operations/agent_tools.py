@@ -64,6 +64,7 @@ ROLES = {
     "content": (*SOURCES, "ops_published"),
     "learn": (*SOURCES, "ops_learn_search"),
     "comment": ("ops_note_detail", "ops_comment_history"),
+    "site_reply": (),
     "industry_public": (*SOURCES, "ops_industry_history"),
     "industry_internal": ("ops_source_search", "ops_industry_history"),
 }

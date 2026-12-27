@@ -11,6 +11,7 @@ import { PlatformAppIcon } from './platform-app-icon'
 import { PullMenu } from './pull-menu'
 import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-platforms'
 import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
+import { SiteReply, type SiteReplyOffer } from './site-reply'
 import { SourcePagination } from './source-pagination'
 import { ThreadNote } from './thread-note'
 import type { RecordRow } from './types'
@@ -79,6 +80,7 @@ function MessageStatusTabs({ platform, source, state, disabled, select }: {
 }
 
 interface Message {
+  site_reply?: SiteReplyOffer
   lost_window?: LostWindow
   review_steps?: ReviewSteps
   phone_reply?: PhoneReplyOffer
@@ -402,6 +404,12 @@ function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsP
     {row.read_only && <p className="text-muted-foreground">此消息由「{row.owner_topic}」处理，可切换到该主题办理。</p>}
     {!row.read_only && row.kind==='reply' && ['needs_answer','follow_up','review_pending'].includes(row.state) &&
       <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
+    {!!row.site_reply && siteComments(row.platform, row.kind) && !row.read_only && !row.action_id &&
+      ['manual','working'].includes(row.state) && (
+        <SiteReply busy={busy} comment={row.text} ctx={ctx} id={row.id}
+          key={JSON.stringify([row.id, row.revision, row.site_reply.review, row.site_reply.state])}
+          manual={row.state === 'manual'} offer={row.site_reply} refresh={refresh} revision={row.revision} />
+    )}
     <ReviewPanel busy={busy} change={change} row={row} />
   </>
 }

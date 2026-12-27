@@ -1,0 +1,298 @@
+import {
+  Button,
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  type PluginContext
+} from '@hermes/plugin-sdk'
+import { useEffect, useRef, useState } from 'react'
+
+import { sensitiveLessonText } from './lesson-privacy'
+
+export interface SiteReplyOffer {
+  state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable'
+  review?: string
+  text?: string
+  reason?: string
+}
+
+const suggestLabel: Partial<Record<SiteReplyOffer['state'], string>> = {
+  available: '请助手拟回复',
+  question: '补充事实再拟稿'
+}
+
+interface Props {
+  ctx: PluginContext
+  busy: boolean
+  id: string
+  revision: string
+  comment: string
+  offer: SiteReplyOffer
+  refresh: () => void
+  manual: boolean
+}
+
+interface ConsentProps {
+  comment: string
+  question?: string
+  cancel: () => void
+  submit: (fact: string) => void
+}
+
+function Consent({ comment, question, cancel, submit }: ConsentProps) {
+  const [fact, setFact] = useState('')
+  const invalid = sensitiveLessonText(fact, 'keyword')
+
+  return (
+    <Dialog
+      onOpenChange={open => {
+        if (!open) {
+          cancel()
+        }
+      }}
+      open
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>请助手为这条评论拟稿？</DialogTitle>
+          <DialogDescription>
+            仅将下方评论和补充事实发给当前文本模型，可能产生费用。助手不能访问网站或发送回复。
+          </DialogDescription>
+        </DialogHeader>
+        <blockquote className="max-h-40 overflow-auto break-words whitespace-pre-wrap">{comment}</blockquote>
+        {question && <p>待核实 · {question}</p>}
+        <label className="grid gap-1">
+          <span>可公开的补充事实{question ? '' : '（选填）'}</span>
+          <textarea
+            aria-label="可公开的补充事实"
+            className="rounded border bg-background p-2"
+            maxLength={300}
+            onChange={e => setFact(e.target.value)}
+            placeholder="只填写已核实的事实，不要提供个人信息"
+            rows={3}
+            value={fact}
+          />
+        </label>
+        {invalid && <p role="alert">补充信息可能包含敏感内容，请移除后再拟稿。</p>}
+        <DialogFooter>
+          <Button onClick={cancel} variant="ghost">
+            取消
+          </Button>
+          <Button disabled={invalid || Boolean(question && !fact.trim())} onClick={() => submit(fact.trim())}>
+            确认仅拟稿
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface EditorProps {
+  offer: SiteReplyOffer
+  busy: boolean
+  review: (text: string) => void
+  copy: () => Promise<string>
+  onCopyError: () => void
+}
+
+function Editor({ offer, busy, review, copy, onCopyError }: EditorProps) {
+  const [text, setText] = useState(offer.text || '')
+  const reviewed = offer.state === 'reviewed' && text === offer.text
+  const invalid = sensitiveLessonText(text, 'keyword')
+  const attempt = useRef<AbortController | null>(null)
+  useEffect(() => () => attempt.current?.abort(), [])
+
+  async function verifiedCopy() {
+    attempt.current?.abort()
+    const request = new AbortController()
+    attempt.current = request
+    const result = await copy()
+
+    return request.signal.aborted ? '' : result
+  }
+
+  return (
+    <>
+      <label className="grid gap-1">
+        <span>{reviewed ? '已复核的回复草稿' : '回复草稿 · 请核对事实后保存'}</span>
+        <textarea
+          aria-label="回复草稿"
+          className="rounded border bg-background p-2"
+          disabled={busy}
+          maxLength={500}
+          onChange={event => {
+            attempt.current?.abort()
+            setText(event.target.value)
+          }}
+          rows={3}
+          value={text}
+        />
+      </label>
+      <p className="text-sm text-muted-foreground">保存或复制都不会发送，请回到网站核对原评论后自行处理。</p>
+      {invalid && <p role="alert">草稿可能包含敏感内容，请先移除。</p>}
+      {reviewed ? (
+        <CopyButton disabled={busy} label="复制已复核回复" onCopyError={onCopyError} text={verifiedCopy}>
+          复制已复核回复
+        </CopyButton>
+      ) : (
+        <Button disabled={busy || !text.trim() || invalid} onClick={() => review(text.trim())} size="sm">
+          复核并保存
+        </Button>
+      )}
+    </>
+  )
+}
+
+function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [ctx, revision, id])
+  const path = '/messages/' + encodeURIComponent(id)
+  const { review } = offer
+
+  async function save(
+    operation: 'site_review' | 'site_suggest' | 'site_discard',
+    fields: Record<string, unknown> = {}
+  ) {
+    if (busy || pending.current) {
+      return
+    }
+
+    const request = new AbortController()
+    pending.current = request
+    setSaving(true)
+
+    try {
+      await ctx.rest(path, {
+        method: 'POST',
+        body: { operation, revision, review, ...fields },
+        ...(operation === 'site_suggest' ? { timeoutMs: 400000 } : {})
+      })
+
+      if (!request.signal.aborted) {
+        refresh()
+      }
+    } catch {
+      if (!request.signal.aborted) {
+        setError('拟稿结果未确认，请重新查看原消息。不会自动重试。')
+      }
+    } finally {
+      pending.current = null
+
+      if (!request.signal.aborted) {
+        setSaving(false)
+      }
+    }
+  }
+
+  async function copy() {
+    const result = await ctx.rest<{ text: string }>(path, {
+      method: 'POST',
+      body: { operation: 'site_copy', revision, review }
+    })
+
+    if (result.text !== offer.text) {
+      throw Error('草稿已变化')
+    }
+
+    return result.text
+  }
+
+  return { error, setError, saving, save, copy }
+}
+
+export function SiteReply(props: Props) {
+  const { comment, offer, busy, refresh, manual } = props
+  const [modal, setModal] = useState<'request' | 'discard'>()
+  const { error, setError, saving, save, copy } = useActions(props)
+  const { state, review } = offer
+
+  if (state === 'unavailable') {
+    return <p className="text-sm text-muted-foreground">暂不能拟稿 · {offer.reason}</p>
+  }
+
+  if (state === 'pending' || error) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {error ? <p role="alert">{error}</p> : <p role="status">助手正在拟稿，尚未发送回复。</p>}
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setError('')
+            refresh()
+          }}
+          size="sm"
+          variant="outline"
+        >
+          重新查看拟稿
+        </Button>
+      </div>
+    )
+  }
+
+  if (!review) {
+    return null
+  }
+
+  return (
+    <section aria-label="网站评论回复草稿" className="space-y-2">
+      {state === 'question' && <p>回复前请核实 · {offer.text}</p>}
+      {offer.reason && <p className="text-sm text-muted-foreground">暂不能拟稿 · {offer.reason}</p>}
+      {['suggested', 'reviewed'].includes(state) && (
+        <Editor
+          busy={busy || saving}
+          copy={copy}
+          offer={offer}
+          onCopyError={() => setError('复制未确认，请重新查看拟稿并核对剪贴板。')}
+          review={text => void save('site_review', { text })}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {saving ? (
+          <span role="status">正在处理回复草稿…</span>
+        ) : (
+          <>
+            {manual && !offer.reason && suggestLabel[state] && (
+              <Button disabled={busy} onClick={() => setModal('request')} size="sm" variant="outline">
+                {suggestLabel[state]}
+              </Button>
+            )}
+            {state !== 'available' && (
+              <Button disabled={busy} onClick={() => setModal('discard')} size="sm" variant="ghost">
+                放弃草稿
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {modal === 'request' && (
+        <Consent
+          cancel={() => setModal(undefined)}
+          comment={comment}
+          question={state === 'question' ? offer.text : undefined}
+          submit={fact => {
+            setModal(undefined)
+            void save('site_suggest', { confirmed: true, fact })
+          }}
+        />
+      )}
+      {modal === 'discard' && (
+        <ConfirmDialog
+          cancelLabel="取消"
+          confirmLabel="确认放弃"
+          description="将删除本地草稿，保留原评论和处理进度。"
+          onClose={() => setModal(undefined)}
+          onConfirm={() => save('site_discard')}
+          open
+          title="放弃这份回复草稿？"
+        />
+      )}
+    </section>
+  )
+}

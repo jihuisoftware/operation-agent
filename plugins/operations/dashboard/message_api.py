@@ -55,8 +55,11 @@ def sync_notifications(body: dict | None = None):
 @router.post("/{identity}")
 def update(identity: str, body: dict):
     try:
+        from .. import site_reply
         from ..message_review import decide
         store = Store()
+        if isinstance(body.get("operation"), str) and body["operation"] in site_reply.OPERATIONS:
+            return site_reply.handle(store, identity, body)
         if body.get('operation') == 'answer':
             from ..conversation_owner import answer
             return answer(store, identity, body)

@@ -6,6 +6,7 @@ import type { OverviewData } from './overview-data'
 const modelRoles: Record<string, string> = {
   research: '信息采集', decision: '运营决策', topics: '选题策划', content: '内容写作',
   comment: '主动评论', learn: '专项学习', industry_public: '公开行业研读', industry_internal: '内部行业研读',
+  site_reply: '网站评论拟稿',
   image: '图片生成', cover: '封面设计与审核', other: '其他或未标注'
 }
 

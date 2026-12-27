@@ -1,0 +1,216 @@
+import type { PluginContext } from '@hermes/plugin-sdk'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { MessagePage } from './message-page'
+
+const site = 'manual-' + '2'.repeat(32)
+const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+const question = '能讲讲摘茶的时间吗？'
+const generated = '下周会分享采摘日历。'
+const final = '已经记下这个选题，谢谢！'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function renderInbox(start = 'available', readOnly = false, reason = '') {
+  const copy = vi.fn(async () => {})
+  vi.stubGlobal('hermesDesktop', { writeClipboard: copy })
+  const writes: Record<string, unknown>[] = []
+  let state = start
+  let text = generated
+  let copyWait: Promise<void> | undefined
+  let lost = false
+
+  const row = {
+    id: 'notice',
+    kind: 'reply',
+    account: 'actor',
+    text: question,
+    platform: site,
+    platform_name: '茶站',
+    state: 'manual',
+    revision: '2:',
+    flow_state: null,
+    read_only: readOnly,
+    owner_topic: '茶事',
+    action_id: ''
+  }
+
+  const ctx = {
+    storage: { get: vi.fn(), set: vi.fn() },
+    rest: vi.fn(async (path: string, options?: { body?: Record<string, unknown> }) => {
+      if (path.startsWith('/messages?')) {
+        return { items: [row], total: 1, page: 1, total_pages: 1 }
+      }
+
+      if (path !== '/messages/notice') {
+        return { items: [] }
+      }
+
+      const body = options?.body
+
+      if (!body) {
+        return {
+          ...row,
+          site_reply: { state, text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
+        }
+      }
+
+      writes.push(body)
+
+      if (body.operation === 'site_copy') {
+        await copyWait
+
+        return { text }
+      }
+
+      if (body.operation === 'site_suggest') {
+        state = 'suggested'
+      }
+
+      if (body.operation === 'site_review') {
+        state = 'reviewed'
+        text = String(body.text)
+      }
+
+      if (body.operation === 'site_discard') {
+        state = 'available'
+      }
+
+      if (lost) {
+        throw Error('lost response')
+      }
+
+      return { ok: true }
+    })
+  } as unknown as PluginContext
+
+  const view = render(
+    <MemoryRouter initialEntries={['/interactions?tab=messages&source=reply&platform=' + site]}>
+      <MessagePage ctx={ctx} />
+    </MemoryRouter>
+  )
+
+  return {
+    writes,
+    copy,
+    view,
+    hold: (value: Promise<void>) => {
+      copyWait = value
+    },
+    disconnect: () => {
+      lost = true
+    }
+  }
+}
+
+it('评论经单独确认进入拟稿，改字复核后才能复制，始终不调用批准或执行', async () => {
+  const { writes, copy } = renderInbox()
+  fireEvent.click(await screen.findByText(question))
+  await click('请助手拟回复')
+  const consent = await screen.findByRole('dialog')
+  expect(consent.textContent).toContain('模型')
+  fireEvent.click(within(consent).getByText('取消'))
+  expect(writes).toEqual([])
+  await click('请助手拟回复')
+  fireEvent.change(await screen.findByLabelText('可公开的补充事实'), { target: { value: '下周分享日历' } })
+  await click('确认仅拟稿')
+  const input = await screen.findByDisplayValue(generated)
+  expect(screen.queryByText('复制已复核回复')).toBeNull()
+  fireEvent.change(input, { target: { value: final } })
+  await click('复核并保存')
+  await click('复制已复核回复')
+  await waitFor(() => expect(copy).toHaveBeenCalledWith(final))
+  expect(writes).toEqual([
+    { operation: 'site_suggest', revision: '2:', review: 'proof-available', confirmed: true, fact: '下周分享日历' },
+    { operation: 'site_review', revision: '2:', review: 'proof-suggested', text: final },
+    { operation: 'site_copy', revision: '2:', review: 'proof-reviewed' }
+  ])
+  expect(screen.getByText('接手这条评论')).toBeTruthy()
+})
+
+it('复制回执晚于页面关闭时不改剪贴板', async () => {
+  const { writes, copy, hold, view } = renderInbox('reviewed')
+  let release!: () => void
+  hold(
+    new Promise<void>(resolve => {
+      release = resolve
+    })
+  )
+  fireEvent.click(await screen.findByText(question))
+  await click('复制已复核回复')
+  await waitFor(() => expect(writes).toHaveLength(1))
+  view.unmount()
+  await act(async () => {
+    release()
+  })
+  expect(copy).not.toHaveBeenCalled()
+})
+
+it('拟稿响应丢失后只重新读取，不二次调用模型', async () => {
+  const { writes, disconnect } = renderInbox()
+  disconnect()
+  fireEvent.click(await screen.findByText(question))
+  await click('请助手拟回复')
+  await click('确认仅拟稿')
+  await click('重新查看拟稿')
+  await screen.findByDisplayValue(generated)
+  expect(writes).toHaveLength(1)
+})
+
+it('跨主题只读时即使旧响应带草稿也不显示', async () => {
+  renderInbox('reviewed', true)
+  fireEvent.click(await screen.findByText(question))
+  await screen.findByText(/由「茶事」处理/)
+  expect(screen.queryByText(generated)).toBeNull()
+  expect(screen.queryByText('复制已复核回复')).toBeNull()
+})
+
+it('用量达到上限时仍能人工接手', async () => {
+  const { writes } = renderInbox('available', false, '达到当前主题每日 Token 预算')
+  fireEvent.click(await screen.findByText(question))
+  await screen.findByText(/每日 Token 预算/)
+  expect(screen.queryByText('请助手拟回复')).toBeNull()
+  expect(screen.getByText('接手这条评论')).toBeTruthy()
+  expect(writes).toHaveLength(0)
+})
+
+it('信息不足时须补充事实并重新确认，不允许把核实问题当回复复制', async () => {
+  const { writes } = renderInbox('question')
+  fireEvent.click(await screen.findByText(question))
+  await click('补充事实再拟稿')
+  const confirm = await screen.findByRole('button', { name: '确认仅拟稿' })
+  expect(confirm.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(screen.getByLabelText('可公开的补充事实'), { target: { value: '验证码 234608' } })
+  expect(confirm.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(screen.getByLabelText('可公开的补充事实'), { target: { value: '周末开放' } })
+  expect(writes).toHaveLength(0)
+  fireEvent.click(confirm)
+  await screen.findByDisplayValue(generated)
+  expect(writes).toEqual([
+    { operation: 'site_suggest', revision: '2:', review: 'proof-question', confirmed: true, fact: '周末开放' }
+  ])
+})
+
+it('修改已复核草稿使正在返回的复制结果失效', async () => {
+  const { writes, copy, hold } = renderInbox('reviewed')
+  let release!: () => void
+  hold(
+    new Promise<void>(resolve => {
+      release = resolve
+    })
+  )
+  fireEvent.click(await screen.findByText(question))
+  await click('复制已复核回复')
+  await waitFor(() => expect(writes).toHaveLength(1))
+  fireEvent.change(screen.getByLabelText('回复草稿'), { target: { value: '改过的新稿' } })
+  await act(async () => {
+    release()
+  })
+  expect(copy).not.toHaveBeenCalled()
+  expect(screen.queryByText('复制已复核回复')).toBeNull()
+})

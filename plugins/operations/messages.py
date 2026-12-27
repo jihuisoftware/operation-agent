@@ -421,6 +421,10 @@ def detail(store, ident, *, account_view=False):
         result = present(row, True)
         if result.get("read_only"):
             return result
+        if account_view and row["kind"].startswith("manual-") and result["kind"] == "reply":
+            from .site_reply import offer
+            if suggestion := offer(store, db, row):
+                result["site_reply"] = suggestion
         if result.get("proposal"):
             from .execution.lost_window import notification_offer
             from .execution.notification_quality import progress

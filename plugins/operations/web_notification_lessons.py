@@ -79,13 +79,12 @@ def _check(body, stamp, state, now):
         raise ValueError(STALE)
 
 
-def _access(store, db, policy, site, account):
-    from . import execution_pause, messages, site_notifications
+def comment_access(store, db, policy, site, account):
+    from . import messages, site_notifications
     from .policy import notification_sources
 
     if not policy["enabled"] or policy["paused"] or not policy["modules"]["dm"] or "reply" not in notification_sources(policy):
         raise ValueError("请先启用当前主题，在日常操作中开启接收评论")
-    execution_pause.guard(store, web=True, db=db)
     scope = site_notifications.binding(store, db, site)
     if scope["identity"] != account:
         raise ValueError("当前网站账号与已检查登录的账号不一致")
@@ -127,7 +126,9 @@ def _act(store, db, key, account, policy, body, stamp, now):
         return _view(body, [*stamp, None], state, None, now)
     if not web_lessons.matches(state, rule):
         raise ValueError("请先在当前网站完成两次独立验证")
-    name = _access(store, db, policy, body["site"], account)
+    from .execution_pause import guard
+    guard(store, web=True, db=db)
+    name = comment_access(store, db, policy, body["site"], account)
     if action == "receive":
         result = _receive(store, db, body["site"], name, account, policy, body["rows"])
         sections.save(db, key, rule, state, legacy)
