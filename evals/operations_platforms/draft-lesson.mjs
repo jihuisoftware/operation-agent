@@ -22,6 +22,8 @@ const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
 const manageOnly = process.argv.includes('--library')
 const versions = process.argv.includes('--versions')
+const lookup = process.argv.includes('--lookup')
+assert.ok(!lookup || !training)
 assert.ok(!versions || !manageOnly)
 const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
 assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift) || (linked && drift === 'caption'))
@@ -103,7 +105,8 @@ try {
   const panel = await context.newPage()
   let transfers = 0
   await panel.exposeFunction('inspect', async code => {
-    assert.doesNotMatch(code, /私有内容/)
+    assert.doesNotMatch(code, /私有内容|早茶随笔|另一篇内容|本地记录/)
+    if (lookup && calls.at(-1) !== 'fill') assert.doesNotMatch(code, /🍵/)
     if (/茶🍵|春天的茶/.test(code)) {
       assert.equal(calls.at(-1), 'fill')
       assert.equal(++transfers, 1)
@@ -119,6 +122,13 @@ try {
     if (body?.rule?.title === 'semantic') assert.match(body.rule.field_digest, /^[a-f0-9]{64}$/)
     calls.push(body?.action ?? route)
     const result = await service.send({ draftLesson: route, body })
+    if (body?.action === 'lookup') {
+      assert.equal(body.query, '🍵')
+      assert.equal(body.include_training, undefined)
+      assert.doesNotMatch(JSON.stringify(result), /另一篇内容|私有内容|本地记录|春天的茶/)
+    } else if (body) {
+      assert.equal(body.query, undefined)
+    }
     if (versions && route === '/worker/web-check') assert.equal(result.lesson_versions, 1)
     if (['library', 'pause_draft', 'erase_draft', 'restore_draft'].includes(body?.action)) {
       assert.doesNotMatch(JSON.stringify([body, result]), /demo-author|draft\.invalid|story-pad|茶🍵|path_digest|field_digest|ticket|option/)
@@ -369,8 +379,30 @@ try {
   await guest.evaluate(() => {
     document.querySelector('nav a').href = '/profile/demo-author'
   })
+  if (lookup) await service.send({draftLesson:'moreDrafts'})
   await check()
   await click('核对本地草稿长度')
+  async function chooseOlder() {
+    await expect(panel.getByText('本地记录')).toBeVisible()
+    await expect(panel.getByText('茶🍵')).toHaveCount(0)
+    await panel.getByRole('textbox', { name: '普通草稿标题' }).fill('🍵')
+    await click('查找普通草稿')
+    await expect(panel.getByText(/早茶随笔/)).toHaveCount(10)
+    await expect(panel.getByText('茶🍵')).toHaveCount(0)
+    await click('下一页')
+    await expect(panel.getByText('普通草稿 · 第 2 页')).toBeVisible()
+    await expect(panel.getByText('茶🍵')).toBeVisible()
+    await expect(panel.getByRole('button', { name: '下一页' })).toBeDisabled()
+    await expect(panel.locator('body')).not.toContainText(/春天的茶|私有内容|另一篇内容/)
+  }
+  if (lookup) {
+    await chooseOlder()
+    await click('上一页')
+    await expect(panel.getByText(/早茶随笔/)).toHaveCount(10)
+    await click('下一页')
+    await expect(panel.getByText('茶🍵')).toBeVisible()
+    assert.equal(transfers, 0)
+  }
   await click('预览并核对填写')
   await expect(panel.getByRole('button', { name: '填写一次' })).toBeDisabled()
   await panel.getByRole('checkbox').check()
@@ -424,7 +456,9 @@ try {
   }
   await open(draftPath)
   await click('核对本地草稿长度')
+  if (lookup) await chooseOlder()
   await expect(panel.getByText(drift ? /填写结果未确认/ : /曾填入网页/)).toBeVisible()
+  if (lookup) console.log('Older local draft found twice. Search stayed local. One transfer and no retry.')
   await expect(panel.getByRole('button', { name: '预览并核对填写' })).toHaveCount(0)
   assert.deepEqual(
     calls.filter(x => ['fill', 'record'].includes(x)),

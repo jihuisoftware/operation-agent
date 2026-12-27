@@ -113,7 +113,7 @@ function ListProgress({
           description={
             choice === 'restore' && state?.previous
               ? describe(state.previous, sample) + '。恢复后需重新验证两次。'
-              : '删除当前主题和网站账号的列表规则及上个版本，保留已接收的消息。'
+              : '删除当前主题和网站账号的列表规则及全部历史版式，保留已接收的消息。'
           }
           dismissOnConfirm
           onClose={() => setChoice(undefined)}

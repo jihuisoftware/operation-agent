@@ -11,13 +11,13 @@ import {
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
-import { type DraftObservation, observationText } from '../draft-observation'
 import type { Api, Guest } from '../types'
 
 import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from './draft-entries'
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
 import { type DraftCatalog, DraftHistory, type HistoryRequest, loadDraftCatalog } from './draft-history'
-import { fieldCount, fieldLimit } from './draft-length'
+import { fieldLimit } from './draft-length'
+import { type DraftLength, LengthCheck, type LookupPage, type LookupRequest, searchDrafts } from './draft-lookup'
 import { comparePublicPage, inspectPublicPage, type PublicAction, type PublicChoice, PublicDecision } from './draft-public'
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
@@ -43,16 +43,6 @@ interface Lesson {
   previous?: DraftRule
 }
 
-interface DraftLength {
-  training_version?: number
-  public_check?: DraftObservation
-  option?: string
-  transfer?: 'filled' | 'uncertain'
-  title: string
-  title_units: number
-  body_units: number
-}
-
 interface Receipt {
   can_compare?: boolean
   drafts?: DraftLength[]
@@ -67,6 +57,8 @@ interface Page {
   sample: DraftSample
   storesLimits: boolean
   canLocate: boolean
+  canLookup: boolean
+  lookup?: LookupPage
   generation: number
   version: number
 }
@@ -93,7 +85,7 @@ function description(rule: DraftRule, current: DraftSample) {
 }
 
 type FieldAction = { option: string } | { approved: Preview } | { locate: DraftField }
-type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | FieldAction | EntryRequest
+type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | FieldAction | EntryRequest | LookupRequest
 type Management = 'library' | Edit | HistoryRequest | PublicAction
 
 function managesRules(action: Action | Management): action is Management {
@@ -148,80 +140,6 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
   return { action: 'verify', label: '验证当前空白页' }
 }
 
-interface DraftChoiceProps {
-  item: DraftLength
-  limits: DraftSample['limits']
-  run: ReviewProps['run']
-}
-
-function DraftChoice({ item, limits, run }: DraftChoiceProps) {
-  const { option } = item
-
-  if (item.public_check) {
-    return (
-      <p>
-        最近核对 · {new Date(item.public_check.observed_at).toLocaleString('zh-CN')} ·{' '}
-        {observationText(item.public_check)}
-      </p>
-    )
-  }
-
-  if (item.transfer) {
-    return (
-      <p>
-        {item.transfer === 'filled' ? '曾填入网页，请手动核对是否保存。' : uncertain}
-        若已手动发布，请打开作品后点「接管并识别公开作品页」，也可在「学习搜索」中搜索并预览正文。
-      </p>
-    )
-  }
-
-  if (
-    !option ||
-    (limits.title >= 0 && item.title_units > limits.title) ||
-    (limits.body >= 0 && item.body_units > limits.body)
-  ) {
-    return null
-  }
-
-  return (
-    <Button onClick={() => void run({ option })} size="sm" variant="outline">
-      预览并核对填写
-    </Button>
-  )
-}
-
-function LengthCheck({ page, busy, run }: ReviewProps) {
-  const { drafts } = page.receipt
-  const { limits } = page.sample
-
-  return (
-    <section aria-label="本地草稿长度">
-      <Button disabled={busy} onClick={() => void run('compare')} size="sm" variant="outline">
-        核对本地草稿长度
-      </Button>
-      <p>核对当前主题最近 10 篇中的公开稿件和主动选定的本站训练稿。只有单独确认填写后，网页才会收到所选稿件的标题和正文。</p>
-      {drafts && (
-        <div role="status">
-          <p>本次核对按网页输入框声明的上限计算，部分表情占两位。网站还可能有其他限制。</p>
-          {drafts.length === 0 && <p>没有可核对的公开草稿。</p>}
-          <ol className="space-y-1">
-            {drafts.map((item, index) => (
-              <li className="break-words" key={index}>
-                {item.training_version && <p className="text-xs">本站训练稿 · 第 {item.training_version} 版</p>}
-                <strong>{item.title}</strong>
-                <p>
-                  标题 {fieldCount(item.title_units, limits.title)} · 正文 {fieldCount(item.body_units, limits.body)}
-                </p>
-                <DraftChoice item={item} limits={limits} run={run} />
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-    </section>
-  )
-}
-
 function DraftReview({ page, busy, run }: ReviewProps) {
   const [choice, setChoice] = useState<'restore' | 'forget'>()
   const state = page.receipt.state
@@ -260,7 +178,10 @@ function DraftReview({ page, busy, run }: ReviewProps) {
         </p>
       )}
       {note && <p role="status">{note}</p>}
-      {page.receipt.can_compare && <LengthCheck busy={busy} page={page} run={run} />}
+      {page.receipt.can_compare && (
+        <LengthCheck busy={busy} drafts={page.receipt.drafts} limits={page.sample.limits} lookup={page.lookup}
+          run={run} supported={page.canLookup} />
+      )}
       <div className="flex flex-wrap gap-2">
         {action && (
           <Button disabled={busy} onClick={() => void run(action)} size="sm">
@@ -284,7 +205,7 @@ function DraftReview({ page, busy, run }: ReviewProps) {
           description={
             choice === 'restore' && state?.previous
               ? description(state.previous, page.sample) + '。恢复后需重新验证两次。'
-              : '删除当前主题和网站账号的字段规则及上个版本，保留网站和本地稿件。'
+              : '删除当前主题和网站账号的字段规则及全部历史版式，保留网站和本地稿件。'
           }
           dismissOnConfirm
           onClose={() => setChoice(undefined)}
@@ -378,6 +299,7 @@ interface LessonAccess {
   draft_entries?: number
   draft_limits?: number
   draft_training?: number
+  draft_lookup?: number
 }
 
 function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action, prior?: Page) {
@@ -395,13 +317,16 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action,
     throw Error('当前后台不支持纯文本编辑区，请更新后重新示范。')
   }
 
+  const includeTraining = action === 'compare' ||
+    (typeof action === 'object' && ('option' in action || 'approved' in action) && !prior?.lookup)
+
   return {
     generation: lease.generation,
     principal: sample.principal,
     sample: sample.sample,
     rule,
     ...(lease.draft_limits === 1 ? { field_limits: sample.limits } : {}),
-    ...(lease.draft_training === 1 && (action === 'compare' || (typeof action === 'object' && !('locate' in action))) ? {include_training:true} : {}),
+    ...(lease.draft_training === 1 && includeTraining ? { include_training: true } : {}),
     ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
   }
 }
@@ -547,14 +472,28 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     const payload = { ...binding, ...fieldEvidence(sample, lease, action, prior) }
 
     if (typeof action !== 'string' && prior) {
-      await handleField({ api, guest, check, origin, site, sample, payload }, action, prior, lease)
+      const context = { api, guest, check, origin, site, sample, payload }
+
+      if (lease.draft_lookup !== 1 && ('query' in action || prior.lookup)) {
+        throw Error('当前后台不支持查找普通草稿，请重新识别。')
+      }
+
+      if ('query' in action) {
+        const { drafts, lookup } = await searchDrafts(context, action, prior.receipt)
+        setPage({ ...prior, lookup, receipt: { ...prior.receipt, drafts } })
+      } else {
+        await handleField(context, action, prior, lease)
+      }
 
       return
     }
 
     const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
     check()
-    setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1, canLocate: lease.draft_locate === 1 })
+    setPage({
+      sample, generation, version, receipt, storesLimits: lease.draft_limits === 1,
+      canLocate: lease.draft_locate === 1, canLookup: lease.draft_lookup === 1
+    })
   }
 
   async function handleManagement(action: Management, origin: string, check: () => void) {

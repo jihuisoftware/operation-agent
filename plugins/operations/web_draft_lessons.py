@@ -4,7 +4,7 @@ import re
 import time
 from uuid import uuid4
 
-from . import web_draft_checks, web_draft_history, web_draft_transfer, web_lessons
+from . import web_draft_checks, web_draft_history, web_draft_lookup, web_draft_transfer, web_lessons
 from .web_lesson_library import LessonLibrary
 from .web_lessons import FIELDS, STALE
 
@@ -41,6 +41,8 @@ def _keys(action):
         return FIELDS - {"rule"}
     if action == "inspect":
         return FIELDS
+    if action == "lookup":
+        return FIELDS | {"review", "issued", "query", "before"}
     if action in ("adopt", "verify", "forget", "restore", "compare", "locate"):
         return FIELDS | {"review", "issued"}
     if isinstance(action, str) and action in web_draft_transfer.EXTRA:
@@ -131,7 +133,7 @@ def handle(store, body):
         return web_draft_public.handle(store, body)
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library", "history") else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library", "history", "lookup") else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "fields")
         if body["action"] == "history":
             return web_draft_history.read(db, key, body)
@@ -150,11 +152,13 @@ def handle(store, body):
         if body["action"] == "locate":
             # Keep the original deadline. No new review, sample, preview or transfer.
             return {"expires": min(now + 5, body["issued"] + 90)}
-        if body["action"] == "compare" or body["action"] in web_draft_transfer.EXTRA:
+        if body["action"] in ("compare", "lookup") or body["action"] in web_draft_transfer.EXTRA:
             from .manual_platforms import learning_origin
             if not web_lessons.matches(state, body["rule"]):
                 raise ValueError("请先在当前页面核对并验证草稿字段")
             target = (learning_origin(db, body["site"], key[1]), body["principal"])
+            if body["action"] == "lookup":
+                return dict(web_draft_lookup.page(db, key[0], target, body), review=body["review"], issued=body["issued"])
             if body["action"] != "compare":
                 return web_draft_transfer.handle(store, db, body, target, account, policy)
         elif body["action"] != "inspect":

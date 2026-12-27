@@ -104,14 +104,16 @@ def public_check(db, topic, effect):
     return {"state": row[0], "observed_at": row[1]} if row else None
 
 
+def summary(db, topic, item):
+    display, _, _, effect = item
+    if topic and display.get("transfer"):
+        if check := public_check(db, topic, effect):
+            display["public_check"] = check
+    return display
+
+
 def summaries(db, target, *, topic=None, trained=()):
-    results = []
-    for display, _, _, effect in _drafts(db, target, trained):
-        if topic and display.get("transfer"):
-            if check := public_check(db, topic, effect):
-                display["public_check"] = check
-        results.append(display)
-    return results
+    return [summary(db, topic, item) for item in _drafts(db, target, trained)]
 
 
 def _sources(db, policy, draft):
@@ -131,9 +133,15 @@ def check_limits(rule, limits):
 
 
 def _selection(db, target, body, trained):
+    from . import web_draft_lookup
+
     limits = body["limits"]
     check_limits(body["rule"], limits)
-    for display, draft, text, effect in _drafts(db, target, trained):
+    if isinstance(body["option"], str) and body["option"].startswith(web_draft_lookup.PREFIX):
+        choices = web_draft_lookup.selected(db, target, body)
+    else:
+        choices = _drafts(db, target, trained)
+    for display, draft, text, effect in choices:
         if "option" not in display or body["option"] != display["option"]:
             continue
         if any(0 <= limit < display[k + "_units"] for k, limit in limits.items()):

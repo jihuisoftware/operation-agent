@@ -520,6 +520,23 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notificati
 
 回退脚本从本地 Git 归档提取 `49ee0e444b` 的插件。新旧解释器分八步交替读写同一临时业务库，检查双向冻结、历史预览拒绝、独立进度、旧版移除网站和接收记录保留。子进程禁用网络。
 
+## 查找较早的普通草稿
+
+在已激活的仓库根目录准备项目测试环境、桌面依赖、本机 Chrome 和本地提交 `c5d1975f60`。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_web_draft_lookup.py
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --lookup
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --lookup --plaintext --learn-path
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --lookup --linked --drift=reset
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --lookup --library --linked --drift=account
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_lookup_rollback.py
+```
+
+浏览器演练在同一临时主题中追加十篇标题命中的新稿、一篇私有稿和一篇只在正文命中的稿件。检查原稿已离开最近列表，正反翻页均能在第二页定位它。查找和预览阶段不向网页传递查询词、未选稿件或正文。用户确认后只填写一次，重绘丢失文字时保留未确认状态。查找与训练室候选分开演练。
+
+跨版本演练使用六个独立进程。旧插件不能使用新版选稿凭据，授予一次填写后中断，再降级创建同文副本。重新升级后两份稿件都保留未确认状态，不能重复填写。再用业务导出文件恢复到临时目录。检查没有迁移教学、预览及账号租约，恢复后按原站点和账号查询时两份稿件仍不能重填，另一个站点不沿用该状态。未访问真实网站。
+
 ## 手动网站空白草稿教学
 
 激活项目环境并准备测试环境和 Chrome 后，从仓库根目录运行

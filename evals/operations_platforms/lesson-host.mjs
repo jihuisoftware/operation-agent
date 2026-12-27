@@ -25,6 +25,7 @@ export async function panelBundle(contents) {
             loader: 'tsx',
             contents: `
         export const Button='button'
+        export const Input='input'
         export function CopyButton({text,disabled,children}) {
           return <button disabled={disabled} onClick={async()=>{
             const value = await text()

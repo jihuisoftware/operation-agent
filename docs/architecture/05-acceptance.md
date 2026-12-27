@@ -284,6 +284,7 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 - [后台契约](../../tests/plugins/test_operations_web_draft_lessons.py)核对未认证、过期确认、身份与接管变更、重复样本、未冻结直接替换和额外文本均被拒绝。两次独立验证后，命令、动作和写许可仍为空。
 - [离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)在合成站点上加载桌面教学组件，连接临时业务库。覆盖两种版式、同页变化、独立验证、冻结和回退。监测原生字段取值、赋值、提交、模型与额外网络请求。 验证后手动核对本地草稿长度，检查标题超限、正文上限未知、私有稿隐藏与页面临时改变上限。
+- [查找较早的普通草稿](../../tests/plugins/test_operations_web_draft_lookup.py)覆盖公开范围、先过滤再翻页、同名改文、来源缺失、排期变更和大列表查询。[桌面测试](../../apps/desktop/src/plugins/operations/web-automation/draft-lookup.test.tsx)核对切换身份、过期结果和旧后台。四组[离线 Chrome](../../evals/operations_platforms/README.md#查找较早的普通草稿)分别覆盖原生字段、纯文本编辑区、写入后页面复原和账号切换，均只传送一次。[真实插件跨版本及业务备份恢复](../../evals/operations_platforms/draft_lookup_rollback.py)后保留未确认的同文防重，没有迁移授权。
 - [单次填写](../../apps/desktop/src/plugins/operations/web-automation/draft-transfer.ts)在用户勾选并确认后填入合成样稿，再打开空白页面核对防重。取消、账号变化、超限、已有输入和许可过期时不传送。丢失回执后不重试。真实站点登录、受控富文本编辑、网站自动保存与发布结果仍未验收。
 - [重绘后核对](../../evals/operations_platforms/draft-lesson.mjs)在离线 Chrome 中运行十二组，含四组按标签识别的字段。六组稳定页面经重绘核对后确认文字。其余六组在填入后延迟复原正文、等文替换编辑区、切换账号或出现验证码，均保留未确认。各组只传送一次，重开页面不能再次填写。另测冻结的页面、失焦、晚到的首次回执及已登记回执的重复查询。
 - [可见标签核对](../../apps/desktop/src/plugins/operations/web-automation/draft-fields.test.ts)覆盖原生关联标签、直接包裹控件的标签、重复编号、隐藏、矛盾与示范后改名。另用四组离线 Chrome 演练验证普通稿和训练稿各一次稳定读回，另两组分别在写入后更改标签和还原正文，均保留未确认。网页标签、控件编号与原始名称不进入教学接口。
