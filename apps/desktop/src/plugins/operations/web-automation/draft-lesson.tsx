@@ -216,7 +216,7 @@ function DraftReview({ page, busy, run }: ReviewProps) {
     <div className="space-y-2">
       <p className="break-all">当前页 · {description(page.sample.rule, page.sample)}</p>
       {page.sample.rule.field_digest && (
-        <p className="text-xs text-muted-foreground">按占位提示和无障碍标签识别。请核对标题、正文和顺序。网站的原始字段名不会发送到后台。</p>
+        <p className="text-xs text-muted-foreground">按占位提示和关联标签识别。请核对标题、正文和顺序。网站的原始字段名不会发送到后台。</p>
       )}
       {page.sample.rule.intent && (
         <p className="text-xs text-muted-foreground">

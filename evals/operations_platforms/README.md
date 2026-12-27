@@ -399,6 +399,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 `--semantic` 在测试页面改用自定义字段名和匹配的无障碍标签。演练检查原名未离开网页、验证后改名时提示冻结、确认后只填写一次。可与训练、路径、纯文本和页面变化选项组合。
 
+`--linked` 将标题通过 `label for` 关联，把正文框直接放在另一个标签内。在验证后更名、隐藏标签，确认旧版式不能继续使用。加入 `--drift=caption` 可验证填写后更改可见标签时保留未确认记录。可用 `--linked --learn-path --training` 检查训练来源和账号隔离。
+
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --semantic --training --learn-path --plaintext
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_fields_rollback.py

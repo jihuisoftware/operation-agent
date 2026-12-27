@@ -85,48 +85,68 @@ export function fields(
     return (
       !node.hasAttribute('contenteditable') &&
       (written ? node === written.title || node === written.body : node.matches(':placeholder-shown')) &&
-      safe(node) &&
-      !Array.from(node.labels ?? []).some(
-        label =>
-          Array.from(label.children).some(child => child !== node) ||
-          Array.from(label.childNodes).some(child => child !== node && sensitive(child.textContent || '', 'field'))
-      )
+      safe(node)
     )
   }
 
   const titleLabel = /^(标题|文章标题|请输入标题|Title|Headline)$/i
   const bodyLabel = /^(正文|文章正文|请输入正文|Body|Content)$/i
 
-  function labelled(node: HTMLInputElement | HTMLTextAreaElement, role: RegExp) {
-    const label = node.getAttribute('aria-label')?.trim() || ''
+  const captions = new Map<HTMLElement, string>()
+
+  function linked(node: HTMLInputElement | HTMLTextAreaElement, label: HTMLLabelElement) {
+    if (label.control !== node || !form.contains(label) || !safe(label)) {return false}
+
+    if (!label.hasAttribute('for')) {return node.parentElement === label}
+
+    // A duplicated id can silently bind a label to whichever control comes first.
+    return /^[\w.-]{1,96}$/.test(node.id) && label.htmlFor === node.id &&
+      document.querySelectorAll('[id="' + node.id + '"]').length === 1
+  }
+
+  function validCaption(node: HTMLInputElement | HTMLTextAreaElement, role: RegExp) {
+    const labels = node.labels
+    const parent = node.closest('label')
+
+    if (!labels?.length) {return !parent}
+
+    const label = labels[0]
+
+    if (labels.length !== 1 || (parent && parent !== label) || !linked(node, label)) {return false}
+
+    // A wrapping label can contain the approved manuscript during readback.
+    // Only take literal sibling text, never the control or nested markup.
+    const parts = Array.from(label.childNodes).filter(child => child !== node)
+
+    if (!parts.every(child => child.nodeType === Node.TEXT_NODE)) {return false}
+
+    const caption = parts.map(child => child.nodeValue).join('').trim()
+
+    if (!role.test(caption) || (label.ariaLabel && !role.test(label.ariaLabel.trim()))) {return false}
+    captions.set(node, (label.hasAttribute('for') ? 'linked:' : 'wrapped:') + caption)
+
+    return true
+  }
+
+  function customName(node: HTMLInputElement | HTMLTextAreaElement) {
     const name = node.name
     const unsafe = /auth|account|card|chat|comment|contact|cookie|direct|email|inbox|login|mail|message|order|otp|pass|pay|phone|private|profile|publish|reply|secret|session|sms|submit|token|verify|wallet|^dm|^pm|^msg|^pwd|私信|评论|回复|支付|订单|登录|发布/i
 
-    if (!role.test(label) || (name && !/^[a-z][a-z_-]{0,47}$/i.test(name)) ||
-        /^(title|headline|body|content|plaintext|dm|pm|im)$/i.test(name) ||
-        [name, node.id, node.title].some(value => unsafe.test(value.replace(/[_-]/g, '')))) {
-      return false
-    }
-
-    // A contradictory visible label takes precedence over accessibility hints.
-    return Array.from(node.labels ?? []).every(container => {
-      const visible = Array.from(container.childNodes).filter(child => child !== node)
-        .map(child => child.textContent).join('').trim()
-
-      return role.test(visible)
-    })
+    return (!name || /^[a-z][a-z_-]{0,47}$/i.test(name)) &&
+      !/^(title|headline|body|content|plaintext|dm|pm|im)$/i.test(name) &&
+      ![name, node.id, node.title].some(value => unsafe.test(value.replace(/[_-]/g, '')))
   }
 
   function fieldKind(node: HTMLInputElement | HTMLTextAreaElement, role: RegExp, names: string[]) {
-    if (!native(node) || !role.test(node.placeholder.trim())) {return null}
+    if (!native(node) || !role.test(node.placeholder.trim()) || !validCaption(node, role)) {return null}
 
-    if (names.includes(node.name)) {
-      const hint = node.getAttribute('aria-label')?.trim()
+    const hint = node.getAttribute('aria-label')?.trim()
 
-      return !hint || role.test(hint) ? node.name : null
-    }
+    if (hint && !role.test(hint)) {return null}
 
-    return labelled(node, role) ? 'semantic' : null
+    if (names.includes(node.name)) {return node.name}
+
+    return (hint || captions.has(node)) && customName(node) ? 'semantic' : null
   }
 
   function plain(node: HTMLDivElement) {
@@ -184,9 +204,17 @@ export function fields(
 
   const semantic = heading === 'semantic' || region.body === 'semantic'
 
-  const binding = semantic ? JSON.stringify([location.origin, ...[title, body].map(node => [
-    node.getAttribute('name'), node.getAttribute('placeholder'), node.getAttribute('aria-label')
-  ])]) : null
+  function evidence(node: HTMLElement) {
+    const hints = ['name', 'placeholder', 'aria-label'].map(key => node.getAttribute(key))
+    const caption = captions.get(node)
+
+    // Preserve the existing digest for fields without a visible label.
+    if (caption) {hints.push(caption)}
+
+    return hints
+  }
+
+  const binding = semantic ? JSON.stringify([location.origin, evidence(title), evidence(body)]) : null
 
   return {
     title: heading,

@@ -12,6 +12,9 @@ const editor = '<input name="title" placeholder="标题"><textarea name="body" p
 const labelled = '<input name="postHeading" placeholder="标题" aria-label="文章标题">' +
   '<textarea name="storyText" placeholder="正文" aria-label="文章正文"></textarea>'
 
+const linked = '<label for="local-cap">文章标题</label><input id="local-cap" name="postHeading" placeholder="标题">' +
+  '<label>文章正文<textarea name="storyText" placeholder="正文"></textarea></label>'
+
 const plain = '<input name="title" placeholder="标题">' +
   '<div role="textbox" aria-multiline="true" aria-label="正文" contenteditable="plaintext-only" style="white-space:pre-wrap"></div>'
 
@@ -33,14 +36,14 @@ afterEach(() => {
   window.document.body.replaceChildren()
 })
 
-it.each([labelled, labelled.replaceAll(/name="[^"]+" /g, '')])(
+it.each([labelled, labelled.replaceAll(/name="[^"]+" /g, ''), linked, linked.replaceAll(/name="[^"]+" /g, '')])(
   'admits a pair of unambiguous labels without exposing site field identifiers %#',
   async markup => {
     const { guest, inspect, executeJavaScript } = setup(markup)
     const sample = await inspect()
     expect(sample.rule).toMatchObject({ title: 'semantic', body: 'semantic' })
     expect(sample.rule.field_digest).toMatch(/^[a-f0-9]{64}$/)
-    expect(JSON.stringify(await executeJavaScript.mock.results[0].value)).not.toMatch(/postHeading|storyText/)
+    expect(JSON.stringify(await executeJavaScript.mock.results[0].value)).not.toMatch(/postHeading|storyText|local-cap|文章标题|文章正文/)
     expect((await inspect()).rule).toEqual(sample.rule)
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     const api = vi.fn(async () => ({ attempt: 'b'.repeat(32), expires: Date.now() / 1000 + 5, transfer: 'filled' }))
@@ -52,6 +55,22 @@ it.each([labelled, labelled.replaceAll(/name="[^"]+" /g, '')])(
 )
 
 it.each([
+  linked.replace('文章标题', '文章正文'),
+  linked.replace('文章正文', '评论'),
+  linked.replace('<label ', '<label hidden '),
+  linked.replace('<label>', '<label aria-hidden="true">'),
+  linked.replace('<label>', '<label aria-label="标题">'),
+  linked.replace('文章标题', '<span>文章标题</span>'),
+  linked.replace('文章标题', '支付口令'),
+  linked.replace('<textarea', '<textarea aria-label="标题"'),
+  linked.replace('<label>', '<label for="other">'),
+  linked.replace('<label ', '<label for="local-cap">标题</label><label '),
+  linked + '<div id="local-cap"></div>',
+  linked.replace('for="local-cap"', 'for="another"'),
+  linked.replace('placeholder="正文"', 'placeholder="标题"'),
+  linked.replace('></textarea>', '>原有草稿</textarea>'),
+  '<label for="standard">私聊</label>' + editor.replace('<input ', '<input id="standard" '),
+  '<label>正文' + editor.replace('><textarea', '></label><textarea'),
   labelled.replace('aria-label="文章正文"', ''),
   labelled.replace('文章标题', '正文'),
   labelled.replace('storyText', 'replyText'),
@@ -67,6 +86,25 @@ it.each([
   labelled.replace('postHeading', 'title').replace('文章标题', '评论')
 ])('requires consistent, non-sensitive evidence for labelled fields %#', async markup => {
   await expect(setup(markup).inspect()).rejects.toThrow()
+})
+
+it('checks the associated label again before sending text and keeps the old preview unusable', async () => {
+  const { guest, inspect, executeJavaScript } = setup(linked)
+  const sample = await inspect()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+
+  const api = vi.fn(async () => {
+    document.querySelector('label')!.textContent = '标题'
+
+    return { attempt: 'b'.repeat(32), expires: Date.now() / 1000 + 5 }
+  })
+
+  const preview = { origin, account: 'reader', title: '茶', body: '不发送', option: 'a', ticket: 'b' }
+  const context = { api: api as unknown as Api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+  await expect(fillDraft(context, preview)).rejects.toThrow(uncertain)
+  expect((await inspect()).rule.field_digest).not.toBe(sample.rule.field_digest)
+  expect(executeJavaScript.mock.calls.some(([code]) => code.includes(preview.body))).toBe(false)
+  expect(api).toHaveBeenCalledTimes(1)
 })
 
 it('blocks a renamed field between the approval and the final guest scan', async () => {

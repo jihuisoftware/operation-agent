@@ -7,24 +7,29 @@ import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
 const plaintext = process.argv.includes('--plaintext')
-const semantic = process.argv.includes('--semantic')
+const linked = process.argv.includes('--linked')
+const semantic = linked || process.argv.includes('--semantic')
 const titleField = semantic ? 'customHeading' : 'title'
 const bodyField = semantic ? 'customText' : 'body'
-const heading = semantic
-  ? '<input name="customHeading" placeholder="标题" aria-label="文章标题" maxlength="2">'
-  : '<input name="title" placeholder="标题" maxlength="2">'
+const heading = linked
+  ? '<label for="local-caption">文章标题</label><input name="customHeading" id="local-caption" placeholder="标题" maxlength="2">'
+  : semantic
+    ? '<input name="customHeading" placeholder="标题" aria-label="文章标题" maxlength="2">'
+    : '<input name="title" placeholder="标题" maxlength="2">'
 const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
 const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
-assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift))
+assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift) || (linked && drift === 'caption'))
 const outcome = drift ? 'uncertain' : 'filled'
 const draftPath = learned ? '/studio/story-pad' : '/drafts/new'
 const teach = learned ? '确认学习这个新建页' : '确认字段示范'
 const editor = plaintext
   ? '<div role="textbox" aria-multiline="true" aria-label="文章正文" contenteditable="plaintext-only" style="white-space:pre-wrap;min-height:5em"></div>'
-  : semantic
-    ? '<textarea name="customText" placeholder="正文" aria-label="文章正文"></textarea>'
-    : '<textarea name="body" placeholder="正文"></textarea>'
+  : linked
+    ? '<label>文章正文<textarea name="customText" placeholder="正文"></textarea></label>'
+    : semantic
+      ? '<textarea name="customText" placeholder="正文" aria-label="文章正文"></textarea>'
+      : '<textarea name="body" placeholder="正文"></textarea>'
 const bundle = await panelBundle(`
     import {createRoot} from 'react-dom/client'
     import {DraftLesson} from './draft-lesson'
@@ -99,12 +104,12 @@ try {
       assert.equal(++transfers, 1)
     }
     const result = await guest.evaluate(code)
-    assert.doesNotMatch(JSON.stringify(result) ?? '', /customHeading|customText|renamedHeading/)
+    assert.doesNotMatch(JSON.stringify(result) ?? '', /customHeading|customText|renamedHeading|local-caption|文章标题|文章正文/)
     return result
   })
   await panel.exposeFunction('api', async (route, body) => {
     assert.doesNotMatch(JSON.stringify(body ?? {}), /茶🍵|春天的茶|demo-author|private-input|draft\.invalid|<input/)
-    assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章|customHeading|customText|renamedHeading/)
+    assert.doesNotMatch(JSON.stringify(body ?? {}), /story-pad|写文章|customHeading|customText|renamedHeading|local-caption|文章标题|文章正文/)
     if (body?.rule?.title === 'semantic') assert.match(body.rule.field_digest, /^[a-f0-9]{64}$/)
     calls.push(body?.action ?? route)
     return service.send({ draftLesson: route, body })
@@ -179,7 +184,7 @@ try {
     await check()
     await expect(panel.getByText(/当前页 · 新建文章/)).toContainText(semantic ? '标题（标签识别）' : '标题（title）')
   }
-  if (semantic) await expect(panel.getByText(/按占位提示和无障碍标签识别/)).toBeVisible()
+  if (semantic) await expect(panel.getByText(/按占位提示和关联标签识别/)).toBeVisible()
   await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), semantic ? 'renamedHeading' : 'headline')
   await click(teach)
   await expect(panel.getByRole('alert')).toContainText('页面、账号或计划已变化')
@@ -213,6 +218,19 @@ try {
     await expect(panel.getByRole('button', {name:'确认变化并冻结'})).toBeVisible()
     await expect(panel.getByRole('button', {name:'核对本地草稿长度'})).toHaveCount(0)
     await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), titleField)
+    await check()
+    await expect(panel.getByText(/字段已验证/)).toBeVisible()
+    await clean()
+  }
+  if (linked) {
+    const label = guest.locator('label[for]')
+    await label.evaluate(node => { node.textContent = '标题' })
+    await check()
+    await expect(panel.getByRole('button', {name:'确认变化并冻结'})).toBeVisible()
+    await label.evaluate(node => { node.style.visibility = 'hidden' })
+    await check()
+    await expect(panel.getByRole('alert')).toContainText('没有找到唯一的空白标题和正文框')
+    await label.evaluate(node => { node.style.visibility = ''; node.textContent = '文章标题' })
     await check()
     await expect(panel.getByText(/字段已验证/)).toBeVisible()
     await clean()
@@ -322,6 +340,7 @@ try {
           if (mode === 'replace') body.replaceWith(body.cloneNode(true))
           if (mode === 'account') document.querySelector('nav a').href = '/profile/other'
           if (mode === 'captcha') document.querySelector('main').setAttribute('data-captcha', '')
+          if (mode === 'caption') document.querySelector('label[for]').textContent = '标题'
           window.changed = mode
         }, 100)
       }
@@ -407,7 +426,7 @@ try {
     assert.deepEqual(Object.keys(picked.public_check).sort(), ['observed_at','state'])
     console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
   }
-  console.log(draftPath, semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
+  console.log(draftPath, linked ? 'linked' : semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()
