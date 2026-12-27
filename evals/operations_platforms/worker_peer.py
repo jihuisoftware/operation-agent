@@ -1,7 +1,9 @@
 """Private in-process HTTP peer for worker-versions.mjs. No system or external profiles."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import time
 import uuid
@@ -82,6 +84,23 @@ def summary(store, keys):
     return result
 
 
+def contention(store):
+    directory = store.workspace
+    scope = directory.create("占用中的主题", business=store.scope["business_id"])
+    sibling = directory.store(scope["business_id"], scope["topic_id"])
+    return iter([(directory.path, "IMMEDIATE"), (sibling.path, "EXCLUSIVE")])
+
+
+def respond(client, request, locks):
+    lock = next(locks, None) if request["path"] == "/workspaces/worker/poll" else None
+    if not lock:
+        return client.request(request["method"], request["path"], json=request.get("body"))
+    path, mode = lock
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN " + mode)
+        return client.request(request["method"], request["path"], json=request["body"])
+
+
 def run(source, scenario):
     import plugins
     from fastapi import Depends, FastAPI
@@ -97,6 +116,7 @@ def run(source, scenario):
             raise RuntimeError("插件版本来源错误")
         app.include_router(module.router, dependencies=[Depends(workspace_api.scope_dependency)])
     store = workspaces.Workspaces().store()
+    locks = contention(store) if scenario == "busy-recovery" else iter(())
     keys = seed(store, scenario)
     print(json.dumps(keys), flush=True)
     with TestClient(app) as client:
@@ -110,7 +130,7 @@ def run(source, scenario):
                 from plugins.operations import readiness
                 readiness.takeover(store, "operator", True)
                 readiness.takeover(store, "operator", False)
-            response = client.request(request["method"], request["path"], json=request.get("body"))
+            response = respond(client, request, locks)
             print(json.dumps([response.status_code, response.json()]), flush=True)
 
 

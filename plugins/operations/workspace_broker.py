@@ -1,8 +1,10 @@
 """One account heartbeat, shared topic hints and per-claim rotation."""
 from dataclasses import dataclass, field
 import json
+from time import monotonic
 from typing import TYPE_CHECKING
 
+from . import storage_locks
 from .worker_heartbeat import heartbeat
 from . import worker_rotation as rotation
 
@@ -22,6 +24,7 @@ def _protocols(read, write):
         raise ValueError("不支持的写入终端协议")
 
 
+@storage_locks.poll_wait()
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
          read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False):
     from .execution import writes
@@ -98,6 +101,7 @@ class _TopicSweep:
     worker: str
     wake_only: bool
     include_inbox: bool
+    deadline: float = field(default_factory=lambda: monotonic() + storage_locks.POLL_WAIT)
     cancellations: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
 
@@ -108,15 +112,17 @@ class _TopicSweep:
             if hint and (not hint["queued"] or skip_queue):
                 report, events = rotation.projection(hint)
                 return report, events, None, None
-            store = self.directory.store(topic["business_id"], topic["id"])
-            if store.scope["run_epoch"] != self.epoch or store.scope["account"] != self.account:
-                return None
-            report, events, pending, writer = _refresh(
-                store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox
-            )
+            with storage_locks.poll_wait(sweep_deadline=self.deadline):
+                store = self.directory.store(topic["business_id"], topic["id"])
+                if store.scope["run_epoch"] != self.epoch or store.scope["account"] != self.account:
+                    return None
+                report, events, pending, writer = _refresh(
+                    store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox
+                )
             return report, events, writer, store if pending else None
         except dispatch_status.TOPIC_ERRORS as error:
-            self.issues.append({"topic_id": topic["id"], "reason": dispatch_status.reason(error)})
+            reason = "busy" if storage_locks.busy(error) else dispatch_status.reason(error)
+            self.issues.append({"topic_id": topic["id"], "reason": reason})
             return None
 
     def status(self, business, topics, endpoint, writers, write_protocol):

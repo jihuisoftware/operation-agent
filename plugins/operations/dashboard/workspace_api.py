@@ -1,22 +1,23 @@
 """Private workspace endpoints; Profile binding is supplied by the host."""
 import json
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from ..workspaces import ACTIVE_SCOPE, Workspaces
+from ..storage_locks import busy, poll_wait
 
 router = APIRouter()
 
 
 async def scope_dependency(request: Request):
     try:
-        async with request_scope(request) as directory:
-            yield directory
+        with poll_wait() if request.url.path.endswith('/worker/poll') else nullcontext():
+            async with request_scope(request) as directory:
+                yield directory
     except sqlite3.OperationalError as exc:
-        code = getattr(exc, 'sqlite_errorcode', 0) & 0xff
-        if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} and str(exc).lower() not in {'database is locked', 'database table is locked'}:
+        if not busy(exc):
             raise
         raise HTTPException(503, '运营数据库暂时繁忙，请稍后刷新执行记录；不要重复提交执行请求。', headers={'Retry-After': '1'}) from exc
 

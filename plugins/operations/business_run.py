@@ -4,6 +4,8 @@ import sqlite3
 import time
 from contextlib import closing
 
+from .storage_locks import lock_wait
+
 
 def database(root):
     from hermes_constants import get_default_hermes_root
@@ -38,7 +40,7 @@ def _migration_owner(directory):
     for path in paths:
         if not path.is_file() or path.is_symlink():
             continue
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=lock_wait())) as db:
             tables = {
                 r[0]
                 for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -62,7 +64,7 @@ def _migration_owner(directory):
                     and topic.parent == path.parent / "topics"
                 ):
                     with closing(
-                        sqlite3.connect(topic.as_uri() + "?mode=ro", uri=True)
+                        sqlite3.connect(topic.as_uri() + "?mode=ro", uri=True, timeout=lock_wait())
                     ) as ledger:
                         if not ledger.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
@@ -78,7 +80,7 @@ def _migration_owner(directory):
 
 
 def initialize(directory):
-    with closing(sqlite3.connect(directory.operator_db, timeout=30)) as db, db:
+    with closing(sqlite3.connect(directory.operator_db, timeout=lock_wait(30))) as db, db:
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='submissions'"
         ).fetchone():

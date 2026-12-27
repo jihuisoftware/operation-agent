@@ -67,9 +67,9 @@ async function renderer(source) {
     export { useStore as useValue } from '@nanostores/react'
     export { safeLoginDiagnostic } from './electron/login-diagnostic-data'
     const hidden = () => null
-    export { hidden as Button, hidden as Codicon, hidden as ConfirmDialog, hidden as CopyButton,
+    export { hidden as Button, hidden as Checkbox, hidden as Codicon, hidden as ConfirmDialog, hidden as CopyButton,
       hidden as Dialog, hidden as DialogContent, hidden as DialogDescription, hidden as DialogHeader,
-      hidden as DialogTitle, hidden as Favicon, hidden as Input, hidden as formatTimestamp }
+      hidden as DialogFooter, hidden as DialogTitle, hidden as Favicon, hidden as Input, hidden as formatTimestamp }
     const requestOwner = atom({ connectionId:'local', profile:'fixture' })
     export const host = {
       state: { requestOwner, gateway:atom('open') },
@@ -171,8 +171,22 @@ async function verifyNotification(scenario, guest, calls, result) {
 
 function verify(scenario, keys, calls, result, visits) {
   const legacyWorker = scenario === 'legacy-worker' || scenario === 'legacy'
-  const negotiated = scenario === 'current'
+  const negotiated = scenario === 'current' || scenario === 'busy-recovery'
   const polls = calls.filter(call => call.path === '/workspaces/worker/poll')
+  if (scenario === 'busy-recovery') {
+    const blocked = polls.shift()
+    assert.equal(blocked.status, 503)
+    assert.match(blocked.response.detail, /运营数据库暂时繁忙/)
+    const { heartbeat_issues: issues, heartbeat_topics: connected, command } = polls[0].response
+    assert.equal(command.id, keys.probe)
+    assert.deepEqual(connected, [command.scope.topic_id])
+    assert.equal(issues.topics.length, 1)
+    assert.equal(issues.topics[0].reason, 'busy')
+    assert.notEqual(issues.topics[0].topic_id, command.scope.topic_id)
+    const resumed = polls.find(call => call.response.command?.id === keys.read).response
+    assert(!resumed.heartbeat_issues)
+    assert.deepEqual(resumed.heartbeat_topics.toSorted(), [...connected, issues.topics[0].topic_id].toSorted())
+  }
   assert(polls.length >= 2)
   for (const {body, response} of polls) {
     assert.equal(body.read_protocol, legacyWorker ? undefined : 2)
@@ -235,6 +249,9 @@ async function exercise(browser, directory, source, bundle, scenario) {
     await host.exposeFunction('privateRequest', async request => {
       const [status, response] = await server.send(request)
       calls.push({ ...request, status, response })
+      if (scenario === 'busy-recovery' && request.path === '/workspaces/worker/poll' && status === 503) {
+        throw new Error(response.detail)
+      }
       if (scenario === 'notice-takeover' && request.path.startsWith('/worker/message-review-check?') &&
           request.body.submitting && status === 400) throw new Error(response.detail)
       if (status !== 200) fail(new Error(request.path + ' ' + status + ' ' + JSON.stringify(response)))
@@ -242,7 +259,13 @@ async function exercise(browser, directory, source, bundle, scenario) {
       return response
     })
     timer = setTimeout(() => fail(new Error('Worker timeout')), 35000)
-    await Promise.all([host.goto(origin), complete])
+    const loaded = host.goto(origin).then(async () => {
+      if (scenario === 'busy-recovery') {
+        await host.waitForFunction(() => document.body.textContent.includes('运营数据库暂时繁忙'))
+        await host.waitForFunction(() => !document.body.textContent.includes('运营数据库暂时繁忙'))
+      }
+    })
+    await Promise.all([loaded, complete])
     const summary = await server.send({ summary:true })
     if (keys.notification) {
       await verifyNotification(scenario, guest, calls, summary)
@@ -281,6 +304,7 @@ try {
   await exercise(browser, directory, root, previous, 'legacy-worker')
   await exercise(browser, directory, legacy, current, 'legacy-server')
   await exercise(browser, directory, root, current, 'current')
+  await exercise(browser, directory, root, current, 'busy-recovery')
   await exercise(browser, directory, root, previous, 'notice-granted')
   await exercise(browser, directory, root, previous, 'notice-takeover')
 } finally {

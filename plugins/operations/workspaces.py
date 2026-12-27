@@ -27,6 +27,7 @@ from .shared_inbox import SCHEMA as INBOX_SCHEMA
 from .search_lessons import SCHEMA as LESSON_SCHEMA
 from .portable_effects import SCHEMA as TRANSFER_SCHEMA
 from .worker_rotation import SCHEMA as BROKER_SCHEMA
+from .storage_locks import lock_wait
 from .session_authority import SCHEMA as AGENT_SCHEMA
 from .web_draft_lessons import SCHEMA as DRAFT_LESSON_SCHEMA
 from .web_notification_lessons import SCHEMA as NOTIFICATION_LESSON_SCHEMA
@@ -103,7 +104,7 @@ class Workspaces:
 
     @contextmanager
     def connection(self):
-        db = sqlite3.connect(self.path, timeout=30)
+        db = sqlite3.connect(self.path, timeout=lock_wait(30))
         db.row_factory = sqlite3.Row
         try:
             db.execute('PRAGMA foreign_keys=ON')

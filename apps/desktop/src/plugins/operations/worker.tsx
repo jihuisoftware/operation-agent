@@ -89,6 +89,8 @@ function Worker({
   const connection = useCallback(() => powerControl.current?.currentConnection() ?? null, [])
   execution.current.worker = worker
   const { guest, loading, error, reopen, replace, back } = useOperationsGuest(scope, container)
+  const [pollFailure, setPollFailure] = useState<{ owner: WorkerOwner; guest: Guest; message: string }>()
+  const pollError = pollFailure?.owner === scope && pollFailure.guest === guest ? pollFailure.message : undefined
   const [lesson, setLesson] = useState<{ owner: WorkerOwner; guest: Guest; key: string }>()
   const lessonKey = lesson?.owner === scope && lesson.guest === guest ? lesson.key : undefined
 
@@ -189,6 +191,13 @@ function Worker({
       }
     }
 
+    const disconnect = (revision: number, sentAt: number) => {
+      power.heartbeat(revision, sentAt, false)
+      setIssues(undefined)
+      setLesson(undefined)
+      setWriter(undefined)
+    }
+
     const pollWindow = async (allowed: boolean, revision: number, sentAt: number) => {
       const observedControl = controlRevision.current
 
@@ -211,9 +220,18 @@ function Worker({
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})
+      }).catch((reason: unknown) => {
+        if (ownsRoute()) {
+          disconnect(revision, sentAt)
+          setPollFailure({ owner: scope, guest, message: reason instanceof Error ? reason.message : '连接异常' })
+        }
+
+        return null
       })
 
-      if (!ownsRoute()) { return }
+      if (!result || !ownsRoute()) { return }
+      // Recover transport status without clearing a task or takeover error.
+      setPollFailure(undefined)
       power.heartbeat(revision, sentAt, !result.heartbeat_topics || result.heartbeat_topics.includes(scope.topic_id!))
       setIssues(result.heartbeat_issues)
 
@@ -310,12 +328,7 @@ function Worker({
           running = false
         }
       } catch (error) {
-        if (ownsPoll && ownsRoute()) {
-          power.heartbeat(revision, sentAt, false)
-          setIssues(undefined)
-          setLesson(undefined)
-          setWriter(undefined)
-        }
+        if (ownsPoll && ownsRoute()) { disconnect(revision, sentAt) }
 
         if (ownsRoute()) {
           setStatus(error instanceof Error ? error.message : '连接异常')
@@ -366,6 +379,7 @@ function Worker({
       style={browserDockStyle(visible)}
     >
       <AccountViewHeader issues={visible ? issues : undefined} scope={scope} taskLabel={taskLabel} windowKey={lessonKey} writer={visible ? writer : undefined} />
+      {pollError && pages.active !== 'xiaohongshu' && <p className="break-all px-3 py-2 text-xs text-destructive" role="status">{pollError}</p>}
       {visible && <PlatformPageTabs active={pages.active} manualPages={pages.manualPages} opened={pages.opened} owner={scope} select={pages.select} />}
       <PlatformPageFrame name="小红书" visible={visible && pages.active === 'xiaohongshu'}>
         <BrowserToolbar
@@ -382,7 +396,7 @@ function Worker({
           release={() => void release().catch(failed)}
           reopen={() => void takeOver().then(reopen).catch(failed)}
           retryCheck={() => { powerControl.current?.retry(); setStatus('准备重新检查账号') }}
-          status={status}
+          status={pollError || status}
           takeOver={() => void takeOver().catch(failed)}
         />
         <WebAssistant {...tools} guest={guest} home="https://www.xiaohongshu.com/explore" site="xiaohongshu" visible={visible && pages.active === 'xiaohongshu'} />

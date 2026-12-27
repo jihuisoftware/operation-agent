@@ -4,6 +4,8 @@ import json
 import sqlite3
 from zoneinfo import ZoneInfo
 
+from .storage_locks import lock_wait
+
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS {prefix}model_budget_usage (
  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, day TEXT NOT NULL, profile_day TEXT NOT NULL,
@@ -71,7 +73,7 @@ def initialize(store, db):
 
 
 def legacy_rows(path, identity, timezone):
-    db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())
     try:
         events = db.execute("SELECT id,at,kind,data FROM events WHERE kind IN ('model_call','usage') ORDER BY id").fetchall()
     finally:

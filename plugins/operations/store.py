@@ -16,6 +16,7 @@ from .execution.observations import SCHEMA as OBSERVATION_SCHEMA
 from .execution.quality import SCHEMA as QUALITY_SCHEMA
 from .execution.layout_holds import SCHEMA as LAYOUT_SCHEMA
 from .worker_rotation import TOPIC_SCHEMA as POLL_SCHEMA
+from .storage_locks import lock_wait
 from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .run_scope import CALL_INDEX
 from .run_outputs import SCHEMA as RUN_OUTPUT_SCHEMA
@@ -105,7 +106,7 @@ class Store:
 
     @contextmanager
     def connection(self):
-        db = sqlite3.connect(self.path, timeout=15) if self.path else plugin_db("operations")
+        db = sqlite3.connect(self.path, timeout=lock_wait(15)) if self.path else plugin_db("operations")
         db.row_factory = sqlite3.Row
         try:
             if self.workspace:

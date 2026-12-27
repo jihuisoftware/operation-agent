@@ -27,7 +27,7 @@ function record(writer: WriteOwner) {
 export interface HeartbeatIssues {
   business_id: string
   epoch: number
-  topics: { topic_id: string; reason: 'storage' | 'configuration' }[]
+  topics: { topic_id: string; reason: 'storage' | 'configuration' | 'busy' }[]
 }
 
 interface HeaderProps {
@@ -92,9 +92,11 @@ function heartbeatWarning(catalog: WorkspaceCatalog, account: string, issues?: H
   if (!topics.length) { return }
   const first = topics[0]
   const subject = topics.length === 1 ? `「${first.name}」` : `「${first.name}」等 ${topics.length} 个主题`
-  const checks = new Set(topics.map(t => reasons.get(t.id) === 'storage' ? '磁盘空间和目录权限' : '主题设置'))
+  const visible = new Set(topics.map(t => reasons.get(t.id)))
+  const busy = visible.has('busy') ? '数据库正忙，' : ''
+  const checks = [visible.has('storage') && '磁盘空间和目录权限', visible.has('configuration') && '主题设置'].filter(Boolean)
 
-  return `${subject}暂时无法刷新，正在重试。请检查${[...checks].join('、')}。`
+  return `${subject}暂时无法刷新，${busy}正在重试。${checks.length ? '请检查' + checks.join('、') + '。' : ''}`
 }
 
 export function AccountViewHeader({ scope, issues, taskLabel, writer, windowKey }: HeaderProps) {

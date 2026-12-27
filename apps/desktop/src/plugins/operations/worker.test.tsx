@@ -774,10 +774,40 @@ it('identifies an unavailable topic in the owning account until its next success
   heartbeat = { ...issues, topics: [{ topic_id: 't', reason: 'configuration' }] }
   await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
   expect(screen.getByText(/「主题」暂时无法刷新/).textContent).toContain('主题设置')
+  heartbeat = { ...issues, topics: [{ topic_id: 't', reason: 'busy' }] }
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(screen.getByText(/「主题」暂时无法刷新/).textContent).toContain('数据库正忙')
+  expect(screen.queryByText(/请检查主题设置/)).toBeNull()
   heartbeat = undefined
   await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
   expect(screen.queryByText(/暂时无法刷新/)).toBeNull()
   expect(screen.getByText('执行窗口已连接，等待任务')).toBeTruthy()
+})
+
+it.each([false, true])('clears a temporary poll failure after recovery and preserves manual control (%s)', async manual => {
+  vi.useFakeTimers()
+  const previous = manual ? /网页正在人工接管/ : '执行窗口已连接，等待任务'
+  let busy = false
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') { return catalog }
+
+    if (path === '/workspaces/worker/poll' && busy) { throw new Error('共享运营库暂时繁忙') }
+
+    return { command: null, takeover: { owned: manual, held: manual } }
+  })
+
+  render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await showReadyWorker()
+  expect(screen.getByText(previous)).toBeTruthy()
+  busy = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+  expect(screen.getByText(/共享运营库暂时繁忙/)).toBeTruthy()
+  expect(screen.queryByText(previous)).toBeNull()
+  busy = false
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(screen.queryByText(/共享运营库暂时繁忙/)).toBeNull()
+  expect(screen.getByText(previous)).toBeTruthy()
 })
 
 it('shows an idle connection after a successful heartbeat instead of waiting for a command', async () => {
