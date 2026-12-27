@@ -48,6 +48,7 @@ const outcomes: Record<string, string> = {
   cancelled: '已取消',
   interrupted: '运行中断',
   scope_changed: '授权范围已变化',
+  evidence_changed: '决策依据已变化，保留原计划',
   authentication: '模型认证未通过',
   timeout: '请求超时',
   network: '连接失败',

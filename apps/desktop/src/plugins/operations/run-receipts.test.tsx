@@ -179,3 +179,26 @@ it('在执行回执展示本次选题的依据、候选与复用数量', async (
   expect(section.getByText('复用候选')).toBeTruthy()
   expect(section.getByText('3')).toBeTruthy()
 })
+
+it('决策依据变化后显示停止原因和已发生的请求次数', async () => {
+  const turn = {
+    session: 1,
+    number: 1,
+    phase: null,
+    role: 'decision',
+    lane: 'text',
+    input_chars: 1600,
+    output_fields: null,
+    outcome: 'evidence_changed',
+    usage: { ...usage, requests: 1, followups: 0, pending: 0 },
+    tools: [{ name: 'ops_source_read', calls: 1, issues: 1 }]
+  }
+
+  render(view(async () => ({ ...report, run: { ...selected, state: 'skipped', turns: [turn] } })).ui)
+  fireEvent.click(await screen.findByRole('button', { name: '核对执行与消耗' }))
+  fireEvent.click(await screen.findByText('专用助手会话 · 1 轮'))
+  const rounds = within(screen.getByRole('region', { name: '专用助手回执' }))
+  expect(rounds.getByText('决策依据已变化，保留原计划')).toBeTruthy()
+  expect(rounds.getByText(/核对来源原文 · 调用 1 次，未完成 1 次/)).toBeTruthy()
+  expect(rounds.getByText(/文字调用 1 次/)).toBeTruthy()
+})

@@ -27,6 +27,15 @@ def readings(db, day):
     return result
 
 
+def check_inputs(db, day, metrics, sources, guidance):
+    if guidance:
+        guidance.check(db, day)
+    if readings(db, day) != metrics:
+        raise StageSkipped("经营指标已更新，保留原计划，本轮建议未采用")
+    if sources:
+        sources.check(db)
+
+
 @dataclass(frozen=True)
 class Decision:
     metrics: list
@@ -36,12 +45,7 @@ class Decision:
     guidance: Guidance | None = None
 
     def check(self, db, day):
-        if self.guidance:
-            self.guidance.check(db, day)
-        if readings(db, day) != self.metrics:
-            raise StageSkipped("经营指标已更新，保留原计划，本轮建议未采用")
-        if self.sources:
-            self.sources.check(db)
+        check_inputs(db, day, self.metrics, self.sources, self.guidance)
 
     def save_reviews(self, store, db, day):
         from ..operator_experiments import weekly

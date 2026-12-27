@@ -5,6 +5,10 @@ class StageSkipped(Exception):
     """A stage cannot produce an output under the current conditions."""
 
 
+class DecisionChanged(StageSkipped):
+    """The current plan was preserved because its evidence changed mid-session."""
+
+
 def _comment_summary(receipts):
     skipped = [r["reason"] for r in receipts if isinstance(r, dict) and r.get("state") == "skipped"]
     confirmed = sum(1 for r in receipts if isinstance(r, dict) and r.get("state") == "confirmed" and r.get("evidence"))

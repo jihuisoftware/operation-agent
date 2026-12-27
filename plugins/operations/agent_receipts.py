@@ -7,7 +7,7 @@ import re
 import sqlite3
 
 PHASES = ("writing_outline", "writing_draft", "writing_revision", "writing_shorten")
-OUTCOMES = ("structured", "invalid_output", "invalid_fields", "cancelled", "interrupted", "scope_changed", "authentication",
+OUTCOMES = ("structured", "invalid_output", "invalid_fields", "cancelled", "interrupted", "scope_changed", "evidence_changed", "authentication",
             "timeout", "network", "sleep", "service", "limit", "failed")
 
 
@@ -15,10 +15,13 @@ def _outcome(exc):
     from .analysis_runs import AnalysisCancelled
     from .model_auth import AuthenticationRefused
     from .model_errors import ModelOutputError, ModelServiceUnavailable
+    from .outcomes import DecisionChanged
     from .session_authority import STALE
 
     if isinstance(exc, ModelOutputError):
         return "invalid_output"
+    if isinstance(exc, DecisionChanged):
+        return "evidence_changed"
     if isinstance(exc, AnalysisCancelled):
         return "cancelled"
     if isinstance(exc, AuthenticationRefused):
