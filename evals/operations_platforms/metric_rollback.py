@@ -122,6 +122,17 @@ def seed(store, data):
     data.update(day=day, chosen=chosen, report=report, policy=store.policy()[0])
     point(store, day, "correction", "post-a", 9, 0)
     isolated_strategy(store, data, initial=True)
+    deleted = prior_removal(store)
+    point(deleted, day, "first", "x", 8, 6)
+    point(deleted, day, "second", "y", 8, 3)
+    feedback.review(deleted, day)
+    data["old_removal"] = choose(deleted, one(deleted, "experience"), "remove")
+
+
+def prior_removal(store):
+    from plugins.operations.workspaces import Workspaces
+
+    return Workspaces(store.workspace.root / "pre-deleted").store()
 
 
 def upgrade(store, data):
@@ -129,6 +140,7 @@ def upgrade(store, data):
     from plugins.operations.learning import daily_comparisons
 
     isolated_strategy(store, data, initial=False)
+    enforce(one(prior_removal(store), "experience") == data["old_removal"], "升级更改了用户原有删除决定")
     day = data["day"]
     current = one(store, "experience")
     enforce(current.get("unverified_metric") and not recalled(store, day), "升级后仍采用已更正的日报经验")
@@ -143,9 +155,17 @@ def upgrade(store, data):
 
 
 def rollback(store, data):
+    from plugins.operations import feedback
+
     enforce(one(store, "weekly")["judgment"] != "初期增加", "回退后旧周判断恢复")
     enforce(recalled(store, data["day"]), "已确认的新判断被丢弃")
     point(store, data["day"], "repeat", "post-b", 8, 2)
+    feedback.review(store, data["day"])
+    enforce(one(store, "experience") == data["chosen"], "旧版重复出报改变了原选择")
+    deleted = prior_removal(store)
+    point(deleted, data["day"], "third", "y", 9, 7)
+    feedback.review(deleted, data["day"])
+    enforce(one(deleted, "experience") == data["old_removal"], "升级前已删除的经验被旧版重新创建")
 
 
 def unchanged(store, data):
@@ -179,15 +199,30 @@ def verify(store, data):
         )
 
 
-steps = {f.__name__: f for f in (seed, upgrade, rollback, unchanged, correct_again, verify)}
+def remove(store, data):
+    data["removed"] = choose(store, one(store, "experience"), "remove")
+
+
+def repeat_removed(store, data):
+    from plugins.operations import feedback
+
+    point(store, data["day"], "after-removal", "post-a", 12, 23)
+    feedback.review(store, data["day"])
+    enforce(one(store, "experience") == data["removed"], "已删除的经验因再次出报而恢复")
+
+
+steps = {
+    f.__name__: f for f in (seed, upgrade, rollback, unchanged, correct_again, verify, remove, repeat_removed)
+}
 
 
 def stage(store, operation, data):
-    steps["verify" if operation == "reopen" else operation](store, data)
+    steps[operation](store, data)
     return data
 
 
 if __name__ == "__main__":
+    steps.update(reopen=verify, check_removed=repeat_removed)
     replay(
         __file__,
         "operations-metric-rollback-",
@@ -201,6 +236,9 @@ if __name__ == "__main__":
             "correct_again": "legacy",
             "verify": "active",
             "reopen": "active",
+            "remove": "active",
+            "repeat_removed": "legacy",
+            "check_removed": "active",
         },
         stage,
     )

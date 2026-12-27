@@ -2,6 +2,8 @@
 
 import json
 
+from .comparison_scopes import SCHEMA as COMPARISON_SCOPES
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS experience_terms(
  business TEXT NOT NULL, term TEXT NOT NULL, experience TEXT NOT NULL,
@@ -20,7 +22,7 @@ CREATE TRIGGER IF NOT EXISTS experience_delete AFTER DELETE ON resources WHEN OL
 INSERT OR IGNORE INTO experience_changes SELECT business_id,id FROM resources WHERE kind='experience';
 CREATE INDEX IF NOT EXISTS experience_revisions ON resources(business_id,json_extract(data,'$.id'),json_extract(data,'$.revision') DESC) WHERE kind='experience_version';
 CREATE INDEX IF NOT EXISTS resources_by_date ON resources(business_id,kind,created DESC);
-"""
+""" + COMPARISON_SCOPES
 
 
 def reindex(db, business):

@@ -5,7 +5,7 @@ import json
 
 from .. import feedback, metric_corrections, trial_attribution, trial_rollback
 from ..metric_basis import Readings, basis
-from . import daily_comparisons
+from . import comparison_scopes, daily_comparisons
 
 # The single NULL exists only at installation. Until the first successful
 # transaction we must check all referenced groups, even after an interrupted
@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS metric_review_due AS SELECT CAST(NULL AS TEXT) AS met
 CREATE TRIGGER IF NOT EXISTS metric_review_import AFTER INSERT ON objects WHEN NEW.kind='metric'
 BEGIN
     INSERT INTO metric_review_due VALUES(NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS forget_pending_metric AFTER DELETE ON objects WHEN OLD.kind='metric'
+BEGIN
+    DELETE FROM metric_review_due WHERE metric=OLD.id;
 END;
 """
 
@@ -97,10 +101,13 @@ def _audit(store, db, initial, pending):
 
 
 def reconcile(store, db):
-    if not db.execute("SELECT 1 FROM metric_review_due LIMIT 1").fetchone():
+    removals = comparison_scopes.pending(db, store.scope)
+    if not removals and not db.execute("SELECT 1 FROM metric_review_due LIMIT 1").fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
+    if removals:
+        comparison_scopes.recover_removals(db, store.scope)
     initial = bool(db.execute("SELECT 1 FROM metric_review_due WHERE metric IS NULL").fetchone())
     pending = _imports(db)
     if (initial or pending) and _audit(store, db, initial, pending):

@@ -40,18 +40,22 @@ def _original_basis(db, item, day):
     return None
 
 
+def report_items(report):
+    for item in report.get("suggestions", []):
+        if not isinstance(item, dict) or not item.get("text"):
+            continue
+        evidence = item.get("evidence")
+        if isinstance(evidence, list) and evidence and all(isinstance(r, dict) for r in evidence):
+            yield item
+
+
 def _previous(db, scope, day):
     # Original reports survive edits and deletions. An old tombstone has no
     # statement left and must still suppress re-learning under the new identity.
     previous = set()
     for raw, in db.execute("""SELECT data FROM objects WHERE kind='review'
                             AND json_extract(data,'$.day')=?""", (day,)):
-        for item in json.loads(raw).get("suggestions", []):
-            if not isinstance(item, dict) or not item.get("text"):
-                continue
-            evidence = item.get("evidence")
-            if not isinstance(evidence, list) or not evidence or not all(isinstance(r, dict) for r in evidence):
-                continue
+        for item in report_items(json.loads(raw)):
             if not db.execute("""SELECT 1 FROM directory.resources WHERE business_id=? AND kind='experience'
                     AND id=? AND json_extract(data,'$.topic_id')=?""",
                     (scope["business_id"], _legacy_key(item), scope["id"])).fetchone():
