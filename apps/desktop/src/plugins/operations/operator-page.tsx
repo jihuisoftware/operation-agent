@@ -11,7 +11,9 @@ import { PlanningLimits, type TopicLimits } from './planning-limits'
 import { type Candidate, PlatformCandidates, usePlatformText } from './platform-candidates'
 import { Problem } from './simple-problem'
 import { type TrialDraft, TrialRecord } from './trial-record'
+import { type MeasurementReview, WeeklyMeasurements } from './weekly-measurements'
 interface Overview extends BusinessCard {
+  measurement_reviews?: MeasurementReview[]
   planning_limits?: TopicLimits[]
   objectives?: Direction
   snapshot_version?: string
@@ -354,6 +356,7 @@ export function OperatorPage({
               <BusinessDirection strategy={data.strategy} />
               <WeeklySummary data={data} />
             </details>
+            <WeeklyMeasurements day={day} loadError={loadError} plan={data} />
             <PlanningLimits day={day} topics={data.planning_limits} />
             <PendingMessages plan={data} />
             <fieldset className="space-y-3" disabled={readOnly} id="today-tasks">

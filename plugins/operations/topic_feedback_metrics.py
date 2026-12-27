@@ -18,6 +18,16 @@ def _project(key, sample):
     }
 
 
+def matches_post(article, metric):
+    if metric["day"] < article["day"]:
+        return False
+    post = metric.get("publication_key")
+    if not post:
+        return True
+    note = article["note_id"]
+    return bool(isinstance(note, str) and re.fullmatch("[a-fA-F0-9]{24}", note) and publication_key(note) == post)
+
+
 def readings(db, rows, *, limit=3):
     if not rows:
         return {}
@@ -37,13 +47,8 @@ def readings(db, rows, *, limit=3):
         if not key:
             continue
         article = articles[metric["content_id"]]
-        if metric["day"] < article["day"]:
-            continue
-        if post := metric.get("publication_key"):
-            note = article["note_id"]
-            if not isinstance(note, str) or not re.fullmatch("[a-fA-F0-9]{24}", note) or publication_key(note) != post:
-                continue
-        groups[article["key"]][key].add(metric)
+        if matches_post(article, metric):
+            groups[article["key"]][key].add(metric)
 
     result = {}
     for ref, measures in groups.items():

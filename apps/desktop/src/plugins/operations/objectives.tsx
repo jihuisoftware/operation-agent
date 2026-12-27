@@ -1,6 +1,8 @@
 import { Button, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { type ReviewMetric, ReviewMetricEditor } from './weekly-measurements'
+
 const goals = {
   quarter: '季度方向',
   month: '本月目标',
@@ -9,6 +11,7 @@ const goals = {
   measure: '复盘日期与观察指标',
   stop: '哪些变化意味着要停止试验'
 }
+
 const design = {
   voice: '品牌语气',
   colors: '品牌配色',
@@ -17,9 +20,11 @@ const design = {
   avoid: '避免使用',
   platform_style: '各平台的风格要求'
 }
+
 export interface Direction extends Partial<Record<keyof typeof goals | keyof typeof design, string>> {
   day?: string
   revision: number
+  review_metric?: ReviewMetric | null
 }
 interface Props {
   ctx: PluginContext
@@ -35,8 +40,12 @@ export function Objectives({ ctx, initial, epoch, disabled, refresh }: Props) {
   const [notice, setNotice] = useState('')
   const value = draft ?? initial
   const stale = initial.revision > value.revision
+  const metric = value.review_metric
+  const incomplete = metric && (!metric.name.trim() || !metric.definition.trim() || !Number.isSafeInteger(metric.window_hours) || metric.window_hours < 1)
+
   const save = async () => {
     setBusy(true)
+
     try {
       await ctx.rest('/operator/objectives', { method: 'POST', body: { ...value, epoch } })
       setNotice('经营目标与视觉档案已保存，已开始和已决定的任务保持不变')
@@ -49,6 +58,7 @@ export function Objectives({ ctx, initial, epoch, disabled, refresh }: Props) {
       setBusy(false)
     }
   }
+
   return (
     <details className="space-y-3">
       <summary>经营目标与视觉档案 · {initial.revision ? '版本 ' + initial.revision : '尚未设置'}</summary>
@@ -62,27 +72,30 @@ export function Objectives({ ctx, initial, epoch, disabled, refresh }: Props) {
             <label className="grid gap-1" key={k}>
               {name}
               <Input
-                value={value[k] ?? ''}
                 maxLength={240}
                 onChange={e => setDraft({ ...value, [k]: e.target.value })}
+                value={value[k] ?? ''}
               />
-              {stale && <span>最新内容　{initial[k] || '未设置'}</span>}
+              {stale && <span>最新内容 · {initial[k] || '未设置'}</span>}
             </label>
           )
         )}
+        <ReviewMetricEditor metric={metric} onChange={review_metric => setDraft({ ...value, review_metric })} />
+        {incomplete && <p className="text-xs sm:col-span-2">请填写指标名称、口径和正整数观察时长。</p>}
       </fieldset>
       {stale ? (
         <div role="alert">
           目标已变化，修改仍保留。
-          <Button variant="link" onClick={() => setDraft({ ...value, revision: initial.revision })}>
+          <p>最新复盘指标 · {initial.review_metric ? `${initial.review_metric.name} · ${initial.review_metric.definition} · ${initial.review_metric.window_hours} 小时` : '未启用'}</p>
+          <Button onClick={() => setDraft({ ...value, revision: initial.revision })} variant="link">
             核对后保留我的版本
           </Button>
-          <Button variant="link" onClick={() => setDraft(undefined)}>
+          <Button onClick={() => setDraft(undefined)} variant="link">
             读取最新版
           </Button>
         </div>
       ) : (
-        <Button disabled={!draft || disabled || busy} onClick={() => void save()}>
+        <Button disabled={!draft || disabled || busy || !!incomplete} onClick={() => void save()}>
           保存并确认本期目标
         </Button>
       )}

@@ -30,7 +30,7 @@ def entry_key(store, db, row, version):
     return _binding(store, db, post, version) if post else None
 
 
-def _lower_bound(db, action, post, zone):
+def observation_start(db, action, post, zone):
     # A scheduled action can cross midnight. Its first local permit gives a
     # lower bound, not the publication time. Legacy confirmations may lack it.
     issued = db.execute("""SELECT min(p.consumed) FROM commands c
@@ -55,16 +55,20 @@ def _target(store, db, action):
     note = post["note_id"]
     if note and (not isinstance(note, str) or not re.fullmatch("[a-fA-F0-9]{24}", note)):
         raise DraftConflict("原作品编号不可核对，请先核对发布记录")
-    day, earliest = _lower_bound(db, action, post, policy["timezone"])
+    day, earliest = observation_start(db, action, post, policy["timezone"])
     view = {"key": _binding(store, db, post, version), "day": day, "earliest_time": earliest, "timezone": policy["timezone"],
             "today": local_day(policy), "has_post_id": bool(note)}
     return post, view
 
 
 def catalog(store, action):
+    from .weekly_measurements import preset
+
     with store.connection() as db:
         db.execute("BEGIN")
         post, view = _target(store, db, action)
+        if goal := preset(store, db, post, view["today"]):
+            view["review_metric"] = goal
         view["items"] = readings(db, [post], limit=12).get(post["key"], [])
         return view
 

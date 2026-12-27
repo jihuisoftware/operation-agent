@@ -32,6 +32,24 @@ def read(db, business):
     return json.loads(record[0]) if record else dict(revision=0)
 
 
+def _review_metric(value):
+    from .metric_basis import duration
+
+    fields = ("name", "definition", "unit")
+    if not isinstance(value, dict) or set(value) != {*fields, "weekday", "window_hours"}:
+        raise ValueError("请填写完整的本周复盘指标")
+    if not all(isinstance(value[k], str) and len(value[k]) <= 200 for k in fields):
+        raise ValueError("指标名称、口径和单位每项限 200 字")
+    metric = {k: value[k].strip() for k in fields}
+    if not metric["name"] or not metric["definition"]:
+        raise ValueError("请填写复盘指标名称和统计口径")
+    if type(value["weekday"]) is not int or not 1 <= value["weekday"] <= 7:
+        raise ValueError("请选择本周开始提醒的日期")
+    if type(value["window_hours"]) is not int:
+        raise ValueError("请填写正整数观察时长")
+    return dict(metric, weekday=value["weekday"], window_hours=duration(value["window_hours"]))
+
+
 def revise(store, body):
     day = local_day(store.policy()[1])
     values = {k: body.get(k, "") for k in FIELDS}
@@ -48,6 +66,8 @@ def revise(store, body):
         ):
             raise ValueError("业务或目标已更新，请刷新后核对修改")
         row = {k: v.strip() for k, v in values.items()}
+        if body.get("review_metric") is not None:
+            row["review_metric"] = _review_metric(body["review_metric"])
         row.update(id=KEY, revision=old["revision"] + 1, day=day, created=now_iso())
         save(db, business, "operator_setting", row)
         save(db, business, "direction_history", {**row, "id": str(row["revision"])})
@@ -65,6 +85,7 @@ def effective(row, day):
         fields.append("month")
     if start.isocalendar()[:2] == now.isocalendar()[:2]:
         fields.extend(FIELDS[2:6])
+        fields.append("review_metric")
     return {"revision": row["revision"], **{k: row[k] for k in fields if row.get(k)}}
 
 

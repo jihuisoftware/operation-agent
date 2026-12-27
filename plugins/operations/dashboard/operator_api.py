@@ -26,7 +26,7 @@ def overview(day: str = "", since: str = ""):
     with store.connection() as db:
         goals = read(db, business) if not selected else None
     return {
-        **snapshot(store.workspace, business, selected),
+        **snapshot(store.workspace, business, selected, objectives=goals),
         "snapshot_version": token,
         "objectives": goals,
     }

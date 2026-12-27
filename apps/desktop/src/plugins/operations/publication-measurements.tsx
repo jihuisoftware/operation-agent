@@ -2,6 +2,7 @@ import { Button, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { PostReadings, type Reading } from './publication-readings'
+import type { ReviewMetric } from './weekly-measurements'
 
 interface View {
   key: string
@@ -11,6 +12,7 @@ interface View {
   timezone: string
   has_post_id: boolean
   items: Reading[]
+  review_metric?: ReviewMetric
 }
 
 interface Props {
@@ -60,6 +62,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const path = `/content/publications/${encodeURIComponent(identity)}/metrics`
+  const metric = view?.review_metric
 
   const minimums: Partial<Record<keyof typeof empty, string | number>> = {
     day: view?.day,
@@ -143,7 +146,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
     }
   }
 
-  function reuse(item: Reading) {
+  function reuse(item: Reading | ReviewMetric) {
     if (!view) { return }
     setDraft({ ...empty, day: view.today, name: item.name, definition: item.definition,
       unit: item.unit, window_hours: String(item.window_hours) })
@@ -166,6 +169,10 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
       {busy && <p className="text-xs" role="status">正在核对原作和读数…</p>}
       {view && <>
         <p className="text-xs text-muted-foreground">已绑定本次发布的账号和原稿{view.has_post_id ? '及平台作品编号' : '，未取得平台作品编号，仅按原稿归因'}。最多列出 12 种口径的最近读数。</p>
+        {metric && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>本周指标 · {metric.name} · {metric.definition} · {metric.window_hours} 小时{metric.unit && ' · ' + metric.unit}</span>
+          <Button disabled={busy || uncertain} onClick={() => reuse(metric)} size="sm" type="button" variant="outline">沿用本周口径</Button>
+        </div>}
         <PostReadings metrics={view.items} reuse={busy || uncertain ? undefined : reuse} timezone={view.timezone} />
         <form className="space-y-3" onSubmit={event => { event.preventDefault(); void record(false) }}>
           <fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy || uncertain}>

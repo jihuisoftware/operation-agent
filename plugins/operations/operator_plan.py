@@ -224,7 +224,7 @@ def display_order(task):
     return 5
 
 
-def snapshot(directory, business, day=None, *, card_only=False):
+def snapshot(directory, business, day=None, *, card_only=False, objectives=None):
     from datetime import UTC, datetime
     from .manual import LABELS
     from .operator_results import activity, artifacts, briefing
@@ -233,7 +233,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
     instant = datetime.now(UTC)
     topic_days = {}
     first_topic = None
-    followups, planning_limits = [], []
+    followups, planning_limits, measurement_reviews = [], [], []
     tasks, reports, stops, drafts = [], [], [], []
     for topic in catalog["topics"]:
         if topic["business_id"] != business:
@@ -254,7 +254,9 @@ def snapshot(directory, business, day=None, *, card_only=False):
                 followups.extend(pending_messages(db, store.scope))
                 if not topic["archived"]:
                     from .planning import limits
-                    from . import search_schedule
+                    from . import search_schedule, weekly_measurements
+                    if group := weekly_measurements.review(store, db, policy, date, objectives):
+                        measurement_reviews.append(group)
                     notes = limits.read(store, db).summary()
                     notes.extend(search_schedule.notes(store, db, date))
                     if notes:
@@ -318,6 +320,7 @@ def snapshot(directory, business, day=None, *, card_only=False):
         shared = plan_snapshot(db, business, min(operating_days, default=day))
     if not day:
         shared["planning_limits"] = planning_limits
+        shared["measurement_reviews"] = measurement_reviews
     shared.update(
         briefing=briefing(tasks, reports),
         followups=followups,

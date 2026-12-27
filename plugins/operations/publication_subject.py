@@ -52,21 +52,36 @@ def verified(store, db, row):
     return _project(store, row, account) if account else None
 
 
-def recent(store, db):
-    account = _account(store, db)
-    if not account:
-        return []
-    # Keep the topic agent's publication history window. Older verified posts
-    # are still accessible from the original publication record.
+def _distinct(store, rows, account):
     seen = set()
     result = []
-    for row in db.execute("""SELECT id,day,created,data,state,result,json_extract(data,'$.content.id') AS manuscript
-                            FROM actions
-                            WHERE kind='publish' AND state IN ('published','confirmed')
-                            ORDER BY created DESC,rowid DESC LIMIT 15"""):
+    for row in rows:
         if row["manuscript"] in seen:
             continue
         seen.add(row["manuscript"])
         if post := _project(store, row, account):
             result.append(post)
     return result
+
+
+def recent(store, db):
+    account = _account(store, db)
+    if not account:
+        return []
+    # Keep the topic agent's publication history window, independent of the
+    # weekly business review which needs every eligible post in its own period.
+    rows = db.execute("""SELECT id,day,created,data,state,result,json_extract(data,'$.content.id') AS manuscript
+                        FROM actions WHERE kind='publish' AND state IN ('published','confirmed')
+                        ORDER BY created DESC,rowid DESC LIMIT 15""")
+    return _distinct(store, rows, account)
+
+
+def in_period(store, db, start, end):
+    account = _account(store, db)
+    if not account:
+        return None
+    rows = db.execute("""SELECT id,day,created,data,state,result,json_extract(data,'$.content.id') AS manuscript
+                        FROM actions WHERE kind='publish' AND state IN ('published','confirmed')
+                        AND day BETWEEN ? AND ? AND json_extract(data,'$.account_id')=?
+                        ORDER BY created DESC,rowid DESC""", (start, end, account))
+    return _distinct(store, rows, account)

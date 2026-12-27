@@ -44,6 +44,14 @@ TOPIC = counters(
         ),
     }
 )
+# Existing installations already have the plan_objects_* triggers. Give
+# measurement changes their own names so older writers invalidate a live plan too.
+for verb, source in (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")):
+    TOPIC += f"""
+        CREATE TRIGGER IF NOT EXISTS plan_metric_{verb} AFTER {verb} ON objects
+        WHEN {source}.kind='metric' BEGIN UPDATE plan_revision SET version=version+1 WHERE id=1; END;
+    """
+
 DIRECTORY = counters(
     {
         "resources": (

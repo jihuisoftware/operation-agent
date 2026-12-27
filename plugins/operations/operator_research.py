@@ -47,8 +47,10 @@ def decision_pass(store, policy, day, *, initial):
     admitted = admitted_sources(store, policy, sources, excerpts)
     evidence = [row for row in excerpts if row["id"] in admitted.references]
     from .operating_goals import context as objectives
+    from .weekly_measurements import focus
+    goals = objectives(store, day)
     data = {
-        "objectives":objectives(store,day),
+        "objectives": goals,
         "operating_day": day,
         "planning_limits": access.summary(),
         "business_plan": brief.business(context(store, day), store.scope["id"]),
@@ -61,7 +63,7 @@ def decision_pass(store, policy, day, *, initial):
         "sources": evidence,
         "tasks": tasks,
         "questions": messages,
-        "metrics": brief.measures(metrics, due),
+        "metrics": brief.measures(metrics, due, focus=focus(goals, access.account, day)),
         "reference_passages": [
             {k: r[k] for k in ("id", "section", "title")} for r in evidence
         ],
@@ -115,6 +117,11 @@ def decision_pass(store, policy, day, *, initial):
             }
             for r in due
         ]
+    if goals.get("review_metric"):
+        instruction += (
+            "objectives.review_metric 是本周小红书复盘口径，weekday 为开始提醒的星期（周一到周日为 1 到 7）。"
+            "优先核对此口径的已提供公开读数并说明局限。提醒日不证明作品已满观察时长，缺失不等于零，不得代填或推断转化。"
+        )
     if prior.weekly:
         instruction += "结合 weekly_direction 的建议和调整条件决定本日具体任务，有新证据时修正判断。"
     instruction+="结合 objectives 的季度、月、周目标，说明具体工作对应的目标。每个试验只改变一个变量，遵循指定指标、复盘和停止条件。目标和偏好不能授权外部操作。"

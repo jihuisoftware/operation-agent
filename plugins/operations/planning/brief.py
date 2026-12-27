@@ -1,6 +1,6 @@
 """Trim decision context before calling the model. Keep the full ledgers for review."""
 
-from ..metric_basis import daily
+from ..metric_basis import basis, daily
 from ..model_inputs import pack
 
 
@@ -53,16 +53,22 @@ def business(plan, topic):
     }
 
 
-def measures(metrics, due):
+def measures(metrics, due, *, focus=None):
     required = set()
     for row in due:
         required.update(row.get("trial_subjects", []))
         for group in row.get("comparisons", []):
             required.update(group["observed"] + group["controls"])
-    ranked = sorted(
-        daily(metrics),
-        key=lambda m: m["id"] not in required and str(m["content_id"]) not in required,
-    )
+    def priority(row):
+        # Existing trial evidence retains precedence. Never expand the authorized
+        # set, or count observations outside the selected account and week.
+        if row["id"] in required or str(row["content_id"]) in required:
+            return 0
+        if focus and (row.get("day") or "") >= focus[1] and basis(row) == focus[0]:
+            return 1
+        return 2
+
+    ranked = sorted(daily(metrics), key=priority)
     # The local comparison ledger owns the external identity used for deduplication.
     return pack([{k: v for k, v in row.items() if k != "publication_key"} for row in ranked], 40, 11500)
 
