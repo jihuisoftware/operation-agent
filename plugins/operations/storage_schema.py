@@ -54,12 +54,15 @@ def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
     from .execution.layout_holds import scope_legacy_comments
     from . import trial_attribution, trial_rollback
+    from .learning import metric_recovery
     from .login_history import SCHEMA as LOGIN_HISTORY
     from .collection_failures import remove_failed_sources
     from .business_store import SCHEMA as BUSINESS_SCHEMA
     from .workspace_storage import ready as ownership_ready, initialize as initialize_ownership
     with store.connection() as db:
         schema = SCHEMA + BUSINESS_SCHEMA + trial_attribution.SCHEMA + trial_rollback.SCHEMA + ("" if store.workspace else LOGIN_HISTORY)
+        if store.workspace:
+            schema += metric_recovery.SCHEMA
         complete = ready(db, schema)
         owned = not store.scope or ownership_ready(db, store.scope)
         if not complete:
@@ -76,3 +79,5 @@ def initialize_topic(store):
         scope_legacy_comments(db)
         remove_failed_sources(db)
         trial_attribution.adopt_legacy(store, db)
+        if store.workspace:
+            metric_recovery.reconcile(store, db)

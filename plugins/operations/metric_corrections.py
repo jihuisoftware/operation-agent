@@ -57,8 +57,13 @@ def _retire_trial(db, business, item, replaced):
 
 def retire_advice(store, db, incoming, identity):
     """Run inside the successful metric insert, including operator-reported trials."""
+    if not store.workspace:
+        return
+    # Older clients leave this receipt pending. A failure here also rolls back
+    # the metric, its receipt and any affected advice in the same transaction.
+    db.execute("DELETE FROM metric_review_due WHERE metric=?", (identity,))
     key = basis(incoming)
-    if not key or not incoming.get("day") or not store.workspace:
+    if not key or not incoming.get("day"):
         return
     from .learning.daily_comparisons import invalidate
     invalidate(store, db, incoming["day"], key, identity)
@@ -72,6 +77,31 @@ def retire_advice(store, db, incoming, identity):
     )
     replaced = {ref for ref, raw in originals if _replaces(json.loads(raw), incoming, key)}
     retire_citations(store, db, replaced, rows)
+
+
+def cited_readings(store, db):
+    """Return the original ledger rows, including references beyond the six shown in a week."""
+    ids = {key for _, _, refs in _candidates(db, store.scope, "") for key in refs}
+    if ids:
+        for key, raw in db.execute(
+            "SELECT id,data FROM objects WHERE kind='metric' AND id IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(ids)),),
+        ):
+            yield key, json.loads(raw)
+
+
+def replacements(originals, samples, key):
+    by_content, by_post = {}, {}
+    for ref, row in originals:
+        by_content.setdefault(row["content_id"], set()).add(ref)
+        if post := row.get("publication_key"):
+            by_post.setdefault(post, set()).add(ref)
+    indexed = dict(originals)
+    changed = set()
+    for incoming in samples:
+        refs = by_content.get(incoming["content_id"], set()) | by_post.get(incoming.get("publication_key"), set())
+        changed.update(ref for ref in refs if ref not in changed and _replaces(indexed[ref], incoming, key))
+    return changed
 
 
 def retire_citations(store, db, replaced, rows=None):

@@ -175,6 +175,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [临时业务回归](../../tests/plugins/test_operations_daily_experience.py)核对重复导入、跨时区的同一时刻、不同主题下的相同编号、人工批次和旧版经验。较早的采样、不同账号和私有数据不替换原经验。补录改变可比样本后，原日报可查，旧经验和缓存的经营策略停止参与计划。再次补录后，前次预览不能提交。原任务与权限保持不变。
 
+[旧版补录后的恢复](../../tests/plugins/test_operations_metric_recovery.py)核对同一批重复补录、不同主题同编号、并发打开、事务中断重试，以及连续三期中各期更正对改排和周判断的影响。[新旧插件交替演练](../../evals/operations_platforms/metric_rollback.py)用两个临时资料库验证初次升级、人工核对、回退、重复导入、再次补录和重启。第二个库只有经营重点缓存，没有日报经验。两次升级均不恢复旧建议，原日报和规则保留。只覆盖本地源插件，未安装历史桌面包。
+
 [桌面核对](../../apps/desktop/src/plugins/operations/metric-windows.test.tsx)覆盖零值、冲突后样本不足和明确接受新比较。接受后回到观察中，须另行采纳。未验证真实平台转化或付费模型效果。
 
 ## 单日经验试验

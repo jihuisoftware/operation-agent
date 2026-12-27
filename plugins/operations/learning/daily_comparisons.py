@@ -83,15 +83,27 @@ def remember(store, db, day, suggestions, groups, complete):
                    (scope["business_id"], "experience", identity, encoded(row), row["created"]))
 
 
-def _affected(store, db, day, key):
+def observations(store, db, day=None):
+    from .observations import repair
+
     scope = store.scope
     for raw, in db.execute("""SELECT data FROM directory.resources WHERE business_id=? AND kind='experience'
             AND json_extract(data,'$.topic_id')=? AND json_extract(data,'$.category')='内容实验'
+            AND json_extract(data,'$.status') IN ('observing','adopted')
             AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
-            AND json_extract(data,'$.evidence[0].day')=?""", (scope["business_id"], scope["id"], day)):
+            AND json_extract(data,'$.evidence[0].content_id') IS NOT NULL
+            AND (? IS NULL OR coalesce(json_extract(data,'$.evidence[0].day'),?)=?)""",
+            (scope["business_id"], scope["id"], day, day, day)):
         row = json.loads(raw)
-        if basis(row["evidence"][0]) == key:
-            yield row
+        evidence = row["evidence"]
+        if not basis(evidence[0]):
+            evidence = repair(db, row)
+            if not evidence:
+                continue
+            row["evidence"] = evidence
+        first = evidence[0]
+        if first.get("day") and (day is None or first["day"] == day):
+            yield (first["day"], basis(first)), row
 
 
 def _in_strategy_window(db, day):
@@ -107,7 +119,7 @@ def invalidate(store, db, day, key, identity):
     from ..feedback import samples
     from ..trial_attribution import advance_generation
 
-    records = list(_affected(store, db, day, key))
+    records = [row for group, row in observations(store, db, day) if group == (day, key)]
     if not records and not _in_strategy_window(db, day):
         return
     before, group = Readings(), Readings()
@@ -121,6 +133,12 @@ def invalidate(store, db, day, key, identity):
     # Fence a coordinator that read the old snapshot, even if the lesson
     # was already suspended by an earlier correction.
     advance_generation(db, store.scope["business_id"])
+    suspend_changed(store, db, records, group)
+
+
+def suspend_changed(store, db, records, group):
+    changed = False
+    signature = _signature(group)
     for row in records:
         original = row.get("daily_comparison")
         if original:
@@ -131,6 +149,8 @@ def invalidate(store, db, day, key, identity):
         row.update(unverified_metric=True, guidance="observe", revision=row["revision"]+1,
                    metric_change="同一采样时刻的读数冲突" if group.conflicts else "原观察日的可比读数已更新")
         operator_memory.save(db, store.scope["business_id"], "experience", row)
+        changed = True
+    return changed
 
 
 def _legacy_changed(db, group, row):
