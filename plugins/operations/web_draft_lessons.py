@@ -19,7 +19,7 @@ WHEN NEW.archived=3 BEGIN
 END;
 """
 PATHS = ("/drafts/new", "/draft/new", "/articles/new", "/posts/new")
-LIBRARY = LessonLibrary("draft-library", "pause_draft", "erase_draft", "草稿规则或当前账号已变化，请重新查看")
+LIBRARY = LessonLibrary("draft-library", "pause_draft", "erase_draft", "restore_draft", "草稿规则或当前账号已变化，请重新查看")
 
 
 def _route(rule):

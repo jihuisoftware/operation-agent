@@ -21,7 +21,7 @@ import { fieldCount, fieldLimit } from './draft-length'
 import { comparePublicPage, inspectPublicPage, type PublicAction, type PublicChoice, PublicDecision } from './draft-public'
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
-import { type Edit, LessonLibrary } from './lesson-library'
+import { type Edit, LessonLibrary, managementNotice } from './lesson-library'
 import { current } from './surface'
 
 interface Props {
@@ -371,6 +371,7 @@ interface LessonAccess {
   draft_semantic?: number
   draft_locate?: number
   draft_library?: number
+  lesson_versions?: number
   draft_history?: number
   draft_public?: number
   draft_paths?: number
@@ -579,14 +580,15 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
     const result = await loadDraftCatalog({
       ...context,
-      canManage: lease.draft_library === 1
+      canManage: lease.draft_library === 1,
+      canRestore: lease.lesson_versions === 1
     }, lease.draft_history === 1, action, library)
 
     check()
     setLibrary(result)
 
     if (action !== 'library' && 'row' in action) {
-      setNotice(action.action === 'pause' ? '已停用草稿规则。' : '已删除草稿规则。')
+      setNotice(managementNotice(action, '草稿规则'))
     }
   }
 

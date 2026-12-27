@@ -10,6 +10,7 @@ const origin = 'https://draft.invalid'
 const url = origin + '/talk/updates'
 const heading = process.argv.includes('--heading')
 const channels = process.argv.includes('--channels')
+const versions = process.argv.includes('--versions')
 const checking = process.argv.includes('--check-reply')
 
 function notificationPage() {
@@ -81,6 +82,10 @@ try {
     if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
     calls.push(body?.action || route)
     return api(route, body).then(result=>{
+      if (versions && route === '/worker/web-check') assert.equal(result.lesson_versions, 1)
+      if (['library', 'restore_list'].includes(body?.action)) {
+        assert.doesNotMatch(JSON.stringify([body, result]), /path_digest|demo-author|c-10|春茶|秋天|话题|draft\.invalid/)
+      }
       if(result.ticket)secrets.push(result.ticket)
       return result
     })
@@ -215,9 +220,12 @@ try {
   await inspect()
   await click('确认列表变化并冻结')
   await click('用本页重新示范')
-  await click('回退列表规则')
-  await click('恢复并重新验证')
-  await expect(panel.getByText(/版本 3/)).toContainText('已验证 0/2 次')
+  await expect(panel.getByRole('button', { name:'回退列表规则' })).toBeVisible()
+  if (!versions) {
+    await click('回退列表规则')
+    await click('恢复并重新验证')
+    await expect(panel.getByText(/版本 3/)).toContainText('已验证 0/2 次')
+  }
   await expect(panel.getByText('预览本页评论')).toHaveCount(0)
   const channel = (channels ? '文章 · ' : '') + (heading ? '评论与回复' : '收到的评论')
   const reads = await seen()
@@ -231,6 +239,18 @@ try {
   await click('接管并管理栏目')
   const library = panel.getByRole('region', { name: '已学评论栏目' })
   await expect(library).toContainText(channel)
+  if (versions) {
+    const deliveries = received()
+    await expect(library).toContainText('已验证的历史版式')
+    await library.getByText(/已验证的历史版式/).click()
+    await click('回退' + channel + '到版本 1')
+    await click('确认回退规则')
+    await expect(library).toContainText('版本 3 · 已验证 0/2 次')
+    assert.equal(calls.filter(x => x === 'restore_list').length, 1)
+    assert.equal(await seen(), reads)
+    assert.equal(received(), deliveries)
+    console.log('Missing list: restored an unverified candidate without reading or receiving messages.')
+  }
   await click('停用' + channel)
   await click('取消')
   assert.equal(calls.includes('pause_list'), false)

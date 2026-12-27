@@ -38,26 +38,21 @@ def scope_for(store, db, body, task):
                  revision(db, "manual_login", key[1] + ":" + key[2]), selection[0] if selection else None]
 
 
-def _replace(state, rule, sample):
-    previous = state.get("rule") if state.get("passes") == 2 else state.get("previous")
-    result = dict(rule=rule, passes=0, version=state.get("version", 0) + 1, samples=[sample])
-    if previous and previous != rule:
-        result["previous"] = previous
-    return result
-
-
 def change(state, body, *, verified=None):
+    from .policy import now_iso
+    from .web_lesson_versions import replacement
+
     action, rule, sample = body["action"], body["rule"], body["sample"]
     if action == "adopt":
         if "rule" in state and not state.get("blocked"):
             raise ValueError("已有学习规则，请先验证或确认变化并冻结")
-        return _replace(state, rule, sample)
+        return replacement(state, rule, sample)
     if "rule" not in state:
         raise ValueError(STALE)
     if action == "forget":
         return {}
     if action == "restore" and state.get("previous"):
-        return _replace(state, state["previous"], sample)
+        return replacement(state, state["previous"], sample)
     if action != "verify" or state.get("blocked"):
         raise ValueError(STALE)
     if state["rule"] != rule:
@@ -67,6 +62,8 @@ def change(state, body, *, verified=None):
     result = {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
     if verified:
         verified(result, body)
+    if result["passes"] == 2:
+        result["verified_at"] = now_iso()
     return result
 
 

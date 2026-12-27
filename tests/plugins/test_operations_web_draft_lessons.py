@@ -51,7 +51,8 @@ def held_lesson(tmp_path, monkeypatch, endpoint, shape, **modules):
                         principal=web_automation.digest(login["account_id"]), generation=generation)
             if prior:
                 body.update(review=prior["review"], issued=prior["issued"])
-            if rule is None and action in ("entries", "library", "pause_list", "erase_list", "pause_draft", "erase_draft", "history"):
+            if rule is None and action in ("entries", "library", "pause_list", "erase_list", "restore_list",
+                                           "pause_draft", "erase_draft", "restore_draft", "history"):
                 body.pop("rule")
             response = client.post(path, params=scope, json={**body, **extra})
             assert response.status_code == code, response.text

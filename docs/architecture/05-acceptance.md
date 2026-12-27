@@ -254,6 +254,11 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [引用历史迁移](../../tests/plugins/test_operations_portable_citations.py)在两个独立配置中连续恢复，核对原引用及补读后的正文。历史未带走无关记录、旧提取内容或私有旧版。配图重新授权后才能更新引用。移除历史、修改当前正文或降低格式号，即使重算外层摘要也会被拒绝。[旧插件回退](../../evals/operations_platforms/citation-rollback.py)在独立进程用 `01ae8f3316` 恢复普通备份并拒绝格式 7。未在第二台实体电脑验证。
 
+## 原编辑页或列表不可用时回退版式
+
+- [后台验证](../../tests/plugins/test_operations_web_lesson_versions.py)覆盖跳过中间版本、历史上限、账号与栏目隔离、过期或重放、旧记录无编号、停用和删除。[桌面验证](../../apps/desktop/src/plugins/operations/web-automation/lesson-versions.test.tsx)检查目标版本、账号切换、结果不明时不重试和错误回执。
+- [离线浏览器演练](../../evals/operations_platforms/README.md#从普通页面回退草稿与评论版式)从同站首页恢复规则。草稿重新验证两次，评论回退时没有读取正文或增加收件。[旧插件交替读写](../../evals/operations_platforms/lesson_versions_rollback.py)核对回退后没有沿用验证进度、旧版删除后不复活。真实网站、账号和平台改版未验。
+
 ## 自定义网站的评论通知教学
 
 - [独立管理](../../tests/plugins/test_operations_web_notification_library.py)覆盖原列表不可用、取消接收后撤销、旧版规则、错用其他栏目的确认、删除后重放、身份切回、失去接管和收件保留。[桌面用例](../../apps/desktop/src/plugins/operations/web-automation/notification-library.test.tsx)验证窗口切换、回执丢失后只重读，以及旧后台不检查网页。

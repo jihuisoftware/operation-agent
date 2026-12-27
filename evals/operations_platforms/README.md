@@ -489,6 +489,19 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notificati
 
 前四组在原收件后把另一条改成相同文字，调换列表顺序。检查遮挡时零正文读取、原编号独立描边、改文后边框消失、文字不符时不复制和恢复原文后再次核对。脚本核实网页没有收到后台凭据或回复文本。最后一组使用本地提交 `12ee023c27` 与当前插件交替处理同一份记录，验证旧收件不会被新规则重新归属、旧版可以本地查看草稿，接手和办结会使旧引用失效。
 
+## 从普通页面回退草稿与评论版式
+
+准备项目测试环境、桌面依赖、本机 Chrome 和本地提交 `30b0e90e2a`。在已激活的仓库根目录运行
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_web_lesson_versions.py
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --versions
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/notification-lesson.mjs --channels --versions
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/lesson_versions_rollback.py
+```
+
+两组 Chrome 演练使用拦截网络的合成站点。示范第二种版式后移除原编辑页或列表，从普通页选回第一版，检查新版本的验证进度为 0/2。草稿回到两个新页面验证后不重复填写。评论规则回退不增加正文读取或收件。最后一组用新旧插件交替打开同一临时业务目录，检查未保存版本号的历史、待验证状态、重新验证和旧版删除后的清理。
+
 ## 手动网站评论通知教学
 
 准备项目测试环境、桌面依赖和本机 Chrome，在已激活的仓库根目录运行

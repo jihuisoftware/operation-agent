@@ -10,7 +10,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
-import { type Edit, LessonLibrary, type Library, manage } from './lesson-library'
+import { type Edit, LessonLibrary, type Library, manage, managementNotice } from './lesson-library'
 import { readList } from './notification-list'
 import { channelName } from './notification-regions'
 import {
@@ -318,7 +318,7 @@ export function NotificationLesson(props: LessonProps) {
         setLibrary(result)
 
         if (typeof action === 'object') {
-          setNotice(action.action === 'pause' ? '已停用该栏目规则。' : '已删除该栏目规则。')
+          setNotice(managementNotice(action, '该栏目规则'))
         }
       } else if (prior) {
         await apply(action, prior, session)

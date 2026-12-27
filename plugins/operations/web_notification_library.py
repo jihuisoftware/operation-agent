@@ -6,7 +6,7 @@ from . import web_lessons, web_notification_sections as sections
 from .web_lesson_library import LessonLibrary
 
 RULES = LessonLibrary(
-    "notification-library", "pause_list", "erase_list", "栏目或当前账号已变化，请重新查看已学栏目"
+    "notification-library", "pause_list", "erase_list", "restore_list", "栏目或当前账号已变化，请重新查看已学栏目"
 )
 
 
@@ -30,11 +30,21 @@ def _saved(db, key):
     }
 
 
+def _restricted(db, key, states):
+    # Never revive the single-list protocol over scoped sections, or replace
+    # one section while another client still owns an active single-list lesson.
+    if "legacy" not in states or not db.execute(
+        "SELECT 1 FROM directory.web_notification_sections WHERE " + web_lessons.KEY, key
+    ).fetchone():
+        return ()
+    return ("legacy",) if states["legacy"].get("blocked") else tuple(states)
+
+
 def handle(db, key, body, stamp, now):
     states = _saved(db, key)
     if body["action"] != "library":
-        replacement = RULES.change(body, stamp, states, now)
+        replacement = RULES.change(body, stamp, states, now, restricted=_restricted(db, key, states))
         rule = states[body["channel"]]["rule"]
         sections.save(db, key, rule, replacement, None)
         states = _saved(db, key)
-    return RULES.catalog(body, stamp, states, now)
+    return RULES.catalog(body, stamp, states, now, restricted=_restricted(db, key, states))

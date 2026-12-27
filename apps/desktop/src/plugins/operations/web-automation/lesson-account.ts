@@ -114,7 +114,9 @@ export async function operator(guest: Guest, origin: string, site: string) {
 
   const principal = await digest(page.actor)
   const sample = await digest([site, principal, page.documentTime, url.pathname])
+  // Verification identifies a document independently of its current SPA path.
+  const document = await digest([site, principal, page.documentTime])
   current(guest, url.href)
 
-  return { actor: page.actor, sample, principal }
+  return { actor: page.actor, sample, principal, document }
 }

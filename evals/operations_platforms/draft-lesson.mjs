@@ -21,6 +21,8 @@ const heading = linked
 const learned = process.argv.includes('--learn-path')
 const training = process.argv.includes('--training')
 const manageOnly = process.argv.includes('--library')
+const versions = process.argv.includes('--versions')
+assert.ok(!versions || !manageOnly)
 const drift = process.argv.find(arg => arg.startsWith('--drift='))?.slice(8)
 assert.ok(!drift || ['reset', 'replace', 'account', 'captcha'].includes(drift) || (linked && drift === 'caption'))
 const outcome = drift ? 'uncertain' : 'filled'
@@ -117,7 +119,8 @@ try {
     if (body?.rule?.title === 'semantic') assert.match(body.rule.field_digest, /^[a-f0-9]{64}$/)
     calls.push(body?.action ?? route)
     const result = await service.send({ draftLesson: route, body })
-    if (['library', 'pause_draft', 'erase_draft'].includes(body?.action)) {
+    if (versions && route === '/worker/web-check') assert.equal(result.lesson_versions, 1)
+    if (['library', 'pause_draft', 'erase_draft', 'restore_draft'].includes(body?.action)) {
       assert.doesNotMatch(JSON.stringify([body, result]), /demo-author|draft\.invalid|story-pad|茶🍵|path_digest|field_digest|ticket|option/)
       if (body.action === 'erase_draft') throw Error('Simulated loss after the service committed')
     }
@@ -440,9 +443,36 @@ try {
     await open('/posts/new')
     await click('确认变化并冻结')
     await click('保存为新版本')
-    await click('回退字段规则')
-    await click('恢复并重新验证')
-    await expect(panel.getByText(/版本 3.*已验证 0\/2 次/)).toBeVisible()
+    if (versions) {
+      await expect(panel.getByRole('button', { name: '回退字段规则' })).toBeVisible()
+      await open('/')
+      await guest.evaluate(() => document.querySelector('#new').remove())
+      await click('接管并管理草稿规则')
+      const rules = panel.getByRole('region', { name: '已学草稿规则' })
+      await expect(rules).toContainText('已验证的历史版式')
+      await rules.getByText(/已验证的历史版式/).click()
+      await click('回退草稿字段到版本 1')
+      await click('取消')
+      assert(!calls.includes('restore_draft'))
+      await click('回退草稿字段到版本 1')
+      await click('确认回退规则')
+      await expect(panel.getByText(/版本 3 · 已验证 0\/2 次/)).toBeVisible()
+      await clean()
+      for (let pass = 1; pass <= 2; pass++) {
+        await open(draftPath)
+        await click('验证当前空白页')
+        await expect(panel.getByText('已验证 ' + pass + '/2 次', { exact: false })).toBeVisible()
+        const target = await service.send({draftLesson:'trainingTarget'})
+        assert.equal(target.verified, pass === 2)
+        await clean()
+      }
+      assert.equal(transfers, 1)
+      console.log('Missing editor: recovered version 1 from the library, revalidated twice, no extra transfer.')
+    } else {
+      await click('回退字段规则')
+      await click('恢复并重新验证')
+      await expect(panel.getByText(/版本 3.*已验证 0\/2 次/)).toBeVisible()
+    }
     await clean()
     await guest.evaluate(() => {
       document.querySelector('textarea').value = 'private-input'
@@ -457,8 +487,9 @@ try {
   await click('结束接管')
   await expect.poll(() => panel.evaluate(() => window.finished)).toBe(true)
   assert.deepEqual(
-    calls.filter(x => ['adopt', 'verify', 'restore'].includes(x)),
-    ['adopt', 'verify', 'verify', ...(manageOnly ? [] : ['verify', 'adopt', 'restore'])]
+    calls.filter(x => ['adopt', 'verify', 'restore', 'restore_draft'].includes(x)),
+    ['adopt', 'verify', 'verify', ...(manageOnly ? [] : ['verify', 'adopt']),
+      ...(versions ? ['restore_draft', 'verify', 'verify'] : manageOnly ? [] : ['restore'])]
   )
   assert.deepEqual(requests, [
     'https://panel.invalid/',
@@ -467,7 +498,8 @@ try {
     ...(training ? ['https://panel.invalid/'] : []),
     origin + draftPath,
     origin + '/',
-    ...(manageOnly ? [] : [origin + '/posts/new'])
+    ...(manageOnly ? [] : [origin + '/posts/new']),
+    ...(versions ? [origin + '/', origin + draftPath, origin + draftPath] : [])
   ])
   await observation.verify(service, site)
   if (manageOnly) {
