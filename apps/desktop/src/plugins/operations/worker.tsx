@@ -217,7 +217,7 @@ function Worker({
         publication_notices?: { id: number | string; platform: string; action_id: string; label?: string; scope?: OperationScope }[]
       }>('/worker/poll', {
         worker, read_protocol: 2, write_protocol: 1, web_protocol: 1, operator_notices: true, carryover_notices: true,
-        carryover_inbox: true, carryover_drafts: true, notice_ack: acknowledged,
+        carryover_inbox: true, carryover_drafts: true, carryover_evidence: true, notice_ack: acknowledged,
         busy: !allowed || running || manual.current || loginBusy(scope),
         takeover: manual.current,
         ...(!allowed || power.probeOnly ? { wake_only: true } : {})

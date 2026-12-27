@@ -4,11 +4,12 @@ import re
 import time
 from uuid import uuid4
 
-from . import web_draft_checks, web_draft_history, web_draft_lookup, web_draft_reviews, web_draft_transfer, web_lessons
+from . import web_draft_checks, web_draft_discrepancies, web_draft_evidence, web_draft_history, web_draft_lookup
+from . import web_draft_reviews, web_draft_transfer, web_lessons
 from .web_lesson_library import LessonLibrary
 from .web_lessons import FIELDS, STALE
 
-SCHEMA = web_draft_transfer.SCHEMA + web_draft_checks.SCHEMA + web_draft_reviews.SCHEMA + """
+SCHEMA = web_draft_transfer.SCHEMA + web_draft_checks.SCHEMA + web_draft_evidence.SCHEMA + web_draft_reviews.SCHEMA + """
 CREATE TABLE IF NOT EXISTS web_draft_lessons(
     topic TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
     account TEXT NOT NULL, site TEXT NOT NULL, principal TEXT NOT NULL, data TEXT NOT NULL,
@@ -52,6 +53,8 @@ def _keys(action):
 
 def _validate(body):
     action = body.get("action")
+    if action in web_draft_discrepancies.ACTIONS:
+        return web_draft_discrepancies.validate(body)
     if action in ("history", "review_fill"):
         return web_draft_history.validate(body)
     if action in LIBRARY.actions:
@@ -133,8 +136,11 @@ def handle(store, body):
         return web_draft_public.handle(store, body)
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN" if body["action"] in ("entries", "locate", "library", "history", "lookup") else "BEGIN IMMEDIATE")
+        readonly = body["action"] in ("entries", "locate", "library", "history", "lookup", "discrepancies")
+        db.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "fields")
+        if body["action"] in web_draft_discrepancies.ACTIONS:
+            return web_draft_discrepancies.handle(db, key, body, stamp)
         if body["action"] in ("history", "review_fill"):
             return web_draft_history.read(db, key, body, stamp)
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_lessons.KEY, key).fetchone()

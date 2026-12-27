@@ -295,6 +295,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 - [业务迁移回归](../../tests/plugins/test_operations_web_draft_lessons.py)覆盖已读回与未收到回执两种尝试，分别连续两次导出恢复。相同站点和身份下同文仍拦截，其他站点保持独立。归档未带走登录账号、预览票据、原尝试编号或教学记录。移除防重条目后即使重算外层清单摘要也拒绝恢复。仅在本机隔离目录验证。
 - [填写记录核对](../../tests/plugins/test_operations_web_draft_checks.py)先丢弃填写回执，再用已验证的前台搜索和正文规则读取合成公开文章。核对重复消费、同网址改文、多地址同文、署名变化、早于填写的时间、换账号与跨主题隔离。核对后原尝试仍为结果未确认，未添加素材、行动或发布回执。[离线浏览器](../../evals/operations_platforms/draft-observation.mjs)使用同一临时业务，独立提供公开页，不证明第三方发布成功。
 - [直接核对](../../tests/plugins/test_operations_web_draft_public.py)在最近搜索不包含目标作品时，覆盖停用规则、地址撤回、采集关闭、换账号和一次性许可到期。[桌面测试](../../apps/desktop/src/plugins/operations/web-automation/draft-public.test.tsx)核对切页、取消、敏感控件、署名不符和回执丢失。[离线 Chrome](../../evals/operations_platforms/draft-direct.mjs)验证普通稿、训练稿及原编辑页清空后仍能独立比对。合成公开页只由演练提供，未证实实际网站收录。[四进程演练](../../evals/operations_platforms/draft_public_rollback.py)覆盖旧版填写、新版核对、回退后查看结果及接管变化后不可重用许可。
+- [逐地址核对](../../tests/plugins/test_operations_web_draft_evidence.py)覆盖两个网址命中后原页改文、署名变动后继续核对、同一改文去重、连续改文、跨日归集、翻页变动和空闲轮询。[桌面测试](../../apps/desktop/src/plugins/operations/carryover-drafts.test.tsx)核对撤销、换号、丢回执和旧后台。[离线 Chrome](../../evals/operations_platforms/draft-direct.mjs)核实三个公开地址、同一改文再次检查、取消确认、撤销和没有重复传送。历史观察来自用户主动核对，未验证真实发布或平台收录。
+- [新旧插件交替演练](../../evals/operations_platforms/draft_evidence_rollback.py)检查旧版摘要接入、旧版再次比对、冲突失效、再次升级后保留结论和重启。业务迁移仅保留同文防重，清除临时主题后原站内证据随归属记录删除。
 
 ## 失联窗口在提交前结束准备
 

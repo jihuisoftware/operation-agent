@@ -7,6 +7,7 @@ import { $workspaces, type OperationScope, ownerKey } from './workspace-state'
 export interface DraftCounts {
   total: number
   oldest_day: string
+  differences?: number
 }
 
 interface Site extends DraftCounts {
@@ -18,6 +19,13 @@ export interface DraftBacklog extends DraftCounts {
   sites: Site[]
 }
 
+function validSite(row: Site, day: string) {
+  return row && /^manual-[0-9a-f]{32}$/.test(row.site) &&
+    typeof row.name === 'string' && row.name.length > 0 && row.name.length <= 128 &&
+    Number.isSafeInteger(row.total) && row.total > 0 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(row.oldest_day) && row.oldest_day < day
+}
+
 export function validDrafts(data: DraftBacklog | undefined, day: string) {
   if (data === undefined) {return true}
 
@@ -25,23 +33,23 @@ export function validDrafts(data: DraftBacklog | undefined, day: string) {
 
   const ids = new Set<string>()
   let total = 0
+  let differences = 0
   let oldest = day
 
   for (const row of data.sites) {
-    if (!row || !/^manual-[0-9a-f]{32}$/.test(row.site) || ids.has(row.site) ||
-      typeof row.name !== 'string' || !row.name || row.name.length > 128 ||
-      !Number.isSafeInteger(row.total) || row.total < 1 ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(row.oldest_day) || row.oldest_day >= day) {
-      return false
-    }
+    if (!validSite(row, day) || ids.has(row.site)) {return false}
 
     ids.add(row.site)
     total += row.total
+    const count = row.differences ?? 0
+
+    if (!Number.isSafeInteger(count) || count < 0 || count > row.total) {return false}
+    differences += count
 
     if (oldest > row.oldest_day) {oldest = row.oldest_day}
   }
 
-  return data.total === total && data.oldest_day === oldest
+  return data.total === total && data.oldest_day === oldest && (data.differences ?? 0) === differences
 }
 
 function OpenSite({ row, scope }: { row: Site; scope: OperationScope }) {
@@ -79,11 +87,14 @@ export function CarryoverDrafts({ drafts, scope }: { drafts: DraftBacklog; scope
       <h3 className="font-semibold">网页草稿（{drafts.total}）</h3>
       <p className="text-muted-foreground">
         仅显示近期核对过登录账号的站点。请先查看草稿箱和公开作品，再到「接管并管理草稿规则 → 查看填写记录」登记核对。不要重复填写。
+        {!!drafts.differences && '公开页变化请到「查看公开页差异」逐条核实。同一次填写仅计一条。'}
       </p>
       <ol className="space-y-2">
         {drafts.sites.map(row => (
           <li className="flex flex-wrap items-center gap-2" key={row.site}>
-            <span className="break-all">{row.name} · {row.total} 条 · 最早 {row.oldest_day}</span>
+            <span className="break-all">
+              {row.name} · {row.total} 条{row.differences ? '（含公开页差异 ' + row.differences + ' 条）' : ''} · 最早 {row.oldest_day}
+            </span>
             <OpenSite row={row} scope={scope} />
           </li>
         ))}

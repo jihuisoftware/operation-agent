@@ -39,7 +39,7 @@ def client(store, data, *, current=False):
     return call
 
 
-def seed(store, data):
+def seed(store, data, *, current=False):
     from plugins.operations import login_status, readiness
 
     _, _, scope = learn(store, "")
@@ -55,7 +55,7 @@ def seed(store, data):
         store, dict(worker=WORKER, platform=data["site"], state="logged_in", account_id=AUTHOR)
     )
     readiness.takeover(store, WORKER, True)
-    call = client(store, data)
+    call = client(store, data, current=current)
     call("adopt", OLD, prior=call("inspect", OLD))
     chosen = compare(call, OLD, 2)
     args = dict(option=chosen["drafts"][0]["option"], limits={"title": -1, "body": -1})

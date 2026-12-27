@@ -15,7 +15,8 @@ PENDING = f"""state IN ('submitted','unknown') AND day < ?
     AND {SOURCES["unverified"][1]}"""
 
 
-def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None, include_drafts=True, detail=False):
+def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None,
+            include_drafts=carryover_drafts.EVIDENCE_PROTOCOL, detail=False):
     count, publications, oldest = db.execute(
         f"SELECT count(*),count(*) FILTER (WHERE kind='publish'),min(day) FROM actions WHERE {PENDING}",
         (day,),
@@ -27,7 +28,7 @@ def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None, in
     )
     if include_inbox and (inbox := carryover_inbox.backlog(store, db, policy, day, inbox_before)):
         result["inbox"] = inbox
-    if include_drafts and (drafts := carryover_drafts.backlog(store, db, policy, day, detail=detail)):
+    if include_drafts and (drafts := carryover_drafts.backlog(store, db, policy, day, detail=detail, version=include_drafts)):
         result["drafts"] = drafts
     return result
 

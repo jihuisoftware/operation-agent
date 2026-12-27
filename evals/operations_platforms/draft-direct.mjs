@@ -4,6 +4,7 @@ import { expect } from '@playwright/test'
 
 export async function verifyOpenedArticle({ guest, origin, panel, click, calls, outcome }) {
   const requests = []
+  const start = calls.length
   guest.on('request', request => requests.push(request.url()))
   const open = async pathname => {
     await guest.goto(origin + pathname)
@@ -48,7 +49,9 @@ export async function verifyOpenedArticle({ guest, origin, panel, click, calls, 
   await guest.evaluate(() => {document.querySelector('[rel=author]').href='/profile/demo-author'})
   await identify()
   await confirm()
-  await expect(panel.getByRole('status')).toContainText('标题、正文、署名均一致')
+  // The preceding search found the original article before its byline changed.
+  // A second matching address already requires review.
+  await expect(panel.getByRole('status')).toContainText('多个公开地址')
   await checkReads(['H1','P'])
   await open('/post/copy-28')
   await identify()
@@ -62,9 +65,45 @@ export async function verifyOpenedArticle({ guest, origin, panel, click, calls, 
   const history = panel.getByRole('region', {name:'本站填写记录'})
   await expect(history).toContainText('多个公开地址')
   await expect(history).toContainText(outcome === 'uncertain' ? '填写未确认 1 条' : '填写未确认 0 条')
+  await guest.evaluate(() => {
+    document.querySelector('article p').textContent = '同一地址上的公开文章有了新的内容。冲泡前先温壶，水温和研磨粗细要分开记录。'
+  })
+  await identify()
+  await confirm()
+  await expect(panel.getByRole('status')).toContainText('原公开地址的标题或正文已变化')
+  await checkReads(['H1', 'P'])
+  await identify()
+  await confirm()
+  await expect(panel.getByRole('status')).toContainText('原公开地址的标题或正文已变化')
+  await checkReads(['H1', 'P', 'H1', 'P'])
+  await click('接管并管理草稿规则')
+  await click('查看公开页差异')
+  const differences = panel.getByRole('region', { name: '本站公开页差异' })
+  await expect(differences).toContainText('公开页差异 4 条，待核对 4 条')
+  await expect(differences).not.toContainText(/茶🍵|冲泡前先温壶|post\/|draft\.invalid/)
+  const first = differences.getByRole('listitem').first()
+  await expect(first).toContainText('地址 1')
+  await expect(first).toContainText('标题或正文已变化')
+  await first.getByRole('button', { name: '标记差异已核对' }).click()
+  await click('取消')
+  assert.ok(!calls.slice(start).includes('review_discrepancy'))
+  await first.getByRole('button', { name: '标记差异已核对' }).click()
+  await click('确认已核对差异')
+  await expect(differences).toContainText('待核对 3 条')
+  await click('查看全部差异')
+  await click('撤销差异核对')
+  await click('确认撤销差异核对')
+  await expect(differences).toContainText('已恢复差异待核对')
+  await expect(differences).toContainText('待核对 4 条')
+  await checkReads(['H1', 'P', 'H1', 'P'])
+  await click('查看填写记录')
+  await expect(history).toContainText(outcome === 'uncertain' ? '填写未确认 1 条' : '填写未确认 0 条')
   await click('结束接管')
   await expect.poll(() => panel.evaluate(() => window.finished)).toBe(true)
-  assert.equal(calls.filter(task => task === 'public_finish').length, 2)
+  const checks = calls.slice(start)
+  assert.equal(checks.filter(task => task === 'public_finish').length, 4)
+  assert.equal(checks.filter(task => task === 'review_discrepancy').length, 2)
+  assert.ok(!checks.some(task => ['preview','fill','record','review_fill'].includes(task)))
   assert.deepEqual(requests, ['/post/fresh-27','/post/copy-28','/post/public'].map(path => origin+path))
-  console.log('Direct public comparison: no search, no pre-consent excerpt, wrong author rejected, two matches flagged.')
+  console.log('Three public addresses retained. One changed original, no duplicate difference, separate review and undo.')
 }

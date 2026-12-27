@@ -32,7 +32,7 @@ function switchTo(topic: string) {
   $workspaces.set({ [ownerKey(owner)]: { selected: { ...scope, topic_id: topic }, catalog } })
 }
 
-function view(sites = [row]) {
+function view(sites = [row], evidence = false) {
   switchTo('green')
   let actor = 'operator'
   let resolved = false
@@ -44,15 +44,34 @@ function view(sites = [row]) {
   const inspect = vi.fn(async () => ({ actor, documentTime: 8 }))
   const guest = Object.assign(render(<div />).container, { getURL: () => home, executeJavaScript: inspect }) as unknown as Guest
 
+  function evidenceResult(body: Record<string, unknown>) {
+    if (body.action === 'review_discrepancy') {
+      resolved = body.choice === 'ack'
+
+      if (lose) {throw Error('lost-receipt')}
+    }
+
+    const event = {
+      number: 2, state: 'changed', latest: 'matched', training: false, started: '2026-12-15T08:00:00Z',
+      observed_at: '2026-12-17T08:00:00Z', latest_at: '2026-12-23T02:00:00Z',
+      reviewed_at: resolved ? '2026-12-25T02:00:00Z' : null, review: (resolved ? 'c' : 'd').repeat(64)
+    }
+
+    return { issued, page: 1, pages: 1, total: 1, pending: resolved ? 0 : 1, pending_only: body.pending_only,
+      recorded: body.choice, items: body.pending_only && resolved ? [] : [event] }
+  }
+
   const rest = vi.fn(async (path: string, options?: { body: Record<string, unknown> }) => {
     if (path.startsWith('/attention/carryover?')) {
-      return { scope, day, items: [], next: null, total: 0, drafts: resolved ? undefined : { ...counts, sites } }
+      const drafts = evidence ? { ...counts, differences: 1, sites: [{ ...row, differences: 1 }] } : { ...counts, sites }
+
+      return { scope, day, items: [], next: null, total: 0, drafts: resolved ? undefined : drafts }
     }
 
     if (path.startsWith('/policy?')) {return { version: 2 }}
 
     if (path.startsWith('/worker/web-check?')) {
-      return { generation: 3, draft_lesson: 1, draft_history: 1, draft_review: 1, draft_library: 1 }
+      return { generation: 3, draft_lesson: 1, draft_history: 1, draft_review: 1, draft_library: 1, draft_evidence: evidence ? 1 : undefined }
     }
 
     expect(path).toContain('/worker/draft-lesson?business_id=tea&topic_id=green')
@@ -60,6 +79,10 @@ function view(sites = [row]) {
     requests.push(body)
 
     if (body.action === 'library') {return { issued, items: [] }}
+
+    if (body.action === 'discrepancies' || body.action === 'review_discrepancy') {
+      return evidenceResult(body)
+    }
 
     if (body.action === 'review_fill') {
       resolved = body.choice === 'draft'
@@ -169,4 +192,51 @@ it('拒绝重复站点和错误计数，汇总取各类最早日期', async () =
   expect(screen.queryByText('打开本站草稿助手')).toBeNull()
   render(<CarryoverLink go={vi.fn()} summary={{ count: 2, publications: 1, interactions: 1, day, oldest_day: '2026-12-23', drafts: counts }} />)
   expect(screen.getByText(/跨日待核对 3 条.*网页草稿 1.*最早 2026-12-17/)).toBeTruthy()
+})
+
+async function openDifference() {
+  await screen.findByText(/含公开页差异 1 条/)
+  await click('打开本站草稿助手')
+  await click('接管并管理草稿规则')
+  await click('查看公开页差异')
+  await screen.findByText(/原公开地址的标题或正文已变化/)
+  await screen.findByText(/最近观察.*标题、正文、署名均一致/)
+  await click('标记差异已核对')
+}
+
+it('网页变化按首次差异和最近观察展示，独立核对或撤销后更新跨日清单', async () => {
+  const ctx = view(undefined, true)
+  await openDifference()
+  await click('取消')
+  expect(ctx.requests.map(body => body.action)).toEqual(['library', 'discrepancies'])
+  await click('标记差异已核对')
+  await click('确认已核对差异')
+  await screen.findByText('没有待核对的公开页差异。')
+  await screen.findByText('跨日待核对（0）')
+  expect(ctx.requests.at(-1)).toMatchObject({ position: 0, review: 'd'.repeat(64), choice: 'ack' })
+  await click('查看全部差异')
+  await click('撤销差异核对')
+  await click('确认撤销差异核对')
+  await screen.findByText('已恢复差异待核对。')
+  await screen.findByText('跨日待核对（1）')
+  expect(ctx.requests.at(-1)).toMatchObject({ position: 0, review: 'c'.repeat(64), choice: 'reopen' })
+  expect(ctx.requests.every(body => ['library', 'discrepancies', 'review_discrepancy'].includes(String(body.action)))).toBe(true)
+})
+
+it.each(['change', 'lose'] as const)('公开页差异换号或回执丢失只重新读取 %s', async mode => {
+  const ctx = view(undefined, true)
+  await openDifference()
+  ctx[mode]()
+  await click('确认已核对差异')
+  await screen.findByRole('alert')
+  expect(ctx.requests.filter(body => body.action === 'review_discrepancy')).toHaveLength(mode === 'change' ? 0 : 1)
+  expect(screen.queryByText('撤销差异核对')).toBeNull()
+})
+
+it('旧后台不提供差异核对入口', async () => {
+  view()
+  await click('打开本站草稿助手')
+  await click('接管并管理草稿规则')
+  await screen.findByText('查看填写记录')
+  expect(screen.queryByText('查看公开页差异')).toBeNull()
 })

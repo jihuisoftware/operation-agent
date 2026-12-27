@@ -2,6 +2,7 @@ import { Button, formatTimestamp } from '@hermes/plugin-sdk'
 
 import { type DraftObservation, observationText } from '../draft-observation'
 
+import { type EvidencePage, type EvidenceRequest, readEvidence } from './draft-evidence'
 import { type Decision, DraftReview, type Review, validReview } from './draft-review'
 import { checkedAccount, type Edit, type Library, type LibrarySession, manage } from './lesson-library'
 
@@ -34,6 +35,7 @@ export interface HistoryRequest {
 
 export interface DraftCatalog extends Library {
   receipts?: Results | null
+  evidence?: EvidencePage | null
 }
 
 function reviewMatches(current: DraftCatalog, result: Results, request: HistoryRequest, supported: boolean) {
@@ -47,22 +49,41 @@ function reviewMatches(current: DraftCatalog, result: Results, request: HistoryR
       validReview(item) && (!result.pending_only || (item.transfer === 'uncertain' && !item.resolution)))
 }
 
+interface CatalogSession extends LibrarySession {
+  canReview: boolean
+  canCheckEvidence: boolean
+}
+
 export async function loadDraftCatalog(
-  session: LibrarySession & { canReview: boolean },
+  session: CatalogSession,
   supported: boolean,
-  action: 'library' | Edit | HistoryRequest,
+  action: 'library' | Edit | HistoryRequest | EvidenceRequest,
   current?: DraftCatalog
 ): Promise<DraftCatalog> {
   if (action === 'library' || 'row' in action) {
     const catalog = await manage('draft', session, action, current)
 
-    return { ...catalog, receipts: supported ? null : undefined }
+    return { ...catalog, receipts: supported ? null : undefined, evidence: session.canCheckEvidence ? null : undefined }
+  }
+
+  if ('evidence' in action) {
+    if (!session.canCheckEvidence || !current || current.evidence === undefined) {
+      throw Error('请重新管理草稿规则。')
+    }
+
+    const evidence = await readEvidence(session, action, current, current.evidence)
+
+    return { ...current, receipts: supported ? null : undefined, evidence }
   }
 
   if (!current || !supported || current.receipts === undefined) {
     throw Error('请重新查看草稿规则。')
   }
 
+  return readReceipts(session, action, current)
+}
+
+async function readReceipts(session: CatalogSession, action: HistoryRequest, current: DraftCatalog) {
   const { sample, principal } = await checkedAccount('draft', session, current)
   const { page, uncertain_only, pending_only = false } = action.history
   const { decision } = action
@@ -89,7 +110,7 @@ export async function loadDraftCatalog(
       throw Error('填写记录已变化，请重新查看。')
     }
 
-    return { ...current, receipts: result }
+    return { ...current, receipts: result, evidence: session.canCheckEvidence ? null : undefined }
   } catch (error) {
     if (decision) {throw Error('人工核对结果未确认。请重新查看填写记录，不要重复填写。')}
 

@@ -108,7 +108,8 @@ export function CarryoverLink({ summary, go }: { summary?: CarryoverSummary; go:
     <div className="text-sm">
       <Button className="whitespace-normal text-left" onClick={() => go(carryoverPath(day))} size="sm" variant="link">
         跨日待核对 {total} 条 · 发布 {publications} · 互动 {interactions}
-        {inbox && ' · 通知 ' + inbox.total}{drafts && ' · 网页草稿 ' + drafts.total} · 最早 {oldest}
+        {inbox && ' · 通知 ' + inbox.total}{drafts && ' · 网页草稿 ' + drafts.total}
+        {!!drafts?.differences && '（含公开页差异 ' + drafts.differences + ' 条）'} · 最早 {oldest}
       </Button>
     </div>
   )

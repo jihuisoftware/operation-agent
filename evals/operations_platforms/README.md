@@ -599,16 +599,20 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 ## 手动打开本人公开作品后核对
 
-在激活的仓库根目录执行。Chrome 只访问受拦截的示例网页。每组先完成原有搜索、正文、草稿教学和填写，随后手动打开从未列入搜索结果的两个合成作品，核对确认前不取正文、取消、署名改变、同文多地址和历史展示。检查没有额外请求、提交或模型调用。
+在激活的仓库根目录执行。Chrome 只访问受拦截的示例网页。每组先完成原有搜索、正文、草稿教学和填写，随后手动打开从未列入搜索结果的两个合成作品，核对确认前不取正文、取消、署名改变、同文多地址和历史展示。再次打开最初搜索到的地址，修改公开正文并主动比对两次。此时应有四条差异，包括一次署名变化、两个新增地址和一次改文。检查登记、取消和撤销时不再读正文、填写、提交或请求模型。
 
 ```sh
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public --learn-path --linked --library --drift=reset
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public --learn-path --semantic --plaintext --training
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_public_rollback.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_evidence_rollback.py
+scripts/run_tests.sh tests/plugins/test_operations_web_draft_evidence.py
 ```
 
-最后一条命令在临时目录里用本地 Git 提交 `a9e9236af8` 和当前插件交替处理同一笔填写。回退后旧版可以查看证据，不能使用新许可。重新接管并升级后旧确认不能继续，填写防重保留。
+`draft_public_rollback.py`在临时目录里用本地 Git 提交 `a9e9236af8` 和当前插件交替处理同一笔填写。回退后旧版可以查看证据，不能使用新许可。重新接管并升级后旧确认不能继续，填写防重保留。
+
+`draft_evidence_rollback.py` 使用本地提交 `a18124f483` 和开发版的实际运营插件。在隔离临时目录中依次建立旧摘要、升级、降级比对、再升级和重启。确认旧版反复检查同一处改文没有重复增加差异，先前的核对结论仍可查看，变化前的确认不能重放。备份恢复后检查站内证据未导入且防重保留。最后清除脚本创建的临时主题，验证原站内证据清理。
 
 ## 目录刷新与添加平台回执
 

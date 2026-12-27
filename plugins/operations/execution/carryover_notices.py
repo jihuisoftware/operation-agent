@@ -57,7 +57,7 @@ def _due(store, db, include_inbox, include_drafts):
 
     if db.execute("SELECT 1 FROM actions WHERE state IN ('submitted','unknown') LIMIT 1").fetchone():
         return True
-    return (include_inbox and available(store, db)) or (include_drafts and carryover_drafts.available(store, db))
+    return (include_inbox and available(store, db)) or (include_drafts and carryover_drafts.available(store, db, include_drafts))
 
 
 def _claim(store, db, worker, include_inbox, include_drafts):

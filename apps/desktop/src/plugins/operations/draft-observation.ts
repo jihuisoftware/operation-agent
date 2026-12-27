@@ -16,8 +16,12 @@ export interface DraftObservation {
   observed_at: string
 }
 
+export function observationMessage(state: DraftObservation['state']) {
+  return Object.hasOwn(messages, state) ? messages[state] : undefined
+}
+
 export function observationText(check: DraftObservation) {
-  const label = Object.hasOwn(messages, check.state) ? messages[check.state] : '核对结果未知。'
+  const label = observationMessage(check.state) ?? '核对结果未知。'
 
   return label + '仅作网页核对，未登记发布，请勿重复提交。'
 }

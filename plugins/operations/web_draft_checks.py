@@ -83,12 +83,12 @@ def bind(store, db, body, origin, pending, preview):
 def find_effect(db, owner, path, words):
     # A known public address can change in place. Corroborate the new text
     # before reporting the difference, never silently reassign the original.
-    row = db.execute("""SELECT c.effect FROM directory.web_draft_checks c
-        JOIN directory.web_draft_origins o ON o.effect=c.effect WHERE c.address=? AND o.owner=?
-        AND c.state IN ('matched','changed','multiple')""", (_hash([owner, path]), owner)).fetchone()
-    if not row:
-        row = db.execute("SELECT effect FROM directory.web_draft_origins WHERE owner=? AND words=?",
-                         (owner, words)).fetchone()
+    from .web_draft_evidence import original
+
+    if effect := original(db, owner, _hash([owner, path])):
+        return effect
+    row = db.execute("SELECT effect FROM directory.web_draft_origins WHERE owner=? AND words=?",
+                     (owner, words)).fetchone()
     if not row:
         raise ValueError(UNKNOWN)
     return row[0]
@@ -132,6 +132,7 @@ def compare(store, db, body, origin, pending):
 
 def record(db, topic, body, owner, account, challenge, effect):
     from .policy import now_iso
+    from . import web_draft_evidence
 
     row = db.execute("""SELECT t.started,c.address,c.state,o.words FROM directory.web_draft_transfers t
             JOIN directory.web_draft_origins o ON o.effect=t.effect
@@ -141,16 +142,12 @@ def record(db, topic, body, owner, account, challenge, effect):
     if not row:
         raise ValueError(STALE)
     address = _hash([owner, body["path"]])
+    # The article path may have been attributed while a preview was open.
+    if find_effect(db, owner, body["path"], body["words"]) != effect:
+        raise ValueError(STALE)
     state = _verdict(account, challenge, body, row["started"])
     if row["words"] != body["words"]:
-        if row["address"] != address:
-            raise ValueError(STALE)
         state = "changed"
-    if row["state"] == "multiple" or (state == "matched" and row["state"] == "matched" and row["address"] != address):
-        state = "multiple"
     observed = now_iso()
-    # An unrelated reprint must not displace a corroborated original.
-    if not row["address"] or row["address"] == address or state in ("matched", "multiple"):
-        db.execute("INSERT OR REPLACE INTO directory.web_draft_checks VALUES (?,?,?,?)",
-                   (effect, address, state, observed))
+    state = web_draft_evidence.save(db, row, effect, address, body["words"], state, observed)
     return {"state": state, "observed_at": observed}

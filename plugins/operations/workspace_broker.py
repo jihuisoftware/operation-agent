@@ -102,7 +102,7 @@ class _TopicSweep:
     worker: str
     wake_only: bool
     include_inbox: bool
-    include_drafts: bool
+    include_drafts: int
     deadline: float = field(default_factory=lambda: monotonic() + storage_locks.POLL_WAIT)
     cancellations: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
