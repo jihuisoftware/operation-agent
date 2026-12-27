@@ -252,6 +252,40 @@ it.each(['reset', 'replacement', 'account', 'busy', 'limits', 'private', 'focus'
   }
 )
 
+it('does not send a manuscript if the empty field check stalls past its grant', async () => {
+  const { inspect, guest, executeJavaScript } = setup(linked)
+  const sample = await inspect()
+  const preview = { origin, account: 'reader', title: '茶', body: '不可迟发的正文', option: 'a', ticket: 'b' }
+  const api = vi.fn(async () => ({ attempt: 'a'.repeat(32), expires: Date.now() / 1000 + 5 }))
+  let release!: () => void
+  const pause = new Promise<void>(resolve => { release = resolve })
+  const initial = await executeJavaScript.mock.results[0].value
+  executeJavaScript.mockImplementationOnce(async () => {
+    await pause
+
+    return initial
+  })
+  vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+  try {
+    const context = { api: api as unknown as Api, guest, site, origin, check: vi.fn(), sample, payload: {} }
+    const result = vi.fn()
+    const pending = fillDraft(context, preview).then(() => result('filled'), error => result(error.message))
+
+    await vi.advanceTimersByTimeAsync(5100)
+    expect(result).toHaveBeenCalledWith(uncertain)
+    release()
+    await pending
+    await vi.advanceTimersByTimeAsync(1)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(executeJavaScript.mock.calls.some(([code]) => code.includes(preview.body))).toBe(false)
+  } finally {
+    release()
+    vi.useRealTimers()
+  }
+})
+
 it('times out a suspended guest and ignores its late confirmation without resending', async () => {
   const { inspect, guest } = setup()
   const sample = await inspect()

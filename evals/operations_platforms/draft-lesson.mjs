@@ -124,7 +124,7 @@ try {
     await guest.goto(origin + path)
     await guest.evaluate(() => {
       window.events = []
-      for (const event of ['submit', 'input', 'change', 'click'])
+      for (const event of ['submit', 'input', 'beforeinput', 'change', 'click', 'focusin', 'keydown'])
         document.addEventListener(event, () => window.events.push(event))
       for (const node of document.querySelectorAll('input,textarea')) {
         const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')
@@ -174,6 +174,33 @@ try {
   await open(draftPath)
   await expect(choices).toHaveCount(0)
   await expect(panel.getByRole('button', { name: teach })).toBeVisible()
+  const focus = () => guest.evaluate(() => [document.activeElement.tagName, scrollX, scrollY, location.href])
+  const before = await focus()
+  const outlines = () => guest.evaluate(() => document.getAnimations().map(anim => anim.effect.target.tagName))
+  await click('标出标题框')
+  await expect(panel.getByText(/已标出标题框/)).toBeVisible()
+  assert.deepEqual(await outlines(), ['INPUT'])
+  await click('标出正文框')
+  await expect(panel.getByText(/已标出正文框/)).toBeVisible()
+  assert.deepEqual(await outlines(), [plaintext ? 'DIV' : 'TEXTAREA'])
+  assert.deepEqual(await focus(), before)
+  assert.equal(calls.filter(x => x === 'locate').length, 2)
+  assert.ok(!calls.some(x => ['adopt','verify','preview','fill'].includes(x)))
+  await clean()
+  await guest.evaluate(() => {
+    const cover = document.createElement('div')
+    cover.id = 'obstruction'
+    cover.style.cssText = 'position:fixed;inset:0;background:white;z-index:100'
+    document.body.append(cover)
+  })
+  await click('标出标题框')
+  await expect(panel.getByRole('alert')).toContainText('无法标出字段')
+  assert.ok(!(await outlines()).includes('INPUT'))
+  await expect(panel.getByRole('button', { name: teach })).toHaveCount(0)
+  await guest.evaluate(() => document.querySelector('#obstruction').remove())
+  await check()
+  await expect(panel.getByRole('button', { name: teach })).toBeVisible()
+  await clean()
   if (learned) {
     await expect(panel.getByText(/当前页 · 新建文章/)).toContainText(draftPath)
     await guest.evaluate(() => { document.querySelector('h1').textContent = '新建帖子' })
@@ -215,6 +242,11 @@ try {
   if (semantic) {
     await guest.evaluate(() => document.querySelector('input').setAttribute('name', 'renamedHeading'))
     await check()
+    await expect(panel.getByRole('button', {name:'确认变化并冻结'})).toBeVisible()
+    await expect(panel.getByText(/字段名称或标签已变化/)).toBeVisible()
+    await click('标出标题框')
+    await expect(panel.getByText(/已标出标题框/)).toBeVisible()
+    assert.deepEqual(await outlines(), ['INPUT'])
     await expect(panel.getByRole('button', {name:'确认变化并冻结'})).toBeVisible()
     await expect(panel.getByRole('button', {name:'核对本地草稿长度'})).toHaveCount(0)
     await guest.evaluate(name => document.querySelector('input').setAttribute('name', name), titleField)
@@ -427,6 +459,7 @@ try {
     console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
   }
   console.log(draftPath, linked ? 'linked' : semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
+    calls.filter(x => x === 'locate').length, 'location checks,',
     'verified: one explicit transfer, no submits, model calls or extra requests. Two layouts, rollback, deduplication and public evidence checked.')
 } finally {
   await browser.close()

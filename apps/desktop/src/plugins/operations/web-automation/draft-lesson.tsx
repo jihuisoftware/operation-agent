@@ -18,7 +18,7 @@ import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
 import { fieldCount, fieldLimit } from './draft-length'
 import { purposes } from './draft-route'
-import { fillDraft, type Preview, previewDraft, uncertain } from './draft-transfer'
+import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
 import { current } from './surface'
 
 interface Props {
@@ -63,6 +63,7 @@ interface Page {
   receipt: Receipt
   sample: DraftSample
   storesLimits: boolean
+  canLocate: boolean
   generation: number
   version: number
 }
@@ -88,8 +89,8 @@ function description(rule: DraftRule, current: DraftSample) {
   return address + ' · ' + (rule.order === 'title-first' ? title + ' → ' + body : body + ' → ' + title)
 }
 
-type Action =
-  'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | { option: string } | { approved: Preview } | EntryRequest
+type FieldAction = { option: string } | { approved: Preview } | { locate: DraftField }
+type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | FieldAction | EntryRequest
 
 interface ReviewProps {
   page: Page
@@ -103,23 +104,29 @@ interface Decision {
   label?: string
 }
 
+function differences(saved: DraftRule, current: DraftRule) {
+  const fields: [keyof DraftRule, string][] = [
+    ['path', '新建路径'],
+    ['path_digest', '新建路径'],
+    ['intent', '页面用途'],
+    ['order', '字段顺序'],
+    ['title', '标题框'],
+    ['body', '正文框'],
+    ['field_digest', '字段名称或标签']
+  ]
+
+  return [...new Set(fields.filter(([key]) => saved[key] !== current[key]).map(([, name]) => name))]
+}
+
 function decision({ sample, receipt: { state, seen } }: Page): Decision {
   if (!state || state.blocked) {
     return { action: 'adopt', label: state ? '保存为新版本' : sample.rule.intent ? '确认学习这个新建页' : '确认字段示范' }
   }
 
-  const { rule } = state
+  const changes = differences(state.rule, sample.rule)
 
-  if (
-    rule.path !== sample.rule.path ||
-    rule.intent !== sample.rule.intent ||
-    rule.path_digest !== sample.rule.path_digest ||
-    rule.field_digest !== sample.rule.field_digest ||
-    rule.order !== sample.rule.order ||
-    rule.title !== sample.rule.title ||
-    rule.body !== sample.rule.body
-  ) {
-    return { action: 'verify', label: '确认变化并冻结', note: '页面用途、编辑区、位置或路径与原规则不同。核对变化后将冻结原版本。' }
+  if (changes.length) {
+    return { action: 'verify', label: '确认变化并冻结', note: changes.join('、') + '已变化。确认后将冻结原版本，重新示范前不能填写。' }
   }
 
   if (state.passes === 2) {
@@ -215,6 +222,16 @@ function DraftReview({ page, busy, run }: ReviewProps) {
   return (
     <div className="space-y-2">
       <p className="break-all">当前页 · {description(page.sample.rule, page.sample)}</p>
+      {page.canLocate && (
+        <div aria-label="核对字段位置" className="flex flex-wrap gap-2" role="group">
+          <Button disabled={busy} onClick={() => void run({locate: 'title'})} size="sm" variant="outline">
+            标出标题框
+          </Button>
+          <Button disabled={busy} onClick={() => void run({locate: 'body'})} size="sm" variant="outline">
+            标出正文框
+          </Button>
+        </div>
+      )}
       {page.sample.rule.field_digest && (
         <p className="text-xs text-muted-foreground">按占位提示和关联标签识别。请核对标题、正文和顺序。网站的原始字段名不会发送到后台。</p>
       )}
@@ -344,6 +361,7 @@ interface LessonAccess {
   draft_lesson?: number
   draft_plaintext?: boolean
   draft_semantic?: number
+  draft_locate?: number
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
@@ -371,7 +389,7 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action,
     sample: sample.sample,
     rule,
     ...(lease.draft_limits === 1 ? { field_limits: sample.limits } : {}),
-    ...(lease.draft_training === 1 && (action === 'compare' || typeof action === 'object') ? {include_training:true} : {}),
+    ...(lease.draft_training === 1 && (action === 'compare' || (typeof action === 'object' && !('locate' in action))) ? {include_training:true} : {}),
     ...(prior ? { review: prior.receipt.review, issued: prior.receipt.issued } : {})
   }
 }
@@ -380,6 +398,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   const [preview, setPreview] = useState<Preview>()
   const [discovery, setDiscovery] = useState<Discovery>()
   const [notice, setNotice] = useState('')
+  const [marker] = useState(() => crypto.randomUUID())
   const filling = useRef(false)
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
@@ -445,6 +464,26 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     return { binding, lease }
   }
 
+  async function handleField(context: TransferContext, action: FieldAction, prior: Page, lease: LessonAccess) {
+    if ('locate' in action) {
+      if (lease.draft_locate !== 1) {throw Error('当前后台不支持标出字段，请重新识别。')}
+
+      await locateDraftField(context, action.locate, marker)
+      context.check()
+      setNotice('已标出' + (action.locate === 'title' ? '标题框' : '正文框') + '，边框将在 4 秒后消失。未填写文字。')
+    } else if ('approved' in action) {
+      filling.current = true
+      await fillDraft(context, action.approved)
+      context.check()
+      setNotice('已核对两个输入框，页面重绘后标题和正文仍与预览一致。未点击提交，请手动检查网站是否保存。')
+    } else {
+      const next = await previewDraft(context, action.option)
+      context.check()
+      setPage(prior)
+      setPreview({ ...next, training_version: prior.receipt.drafts?.find(draft => draft.option === action.option)?.training_version })
+    }
+  }
+
   async function run(action: Action) {
     const finding = typeof action === 'object' && 'discover' in action
 
@@ -458,7 +497,8 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     setNotice('')
     setBusy(true)
     setError('')
-    setPage(undefined)
+
+    if (typeof action !== 'object' || !('locate' in action)) {setPage(undefined)}
 
     try {
       const href = guest.getURL()
@@ -498,19 +538,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const payload = { ...binding, ...fieldEvidence(sample, lease, action, prior) }
 
       if (typeof action !== 'string' && prior) {
-        const context = { api, guest, check, origin, site, sample, payload }
-
-        if ('approved' in action) {
-          filling.current = true
-          await fillDraft(context, action.approved)
-          check()
-          setNotice('已核对两个输入框，页面重绘后标题和正文仍与预览一致。未点击提交，请手动检查网站是否保存。')
-        } else {
-          const next = await previewDraft(context, action.option)
-          check()
-          setPage(prior)
-          setPreview({ ...next, training_version: prior.receipt.drafts?.find(draft => draft.option === action.option)?.training_version })
-        }
+        await handleField({ api, guest, check, origin, site, sample, payload }, action, prior, lease)
 
         return
       }
@@ -518,9 +546,10 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
 
       check()
-      setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1 })
+      setPage({ sample, generation, version, receipt, storesLimits: lease.draft_limits === 1, canLocate: lease.draft_locate === 1 })
     } catch (reason) {
       if (sequence.current.id === id) {
+        setPage(undefined)
         setError(reason instanceof Error ? reason.message : '结果未确认，请重新识别')
       }
     } finally {

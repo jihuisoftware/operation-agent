@@ -4,6 +4,7 @@ import type { Api, Guest } from '../types'
 
 import { type DraftSample, fields, inspectDraft, type WrittenFields } from './draft-fields'
 import { type PurposeCheck, purposeSource } from './draft-route'
+import { outlineRegion } from './field-outline'
 import { current, digest } from './surface'
 
 export interface Preview {
@@ -26,13 +27,27 @@ export interface TransferContext {
   payload: Record<string, unknown>
 }
 
-interface TextInput {
+interface EditorInput {
   url: string
+  expires: number
+  shape: DraftSample
+}
+
+interface TextInput extends EditorInput {
   account: string
   title: string
   body: string
-  expires: number
-  shape: DraftSample
+}
+
+export type DraftField = 'title' | 'body'
+
+interface MarkInput extends EditorInput {
+  field: DraftField
+  marker: string
+}
+
+interface Editor extends Omit<WrittenFields, 'literal'> {
+  unchanged: (written: WrittenFields, identical: () => boolean) => Promise<boolean>
 }
 
 const path = '/worker/draft-lesson'
@@ -50,10 +65,11 @@ export async function previewDraft({ api, origin, sample, payload, check }: Tran
   return { ...preview, option }
 }
 
-// Serialized into the held guest. No button, submit, keyboard, change or input events.
-// Only the two approved text fields are touched, in the same turn as the final scan.
-async function place(
-  input: TextInput,
+// Serialized with just one operation. Marking never sends the text setter,
+// the manuscript, or any review or transfer credentials to the guest.
+async function inEditor<T extends TextInput | MarkInput>(
+  input: T,
+  apply: (input: T, editor: Editor) => boolean | Promise<boolean>,
   scan: typeof fields,
   login: typeof inspectSiteLogin,
   sensitive: typeof sensitiveLessonText,
@@ -67,10 +83,14 @@ async function place(
   async function signedIn() {
     const account = await login(location.origin, 'manual-draft')
 
-    return account.state === 'logged_in' && account.account_id === input.account
+    return account.state === 'logged_in' && account.account_id === expected
   }
 
   if (!active()) {return false}
+
+  const expected = 'account' in input ? input.account : (await login(location.origin, 'manual-draft')).account_id
+
+  if (!expected || await hash(expected) !== input.shape.principal) {return false}
 
   const { rule, limits, documentTime } = input.shape
   const binding = scan(input.url, sensitive, purpose, rule.path === 'learned')?.binding
@@ -100,7 +120,19 @@ async function place(
     return false
   }
 
-  const form = title.form
+  // No async gap between this scan and the selected local action.
+  return apply(input, {
+    form: title.form, title, body,
+    unchanged: async (written, identical) => active() && await signedIn() && Boolean(matches(written)) && identical()
+  })
+}
+
+function mark(outline: typeof outlineRegion, input: MarkInput, editor: Editor) {
+  return outline(null, [editor[input.field]], input.marker)
+}
+
+async function place(input: TextInput, {title, body, form, unchanged}: Editor) {
+  const plain = input.shape.rule.body === 'plaintext'
   const heading = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
 
   const text = plain
@@ -120,7 +152,7 @@ async function place(
   for (const delay of [0, 300]) {
     await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, delay)))
 
-    if (!active() || !(await signedIn()) || !matches(written) || !identical()) {
+    if (!(await unchanged(written, identical))) {
       return false
     }
   }
@@ -128,56 +160,70 @@ async function place(
   return true
 }
 
-async function deliver(context: TransferContext, preview: Preview, expires: number, started: number) {
-  const { origin, guest, site, sample, check } = context
-  const live = await inspectDraft(guest, origin, site)
-  check()
-  const url = origin + sample.pathname
-  current(guest, url)
+type Operation = Pick<TextInput, 'account' | 'title' | 'body'> | Pick<MarkInput, 'field' | 'marker'>
 
-  if (
-    JSON.stringify(live) !== JSON.stringify(sample) ||
-    performance.now() - started >= 5000 ||
-    !Number.isFinite(expires) ||
-    Date.now() >= expires ||
-    !window.document.hasFocus()
-  ) {
-    throw Error(uncertain)
-  }
+function script(input: TextInput | MarkInput) {
+  const action = 'field' in input
+    ? '(' + mark.toString() + ').bind(null,' + outlineRegion.toString() + ')'
+    : place.toString()
 
-  const input: TextInput = {
-    url,
-    shape: sample,
-    account: preview.account,
-    title: preview.title,
-    body: preview.body,
-    expires: Math.min(expires, Date.now() + 5000 - (performance.now() - started))
-  }
-
-  const args = [JSON.stringify(input), fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
+  const args = [JSON.stringify(input), action, fields.toString(), inspectSiteLogin.toString(), sensitiveLessonText.toString(),
     purposeSource(), digest.toString()]
 
-  // Backgrounded guests may suspend animation frames. Do not hold the panel
-  // open past the grant or promote a late answer to a confirmed transfer.
-  let timer: number | undefined
+  return '(' + inEditor.toString() + ')(' + args.join(',') + ')'
+}
 
-  try {
-    const success = await Promise.race([
-      guest.executeJavaScript('(' + place.toString() + ')(' + args.join(',') + ')'),
-      new Promise<false>(resolve => {
-        timer = window.setTimeout(() => resolve(false), input.expires - Date.now())
-      })
-    ])
+async function perform(context: TransferContext, operation: Operation, deadline: number, started: number) {
+  const { origin, guest, site, sample, check } = context
+  const url = origin + sample.pathname
+  const expires = Math.min(deadline, Date.now() + 5000 - (performance.now() - started))
+  let closed = false
 
+  function active() {
     check()
     current(guest, url)
 
-    if (success !== true || !window.document.hasFocus() || Date.now() >= input.expires ||
-        performance.now() - started >= 5000) {
-      throw Error(uncertain)
-    }
+    return !closed && Number.isFinite(expires) && Date.now() < expires &&
+      performance.now() - started < 5000 && window.document.hasFocus()
+  }
+
+  async function invoke() {
+    const live = await inspectDraft(guest, origin, site)
+
+    // A late response to the empty-page inspection must never start a write.
+    if (!active() || JSON.stringify(live) !== JSON.stringify(sample)) {return false}
+
+    return guest.executeJavaScript(script({ ...operation, url, shape: sample, expires }))
+  }
+
+  if (!active()) {throw Error(uncertain)}
+
+  // The guest may suspend either an inspection or an animation frame.
+  let timer: number | undefined
+
+  try {
+    const expired = new Promise<false>(resolve => {
+      timer = window.setTimeout(() => resolve(false), expires - Date.now())
+    })
+
+    const success = await Promise.race([invoke(), expired])
+
+    if (success !== true || !active()) {throw Error(uncertain)}
   } finally {
+    closed = true
     window.clearTimeout(timer)
+  }
+}
+
+export async function locateDraftField(context: TransferContext, field: DraftField, marker: string) {
+  const started = performance.now()
+  const result = await context.api<{ expires: number }>(path, { ...context.payload, action: 'locate' })
+  context.check()
+
+  try {
+    await perform(context, { field, marker }, result.expires * 1000, started)
+  } catch {
+    throw Error('无法标出字段。请确认页面和账号未变，将输入框移到可见位置后重新识别。')
   }
 }
 
@@ -206,7 +252,8 @@ export async function fillDraft(context: TransferContext, preview: Preview) {
       throw Error(uncertain)
     }
 
-    await deliver(context, preview, grant.expires * 1000, started)
+    const { account, title, body } = preview
+    await perform(context, { account, title, body }, grant.expires * 1000, started)
     const receipt = await api<{ transfer: string }>(path, { ...payload, action: 'record', attempt: grant.attempt })
 
     if (receipt.transfer !== 'filled') {

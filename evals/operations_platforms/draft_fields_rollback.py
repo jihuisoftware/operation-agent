@@ -49,6 +49,7 @@ def client(store, site, active):
     binding = dict(worker=WORKER, site=site, version=store.policy()[0], local=True)
     access = web_automation.manual_context(store, binding, local=True)
     enforce((access.get("draft_semantic") == 1) == active, "草稿字段能力声明错误")
+    enforce((access.get("draft_locate") == 1) == active, "字段定位能力声明错误")
 
     def call(action, rule, sample=1, prior=None, **extra):
         body = dict(
@@ -94,8 +95,12 @@ def deny(call, action, rule, **args):
 
 def teach_labels(store, data):
     call = client(store, data["site"], True)
-    drift = call("verify", LABELS, 4, call("inspect", LABELS, 4))
+    sample = call("inspect", LABELS, 4)
+    marker = call("locate", LABELS, 4, sample)
+    enforce(set(marker) == {"expires"}, "标出字段产生了新的确认信息")
+    drift = call("verify", LABELS, 4, sample)
     enforce(drift["state"]["blocked"], "未冻结旧版式")
+    deny(call, "locate", LABELS, sample=4, prior=sample)
     adopted = call("adopt", LABELS, 4, drift)
     enforce(adopted["state"]["previous"] == OLD, "旧示范丢失")
     compare(call, LABELS, 5)
@@ -106,6 +111,7 @@ def downgrade(store, data):
     call = client(store, data["site"], False)
     deny(call, "inspect", LABELS)
     old = call("inspect", OLD)
+    deny(call, "locate", OLD, prior=old)
     enforce(not old["can_compare"], "旧版自动取得填写权限")
     deny(call, "fill", OLD, prior=data["old"], **data["consent"])
 

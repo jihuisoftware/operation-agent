@@ -227,7 +227,7 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 
 ## 手动网站的评论通知教学
 
-[结构检查](../../apps/desktop/src/plugins/operations/web-automation/notification-list.ts)仅接受同站静态路径。[栏目识别与标记](../../apps/desktop/src/plugins/operations/web-automation/notification-regions.ts)结合主区域的分区名称、列表标签、关联标题和紧邻标题。每页最多三个候选，每栏最多 30 条。用途重复、标题矛盾、编号冲突或敏感控件会阻止选择。只向后台发送固定枚举、站内路径和标题结构的摘要、页面与账号摘要以及作用域凭据。与草稿共用[接管、独立验证和版本回退](web_lessons.py)。
+[结构检查](../../apps/desktop/src/plugins/operations/web-automation/notification-list.ts)仅接受同站静态路径。[栏目识别](../../apps/desktop/src/plugins/operations/web-automation/notification-regions.ts)和[可见区域标记](../../apps/desktop/src/plugins/operations/web-automation/field-outline.ts)结合主区域的分区名称、列表标签、关联标题和紧邻标题。每页最多三个候选，每栏最多 30 条。用途重复、标题矛盾、编号冲突或敏感控件会阻止选择。只向后台发送固定枚举、站内路径和标题结构的摘要、页面与账号摘要以及作用域凭据。与草稿共用[接管、独立验证和版本回退](web_lessons.py)。
 
 [栏目选择](../../apps/desktop/src/plugins/operations/web-automation/notification-sections.tsx)要求后台声明 `notification_sections`。多栏识别使用 `choices` 在同一事务读取各栏进度，`locate` 只校验当前选择。网页端再次匹配页面、身份和整组结构，检查正文是否被遮挡，用短时边框标记区域。不截屏、不滚动、不点击，也不读取正文。预览和接收入库独立核对所选栏目。
 
@@ -246,6 +246,8 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 网页助手通过 `/worker/web-check` 确认后台支持本地教学，再用 `/worker/draft-lesson` 识别、确认、验证、回退或删除。原有四种新建路径保持兼容。其他合规站内路径通过 [新建用途核对](../../apps/desktop/src/plugins/operations/web-automation/draft-route.ts) 限制路径结构并识别唯一可见的主标题。扩展规则只接受新建用途、路径摘要、字段枚举和按标签识别的字段摘要，不接收原始路径、网页标题或用户自定义脚本。每次操作重新核对前台接管、在线窗口、当前主题和计划、15 分钟内的登录观察。确认有效期 90 秒，换页、换账号或规则被其他操作更新后需重新识别。
 
 声明 `draft_semantic: 1` 的后台接受按标签识别的原生输入框。`title` 或 `body` 标记为 `semantic` 时必须有 `field_digest`，其他版式禁止提交该字段。自定义名称只允许以英文字母开头、最长 48 位的英文字母、下划线和连字符，也支持无名称。占位提示必须与 `aria-label` 或可见的原生 `label` 对应用途一致。可见标签只能有一个，位于同一表单内，通过唯一的 `for` 关联或直接包裹控件。仅检查控件以外的直接文本节点。现有标签必须一致。敏感、歧义或非空字段会停止。网页内部对站点、名称、提示和标签计算摘要。有原生关联标签的自定义字段还会把关联方式和标签文字纳入摘要。原始属性和标签文字不进入教学接口。发送前、重绘后会重新核对，变化时不沿用已有确认。
+
+声明 `draft_locate: 1` 的后台支持逐框标出。`locate` 只核对当前示范回执与接管、主题、账号和页面范围，返回不超过原期限且最长五秒的检查截止时间。目标框只在桌面选择。网页再次识别空表单，检查视口和中心点遮挡，替换本次面板的旧描边。定位脚本不包含写入逻辑、稿件和确认凭据，后台不授予填写权限也不更新教学状态。
 
 [首页入口查找](../../apps/desktop/src/plugins/operations/web-automation/draft-entries.tsx)复用新建页用途和路径校验。仅在已登记的 HTTPS 首页、当前窗口接管、账号可核对且后台声明 `draft_entries` 时启用。`entries` 只读返回当前身份的规则路径特征和验证进度，不发示范确认凭据。候选链接和标签不传给后台。标出前重新核对页面、账号、规则进度、入口清单和遮挡情况，只做短暂描边。
 

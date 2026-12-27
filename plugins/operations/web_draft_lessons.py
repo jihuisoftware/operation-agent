@@ -39,7 +39,7 @@ def _keys(action):
         return FIELDS - {"rule"}
     if action == "inspect":
         return FIELDS
-    if action in ("adopt", "verify", "forget", "restore", "compare"):
+    if action in ("adopt", "verify", "forget", "restore", "compare", "locate"):
         return FIELDS | {"review", "issued"}
     if isinstance(action, str) and action in web_draft_transfer.EXTRA:
         return FIELDS | {"review", "issued"} | web_draft_transfer.EXTRA[action]
@@ -105,7 +105,7 @@ def _progress(state):
 def handle(store, body):
     _validate(body)
     with store.connection() as db:
-        db.execute("BEGIN" if body["action"] == "entries" else "BEGIN IMMEDIATE")
+        db.execute("BEGIN" if body["action"] in ("entries", "locate") else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "fields")
         row = db.execute("SELECT data FROM directory.web_draft_lessons WHERE " + web_lessons.KEY, key).fetchone()
         state = json.loads(row[0]) if row else {}
@@ -117,6 +117,9 @@ def handle(store, body):
             if (type(issued) is not int or not 0 <= now - issued < 90
                     or body["review"] != _review(body, stamp, state, issued)):
                 raise ValueError(STALE)
+        if body["action"] == "locate":
+            # Keep the original deadline. No new review, sample, preview or transfer.
+            return {"expires": min(now + 5, body["issued"] + 90)}
         if body["action"] == "compare" or body["action"] in web_draft_transfer.EXTRA:
             from .manual_platforms import learning_origin
             if not web_lessons.matches(state, body["rule"]):

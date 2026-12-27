@@ -1,8 +1,9 @@
 import { sensitiveLessonText } from '../lesson-privacy'
 import type { Guest } from '../types'
 
+import { outlineRegion } from './field-outline'
 import { address, pageSource, visible } from './notification-account'
-import { type Channel, commentRegions, outlineRegion, type Region } from './notification-regions'
+import { type Channel, commentRegions, type Region } from './notification-regions'
 import { current, digest } from './surface'
 
 export interface ListRule {

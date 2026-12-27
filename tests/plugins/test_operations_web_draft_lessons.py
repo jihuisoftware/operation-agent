@@ -160,6 +160,39 @@ def _verified_draft(store, call):
     return item, comparison, choice
 
 
+def test_locating_fields_cannot_teach_extend_a_review_or_authorize_writes(lesson, monkeypatch):
+    from types import SimpleNamespace
+    from plugins.operations import web_draft_lessons
+
+    store, call, _, _ = lesson
+    limits = {"title": 40, "body": 1000}
+    review = call(field_limits=limits)
+    call("locate", code=400)
+    for extra in ({"selector": "input"}, {"attempt": "a"*32}, {"include_training": True}):
+        call("locate", prior=review, field_limits=limits, code=400, **extra)
+    call("locate", 2, prior=review, field_limits=limits, code=400)
+    call("locate", prior=review, field_limits=dict(limits, title=55), code=400)
+    call("locate", prior=review, field_limits=limits, worker="other", code=400)
+    for _ in range(2):
+        reply = call("locate", prior=review, field_limits=limits)
+        assert set(reply) == {"expires"} and review["issued"] < reply["expires"] <= review["issued"] + 90
+    deadline = review["issued"] + 90
+    with monkeypatch.context() as frozen:
+        frozen.setattr(web_draft_lessons, "time", SimpleNamespace(time=lambda: deadline - 1))
+        assert call("locate", prior=review, field_limits=limits) == {"expires": deadline}
+        frozen.setattr(web_draft_lessons, "time", SimpleNamespace(time=lambda: deadline))
+        call("locate", prior=review, field_limits=limits, code=400)
+    assert call()["state"] is None
+    saved = call("adopt", prior=review, field_limits=limits)
+    call("locate", prior=review, field_limits=limits, code=400)
+    call("locate", prior=saved, field_limits=limits)
+    assert call()["state"]["passes"] == 0
+    with store.connection() as db:
+        assert not db.execute("SELECT 1 FROM directory.web_draft_previews UNION ALL "
+                              "SELECT 1 FROM directory.web_draft_transfers UNION ALL SELECT 1 FROM write_permits "
+                              "UNION ALL SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone()
+
+
 def test_entry_lookup_returns_progress_only_for_the_held_account_without_learning_or_granting(lesson):
     store, call, login, _ = lesson
     assert call("entries", rule=None) == {"state": None}
