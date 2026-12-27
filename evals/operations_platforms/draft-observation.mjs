@@ -40,7 +40,7 @@ export async function publicReader(page, origin) {
         const query = url.searchParams.get('q')
         const ids = query === 'tea' ? ['demo', 'a', 'b', 'public'] : [query]
         content = '<ul>' + ids.map(id => '<li><a href="/post/' + id + '">' + id + '</a></li>').join('') + '</ul>'
-      } else if (/^\/post\/(demo|a|b|public)$/.test(url.pathname)) {
+      } else if (/^\/post\/(demo|a|b|public|fresh-27|copy-28)$/.test(url.pathname)) {
         content =
           '<article><h1>茶🍵</h1><p>' +
           manuscript +

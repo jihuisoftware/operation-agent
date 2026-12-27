@@ -125,6 +125,10 @@ def _manage(db, key, body, stamp, state, now):
 
 
 def handle(store, body):
+    from . import web_draft_public
+
+    if body.get("action") in web_draft_public.ACTIONS:
+        return web_draft_public.handle(store, body)
     _validate(body)
     with store.connection() as db:
         db.execute("BEGIN" if body["action"] in ("entries", "locate", "library", "history") else "BEGIN IMMEDIATE")

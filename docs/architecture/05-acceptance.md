@@ -251,6 +251,7 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 - [历史填写核对](../../tests/plugins/test_operations_web_draft_history.py)在规则删除后核对登录身份、网站、主题、历史关联、翻页与未确认筛选。查询不返回稿件、内容摘要、网址、原账号或凭据。四组离线 Chrome 在删除后、公开页核对前后分别读取，验证普通稿、训练稿、未确认和署名不一致的显示。公开证据不能改变原填写状态。
 - [业务迁移回归](../../tests/plugins/test_operations_web_draft_lessons.py)覆盖已读回与未收到回执两种尝试，分别连续两次导出恢复。相同站点和身份下同文仍拦截，其他站点保持独立。归档未带走登录账号、预览票据、原尝试编号或教学记录。移除防重条目后即使重算外层清单摘要也拒绝恢复。仅在本机隔离目录验证。
 - [填写记录核对](../../tests/plugins/test_operations_web_draft_checks.py)先丢弃填写回执，再用已验证的前台搜索和正文规则读取合成公开文章。核对重复消费、同网址改文、多地址同文、署名变化、早于填写的时间、换账号与跨主题隔离。核对后原尝试仍为结果未确认，未添加素材、行动或发布回执。[离线浏览器](../../evals/operations_platforms/draft-observation.mjs)使用同一临时业务，独立提供公开页，不证明第三方发布成功。
+- [直接核对](../../tests/plugins/test_operations_web_draft_public.py)在最近搜索不包含目标作品时，覆盖停用规则、地址撤回、采集关闭、换账号和一次性许可到期。[桌面测试](../../apps/desktop/src/plugins/operations/web-automation/draft-public.test.tsx)核对切页、取消、敏感控件、署名不符和回执丢失。[离线 Chrome](../../evals/operations_platforms/draft-direct.mjs)验证普通稿、训练稿及原编辑页清空后仍能独立比对。合成公开页只由演练提供，未证实实际网站收录。[四进程演练](../../evals/operations_platforms/draft_public_rollback.py)覆盖旧版填写、新版核对、回退后查看结果及接管变化后不可重用许可。
 
 ## 失联窗口在提交前结束准备
 

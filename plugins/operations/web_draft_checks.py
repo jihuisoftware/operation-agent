@@ -75,18 +75,23 @@ def bind(store, db, body, origin, pending, preview):
             or not re.fullmatch("[0-9a-f]{64}", words)
             or preview.get("draft") != _hash([owner[0], owner[1]["checked"]])):
         raise ValueError(STALE)
+    effect = find_effect(db, owner[0], body["path"], words)
+    pending.update(detail="draft", draft=preview["draft"], effect=effect, words=words,
+                   digest=preview["digest"], challenge=uuid4().hex)
+
+
+def find_effect(db, owner, path, words):
     # A known public address can change in place. Corroborate the new text
     # before reporting the difference, never silently reassign the original.
     row = db.execute("""SELECT c.effect FROM directory.web_draft_checks c
         JOIN directory.web_draft_origins o ON o.effect=c.effect WHERE c.address=? AND o.owner=?
-        AND c.state IN ('matched','changed','multiple')""", (_hash([owner[0], body["path"]]), owner[0])).fetchone()
+        AND c.state IN ('matched','changed','multiple')""", (_hash([owner, path]), owner)).fetchone()
     if not row:
         row = db.execute("SELECT effect FROM directory.web_draft_origins WHERE owner=? AND words=?",
-                         (owner[0], words)).fetchone()
+                         (owner, words)).fetchone()
     if not row:
         raise ValueError(UNKNOWN)
-    pending.update(detail="draft", draft=preview["draft"], effect=row[0], words=words,
-                   digest=preview["digest"], challenge=uuid4().hex)
+    return row[0]
 
 
 def validate(store, db, body, origin, pending):
@@ -119,21 +124,24 @@ def _verdict(account, challenge, body, started):
 
 
 def compare(store, db, body, origin, pending):
-    from .policy import now_iso
-
     owner, login, actor = validate(store, db, body, origin, pending)
     if body["principal"] != actor or body["words"] != pending["words"] or body["digest"] != pending["digest"]:
         raise ValueError(STALE)
-    effect = pending["effect"]
+    return record(db, store.scope["id"], body, owner, login["account_id"], pending["challenge"], pending["effect"])
+
+
+def record(db, topic, body, owner, account, challenge, effect):
+    from .policy import now_iso
+
     row = db.execute("""SELECT t.started,c.address,c.state,o.words FROM directory.web_draft_transfers t
             JOIN directory.web_draft_origins o ON o.effect=t.effect
             LEFT JOIN directory.web_draft_checks c ON c.effect=t.effect
             WHERE t.topic=? AND t.effect=? AND o.owner=?""",
-            (store.scope["id"], effect, owner)).fetchone()
+            (topic, effect, owner)).fetchone()
     if not row:
         raise ValueError(STALE)
     address = _hash([owner, body["path"]])
-    state = _verdict(login["account_id"], pending["challenge"], body, row["started"])
+    state = _verdict(account, challenge, body, row["started"])
     if row["words"] != body["words"]:
         if row["address"] != address:
             raise ValueError(STALE)

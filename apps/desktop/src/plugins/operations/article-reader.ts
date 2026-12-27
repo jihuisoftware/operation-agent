@@ -1,4 +1,4 @@
-import { type BylineReader, bylineSource } from './article-byline'
+import { type BylineReader, bylineSource, type OwnByline, ownBylineSource } from './article-byline'
 import type { OpenOptions } from './article-navigation'
 import { articleKey, articleRoutes, routeOfArticle } from './article-route'
 import { boundedRead } from './browser-timeouts'
@@ -18,6 +18,11 @@ const layoutProtocols = {
 }
 
 export type Layout = keyof typeof layoutProtocols
+
+export function articleLayout(layout: unknown): layout is Layout {
+  return typeof layout === 'string' && Object.hasOwn(layoutProtocols, layout)
+}
+
 export interface ArticleRule {
   route: string
   layout: Layout
@@ -124,7 +129,7 @@ export function articlePath(page: LessonPage, recent: SearchResults) {
 // strings leave it on demonstration, trial, structural drift or a sensitive page.
 function publicArticle(origin: string, path: string, approved: string, allowed: PublicContext,
   blocks: typeof articleBlocks, visible: typeof visibleBlocks, extract: typeof excerpt, privateText: typeof sensitiveLessonText,
-  placed: typeof markedPlacement, byline?: BylineReader) {
+  placed: typeof markedPlacement, byline?: BylineReader, own?: OwnByline) {
   if (!allowed(origin, path) || location.href !== origin + path || document.querySelector(
     'input:not([type="search" i]),video,audio,embed,object'
   )) { return null }
@@ -141,9 +146,13 @@ function publicArticle(origin: string, path: string, approved: string, allowed: 
   if (placed(match.root) || !visible(match.nodes)) { return null }
 
   if (!approved) { return { layout: match.layout } }
+
+  // A directly opened page is outside the search results. Only the author's
+  // own dated article can be compared, and no excerpt may leave the guest.
+  if (own && (!byline || !own(match.root, visible, privateText))) {return null}
   const words = extract(match.nodes, match.layout, privateText)
 
-  return words && byline ? byline(match.root, words, path, visible, privateText) : words
+  return words && byline ? byline(match.root, words, own ? '' : path, visible, privateText) : words
 }
 
 function articleBlocks(main: Element, approved: string): { root: Element; layout: Layout; nodes: HTMLElement[] } | null {
@@ -290,22 +299,38 @@ async function authorizeSample(page: LessonPage, path: string, ready: ArticleRes
   return permit
 }
 
-async function sampleArticle(page: LessonPage, path: string, approved: string, challenge?: string) {
-  const args = [JSON.stringify(page.origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
+function articleSource(origin: string, path: string, approved: string, challenge?: string, author?: string) {
+  const args = [JSON.stringify(origin), JSON.stringify(path), JSON.stringify(approved), publicContextSource(),
     articleBlocks.toString(), visibleBlocks.toString(), excerpt.toString(), sensitiveLessonText.toString(), markedPlacement.toString()]
 
   if (challenge) { args.push(bylineSource(challenge, fingerprint)) }
 
-  return page.guest.executeJavaScript('(' + publicArticle.toString() + ')(' + args.join(',') + ')').catch(() => null)
+  if (author) {args.push(ownBylineSource(author))}
+
+  return '(' + publicArticle.toString() + ')(' + args.join(',') + ')'
+}
+
+export function comparisonSource(url: URL, grant?: { layout: Layout; challenge: string; actor: string }) {
+  if (!grant) {return articleSource(url.origin, url.pathname, '')}
+
+  if (!grant.actor || !/^[a-f0-9]{32}$/.test(grant.challenge) || !articleLayout(grant.layout)) {
+    throw new SearchInterrupted(stale)
+  }
+
+  return articleSource(url.origin, url.pathname, grant.layout, grant.challenge, grant.actor)
+}
+
+async function sampleArticle(page: LessonPage, path: string, approved: string, challenge?: string) {
+  return page.guest.executeJavaScript(articleSource(page.origin, path, approved, challenge)).catch(() => null)
 }
 
 function reportedLayout(value: { layout: string } | null, mode: ArticleMode, permit: ArticleResponse): Layout | 'changed' {
-  if (!value || typeof value.layout !== 'string' || (value.layout !== 'changed' && !Object.hasOwn(layoutProtocols, value.layout))) {
+  if (!value || (value.layout !== 'changed' && !articleLayout(value.layout))) {
     throw new SearchInterrupted('未找到安全的公开正文，页面可能包含敏感信息或不支持的内容')
   }
 
   if (value.layout === 'changed') { return 'changed' }
-  const layout = value.layout as Layout
+  const layout = value.layout
 
   if (mode === 'teach' && layoutProtocols[layout] > 1 && !permit.article?.layouts?.includes(layout)) {
     throw new SearchInterrupted('当前后台不支持分区正文的这种版式，请更新后再示范')

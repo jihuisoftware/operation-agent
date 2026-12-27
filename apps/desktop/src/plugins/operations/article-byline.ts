@@ -75,6 +75,22 @@ async function sample(challenge: string, fingerprint: Fingerprint, single: typeo
   return { layout: words.layout, digest: await fingerprint(path, words.title, words.text), author, published }
 }
 
+export type OwnByline = (root: Element, visible: Visible, privateText: typeof sensitiveLessonText) => boolean
+
+function matches(expected: string, single: typeof unique, account: typeof identifier, date: typeof instant,
+  root: Element, visible: Visible, privateText: typeof sensitiveLessonText) {
+  const author = single(root, 'a[rel~="author" i],[itemprop~="author"],[data-author-id]', visible)
+
+  return !!expected && account(author, privateText) === expected &&
+    !!date(single(root, '[itemprop~="datePublished"]', visible))
+}
+
+export function ownBylineSource(expected: string) {
+  const args = [JSON.stringify(expected), unique.toString(), identifier.toString(), instant.toString()]
+
+  return '(' + matches.toString() + ').bind(null,' + args.join(',') + ')'
+}
+
 export function bylineSource(challenge: string, fingerprint: Fingerprint) {
   const args = [JSON.stringify(challenge), fingerprint.toString(), unique.toString(), identifier.toString(), instant.toString()]
 

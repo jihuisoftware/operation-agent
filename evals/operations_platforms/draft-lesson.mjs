@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { manuscript, publicReader } from './draft-observation.mjs'
+import { verifyOpenedArticle } from './draft-direct.mjs'
 import { readReceipts, retireDraft } from './draft-library.mjs'
 import { lessonService } from './search-service.mjs'
 
@@ -106,6 +107,7 @@ try {
       assert.equal(++transfers, 1)
     }
     const result = await guest.evaluate(code)
+    if (calls.at(-1)?.startsWith('public_')) assert.doesNotMatch(JSON.stringify(result) ?? '', /茶🍵|春天的茶/)
     assert.doesNotMatch(JSON.stringify(result) ?? '', /customHeading|customText|renamedHeading|local-caption|文章标题|文章正文/)
     return result
   })
@@ -490,6 +492,10 @@ try {
     assert.equal(picked.public_check.state, 'different')
     assert.deepEqual(Object.keys(picked.public_check).sort(), ['observed_at','state'])
     console.log('Training version retained its own readback and the subsequent public byline discrepancy.')
+  }
+  if (process.argv.includes('--public')) {
+    await verifyOpenedArticle({ guest, origin, panel, click, calls, outcome })
+    assert.equal(transfers, 1)
   }
   console.log(draftPath, linked ? 'linked' : semantic ? 'semantic' : 'standard', plaintext ? 'Plaintext region' : 'Native textarea', drift ?? 'stable', outcome,
     calls.filter(x => x === 'locate').length, 'location checks,',

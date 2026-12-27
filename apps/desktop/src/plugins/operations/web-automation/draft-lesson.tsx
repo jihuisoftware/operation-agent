@@ -18,6 +18,7 @@ import { discoverEntries, type Discovery, DraftEntries, type EntryRequest } from
 import { type DraftRule, type DraftSample, inspectDraft } from './draft-fields'
 import { type DraftCatalog, DraftHistory, type HistoryRequest, loadDraftCatalog } from './draft-history'
 import { fieldCount, fieldLimit } from './draft-length'
+import { comparePublicPage, inspectPublicPage, type PublicAction, type PublicChoice, PublicDecision } from './draft-public'
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
 import { type Edit, LessonLibrary } from './lesson-library'
@@ -93,10 +94,10 @@ function description(rule: DraftRule, current: DraftSample) {
 
 type FieldAction = { option: string } | { approved: Preview } | { locate: DraftField }
 type Action = 'inspect' | 'verify' | 'adopt' | 'forget' | 'restore' | 'compare' | FieldAction | EntryRequest
-type Management = 'library' | Edit | HistoryRequest
+type Management = 'library' | Edit | HistoryRequest | PublicAction
 
 function managesRules(action: Action | Management): action is Management {
-  return action === 'library' || (typeof action === 'object' && ('row' in action || 'history' in action))
+  return action === 'library' || (typeof action === 'object' && ('row' in action || 'history' in action || 'publicPage' in action))
 }
 
 interface ReviewProps {
@@ -169,7 +170,7 @@ function DraftChoice({ item, limits, run }: DraftChoiceProps) {
     return (
       <p>
         {item.transfer === 'filled' ? '曾填入网页，请手动核对是否保存。' : uncertain}
-        若已手动发布，可在「学习搜索」中搜索作品并预览公开正文，核对填写记录。
+        若已手动发布，请打开作品后点「接管并识别公开作品页」，也可在「学习搜索」中搜索并预览正文。
       </p>
     )
   }
@@ -371,6 +372,7 @@ interface LessonAccess {
   draft_locate?: number
   draft_library?: number
   draft_history?: number
+  draft_public?: number
   draft_paths?: number
   draft_entries?: number
   draft_limits?: number
@@ -407,6 +409,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   const [preview, setPreview] = useState<Preview>()
   const [discovery, setDiscovery] = useState<Discovery>()
   const [library, setLibrary] = useState<DraftCatalog>()
+  const [choice, setChoice] = useState<PublicChoice>()
   const [notice, setNotice] = useState('')
   const [marker] = useState(() => crypto.randomUUID())
   const filling = useRef(false)
@@ -437,10 +440,22 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   }, [library])
 
   useEffect(() => {
+    if (!choice) {return}
+
+    const timer = setTimeout(() => {
+      setChoice(undefined)
+      setNotice('确认已过期，请重新识别公开作品页。')
+    }, choice.expires * 1000 - Date.now())
+
+    return () => clearTimeout(timer)
+  }, [choice])
+
+  useEffect(() => {
     const lifecycle = sequence.current
 
     function clear() {
       lifecycle.id++
+      setChoice(undefined)
       setPreview(undefined)
       setDiscovery(undefined)
       setLibrary(undefined)
@@ -542,10 +557,28 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   }
 
   async function handleManagement(action: Management, origin: string, check: () => void) {
-    const { binding, lease } = await session(action === 'library', check)
+    const start = action === 'library' || ('publicPage' in action && action.publicPage === true)
+    const { binding, lease } = await session(start, check)
+    const context = { api, guest, check, origin, binding: { ...binding, generation: lease.generation } }
+
+    if (action !== 'library' && 'publicPage' in action) {
+      const target = { ...context, supported: lease.draft_public === 1 }
+
+      if (action.publicPage === true) {
+        const review = await inspectPublicPage(target)
+        check()
+        setChoice(review)
+      } else {
+        const result = await comparePublicPage(target, action.publicPage)
+        check()
+        setNotice(result)
+      }
+
+      return
+    }
 
     const result = await loadDraftCatalog({
-      api, guest, check, origin, binding: { ...binding, generation: lease.generation },
+      ...context,
       canManage: lease.draft_library === 1
     }, lease.draft_history === 1, action, library)
 
@@ -566,6 +599,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     }
 
     const id = ++sequence.current.id
+    setChoice(undefined)
     setPreview(undefined)
     setDiscovery(undefined)
     setLibrary(undefined)
@@ -622,12 +656,16 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
         <Button disabled={busy} onClick={() => void run('library')} size="sm" variant="outline">
           接管并管理草稿规则
         </Button>
+        <Button disabled={busy} onClick={() => void run({ publicPage: true })} size="sm" variant="outline">
+          接管并识别公开作品页
+        </Button>
         <Button disabled={busy} onClick={back} size="sm" variant="ghost">
           返回网页助手
         </Button>
         <Button
           disabled={busy}
           onClick={() => {
+            setChoice(undefined)
             setPage(undefined)
             setDiscovery(undefined)
             setLibrary(undefined)
@@ -645,6 +683,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {choice && <PublicDecision cancel={() => setChoice(undefined)} choice={choice} confirm={() => void run({ publicPage: choice })} />}
       {library && <LessonLibrary library={library} origin={new URL(home).origin} run={edit => void run(edit)} />}
       {library && <DraftHistory catalog={library} onRead={request => void run(request)} />}
       {discovery && <DraftEntries discovery={discovery} run={run} />}

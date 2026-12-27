@@ -422,6 +422,19 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-less
 
 同一次演练在释放接管后调用 [draft-observation.mjs](draft-observation.mjs)。先验证搜索和公开正文，再手动选择合成文章，依次检查填写同文、署名变化与登录切换。详情页核对期间不得访问其他页面。公开文章由独立夹具提供，未操作发布。
 
+## 手动打开本人公开作品后核对
+
+在激活的仓库根目录执行。Chrome 只访问受拦截的示例网页。每组先完成原有搜索、正文、草稿教学和填写，随后手动打开从未列入搜索结果的两个合成作品，核对确认前不取正文、取消、署名改变、同文多地址和历史展示。检查没有额外请求、提交或模型调用。
+
+```sh
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public --learn-path --linked --library --drift=reset
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --public --learn-path --semantic --plaintext --training
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_public_rollback.py
+```
+
+最后一条命令在临时目录里用本地 Git 提交 `a9e9236af8` 和当前插件交替处理同一笔填写。回退后旧版可以查看证据，不能使用新许可。重新接管并升级后旧确认不能继续，填写防重保留。
+
 ## 目录刷新与添加平台回执
 
 在仓库根目录用 Node 22、项目测试 Python 和本机 Chrome 运行[添加演练](platform-recovery.mjs)。
