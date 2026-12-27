@@ -2,7 +2,8 @@
 from fastapi import APIRouter, HTTPException
 
 from ..store import Store
-from .. import content_release
+from .. import content_release, publication_measurements
+from .request_errors import checked_resource
 
 router = APIRouter(prefix='/content')
 
@@ -10,14 +11,12 @@ router = APIRouter(prefix='/content')
 @router.get('/editor-options')
 def options(draft_id: str = "", from_content: str = "", from_revision: str = ""):
     from ..writing_drafts import editor_choices
-    from .request_errors import checked_resource
     return checked_resource(lambda: editor_choices(Store(), draft_id, from_content, from_revision))
 
 
 @router.post('/{identity}/generate-cover')
 def generate_cover(identity: str, body: dict):
     from ..designer_apply import fill_missing
-    from .request_errors import checked_resource
     return checked_resource(lambda: fill_missing(Store(), identity, body))
 
 
@@ -33,7 +32,6 @@ def save_version(identity: str, body: dict):
 @router.post('/{identity}/source-refresh')
 def refresh_sources(identity: str, body: dict):
     from ..source_refresh import handle
-    from .request_errors import checked_resource
     return checked_resource(lambda: handle(Store(), identity, body))
 
 
@@ -44,6 +42,21 @@ def details(identity: str):
         return detail(Store(), identity)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.get('/publications/{identity}/metrics')
+def measurements(identity: str):
+    return checked_resource(lambda: publication_measurements.catalog(Store(), identity))
+
+
+@router.post('/publications/{identity}/metrics')
+def record_measurement(identity: str, body: dict):
+    return checked_resource(lambda: publication_measurements.save(Store(), identity, body))
+
+
+@router.post('/publications/{identity}/metrics/check')
+def check_measurement(identity: str, body: dict):
+    return checked_resource(lambda: publication_measurements.check(Store(), identity, body))
 
 
 @router.get('/publications/{identity}')
@@ -86,12 +99,10 @@ def cancel(identity: str, body: dict):
 @router.post('/{identity}/reschedule')
 def reschedule(identity: str, body: dict):
     from ..manual_schedule import change
-    from .request_errors import checked_resource
     return checked_resource(lambda: change(Store(), identity, body))
 
 
 @router.post('/{identity}/publish-now')
 def publish_now(identity: str, body: dict):
     from ..manual_schedule import publish_now as dispatch
-    from .request_errors import checked_resource
     return checked_resource(lambda: dispatch(Store(), identity, body))

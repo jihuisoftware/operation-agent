@@ -2,15 +2,16 @@ import { Button, formatTimestampMinute, host, type PluginContext } from '@hermes
 import { useCallback, useEffect, useState } from 'react'
 
 import { AssetImage } from './asset-image'
-import { WritingFeedback } from './writing-references'
 import { ContentReview } from './content-review'
 import { versionRequest } from './content-version-actions'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
+import { PublicationMeasurements } from './publication-measurements'
 import type { RecordRow } from './types'
+import { WritingFeedback } from './writing-references'
 import { openWriter, scopedWritingLink } from './writing/navigation'
 
-interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow }
+interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow; measurement_key?: string }
 
 export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
   const [data, setData] = useState<Detail | null>(null)
@@ -29,6 +30,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
   }, [ctx, identity, publication, revision, snapshotKey])
 
   const cited = data?.sources.filter(source => (data.content.source_ids as string[] || []).includes(source.id)) ?? []
+
   return <div className="space-y-4">
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>正在读取完整稿件…</p>}
@@ -46,8 +48,10 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
         }} ctx={ctx} identity={data.content.id} kind="content" prepare={async () => ({ content_revision: data.content.content_revision })} />}
         {newVersion && <Button onClick={() => host.navigate(`/content?tab=drafts&record=${newVersion}`)} variant="link">查看新待审版本</Button>}
       </details>
-      <ContentReview showApprove={showApprove} ctx={ctx} refresh={changed} row={data.content} />
-      {data.action && <ActionManager publicationQueueLabel={publicationQueueLabel} listOwnsRetry={publication} ctx={ctx} onError={setError} refresh={changed} rows={[data.action]} />}
+      <ContentReview ctx={ctx} refresh={changed} row={data.content} showApprove={showApprove} />
+      {data.action && <ActionManager ctx={ctx} listOwnsRetry={publication} onError={setError} publicationQueueLabel={publicationQueueLabel} refresh={changed} rows={[data.action]} />}
+      {publication && data.measurement_key && data.content.publication_action_id === identity &&
+        <PublicationMeasurements binding={data.measurement_key} ctx={ctx} identity={identity} key={data.measurement_key} />}
       {!embedded && data.content.id && <Button onClick={() => openWriter(data.content.id)} variant="outline">编辑内容</Button>}
       {cited.length > 0 && <details><summary className="cursor-pointer">引用来源</summary>
         {cited.map(row => <p className="break-all text-sm" key={row.id}>{String(row.title || row.id)}{row.url ? ' · ' + row.url : ''}</p>)}
@@ -58,6 +62,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
 
 function ArticleLearning({ ctx, row }: { ctx: PluginContext; row: RecordRow }) {
   const skill = row.writing_skill as { platform?: string; rating_lesson?: string; rating_count?: number } | undefined
+
   if (!row.id || !row.content_revision || row.debug_id) {
     return null
   }
@@ -101,6 +106,7 @@ function ArticleByline({ row }: { row: RecordRow }) {
 
 function ManuscriptTime({ row }: { row: RecordRow }) {
   const created = row.created
+
   if (typeof created === 'string' && /[T ]\d{2}:\d{2}/.test(created) && Number.isFinite(Date.parse(created))) {
     return <>稿件时间：<time dateTime={created}>{formatTimestampMinute(created)}</time></>
   }

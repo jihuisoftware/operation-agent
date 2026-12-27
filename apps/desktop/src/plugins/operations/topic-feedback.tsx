@@ -1,23 +1,13 @@
 import { Button, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { type MetricSample, SampleTime } from './metric-samples'
+import { PostReadings, type Reading } from './publication-readings'
 
 const directions = [
   { id: 'extend', label: '继续深挖' },
   { id: 'reframe', label: '换个角度' },
   { id: 'avoid', label: '减少同类' }
 ] as const
-
-interface Reading extends MetricSample {
-  day: string
-  name: string
-  definition: string
-  window_hours: number
-  unit: string
-  value: number | null
-  conflict: boolean
-}
 
 interface PublishedPost {
   key: string
@@ -39,24 +29,6 @@ function openPublication({ business_id, topic_id, action_id }: PublishedPost['or
   const query = new URLSearchParams({ tab: 'published', record: action_id, business_id, topic_id })
 
   host.navigate(`/content?${query}`)
-}
-
-function readingValue(reading: Reading) {
-  if (reading.conflict) { return '同一时刻读数冲突，待核对' }
-
-  return reading.value === null ? '缺少读数' : `${reading.value}${reading.unit}`
-}
-
-function PostReadings({ metrics }: { metrics?: Reading[] }) {
-  if (!metrics?.length) { return null }
-
-  return <ul aria-label="原稿公开指标" className="space-y-1 text-xs text-muted-foreground">
-    {metrics.map(item => <li className="break-words" key={JSON.stringify([item.name, item.definition, item.unit, item.window_hours])}>
-      <span className="text-foreground">{item.name} · {readingValue(item)}</span>
-      <span> · {item.window_hours} 小时 · {item.day} · {item.definition}</span>
-      <SampleTime sample={item} />
-    </li>)}
-  </ul>
 }
 
 export function TopicFeedback({ ctx, onChange, supplied }: Props) {

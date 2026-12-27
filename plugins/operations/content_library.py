@@ -177,6 +177,10 @@ def detail(store, identity, *, publication=False):
         from .publication_waiting import annotate
         annotate(db, [content])
         options = editor_options(db, content)
+        if publication:
+            from .publication_measurements import entry_key
+            if key := entry_key(store, db, action, version):
+                options["measurement_key"] = key
     return {'content': content, **options, 'action': action_revisions.present(store, action) if action else None}
 
 

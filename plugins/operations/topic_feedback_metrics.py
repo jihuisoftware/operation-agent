@@ -18,7 +18,7 @@ def _project(key, sample):
     }
 
 
-def readings(db, rows):
+def readings(db, rows, *, limit=3):
     if not rows:
         return {}
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
@@ -48,5 +48,5 @@ def readings(db, rows):
     result = {}
     for ref, measures in groups.items():
         values = [_project(key, sample) for key, group in measures.items() for sample in group.subjects()]
-        result[ref] = sorted(values, key=lambda v: v["day"], reverse=True)[:3]
+        result[ref] = sorted(values, key=lambda v: v["day"], reverse=True)[:limit]
     return result

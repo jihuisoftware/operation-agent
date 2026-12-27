@@ -1,12 +1,9 @@
 """Explicit follow-up directions for recent, verified posts in the owning topic."""
 import json
 
-from .business_run import active
-from .content_release import fingerprint
-from .operator_memory import identity
 from .outcomes import StageSkipped
 from .policy import now_iso
-from .publication_status import complete
+from .publication_subject import recent
 from .store import encoded
 from .writing_drafts import DraftConflict
 
@@ -19,55 +16,8 @@ GUIDANCE = (
 STALE = "选题反馈已变化或原作不可用，请重新生成选题"
 
 
-def _account(store, db):
-    if not store.workspace or getattr(store, "debug_id", None) or not active(store, db):
-        return None
-    row = db.execute("""
-        SELECT a.identity FROM directory.businesses b
-        JOIN directory.accounts a ON a.id=b.account
-        JOIN directory.account_logins l ON l.account_id=a.id AND l.platform='xiaohongshu'
-        WHERE b.id=? AND a.id=? AND a.identity!='' AND coalesce(a.conflict,'')=''
-        AND json_extract(l.record,'$.state')='logged_in'
-        AND json_extract(l.record,'$.account_id')=a.identity
-        AND coalesce((SELECT json_extract(data,'$.account_id') FROM settings WHERE id=1),'') IN ('',a.identity)
-    """, (store.scope["business_id"], store.scope["account"])).fetchone()
-    return row[0] if row else None
-
-
-def _recent(store, db, account):
-    # Restrict to the same published history used for topic deduplication. Never
-    # turn a partly verified post or a private analysis into a public example.
-    seen = set()
-    for row in db.execute("""SELECT id,day,created,data,state,result FROM actions
-                            WHERE kind='publish' AND state IN ('published','confirmed')
-                            ORDER BY created DESC,rowid DESC LIMIT 15"""):
-        action = json.loads(row["data"])
-        result = json.loads(row["result"])
-        content = action.get("content") or {}
-        article = content.get("id")
-        if not isinstance(article, str) or not article or article in seen:
-            continue
-        seen.add(article)
-        title = content.get("title")
-        if (action.get("account_id") != account or action.get("platform", "xiaohongshu") != "xiaohongshu"
-                or action.get("debug_id") or content.get("debug_id") or content.get("analysis_context")
-                or content.get("visibility", "public") != "public" or result.get("verification_stale")
-                or not complete({"state": row["state"], "result": result})
-                or not isinstance(title, str) or not title.strip()):
-            continue
-        scope = store.scope
-        key = identity(scope["business_id"], scope["id"], scope["account"], account, row["id"], article,
-                       result.get("note_id"), fingerprint(content))
-        origin = {"business_id": scope["business_id"], "topic_id": scope["id"], "action_id": row["id"]}
-        yield {"key": key, "day": row["day"], "title": title[:200], "article": article, "origin": origin,
-               "account": account, "note_id": result.get("note_id"), "created": row["created"]}
-
-
 def _rows(store, db):
-    account = _account(store, db)
-    if not account:
-        return []
-    rows = list(_recent(store, db, account))
+    rows = recent(store, db)
     keys = ["topic-feedback:" + row["key"] for row in rows]
     saved = {key: json.loads(data) for key, data in db.execute(
         """SELECT id,data FROM objects WHERE kind='topic_feedback' AND id IN (SELECT value FROM json_each(?))""",

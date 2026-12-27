@@ -355,6 +355,15 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 
 脚本从本地 Git 归档取出 `01ae8f3316` 的运营插件，在临时目录分别运行原业务、新旧客户端。旧版必须能恢复普通备份且拒绝含引用历史的备份，新版恢复后需保留旧正文和核对入口。无需切换工作分支，不连接真实平台。
 
+## 发布记录补录与断线核对
+
+在已激活的仓库根目录运行。五个隔离进程在本地提交 `95c2afd1c4` 与当前插件间切换。旧版建立带许可和合成回执的原作，新版补录后丢弃响应。旧版需同时读到 24 小时的零值和 48 小时的登记值。再升级后按原请求查回结果，重复提交不新增读数。没有新网页命令、写入许可或原帖采样。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/publication_measurements_rollback.py
+scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
+```
+
 ## 发布反馈和选题撤回
 
 在已激活的仓库根目录运行。使用本地提交 `a8bc12123b` 和当前插件，五个离线进程共用隔离业务库。旧版建立合成发布记录和零值读数，新版保存反馈、生成候选、验证复用并选定题目。另一个进程撤回反馈后，旧版及再升级的新版都应保留已指定题目，不能继续自动选用原候选。全程仅有最初的合成发布动作和一份本地许可，不访问真实平台或付费模型。
