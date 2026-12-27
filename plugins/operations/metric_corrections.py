@@ -114,6 +114,5 @@ def retire_citations(store, db, replaced, rows=None):
         if kind == "experience":
             _retire_trial(db, business, item, replaced)
         else:
-            # Preserve the issue date and sort order. An older week must not become the latest.
-            db.execute("""UPDATE directory.resources SET data=json_set(data,'$.superseded',json('true'))
-                          WHERE business_id=? AND kind='weekly' AND id=?""", (business, item["id"]))
+            from .weekly_decisions import archive
+            archive(db, business, {**item, "superseded": True})

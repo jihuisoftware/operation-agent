@@ -8,15 +8,11 @@ from ..outcomes import StageSkipped
 
 
 def _weekly(db, business, topic, day):
-    row = db.execute(
-        """SELECT json_remove(data,'$.metric_ids') FROM directory.resources
-           WHERE business_id=? AND kind='weekly' AND json_extract(data,'$.topic_id')=?
-             AND json_extract(data,'$.day')<=? ORDER BY created DESC LIMIT 1""",
-        (business, topic, day),
-    ).fetchone()
-    current = json.loads(row[0]) if row else None
-    # A withdrawn week must not expose an earlier recommendation.
+    from ..weekly_decisions import latest
+    row = latest(db, business, topic, day)
+    current = json.loads(row["data"]) if row else None
     if current and not current.get("superseded"):
+        current.pop("metric_ids", None)
         return current
 
 

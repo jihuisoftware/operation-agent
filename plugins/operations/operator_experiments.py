@@ -232,6 +232,9 @@ def report_lines(store, day):
                 for s in topic["signals"] if s.get("window_hours") and s.get("value") is not None
             )
     for item in decisions:
+        if item.get("withdrawn_at"):
+            lines.append("本周经营判断已由用户撤回，后续不再沿用")
+            continue
         if item.get("superseded"):
             lines.append("本周判断的指标已更新，原建议已停用")
             continue

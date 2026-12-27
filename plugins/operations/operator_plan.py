@@ -361,12 +361,8 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
             ):
                 candidate["renewable"] = True
         gaps = [r for r in records(db, business, "gap") if r["status"] == "pending"]
-        weeks = records(db, business, "weekly")
-        weekly = {}
-        for w in weeks:
-            if not day or w["day"] <= day:
-                w.pop("metric_ids", None)
-                weekly.setdefault(w["topic_id"], w)
+        from .weekly_decisions import summaries
+        weekly = summaries(db, business, catalog, topic_days, historical=bool(day))
 
     return {
         **shared,
@@ -380,7 +376,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
         "experiences": experiences,
         "candidates": candidates,
         "gaps": gaps,
-        "weekly": list(weekly.values()),
+        "weekly": weekly,
         "browse": any(s["id"] == "browse" and s["enabled"] for s in settings),
     }
 

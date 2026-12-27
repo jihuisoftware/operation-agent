@@ -93,13 +93,9 @@ def retire_cache(store, db):
                   WHERE business_id=? AND kind='strategy' AND EXISTS (
                     SELECT 1 FROM json_each(resources.data,'$.topics') WHERE json_extract(value,'$.topic_id')=?)""",
                (business, topic))
-    rows = db.execute("""SELECT id,data,created FROM directory.resources WHERE business_id=? AND kind='weekly'
+    rows = db.execute("""SELECT id,data FROM directory.resources WHERE business_id=? AND kind='weekly'
                       AND json_extract(data,'$.topic_id')=? AND json_extract(data,'$.superseded')=1
                       AND json_type(data,'$.archived_evidence') IS NULL""", (business, topic)).fetchall()
-    for key, raw, created in rows:
-        db.execute("INSERT INTO directory.resources VALUES (?,'retired_weekly',?,?,?)", (business, key, raw, created))
-        row = json.loads(raw)
-        row.update(judgment="指标依据已变化，原周判断已停用", next_action="", reconsider_if="",
-                   evidence=[], metric_ids=[], archived_evidence=True)
-        db.execute("UPDATE directory.resources SET data=? WHERE business_id=? AND kind='weekly' AND id=?",
-                   (json.dumps(row, ensure_ascii=False), business, key))
+    from .weekly_decisions import archive
+    for key, raw in rows:
+        archive(db, business, {**json.loads(raw), "id": key})

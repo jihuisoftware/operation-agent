@@ -11,6 +11,7 @@ import { PlanningLimits, type TopicLimits } from './planning-limits'
 import { type Candidate, PlatformCandidates, usePlatformText } from './platform-candidates'
 import { Problem } from './simple-problem'
 import { type TrialDraft, TrialRecord } from './trial-record'
+import { type WeeklyDecision, WeeklySummary } from './weekly-decisions'
 import { type MeasurementReview, WeeklyMeasurements } from './weekly-measurements'
 interface Overview extends BusinessCard {
   measurement_reviews?: MeasurementReview[]
@@ -19,16 +20,7 @@ interface Overview extends BusinessCard {
   snapshot_version?: string
   strategy?: Strategy
   gaps?: { id: string; question: string; category: string; day: string }[]
-  weekly?: {
-    id: string
-    day: string
-    topic: string
-    judgment: string
-    superseded?: boolean
-    next_action: string
-    reconsider_if: string
-    evidence: { name: string; value: number; unit?: string }[]
-  }[]
+  weekly?: WeeklyDecision[]
   browse: boolean
   active: boolean
   epoch: number
@@ -36,36 +28,6 @@ interface Overview extends BusinessCard {
   candidates: Candidate[]
   stops: { unscheduled: number; cancelled: number }[]
   drafts: TrialDraft[]
-}
-
-function WeeklySummary({ data }: { data: Overview }) {
-  return (
-    <>
-      {!!data.weekly?.length && (
-        <section className="space-y-2">
-          <h2 className="font-medium">每周经营判断</h2>
-          {data.weekly.map(week => (
-            <article key={week.id}>
-              <h3>
-                {week.day} · {week.topic}
-              </h3>
-              {week.superseded && <p className="font-medium">指标已更新，本周判断已停用</p>}
-              <p>{week.superseded && '原判断 · '}{week.judgment}</p>
-              {!week.superseded && (
-                <>
-                  <p>下一步 {week.next_action}</p>
-                  <p>调整条件 {week.reconsider_if}</p>
-                </>
-              )}
-              <p className="text-muted-foreground">
-                依据 {week.evidence.map(e => e.name + ' ' + e.value + (e.unit || '')).join('、')}
-              </p>
-            </article>
-          ))}
-        </section>
-      )}
-    </>
-  )
 }
 
 interface DateControlProps {
@@ -354,7 +316,7 @@ export function OperatorPage({
                 />
               )}
               <BusinessDirection strategy={data.strategy} />
-              <WeeklySummary data={data} />
+              <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
             </details>
             <WeeklyMeasurements day={day} loadError={loadError} plan={data} />
             <PlanningLimits day={day} topics={data.planning_limits} />

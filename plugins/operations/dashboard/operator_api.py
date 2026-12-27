@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from ..store import Store
 from ..operator_plan import snapshot, revise
 from ..operator_memory import decide
-from .request_errors import checked
+from .request_errors import checked, checked_resource
 
 router = APIRouter()
 
@@ -37,6 +37,27 @@ def objectives(body: dict):
     from ..operating_goals import revise
 
     return checked(lambda: revise(Store(), body))
+
+
+def _weekly_topic(target):
+    base = Store()
+    if not isinstance(target, str) or not target:
+        raise ValueError("请指定原经营判断所在的主题")
+    if target == base.scope["id"]:
+        return base
+    return base.workspace.store(base.scope["business_id"], target)
+
+
+@router.get("/operator/weekly/{key}/evidence")
+def weekly_evidence(key: str, target_topic: str):
+    from ..weekly_decisions import evidence
+    return checked_resource(lambda: evidence(_weekly_topic(target_topic), key))
+
+
+@router.post("/operator/weekly/{key}/withdraw")
+def withdraw_weekly(key: str, body: dict):
+    from ..weekly_decisions import withdraw
+    return checked_resource(lambda: withdraw(_weekly_topic(body.get("target_topic")), key, body))
 
 
 @router.post("/operator/tasks/{key}")

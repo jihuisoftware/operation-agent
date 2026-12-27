@@ -177,6 +177,10 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [桌面测试](../../apps/desktop/src/plugins/operations/workspace.test.tsx)从业务汇总跳转到原主题，尚无报告时可查看缺报原因。规则变更、重复申请、跨主题申请和额外动作参数均由后台重新核对。保存前接管、人工取消、预算限制、整套计划重跑和前一日流程阻塞另有覆盖。此处验证的是隔离测试中的跨日调度，候选包仍须实际连续运行 168 小时。
 
+## 跨周经营判断与撤回
+
+[私有接口与会话测试](../../tests/plugins/test_operations_weekly_decisions.py)覆盖八条依据、不可用读数、原作归属、过期版本、并发撤回、事务中断、跨主题隔离、已确认任务和正在生成的决策。撤回后不会改用更早一周的建议。[桌面测试](../../apps/desktop/src/plugins/operations/weekly-decisions.test.tsx)验证确认、取消、读取出处以及撤回回执丢失时只核对原判断。[离线交叉演练](../../evals/operations_platforms/weekly_decisions_rollback.py)检查 v0.3.0 的决策输入在撤回前有相应建议，撤回后只保留停用记录。再升级后可回看原读数，新的决策请求不携带旧判断。
+
 ## 本周经营指标复盘
 
 [接口与决策回归](../../tests/plugins/test_operations_weekly_measurements.py)核对自然周跨年、开始日期、登录失效、不同主题、口径差异、冲突、未知与零值。真实决策会话使用离线模型传输，验证同口径读数能进入有限输入。[桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)核对配置、按主题打开原发布记录和只带入统计口径。[六进程演练](../../evals/operations_platforms/weekly_measurements_rollback.py)验证旧版补录可刷新新版清单，停用后回退与再升级都保留读数。未验证实际转化。
