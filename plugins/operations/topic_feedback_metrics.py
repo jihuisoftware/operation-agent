@@ -21,11 +21,38 @@ def _project(key, sample):
 def matches_post(article, metric):
     if metric["day"] < article["day"]:
         return False
+    if metric.get("action_id") and metric["action_id"] != article["origin"]["action_id"]:
+        return False
     post = metric.get("publication_key")
     if not post:
         return True
     note = article["note_id"]
     return bool(isinstance(note, str) and re.fullmatch("[a-fA-F0-9]{24}", note) and publication_key(note) == post)
+
+
+def observations(db, articles, through, *, only=None):
+    # Restrict by manuscript before reading historical observations. One
+    # range query also covers sparse imports months after the publication.
+    start = min(row["day"] for row in articles.values())
+    account = next(iter(articles.values()))["account"]
+    where = "AND json_extract(data,'$.name')=?" if only else ""
+    args = (start, through, account, json.dumps(list(articles)))
+    if only:
+        args += (only.name,)
+    # The generic creation-order index avoids a sort but visits every metric
+    # in the topic. Sort only the observations for the selected manuscripts.
+    for raw, in db.execute(f"""SELECT data FROM objects INDEXED BY metric_manuscript_days WHERE kind='metric'
+            AND json_extract(data,'$.day') BETWEEN ? AND ?
+            AND json_extract(data,'$.account_id')=? AND json_extract(data,'$.platform')='xiaohongshu'
+            AND json_extract(data,'$.content_id') IN (SELECT value FROM json_each(?))
+            {where} AND {ELIGIBLE} ORDER BY created DESC,rowid DESC""", args):
+        metric = json.loads(raw)
+        key = basis(metric)
+        if not key or (only and only != key):
+            continue
+        article = articles[metric["content_id"]]
+        if matches_post(article, metric):
+            yield article, key, metric
 
 
 def readings(db, rows, *, limit=3):
@@ -34,21 +61,9 @@ def readings(db, rows, *, limit=3):
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
     articles = {row["article"]: row for row in rows}
     groups = defaultdict(lambda: defaultdict(Readings))
-    # Read all eligible observations for these manuscripts before limiting the
-    # display. A tie or a later missing value may invalidate an earlier number.
-    for raw, in db.execute(f"""SELECT data FROM objects WHERE kind='metric'
-            AND json_extract(data,'$.account_id')=? AND json_extract(data,'$.platform')='xiaohongshu'
-            AND json_extract(data,'$.content_id') IN (SELECT value FROM json_each(?))
-            AND json_extract(data,'$.day')<=? AND {ELIGIBLE}
-            ORDER BY created DESC,rowid DESC""",
-            (rows[0]["account"], json.dumps(list(articles)), local_day(policy))):
-        metric = json.loads(raw)
-        key = basis(metric)
-        if not key:
-            continue
-        article = articles[metric["content_id"]]
-        if matches_post(article, metric):
-            groups[article["key"]][key].add(metric)
+    # Limit only after resolving ties, missing values and later observations.
+    for article, key, metric in observations(db, articles, local_day(policy)):
+        groups[article["key"]][key].add(metric)
 
     result = {}
     for ref, measures in groups.items():

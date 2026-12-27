@@ -12,9 +12,10 @@ import { type Candidate, PlatformCandidates, usePlatformText } from './platform-
 import { Problem } from './simple-problem'
 import { type TrialDraft, TrialRecord } from './trial-record'
 import { type WeeklyDecision, WeeklySummary } from './weekly-decisions'
-import { type MeasurementReview, WeeklyMeasurements } from './weekly-measurements'
+import { type ClosedReview, MeasurementHistory, type MeasurementReview, WeeklyMeasurements } from './weekly-measurements'
 interface Overview extends BusinessCard {
   measurement_reviews?: MeasurementReview[]
+  measurement_history?: ClosedReview[]
   planning_limits?: TopicLimits[]
   objectives?: Direction
   snapshot_version?: string
@@ -315,6 +316,7 @@ export function OperatorPage({
                   refresh={() => setRevision(n => n + 1)}
                 />
               )}
+              <MeasurementHistory day={day} loadError={loadError} plan={data} />
               <BusinessDirection strategy={data.strategy} />
               <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
             </details>

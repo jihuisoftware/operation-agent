@@ -181,6 +181,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [私有接口与会话测试](../../tests/plugins/test_operations_weekly_decisions.py)覆盖八条依据、不可用读数、原作归属、过期版本、并发撤回、事务中断、跨主题隔离、已确认任务和正在生成的决策。撤回后不会改用更早一周的建议。[桌面测试](../../apps/desktop/src/plugins/operations/weekly-decisions.test.tsx)验证确认、取消、读取出处以及撤回回执丢失时只核对原判断。[离线交叉演练](../../evals/operations_platforms/weekly_decisions_rollback.py)检查 v0.3.0 的决策输入在撤回前有相应建议，撤回后只保留停用记录。再升级后可回看原读数，新的决策请求不携带旧判断。
 
+## 跨周补录与历史口径
+
+[后端回归](../../tests/plugins/test_operations_measurement_history.py)验证周日原作在下一周仍能补录、跨年查找、两个时区分别跨周、停用后不再回退旧口径、账号退出隐藏详情和同稿不同动作防混用。覆盖同一时刻冲突、零值、较早读数和未来日期。插入 5,000 条无关读数后再核对结果和 SQLite 虚拟机执行步数。步数只反映本地查询工作量。
+
+[桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)验证跨周标记、原发布记录跳转、历史日期查看和仅沿用口径。[五进程演练](../../evals/operations_platforms/measurement_history_rollback.py)验证旧版补录的零值可以刷新新版清单，重启后不会重复登记或改动本周目标。
+
 ## 本周经营指标复盘
 
 [接口与决策回归](../../tests/plugins/test_operations_weekly_measurements.py)核对自然周跨年、开始日期、登录失效、不同主题、口径差异、冲突、未知与零值。真实决策会话使用离线模型传输，验证同口径读数能进入有限输入。[桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)核对配置、按主题打开原发布记录和只带入统计口径。[六进程演练](../../evals/operations_platforms/weekly_measurements_rollback.py)验证旧版补录可刷新新版清单，停用后回退与再升级都保留读数。未验证实际转化。

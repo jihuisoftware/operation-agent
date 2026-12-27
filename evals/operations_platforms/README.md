@@ -364,6 +364,15 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/source-ref
 scripts/run_tests.sh tests/plugins/test_operations_weekly_decisions.py
 ```
 
+## 发布周历史与跨周采样
+
+在已激活的仓库根目录运行。本地提交 `6aed044d8b` 与当前插件在五个隔离进程中交替打开同一份临时业务库。先用旧版建立上周日的合成发布记录，并分别给上周和本周设置不同指标。升级后核对原口径，回退补录零值，再升级及重启后核对原作。全程检查无新网页命令、写许可及执行任务。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/measurement_history_rollback.py
+scripts/run_tests.sh tests/plugins/test_operations_measurement_history.py
+```
+
 ## 本周指标与旧版补录
 
 在已激活的仓库根目录运行。六个进程按顺序切换本地提交 `4dcff3d930` 和当前插件，始终使用隔离业务库。旧版建立合成发布记录和 24 小时零值，新版配置 48 小时口径后，必须提示待登记。回退补录、再升级核对，应准确识别原作和读数并刷新计划。停用后再次回退、升级，原指标保留且不重复开启提醒。不会访问真实平台或付费模型。

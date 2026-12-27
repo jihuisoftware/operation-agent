@@ -32,6 +32,22 @@ def read(db, business):
     return json.loads(record[0]) if record else dict(revision=0)
 
 
+def historical_review(db, business, start, end):
+    """Use the last confirmed version of this week, including explicit removal."""
+    row = db.execute(
+        """SELECT data FROM directory.resources WHERE business_id=? AND kind='direction_history'
+           AND json_extract(data,'$.day') BETWEEN ? AND ?
+           ORDER BY json_extract(data,'$.revision') DESC, created DESC LIMIT 1""",
+        (business, start, end),
+    ).fetchone()
+    if not row:
+        return None
+    goal = json.loads(row[0])
+    if goal.get("review_metric"):
+        return {"week_start": start, "week_end": end, "revision": goal["revision"],
+                "metric": _review_metric(goal["review_metric"])}
+
+
 def _review_metric(value):
     from .metric_basis import duration
 

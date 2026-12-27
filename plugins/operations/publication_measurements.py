@@ -62,13 +62,15 @@ def _target(store, db, action):
 
 
 def catalog(store, action):
-    from .weekly_measurements import preset
+    from .weekly_measurements import closed_week, preset
 
     with store.connection() as db:
         db.execute("BEGIN")
         post, view = _target(store, db, action)
         if goal := preset(store, db, post, view["today"]):
             view["review_metric"] = goal
+        elif prior := closed_week(db, store.scope["business_id"], view["today"], post["day"]):
+            view["publication_week"] = prior
         view["items"] = readings(db, [post], limit=12).get(post["key"], [])
         return view
 
@@ -134,6 +136,8 @@ def _existing(db, sample):
             continue
         if row.get("publication_key") and row["publication_key"] != post:
             raise DraftConflict("同稿的公开作品编号不一致，请先核对原记录")
+        if row.get("action_id") and row["action_id"] != sample["action_id"]:
+            raise DraftConflict("同一稿件的读数已关联其他发布记录，请先核对原记录")
         observed = instant(row.get("observed_at"))
         if observed != stamp:
             if observed and (not stamp or observed > stamp):

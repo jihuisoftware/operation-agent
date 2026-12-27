@@ -1,11 +1,12 @@
-"""Read-only weekly measurement checklist for the active business's plan."""
+"""Separate a publication week from the observation days that can follow it."""
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from . import feedback, operating_goals, publication_subject
+from . import operating_goals, publication_subject
 from .metric_basis import Basis, numeric
 from .metric_samples import Sample, instant
-from .topic_feedback_metrics import matches_post
+from .topic_feedback_metrics import observations
 
 
 def _monday(day):
@@ -30,6 +31,19 @@ def preset(store, db, post, today):
         return operating_goals.effective(goal, today).get("review_metric")
 
 
+def closed_week(db, business, today, selected=None, *, cache=None):
+    current = _monday(today)
+    start = _monday(selected) if selected else current - timedelta(days=7)
+    if start >= current:
+        return None
+    if cache is not None and start in cache:
+        return cache[start]
+    goal = operating_goals.historical_review(db, business, start.isoformat(), (start + timedelta(days=6)).isoformat())
+    if cache is not None:
+        cache[start] = goal
+    return goal
+
+
 def _eligible_posts(posts):
     # An external post can be associated with multiple local drafts. Count it
     # once, and only use readings attributed to the matching original draft.
@@ -45,32 +59,27 @@ def _eligible_posts(posts):
     return result
 
 
-def _observations(db, articles, start, today, metric, zone):
+def _observations(db, articles, today, metric, zone):
     from .publication_measurements import observation_start
 
     account = next(iter(articles.values()))["account"]
     key = criterion(account, metric)
     latest = {}
     bounds = {}
-    day = start
-    while day.isoformat() <= today:
-        for _, row in feedback.samples(db, day.isoformat(), only=key):
-            content = row["content_id"]
-            post = articles.get(content)
-            if not post or not matches_post(post, row):
-                continue
-            if content not in bounds:
-                bounds[content] = observation_start(db, post["origin"]["action_id"], post, zone)
-            earliest, clock = bounds[content]
-            stamp = instant(row.get("observed_at"))
-            if row["day"] < earliest:
-                continue
-            if stamp and clock and stamp.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M") < earliest + " " + clock:
-                continue
-            sample = Sample(row, stamp)
-            previous = latest.get(content)
-            latest[content] = previous.combine(sample) if previous else sample
-        day += timedelta(days=1)
+    timezone = ZoneInfo(zone)
+    for post, _, row in observations(db, articles, today, only=key):
+        content = row["content_id"]
+        if content not in bounds:
+            bounds[content] = observation_start(db, post["origin"]["action_id"], post, zone)
+        earliest, clock = bounds[content]
+        stamp = instant(row.get("observed_at"))
+        if row["day"] < earliest:
+            continue
+        if stamp and clock and stamp.astimezone(timezone).strftime("%Y-%m-%d %H:%M") < earliest + " " + clock:
+            continue
+        sample = Sample(row, stamp)
+        previous = latest.get(content)
+        latest[content] = previous.combine(sample) if previous else sample
     return latest
 
 
@@ -95,17 +104,44 @@ def review(store, db, policy, day, goal):
 
     start = _monday(day)
     review_on = (start + timedelta(days=metric["weekday"] - 1)).isoformat()
+    period = dict(revision=goal["revision"], week_start=start.isoformat(), review_on=review_on, due=day >= review_on)
+    return _summary(store, db, policy, day, metric, period)
+
+
+def _summary(store, db, policy, today, metric, period):
     scope = store.scope
-    result = dict(topic_id=scope["id"], topic=scope["name"], revision=goal["revision"],
-                  week_start=start.isoformat(), today=day, review_on=review_on, due=day >= review_on)
-    posts = publication_subject.in_period(store, db, start.isoformat(), day)
+    result = dict(topic_id=scope["id"], topic=scope["name"], today=today, **period)
+    posts = publication_subject.in_period(store, db, period["week_start"], period.get("week_end", today))
     if posts is None:
         return dict(result, unavailable=True)
     articles = _eligible_posts(posts)
     if not articles:
         return None
-    observations = _observations(db, articles, start, day, metric, policy["timezone"])
-    items = [_item(post, observations.get(key)) for key, post in articles.items()]
+    samples = _observations(db, articles, today, metric, policy["timezone"])
+    items = [_item(post, samples.get(key)) for key, post in articles.items()]
     items.sort(key=lambda item: (item["state"] == "recorded", item["day"]))
     recorded = sum(item["state"] == "recorded" for item in items)
     return dict(result, items=items, recorded=recorded, pending=len(items) - recorded)
+
+
+@dataclass
+class PlanReviews:
+    """One plan render may span topics on different sides of a local Monday."""
+
+    business: str
+    epoch: int
+    selected: str | None
+    goal: dict | None
+    current: list[dict] = field(default_factory=list)
+    history: list[dict] = field(default_factory=list)
+    _weeks: dict = field(default_factory=dict)
+
+    def collect(self, store, db, policy, today):
+        if (store.scope["archived"] or store.scope["run_epoch"] != self.epoch
+                or not policy["enabled"] or policy["paused"]):
+            return
+        if not self.selected and (group := review(store, db, policy, today, self.goal)):
+            self.current.append(group)
+        prior = closed_week(db, self.business, today, self.selected, cache=self._weeks)
+        if prior and (group := _summary(store, db, policy, today, prior["metric"], prior)):
+            self.history.append(group)

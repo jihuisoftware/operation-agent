@@ -228,19 +228,22 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
     from datetime import UTC, datetime
     from .manual import LABELS
     from .operator_results import activity, artifacts, briefing
+    from .weekly_measurements import PlanReviews
 
     catalog = directory.catalog()
     instant = datetime.now(UTC)
     topic_days = {}
     first_topic = None
-    followups, planning_limits, measurement_reviews = [], [], []
+    followups, planning_limits = [], []
+    reviews = PlanReviews(business, catalog["run_epoch"], day, objectives)
     tasks, reports, stops, drafts = [], [], [], []
     for topic in catalog["topics"]:
         if topic["business_id"] != business:
             continue
         store = directory.store(business, topic["id"])
         version, policy = store.policy()
-        date = day or local_day(policy, instant)
+        today = local_day(policy, instant)
+        date = day or today
         topic_days[topic["id"]] = date
         if not topic["archived"] and first_topic is None:
             first_topic = topic["id"]
@@ -250,13 +253,13 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
             drafts.extend(trial_drafts(store, day))
         with store.connection() as db:
             db.execute("BEGIN")
+            if not card_only and business == catalog["current_business_id"]:
+                reviews.collect(store, db, policy, today)
             if not day:
                 followups.extend(pending_messages(db, store.scope))
                 if not topic["archived"]:
                     from .planning import limits
-                    from . import search_schedule, weekly_measurements
-                    if group := weekly_measurements.review(store, db, policy, date, objectives):
-                        measurement_reviews.append(group)
+                    from . import search_schedule
                     notes = limits.read(store, db).summary()
                     notes.extend(search_schedule.notes(store, db, date))
                     if notes:
@@ -320,7 +323,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
         shared = plan_snapshot(db, business, min(operating_days, default=day))
     if not day:
         shared["planning_limits"] = planning_limits
-        shared["measurement_reviews"] = measurement_reviews
+        shared["measurement_reviews"] = reviews.current
     shared.update(
         briefing=briefing(tasks, reports),
         followups=followups,
@@ -377,6 +380,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
         "candidates": candidates,
         "gaps": gaps,
         "weekly": weekly,
+        "measurement_history": reviews.history,
         "browse": any(s["id"] == "browse" and s["enabled"] for s in settings),
     }
 

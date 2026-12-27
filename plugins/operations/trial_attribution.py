@@ -17,7 +17,10 @@ SCHEMA = f"""CREATE INDEX IF NOT EXISTS trial_disputes ON objects(
     json_extract(data,'$.platform')) WHERE {_disputed()};
 CREATE INDEX IF NOT EXISTS metric_day_scope ON objects(
     json_extract(data,'$.day'),json_extract(data,'$.platform'),json_extract(data,'$.account_id'),
-    json_extract(data,'$.name'),created DESC) WHERE kind='metric';"""
+    json_extract(data,'$.name'),created DESC) WHERE kind='metric';
+CREATE INDEX IF NOT EXISTS metric_manuscript_days ON objects(
+    json_extract(data,'$.content_id'),json_extract(data,'$.account_id'),json_extract(data,'$.day'))
+    WHERE kind='metric' AND json_extract(data,'$.platform')='xiaohongshu';"""
 LEGACY = f"""FROM objects INDEXED BY trial_disputes
              WHERE {_disputed()} AND json_extract(data,'$.web_check.isolated') IS NOT 1"""
 
