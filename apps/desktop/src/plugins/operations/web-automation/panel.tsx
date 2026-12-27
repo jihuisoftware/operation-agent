@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { workerRequestTimeout } from '../browser-timeouts'
 import { commentInbox, type CommentTarget } from '../comment-inbox'
 import { $assistantRequest, type LoginOwner, sameLoginOwner } from '../login-state'
+import { reviewedDraft } from '../manual-site-session'
 import type { Api, Guest, OperationsState } from '../types'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
@@ -76,12 +77,14 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
     if (request?.platform === site && sameLoginOwner(request.owner, owner)) {
       $assistantRequest.set(null)
 
-      if (request.commentScope) {
-        if (request.commentScope !== inbox?.key || request.url !== home || busy) {return}
+      const assistantScope = request.draftScope ?? request.commentScope
+
+      if (assistantScope) {
+        if (assistantScope !== inbox?.key || request.url !== home || busy) {return}
         setPlan(null)
         setLinks([])
         setVisual(false)
-        setLesson(request.commentTarget ?? 'notification')
+        setLesson(request.draftScope ? 'draft' : request.commentTarget ?? 'notification')
       }
 
       setOpen(true)
@@ -377,7 +380,8 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
       {open && lesson && <div className="max-h-72 overflow-auto px-3 pb-3">
         {typeof lesson === 'object'
           ? <NotificationOrigin {...props} key={lesson.match} target={lesson} />
-          : lesson === 'notification' ? <NotificationLesson {...props} /> : <DraftLesson {...props} />}
+          : lesson === 'notification' ? <NotificationLesson {...props} />
+            : <DraftLesson {...props} onReviewed={() => reviewedDraft(owner, site, home, inbox?.key)} />}
       </div>}
       {open && !lesson && (
         <div className="max-h-72 space-y-2 overflow-auto px-3 pb-3">

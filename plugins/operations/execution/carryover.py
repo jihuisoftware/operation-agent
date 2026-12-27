@@ -5,7 +5,7 @@ import json
 
 from ..attention import SOURCES
 from ..policy import local_day, stored_policy
-from . import carryover_inbox
+from . import carryover_drafts, carryover_inbox
 from .quality import annotate
 
 # Use the same evidence boundary as the overview. The action date determines
@@ -15,7 +15,7 @@ PENDING = f"""state IN ('submitted','unknown') AND day < ?
     AND {SOURCES["unverified"][1]}"""
 
 
-def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None):
+def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None, include_drafts=True, detail=False):
     count, publications, oldest = db.execute(
         f"SELECT count(*),count(*) FILTER (WHERE kind='publish'),min(day) FROM actions WHERE {PENDING}",
         (day,),
@@ -27,6 +27,8 @@ def summary(store, db, policy, day, *, include_inbox=True, inbox_before=None):
     )
     if include_inbox and (inbox := carryover_inbox.backlog(store, db, policy, day, inbox_before)):
         result["inbox"] = inbox
+    if include_drafts and (drafts := carryover_drafts.backlog(store, db, policy, day, detail=detail)):
+        result["drafts"] = drafts
     return result
 
 
@@ -39,7 +41,7 @@ def listing(store, before, day, inbox_before=0):
         cutoff = date.fromisoformat(day).isoformat() if day else today
         if cutoff > today:
             raise ValueError("请选择不晚于本主题今天的运营日")
-        info = summary(store, db, policy, cutoff, inbox_before=inbox_before)
+        info = summary(store, db, policy, cutoff, inbox_before=inbox_before, detail=True)
         rows = db.execute(
             f"""SELECT rowid AS cursor,id,kind,state,day,created FROM actions
                 WHERE {PENDING} AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 26""",
@@ -62,4 +64,6 @@ def listing(store, before, day, inbox_before=0):
     )
     if "inbox" in info:
         page["inbox"] = info["inbox"]
+    if "drafts" in info:
+        page["drafts"] = info["drafts"]
     return page

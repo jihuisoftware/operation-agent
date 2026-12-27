@@ -415,6 +415,23 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 scripts/run_tests.sh tests/plugins/test_operations_topic_feedback.py
 ```
 
+## 网页草稿跨日核对
+
+在已激活的仓库根目录准备测试环境、桌面依赖、本机 Chrome 和本地提交 `8414c5192b`。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_web_draft_reviews.py tests/plugins/test_operations_carryover_drafts.py
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --library --lookup --drift=reset
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --training --library --linked --drift=account
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --library --plaintext --drift=replace
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/draft-lesson.mjs --library
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/draft_review_rollback.py
+```
+
+前三组离线浏览器演练只向临时合成页填写一次，分别让网页在读回前重置正文、换号、替换控件。删除版式后从普通页面管理原填写记录，核对取消、确认和撤销，期间不再填写、提交或导航。第四组是读回成功的对照。
+
+跨版脚本用旧插件建立未读回的合成尝试，将临时记录移至往日。升级后登记人工核对，降级验证旧版仍保留原结果、不能使用新版凭据。重新升级后导出业务并恢复到另一临时目录，确认防重保留、人工结论不导入。原业务撤销核对并重启，再次查询跨日清单，没有额外填写或发布。 最后在同一业务下新增共用账号的第二个主题，验证原尝试不会归入其他主题。从第二个主题切换站内账号后原清单隐藏该记录，恢复原账号后只在原主题可见。
+
 ## 跨日提醒与旧版人工核对
 
 通知的跨版本演练独立运行。在激活仓库根目录执行下列命令，用本地提交 `a4588100a4` 和当前插件轮流打开同一份隔离业务库。核对未签收的纯通知提醒不交给旧窗口，新窗口重领保持原编号，签收重启后不重复。次日再提醒，回退旧版办结后不再重领。全程检查没有模型请求、写许可和外发动作。

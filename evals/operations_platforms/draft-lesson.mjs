@@ -4,7 +4,7 @@ import { chromium, expect } from '@playwright/test'
 import { panelBundle } from './lesson-host.mjs'
 import { manuscript, publicReader } from './draft-observation.mjs'
 import { verifyOpenedArticle } from './draft-direct.mjs'
-import { readReceipts, retireDraft } from './draft-library.mjs'
+import { checkUncertain, readReceipts, retireDraft } from './draft-library.mjs'
 import { lessonService } from './search-service.mjs'
 
 const origin = 'https://draft.invalid'
@@ -105,6 +105,7 @@ try {
   const panel = await context.newPage()
   let transfers = 0
   await panel.exposeFunction('inspect', async code => {
+    if (calls.at(-1) === 'review_fill') assert.doesNotMatch(code, /review_fill|reopen|resolution|已自行处理|[a-f0-9]{64}/)
     assert.doesNotMatch(code, /私有内容|早茶随笔|另一篇内容|本地记录/)
     if (lookup && calls.at(-1) !== 'fill') assert.doesNotMatch(code, /🍵/)
     if (/茶🍵|春天的茶/.test(code)) {
@@ -134,8 +135,11 @@ try {
       assert.doesNotMatch(JSON.stringify([body, result]), /demo-author|draft\.invalid|story-pad|茶🍵|path_digest|field_digest|ticket|option/)
       if (body.action === 'erase_draft') throw Error('Simulated loss after the service committed')
     }
-    if (body?.action === 'history') {
-      assert.doesNotMatch(JSON.stringify(result), /tea|draft\.invalid|demo-author|春天|茶🍵|effect|attempt|digest|review|ticket|choice|option/)
+    if (body?.action === 'history' || body?.action === 'review_fill') {
+      assert.doesNotMatch(JSON.stringify(result), /tea|draft\.invalid|demo-author|春天|茶🍵|effect|attempt|digest|"review"|ticket|"choice"|option/)
+      for (const item of result.items) {
+        for (const token of Object.values(item.choices ?? {})) assert.match(token, /^[a-f0-9]{64}$/)
+      }
       assert.equal(result.total, 1)
       assert.equal(result.uncertain, drift ? 1 : 0)
     }
@@ -472,6 +476,7 @@ try {
   if (manageOnly) {
     await retireDraft({guest,panel,service,calls,click,clean})
     await readReceipts({guest,panel,click,calls,training,outcome}, false)
+    if (drift) await checkUncertain({guest,panel,click,calls})
     await clean()
   } else {
     await open('/posts/new')

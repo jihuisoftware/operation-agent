@@ -51,22 +51,23 @@ def acknowledge(db, receipts):
         )
 
 
-def _due(store, db, include_inbox):
+def _due(store, db, include_inbox, include_drafts):
+    from . import carryover_drafts
     from .carryover_inbox import available
 
     if db.execute("SELECT 1 FROM actions WHERE state IN ('submitted','unknown') LIMIT 1").fetchone():
         return True
-    return include_inbox and available(store, db)
+    return (include_inbox and available(store, db)) or (include_drafts and carryover_drafts.available(store, db))
 
 
-def _claim(store, db, worker, include_inbox):
+def _claim(store, db, worker, include_inbox, include_drafts):
     from ..business_run import active
     from ..daily_tasks import period
     from ..operator_memory import identity
     from ..web_control import account_state, scope_account
     from .carryover import summary
 
-    if not _due(store, db, include_inbox):
+    if not _due(store, db, include_inbox, include_drafts):
         return None
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
     now = time.time()
@@ -92,12 +93,13 @@ def _claim(store, db, worker, include_inbox):
         return None
     if account_state(db, scope["account"], cleanup=False)["held"]:
         return None
-    backlog = summary(store, db, policy, day, include_inbox=include_inbox)
+    backlog = summary(store, db, policy, day, include_inbox=include_inbox, include_drafts=include_drafts)
     inbox = backlog.get("inbox", {})
-    total = backlog["count"] + inbox.get("total", 0)
+    drafts = backlog.get("drafts", {})
+    total = backlog["count"] + inbox.get("total", 0) + drafts.get("total", 0)
     if not total:
         return None
-    oldest = min(filter(None, (backlog["oldest_day"], inbox.get("oldest_day"))))
+    oldest = min(filter(None, (backlog["oldest_day"], inbox.get("oldest_day"), drafts.get("oldest_day"))))
     key = identity("carryover", business, topic, day, epoch)
     db.execute(
         """INSERT INTO directory.carryover_notices(topic,day,business,epoch,id,worker,expires)
@@ -117,10 +119,10 @@ def _claim(store, db, worker, include_inbox):
     }
 
 
-def collect(store, db, worker, reminders, *, include_inbox):
+def collect(store, db, worker, reminders, *, include_inbox, include_drafts=False):
     if reminders is None or len(reminders) >= 5:
         return
     with _delivery(db):
-        item = _claim(store, db, worker, include_inbox)
+        item = _claim(store, db, worker, include_inbox, include_drafts)
         if item:
             reminders.append(item)

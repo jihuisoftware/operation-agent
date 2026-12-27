@@ -1,7 +1,6 @@
 import { type CronBlueprintOwner, host, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useRef } from 'react'
 
-import { commentInbox } from './comment-inbox'
 import { loginPlatform } from './login-page'
 import {
   $assistantRequest,
@@ -14,6 +13,7 @@ import {
   type LoginRequest,
   sameLoginOwner
 } from './login-state'
+import { manualTarget } from './manual-site-session'
 import { $operationsWorkerStatus, $showOperationsBrowser } from './state'
 import { showAccount } from './workspace-state'
 
@@ -68,8 +68,10 @@ export function usePlatformLogin({
       try {
         const manual = request.platform.startsWith('manual-') && openManual
 
-        if (request.commentScope && (!manual || commentInbox(request.owner, request.platform, request.url)?.key !== request.commentScope)) {
-          throw new Error('业务、主题或网站已变化，请回到消息处理重新选择')
+        const assistantScope = request.draftScope ?? request.commentScope
+
+        if (assistantScope && (!manual || manualTarget(request.owner, request.platform, request.url)?.scope !== assistantScope)) {
+          throw new Error('业务、主题或网站已变化，请回到原记录重新选择')
         }
 
         if (!manual && loginPlatform(request.url) !== request.platform) {

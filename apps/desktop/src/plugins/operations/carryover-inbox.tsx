@@ -1,5 +1,6 @@
 import { Button, host } from '@hermes/plugin-sdk'
 
+import type { DraftCounts } from './carryover-drafts'
 import { carryoverPath } from './workspace-navigation'
 import { type OperationScope, scopePath } from './workspace-state'
 
@@ -16,6 +17,7 @@ export interface CarryoverSummary {
   interactions: number
   oldest_day: string | null
   inbox?: Counts
+  drafts?: DraftCounts
 }
 
 interface Message {
@@ -93,20 +95,20 @@ export function CarryoverLink({ summary, go }: { summary?: CarryoverSummary; go:
     return null
   }
 
-  const { inbox, oldest_day, day, count, publications, interactions } = summary
-  const total = count + (inbox?.total ?? 0)
+  const { inbox, drafts, oldest_day, day, count, publications, interactions } = summary
+  const total = count + (inbox?.total ?? 0) + (drafts?.total ?? 0)
 
   if (!total) {
     return null
   }
 
-  const oldest = oldest_day && (!inbox || oldest_day < inbox.oldest_day) ? oldest_day : inbox?.oldest_day
+  const oldest = [oldest_day, inbox?.oldest_day, drafts?.oldest_day].filter(Boolean).sort()[0]
 
   return (
     <div className="text-sm">
       <Button className="whitespace-normal text-left" onClick={() => go(carryoverPath(day))} size="sm" variant="link">
         跨日待核对 {total} 条 · 发布 {publications} · 互动 {interactions}
-        {inbox && ' · 通知 ' + inbox.total} · 最早 {oldest}
+        {inbox && ' · 通知 ' + inbox.total}{drafts && ' · 网页草稿 ' + drafts.total} · 最早 {oldest}
       </Button>
     </div>
   )

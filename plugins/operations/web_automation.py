@@ -353,7 +353,7 @@ def manual_context(store, body, *, local=False):
         return {'generation': web_control.revision(store, db),
                 **({"draft_lesson": 1, "draft_plaintext": True, "draft_semantic": 1, "draft_paths": 1, "draft_entries": 1,
                     "draft_limits": 1, "draft_training": 1, "draft_locate": 1, "draft_library": 1, "draft_history": 1,
-                    "draft_public": 1, "lesson_versions": 1, "draft_lookup": 1,
+                    "draft_public": 1, "lesson_versions": 1, "draft_lookup": 1, "draft_review": 1,
                     "notification_lesson": 1, "notification_sections": 1,
                     "notification_library": 1, "notification_origin": 1, "notification_reply_check": 1}
                    if body["site"].startswith("manual-") else {})}

@@ -26,7 +26,8 @@ def _protocols(read, write):
 
 @storage_locks.poll_wait()
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
-         read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False):
+         read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False,
+         carryover_drafts=False):
     from .execution import writes
     from .business_run import current
     _protocols(read_protocol, write_protocol)
@@ -51,7 +52,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
         hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
-    sweep = _TopicSweep(directory, account, epoch, worker, wake_only, carryover_inbox)
+    sweep = _TopicSweep(directory, account, epoch, worker, wake_only, carryover_inbox, carryover_drafts)
     command, reports, notices = None, [], []
     heartbeat_topics = []
     writers = {}
@@ -101,6 +102,7 @@ class _TopicSweep:
     worker: str
     wake_only: bool
     include_inbox: bool
+    include_drafts: bool
     deadline: float = field(default_factory=lambda: monotonic() + storage_locks.POLL_WAIT)
     cancellations: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
@@ -117,7 +119,7 @@ class _TopicSweep:
                 if store.scope["run_epoch"] != self.epoch or store.scope["account"] != self.account:
                     return None
                 report, events, pending, writer = _refresh(
-                    store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox
+                    store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox, self.include_drafts
                 )
             return report, events, writer, store if pending else None
         except dispatch_status.TOPIC_ERRORS as error:
@@ -147,7 +149,7 @@ def _reference(scope, epoch, writer):
     return {"scope": scope, "epoch": epoch, "kind": writer["kind"], "action_id": writer["action_id"]}
 
 
-def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox):
+def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox, carryover_drafts):
     from . import kanban_receipts
     from .batch_cancellation import worker_commands
     from .execution import carryover_notices
@@ -163,7 +165,7 @@ def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox):
             "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
         pending, writer = rotation.remember(store, db, report, events)
         staged = alerts.copy() if alerts is not None else None
-        carryover_notices.collect(store, db, worker, staged, include_inbox=carryover_inbox)
+        carryover_notices.collect(store, db, worker, staged, include_inbox=carryover_inbox, include_drafts=carryover_drafts)
         # Board receipt lookup may open another reader. Publish the heartbeat first.
         db.commit()
         cancellations.extend(cancelled)

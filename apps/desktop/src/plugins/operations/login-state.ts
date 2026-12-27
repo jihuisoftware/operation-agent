@@ -33,6 +33,7 @@ export interface LoginRequest {
   openOnly?: boolean
   showAssistant?:boolean
   commentScope?: string
+  draftScope?: string
   commentTarget?: CommentTarget
   owner: LoginOwner
   platform: string

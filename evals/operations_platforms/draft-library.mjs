@@ -80,3 +80,35 @@ export async function readReceipts({ guest, panel, click, calls, training, outco
   )
   assert.equal(guest.url(), here)
 }
+
+export async function checkUncertain({ guest, panel, click, calls }) {
+  const here = guest.url()
+  const before = calls.length
+  const history = panel.getByRole('region', { name: '本站填写记录' })
+  await click('只看待核对')
+  await expect(history).toContainText('待核对 1 条')
+  await expect.poll(async () => {
+    if (await history.getByText('登记人工核对').isVisible()) return true
+    await click('刷新填写记录')
+    await expect(history).toContainText('待核对 1 条')
+    return false
+  }, { timeout: 12000 }).toBe(true)
+  await history.getByText('登记人工核对').click()
+  await click('已在草稿箱找到')
+  await click('取消')
+  assert.ok(!calls.includes('review_fill'))
+  await click('已在草稿箱找到')
+  await click('确认登记核对')
+  await expect(history).toContainText('没有待核对的填写记录')
+  await click('查看全部记录')
+  await expect(history).toContainText('人工核对 · 已在草稿箱找到')
+  await expect(history).toContainText('填写未确认 1 条，待核对 0 条')
+  await click('撤销核对')
+  await click('确认撤销核对')
+  await expect(history).toContainText('已恢复待核对')
+  await expect(history).toContainText('填写未确认 1 条，待核对 1 条')
+  assert.deepEqual(calls.slice(before).filter(action =>
+    !['/policy', '/worker/web-check', 'history'].includes(action)), ['review_fill', 'review_fill'])
+  assert.equal(guest.url(), here)
+  console.log('Cancelled, confirmed and reopened. No repeat fill or submission and no navigation.')
+}

@@ -33,6 +33,7 @@ interface Props {
   acquire: (interrupt: () => boolean) => Promise<boolean>
   release: () => Promise<void>
   back: () => void
+  onReviewed?: () => void
 }
 
 interface Lesson {
@@ -294,6 +295,7 @@ interface LessonAccess {
   draft_library?: number
   lesson_versions?: number
   draft_history?: number
+  draft_review?: number
   draft_public?: number
   draft_paths?: number
   draft_entries?: number
@@ -331,7 +333,7 @@ function fieldEvidence(sample: DraftSample, lease: LessonAccess, action: Action,
   }
 }
 
-export function DraftLesson({ api, guest, site, worker, home, acquire, release, back }: Props) {
+export function DraftLesson({ api, guest, site, worker, home, acquire, release, back, onReviewed }: Props) {
   const [preview, setPreview] = useState<Preview>()
   const [discovery, setDiscovery] = useState<Discovery>()
   const [library, setLibrary] = useState<DraftCatalog>()
@@ -520,11 +522,14 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     const result = await loadDraftCatalog({
       ...context,
       canManage: lease.draft_library === 1,
-      canRestore: lease.lesson_versions === 1
+      canRestore: lease.lesson_versions === 1,
+      canReview: lease.draft_review === 1
     }, lease.draft_history === 1, action, library)
 
     check()
     setLibrary(result)
+
+    if (result.receipts?.recorded) {onReviewed?.()}
 
     if (action !== 'library' && 'row' in action) {
       setNotice(managementNotice(action, '草稿规则'))
