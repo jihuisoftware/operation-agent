@@ -15,6 +15,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { useMaterialRemoval } from './material-removal'
+import { type DocumentCoverage, OrganizationCoverage } from './organization-coverage'
 import { ReferencePreview } from './source-image-preview'
 import { SourcePagination } from './source-pagination'
 
@@ -35,7 +36,7 @@ interface Material {
   created: string
   source_day: string
   text_truncated: boolean
-  coverage?: { complete: boolean; segments_total: number; segments_completed: number; reused_segments?: number }
+  coverage?: DocumentCoverage
   images?: { id?: string; url: string; state: string }[]
 }
 interface Catalog {
@@ -296,14 +297,7 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 break-words text-sm select-text">
-            {row.coverage && row.coverage.segments_total > 1 && (
-              <p className="text-xs text-muted-foreground">
-                已整理 {row.coverage.segments_completed} / {row.coverage.segments_total} 段。
-                {!!row.coverage.reused_segments && (
-                  <span>其中 {row.coverage.reused_segments} 段沿用同一来源上版的整理结果，汇总已按本版原文顺序更新。</span>
-                )}
-              </p>
-            )}
+            {row.coverage && <OrganizationCoverage coverage={row.coverage} />}
             {row.summary && (
               <div>
                 <h4 className="font-medium">文章摘要</h4>

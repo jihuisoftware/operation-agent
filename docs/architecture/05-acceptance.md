@@ -143,6 +143,10 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [长文修订对照](../../evals/operations_platforms/organization_pair.py)用相同临时配置和九段样本交替核对 `d42adec6dd` 与开发版。两版均完成 8 个样本，分类、摘要、事实和引用一致。初次整理、全文修改及标题变化各 4 次请求不变，单批局部修改从 4 次降至 2 次，两批修改从 4 次降至 3 次。[跨天复用测试](../../tests/plugins/test_operations_organization_lineage.py)中，正文未改动当天两版都没有调用，再次局部修改从 4 次降至 2 次。合计从 28 次降至 21 次，输入消息从 379,325 字符降至 252,835 字符。[断点与授权测试](../../tests/plugins/test_operations_organization_revisions.py)另覆盖缺段重试、撤权和最终提交时旧资料被移除。此对照未接入实际模型计量或账单，仅能说明这些样本上的请求变化。
 
+[分批边界对照](../../evals/operations_platforms/organization_batch_pair.py)对同一手册的 13 个版本逐段检查整理字段、最终汇总请求、摘要和写作依据。两组对照都完成 13 个版本，分类和引用一致。与本轮起点 `4c83ddd2b9` 相比，请求 55 → 42 次，输入 924,047 → 590,641 字符。与此前未按整批复用的 `d42adec6dd` 相比，请求 72 → 42 次，输入 1,302,567 → 590,641 字符。改标题、插入前言造成全文移位和全面重写时没有跨版本复用。使用本地固定输出规则，未验证真实服务商的生成质量、Token 计量或收费。
+
+[分段回归](../../tests/plugins/test_operations_organization_batches.py)覆盖容量变化、追加、重试重组、预算用尽后续做、错误的分组和检查点被修改。[跨版本演练](../../evals/operations_platforms/organization_batch_rollback.py)交替加载含分组与不含分组的两版插件，检查原文、旧整理结果、分段和写作依据。
+
 [整理回退演练](../../evals/operations_platforms/organization_rollback.py)交替启动两个版本的源插件。七天合成样本的请求次数依次为 4、4、2、0、2、4、4。旧版整篇复用不打断新版的分段复用，旧版新写入的分段缺少请求依据，升级后首次修订会重新整理。每步回读此前的分段、分类和写作引用，核对没有生成平台动作或许可。该演练未安装桌面包，未累计长测时长。
 
 [来源范围测试](../../tests/plugins/test_operations_organization_lineage.py)覆盖同批混入其他调试资料、私有原文和已撤回条目。仅整理可用资料。补读期间撤回当前来源会跳过其配图，撤回下一条则不再读取该网址。写入首个检查点和最终分类时撤回，均回滚当次写入。

@@ -148,6 +148,21 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article.mj
 
 第二条命令在同一临时业务中交替运行新旧插件。先由旧版整理，升级后首次修改重做所有批次，再次修改只重做变化批次。回退到旧版复用整篇，再升级仍能复用原分段。若由旧版写入了新的分段，升级后重新处理这些缺少输入依据的分段。每一步都重新核对前几天的分类、分段和写作引用，禁止产生平台动作或写入许可。
 
+## 长文分批边界变化与回退
+
+在已激活的仓库根目录使用测试解释器，需有本地提交 `4c83ddd2b9` 和 `d42adec6dd`。
+
+```sh
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/organization_batch_pair.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/organization_batch_pair.py --before-groups
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/organization_batch_rollback.py
+scripts/run_tests.sh tests/plugins/test_operations_organization_batches.py
+```
+
+前两次对照使用相同的 13 版合成手册，各有 17 到 19 段。默认基线已能按当前分组复用，`--before-groups` 切换到尚未复用分段的早期实现。引号较多的配置示例会改变序列化请求长度。样本还覆盖追加、删尾、两处局部修改、题名变更、整篇移位和全部重写。固定各版采集时间，逐一核对调用次数、完整覆盖、各段字段、汇总请求和实际交给写作流程的依据。用量缺失时不估算费用。
+
+第三条命令在独立业务库中交替加载本轮起点和当前插件。旧版产生不带位置列表的检查点，新版调整首段后保留相同的后续批次，再由旧版编辑末段。重新升级并重启后，检查此前各版结果和引用未变。禁止联网和平台操作。
+
 ## 执行回执与批次对照的跨版本回读
 
 准备项目测试环境后，在已激活的仓库根目录运行

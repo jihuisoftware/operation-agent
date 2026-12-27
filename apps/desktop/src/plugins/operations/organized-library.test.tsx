@@ -82,3 +82,34 @@ it('区分整篇复用与同址修订复用的分段，详情仍属于当前来�
   expect(dialog.getByText(/其中 8 段沿用同一来源上版的整理结果/)).toBeTruthy()
   expect(dialog.getByText(/https:\/\/example.org\/source/)).toBeTruthy()
 })
+
+it('shows the exact groups and remaining ranges in the current document without another request', async () => {
+  const base = data('手册')
+
+  const coverage = { complete: true, segments_total: 11, segments_completed: 11, reused_segments: 7,
+    reused_batches: 2, reused_groups: [[2, 5, 7], [8, 9, 10, 11]] }
+
+  const rest = vi.fn().mockResolvedValue({ ...base, items: [{ ...base.items[0], coverage }] })
+  render(<OrganizedLibrary ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看整理详情与来源' }))
+  const detail = within(await screen.findByRole('dialog', { name: '手册' }))
+  fireEvent.click(detail.getByText('核对分段范围'))
+  expect(detail.getByText('第 2、5、7 段')).toBeTruthy()
+  expect(detail.getByText('第 8、9、10、11 段')).toBeTruthy()
+  expect(detail.getByText('第 1、3–4、6 段')).toBeTruthy()
+  expect(rest).toHaveBeenCalledTimes(1)
+})
+
+it.each([undefined, [[1, 2], [2, 4]], [[1, 2], [3, 6]], [[1], [2, 3]]].map(reused_groups => ({ reused_groups })))(
+  'does not invent a segment breakdown for legacy or inconsistent coverage %j',
+  async ({ reused_groups }) => {
+    const base = data('修订手册')
+    const coverage = { complete: true, segments_total: 5, segments_completed: 5, reused_segments: 4, reused_batches: 2, reused_groups }
+    const catalog = { ...base, items: [{ ...base.items[0], coverage }] }
+    render(<OrganizedLibrary ctx={{ rest: async () => catalog } as unknown as PluginContext} />)
+    fireEvent.click(await screen.findByRole('button', { name: '查看整理详情与来源' }))
+    const detail = within(await screen.findByRole('dialog'))
+    expect(detail.getByText(/其中 4 段沿用/)).toBeTruthy()
+    expect(detail.queryByText('核对分段范围')).toBeNull()
+  }
+)

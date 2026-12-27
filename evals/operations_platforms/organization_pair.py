@@ -50,7 +50,7 @@ def portion(data):
     return {"items": rows}
 
 
-def measure(store, day, name, text, title):
+def measure(store, day, name, text, title, *, expected_segments=9):
     from plugins.operations import collection, organization, run_receipts
     from plugins.operations.collection_revisit import snapshot
     from plugins.operations.outcomes import describe
@@ -90,7 +90,7 @@ def measure(store, day, name, text, title):
         enforce(usage["unpriced"] and usage["tokens"] is None, "缺失的用量或费用被当作已确认")
     (row,) = store.objects("organized_source", day)
     enforce(receipt["state"] == "completed" and result["pending"] == 0, "资料未完整整理")
-    enforce(row["coverage"]["complete"] and row["coverage"]["segments_completed"] == 9, "没有覆盖全部分段")
+    enforce(row["coverage"]["complete"] and row["coverage"]["segments_completed"] == expected_segments, "没有覆盖全部分段")
     enforce(
         row["source_id"] == source["id"]
         and row["source_signature"] == organization.material_id(policy, source),

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from typing import NamedTuple
 
 from . import agent_evidence, model_fingerprint
 from .organization_reuse import FIELDS, RULE, STALE, SourcePlan, record
@@ -19,9 +20,14 @@ def _position(piece):
     return int(piece["id"].rsplit(":", 1)[1])
 
 
+class Batch(NamedTuple):
+    positions: tuple[int, ...]
+    digest: str
+
+
 def _proof(batch, segment, row):
     fields = {k: row[k] for k in FIELDS if k in row}
-    return _digest([batch, segment, fields])
+    return _digest([batch.digest, segment, fields])
 
 
 def _parts(db, policy, source, pieces):
@@ -68,7 +74,45 @@ def _batch_key(scope, route, source, instruction, data, pieces):
             "document_language",
         )
     ]
-    return _digest(["organization-group-v1", scope, route, meta, instruction, normalized])
+    digest = _digest(["organization-group-v1", scope, route, meta, instruction, normalized])
+    return Batch(tuple(normalized["expected_source_ids"]), digest)
+
+
+def _members(row, index, size):
+    from .organization_segments import MAX_BATCH
+
+    values = row.get("batch_positions")
+    if not isinstance(values, list) or not 1 <= len(values) <= MAX_BATCH:
+        return None
+    if not all(type(i) is int and 0 <= i < size for i in values):
+        return None
+    if index not in values or values != sorted(set(values)):
+        return None
+    return tuple(values)
+
+
+def _groups(policy, old, current, parts):
+    from .organization_segments import batches
+
+    # A stored layout is only a lookup hint. Every member must independently
+    # authenticate the same complete request in _match before any copy is used.
+    layouts = {i: _members(row, i, len(current)) for i, (_, row) in parts.items() if "batch_positions" in row}
+    for positions in dict.fromkeys(layouts.values()):
+        if positions and all(layouts.get(i) == positions for i in positions):
+            yield [current[i] for i in positions]
+
+    # Old checkpoints have proofs but no layout. Try both natural
+    # packings; a resize or an append can change the next batch boundary.
+    legacy = parts.keys() - layouts.keys()
+    if not legacy:
+        return
+    seen = set()
+    for pieces in (old, current):
+        for group in batches(policy, pieces):
+            positions = tuple(map(_position, group))
+            if positions not in seen and legacy.issuperset(positions):
+                seen.add(positions)
+                yield [current[i] for i in positions]
 
 
 def _copy(row, batch, previous_id):
@@ -105,6 +149,7 @@ class SegmentPlan(SourcePlan):
         self.batches = []
         self.originals = {}
         self.previous = {}
+        self.previous_groups = []
         self.prior = source.get("previous_url_source_id")
         self.enabled = (
             _public(source)
@@ -158,10 +203,15 @@ class SegmentPlan(SourcePlan):
         self.lineage = (prior,) if base is prior else (prior, base)
         source = base.source
         pieces = segments(source)
+        if len(pieces) != base.total:
+            return
         rows = _parts(db, self.policy, source, pieces)
+        current = list(self.by_id.values())
         self.previous = {
-            _position(p): (checkpoint_id(self.policy, p), rows[p["id"]]) for p in pieces if p["id"] in rows
+            i: (checkpoint_id(self.policy, p), rows[p["id"]]) for i, p in enumerate(pieces)
+            if i < len(current) and p["id"] in rows and p["text"] == current[i]["text"]
         }
+        self.previous_groups = list(_groups(self.policy, pieces, current, self.previous))
 
     def _check_prior(self, db):
         for saved in self.lineage:
@@ -200,11 +250,11 @@ class SegmentPlan(SourcePlan):
         prepared = memory_input(self.store, self.day, instruction, data)
         return prepared, _batch_key(self.scope, self.route, self.source, instruction, prepared, group)
 
-    def inherit(self, instruction, groups):
-        if not self.previous:
-            return
-        for group in groups:
-            if any(piece["id"] in self.complete for piece in group):
+    def inherit(self, instruction):
+        from .organization_segments import fits
+
+        for group in self.previous_groups:
+            if any(piece["id"] in self.complete for piece in group) or not fits(self.policy, group):
                 continue
             _, batch = self.prepare(instruction, group)
             self._match(instruction, group, batch)
@@ -243,6 +293,7 @@ class SegmentPlan(SourcePlan):
             "created": now_iso(),
         }
         if batch:
+            value["batch_positions"] = list(batch.positions)
             value["batch_proof"] = _proof(batch, piece["id"], row)
         if reused:
             value["reused"] = True
@@ -250,6 +301,14 @@ class SegmentPlan(SourcePlan):
 
     def metrics(self):
         return {"reused_segments": len(self.copies), "reused_batches": len(self.batches)}
+
+    def coverage(self):
+        counts = self.metrics()
+        if self.batches:
+            # The catalog uses the same one-based part numbers as the final
+            # merge. Keep internal source keys and model inputs out of this view.
+            counts["reused_groups"] = [[i + 1 for i in batch.positions] for _, _, batch in self.batches]
+        return counts
 
     def commit(self, db, kind):
         """New checkpoints and classifications must still have live evidence at commit."""

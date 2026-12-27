@@ -7,6 +7,7 @@ from .policy import now_iso
 from .store import encoded
 
 MAX_INPUT = 24_000
+MAX_BATCH = 4
 SEGMENT_SIZE = 6_000
 PROTOCOL = 3
 
@@ -30,7 +31,7 @@ def fits(policy, sources):
 def batches(policy, sources):
     group = []
     for source in sources:
-        if group and (len(group) == 4 or not fits(policy, [*group, source])):
+        if group and (len(group) == MAX_BATCH or not fits(policy, [*group, source])):
             yield group
             group = []
         group.append(source)
@@ -66,7 +67,7 @@ def _classify(store, policy, day, version, plan, pieces, budget):
     from .organization_formats import request_rows
     instruction = INSTRUCTION + '每条是长文的一段；只整理该段，不把其他段未出现的内容断言为原文缺失。'
     calls = 0
-    plan.inherit(instruction, batches(policy, pieces))
+    plan.inherit(instruction)
     # Repack the remaining gaps so a partial response still needs only one bounded retry batch.
     for group in batches(policy, [piece for piece in pieces if piece["id"] not in plan.complete]):
         if calls >= budget:
@@ -102,7 +103,7 @@ def organize_long(store, policy, day, version, source, budget):
             merged['uncertainties'].append('部分分段整理字段未完整识别，不能据此断言原文未提及相关内容。')
         plan.confirm()
         save_rows(store, policy, day, version, [source], [{**merged, 'source_id': source['id']}],
-                  segments_total=len(pieces), plan=plan, reuse_metrics=plan.metrics())
+                  segments_total=len(pieces), plan=plan, reuse_metrics=plan.coverage())
     return bool(merged), calls + used, plan.metrics() if merged else {}
 
 
