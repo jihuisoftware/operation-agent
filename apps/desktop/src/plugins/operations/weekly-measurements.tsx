@@ -1,5 +1,6 @@
-import { Button, host, Input } from '@hermes/plugin-sdk'
+import { Button, host, Input, type PluginContext } from '@hermes/plugin-sdk'
 
+import { type BatchDescriptor, MeasurementBatch } from './measurement-batch'
 import { scopePath } from './workspace-state'
 
 export interface ReviewMetric {
@@ -10,7 +11,7 @@ export interface ReviewMetric {
   weekday: number
 }
 
-interface Work {
+export interface Work {
   action_id: string
   title: string
   day: string
@@ -23,6 +24,7 @@ interface Topic {
   topic_id: string
   topic: string
   today: string
+  batch?: BatchDescriptor
 }
 
 export interface PublicationWeek {
@@ -80,7 +82,12 @@ export function ReviewMetricEditor({ metric, onChange }: EditorProps) {
   </div>
 }
 
-interface ListProps {
+interface EntryProps {
+  ctx: PluginContext
+  refresh: () => void
+}
+
+interface ListProps extends EntryProps {
   day: string
   loadError: string
   plan: {
@@ -98,7 +105,7 @@ function status(item: Work, unit: string) {
   return item.state === 'recorded' ? `${item.value}${unit} · ${item.observed_day}` : gaps[item.state]
 }
 
-export function WeeklyMeasurements({ day, loadError, plan }: ListProps) {
+export function WeeklyMeasurements({ day, loadError, plan, ctx, refresh }: ListProps) {
   const goals = plan.objectives
   const metric = goals?.review_metric
 
@@ -111,11 +118,11 @@ export function WeeklyMeasurements({ day, loadError, plan }: ListProps) {
   return <section aria-label="本周指标复盘" className="space-y-2 rounded-lg border p-3">
     <h3 className="font-medium">本周指标复盘 · {metric.name}{due > 0 && <span> · {due} 篇待核对</span>}</h3>
     <p className="text-xs text-muted-foreground">{metric.definition} · 观察 {metric.window_hours} 小时{metric.unit && ' · 单位 ' + metric.unit}。提醒按周历显示，请核对每篇作品的实际观察时长后再登记。</p>
-    {current.map(group => <ReviewGroup business={plan.business_id} group={group} key={group.topic_id} unit={metric.unit} />)}
+    {current.map(group => <ReviewGroup business={plan.business_id} ctx={ctx} group={group} key={group.topic_id} metric={metric} refresh={refresh} />)}
   </section>
 }
 
-export function MeasurementHistory({ day, loadError, plan }: ListProps) {
+export function MeasurementHistory({ day, loadError, plan, ctx, refresh }: ListProps) {
   const groups = plan.measurement_history
 
   if (loadError || !plan.active || !groups?.length) { return null }
@@ -123,17 +130,20 @@ export function MeasurementHistory({ day, loadError, plan }: ListProps) {
   return <section aria-label="按发布周复盘" className="space-y-2 rounded-lg border p-3">
     <h3 className="font-medium">{day ? '所选日期的发布周' : '上周作品复盘'}</h3>
     <p className="text-xs text-muted-foreground">按发布周最后确认的口径核对，包含之后补录的读数。在「查看运营日期」选择更早一周的任意一天即可回看。补录不会改写历史计划或重启当周提醒。</p>
-    {groups.map(group => <ReviewGroup business={plan.business_id} group={group} key={group.topic_id + group.week_start} unit={group.metric.unit} />)}
+    {groups.map(group => <ReviewGroup business={plan.business_id} ctx={ctx} group={group} key={group.topic_id + group.week_start} metric={group.metric} readOnly={!!day} refresh={refresh} />)}
   </section>
 }
 
-interface GroupProps {
+interface GroupProps extends EntryProps {
   business: string
   group: MeasurementReview | ClosedReview
-  unit: string
+  metric: ReviewMetric
+  readOnly?: boolean
 }
 
-function ReviewGroup({ business, group, unit }: GroupProps) {
+function ReviewGroup({ business, group, metric, readOnly, ctx, refresh }: GroupProps) {
+  const { unit } = metric
+
   if (group.unavailable) {
     return <p className="text-sm">{group.topic} · 暂无法核对，请确认原发布账号已登录。</p>
   }
@@ -146,6 +156,8 @@ function ReviewGroup({ business, group, unit }: GroupProps) {
       {group.topic} · {group.week_start} 至 {past?.week_end ?? group.today} · 已登记 {group.recorded} 篇 · {'due' in group && !group.due ? `${group.review_on} 起提醒` : progress}
     </summary>
     {past && <p className="text-xs text-muted-foreground">目标版本 {past.revision} · {past.metric.name} · {past.metric.definition} · 观察 {past.metric.window_hours} 小时{unit && ' · ' + unit} · 读数截至 {past.today}</p>}
+    {!readOnly && group.batch && <MeasurementBatch batch={group.batch} ctx={ctx} items={group.items} key={group.batch.key}
+      metric={metric} refresh={refresh} start={group.week_start} today={group.today} topic={group.topic} topicId={group.topic_id} />}
     {group.items.map(item => <div className="flex flex-wrap items-center gap-2 text-sm" key={item.action_id}>
       <span className="min-w-0 break-words">{item.title}</span>
       <span className="text-xs text-muted-foreground">运营日 {item.day} · {status(item, unit)}</span>

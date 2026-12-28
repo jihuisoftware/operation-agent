@@ -388,6 +388,20 @@ scripts/run_tests.sh tests/plugins/test_operations_weekly_decisions.py
 scripts/run_tests.sh tests/plugins/test_operations_measurement_history.py
 ```
 
+## 按发布周批量登记读数
+
+在已激活的仓库根目录，准备项目测试环境和本地提交 `203db671c0` 后执行
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_measurement_batch.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/measurement_batch_rollback.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/measurement_batch_pair.py
+```
+
+[跨版本演练](measurement_batch_rollback.py)用六个隔离进程打开临时业务库。旧插件建立上周的两篇发布记录，新插件预览一批补录。旧插件先登记一篇的零值，再升级时旧预览必须失效。重新预览只新增另一篇，故意丢弃响应。降级后逐篇核对，再升级检查整批、原周口径、本周目标和业务备份恢复。迁移不能带入写许可或复用原确认。
+
+[批量对照](measurement_batch_pair.py)用同一份临时业务数据分别运行旧版逐篇登记和新版批量预览、保存。两组都包括前后各一次工作计划查询，逐篇路径对每篇调用一次查询和一次保存。比较指标编号、存储内容、复盘结果和未处理更正。输出的请求数只统计调用的后台接口次数，SQLite 执行步数只统计主题库连接上的操作。没有网页访问、模型调用或真实发布。
+
 ## 本周指标与旧版补录
 
 在已激活的仓库根目录运行。六个进程按顺序切换本地提交 `4dcff3d930` 和当前插件，始终使用隔离业务库。旧版建立合成发布记录和 24 小时零值，新版配置 48 小时口径后，必须提示待登记。回退补录、再升级核对，应准确识别原作和读数并刷新计划。停用后再次回退、升级，原指标保留且不重复开启提醒。不会访问真实平台或付费模型。

@@ -19,10 +19,13 @@ STALE = "账号、运营规则或原发布记录已变化，请刷新原记录�
 CONFLICT = "同一作品、口径和采样时刻已有不同读数。请核对原记录，如有更新请填写新的实际采样时刻。"
 
 
+def authority(store, db, version):
+    return (store.scope["run_epoch"], version, revision(db, "binding", store.scope["business_id"]),
+            revision(db, "login", store.scope["account"]))
+
+
 def _binding(store, db, post, version):
-    return identity("publication-measurement", post["key"], store.scope["run_epoch"], version,
-                    revision(db, "binding", store.scope["business_id"]),
-                    revision(db, "login", store.scope["account"]))
+    return identity("publication-measurement", post["key"], *authority(store, db, version))
 
 
 def entry_key(store, db, row, version):
@@ -52,13 +55,16 @@ def _target(store, db, action):
         raise DraftConflict(STALE)
     version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     policy = stored_policy(json.loads(raw))
+    return post, view_for(db, post, policy, _binding(store, db, post, version))
+
+
+def view_for(db, post, policy, key):
     note = post["note_id"]
     if note and (not isinstance(note, str) or not re.fullmatch("[a-fA-F0-9]{24}", note)):
         raise DraftConflict("原作品编号不可核对，请先核对发布记录")
-    day, earliest = observation_start(db, action, post, policy["timezone"])
-    view = {"key": _binding(store, db, post, version), "day": day, "earliest_time": earliest, "timezone": policy["timezone"],
+    day, earliest = observation_start(db, post["origin"]["action_id"], post, policy["timezone"])
+    return {"key": key, "day": day, "earliest_time": earliest, "timezone": policy["timezone"],
             "today": local_day(policy), "has_post_id": bool(note)}
-    return post, view
 
 
 def catalog(store, action):
@@ -98,7 +104,7 @@ def _observed_at(view, day, clock):
     return {"observed_at": local.isoformat()}
 
 
-def _measurement(post, view, body):
+def measurement(post, view, body):
     if set(body) != FIELDS:
         raise ValueError("请只填写原作品的指标和观察信息")
     if body["key"] != view["key"]:
@@ -122,14 +128,16 @@ def _measurement(post, view, body):
     })
 
 
-def _existing(db, sample):
+def existing(db, sample, *, rows=None):
     eligible = trial_attribution.eligible("incoming")
     if not db.execute(f"SELECT 1 FROM (SELECT ? AS data) incoming WHERE {eligible}", (encoded(sample),)).fetchone():
         raise DraftConflict("作品归属仍有差异，请先核对原作")
     stamp = instant(sample.get("observed_at"))
     post = sample.get("publication_key")
     found = later = False
-    for _, row in feedback.samples(db, sample["day"], only=metric_basis.basis(sample)):
+    if rows is None:
+        rows = (row for _, row in feedback.samples(db, sample["day"], only=metric_basis.basis(sample)))
+    for row in rows:
         if row["content_id"] != sample["content_id"]:
             if post and post == row.get("publication_key"):
                 raise DraftConflict("同一平台作品已关联其他稿件，请先核对原记录")
@@ -152,24 +160,28 @@ def _existing(db, sample):
 def check(store, action, body):
     with store.connection() as db:
         db.execute("BEGIN")
-        sample = _measurement(*_target(store, db, action), body)
-        found, later = _existing(db, sample)
+        sample = measurement(*_target(store, db, action), body)
+        found, later = existing(db, sample)
         return {"state": "recorded" if found else "missing", "later_sample": later}
 
 
 def save(store, action, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        sample = _measurement(*_target(store, db, action), body)
-        found, later = _existing(db, sample)
+        sample = measurement(*_target(store, db, action), body)
+        found, later = existing(db, sample)
         if found:
             return {"state": "recorded", "later_sample": later}
-        # The public post and sampling moment identify an observation. A changed
-        # value at the same moment cannot silently replace the earlier evidence.
-        key = "metric:publication:" + identity(sample["content_id"], sample.get("publication_key"),
-                                                metric_basis.basis(sample), sample["day"], sample.get("observed_at"))
-        if not db.execute("INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
-                          (key, encoded(sample), now_iso())).rowcount:
-            raise DraftConflict("原读数已存在，请先核对来源")
-        retire_advice(store, db, sample, key)
+        insert(store, db, sample)
         return {"state": "saved", "later_sample": later}
+
+
+def insert(store, db, sample):
+    # The public post and sampling moment identify an observation. A changed
+    # value at the same moment cannot silently replace the earlier evidence.
+    key = "metric:publication:" + identity(sample["content_id"], sample.get("publication_key"),
+                                            metric_basis.basis(sample), sample["day"], sample.get("observed_at"))
+    if not db.execute("INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
+                      (key, encoded(sample), now_iso())).rowcount:
+        raise DraftConflict("原读数已存在，请先核对来源")
+    retire_advice(store, db, sample, key)

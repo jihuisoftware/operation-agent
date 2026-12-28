@@ -9,7 +9,7 @@ from .metric_samples import Sample, instant
 from .topic_feedback_metrics import observations
 
 
-def _monday(day):
+def monday(day):
     today = date.fromisoformat(day)
     return today - timedelta(days=today.weekday())
 
@@ -22,18 +22,18 @@ def criterion(account, metric):
 def focus(objectives, account, day):
     key = criterion(account, objectives.get("review_metric"))
     if key:
-        return key, _monday(day).isoformat()
+        return key, monday(day).isoformat()
 
 
 def preset(store, db, post, today):
     goal = operating_goals.read(db, store.scope["business_id"])
-    if _monday(today).isoformat() <= post["day"] <= today:
+    if monday(today).isoformat() <= post["day"] <= today:
         return operating_goals.effective(goal, today).get("review_metric")
 
 
 def closed_week(db, business, today, selected=None, *, cache=None):
-    current = _monday(today)
-    start = _monday(selected) if selected else current - timedelta(days=7)
+    current = monday(today)
+    start = monday(selected) if selected else current - timedelta(days=7)
     if start >= current:
         return None
     if cache is not None and start in cache:
@@ -44,7 +44,7 @@ def closed_week(db, business, today, selected=None, *, cache=None):
     return goal
 
 
-def _eligible_posts(posts):
+def eligible_posts(posts):
     # An external post can be associated with multiple local drafts. Count it
     # once, and only use readings attributed to the matching original draft.
     seen = set()
@@ -102,25 +102,29 @@ def review(store, db, policy, day, goal):
     if not metric:
         return None
 
-    start = _monday(day)
+    start = monday(day)
     review_on = (start + timedelta(days=metric["weekday"] - 1)).isoformat()
     period = dict(revision=goal["revision"], week_start=start.isoformat(), review_on=review_on, due=day >= review_on)
     return _summary(store, db, policy, day, metric, period)
 
 
-def _summary(store, db, policy, today, metric, period):
+def _summary(store, db, policy, today, metric, period, *, can_enter=True):
+    from .measurement_batch import descriptor
+
     scope = store.scope
     result = dict(topic_id=scope["id"], topic=scope["name"], today=today, **period)
     posts = publication_subject.in_period(store, db, period["week_start"], period.get("week_end", today))
     if posts is None:
         return dict(result, unavailable=True)
-    articles = _eligible_posts(posts)
+    articles = eligible_posts(posts)
     if not articles:
         return None
     samples = _observations(db, articles, today, metric, policy["timezone"])
     items = [_item(post, samples.get(key)) for key, post in articles.items()]
     items.sort(key=lambda item: (item["state"] == "recorded", item["day"]))
     recorded = sum(item["state"] == "recorded" for item in items)
+    if can_enter:
+        result["batch"] = descriptor(store, db, articles, policy, today, metric, period)
     return dict(result, items=items, recorded=recorded, pending=len(items) - recorded)
 
 
@@ -143,5 +147,5 @@ class PlanReviews:
         if not self.selected and (group := review(store, db, policy, today, self.goal)):
             self.current.append(group)
         prior = closed_week(db, self.business, today, self.selected, cache=self._weeks)
-        if prior and (group := _summary(store, db, policy, today, prior["metric"], prior)):
+        if prior and (group := _summary(store, db, policy, today, prior["metric"], prior, can_enter=not self.selected)):
             self.history.append(group)

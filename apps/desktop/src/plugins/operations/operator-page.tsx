@@ -316,11 +316,11 @@ export function OperatorPage({
                   refresh={() => setRevision(n => n + 1)}
                 />
               )}
-              <MeasurementHistory day={day} loadError={loadError} plan={data} />
+              <MeasurementHistory ctx={ctx} day={day} loadError={loadError} plan={data} refresh={() => setRevision(n => n + 1)} />
               <BusinessDirection strategy={data.strategy} />
               <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
             </details>
-            <WeeklyMeasurements day={day} loadError={loadError} plan={data} />
+            <WeeklyMeasurements ctx={ctx} day={day} loadError={loadError} plan={data} refresh={() => setRevision(n => n + 1)} />
             <PlanningLimits day={day} topics={data.planning_limits} />
             <PendingMessages plan={data} />
             <fieldset className="space-y-3" disabled={readOnly} id="today-tasks">

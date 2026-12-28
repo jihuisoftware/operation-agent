@@ -1,6 +1,7 @@
 import { Button, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { measurementMessage as message, rejected } from './measurement-requests'
 import { PostReadings, type Reading } from './publication-readings'
 import type { PublicationWeek, ReviewMetric } from './weekly-measurements'
 
@@ -38,21 +39,6 @@ const fields = [
   ['day', '观察日期', 'date', ''],
   ['time', '采样时刻（选填）', 'time', '']
 ] as const
-
-function message(reason: unknown) {
-  const text = reason instanceof Error ? reason.message : String(reason)
-  const detail = text.match(/"detail"\s*:\s*"([^"]+)"/u)?.[1]
-
-  return detail || (/[\u4e00-\u9fff]/u.test(text) ? text : '暂时无法连接，请稍后再试。')
-}
-
-function rejected(reason: unknown) {
-  // Electron may wrap the HTTP status in an IPC error. Never infer a
-  // rejection from a number or a word inside the message body.
-  const text = reason instanceof Error ? reason.message : String(reason)
-
-  return /(?:^|Error: )(?:400|409|422):\s*\{/u.test(text)
-}
 
 interface PresetProps {
   view: View

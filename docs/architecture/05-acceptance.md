@@ -191,6 +191,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)验证跨周标记、原发布记录跳转、历史日期查看和仅沿用口径。[五进程演练](../../evals/operations_platforms/measurement_history_rollback.py)验证旧版补录的零值可以刷新新版清单，重启后不会重复登记或改动本周目标。
 
+## 按主题批量登记每周经营指标
+
+[私有接口和事务测试](../../tests/plugins/test_operations_measurement_batch.py)覆盖跨主题、账号变化、跨周补录、零值、同一时刻冲突、预览后追加采样、并发确认及第二条入库失败。19 篇作品同日、同口径的原读数只查询一次。[桌面流程](../../apps/desktop/src/plugins/operations/measurement-batch.test.tsx)核实空行跳过、日期覆盖范围、统一预览、丢失回执只核对、异常预览拦截、旧后台和历史日期只读。
+
+[新旧版本演练与对照](../../evals/operations_platforms/README.md#按发布周批量登记读数)检查旧版插入数据后不能沿用旧预览、重启核对、迁移保留原读数却不能重用旧确认。20 篇合成作品的单篇与批量流程比较了实际入库内容和复盘结果。业务转化与真实账号数据未验。
+
 ## 本周经营指标复盘
 
 [接口与决策回归](../../tests/plugins/test_operations_weekly_measurements.py)核对自然周跨年、开始日期、登录失效、不同主题、口径差异、冲突、未知与零值。真实决策会话使用离线模型传输，验证同口径读数能进入有限输入。[桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)核对配置、按主题打开原发布记录和只带入统计口径。[六进程演练](../../evals/operations_platforms/weekly_measurements_rollback.py)验证旧版补录可刷新新版清单，停用后回退与再升级都保留读数。未验证实际转化。

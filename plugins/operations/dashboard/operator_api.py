@@ -54,6 +54,12 @@ def weekly_evidence(key: str, target_topic: str):
     return checked_resource(lambda: evidence(_weekly_topic(target_topic), key))
 
 
+@router.post("/operator/weekly-measurements/{operation}")
+def weekly_measurements(operation: str, body: dict):
+    from ..measurement_batch import handle
+    return checked_resource(lambda: handle(_weekly_topic(body.get("target_topic")), operation, body))
+
+
 @router.post("/operator/weekly/{key}/withdraw")
 def withdraw_weekly(key: str, body: dict):
     from ..weekly_decisions import withdraw
