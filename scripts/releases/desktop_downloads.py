@@ -20,7 +20,12 @@ MAC = "Operations-Agent-macOS-arm64.dmg"
 WIN = "Operations-Agent-Windows-x64-Setup.exe"
 FULL = "Operations-Agent-Windows-x64-Full-Setup.exe"
 SUMS = "SHA256SUMS.txt"
-PREVIEW_PREFIX = "mac-preview-"
+MAC_PREVIEW = "mac-preview-"
+WIN_PREVIEW = "windows-preview-"
+PREVIEWS = {
+    MAC_PREVIEW: (MAC, "macos", "macOS · DMG", "未公证，可能被 macOS 拦截"),
+    WIN_PREVIEW: (WIN, "windows", "Windows · EXE", "未签名，Windows 可能提示发布者未知"),
+}
 START = "<!-- desktop-downloads:start -->"
 END = "<!-- desktop-downloads:end -->"
 
@@ -57,8 +62,10 @@ def stage(source: Path, destination: Path, version: str, platform: str, full: bo
 
 
 def installer_version(tag: str) -> str | None:
-    if tag.startswith(PREVIEW_PREFIX):
-        tag = re.sub(r"-r[1-9][0-9]*$", "", tag.removeprefix(PREVIEW_PREFIX))
+    for prefix in PREVIEWS:
+        if tag.startswith(prefix):
+            tag = re.sub(r"-r[1-9][0-9]*$", "", tag.removeprefix(prefix))
+            break
     return version_from_tag(tag)
 
 
@@ -87,20 +94,38 @@ def verified_installers(release: dict, tag: str | None) -> set[str]:
     expected = assets.pop(SUMS, None)
     if not assets or hashlib.sha256(manifest(assets)).hexdigest() != expected:
         raise ValueError("没有安装包或 SHA256SUMS.txt 与已发布附件不匹配")
-    if actual.startswith(PREVIEW_PREFIX) and (not release["prerelease"] or set(assets) != {MAC}):
-        raise ValueError("未公证的 Mac 预览版仅支持单独发布 DMG")
+    for prefix, (installer, *_) in PREVIEWS.items():
+        if actual.startswith(prefix) and (not release["prerelease"] or set(assets) != {installer}):
+            raise ValueError(f"{prefix} 预览版只能发布 {installer} 和校验文件")
     return set(assets)
 
 
+def render_previews(releases: list[tuple[dict, str]]) -> str:
+    buttons, details = [], []
+    for release, tag in releases:
+        verified_installers(release, tag)
+        prefix = next(key for key in PREVIEWS if tag.startswith(key))
+        asset, platform, title, warning = PREVIEWS[prefix]
+        base = f"{RELEASES}/download/{tag}"
+        size = next(item["size"] for item in release["assets"] if item["name"] == asset)
+        buttons.append(f'  <a href="{base}/{asset}"><img src="docs/assets/readme/download-{platform}.svg" '
+                       f'width="280" alt="下载 {title}"></a>')
+        details.append(f'<a href="{base}/{asset}">{title}</a> · {tag.removeprefix(prefix)} · '
+                       f'{size / 1_000_000:,.0f} MB · <a href="{base}/{SUMS}">SHA-256 校验</a> · {warning}')
+    return "\n".join([
+        '<p align="center"><strong>下载营运智能体 · 轻量预览版</strong></p>', "",
+        '<p align="center">', *buttons, '</p>', "",
+        '<p align="center">' + '<br>\n'.join(details) + '</p>', "",
+        f'<p align="center"><a href="{RELEASES}">全部版本</a></p>',
+    ])
+
+
 def render_downloads(release: dict, tag: str | None) -> str:
+    if tag and tag.startswith(tuple(PREVIEWS)):
+        return render_previews([(release, tag)])
     names = verified_installers(release, tag)
     base = f"{RELEASES}/download/{tag}" if tag else f"{RELEASES}/latest/download"
     edition = "预览版 " + tag if tag and release["prerelease"] else tag or "最新正式版"
-    warning = ""
-    if tag and tag.startswith(PREVIEW_PREFIX):
-        size = next(asset["size"] for asset in release["assets"] if asset["name"] == MAC)
-        edition = f"{tag.removeprefix(PREVIEW_PREFIX)} · Mac 轻量预览版 · {size / 1_000_000:,.0f} MB"
-        warning = "<br>未公证，可能被 macOS 拦截 · Windows 验证中"
     buttons, links = [], []
     for platform, title, asset in (
         ("macos", "macOS · DMG", MAC),
@@ -116,22 +141,32 @@ def render_downloads(release: dict, tag: str | None) -> str:
         links.append(f'<a href="{base}/{FULL}">Windows 完整版</a>')
     links.extend([f'<a href="{base}/{SUMS}">SHA-256 校验</a>', f'<a href="{RELEASES}">全部版本</a>'])
     return "\n".join([
-        f'<p align="center"><strong>下载营运智能体 · {edition}</strong>{warning}</p>', "",
+        f'<p align="center"><strong>下载营运智能体 · {edition}</strong></p>', "",
         '<p align="center">', *buttons, '</p>', "",
         '<p align="center">' + " · ".join(links) + '</p>',
     ])
 
 
-def update_readme(path: Path, tag: str | None) -> None:
-    if tag is not None and not installer_version(tag):
-        raise ValueError("请指定 vX.Y.Z 或 mac-preview-vX.Y.Z 预览标签")
-    source = path.read_text(encoding="utf-8-sig")
-    if source.count(START) != 1 or source.count(END) != 1 or source.index(START) > source.index(END):
-        raise ValueError("README 下载区域标记异常")
+def public_release(tag: str | None) -> dict:
     # No token: the same release must be visible to anonymous readers.
     endpoint = f"tags/{tag}" if tag else "latest"
     with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/{endpoint}", timeout=30) as response:
-        block = render_downloads(json.load(response), tag)
+        return json.load(response)
+
+
+def update_readme(path: Path, tag: str | None, *, windows_preview: str | None = None) -> None:
+    if tag is not None and not installer_version(tag):
+        raise ValueError("请指定 vX.Y.Z、mac-preview-vX.Y.Z 或 windows-preview-vX.Y.Z 标签")
+    source = path.read_text(encoding="utf-8-sig")
+    if source.count(START) != 1 or source.count(END) != 1 or source.index(START) > source.index(END):
+        raise ValueError("README 下载区域标记异常")
+    if windows_preview is not None:
+        if not (tag and tag.startswith(MAC_PREVIEW) and windows_preview.startswith(WIN_PREVIEW)
+                and installer_version(windows_preview)):
+            raise ValueError("双平台预览需要指定 Mac 和 Windows 各自的预览标签")
+        block = render_previews([(public_release(tag), tag), (public_release(windows_preview), windows_preview)])
+    else:
+        block = render_downloads(public_release(tag), tag)
     before, _, tail = source.partition(START)
     after = tail.partition(END)[2]
     result = f"{before}{START}\n{block}\n{END}{after}"
@@ -149,13 +184,14 @@ def main() -> None:
     prepare.add_argument("--full", action="store_true", help="使用 Windows 完整版")
     links = commands.add_parser("readme", help="从公开发行记录同步下载按钮")
     links.add_argument("tag", nargs="?", help="指定版本，省略时使用最新正式版")
+    links.add_argument("--windows-preview", help="与 Mac 预览版并列展示的 Windows 轻量预览版标签")
     args = parser.parse_args()
     if args.command == "stage":
         version = version_at(ROOT, output(["git", "rev-parse", "HEAD"], ROOT))
         stage(args.source, args.destination, version, args.platform, args.full)
         print(f"v{version}")
     else:
-        update_readme(ROOT / "README.md", args.tag)
+        update_readme(ROOT / "README.md", args.tag, windows_preview=args.windows_preview)
 
 
 if __name__ == "__main__":

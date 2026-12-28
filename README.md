@@ -20,16 +20,20 @@
 <a id="下载与试用"></a>
 
 <!-- desktop-downloads:start -->
-<p align="center"><strong>下载营运智能体 · v0.3.0 · Mac 轻量预览版 · 471 MB</strong><br>未公证，可能被 macOS 拦截 · Windows 验证中</p>
+<p align="center"><strong>下载营运智能体 · 轻量预览版</strong></p>
 
 <p align="center">
   <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/Operations-Agent-macOS-arm64.dmg"><img src="docs/assets/readme/download-macos.svg" width="280" alt="下载 macOS · DMG"></a>
+  <a href="https://github.com/jihuisoftware/operation-agent/releases/download/windows-preview-v0.4.0/Operations-Agent-Windows-x64-Setup.exe"><img src="docs/assets/readme/download-windows.svg" width="280" alt="下载 Windows · EXE"></a>
 </p>
 
-<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/Operations-Agent-macOS-arm64.dmg">macOS · DMG</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/SHA256SUMS.txt">SHA-256 校验</a> · <a href="https://github.com/jihuisoftware/operation-agent/releases">全部版本</a></p>
+<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/Operations-Agent-macOS-arm64.dmg">macOS · DMG</a> · v0.3.0 · 471 MB · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/mac-preview-v0.3.0/SHA256SUMS.txt">SHA-256 校验</a> · 未公证，可能被 macOS 拦截<br>
+<a href="https://github.com/jihuisoftware/operation-agent/releases/download/windows-preview-v0.4.0/Operations-Agent-Windows-x64-Setup.exe">Windows · EXE</a> · v0.4.0 · 586 MB · <a href="https://github.com/jihuisoftware/operation-agent/releases/download/windows-preview-v0.4.0/SHA256SUMS.txt">SHA-256 校验</a> · 未签名，Windows 可能提示发布者未知</p>
+
+<p align="center"><a href="https://github.com/jihuisoftware/operation-agent/releases">全部版本</a></p>
 <!-- desktop-downloads:end -->
 
-**从 0.1.1 升级**　请先[备份业务并退出旧版](docs/desktop-install.md#从旧版升级)，再安装「营运智能体」。旧版不会自动获取本次更新。0.3.0 起可在「设置 → 关于与更新」检查新版、下载并校验安装包。
+**安装与升级**　Windows 请选择 x64 安装向导，升级前请先[备份业务并退出旧版](docs/desktop-install.md#从旧版升级)。Windows 预览版需手动下载更新。Mac 从 0.1.1 升级需手动安装一次，0.3.0 起可在「设置 → 关于与更新」检查新版、下载并校验安装包。
 
 **安装后先试写**　连接文字模型 → 输入主题和读者 → 打开第一篇草稿。无需登录小红书，试写不会发布。模型服务可能收费。[安装说明](docs/desktop-install.md) · [试写示例](#第一次使用) · [源码运行](#源码运行)
 
@@ -268,7 +272,7 @@
 
 ## 源码运行
 
-[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。后续功能进展见[开发交接记录](docs/handoffs/2026-12-26-operations-v050.md)。公开安装包仍为 v0.3.0。
+[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。后续功能进展见[开发交接记录](docs/handoffs/2026-12-26-operations-v050.md)。各平台已发布的版本见[下载与试用](#下载与试用)。
 
 想了解业务交接、每日计划和平台试运营的设计目标，可以查阅[自主运营升级计划](docs/operations-agent-upgrade-plan.md)。
 
