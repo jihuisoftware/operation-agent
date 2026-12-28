@@ -115,6 +115,16 @@ Mac 公开预览版由 `release.sh macos` 调用 `scripts/build-bundle.sh --vari
 
 构建失败且需要新提交时，保留原标签，改用带重试序号的标签（如 `mac-preview-v0.1.0-r2`）。公开后用实际发布标签运行 `python3 -m scripts.releases.desktop_downloads readme mac-preview-v0.1.0-r2` 生成带有未公证提示的固定链接。此模式不包含 Windows，不能用于正式版本。
 
+#### 发布 Windows 轻量预览版并保留 Mac 下载
+
+在 Windows x64 上从干净的目标提交运行 `bash release.sh windows`。通过启动检查后，按上文第 4 步使用 `--platform windows` 整理 EXE 和校验文件。把这两个文件上传到指向该提交的独立 GitHub 预览发行版，使用 `windows-preview-vX.Y.Z` 标签，明确说明签名状态。不要把未签名预览包设为正式最新版。
+
+两个平台的版本可不同。公开后同时指定两个预览标签，脚本会分别校验安装包和各自的 `SHA256SUMS.txt`，再更新下载区。以后更新任一平台时，也请带上另一个平台的当前标签。
+
+```bash
+python -m scripts.releases.desktop_downloads readme mac-preview-v0.3.0 --windows-preview windows-preview-v0.4.0
+```
+
 ### 打包并分发 macOS 应用
 
 本仓库不再构建或发布 Hermes Docker 镜像及沙箱镜像。Docker 终端后端仍可使用已有镜像；桌面打包和更新无需 Docker Hub 凭证。

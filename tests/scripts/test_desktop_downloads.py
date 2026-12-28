@@ -96,3 +96,45 @@ def test_unnotarized_mac_preview_is_pinned_and_never_eligible_for_latest(tmp_pat
     release["prerelease"] = False
     with pytest.raises(ValueError):
         downloads.render_downloads(release, None)
+
+
+def test_two_platform_previews_keep_independent_versions_and_checksums(tmp_path, monkeypatch):
+    mac, windows = "mac-preview-v0.3.0", "windows-preview-v0.4.0"
+    (tmp_path / "HermesBundled-0.3.0-mac-arm64.dmg").write_bytes(b"mac")
+    (tmp_path / "Operations-Agent-0.4.0-Windows-x64-Compact-Setup.exe").write_bytes(b"windows")
+    downloads.stage(tmp_path, tmp_path / "mac", "0.3.0", "macos", False)
+    downloads.stage(tmp_path, tmp_path / "win", "0.4.0", "windows", False)
+    releases = {mac: public_release(tmp_path / "mac", mac), windows: public_release(tmp_path / "win", windows)}
+
+    def fetch(url, timeout):
+        return io.BytesIO(json.dumps(releases[url.rsplit("/", 1)[1]]).encode())
+
+    monkeypatch.setattr(downloads.urllib.request, "urlopen", fetch)
+    readme = tmp_path / "README.md"
+    readme.write_text(f"{downloads.START}\npending\n{downloads.END}\n", encoding="utf-8")
+    downloads.update_readme(readme, mac, windows_preview=windows)
+    published = readme.read_text(encoding="utf-8")
+    for tag, asset in ((mac, downloads.MAC), (windows, downloads.WIN)):
+        assert f"/download/{tag}/{asset}" in published
+        assert f"/download/{tag}/{downloads.SUMS}" in published
+    assert "未签名" in published and "未公证" in published
+    assert "Windows 验证中" not in published
+    releases[windows]["assets"][0]["digest"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="SHA256SUMS"):
+        downloads.update_readme(readme, mac, windows_preview=windows)
+    assert readme.read_text(encoding="utf-8") == published
+
+
+def test_windows_preview_requires_an_explicit_prerelease_with_only_the_compact_exe(tmp_path):
+    tag = "windows-preview-v0.4.0-r2"
+    (tmp_path / "Operations-Agent-0.4.0-Windows-x64-Compact-Setup.exe").write_bytes(b"exe")
+    downloads.stage(tmp_path, tmp_path / "win", "0.4.0", "windows", False)
+    release = public_release(tmp_path / "win", tag)
+    assert "download-windows.svg" in downloads.render_downloads(release, tag)
+    release["prerelease"] = False
+    with pytest.raises(ValueError):
+        downloads.render_downloads(release, None)
+    (tmp_path / "HermesBundled-0.4.0-mac-arm64.dmg").write_bytes(b"mac")
+    downloads.stage(tmp_path, tmp_path / "both", "0.4.0", "all", False)
+    with pytest.raises(ValueError):
+        downloads.render_downloads(public_release(tmp_path / "both", tag), tag)
