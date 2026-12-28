@@ -247,6 +247,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [离线 Chrome 演练](../../evals/operations_platforms/draft-lesson.mjs)分别加载固定路径与自定义路径、原生文本框与纯文本编辑区。核对第一份样本后训练室仍显示未知，第二份验证完成才使用一致的输入框上限。未验证真实平台采用的字符计数和模型生成质量。
 
+## 选题依据与独立试写
+
+[接口与训练回归](../../tests/plugins/test_operations_topic_training.py)通过隔离的选题 Agent 会话和本地模型响应核对从公开资料、整理、候选预览到训练与独立送审。覆盖最近 100 条外的资料、11 条引用时显式选材、来源改文、换主题、换批、撤回反馈、分析权限变化和旧候选兼容。检查没有替换正式选题、写入长期素材或建立发布排期。
+
+[桌面联动](../../apps/desktop/src/plugins/operations/topic-training.test.tsx)检查平台间临时输入隔离、取消、换主题、旧后台降级、缺失原文和失败后手动重新试写。[六进程演练](../../evals/operations_platforms/README.md#从候选选题进入训练室)验证旧版拒用新交接、升级试写、回执重放、撤回后原练习可读和业务备份隔离。未验证付费模型生成质量。
+
 ## 采集来源与写作训练室
 
 [试写选材测试](../../tests/plugins/test_operations_training_selection.py)从超过 100 条的历史资料和另一网站的公开正文中选材，核对传给测试模型的节选、日期、引用关系和独立待审稿。错误主题、调试资料、非公开、撤回、正文不完整、同编号正文变化和生成中撤权均不能产生有效新稿。已提交版本不生成发布排期。[桌面回归](../../apps/desktop/src/plugins/operations/training/selection.test.tsx)覆盖跨页、切换平台、移除、过期链接及原版依据核对。

@@ -8,7 +8,7 @@ export function useExerciseInput({ data, storage, journal }: Room) {
 
   const [input, setInput] = useState<ExerciseInput>(() => {
     if (data.selection) {
-      return form?.previous ?? {mode:'自由试写', seed:'', sources:data.selection.map(row => row.id)}
+      return form?.previous ?? {mode:'自由试写', seed:data.proposal?.title ?? '', sources:data.selection.map(row => row.id)}
     }
 
     const mode = storage.get(journal + ':mode', '自由试写')

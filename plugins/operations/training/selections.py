@@ -8,7 +8,7 @@ from . import materials
 CHANGED = "选中的资料、所属主题或计划已变化，请回到来源素材库重新选择"
 
 
-def _context(store, db, version):
+def context_key(store, db, version):
     if not store.workspace or not active(store, db):
         return None
     scope = store.scope
@@ -17,8 +17,12 @@ def _context(store, db, version):
                     scope["run_epoch"], revision(db, "binding", business), version)
 
 
+def ticket(context, item):
+    return identity(context, item["id"], item["signature"])
+
+
 def offers(store, db, policy, version, rows):
-    context = _context(store, db, version)
+    context = context_key(store, db, version)
     if not context:
         return {}
     tickets = {}
@@ -27,7 +31,7 @@ def offers(store, db, policy, version, rows):
             item = materials.source(db, policy, row["id"])
         except ValueError:
             continue
-        tickets[row["id"]] = identity(context, row["id"], item["signature"])
+        tickets[row["id"]] = ticket(context, item)
     return {"training": {"context": context, "tickets": tickets, "business_id": store.scope["business_id"],
                          "topic_id": store.scope["id"]}}
 
@@ -35,7 +39,7 @@ def offers(store, db, policy, version, rows):
 def prepare(store, db, policy, version, selection):
     if not isinstance(selection, list) or not 1 <= len(selection) <= 10:
         raise ValueError("请选择 1 到 10 条公开资料")
-    context = _context(store, db, version)
+    context = context_key(store, db, version)
     if not context:
         raise DraftConflict(CHANGED)
     chosen = {}
@@ -48,7 +52,7 @@ def prepare(store, db, policy, version, selection):
             item = materials.source(db, policy, key)
         except ValueError as exc:
             raise DraftConflict(CHANGED) from exc
-        if entry["ticket"] != identity(context, key, item["signature"]):
+        if entry["ticket"] != ticket(context, item):
             raise DraftConflict(CHANGED)
         item["excerpt"] = item.pop("text")
         chosen[key] = item

@@ -204,7 +204,7 @@ def stats(data):
             "problems": [f"{article_scores.CHANGE[k]} × {n}" for k, n in problems.most_common(5)]}
 
 
-def catalog(store, platform, selected="", message="", *, selection=None):
+def catalog(store, platform, selected="", message="", *, selection=None, proposal=None):
     from ..topics import catalog as topics
     version, policy = store.policy()
     with store.connection() as db:
@@ -221,10 +221,13 @@ def catalog(store, platform, selected="", message="", *, selection=None):
             options["website"] = web_candidates.status(store, db, data, current, policy, version)
         if chosen:
             selections.include(options, chosen)
+        if proposal is not None:
+            from . import proposals
+            options["proposal"] = proposals.prepare(store, db, policy, version, proposal, chosen)
     available = {item["id"] for item in options["sources"]}
-    proposals = [dict(title=t["title"], sources=t["source_ids"]) for t in topics(store)["candidates"]
-                 if set(t["source_ids"]) <= available]
-    return {**options, "topics": proposals, "platform": platform, "platforms": names, "scope": current["key"],
+    available_topics = [dict(title=t["title"], sources=t["source_ids"]) for t in topics(store)["candidates"]
+                        if set(t["source_ids"]) <= available]
+    return {**options, "topics": available_topics, "platform": platform, "platforms": names, "scope": current["key"],
             "topic": policy["topic"], "active": enabled, "stamp": identity(stamp, data["revision"]),
             "scenes": [writing_style.AUTO, *writing_style.SCENES], "dimensions": memory.DIMENSIONS,
             "tags": article_scores.OPTIONS, "rules": memory.compiled(data), "paused": data["paused"],

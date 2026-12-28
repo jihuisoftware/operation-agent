@@ -1,7 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { backToSources } from './selection'
+import { backToSources, backToTopics } from './selection'
 import type { Catalog, Room, TrialSource } from './types'
 
 export function sourceRequest(data: Catalog, ids: string[]) {
@@ -17,18 +17,21 @@ export function sourceRequest(data: Catalog, ids: string[]) {
 
 interface Props {
   selection: TrialSource[]
+  proposal?: string
   ids: string[]
   remove: (id: string) => void
 }
 
-export function SelectionPreview({ selection, ids, remove }: Props) {
+export function SelectionPreview({ selection, ids, remove, proposal }: Props) {
   const used = selection.filter(row => ids.includes(row.id))
 
-  return <section aria-label="从素材库带入的资料" className="space-y-2 rounded-lg border p-3">
+  return <section aria-label={proposal ? '选题试写依据' : '从素材库带入的资料'} className="space-y-2 rounded-lg border p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-medium">从素材库带入 · {used.length} 条</h3>
-      <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>
+      <h3 className="font-medium">{proposal ? '从选题管理带入' : '从素材库带入'} · {used.length} 条</h3>
+      {proposal ? <Button onClick={backToTopics} size="sm" variant="link">返回选题管理</Button> :
+        <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>}
     </div>
+    {proposal && <p className="break-words text-xs">原候选 · {proposal}。编辑试写要求不会改变正式选题。</p>}
     <p className="text-xs text-muted-foreground">试写时会把所选标题、日期和正文节选发送给已配置的模型。展开可核对本次使用的文字。</p>
     <div className="max-h-64 divide-y overflow-auto">
       {used.map(item => <div className="flex items-start gap-2 py-2" key={item.id}>
@@ -40,7 +43,7 @@ export function SelectionPreview({ selection, ids, remove }: Props) {
   </section>
 }
 
-function Excerpt({ item }: { item: TrialSource }) {
+export function Excerpt({ item }: { item: Omit<TrialSource, 'signature'> }) {
   return <details className="min-w-0 flex-1">
     <summary className="break-words">
       {item.title}

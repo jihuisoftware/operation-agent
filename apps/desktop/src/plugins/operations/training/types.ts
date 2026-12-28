@@ -69,6 +69,12 @@ export interface Work {
   revision: string
   scene: string
 }
+export interface TopicReference {
+  brief_id: string
+  candidate_index: number
+  review: string
+}
+
 export interface TrialSource {
   id: string
   title: string
@@ -110,6 +116,7 @@ export interface Catalog {
   works: Work[]
   sources: { id: string; title: string; signature?: string }[]
   selection?: TrialSource[]
+  proposal?: { title: string; reference: TopicReference }
   materialSet?: string
   images: { id: string; name: string }[]
   topics: { title: string; sources: string[] }[]

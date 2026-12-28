@@ -2,11 +2,14 @@ import { Badge, Button, Codicon, Input, type PluginContext } from '@hermes/plugi
 import { useEffect, useState } from 'react'
 
 import { TopicFeedback } from './topic-feedback'
+import { TopicTraining } from './topic-training'
+import type { TopicReference } from './training/types'
 
 interface Topic {
   title: string
   reason: string
   source_ids: string[]
+  trial?: TopicReference
   origin?: string
   score?: number
   scores?: Record<string, number>
@@ -138,6 +141,8 @@ export function TopicsPanel({ ctx }: { ctx: PluginContext }) {
           <Button disabled={pending} onClick={() => void choose({ candidate_index: index, brief_id: data.brief_id })} variant="outline">选用</Button></div>
         <TopicScore dimensions={data.score_dimensions} topic={topic} />
         <p className="text-sm text-muted-foreground">{topic.reason || '依据本批来源整理'}</p>
+        {topic.trial && <TopicTraining ctx={ctx} disabled={pending || !!error} key={topic.trial.review}
+          reference={topic.trial} sources={topic.source_ids} title={topic.title} />}
         <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">来源依据 · {topic.source_ids.length} 条</summary>
           <p className="break-all select-text">{topic.source_ids.join('、')}</p></details>
       </article>)}
