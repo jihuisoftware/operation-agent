@@ -1,6 +1,7 @@
 import { Button, host, Input, type PluginContext } from '@hermes/plugin-sdk'
 
 import { type BatchDescriptor, MeasurementBatch } from './measurement-batch'
+import { MeasurementEvidence } from './measurement-evidence'
 import { scopePath } from './workspace-state'
 
 export interface ReviewMetric {
@@ -25,6 +26,7 @@ interface Topic {
   topic: string
   today: string
   batch?: BatchDescriptor
+  evidence_key?: string
 }
 
 export interface PublicationWeek {
@@ -163,6 +165,18 @@ function ReviewGroup({ business, group, metric, readOnly, ctx, refresh }: GroupP
       <span className="text-xs text-muted-foreground">运营日 {item.day} · {status(item, unit)}</span>
       {past && item.observed_day && item.observed_day > past.week_end &&
         <span className="text-xs text-muted-foreground">跨周采样{item.state !== 'recorded' && ' · ' + item.observed_day}</span>}
+      {group.evidence_key && <MeasurementEvidence
+        binding={{ key: group.evidence_key, week_start: group.week_start, target_topic: group.topic_id, action_id: item.action_id }}
+        ctx={ctx}
+        followup={!readOnly && group.batch ? {
+          ctx, refresh, batch: group.batch, metric, topic: group.topic, topicId: group.topic_id,
+          start: group.week_start, today: group.today, items: [item]
+        } : undefined}
+        key={group.evidence_key}
+        metric={metric}
+        path="/operator/weekly-measurements/evidence"
+        title={item.title}
+      />}
       <Button onClick={() => host.navigate(scopePath('/content?tab=published&record=' + encodeURIComponent(item.action_id),
         { business_id: business, topic_id: group.topic_id }))} size="sm" variant="outline">查看原发布记录</Button>
     </div>)}

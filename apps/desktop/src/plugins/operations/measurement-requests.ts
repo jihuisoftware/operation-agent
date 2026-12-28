@@ -26,6 +26,7 @@ export interface Batch {
   target_topic: string
   week_start: string
   key: string
+  after?: string
   items: Entry[]
 }
 

@@ -191,6 +191,12 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [桌面回归](../../apps/desktop/src/plugins/operations/weekly-measurements.test.tsx)验证跨周标记、原发布记录跳转、历史日期查看和仅沿用口径。[五进程演练](../../evals/operations_platforms/measurement_history_rollback.py)验证旧版补录的零值可以刷新新版清单，重启后不会重复登记或改动本周目标。
 
+## 采样来源、同刻冲突和补充读数
+
+[私有接口](../../tests/plugins/test_operations_measurement_evidence.py)验证带时区的等价时刻、缺失和零值、无时刻的入库顺序、早于发布许可、其他作品和账号隔离。检查跨日新导入会让翻页和正在确认的补录失效，较新采样生效后旧冲突仍可逐项核对。[桌面测试](../../apps/desktop/src/plugins/operations/measurement-evidence.test.tsx)涵盖周复盘和原发布记录两个入口、只读历史日期、旧后台及回执丢失。
+
+[跨版本演练](../../evals/operations_platforms/README.md#采样明细和冲突补录)使用原版和开发版交替写入同一临时业务。验证旧确认失效、补录后丢弃响应、旧版可读新值、重启只核对原结果、迁移保留全部读数且不恢复发布权限。未从实际账号采样。
+
 ## 按主题批量登记每周经营指标
 
 [私有接口和事务测试](../../tests/plugins/test_operations_measurement_batch.py)覆盖跨主题、账号变化、跨周补录、零值、同一时刻冲突、预览后追加采样、并发确认及第二条入库失败。19 篇作品同日、同口径的原读数只查询一次。[桌面流程](../../apps/desktop/src/plugins/operations/measurement-batch.test.tsx)核实空行跳过、日期覆盖范围、统一预览、丢失回执只核对、异常预览拦截、旧后台和历史日期只读。

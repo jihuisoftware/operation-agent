@@ -59,6 +59,12 @@ def check_measurement(identity: str, body: dict):
     return checked_resource(lambda: publication_measurements.check(Store(), identity, body))
 
 
+@router.post('/publications/{identity}/metrics/evidence')
+def reading_evidence(identity: str, body: dict):
+    from ..measurement_evidence import publication
+    return checked_resource(lambda: publication(Store(), identity, body))
+
+
 @router.get('/publications/{identity}')
 def publication(identity: str):
     from ..content_library import detail

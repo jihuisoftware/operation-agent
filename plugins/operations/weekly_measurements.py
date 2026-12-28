@@ -59,6 +59,15 @@ def eligible_posts(posts):
     return result
 
 
+def before_release(day, stamp, bounds, timezone):
+    earliest, clock = bounds
+    if day < earliest:
+        return True
+    if not stamp or not clock:
+        return False
+    return stamp.astimezone(timezone).strftime("%Y-%m-%d %H:%M") < earliest + " " + clock
+
+
 def _observations(db, articles, today, metric, zone):
     from .publication_measurements import observation_start
 
@@ -71,11 +80,8 @@ def _observations(db, articles, today, metric, zone):
         content = row["content_id"]
         if content not in bounds:
             bounds[content] = observation_start(db, post["origin"]["action_id"], post, zone)
-        earliest, clock = bounds[content]
         stamp = instant(row.get("observed_at"))
-        if row["day"] < earliest:
-            continue
-        if stamp and clock and stamp.astimezone(timezone).strftime("%Y-%m-%d %H:%M") < earliest + " " + clock:
+        if before_release(row["day"], stamp, bounds[content], timezone):
             continue
         sample = Sample(row, stamp)
         previous = latest.get(content)
@@ -109,7 +115,7 @@ def review(store, db, policy, day, goal):
 
 
 def _summary(store, db, policy, today, metric, period, *, can_enter=True):
-    from .measurement_batch import descriptor
+    from .measurement_batch import descriptor, evidence_key
 
     scope = store.scope
     result = dict(topic_id=scope["id"], topic=scope["name"], today=today, **period)
@@ -123,8 +129,10 @@ def _summary(store, db, policy, today, metric, period, *, can_enter=True):
     items = [_item(post, samples.get(key)) for key, post in articles.items()]
     items.sort(key=lambda item: (item["state"] == "recorded", item["day"]))
     recorded = sum(item["state"] == "recorded" for item in items)
+    context = descriptor(store, db, articles, policy, today, metric, period)
+    result["evidence_key"] = evidence_key(context["key"])
     if can_enter:
-        result["batch"] = descriptor(store, db, articles, policy, today, metric, period)
+        result["batch"] = context
     return dict(result, items=items, recorded=recorded, pending=len(items) - recorded)
 
 

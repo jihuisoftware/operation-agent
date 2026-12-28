@@ -1,6 +1,7 @@
 import { Button, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import type { Followup } from './measurement-evidence'
 import { measurementMessage as message, rejected } from './measurement-requests'
 import { PostReadings, type Reading } from './publication-readings'
 import type { PublicationWeek, ReviewMetric } from './weekly-measurements'
@@ -58,10 +59,34 @@ function MeasurementPreset({ view, disabled, reuse }: PresetProps) {
   </div>
 }
 
+interface SourcesProps {
+  view: View
+  after?: Followup
+  evidence: { ctx: PluginContext; path: string; binding: string }
+  disabled: boolean
+  reuse: (item: Reading | ReviewMetric, after?: Followup) => void
+  cancel: () => void
+}
+
+function MeasurementSources({ view, disabled, evidence, reuse, after, cancel }: SourcesProps) {
+  const locked = disabled || !!after
+
+  return <>
+    <MeasurementPreset disabled={locked} reuse={reuse} view={view} />
+    <PostReadings evidence={locked ? undefined : evidence} metrics={view.items}
+      reuse={locked ? undefined : reuse} timezone={view.timezone} />
+    {after && <div className="flex flex-wrap items-center gap-2 text-sm">
+      <p>请补充晚于 {after.at} 的实际采样，同日需填写更晚的时刻。旧记录会保留。</p>
+      <Button disabled={disabled} onClick={cancel} size="sm" type="button" variant="ghost">取消补充采样</Button>
+    </div>}
+  </>
+}
+
 export function PublicationMeasurements({ ctx, identity, binding }: Props) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<View>()
   const [draft, setDraft] = useState(empty)
+  const [after, setAfter] = useState<Followup>()
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState('')
@@ -79,7 +104,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
 
     if (next.key !== binding) { throw new Error('原作品或账号已变化，请重新打开发布记录。') }
     setView(next)
-    setDraft(previous => ({ ...previous, day: previous.day || next.today }))
+    setDraft(previous => after ? previous : { ...previous, day: previous.day || next.today })
   }
 
   async function refresh() {
@@ -108,7 +133,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
       return
     }
 
-    const body = { ...draft, key: binding, value, window_hours: hours }
+    const body = { ...draft, key: binding, value, window_hours: hours, ...(after && { after: after.snapshot }) }
     const check = () => ctx.rest<Receipt>(path + '/check', { method: 'POST', body })
     setBusy(true)
     setError('')
@@ -134,6 +159,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
       const status = result.state === 'saved' ? '已登记公开指标。' : '已核对到相同读数，没有重复登记。'
       setNotice(status + (result.later_sample ? '同日已有更晚的采样，复盘优先使用较新读数。' : ''))
       setDraft(previous => ({ ...previous, value: '', time: '' }))
+      setAfter(undefined)
 
       try {
         await read()
@@ -150,9 +176,10 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
     }
   }
 
-  function reuse(item: Reading | ReviewMetric) {
+  function reuse(item: Reading | ReviewMetric, followup?: Followup) {
     if (!view) { return }
-    setDraft({ ...empty, day: view.today, name: item.name, definition: item.definition,
+    setAfter(followup)
+    setDraft({ ...empty, day: followup ? '' : view.today, name: item.name, definition: item.definition,
       unit: item.unit, window_hours: String(item.window_hours) })
     setNotice('已沿用指标口径，请填写本次实际读数和观察日期。')
     setError('')
@@ -173,8 +200,12 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
       {busy && <p className="text-xs" role="status">正在核对原作和读数…</p>}
       {view && <>
         <p className="text-xs text-muted-foreground">已绑定本次发布的账号和原稿{view.has_post_id ? '及平台作品编号' : '，未取得平台作品编号，仅按原稿归因'}。最多列出 12 种口径的最近读数。</p>
-        <MeasurementPreset disabled={busy || uncertain} reuse={reuse} view={view} />
-        <PostReadings metrics={view.items} reuse={busy || uncertain ? undefined : reuse} timezone={view.timezone} />
+        <MeasurementSources after={after} cancel={() => {
+          setAfter(undefined)
+          setDraft({ ...empty, day: view.today })
+          setNotice('')
+          setError('')
+        }} disabled={busy || uncertain} evidence={{ ctx, path, binding }} reuse={reuse} view={view} />
         <form className="space-y-3" onSubmit={event => { event.preventDefault(); void record(false) }}>
           <fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy || uncertain}>
             <legend className="mb-2 text-sm font-medium">登记公开指标 · {view.timezone}</legend>
@@ -182,7 +213,8 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
               {label}
               <Input max={key === 'day' ? view.today : undefined} maxLength={200}
                 min={minimums[key]}
-                onChange={e => setDraft({ ...draft, [key]: e.target.value })} placeholder={placeholder}
+                onChange={e => setDraft({ ...draft, [key]: e.target.value })}
+                placeholder={placeholder} readOnly={!!after && ['name', 'definition', 'unit', 'window_hours'].includes(key)}
                 required={key !== 'time' && key !== 'unit'} step={key === 'value' ? 'any' : undefined}
                 type={type} value={draft[key]} />
             </label>)}
@@ -190,7 +222,7 @@ export function PublicationMeasurements({ ctx, identity, binding }: Props) {
           <p className="text-xs text-muted-foreground">按主题时区填写。只知道日期可留空采样时刻。同日补录请用真实的新时刻，原读数会保留。仅填写可用于运营分析和模型研读的公开数据，不含访客信息。网页累计计数单独保留。</p>
           {uncertain
             ? <Button disabled={busy} onClick={() => void record(true)} size="sm" type="button" variant="outline">仅核对本次登记</Button>
-            : <Button disabled={busy} size="sm" type="submit">保存公开指标</Button>}
+            : <Button disabled={busy} size="sm" type="submit">{after ? '保存较新采样' : '保存公开指标'}</Button>}
         </form>
       </>}
     </>}

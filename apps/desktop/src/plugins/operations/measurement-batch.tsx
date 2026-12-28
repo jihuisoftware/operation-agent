@@ -14,7 +14,7 @@ export interface BatchDescriptor {
   timezone: string
 }
 
-interface Props {
+export interface MeasurementProps {
   ctx: PluginContext
   refresh: () => void
   batch: BatchDescriptor
@@ -26,10 +26,13 @@ interface Props {
   items: Work[]
 }
 
-function Form({ ctx, batch, items: current, topic, topicId, start, today, metric, done, close }: Props & {
+interface FormProps extends MeasurementProps {
+  after?: { snapshot: string; at: string }
   done: (message: string) => void
   close: () => void
-}) {
+}
+
+export function MeasurementForm({ ctx, batch, items: current, topic, topicId, start, today, metric, done, close, after }: FormProps) {
   // Background plan refreshes may reorder rows, so preserve the reviewed order while editing.
   const [items] = useState(current)
   const [common, setCommon] = useState('')
@@ -60,7 +63,8 @@ function Form({ ctx, batch, items: current, topic, topicId, start, today, metric
 
     try {
       setSelection(await previewBatch(ctx, {
-        target_topic: topicId, week_start: start, key: batch.key, items: entries(items, readings)
+        target_topic: topicId, week_start: start, key: batch.key, items: entries(items, readings),
+        ...(after && { after: after.snapshot })
       }))
     } catch (reason) {
       setError(measurementMessage(reason))
@@ -118,17 +122,18 @@ function Form({ ctx, batch, items: current, topic, topicId, start, today, metric
     <Dialog onOpenChange={open => { if (!open && !busy) {close()} }} open>
       <DialogContent bodyClassName="flex max-h-[85vh] flex-col" className="w-[94vw] max-w-3xl">
         <DialogHeader>
-          <DialogTitle>批量登记经营指标 · {topic}</DialogTitle>
+          <DialogTitle>{after ? '补充较新采样' : '批量登记经营指标'} · {topic}</DialogTitle>
           <DialogDescription>
             {start} 所在周 · {batch.timezone} · {metric.name} · {metric.definition} · 观察 {metric.window_hours} 小时
             {metric.unit && ' · 单位 ' + metric.unit}
+            {after && <span className="mt-2 block">请登记晚于 {after.at} 的真实采样。同日补录须填写更晚的采样时刻。旧读数会保留。</span>}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto" key={selection ? 'preview' : 'entry'}>
           {selection ? <MeasurementPreview items={items} preview={selection} unit={metric.unit} /> :
             <fieldset disabled={busy}>
-              <MeasurementFields apply={apply} change={(key, row) => setReadings(new Map(readings).set(key, row))}
-                common={common} items={items} readings={readings} today={today} update={setCommon} />
+              <MeasurementFields apply={apply} change={(key, row) => setReadings(new Map(readings).set(key, row))} common={common}
+                followup={!!after} items={items} readings={readings} today={today} update={setCommon} />
             </fieldset>}
         </div>
         <p className="text-xs text-muted-foreground">
@@ -142,14 +147,14 @@ function Form({ ctx, batch, items: current, topic, topicId, start, today, metric
             ? <Button disabled={busy || (!uncertain && !selection.additions)} onClick={() => void confirm()}>
                 {uncertain ? '仅核对本批读数' : '确认登记 ' + selection.additions + ' 篇'}
               </Button>
-            : <Button disabled={busy} onClick={() => void preview()}>预览本批读数</Button>}
+            : <Button disabled={busy} onClick={() => void preview()}>{after ? '预览新采样' : '预览本批读数'}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
 
-export function MeasurementBatch(props: Props) {
+export function MeasurementBatch(props: MeasurementProps) {
   const [open, setOpen] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -163,7 +168,7 @@ export function MeasurementBatch(props: Props) {
     <div className="flex flex-wrap items-center gap-2">
       <Button onClick={() => { setNotice(''); setOpen(true) }} size="sm" variant="outline">批量登记读数</Button>
       {notice && <span className="text-sm" role="status">{notice}</span>}
-      {open && <Form {...props} close={() => setOpen(false)} done={done} />}
+      {open && <MeasurementForm {...props} close={() => setOpen(false)} done={done} />}
     </div>
   )
 }

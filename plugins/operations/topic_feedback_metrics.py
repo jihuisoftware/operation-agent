@@ -31,6 +31,11 @@ def matches_post(article, metric):
 
 
 def observations(db, articles, through, *, only=None):
+    for _, _, post, key, metric in observation_rows(db, articles, through, only=only):
+        yield post, key, metric
+
+
+def observation_rows(db, articles, through, *, only=None):
     # Restrict by manuscript before reading historical observations. One
     # range query also covers sparse imports months after the publication.
     start = min(row["day"] for row in articles.values())
@@ -41,7 +46,7 @@ def observations(db, articles, through, *, only=None):
         args += (only.name,)
     # The generic creation-order index avoids a sort but visits every metric
     # in the topic. Sort only the observations for the selected manuscripts.
-    for raw, in db.execute(f"""SELECT data FROM objects INDEXED BY metric_manuscript_days WHERE kind='metric'
+    for ref, created, raw in db.execute(f"""SELECT id,created,data FROM objects INDEXED BY metric_manuscript_days WHERE kind='metric'
             AND json_extract(data,'$.day') BETWEEN ? AND ?
             AND json_extract(data,'$.account_id')=? AND json_extract(data,'$.platform')='xiaohongshu'
             AND json_extract(data,'$.content_id') IN (SELECT value FROM json_each(?))
@@ -52,7 +57,7 @@ def observations(db, articles, through, *, only=None):
             continue
         article = articles[metric["content_id"]]
         if matches_post(article, metric):
-            yield article, key, metric
+            yield ref, created, article, key, metric
 
 
 def readings(db, rows, *, limit=3):

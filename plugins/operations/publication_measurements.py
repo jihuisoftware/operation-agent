@@ -48,7 +48,7 @@ def observation_start(db, action, post, zone):
     return post["day"], ""
 
 
-def _target(store, db, action):
+def target(store, db, action):
     row = db.execute("SELECT * FROM actions WHERE id=? AND kind='publish'", (action,)).fetchone()
     post = publication_subject.verified(store, db, row)
     if not post:
@@ -67,17 +67,23 @@ def view_for(db, post, policy, key):
             "today": local_day(policy), "has_post_id": bool(note)}
 
 
+def reading_key(binding, item):
+    return identity("publication-reading", binding, item["name"], item["definition"], item["unit"], item["window_hours"])
+
+
 def catalog(store, action):
     from .weekly_measurements import closed_week, preset
 
     with store.connection() as db:
         db.execute("BEGIN")
-        post, view = _target(store, db, action)
+        post, view = target(store, db, action)
         if goal := preset(store, db, post, view["today"]):
             view["review_metric"] = goal
         elif prior := closed_week(db, store.scope["business_id"], view["today"], post["day"]):
             view["publication_week"] = prior
         view["items"] = readings(db, [post], limit=12).get(post["key"], [])
+        for item in view["items"]:
+            item["evidence_key"] = reading_key(view["key"], item)
         return view
 
 
@@ -157,10 +163,20 @@ def existing(db, sample, *, rows=None):
     return found, later
 
 
+def _entry(store, db, action, body):
+    post, view = target(store, db, action)
+    fields = dict(body)
+    if "after" in fields:
+        snapshot = fields.pop("after")
+        if not isinstance(snapshot, str) or not re.fullmatch("[a-f0-9]{64}", snapshot):
+            raise ValueError("请重新查看采样明细")
+    return post, view, measurement(post, view, fields)
+
+
 def check(store, action, body):
     with store.connection() as db:
         db.execute("BEGIN")
-        sample = measurement(*_target(store, db, action), body)
+        _, _, sample = _entry(store, db, action, body)
         found, later = existing(db, sample)
         return {"state": "recorded" if found else "missing", "later_sample": later}
 
@@ -168,19 +184,26 @@ def check(store, action, body):
 def save(store, action, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        sample = measurement(*_target(store, db, action), body)
+        post, view, sample = _entry(store, db, action, body)
         found, later = existing(db, sample)
         if found:
             return {"state": "recorded", "later_sample": later}
+        if "after" in body:
+            from .measurement_evidence import require_newer
+            require_newer(db, post, sample, body["after"], view["today"], view["timezone"], review=False)
         insert(store, db, sample)
         return {"state": "saved", "later_sample": later}
+
+
+def record_key(sample):
+    return "metric:publication:" + identity(sample["content_id"], sample.get("publication_key"),
+                                             metric_basis.basis(sample), sample["day"], sample.get("observed_at"))
 
 
 def insert(store, db, sample):
     # The public post and sampling moment identify an observation. A changed
     # value at the same moment cannot silently replace the earlier evidence.
-    key = "metric:publication:" + identity(sample["content_id"], sample.get("publication_key"),
-                                            metric_basis.basis(sample), sample["day"], sample.get("observed_at"))
+    key = record_key(sample)
     if not db.execute("INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
                       (key, encoded(sample), now_iso())).rowcount:
         raise DraftConflict("原读数已存在，请先核对来源")

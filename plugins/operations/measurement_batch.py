@@ -9,7 +9,7 @@ from .policy import local_day, stored_policy
 from .writing_drafts import DraftConflict
 
 STALE = "业务、账号、发布周口径或作品已变化，请刷新复盘后重新核对"
-FIELDS = {"target_topic", "week_start", "key", "items"}
+FIELDS = frozenset({"target_topic", "week_start", "key", "items"})
 ENTRY = {"action_id", "day", "time", "value"}
 
 
@@ -23,7 +23,11 @@ def descriptor(store, db, articles, policy, today, metric, period):
     return {"key": key, "timezone": policy["timezone"]}
 
 
-def _period(db, business, today, start):
+def evidence_key(key):
+    return identity("weekly-reading", key)
+
+
+def _period(db, business, today, start, history):
     from .weekly_measurements import closed_week, monday
 
     if start == monday(today).isoformat():
@@ -32,13 +36,13 @@ def _period(db, business, today, start):
         if metric:
             return dict(week_start=start, week_end=today, revision=goal["revision"], metric=metric)
     else:
-        previous = closed_week(db, business, today)
+        previous = closed_week(db, business, today, start if history else None)
         if previous and previous["week_start"] == start:
             return previous
     raise DraftConflict(STALE)
 
 
-def _context(store, db, body):
+def context(store, db, body, *, history=False):
     from .weekly_measurements import eligible_posts
 
     if not store.workspace or store.scope["id"] != body["target_topic"]:
@@ -47,11 +51,12 @@ def _context(store, db, body):
     if not policy["enabled"] or policy["paused"]:
         raise DraftConflict(STALE)
     today = local_day(policy)
-    period = _period(db, store.scope["business_id"], today, body["week_start"])
+    period = _period(db, store.scope["business_id"], today, body["week_start"], history)
     posts = publication_subject.in_period(store, db, period["week_start"], period["week_end"])
     articles = eligible_posts(posts or [])
     metric = period["metric"]
-    if not articles or descriptor(store, db, articles, policy, today, metric, period)["key"] != body["key"]:
+    expected = descriptor(store, db, articles, policy, today, metric, period)["key"]
+    if not articles or (evidence_key(expected) if history else expected) != body["key"]:
         raise DraftConflict(STALE)
     return {post["origin"]["action_id"]: post for post in articles.values()}, policy, metric
 
@@ -60,6 +65,11 @@ def _validate(operation, body):
     if operation not in ("preview", "save", "check"):
         raise ValueError("不支持此复盘操作")
     fields = FIELDS | {"review"} if operation == "save" else FIELDS
+    if "after" in body:
+        fields |= {"after"}
+        if (not isinstance(body["after"], str) or not re.fullmatch("[a-f0-9]{64}", body["after"])
+                or not isinstance(body.get("items"), list) or len(body["items"]) != 1):
+            raise ValueError("请从一篇作品的采样明细开始补录")
     if set(body) != fields or not isinstance(body["items"], list) or not body["items"]:
         raise ValueError("请按复盘口径填写至少一篇作品的读数")
     if operation == "save" and (not isinstance(body["review"], str) or not re.fullmatch("[a-f0-9]{64}", body["review"])):
@@ -122,11 +132,21 @@ def _inspect(db, samples):
 
 
 def handle(store, operation, body):
+    from . import measurement_evidence
+
+    if operation == "evidence":
+        return measurement_evidence.week(store, body)
     _validate(operation, body)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE" if operation == "save" else "BEGIN")
-        samples = _samples(db, body, _context(store, db, body))
+        selected = context(store, db, body)
+        samples = _samples(db, body, selected)
         items, proof = _inspect(db, samples)
+        if "after" in body and operation != "check" and (operation == "preview" or items[0]["state"] == "new"):
+            posts, policy, _ = selected
+            measurement_evidence.require_newer(db, posts[samples[0]["action_id"]], samples[0], body["after"],
+                                               local_day(policy), policy["timezone"], review=True)
+            proof = identity("follow-up", body["after"], proof)
         if operation == "preview":
             return dict(state="preview", items=items, review=identity(body["key"], proof))
         missing = [sample for sample, row in zip(samples, items) if row["state"] == "new"]

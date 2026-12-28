@@ -388,6 +388,17 @@ scripts/run_tests.sh tests/plugins/test_operations_weekly_decisions.py
 scripts/run_tests.sh tests/plugins/test_operations_measurement_history.py
 ```
 
+## 采样明细和冲突补录
+
+在已激活的仓库根目录准备测试环境及本地提交 `860ae6340a`，运行
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_measurement_evidence.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/measurement_evidence_rollback.py
+```
+
+[六进程演练](measurement_evidence_rollback.py)在旧插件中建立上周发布记录和两个采样时刻相同、时区写法不同的冲突读数。升级后查看明细并预览一次较晚的实际采样。切回旧插件再导入一条同刻读数，升级时原确认应失效。刷新、重新预览并保存，丢弃响应。降级时旧版应采用较新的读数。重启后只读核对原请求，并从原发布记录与周复盘查看原始冲突和新值。另在临时目录恢复业务备份，检查保留四条观测且没有新增发布许可。
+
 ## 按发布周批量登记读数
 
 在已激活的仓库根目录，准备项目测试环境和本地提交 `203db671c0` 后执行

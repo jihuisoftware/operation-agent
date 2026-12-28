@@ -35,6 +35,7 @@ export function entries(items: Work[], readings: Readings) {
 
 interface Props {
   items: Work[]
+  followup: boolean
   today: string
   common: string
   readings: Readings
@@ -43,17 +44,17 @@ interface Props {
   update: (day: string) => void
 }
 
-export function MeasurementFields({ items, readings, common, today, change, apply, update }: Props) {
+export function MeasurementFields({ items, readings, common, today, change, apply, update, followup }: Props) {
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
+      {!followup && <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">
           统一观察日期
           <Input max={today} onChange={e => update(e.target.value)} type="date" value={common} />
         </label>
         <Button disabled={!common} onClick={apply} size="sm" type="button" variant="outline">填入空白日期</Button>
-      </div>
-      <p className="text-sm text-muted-foreground">仅登记填了读数的作品。未知请留空，实际为零请填 0。请核实每篇的观察时长，采样时刻可留空。</p>
+      </div>}
+      {!followup && <p className="text-sm text-muted-foreground">仅登记填了读数的作品。未知请留空，实际为零请填 0。请核实每篇的观察时长，采样时刻可留空。</p>}
       {items.map((item, index) => {
         const reading = readings.get(item.action_id) ?? { day: '', time: '', value: '' }
         const edit = (field: keyof Reading, value: string) => change(item.action_id, { ...reading, [field]: value })
