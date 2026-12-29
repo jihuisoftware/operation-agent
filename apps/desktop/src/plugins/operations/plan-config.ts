@@ -3,9 +3,10 @@ import { seedTemplateDefaults } from './business-config'
 import type { SimpleMode } from './simple-start'
 import type { Policy } from './types'
 
-export type WorkMode = 'research' | 'content' | 'automatic' | 'custom'
+export type WorkMode = 'research' | 'peer' | 'content' | 'automatic' | 'custom'
 
 const modes: Record<string, string[]> = {
+  peer: ['peer_study', 'topics', 'content'],
   research: ['research', 'organize', 'analytics', 'industry', 'report'],
   content: ['research', 'organize', 'analytics', 'industry', 'topics', 'content', 'report'],
   automatic: [
@@ -46,6 +47,7 @@ export function applyMode(policy: Policy, id: SimpleMode): Policy {
   const content = id === 'content'
   const automatic = id === 'automatic'
   const next = selectMode(policy, content ? 'content' : 'automatic')
+
   return {
     ...next,
     manual_confirmation: id === 'assisted',

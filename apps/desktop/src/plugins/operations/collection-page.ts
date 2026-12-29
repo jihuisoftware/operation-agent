@@ -21,7 +21,7 @@ export function collectionScript(data: Record<string, unknown>, hybrid = false) 
     return `(${metricPage.toString()})(${JSON.stringify({ note_id: data.note_id, account_id: data.account_id, hybrid })})`
   }
 
-  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)},${hybrid})`
+  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)},${hybrid},${data.peer === true},${JSON.stringify(data.account_id)})`
 }
 
 export function readInventory(execution: BrowserExecution, modules: Record<string, boolean>,
@@ -30,7 +30,7 @@ export function readInventory(execution: BrowserExecution, modules: Record<strin
 
   return payload.readonly_inventory === 'xiaohongshu_metrics'
     ? readMetrics(execution, modules.analytics, navigate, page, sleep)
-    : readCollection(payload, modules.research, navigate, page, execution, sleep)
+    : readCollection(payload, payload.readonly_inventory === 'xiaohongshu_peers' ? modules.peer_study : modules.research, navigate, page, execution, sleep)
 }
 
 function noteId(value: string) {
@@ -49,19 +49,21 @@ async function inspect(reader: WebReader, target: string, account: string, limit
   await navigate(target)
 
   return waitForRead(
-    () => read('collection', { target, account_id: account, limit }),
+    () => read('collection', { target, account_id: account, limit, peer: execution.command.payload.readonly_inventory === 'xiaohongshu_peers' }),
     value => value.ready === true || Boolean(value.error), READINESS_MS, search, sleep, execution
   )
 }
 
 async function webSearch(reader: WebReader, payload: BrowserCommand['payload']) {
   let urls: string[] = []
+  let samples: unknown
 
   const observation = await runReadSearch({ keyword: payload.keyword, limit: payload.limit ?? 1 }, {
     platform: 'xiaohongshu',
     assertCurrent: () => reader.execution.assert(),
     search: async ({ keyword, limit }) => {
-      const result = await inspect(reader, origin + '/search_result?keyword=' + encodeURIComponent(keyword), payload.account_id, limit, true)
+      const path = payload.readonly_inventory === 'xiaohongshu_peers' ? '/search_result/' : '/search_result'
+      const result = await inspect(reader, origin + path + '?keyword=' + encodeURIComponent(keyword), payload.account_id, limit, true)
 
       if (result.error) {
         throw new BrowserReadinessError(result.error, result.code === 'SEARCH_UNAVAILABLE' ? 'SEARCH_UNAVAILABLE' : 'PAGE_UNAVAILABLE')
@@ -73,17 +75,22 @@ async function webSearch(reader: WebReader, payload: BrowserCommand['payload']) 
       }
 
       urls = result.urls
+      samples = result.samples
 
       return urls.map(noteId)
     }
   })
 
-  return { ready: true, urls, observation, account_id: payload.account_id }
+  return { ready: true, urls, observation, account_id: payload.account_id, ...(samples ? { samples } : {}) }
 }
 
 export async function readCollection(payload: BrowserCommand['payload'], enabled: boolean, navigate: WebReader['navigate'],
   read: WebReader['read'], execution: BrowserExecution, sleep?: WebReader['sleep']): Promise<CollectionResult> {
-  if (!payload.account_id || !enabled) { throw new BrowserReadinessError('未确认账号或未开启资料采集') }
+  if (!payload.account_id || !enabled) {
+    throw new BrowserReadinessError(payload.readonly_inventory === 'xiaohongshu_peers'
+      ? '未确认账号或未开启运营研究' : '未确认账号或未开启资料采集')
+  }
+
   const reader = { navigate, read, execution, sleep }
 
   if (payload.operation === 'search') { return webSearch(reader, payload) }
@@ -99,7 +106,9 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
       const fallback = new URL(payload.fallback_url)
 
       if (fallback.origin === origin && !fallback.username && !fallback.password && fallback.pathname === '/search_result') {
-        try { await navigate(payload.fallback_url) } catch { /* the receipt still names the unreachable note */ }
+        if (payload.readonly_inventory === 'xiaohongshu_peers') { fallback.pathname = '/search_result/' }
+
+        try { await navigate(fallback.href) } catch { /* the receipt still names the unreachable note */ }
       }
     }
 
@@ -112,11 +121,11 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
 }
 
 // Runs in the embedded document. Only the requested search cards or note body leave the page.
-export function collectionPage(target: string, limit: number, hybrid=false) {
+export function collectionPage(target: string, limit: number, hybrid=false, peer=false, account?: string) {
   const here = new URL(location.href)
   const wanted = new URL(target)
   const noteId = (path: string) => path.match(/^\/(?:explore|search_result|discovery\/item)\/([a-f\d]{24})\/?$/i)?.[1]?.toLowerCase()
-  const search = wanted.pathname === '/search_result'
+  const search = /^\/search_result\/?$/.test(wanted.pathname)
 
   if (here.origin !== 'https://www.xiaohongshu.com' || here.origin !== wanted.origin) {
     return { error: '采集页面已离开小红书', code: search ? 'SEARCH_UNAVAILABLE' : 'NOTE_UNAVAILABLE' }
@@ -129,12 +138,15 @@ export function collectionPage(target: string, limit: number, hybrid=false) {
     return { error: restricted ? '这篇小红书笔记平台侧不可访问（300031）' : '这篇小红书笔记当前不可访问', code: 'NOTE_UNAVAILABLE' }
   }
 
-  if (search) {
-    if (here.pathname !== wanted.pathname || here.searchParams.get('keyword') !== wanted.searchParams.get('keyword')) {
+  function searchCards() {
+    const terms = here.searchParams.getAll('keyword')
+
+    if (!/^\/search_result\/?$/.test(here.pathname) || terms.length !== 1 || terms[0] !== wanted.searchParams.get('keyword')) {
       return { error: '当前页面与任务的搜索词不一致', code: 'SEARCH_UNAVAILABLE' }
     }
 
     const notes = new Map<string, string>()
+    const samples = new Map<string, { id: string; likes: string }>()
     let noteLinkCount = 0
 
     const cards = document.querySelectorAll('section.note-item')
@@ -146,7 +158,7 @@ export function collectionPage(target: string, limit: number, hybrid=false) {
 
     const acceptCard = (section: Element) => {
       if (
-        fallback &&
+        (fallback || peer) &&
         (section.closest('form,nav,aside,[hidden],[aria-hidden="true"],[data-ad],[data-sponsored]') ||
           !section.getClientRects().length)
       ) {
@@ -158,7 +170,7 @@ export function collectionPage(target: string, limit: number, hybrid=false) {
 
     const sameCard = (section: Element, links: URL[], id: string | undefined) => {
       if (
-        fallback &&
+        (fallback || peer) &&
         (new Set(links.map(link => noteId(link.pathname))).size !== 1 ||
           (section.hasAttribute('data-note-id') && section.getAttribute('data-note-id') !== id))
       ) {
@@ -194,10 +206,20 @@ export function collectionPage(target: string, limit: number, hybrid=false) {
         if (!sameCard(section, links, id)) {continue}
 
         if (url && id && !notes.has(id)) {
+          if (peer) {
+            const author = section.querySelector<HTMLAnchorElement>('a[href*="/user/profile/"]')
+
+            if (author && new URL(author.getAttribute('href')!, here).pathname.split('/')[3] === account) { continue }
+            const counts = section.querySelectorAll('.like-wrapper .count,.like-wrapper .like-count,[data-like-count]')
+            const value = counts.length === 1 ? counts[0].getAttribute('data-like-count') || counts[0].textContent : ''
+            const likes = value?.trim().replaceAll(',', '') || ''
+            samples.set(id, { id, likes: /^\d{1,10}(?:\.\d{1,2})?[万亿]?\+?$/.test(likes) ? likes : '' })
+          }
+
           notes.set(id, url.href)
         }
 
-        if (notes.size >= limit) {
+        if (notes.size >= (peer ? 40 : limit)) {
           break
         }
       }
@@ -210,8 +232,19 @@ export function collectionPage(target: string, limit: number, hybrid=false) {
       return { ready: false, missingToken: noteLinkCount > 0 }
     }
 
+    if (peer) {
+      const count = (value: string) => value === '' ? -1 : Number.parseFloat(value) *
+        (value.includes('亿') ? 100000000 : value.includes('万') ? 10000 : 1)
+
+      const ranked = [...samples.values()].sort((a, b) => count(b.likes) - count(a.likes)).slice(0, limit)
+
+      return { ready: true, urls: ranked.map(sample => notes.get(sample.id)!), samples: ranked }
+    }
+
     return { ready: notes.size > 0 || empty, urls: [...notes.values()] }
   }
+
+  if (search) { return searchCards() }
 
   if (!noteId(wanted.pathname) || noteId(here.pathname) !== noteId(wanted.pathname)) {
     return { error: '当前页面与任务的笔记链接不一致', code: 'NOTE_UNAVAILABLE' }

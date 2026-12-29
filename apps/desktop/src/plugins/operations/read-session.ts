@@ -9,7 +9,7 @@ export function lessonWindow(endpoint?: ReadEndpoint) {
 
 export function boundInventory(command: BrowserCommand) {
   return command.kind === 'account' &&
-    ['xiaohongshu_collection', 'xiaohongshu_metrics'].includes(command.payload.readonly_inventory)
+    ['xiaohongshu_collection', 'xiaohongshu_metrics', 'xiaohongshu_peers'].includes(command.payload.readonly_inventory)
 }
 
 export function currentRead(command: BrowserCommand, endpoint?: ReadEndpoint) {
@@ -18,7 +18,7 @@ export function currentRead(command: BrowserCommand, endpoint?: ReadEndpoint) {
   // Legacy peers agree by omitting both fields. A partial negotiation is unsafe.
   const metrics = command.payload.readonly_inventory === 'xiaohongshu_metrics'
 
-  if (attempt === undefined && endpoint === undefined) { return !metrics }
+  if (attempt === undefined && endpoint === undefined) { return !metrics && command.payload.readonly_inventory !== 'xiaohongshu_peers' }
 
   if (!boundInventory(command)) { return attempt === undefined }
 

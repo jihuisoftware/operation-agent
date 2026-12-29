@@ -195,6 +195,7 @@ def revise(store, key, body, *, now=None):
 
 OUTPUTS = {
     "research": "带来源的资料记录",
+    "peer_study": "同类作品与创作建议",
     "organize": "整理后的证据",
     "topics": "有依据的候选选题",
     "industry": "行业分析",

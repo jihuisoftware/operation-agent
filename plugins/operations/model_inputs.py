@@ -33,7 +33,7 @@ def assets(rows):
 def evidence(rows, required_ids=()):
     if not set(required_ids) <= {row['id'] for row in rows}:
         raise ValueError('选题引用资料已不在当前可用范围，请重新选题')
-    keys = ('id', 'title', 'url', 'day', 'published_at', 'summary', 'category', 'facts', 'opinions', 'uncertainties', 'keywords', 'organization_id', 'text_truncated')
+    keys = ('id', 'title', 'url', 'day', 'published_at', 'summary', 'category', 'facts', 'opinions', 'uncertainties', 'keywords', 'organization_id', 'text_truncated', 'peer_study')
     projected = []
     for row in rows:
         item = fields(row, keys)

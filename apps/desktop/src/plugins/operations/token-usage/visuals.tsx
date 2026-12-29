@@ -5,6 +5,7 @@ import type { Summary, Totals } from './types'
 
 const moduleLabels: Record<string, string> = {
   research: '信息采集',
+  peer_study: '运营研究',
   organize: '资料整理与归类',
   analytics: '数据分析',
   industry: '行业分析',

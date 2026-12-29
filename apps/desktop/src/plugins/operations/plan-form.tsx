@@ -78,9 +78,11 @@ export function PlanForm({ catalog, policy, change, navigate = host.navigate }: 
       <GoalFields onChange={change} policy={policy} />
       <details className="space-y-3">
         <summary className="cursor-pointer">内容来源</summary>
+        {(policy.modules.research || policy.modules.peer_study) && (
+          <KeywordChoices onChange={keywords => change({ ...policy, keywords })} values={policy.keywords} />
+        )}
         {policy.modules.research && (
           <>
-            <KeywordChoices onChange={keywords => change({ ...policy, keywords })} values={policy.keywords} />
             <ListField field="sources" label="网页地址" onChange={change} policy={policy} />
             <ListField field="rss_sources" label="RSS / Atom" onChange={change} policy={policy} />
           </>
@@ -102,6 +104,7 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         onChange={value => change(selectMode(policy, value as WorkMode))}
         options={[
           { value: 'research', label: '研究分析' },
+          ...('peer_study' in policy.modules ? [{ value: 'peer', label: '运营研究与写稿' }] : []),
           { value: 'content', label: '准备内容' },
           { value: 'automatic', label: '自动运营' },
           ...(workMode(policy) === 'custom' ? [{ value: 'custom', label: '自定义组合（保留当前设置）' }] : [])
@@ -196,6 +199,7 @@ function ReceivePermissions({ policy, change }: Pick<Props, 'policy' | 'change'>
   }
 
   const platforms: NonNullable<Policy['notification_platforms']> = policy.notification_platforms ?? ['xiaohongshu']
+
   const permissions = [
     {
       kind: 'reply' as const,

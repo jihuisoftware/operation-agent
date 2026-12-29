@@ -57,6 +57,9 @@ def stored_policy(value):
         result["modules"] = {**modules, "dm": bool(modules.get("dm") or reply or follow)}
         result["receive"] = {"reply": reply, "follow": follow, "dm": bool(flags.get("dm"))}
         result["receive_reactions"] = False
+    for key in ("modules", "times"):
+        if isinstance(result[key], dict) and "peer_study" not in result[key]:
+            result[key] = {**result[key], "peer_study": deepcopy(DEFAULT[key]["peer_study"])}
     budget = validate_model_budget(topic_config(value))
     result.update(model_budget_mode=budget['mode'], model_tokens=budget['tokens'])
     return result

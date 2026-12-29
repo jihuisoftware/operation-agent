@@ -201,7 +201,8 @@ def _execute(store, policy, day, version, stage, identity, *, delayed=False):
             store.finish_run(identity, "skipped", "目标已超过期限")
             return
         from functools import partial
-        handlers = {"research": workflow.research, "organize": workflow.organize, "analytics": workflow.analytics, "industry": workflow.industry, "topics": workflow.topics, "content": workflow.produce, "publish": workflow.publish,
+        from .peer_study import study_peers
+        handlers = {"peer_study": study_peers, "research": workflow.research, "organize": workflow.organize, "analytics": workflow.analytics, "industry": workflow.industry, "topics": workflow.topics, "content": workflow.produce, "publish": workflow.publish,
                     "comments": partial(workflow.interact, kinds=("comment",)),
                     "dm": partial(workflow.interact, kinds=("dm",)), "follow": partial(workflow.interact, kinds=("follow",))}
         if node:

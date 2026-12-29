@@ -76,10 +76,16 @@ def _validate(payload):
 
 def validate_binding(store, db, payload, policy, version):
     _validate(payload)
+    peer = payload.get("readonly_inventory") == "xiaohongshu_peers"
+    if peer and not db.execute(
+        "SELECT 1 FROM runs WHERE id=? AND stage='peer_study' AND state='running' AND version=?",
+        (payload.get("run_id"), version),
+    ).fetchone():
+        raise ValueError("运营研究任务已结束或规则已变更")
     if not store.workspace or not store.scope:
         raise ValueError("采集任务缺少业务和主题")
     if (payload.get("policy_version") != version or not policy["enabled"] or policy["paused"]
-            or not policy["modules"].get("research")):
+            or not policy["modules"].get("peer_study" if peer else "research")):
         raise ValueError("采集规则已变更或暂停")
     scope = store.scope
     binding = {"business_id": scope["business_id"], "topic_id": scope["id"],

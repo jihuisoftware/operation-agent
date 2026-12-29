@@ -2,9 +2,8 @@ import { Button, formatTimestamp, host, type PluginContext } from '@hermes/plugi
 import { useEffect, useState } from 'react'
 
 import { stageLabels } from './blueprint-types'
-import { type OperationScope, scopePath } from './workspace-state'
-
 import { destinations } from './task-destinations'
+import { type OperationScope, scopePath } from './workspace-state'
 
 interface DailyAction {
   kind: keyof typeof destinations | 'continue' | 'retry_organize'
@@ -53,7 +52,7 @@ interface Daily {
 const sections = [
   {
     title: '内容生产',
-    stages: ['research', 'organize', 'analytics', 'industry', 'topics', 'content'],
+    stages: ['research', 'peer_study', 'organize', 'analytics', 'industry', 'topics', 'content'],
     path: '/content?tab=drafts'
   },
   { title: '消息处理', stages: ['comments', 'dm', 'follow'], path: '/interactions?tab=messages' },
@@ -159,12 +158,14 @@ export function TodayTasks({ ctx }: { ctx: PluginContext }) {
     if (action.kind === 'retry_organize') {
       return <Button disabled={busy} onClick={() => void resume(action)}>重试资料整理</Button>
     }
+
     if (action.kind === 'verify_model' || action.kind === 'providers') {
       return <>
         <Button disabled={busy} onClick={() => void resume({ ...action, kind: 'verify_model', lane: action.lane ?? 'text' })}>验证并继续</Button>
         <Button onClick={() => go(destinations.providers[1])} variant="link">检查模型配置</Button>
       </>
     }
+
     if (action.kind === 'continue') {
       return <Button disabled={busy} onClick={() => void resume()}>{busy ? '正在提交…' : '继续今日任务'}</Button>
     }

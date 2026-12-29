@@ -11,7 +11,7 @@ def _next(db, *, login_only, only_read, probe_only, negotiated):
     return db.execute(
         """SELECT * FROM commands
            WHERE state='queued'
-             AND (?=1 OR json_extract(payload,'$.readonly_inventory') IS NOT 'xiaohongshu_metrics')
+             AND (?=1 OR coalesce(json_extract(payload,'$.readonly_inventory'),'') NOT IN ('xiaohongshu_metrics','xiaohongshu_peers'))
              AND (?=0 OR (kind='account' AND action_id IS NULL
                          AND json_extract(payload,'$.retry_action_id') IS NOT NULL
                          AND json_extract(payload,'$.readonly_inventory') IS NULL))

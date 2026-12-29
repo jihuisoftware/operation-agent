@@ -15,6 +15,7 @@ TEMPLATES = [
     *BUSINESS_THEMES,
     *SCENARIOS,
     {"id": "research", "title": "信息采集", "category": "信息来源", "description": "按主题检索网页与 RSS，读取正文、去重并保留原始链接。", "output": "可追溯来源与采集结果", "modules": ["research"]},
+    {"id": "peer_study", "title": "运营研究", "category": "分析研究", "description": "在已登录的小红书中按主题查找高赞作品，分析标题、开头和原创角度，可独立运行。", "output": "同类作品与创作建议", "modules": ["peer_study"]},
     {"id": "organize", "title": "资料整理与归类", "category": "信息来源", "description": "将采集资料归类，区分事实陈述、观点与待核实信息，增量保存可复用资料。", "output": "分类资料库、摘要与原始出处", "modules": ["organize"]},
     {"id": "analytics", "title": "数据分析", "category": "分析研究", "description": "统计完整范围的来源、运营和导入业务数据，保留口径。", "output": "趋势图、指标与历史统计快照", "modules": ["analytics"]},
     {"id": "industry", "title": "行业分析", "category": "分析研究", "description": "依据有效分析分别形成内容运营和市场经营建议。", "output": "有出处的行业结论与证据不足项", "modules": ["industry"]},

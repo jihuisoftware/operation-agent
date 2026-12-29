@@ -193,7 +193,18 @@ def usable_for_writing(db, store, policy, item):
 
 def production_evidence(store, policy, day, preferred_ids=()):
     pairs = [(source, row) for source, row in materials(store, policy, day) if row and row['relevant']]
-    pairs.extend(_analysis_history(store, policy, preferred_ids, {s['id'] for s, _ in pairs}))
+    studies = {}
+    if policy.get("modules", {}).get("peer_study"):
+        from .peer_study import insights
+        studies = insights(store, policy, day)
+    history = set(preferred_ids) | {item["source_id"] for item in studies.values()}
+    pairs.extend(_analysis_history(store, policy, history, {s['id'] for s, _ in pairs}))
+    if policy.get("modules", {}).get("peer_study") and not policy["modules"].get("research"):
+        pairs = [(s, row) for s, row in pairs if row["id"] in studies]
+        if not pairs:
+            from .peer_study import missing_reason
+            raise StageSkipped(missing_reason(store, policy, day))
+    pairs.sort(key=lambda pair: pair[1]["id"] not in studies)
     selected = []
     with store.connection() as db:
         db.execute("BEGIN")
@@ -212,6 +223,7 @@ def production_evidence(store, policy, day, preferred_ids=()):
         sources.append(source)
         evidence.append({**{k: source.get(k) for k in ('id', 'title', 'url', 'day', 'published_at', 'collected_at', 'images')},
                          **{k: row[k] for k in ('summary', 'category', 'facts', 'opinions', 'uncertainties', 'keywords')},
+                         **({'peer_study': studies[row['id']]} if row['id'] in studies else {}),
                          'organization_id': row['id'], 'text_truncated': row['text_truncated']})
     return sources, evidence
 

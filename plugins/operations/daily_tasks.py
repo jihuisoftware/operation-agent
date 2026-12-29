@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from .policy import local_day
 from .topics import catalog_snapshot, writing_choice
 
-INTERNAL = ("research", "organize", "analytics", "industry", "topics", "content")
+INTERNAL = ("research", "peer_study", "organize", "analytics", "industry", "topics", "content")
 INBOX = {"dm": "dm", "follow": "follow"}
 
 
@@ -135,7 +135,7 @@ def material_state(store, day, policy):
         rows = db.execute(
             """SELECT kind,id,json_extract(data,'$.text_revision'),json_extract(data,'$.fingerprint'),
             json_extract(data,'$.authorized'),json_extract(data,'$.revoked'),json_extract(data,'$.enabled')
-            FROM objects WHERE kind IN ('source','organized_source','analytics_report','industry_report','task','asset','source_pin')
+            FROM objects WHERE kind IN ('source','organized_source','analytics_report','industry_report','task','asset','source_pin','peer_insight')
             AND (json_extract(data,'$.scope_topic') IS NULL OR json_extract(data,'$.scope_topic') COLLATE ops_topic=?)
             AND (kind!='asset' OR (coalesce(json_extract(data,'$.generated_typography'),0)=0
             AND coalesce(json_extract(data,'$.generated_magazine'),0)=0 AND coalesce(json_extract(data,'$.designer_cover'),0)=0
@@ -153,6 +153,7 @@ def internal_slots(store, policy, day):
     state = material_state(store, day, policy)
     deps = {
         "research": (),
+        "peer_study": (),
         "organize": ("source", "source_pin", "organized_source"),
         "analytics": ("organized_source",),
         "industry": ("analytics_report",),
@@ -167,6 +168,8 @@ def internal_slots(store, policy, day):
             return
     if policy["modules"]["topics"] and (not writing or not topic):
         inputs = [state.get("organized_source"), state.get("industry_report")]
+        if policy["modules"].get("peer_study"):
+            inputs.append(state.get("peer_insight"))
         if writing:
             # A new claim requires changed evidence, a changed goal or real writing progress.
             inputs.extend([missing, sorted(used)])
@@ -174,10 +177,10 @@ def internal_slots(store, policy, day):
         return
     if not writing or (not topic and used):
         return
-    yield (
-        "content",
-        "daily:" + signature([topic, state.get("organized_source"), state.get("asset"), state.get("task")]),
-    )
+    inputs = [topic, state.get("organized_source"), state.get("asset"), state.get("task")]
+    if policy["modules"].get("peer_study"):
+        inputs.append(state.get("peer_insight"))
+    yield "content", "daily:" + signature(inputs)
 
 
 def period(policy, now):
@@ -247,6 +250,7 @@ def slot_states(store, policy, now, retry):
     current_day = local_day(policy, now)
     from .model_auth import released_run
     from .upstream_retry import requested
+    from .peer_study import quota_restored
     version = store.policy()[0]
     seeded = (load(store, "daily-seed:" + current_day) or {}).get("steps", {})
     intent = (load(store, "daily-continue:" + current_day) or {}) if retry else {}
@@ -272,7 +276,9 @@ def slot_states(store, policy, now, retry):
                 (day, stage, slot + ":retry:*"),
             ).fetchall()
             last = attempts[-1] if attempts else prior
-            if last["state"] == "interrupted":
+            if stage == "peer_study" and quota_restored(db, day, policy, last):
+                yield day, stage, slot + ":retry:" + last["id"], "ready", "读取额度已恢复，等待补跑运营研究"
+            elif last["state"] == "interrupted":
                 yield day, stage, slot + f":retry:{len(attempts) + 1}", "ready", last["detail"]
             elif last["state"] in ("failed","needs_attention") and last["version"] == version and released_run(store,db,last["id"]):
                 yield day, stage, slot + ":retry:" + last["id"], "ready", last["detail"]
@@ -381,7 +387,8 @@ def today(store, now=None):
     if setup["organize"]["waiting_upstream"] and policy["modules"]["organize"]:
         reasons.setdefault("organize", []).append("等待采集来源")
     if setup["content"]["waiting_upstream"] and policy["modules"]["content"]:
-        reasons.setdefault("content", []).append("等待可用的整理资料")
+        peer_only = policy["modules"].get("peer_study") and not policy["modules"]["research"]
+        reasons.setdefault("content", []).append("等待今日运营研究结果" if peer_only else "等待可用的整理资料")
     from .collection_ledger import load
     from .daily_guidance import guidance, model_limit_reason
 
@@ -402,8 +409,10 @@ def today(store, now=None):
                 reasons.setdefault(stage, []).append(budget_reason)
     if allowance["source"] >= allowance["source_limit"] and policy["modules"]["research"]:
         reasons.setdefault("research", []).append("已达到每日采集上限")
+    if allowance["source"] >= allowance["source_limit"] and policy["modules"]["peer_study"]:
+        reasons.setdefault("peer_study", []).append("已达到每日来源读取上限")
     online = store.online()
-    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "comments", "publish") or online)
+    can_run = any(state == "ready" and stage not in reasons and (stage not in (*INBOX, "comments", "publish", "peer_study") or online)
                   for _, stage, _, state, _ in slots)
     daily = {
         **window_state(store, policy, local, open_now),

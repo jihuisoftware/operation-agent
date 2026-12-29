@@ -11,6 +11,8 @@ CODES = {'AUTH_REQUIRED', 'VERIFICATION_REQUIRED', 'ACCOUNT_CHANGED'} | TRANSPOR
 
 def needs_account(policy, stage=None):
     from .modules import ACTION_MODULE
+    if stage in (None, "peer_study") and policy["modules"].get("peer_study"):
+        return True
     return any(policy['allowed'][kind] and policy['modules'][module] and (stage is None or stage == module)
                for kind, module in ACTION_MODULE.items())
 

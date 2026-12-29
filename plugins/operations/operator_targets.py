@@ -22,6 +22,7 @@ AUTHORIZATION = {
     "follow": "按关注通知授权与审批办理",
     "trial": "按平台能力与原稿件审核策略办理",
     "browse": "只读公开内容",
+    "peer_study": "只读搜索小红书同类作品，分析创作方法",
 }
 
 
@@ -49,7 +50,7 @@ def target(store, db, stage, slot, policy, day):
     if stage in ("dm", "follow"):
         from .interaction.authorization import automated_platforms
         platforms = automated_platforms(policy)
-    elif stage in ("publish", "comments", "content"):
+    elif stage in ("publish", "comments", "content", "peer_study"):
         platforms = ["xiaohongshu"]
     elif stage == "trial":
         trial = db.execute(
@@ -275,7 +276,7 @@ def reset_targets(store, db, platform, stamp):
 
 def check_target(store, db, row, stage):
     if (
-        stage not in ("trial", "publish", "comments", "follow", "dm")
+        stage not in ("trial", "publish", "comments", "follow", "dm", "peer_study")
         or row["state"] != "ready"
     ):
         return True

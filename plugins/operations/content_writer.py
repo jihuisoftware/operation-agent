@@ -233,6 +233,9 @@ def variant_key(store, base):
 def write(store, policy, day, version, analysis, data, sources, signature, prior, session, references, training):
     from .training import application
 
+    from .peer_study import GUIDANCE as peer_guidance
+
+    guidance = peer_guidance if any("peer_study" in source for source in data["sources"]) else ""
     key = f"writing-outline:v1:{day}:{signature}"
     scores = data.get('article_scores', [])
     saved = load(store, key)
@@ -248,7 +251,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
             policy,
             day,
             "writing_outline",
-            PLAN + (article_scores.PLAN if scores else ""),
+            PLAN + guidance + (article_scores.PLAN if scores else ""),
             outline_data,
             lambda value: {**checked_outline(value, {s["id"] for s in sources}),
                            **article_scores.lesson(value, scores)},
@@ -265,7 +268,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
     if not excerpts or any(not s["text"].strip() for s in excerpts):
         raise StageSkipped("成稿依据缺少原文，请补齐来源后继续")
     metadata = {
-        s["id"]: inputs.fields(s, ("category", "summary", "facts", "opinions", "uncertainties", "images"))
+        s["id"]: inputs.fields(s, ("category", "summary", "facts", "opinions", "uncertainties", "images", "peer_study"))
         for s in data["sources"]
     }
     for row in excerpts:
@@ -301,7 +304,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         return checked_draft(value, set(ids), {a["id"] for a in drafting["assets"]})
 
     try:
-        instruction = DRAFT + (article_scores.APPLY if scores else "") + CONTRACT
+        instruction = DRAFT + guidance + (article_scores.APPLY if scores else "") + CONTRACT
         value = turn(session, store, policy, day, "writing_draft", instruction, drafting, validate)
     except DraftTooLong as error:
         check_inputs(store, policy, version, day, analysis, evidence=data["sources"])
