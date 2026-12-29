@@ -56,7 +56,7 @@ def review_sources(content, sources):
         selected, ranges = excerpt(text, allocations[row['id']], query)
         covered = sum(end - start for start, end in ranges)
         limited = covered < len(text)
-        result.append({**fields(row, ('id', 'title', 'url', 'published_at', 'day', 'collected_at')),
+        result.append({**fields(row, ('id', 'title', 'url', 'published_at', 'day', 'collected_at', 'retained_summary')),
                        'text': selected, 'text_truncated': limited or bool(row.get('truncated')),
                        'source_truncated': bool(row.get('truncated')), 'excerpted': limited,
                        'original_chars': row.get('original_chars') or len(text), 'captured_chars': len(text),

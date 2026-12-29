@@ -200,7 +200,10 @@ export function useMaterialRemoval({ ctx, kind, rows, refresh, disabled }: Optio
             </DialogHeader>
             {pending.counts.references > 0 && (
               <p className="text-sm">
-                有 {pending.counts.references} 篇稿件引用了这些资料。未发布的稿件请先补充资料，再重新审核。
+                有 {pending.counts.references} 篇稿件引用了这些资料。
+                {(kind === 'source' || kind === 'organized') && !pending.block
+                  ? '已保存引用版本的稿件仍可编辑、审核和发布。'
+                  : '未发布的稿件请先核对引用和授权。'}
               </p>
             )}
             {kind === 'source' && pending.counts.urls > 0 && (

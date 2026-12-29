@@ -19,12 +19,12 @@ def candidate(data):
     return content, projection
 
 
-def _preview_sources(db, content, data, required):
+def _preview_sources(db, content, parent, required):
     from .policy import stored_policy
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
-    signatures = publication_sources.snapshot(db, policy, content)
+    signatures = publication_sources.snapshot(db, policy, content, parent=parent)
     if required:
-        versions = writing_origin.source_evidence(db, data).get("organization_ids")
+        versions = parent.get("organization_ids")
         if versions and any(signatures[key] not in versions for key in required):
             raise ValueError(publication_sources.CHANGED)
 
@@ -43,15 +43,21 @@ def preview(store, data):
         db.execute("BEGIN")
         try:
             content["source_ids"], required = writing_origin.source_selection(db, data)
+            parent = writing_origin.source_evidence(db, data)
         except ValueError as exc:
             # Older copies without a recoverable parent must remain readable.
             issues.append(str(exc))
-            required = []
+            required, parent = [], {}
         sources = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='source' AND id IN (SELECT value FROM json_each(?))", (encoded(content['source_ids']),))]
         missing = set(content['source_ids']) - {row['id'] for row in sources}
+        if missing:
+            from .retained_citations import covered
+            preserved = missing.intersection(covered(db, parent))
+            sources.extend({"id": key} for key in preserved)
+            missing.difference_update(preserved)
         if not missing and content["source_ids"]:
             try:
-                _preview_sources(db, content, data, required)
+                _preview_sources(db, content, parent, required)
             except ValueError as exc:
                 issues.append(str(exc))
         assets = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='asset' AND json_extract(data,'$.authorized')=1 "

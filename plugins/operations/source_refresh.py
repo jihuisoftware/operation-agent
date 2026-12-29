@@ -50,12 +50,16 @@ def _previous(db, policy, source, editions):
 
 def changes(db, policy, content):
     from .source_documents import requires_repair
+    from .retained_citations import retained
 
     editions = content.get("organization_ids") or []
     if not editions or content.get("debug_id") or content.get("visibility", "public") != "public":
         raise ValueError(MISSING)
     result, versions = [], {}
     for key in dict.fromkeys(content.get("source_ids", [])):
+        if saved := retained(db, policy, content, key):
+            versions[key] = saved
+            continue
         source, signature = publication_sources.document(db, policy, key)
         versions[key] = signature
         if signature in editions:

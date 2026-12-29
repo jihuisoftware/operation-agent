@@ -180,6 +180,8 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
             return None, '已达到稿件审核修复上限，请人工检查'
         return None, '已达到两轮自动修订上限，请人工检查'
     try:
+        from .retained_citations import review_inputs
+        sources = review_inputs(store, policy, draft, sources)
         assets = revision_assets(store, draft)
         data = revision_input(store, policy, day, draft, sources, attempt, assets, visual_feedback)
         progress = "正在根据审核意见修复正文" if repair else f"正在自动修订第 {attempt['revision']}/{MAX_REVISIONS} 轮"

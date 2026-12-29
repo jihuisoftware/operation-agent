@@ -36,6 +36,8 @@ def check_content(store, policy, day, version, content, sources):
     history = public_history(store, policy, day)
     assets = [a for a in store.objects("asset") if a["id"] in content.get("asset_ids", [])]
     from .content_evidence import review_sources
+    from .retained_citations import review_inputs
+    sources = review_inputs(store, policy, content, sources)
     instruction = (
         '核对文本是否符合主题、受众、风格，事实是否有来源，是否复制原文或编造经历，是否重复提供的历史内容。'
         '按 writing_skill 中明确选择的口吻、篇幅和标题偏好评估，用户明确要求的教程或长文可以展开。偏好不能改变事实和授权标准。'

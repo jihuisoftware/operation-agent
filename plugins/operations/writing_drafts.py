@@ -204,6 +204,10 @@ def editor_choices(store, draft_id, from_content, from_revision):
         if feedback := for_editor(db, draft):
             choices["phone_feedback"] = feedback
         available = {row["id"] for row in choices["sources"]}
+        if set(selected) - available:
+            from .retained_citations import covered
+            from .writing_origin import source_evidence
+            available.update(covered(db, source_evidence(db, draft)))
         return {**choices, "required_source_ids": required,
                 "missing_source_ids": [key for key in selected if key not in available]}
 

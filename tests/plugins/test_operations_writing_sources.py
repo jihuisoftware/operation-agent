@@ -37,19 +37,17 @@ def test_derived_draft_keeps_its_required_sources_when_unchecked_behind_a_new_ci
     assert impact["counts"]["references"] == 2
     receipt = change(store.workspace, dict(action, action="delete", ticket=impact["ticket"]))["id"]
     detail = drafts.detail(store, draft)
-    assert not detail["preview"]["can_submit"]
+    assert detail["preview"]["can_submit"]
     assert "source_evidence" not in detail
     panel = options(store, draft_id=draft)
-    assert panel["required_source_ids"] == panel["missing_source_ids"] == ["source"]
+    assert panel["required_source_ids"] == ["source"] and not panel["missing_source_ids"]
     assert "路线信息" not in str(panel)
-    with pytest.raises(ValueError, match="原稿来源"):
-        writing_submission.submit(store, draft, request(expected_revision=2, mode="new", version=1))
-    assert len(store.objects("content")) == 1
-    change(store.workspace, {"action": "restore", "id": receipt})
-    assert drafts.detail(store, draft)["preview"]["can_submit"]
     result = writing_submission.submit(store, draft, request(expected_revision=2, mode="new", version=1))
     saved = next(row for row in store.objects("content") if row["id"] == result["content_id"])
     assert saved["source_ids"] == ["source", "extra"]
+    assert not store.objects("content_release")
+    change(store.workspace, {"action": "restore", "id": receipt})
+    assert drafts.detail(store, draft)["preview"]["can_submit"]
     assert not store.objects("content_release")
 
 
