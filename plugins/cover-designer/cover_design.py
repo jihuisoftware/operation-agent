@@ -4,7 +4,7 @@ import unicodedata
 
 from . import cover_cartoon_catalog
 
-RENDER_VERSION = 5
+RENDER_VERSION = 6
 TEMPLATES = {'editorial': '编辑精选', 'comparison': '对比卡片', 'checklist': '清单要点', 'spotlight': '醒目标题', 'xiaohongshu': '小红书版', 'cartoon': '卡通波点'}
 SOCIAL_STYLES = {'basic': '基础', 'soft': '柔和', 'print': '印刷', 'doodle': '涂鸦', 'handwriting': '手写'}
 PALETTES = {
@@ -23,7 +23,7 @@ def options():
             'cartoon_characters': cover_cartoon_catalog.character_options(),
             'social_styles': [{'id': key, 'label': value} for key, value in SOCIAL_STYLES.items()],
             'palettes': [{'id': key, 'label': value['name'], 'color': value['accent']} for key, value in PALETTES.items()],
-            'limits': LIMITS, 'renderer_version': RENDER_VERSION}
+            'limits': LIMITS, 'keyword_capacity': {'checklist': 6, 'default': 3}, 'renderer_version': RENDER_VERSION}
 
 
 def text(value):
@@ -51,10 +51,11 @@ def normalized(value, article_title, *, strict=False):
     if not isinstance(words, list):
         words = re.split(r'[,，、]', words) if isinstance(words, str) else []
     words = [text(word).replace('\n', ' ') for word in words if text(word)]
-    if strict and (len(words) > 3 or any(len(word) > LIMITS['keyword'] for word in words)):
-        raise ValueError('封面关键词最多 3 项，每项不超过 12 字')
-    result['keywords'] = list(dict.fromkeys(word[:LIMITS['keyword']] for word in words))[:3]
-    return {**result, **layout(value, article_title, strict=strict)}
+    style = layout(value, article_title, strict=strict)
+    count = 6 if style['template'] == 'checklist' else 3
+    if len(words) > count or len(set(words)) != len(words) or any(len(word) > LIMITS['keyword'] for word in words):
+        raise ValueError(f'当前版式最多展示 {count} 个不同的关键词，每项不超过 12 字')
+    return {**result, **style, 'keywords': words}
 
 
 def layout(value, article_title, *, strict):

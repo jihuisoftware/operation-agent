@@ -70,6 +70,8 @@ def repair_kind(db, draft, settings):
     from .visual_review import evidence
 
     decision = draft['automatic_review']
+    if (draft.get("quality") or {}).get("preflight"):
+        return "text", draft["quality"]
     if decision.get('check_interrupted'):
         return 'check', {}
     if draft.get('cover_error') and draft.get('designer_required'):

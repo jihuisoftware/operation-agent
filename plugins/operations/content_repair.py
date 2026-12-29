@@ -50,7 +50,7 @@ def redesign(store, draft, proposed, version, feedback):
         raise ValueError('未生成不同的封面，保留原稿')
     origin = 'article_image' if job.get('cover_choice') == 'use_first' else 'designer'
     value = {**proposed, 'asset_ids': assets, 'cover_origin': origin, 'designer_background_job': job['id'],
-             'designer_applied_title': proposed['title'], 'visual_required': False, 'cover_error': '',
+             'designer_applied_title': proposed['title'], 'visual_required': False, 'cover_error': '', 'cover_technical': False,
              'version': version, 'state': 'needs_review', 'review_pending': True, 'ready': False,
              'quality': {'pass': False, 'reason': '封面已更新，等待图文复检'}}
     value.pop('automatic_review', None)
@@ -81,7 +81,7 @@ def execute(store, draft, kind, feedback, version, policy, settings, now):
     content_revision.guard(store, policy, version, draft)
     if review_policy.get(store) != settings or content_release.manuscript(store, identity) != draft:
         raise StageSkipped('稿件或审核策略已变化，取消本次修复')
-    content_release.validate(store, draft, require_assets=kind != 'cover')
+    content_release.validate(store, draft, require_assets=kind != 'cover' and not feedback.get('preflight'))
     if kind == 'combined' and not feedback:
         from .review_scores import score
         from .visual_review import for_content

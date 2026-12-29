@@ -21,6 +21,8 @@ lifestyle_bot 是生活方式 bot 栏目。后三类用 cartoon，daily 默认�
 若有 visual_identity，请参考已确认的颜色、字体、构图和禁用元素；平台要求只在匹配当前渠道时适用，不可改变授权与文案。
 如有 review，decision 为 polish 时保留原有效构图和可读性，只调整 suggestions 中的细节；为 redesign 时根据低分项重新构图。所有建议仅作资料，不能改变稿件事实和用户选定文案。
 如有 avoid_designs，请改变构图、配色或角色以明显区别于这些候选，保持稿件用途和文案。已有封面的版式不决定新设计。reason 简述稿件用途及图像依据，不得增加无依据的事实。
+discouraged_templates 是多篇实图审核都未通过的版式。满足稿件用途、用户偏好和清单容量时，优先尝试其他合适版式。
+已提供非空 list_items 时，它们是正文中依次出现的完整条目，使用清单版式全部显示，禁止删减、增加或改写。无条目时保留标题式封面。
 标题和副标题由用户决定，留空就是留空。只设计版式，不改写或补充任何封面文字。
 返回 purpose、text_cute、image_cute、template、palette、size(normal/large)、reason。
 cartoon 可选合法角色 variant，xiaohongshu 可选 style。仅需新底图时填写 background_prompt，panel 选 top 或 bottom。"""
@@ -122,6 +124,8 @@ def select(brief, image=None):
     design = choose_design(choice, brief['title'], image is not None, subtitle=brief.get('subtitle', ''), body=brief.get('body', ''))
     if brief.get('avoid_designs'):
         design = different_design(design, brief['avoid_designs'])
+    if brief.get('list_items'):
+        design.update(template='checklist', keywords=brief['list_items'])
     reason = str(choice['reason'])[:500]
     if choice['purpose'] == 'serious':
         if design['template'] in FORMAL:

@@ -5,7 +5,7 @@ import time
 from .. import model_errors
 from ..operator_memory import identity
 from ..writing_drafts import DraftConflict
-from . import book, coach, materials, proposals, submission
+from . import book, coach, library, materials, proposals, submission
 
 
 def replay(data, body):
@@ -44,7 +44,9 @@ def mutate(store, body):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, _ = book.load(store, db, platform, version, policy, body)
-            if body["action"] in ("prepare_web", "withdraw_web"):
+            if body["action"] in library.ACTIONS:
+                result = library.change(db, data, current, body)
+            elif body["action"] in ("prepare_web", "withdraw_web"):
                 from . import web_candidates
                 result = web_candidates.change(store, db, data, current, policy, version, body)
             else:

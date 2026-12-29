@@ -38,7 +38,7 @@ def writing_step(slots, setup, reasons, budget_reason, waiting_topic):
             return action("continue", stage, f"{LABELS[stage]}失败，可由后台重试。{detail}"), ""
     if not waiting_topic:
         if setup["content"]["waiting_upstream"] and not any(
-            stage in ("research", "organize") and state in ("ready", "running") and not reasons.get(stage)
+            stage in ("research", "peer_study", "organize") and state in ("ready", "running") and not reasons.get(stage)
             for _, stage, _, state, _ in slots
         ):
             return action("sources", "content", "写稿需要可用的整理资料，请检查来源"), ""
@@ -52,7 +52,7 @@ def writing_step(slots, setup, reasons, budget_reason, waiting_topic):
 
 def automatic_topic_work(slots, setup, reasons):
     for _, stage, _, state, _ in slots:
-        if stage not in ("research", "organize", "analytics", "industry", "topics"):
+        if stage not in ("research", "peer_study", "organize", "analytics", "industry", "topics"):
             continue
         if state == "running":
             return f"正在{LABELS[stage]}，完成后继续选题"

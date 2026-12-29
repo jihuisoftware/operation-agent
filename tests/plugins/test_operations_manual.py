@@ -33,6 +33,8 @@ def test_manual_repeats_completed_stages_but_not_same_batch_and_refreshes_report
             return "模拟完成"
         return execute
 
+    from plugins.operations import peer_study
+    monkeypatch.setattr(peer_study, "study_peers", stage("peer_study"))
     for name in ("research", "organize", "analytics", "industry", "topics", "produce", "publish", "interact"):
         monkeypatch.setattr(workflow, name, stage(name))
     store.claim("mock-desktop", busy=True)
@@ -42,16 +44,16 @@ def test_manual_repeats_completed_stages_but_not_same_batch_and_refreshes_report
     for batch in ("click-one", "click-one", "click-two"):
         result = tick(store, NOW, request_id=batch)
         assert "完成" in result and "失败" not in result and "跳过" not in result
-    assert calls == ["research", "organize", "analytics", "industry", "topics", "produce", "publish", "interact", "interact"] * 2
+    assert calls == ["research", "peer_study", "organize", "analytics", "industry", "topics", "produce", "publish", "interact", "interact"] * 2
     assert len(store.objects("report")) == 3
     reports = {r["id"]: r["markdown"] for r in store.objects("report")}
     for batch in ("click-one", "click-two"):
-        assert reports[f"report:2026-10-31:manual:{batch}"].count("模拟完成") == 9
+        assert reports[f"report:2026-10-31:manual:{batch}"].count("模拟完成") == 10
         assert "原定时任务已完成" not in reports[f"report:2026-10-31:manual:{batch}"]
     assert "模拟完成" not in reports["report:2026-10-31"]
     # A recovery of the same batch tomorrow still belongs to its original day.
     tick(Store(), datetime(2026, 11, 1, tzinfo=UTC), request_id="click-two")
-    assert len(calls) == 18
+    assert len(calls) == 20
 
 
 def test_manual_uses_queue_targets_and_retains_shared_limits_and_unknown_fence(store):

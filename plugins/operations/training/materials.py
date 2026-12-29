@@ -106,10 +106,14 @@ def family(title, body):
 
 
 def references(db, data, current, policy, platform):
-    result = []
+    from .library import samples
+
+    result = samples(db, current)
+    counts = {}
     for item in sorted(data["sessions"], key=lambda s: s["updated"], reverse=True):
         for version in reversed(item["versions"]):
-            if not version.get("reference"):
+            scene = item["scene"]
+            if not version.get("reference") or counts.get(scene, 0) >= 2:
                 continue
             try:
                 validate(db, policy, current, platform, item)
@@ -118,9 +122,8 @@ def references(db, data, current, policy, platform):
             if item.get("article"):
                 result.append({"scene": item["scene"], "length": len(version["body"])})
             else:
-                result.append({"scene": item["scene"], "body": version["body"][:220]})
-            if len(result) == 2:
-                return result
+                result.append({"scene": item["scene"], "title": version["title"], "body": version["body"][:220]})
+            counts[scene] = counts.get(scene, 0) + 1
     return result
 
 
@@ -129,4 +132,4 @@ def writing_examples(db, current, policy, platform):
 
     row = db.execute("SELECT data FROM objects WHERE id=? AND kind='writing_training' "
                      "AND json_extract(data,'$.has_references')=1", (key(current['key']),)).fetchone()
-    return references(db, json.loads(row[0]), current, policy, platform) if row else []
+    return references(db, json.loads(row[0]) if row else {"sessions": []}, current, policy, platform)

@@ -35,6 +35,7 @@ interface Material {
   keywords: string[]
   created: string
   source_day: string
+  peer_study?: { day: string; likes: string; technique: string; angle: string }
   text_truncated: boolean
   coverage?: DocumentCoverage
   images?: { id?: string; url: string; state: string }[]
@@ -62,16 +63,19 @@ interface Catalog {
 export function OrganizedLibrary({
   ctx,
   initialQuery = '',
-  initialCategory = ''
+  initialCategory = '',
+  peers = false
 }: {
   ctx: PluginContext
   initialQuery?: string
   initialCategory?: string
+  peers?: boolean
 }) {
+  const heading = peers ? '运营研究' : '资料整理与归类'
   const [data, setData] = useState<Catalog | null>(null)
   const [search, setSearch] = useState(initialQuery)
   const [query, setQuery] = useState(initialQuery)
-  const [category, setCategory] = useState(initialCategory)
+  const [category, setCategory] = useState(peers ? '运营研究' : initialCategory)
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
@@ -130,11 +134,11 @@ export function OrganizedLibrary({
   }, [ctx, query, category, cursor, revision])
 
   return (
-    <section aria-label="资料整理与归类" className="space-y-5">
+    <section aria-label={heading} className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Codicon name="library" />
-          资料整理与归类
+          {heading}
         </h2>
         <Button onClick={() => setRevision(value => value + 1)} variant="ghost">
           刷新资料
@@ -142,8 +146,9 @@ export function OrganizedLibrary({
       </header>
       {removal.toolbar}
       <p className="text-sm text-muted-foreground">
-        采集 → 整理归类 → 选题 →
-        内容生产。当日及已加入长期素材的相关资料用于后续生产；历史资料可在信息采集页选择复用。事实陈述来自原文，不代表已经独立核实。
+        {peers
+          ? '按研究日期展示小红书同类作品。点赞为搜索时的页面读数，仅供比较本批样本。打开详情查看写法和原帖链接。'
+          : '当日及已加入长期素材的相关资料用于后续生产。原文陈述未经独立核实。'}
       </p>
       {error && (
         <p className="text-destructive" role="alert">
@@ -154,27 +159,7 @@ export function OrganizedLibrary({
       {data && (
         <>
           <p className="text-sm text-muted-foreground">当前主题：{data.topic || '未设置'}</p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {[
-              ['可用来源', data.total],
-              ['已整理', data.organized],
-              ['相关资料', data.usable],
-              ['待整理', data.pending]
-            ].map(([label, count]) => (
-              <div className="rounded-lg bg-muted/30 p-3" key={label}>
-                <div className="text-xs text-muted-foreground">{label}</div>
-                <strong className="text-xl">{count}</strong>
-              </div>
-            ))}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            最近一次新整理 {data.latest_counts?.added ?? '未记录'}，整篇复用{' '}
-            {data.latest_counts?.reused ?? '未记录'}，待补正文 {data.latest_counts?.awaiting_document ?? '未记录'}，
-            待整理 {data.latest_counts?.pending ?? '未记录'}。
-            {!!data.latest_counts?.reused_segments && (
-              <span>更新长文时复用 {data.latest_counts.reused_batches} 批共 {data.latest_counts.reused_segments} 段，整篇已重新汇总。</span>
-            )}
-          </p>
+          {!peers && <CollectionStats data={data} />}
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {
@@ -184,10 +169,10 @@ export function OrganizedLibrary({
             }}
           >
             <Input
-              aria-label="搜索整理资料"
+              aria-label={peers ? '搜索运营研究' : '搜索整理资料'}
               maxLength={200}
               onChange={e => setSearch(e.target.value)}
-              placeholder="搜索摘要、关键词或原文标题"
+              placeholder={peers ? '搜索标题、写法或原创角度' : '搜索摘要、关键词或原文标题'}
               type="search"
               value={search}
             />
@@ -195,37 +180,39 @@ export function OrganizedLibrary({
               搜索
             </Button>
           </form>
-          <div aria-label="资料分类" className="flex flex-wrap gap-2">
-            <Button
-              aria-pressed={!category}
-              onClick={() => {
-                setCategory('')
-                setPage(1)
-              }}
-              variant="ghost"
-            >
-              全部分类
-            </Button>
-            {Object.entries(data.categories).map(([name, count]) => (
+          {!peers && (
+            <div aria-label="资料分类" className="flex flex-wrap gap-2">
               <Button
-                aria-pressed={category === name}
-                key={name}
+                aria-pressed={!category}
                 onClick={() => {
-                  setCategory(name)
+                  setCategory('')
                   setPage(1)
                 }}
                 variant="ghost"
               >
-                {name} · {count}
+                全部分类
               </Button>
-            ))}
-          </div>
-          {!!data.pending && (
+              {Object.entries(data.categories).map(([name, count]) => (
+                <Button
+                  aria-pressed={category === name}
+                  key={name}
+                  onClick={() => {
+                    setCategory(name)
+                    setPage(1)
+                  }}
+                  variant="ghost"
+                >
+                  {name} · {count}
+                </Button>
+              ))}
+            </div>
+          )}
+          {!peers && !!data.pending && (
             <p className="text-sm text-muted-foreground">
               还有 {data.pending} 条待整理。可在定时任务中启用“资料整理与归类”，开发时也可单独调试；已完成的资料会复用。
             </p>
           )}
-          {!data.items.length && <p>暂无符合筛选条件的整理资料。</p>}
+          {!data.items.length && <p>{peers ? '暂无匹配的作品。可在运营计划的「日常操作」中开启运营研究。' : '暂无符合筛选条件的整理资料。'}</p>}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data.items.map(row => (
               <MaterialCard
@@ -250,6 +237,34 @@ export function OrganizedLibrary({
   )
 }
 
+function CollectionStats({ data }: { data: Catalog }) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          ['可用来源', data.total],
+          ['已整理', data.organized],
+          ['相关资料', data.usable],
+          ['待整理', data.pending]
+        ].map(([label, count]) => (
+          <div className="rounded-lg bg-muted/30 p-3" key={label}>
+            <div className="text-xs text-muted-foreground">{label}</div>
+            <strong className="text-xl">{count}</strong>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-muted-foreground">
+        最近一次新整理 {data.latest_counts?.added ?? '未记录'}，整篇复用{' '}
+        {data.latest_counts?.reused ?? '未记录'}，待补正文 {data.latest_counts?.awaiting_document ?? '未记录'}，
+        待整理 {data.latest_counts?.pending ?? '未记录'}。
+        {!!data.latest_counts?.reused_segments && (
+          <span>更新长文时复用 {data.latest_counts.reused_batches} 批共 {data.latest_counts.reused_segments} 段，整篇已重新汇总。</span>
+        )}
+      </p>
+    </>
+  )
+}
+
 function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material; remove: ReactNode }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const title = row.title || '未命名来源'
@@ -262,14 +277,20 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
 
   return (
     <article className="row-span-6 grid min-w-0 grid-rows-subgrid gap-y-3 rounded-lg bg-muted/20 p-4">
-      <ReferencePreview ctx={ctx} image={row.images?.find(image => image.id)} />
+      {row.peer_study ? (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">写法观察 · {row.peer_study.day}</p>
+          <p className="line-clamp-3 text-sm">{row.peer_study.technique}</p>
+        </div>
+      ) : <ReferencePreview ctx={ctx} image={row.images?.find(image => image.id)} />}
       <div className="flex flex-wrap content-start items-start gap-2">
+        {row.peer_study && <Badge>小红书 · {row.peer_study.likes ? row.peer_study.likes + ' 赞' : '点赞未显示'}</Badge>}
         <Badge>{row.category}</Badge>
         <Badge>{row.relevant ? '供后续分析' : '不相关 · 不用于生产'}</Badge>
         <div className="ml-auto">{remove}</div>
       </div>
       <h3 className="line-clamp-2 h-[2lh] break-words font-medium">{title}</h3>
-      <p className="line-clamp-3 h-[3lh] break-words text-sm">{row.summary}</p>
+      <p className="line-clamp-3 h-[3lh] break-words text-sm">{row.peer_study ? '可尝试 · ' + row.peer_study.angle : row.summary}</p>
       <div className="flex h-9 flex-wrap content-start gap-x-2 gap-y-1 overflow-hidden text-xs leading-4 text-muted-foreground">
         {row.keywords.map(word => (
           <span className="max-w-full truncate" key={word}>
@@ -280,7 +301,7 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
       <Dialog>
         <DialogTrigger asChild>
           <Button className="justify-self-start" variant="outline">
-            查看整理详情与来源
+            {row.peer_study ? '查看研究详情与来源' : '查看整理详情与来源'}
           </Button>
         </DialogTrigger>
         <DialogContent
@@ -297,6 +318,13 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 break-words text-sm select-text">
+            {row.peer_study && (
+              <div className="space-y-2 rounded-lg bg-muted/40 p-3">
+                <p className="text-xs text-muted-foreground">运营研究 · {row.peer_study.day} · {row.peer_study.likes ? row.peer_study.likes + ' 赞' : '点赞未显示'}</p>
+                <p><strong>写法观察</strong> {row.peer_study.technique}</p>
+                <p><strong>原创角度</strong> {row.peer_study.angle}</p>
+              </div>
+            )}
             {row.coverage && <OrganizationCoverage coverage={row.coverage} />}
             {row.summary && (
               <div>

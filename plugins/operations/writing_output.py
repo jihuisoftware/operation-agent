@@ -28,6 +28,8 @@ def checked(store, policy, day, stage, request, validate, *, allow_retry=True):
     try:
         return _validate(store, stage, 1, request, None, validate)
     except ModelOutputError as exc:
+        from .review_quality import diagnose
+        diagnose(store, stage, 1, exc)
         if not allow_retry or remaining_calls(store, policy, day) < 1:
             raise
         reason = str(exc)
@@ -37,6 +39,8 @@ def checked(store, policy, day, stage, request, validate, *, allow_retry=True):
         return _validate(store, stage, 2, request, reason, validate)
     except TECHNICAL_ERRORS as exc:
         # A daily review already spent its single retry, including transport errors.
+        if isinstance(exc, ModelOutputError):
+            diagnose(store, stage, 2, exc)
         exc.writing_retry_used = True
         raise
 

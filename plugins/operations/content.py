@@ -2,7 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
-from .model import generate
+from .review_quality import generate
 from .policy import now_iso
 from .organization import production_evidence
 from .outcomes import StageSkipped
@@ -36,6 +36,8 @@ def check_content(store, policy, day, version, content, sources):
     history = public_history(store, policy, day)
     assets = [a for a in store.objects("asset") if a["id"] in content.get("asset_ids", [])]
     from .content_evidence import review_sources
+    from .retained_citations import review_inputs
+    sources = review_inputs(store, policy, content, sources)
     instruction = (
         '核对文本是否符合主题、受众、风格，事实是否有来源，是否复制原文或编造经历，是否重复提供的历史内容。'
         '按 writing_skill 中明确选择的口吻、篇幅和标题偏好评估，用户明确要求的教程或长文可以展开。偏好不能改变事实和授权标准。'
@@ -72,6 +74,12 @@ def check_content(store, policy, day, version, content, sources):
          **({"visual_review": visual} if visual else {})})
     from .editorial import overlap
     from .operating_goals import context
+    from .fact_checks import claims
+    checks = claims(content, data['sources'])
+    if checks:
+        data['claim_checks'] = checks
+        instruction += ('claim_checks 仅为待核对原句及候选片段，不是结论。对照全部引用逐条验证数字、限定条件和可能性。'
+                        '不能将个案推为普遍结论，将可能写成必然。无依据的问题必须指出原句和来源编号。')
     data['similar_paragraphs']=overlap(content['body'],history)
     data['objectives']=context(store,day)
     instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。逐条核对价格限定、日期、时效和承诺依据，一次列全所有须修改的问题。'
@@ -100,7 +108,7 @@ def check_content(store, policy, day, version, content, sources):
     result.update(scope="text_and_asset_metadata", visual_review="not_performed")
     if visual:
         result['visual_review'] = visual
-        if visual.get('pass') is not True:
+        if visual.get('pass') is not True and not visual.get('technical'):
             result['pass'] = False
             result['reason'] = visual.get('reason') or '组图视觉检查未通过'
             result['issues'] = [*issues, {'code': 'visual', 'message': result['reason']}]
@@ -138,8 +146,11 @@ def _produce_content(store, policy, day, version, session):
     assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
     from .content_recovery import fingerprint, pending
     subject = getattr(store, 'plan_instruction', '') or (topic or {}).get('title') or policy['topic']
-    skill, references, scores = writing_preferences.writing_inputs(store, policy, 'xiaohongshu', subject)
+    from .training import application
+    from .writing_style import AUTO, choose
+    skill, references, scores, training = writing_preferences.formal_inputs(store, policy, subject)
     guidance = writing_preferences.instructions(skill)
+    application.apply(guidance, training, AUTO if skill.get('automatic_scene') else skill['scene'])
     if guidance.get('automatic_scene'):
         # Select the two excerpts after planning, when the actual genre is known.
         guidance.pop('examples', None)
@@ -154,7 +165,7 @@ def _produce_content(store, policy, day, version, session):
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     from .model_fingerprint import fingerprint as route_digest
     from .operator_memory import identity as style_id
-    base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references),
+    base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references, training),
                         'model_route': route_digest('text')}, version, analysis)
     signature = content_writer.variant_key(store, base)
     draft = pending(store, day, signature)
@@ -165,15 +176,22 @@ def _produce_content(store, policy, day, version, session):
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
         return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
-    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior, session, references)
+    from .fact_checks import lessons
+    corrections = lessons(store, skill.get('scope'))
+    if corrections:
+        data['verified_corrections'] = corrections
+    content, writing_state, outline_id = content_writer.write(
+        store, policy, day, version, analysis, data, sources, signature, prior, session, references, training)
+    report = content.pop('training_application')
     from .editorial import overlap
     content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
-    from .writing_style import choose, AUTO
     scene = content.pop('writing_scene', None)
     if skill.get('automatic_scene') and scene:
         skill = choose({**skill, 'scene': AUTO}, subject, scene)
     if scores:
         skill.update(rating_lesson=content.pop("rating_lesson", ""), rating_count=len(scores))
+    if report["rules"]:
+        skill["training_rules"] = report["rules"]
     # Keep the frozen style, not text copied from another work.
     content["writing_skill"] = {k: v for k, v in skill.items() if k not in ('examples', 'automatic_scene')}
     content["analysis_context"] = analysis
@@ -202,6 +220,7 @@ def _produce_content(store, policy, day, version, session):
         completed, _ = manuscripts(store, day)
         if len(completed) >= policy['draft_goal']:
             raise StageSkipped('今日新稿目标已完成')
+    application.save(store, signature, skill["scope"], report)
     draft['id'] = store.put('content', draft)
     return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': writing_state, 'draft_mode': mode}
 

@@ -7,11 +7,12 @@ import { versionRequest } from './content-version-actions'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
 import { PublicationMeasurements } from './publication-measurements'
+import { type TrainingApplication, TrainingRecord } from './training-application'
 import type { RecordRow } from './types'
 import { WritingFeedback } from './writing-references'
 import { openWriter, scopedWritingLink } from './writing/navigation'
 
-interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow; measurement_key?: string }
+interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow; measurement_key?: string; training_application?: TrainingApplication }
 
 export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
   const [data, setData] = useState<Detail | null>(null)
@@ -39,6 +40,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
 
+      {data.training_application && <TrainingRecord report={data.training_application} />}
       <ArticleLearning ctx={ctx} row={data.content} />
       {data.content.cover_error ? <p role="status">待补封面 · {String(data.content.cover_error)}</p> : null}
       <details onToggle={event => setVisualOpen(event.currentTarget.open)}><summary className="cursor-pointer">杂志组图 · AI 主视觉与信息图</summary>

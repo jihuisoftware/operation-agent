@@ -1,0 +1,108 @@
+.training-room .tr-library-inner,
+.training-room .tr-example-reader,
+.training-room .tr-library-form {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tr-library-inner {
+  max-width: 46rem;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.tr-library h2 {
+  font-size: 1.4rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.tr-library h2 small {
+  font-weight: 400;
+  color: var(--dt-muted-foreground);
+  font-size: 0.85rem;
+}
+.tr-library-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.tr-library-row .tr-select {
+  max-width: 100%;
+}
+.tr-library-row input:not([type='checkbox']) {
+  min-width: 8rem;
+  width: auto;
+}
+.tr-library-row input[type='file'] {
+  display: none;
+}
+.tr-file-area {
+  border: 1px dashed color-mix(in srgb, var(--dt-primary) 35%, transparent);
+  background: var(--tr-wash);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.6rem;
+  min-height: 10rem;
+  border-radius: 0.75rem;
+  color: var(--dt-primary);
+  padding: 1rem;
+  text-align: center;
+}
+.tr-file-area span,
+.tr-example-row small {
+  color: var(--dt-muted-foreground);
+  font-size: 0.8rem;
+}
+.tr-example-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  text-align: left;
+  border-top: 1px solid var(--tr-line);
+  padding: 0.8rem 0.5rem;
+  line-height: 1.65;
+}
+.tr-example-row:hover {
+  background: var(--tr-wash);
+}
+.tr-example-row span {
+  font-size: 0.875rem;
+  color: var(--dt-muted-foreground);
+}
+.tr-library-form textarea {
+  font-size: 0.95rem;
+  line-height: 1.7;
+  resize: vertical;
+  min-height: 9rem;
+}
+.tr-library-inner .tr-quiet {
+  text-align: center;
+}
+@container (max-width: 32rem) {
+  .training-room .tr-top button .codicon {
+    display: none;
+  }
+  .training-room .tr-top {
+    flex-wrap: wrap;
+  }
+  .training-room .tr-top .tr-select {
+    max-width: 6rem;
+  }
+  .tr-library-row > .tr-select {
+    min-width: 6rem;
+  }
+}
+.tr-link-input {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tr-link-input .tr-library-row {
+  flex-wrap: nowrap;
+}
+.tr-link-input .tr-library-row input {
+  min-width: 0;
+}

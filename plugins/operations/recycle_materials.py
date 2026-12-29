@@ -167,17 +167,23 @@ def references(db, kind, keys):
 
 
 def reference_problem(db, content):
-    for field in ("source_ids", "organization_ids", "asset_ids"):
-        ids = content.get(field)
-        if not ids:
-            continue
-        if db.execute(
-            """SELECT 1 FROM objects WHERE id IN (SELECT value FROM json_each(?))
-            AND (kind IN ('recycled_source','recycled_organized_source','attached_organized_source','removed_material')
-            OR (kind='asset' AND json_extract(data,'$.revoked')=1)) LIMIT 1""",
-            (encoded(ids),),
-        ).fetchone():
+    from .retained_citations import covered
+
+    cited = [*content.get("source_ids", []), *content.get("organization_ids", [])]
+    if cited:
+        missing = {r[0] for r in db.execute(
+            "SELECT id FROM objects WHERE id IN (SELECT value FROM json_each(?)) AND kind IN "
+            "('recycled_source','recycled_organized_source','attached_organized_source','removed_material')",
+            (encoded(cited),),
+        )}
+        if missing and not missing.issubset(covered(db, content)):
             return "引用的资料已删除或撤回，请更换后再审核"
+    if content.get("asset_ids") and db.execute(
+        "SELECT 1 FROM objects WHERE id IN (SELECT value FROM json_each(?)) AND "
+        "(kind='removed_material' OR (kind='asset' AND json_extract(data,'$.revoked')=1)) LIMIT 1",
+        (encoded(content["asset_ids"]),),
+    ).fetchone():
+        return "引用的图片已撤回，请更换后再审核"
     if content.get("asset_ids") and any(
         r[1] == "directory" for r in db.execute("PRAGMA database_list")
     ):
@@ -347,9 +353,11 @@ def finish_object(db, key, kind, restore):
             (OBJECT_KINDS[kind], key, "recycled_" + OBJECT_KINDS[kind]),
         )
     else:
+        from .retained_citations import purge_proof
+        proof = purge_proof(db, key) if kind == 'source' else '{}'
         db.execute(
-            "UPDATE child.objects SET kind='removed_material',data='{}' WHERE id=? AND kind=?",
-            (key, "recycled_" + OBJECT_KINDS[kind]),
+            "UPDATE child.objects SET kind='removed_material',data=? WHERE id=? AND kind=?",
+            (proof, key, "recycled_" + OBJECT_KINDS[kind]),
         )
     if kind != "source":
         return

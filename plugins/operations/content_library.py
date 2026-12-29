@@ -8,7 +8,7 @@ from .content_release import fingerprint, load
 from .content_edits import action_match, latest_action
 from .publication_attempts import retryable
 from .execution import action_revisions, layout_holds
-from . import draft_feedback, publication_sources
+from . import draft_feedback, publication_sources, review_listing
 from .publication_status import CHECK_FAILED_SQL, PLATFORM_PUBLISHED_SQL, UNVERIFIED_PUBLICATION_SQL
 
 STATES = {
@@ -40,12 +40,12 @@ def summaries(rows):
 
 
 def listing(store, before=0, filter='', record='', status='all', compact=False):
-    if filter not in {'', 'drafts', 'pending', 'published', 'needs_work'} or status not in STATES:
+    by_review = compact and filter == 'drafts' and status in review_listing.OUTCOMES
+    if filter not in {'', 'drafts', 'pending', 'published', 'needs_work'} or (status not in STATES and not by_review):
         raise ValueError('内容筛选条件无效')
     size = 24 if compact else 100
     with store.connection() as db:
-        if filter == 'published':
-            db.execute("BEGIN")
+        db.execute('BEGIN')
         counts = {key: db.execute('SELECT count(*) ' + JOIN + ' AND ' + condition).fetchone()[0] for key, condition in FILTERS.items() if key}
         counts['published'] = db.execute("SELECT count(*) FROM actions WHERE kind='publish'").fetchone()[0]
         if filter == 'published':
@@ -53,7 +53,11 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
         condition = NEEDS_WORK if filter == 'needs_work' else (CURRENT if record and filter != 'pending' else FILTERS[filter])
         if filter == 'needs_work':
             counts['needs_work'] = db.execute("SELECT count(*) FROM objects c WHERE c.kind='content' AND " + NEEDS_WORK).fetchone()[0]
-        fields = ("c.rowid AS cursor,c.id,c.created,c.data AS manuscript_json,(SELECT version FROM settings WHERE id=1) AS policy_version,json_extract(c.data,'$.title') AS title,"
+        params = []
+        if by_review:
+            condition += f" AND ({review_listing.OUTCOME})=?"
+            params.append(status)
+        fields = (f"({review_listing.OUTCOME}) AS review_outcome,c.rowid AS cursor,c.id,c.created,c.data AS manuscript_json,(SELECT version FROM settings WHERE id=1) AS policy_version,json_extract(c.data,'$.title') AS title,"
                   "substr(json_extract(c.data,'$.body'),1,140) AS excerpt,json_extract(c.data,'$.asset_ids') AS assets,"
                   "json_extract(c.data,'$.day') AS basis_day,json_extract(c.data,'$.parent_content_id') AS parent_content_id,"
                   "json_extract(c.data,'$.manual_revision') AS manual_revision,a.id AS publication_action_id,a.state AS publication_state,"
@@ -64,11 +68,13 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   "'conflict',json_extract(r.data,'$.conflict'),'reviewer',json_extract(r.data,'$.reviewer'),'account_id',json_extract(r.data,'$.account_id'),'detail',substr(json_extract(r.data,'$.detail'),1,300)) END AS release_json")
         rows = db.execute('SELECT ' + (fields if compact else 'c.rowid AS cursor,c.*') + ' ' + JOIN + ' AND ' + condition +
                           " AND (?='' OR c.id=?) AND (?=0 OR c.rowid<?) ORDER BY c.rowid DESC LIMIT ?",
-                          (record, record, before, before, size + 1)).fetchall()
+                          (*params, record, record, before, before, size + 1)).fetchall()
         page = rows[:size]
         result = {'actions': [], 'counts': counts, 'compact': compact, 'has_active': active(db),
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
+            if filter == 'drafts':
+                result['review_counts'] = review_listing.counts(db, JOIN, FILTERS['drafts'])
             result['content'] = summaries(page)
             draft_feedback.annotate(db, result['content'])
             if filter == 'pending':
@@ -109,6 +115,8 @@ def publications(store, db, before, record, status, size, compact, counts):
               "json_extract(a.data,'$.content.id') AS content_id,json_extract(a.data,'$.content.title') AS title,"
               "substr(json_extract(a.data,'$.content.body'),1,140) AS excerpt,json_extract(a.data,'$.content.asset_ids') AS assets,"
               "json_extract(a.result,'$.verified_at') AS checked_at,json_extract(a.result,'$.verification_stale') AS verification_stale,"
+              "CASE WHEN json_extract(a.data,'$.release_revision')>0 OR json_extract(a.data,'$.human_review')>0 "
+              "THEN 'approved' END AS review_outcome,"
               "json_extract(a.result,'$.publication') AS publication_json,NULL AS release_json")
     if status == 'in_progress':
         state_filter, params = 'q.position IS NOT NULL', []
@@ -127,7 +135,11 @@ def publications(store, db, before, record, status, size, compact, counts):
     if compact:
         action_revisions.annotate(store, db, actions)
         pause = layout_holds.message('publish') if notice else None
+        from .review_queue import load as tracking
         for item in actions:
+            if item['publication_state'] in ('submitted', 'unknown'):
+                state = tracking(db, item['id'])
+                item['tracking'] = {k: state[k] for k in ('state', 'next_check_at', 'attempts') if k in state}
             item['publish_step'] = json.loads(item['publish_step']) if item['publish_step'] else None
             receipt = item.pop('retry_result')
             state = item['publication_state']
@@ -177,6 +189,10 @@ def detail(store, identity, *, publication=False):
         from .publication_waiting import annotate
         annotate(db, [content])
         options = editor_options(db, content)
+        from .training.application import detail as training_detail
+        report = training_detail(store, db, policy, content)
+        if report is not None:
+            options["training_application"] = report
         if publication:
             from .publication_measurements import entry_key
             if key := entry_key(store, db, action, version):

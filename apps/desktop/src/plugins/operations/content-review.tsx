@@ -125,7 +125,7 @@ function ReleasePlan({ctx, row, refresh, showApprove}:ReviewProps) {
 }
 
 export function ContentReview({ ctx, row, refresh, showApprove = true }: ReviewProps) {
-  const visual = row.visual_check as { reason?: string; issues?: string[] } | undefined
+  const visual = row.visual_check as { reason?: string; issues?: string[]; suggestions?: string[] } | undefined
 
   if (row.publication_state) { return null }
 
@@ -133,7 +133,10 @@ export function ContentReview({ ctx, row, refresh, showApprove = true }: ReviewP
     {Array.isArray(row.asset_ids) && row.asset_ids.length>0 && <CoverGrid ctx={ctx} id={row.id} key={JSON.stringify([row.id,row.asset_ids,row.target_account])}/>}
     {Array.isArray(row.overlap_notes) && row.overlap_notes.map((note,i)=><p key={i}>与已发稿《{note.title}》部分相近，建议换一个案例或补充新信息。「{note.quote}」</p>)}
     {visual && <details><summary>查看图片评审详情</summary><p>{visual.reason}</p>
-      {visual.issues?.map((issue, index) => <p key={index}>{String(issue)}</p>)}</details>}
+      {visual.issues?.length ? <strong>必须修复</strong> : null}
+      {visual.issues?.map((issue, index) => <p key={index}>{String(issue)}</p>)}
+      {visual.suggestions?.length ? <strong>可选优化</strong> : null}
+      {visual.suggestions?.map((note, index) => <p key={index}>{String(note)}</p>)}</details>}
     <DraftCosts ctx={ctx} id={row.id} key={row.id}/>
     <ContentReviewDecision ctx={ctx} refresh={refresh} row={row} />
     {typeof row.refreshed_sources === 'number' && (!row.release || (row.release as {state:string}).state === 'cancelled') &&

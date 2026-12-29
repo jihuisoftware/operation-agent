@@ -87,6 +87,8 @@ def _task(command, stage):
     name = TASKS.get(command["kind"], "网页操作")
     if inventory in ("notifications", "weibo_notifications", "zhihu_notifications"):
         name = "接收平台通知"
+    elif inventory == "xiaohongshu_peers":
+        name = "运营研究"
     elif inventory == "xiaohongshu_collection":
         name = "笔记采集"
     elif inventory == "xiaohongshu_metrics":

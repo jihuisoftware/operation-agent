@@ -14,7 +14,8 @@ def generate(args, **kwargs):
     spec = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
     if spec['phase'] == 'design':
         from .design_agent import select
-        return json.dumps({'ticket': ticket, **select(spec['brief'], folder / 'input' if (folder / 'input').is_file() else None)}, ensure_ascii=False)
+        from .cover_design import RENDER_VERSION
+        return json.dumps({'ticket': ticket, 'renderer_version': RENDER_VERSION, **select(spec['brief'], folder / 'input' if (folder / 'input').is_file() else None)}, ensure_ascii=False)
     if spec['phase'] == 'template':
         from .cover_renderer import render
         from .cover_variants import cover_font

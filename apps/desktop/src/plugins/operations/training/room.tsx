@@ -6,10 +6,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
 import { Coach } from './coach'
+import { ExampleLibrary } from './library'
 import { backToSources, backToTopics, expired, fromTopics, loadSelection } from './selection'
 import { Shelf } from './shelf'
 import { Exercise, NewExercise } from './studio'
-import { type Catalog, findVersion, type Room, type TrialSource } from './types'
+import { type Catalog, findVersion, type LinkPreview, type Room, type TrialSource } from './types'
 import { WebsiteGoal } from './website'
 
 interface Props {
@@ -39,19 +40,40 @@ interface LoadingProps {
 }
 
 function Loading({ error, platform, materialSet, switchPlatform, reload }: LoadingProps) {
-  if (!error) {return <p className="p-6" role="status">正在打开写作训练室…</p>}
+  if (!error) {
+    return (
+      <p className="p-6" role="status">
+        正在打开写作训练室…
+      </p>
+    )
+  }
 
   return (
     <div className="p-6" role="alert">
       {error}
-      <Button onClick={reload} size="sm" variant="link">刷新训练室</Button>
+      <Button onClick={reload} size="sm" variant="link">
+        刷新训练室
+      </Button>
       {platform.startsWith('manual-') && (
-        <Button onClick={() => switchPlatform('xiaohongshu')} size="sm" variant="link">返回小红书训练室</Button>
+        <Button onClick={() => switchPlatform('xiaohongshu')} size="sm" variant="link">
+          返回小红书训练室
+        </Button>
       )}
-      {materialSet && (fromTopics(materialSet) ? <Button onClick={backToTopics} size="sm" variant="link">返回选题管理</Button> :
-        <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>)}
+      {materialSet && (fromTopics(materialSet) ? (
+        <Button onClick={backToTopics} size="sm" variant="link">
+          返回选题管理
+        </Button>
+      ) : (
+        <Button onClick={backToSources} size="sm" variant="link">
+          返回来源素材库
+        </Button>
+      ))}
     </div>
   )
+}
+
+function keepsExerciseOpen(action: string) {
+  return action === 'reference' || (action.startsWith('library_') && action !== 'library_train')
 }
 
 function Workspace({
@@ -73,7 +95,10 @@ function Workspace({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [selected, select] = useState('')
-  const [learning, showLearning] = useState(false)
+  const [view, show] = useState<'exercise' | 'learning' | 'examples'>('exercise')
+  const [dropped, drop] = useState<File[]>()
+  const learning = view === 'learning'
+  const library = view === 'examples'
   const [browsing, browse] = useState(false)
   const [busy, setBusy] = useState('')
   const [reload, refresh] = useState(0)
@@ -119,8 +144,11 @@ function Workspace({
   }, [ctx, query, reload, platform, materialSet])
 
   function pick(id: string) {
-    if (id) {openedVersion.current = true}
-    showLearning(false)
+    if (id) {
+      openedVersion.current = true
+    }
+
+    show('exercise')
     browse(false)
     setNotice('')
     setError('')
@@ -170,17 +198,34 @@ function Workspace({
         }
       }
 
-      // A failed first exercise returns an ordinary catalog. Keep the reviewed
-      // editions and the proposal boundary when the user elects to retry.
-      const next = data.materialSet && !selected && !result.selected
-        ? await loadSelection(ctx, data.materialSet, platform)
-        : result
+      if (keepsExerciseOpen(action)) {
+        setData({
+          ...data,
+          stamp: result.stamp,
+          sessions: result.sessions,
+          library: result.library,
+          stats: result.stats
+        })
+      } else {
+        // A failed first exercise returns an ordinary catalog. Keep the reviewed
+        // editions and the proposal boundary when the user elects to retry.
+        const next =
+          data.materialSet && !selected && !result.selected
+            ? await loadSelection(ctx, data.materialSet, platform)
+            : result
 
-      if (signal.aborted) {return false}
-      setData({ ...next, signal })
-      setImport('')
+        if (signal.aborted) {
+          return false
+        }
 
-      if (!['rule', 'retain', 'favorite', 'reference', 'best'].includes(action)) {pick(result.selected)}
+        setData({ ...next, signal })
+        setImport('')
+
+        if (!['rule', 'retain', 'favorite', 'best'].includes(action)) {
+          pick(result.selected)
+        }
+      }
+
       setNotice(result.notice)
 
       return !/未完成|上一请求/.test(result.notice)
@@ -206,8 +251,15 @@ function Workspace({
   )
 
   if (!data) {
-    return <Loading error={error} materialSet={materialSet} platform={platform}
-      reload={() => refresh(n => n + 1)} switchPlatform={switchPlatform} />
+    return (
+      <Loading
+        error={error}
+        materialSet={materialSet}
+        platform={platform}
+        reload={() => refresh(n => n + 1)}
+        switchPlatform={switchPlatform}
+      />
+    )
   }
 
   const target = findVersion(data, selected)
@@ -221,11 +273,30 @@ function Workspace({
     run,
     storage: ctx.storage,
     journal,
+    previewLink: (url, embedded) =>
+      ctx.rest<LinkPreview>(path.replace('/writing-training', '/writing-training/link'), {
+        method: 'POST',
+        timeoutMs: embedded ? 380000 : 35000,
+        body: { platform: data.platform, scope: data.scope, stamp: data.stamp, url, embedded }
+      }),
+    readExample: item =>
+      ctx.rest<{ title: string; body: string }>(path.replace('/writing-training', '/writing-training/example'), {
+        method: 'POST',
+        body: {
+          platform: data.platform,
+          scope: data.scope,
+          stamp: data.stamp,
+          example_id: item.id,
+          kind: item.kind,
+          revision: item.revision
+        }
+      }),
     evidence: async version_id => {
       const endpoint = path.replace('/writing-training', '/writing-training/evidence')
 
-      const result = await ctx.rest<{items:TrialSource[]}>(endpoint, {
-        method:'POST',body:{version_id, platform:data.platform,scope:data.scope,stamp:data.stamp}
+      const result = await ctx.rest<{ items: TrialSource[] }>(endpoint, {
+        method: 'POST',
+        body: { version_id, platform: data.platform, scope: data.scope, stamp: data.stamp }
       })
 
       return result.items
@@ -242,7 +313,34 @@ function Workspace({
   const locked = Boolean(busy)
 
   return (
-    <section aria-label="写作训练室" className="training-room text-sm">
+    <section
+      aria-label="写作训练室"
+      className="training-room text-sm"
+      onDragOver={e => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect = locked || !data.active ? 'none' : 'copy'
+        }
+      }}
+      onDrop={e => {
+        if (!e.dataTransfer.files.length) {
+          return
+        }
+
+        e.preventDefault()
+        e.stopPropagation()
+
+        if (locked || !data.active) {
+          return
+        }
+
+        show('examples')
+        browse(false)
+        setNotice('')
+        drop(Array.from(e.dataTransfer.files))
+      }}
+    >
       <header className="tr-top">
         <div className="flex min-w-0 items-center gap-2">
           <Button
@@ -273,10 +371,24 @@ function Workspace({
             ))}
           </select>
           <Button
+            aria-pressed={library}
+            disabled={locked}
+            onClick={() => {
+              show(library ? 'exercise' : 'examples')
+              browse(false)
+              setNotice('')
+            }}
+            size="sm"
+            variant={library ? 'secondary' : 'ghost'}
+          >
+            <Codicon name={library ? 'arrow-left' : 'library'} />
+            {library ? '返回训练' : '范文库'}
+          </Button>
+          <Button
             aria-pressed={learning}
             disabled={locked}
             onClick={() => {
-              showLearning(!learning)
+              show(learning ? 'exercise' : 'learning')
               browse(false)
               setNotice('')
             }}
@@ -319,13 +431,21 @@ function Workspace({
       )}
       <div className="tr-grid" data-browsing={browsing}>
         <Shelf room={room} />
-        <div className="tr-center" hidden={learning} ref={desk}>
-          {data.website && <WebsiteGoal busy={locked} platform={platform} refresh={() => refresh(n => n + 1)}
-            version={target?.row} website={data.website} />}
+        <div className="tr-center" hidden={view !== 'exercise'} ref={desk}>
+          {data.website && (
+            <WebsiteGoal
+              busy={locked}
+              platform={platform}
+              refresh={() => refresh(n => n + 1)}
+              version={target?.row}
+              website={data.website}
+            />
+          )}
           <fieldset className="min-w-0" disabled={locked || !data.active}>
             {target ? <Exercise key={target.row.id} {...target} room={room} /> : <NewExercise room={room} />}
           </fieldset>
         </div>
+        <ExampleLibrary choose={drop} files={dropped} key={data.scope} room={room} visible={library} />
         {learning && <Coach room={room} target={target} />}
       </div>
     </section>
@@ -353,10 +473,15 @@ function RoomNotice({ busy, notice }: { busy: string; notice: string }) {
     )
   }
 
-  if (!notice) {return null}
+  if (!notice) {
+    return null
+  }
 
   return (
-    <div className={/未完成|未取得|上一请求|已提交到待审核/.test(notice) ? 'tr-banner' : 'sr-only'} role="status">
+    <div
+      className={/未完成|未取得|上一请求|已提交到待审核|范文|写作参考/.test(notice) ? 'tr-banner' : 'sr-only'}
+      role="status"
+    >
       {notice}
     </div>
   )

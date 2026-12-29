@@ -56,11 +56,12 @@ it('shows the affected references and only opts out by explicit selection', asyn
   const icon = await screen.findByRole('button', { name: '删除来源：咖啡' })
   expect(icon.textContent).toBe('')
   fireEvent.click(icon)
-  await screen.findByText(/有 1 篇稿件引用/)
+  await screen.findByText(/有 1 篇稿件引用.*仍可编辑、审核和发布/)
   const choice = screen.getByRole('checkbox', { name: /删除并不再采集/ }) as HTMLInputElement
   expect(choice.checked).toBe(false)
   fireEvent.click(choice)
   await waitFor(() => expect(choice.checked).toBe(true))
+  expect(screen.queryByText(/仍可编辑、审核和发布/)).toBeNull()
   fireEvent.click(screen.getByText('确认删除'))
   await screen.findByText(/不再采集的链接/)
   expect(calls).toEqual([expect.objectContaining({ ids: ['one'], block: true, ticket: 'no-read' })])

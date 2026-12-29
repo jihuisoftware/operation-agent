@@ -39,3 +39,20 @@ def test_keyword_phrases_do_not_split_tool_names_or_override_explicit_line_break
     draw = ImageDraw.Draw(Image.new('RGB', (1080, 1440)))
     _, lines, _ = fit(draw, 'CodeGraph\n真的更省 Token？', chinese_font(), width=856, height=510, maximum=106)
     assert lines == ['CodeGraph', '真的更省 Token？']
+
+
+@pytest.mark.parametrize("count", [3, 4, 6])
+def test_checklist_renders_every_label_inside_the_image(count):
+    from hermes_platform.fonts import chinese_font
+    from PIL import ImageChops
+    words = ["适用范围", "输入参数", "必要条件", "权限检查", "模型版本", "输出结果"][:count]
+    spec = normalized({"template": "checklist", "title": "操作清单", "keywords": words}, "", strict=True)
+    original = Image.open(BytesIO(render(spec, chinese_font())[0]))
+    for index in range(count):
+        changed = list(words)
+        changed[index] = "对照文字"
+        other = Image.open(BytesIO(render({**spec, "keywords": changed}, chinese_font())[0]))
+        x, y, right, bottom = ImageChops.difference(original, other).getbbox()
+        assert 70 <= x < right < 1040 and 1040 <= y < bottom < 1400
+    with pytest.raises(ValueError):
+        normalized({"template": "editorial", "keywords": ["甲", "乙", "丙", "丁"]}, "清单")

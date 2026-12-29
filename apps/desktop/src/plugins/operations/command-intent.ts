@@ -10,6 +10,7 @@ const inventories = new Map([
   ['site_notifications', 'notifications.read'],
   ['zhihu_notifications', 'notifications.read'],
   ['weibo_notifications', 'notifications.read'],
+  ['xiaohongshu_peers', 'content.collect'],
   ['xiaohongshu_collection', 'content.collect'],
   ['xiaohongshu_metrics', 'publication.metrics'],
   ['comment', 'comment.candidates']

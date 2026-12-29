@@ -25,6 +25,7 @@ export const sections = {
     tabs: [
       ['sources', '采集来源'],
       ['organized', '整理分类'],
+      ['peer-study', '运营研究'],
       ['assets', '图片素材'],
       ['business', '业务数据'],
       ['files', '业务文件']
@@ -246,12 +247,13 @@ function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: 
       initialSelected={params.get('record')}
       key={params.toString()}
     />
-  ) : tab === 'organized' ? (
+  ) : tab === 'organized' || tab === 'peer-study' ? (
     <OrganizedLibrary
       ctx={bound}
       initialCategory={params.get('category') || ''}
       initialQuery={params.get('q') || ''}
       key={params.toString()}
+      peers={tab === 'peer-study'}
     />
   ) : section === 'content' ? (
     <ContentPanel bound={bound} params={params} selectPublicationStatus={selectPublicationStatus} tab={tab} />

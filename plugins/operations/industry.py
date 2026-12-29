@@ -77,6 +77,8 @@ def analyze(store, policy, day, version):
 
 
 def production_context(store, policy, day):
+    if policy["modules"].get("peer_study") and not policy["modules"].get("research"):
+        return None
     if not any(policy['modules'].get(k) for k in ('analytics', 'industry')):
         return None
     from .artifact_inputs import analysis as analysis_input

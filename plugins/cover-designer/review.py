@@ -21,7 +21,8 @@ def vision_choice(path, instruction, prompt, *, thumbnail=False):
         preview = BytesIO()
         image.save(preview, format='JPEG', quality=90)
         images.append({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(preview.getvalue()).decode()}})
-    response = call_llm(task='vision', timeout=180, max_tokens=4096, messages=[
+    response = call_llm(task='vision', timeout=180, max_tokens=4096,
+                        extra_body={'response_format': {'type': 'json_object'}}, messages=[
         {'role': 'system', 'content': instruction},
         {'role': 'user', 'content': [{'type': 'text', 'text': prompt},
                                      *images]}])
@@ -33,6 +34,7 @@ def review(folder, spec):
     raw, usage = vision_choice(folder / 'input',
         '第一张为完整封面，第二张为手机列表缩略图。分别检查主体辨识度、文字可读性、品牌偏好与裁切。文字可读，无裁切，布局平衡，主题与正文一致，无无据承诺。'
         '标题和副标题应与输入一致，空副标题无需补充。检查新增排版是否包含额外文案。不要要求添加文案。'
+        '如有expected_keywords，逐项核对成图中的文字与数量，漏项、断词歧义必须拦截。仅有标题时，标题概括正文并不要求封面另列清单。'
         '仅输出 JSON 对象。issues 字符串数组只列必须拦截的问题，包括关键文字被裁切、遮挡或不可读、'
         '事实错误、误导、无依据承诺、侵权或授权风险。suggestions 字符串数组只列不影响使用的审美建议，'
         '例如可微调的留白、对齐或配色。没有问题时对应数组为空。pass 为布尔值，仅在 issues 为空时为 true。'

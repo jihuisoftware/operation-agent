@@ -18,7 +18,7 @@ def document(db, policy, identity, debug_id=None):
     return source, signature
 
 
-def snapshot(db, policy, content, *, cache=None):
+def snapshot(db, policy, content, *, cache=None, parent=None):
     """Cache only within the caller's card projection, never across a write boundary."""
     ids = content.get("source_ids", [])
     if not isinstance(ids, list) or any(not isinstance(key, str) for key in ids):
@@ -29,7 +29,16 @@ def snapshot(db, policy, content, *, cache=None):
     for identity in ids:
         key = (identity, content.get("debug_id"))
         if key not in versions:
-            versions[key] = document(db, policy, *key)[1]
+            try:
+                versions[key] = document(db, policy, *key)[1]
+            except ValueError:
+                # The exception applies only to this manuscript, never to another card sharing the cache.
+                from .retained_citations import retained
+                edition = retained(db, policy, content if parent is None else parent, identity)
+                if not edition:
+                    raise
+                result[identity] = edition
+                continue
         if expected and versions[key] not in expected:
             raise ValueError(CHANGED)
         result[identity] = versions[key]

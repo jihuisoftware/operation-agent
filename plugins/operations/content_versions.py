@@ -28,7 +28,7 @@ def proposed(store, parent, body, policy, version, *, design_cover=True):
     from .content import validate_content
     with store.connection() as db:
         db.execute("BEGIN")
-        signatures = publication_sources.snapshot(db, policy, value)
+        signatures = publication_sources.snapshot(db, policy, value, parent=parent)
     assets = [row for row in store.objects('asset') if row.get('authorized') and not row.get('revoked')]
     validate_content(value, [{"id": key} for key in signatures], assets)
     publication_sources.bind(value, parent, signatures)

@@ -3,7 +3,7 @@ import json
 from datetime import datetime, UTC
 
 from .modules import TIMES, EXTERNAL
-from .policy import now_iso
+from .policy import local_day, now_iso
 
 
 def web_held(db):
@@ -98,6 +98,11 @@ def conditions(store, policy):
         held = task_conflict(db)
         present = {r[0] for r in db.execute("SELECT DISTINCT kind FROM objects WHERE json_extract(data,'$.scope_topic') COLLATE ops_topic=?", (policy['topic'],))}
     upstream = {'organize': 'source', 'topics': 'organized_source', 'content': 'organized_source', 'publish': 'content', 'industry': 'analytics_report'}
+    if policy["modules"].get("peer_study") and not policy["modules"]["research"]:
+        upstream.update(topics="peer_insight", content="peer_insight")
+        from .peer_study import insights
+        if not insights(store, policy, local_day(policy)):
+            present.discard("peer_insight")
     rows = {}
     for stage in TIMES:
         reasons = requirements(policy, stage, assets)

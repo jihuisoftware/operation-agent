@@ -1,13 +1,15 @@
-import { Button, host, useValue, type PluginContext, formatTimestampMinute } from '@hermes/plugin-sdk'
+import { Button, formatTimestampMinute, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
-import { useWorkRemoval, recyclePath, type WorkTarget } from './recycle-controls'
+
 import { AssetImage } from './asset-image'
 import { contentStatus, type Summary } from './content-library'
+import { recyclePath, useWorkRemoval, type WorkTarget } from './recycle-controls'
+import { galleryProgress } from './review-progress'
 import { Problem } from './simple-problem'
-import { base } from './writing/types'
+import { $workspaces, ownerKey, scopeKey, scopePath } from './workspace-state'
 import { locallySavedDrafts } from './writing/journal'
 import { writingPath } from './writing/navigation'
-import { $workspaces, ownerKey, scopeKey, scopePath } from './workspace-state'
+import { base } from './writing/types'
 
 interface Draft {
   id: string
@@ -45,23 +47,28 @@ interface Cursor {
 
 function article(row: Summary): Work {
   const action = row.publication_action_id
+
   const tab = action
     ? 'published'
     : ['scheduled', 'waiting_slot', 'awaiting_verification'].includes(row.release?.state || '')
       ? 'pending'
       : 'drafts'
+
   const record = String(action || row.id)
+
   return {
     id: row.id,
     title: row.title || '未命名作品',
-    status: contentStatus(row),
+    status: galleryProgress(row, contentStatus(row)),
     time: row.created,
     asset: row.asset_ids?.[0],
     path: '/content?' + new URLSearchParams({ tab, record })
   }
 }
+
 export function works(content: Summary[], drafts: Draft[]) {
   const items = new Map(content.map(c => [c.id, article(c)]))
+
   for (const draft of drafts) {
     const key = 'writing:' + draft.id
     const label = draft.edit_number ? `编辑草稿 ${draft.edit_number}` : '编辑草稿'
@@ -75,12 +82,15 @@ export function works(content: Summary[], drafts: Draft[]) {
       path: ''
     })
   }
+
   return Array.from(items.values()).sort((a, b) => b.time.localeCompare(a.time))
 }
 
 function target(row: Work): WorkTarget[] {
-  if (row.path) return [{ kind: 'content', id: row.id }]
-  if (row.draft && !row.draft.local) return [{ kind: 'draft', id: row.draft.id, revision: row.draft.revision }]
+  if (row.path) {return [{ kind: 'content', id: row.id }]}
+
+  if (row.draft && !row.draft.local) {return [{ kind: 'draft', id: row.draft.id, revision: row.draft.revision }]}
+
   return []
 }
 
@@ -97,8 +107,10 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
     let live = true
     setBusy(true)
     setError('')
+
     const load = async () => {
       const initial = page.content === '0'
+
       const [posts, copies, local] = await Promise.all([
         page.content
           ? ctx.rest<Page>('/library/content?compact=true&before=' + encodeURIComponent(page.content))
@@ -108,7 +120,8 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
           : undefined,
         initial && scope ? locallySavedDrafts(scopeKey(owner, scope)).catch(() => []) : []
       ])
-      if (!live) return
+
+      if (!live) {return}
       setContent(old => [...(initial ? [] : old), ...(posts?.content ?? [])])
       const incoming = copies?.items ?? []
       setDrafts(old => [...(initial ? [] : old), ...incoming, ...local.filter(d => !incoming.some(r => r.id === d.id))])
@@ -118,41 +131,45 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
           : undefined
       )
     }
+
     void load()
       .catch(e => {
-        if (live) setError(String(e))
+        if (live) {setError(String(e))}
       })
       .finally(() => {
-        if (live) setBusy(false)
+        if (live) {setBusy(false)}
       })
+
     return () => {
       live = false
     }
   }, [ctx, page, scope, owner])
   const [selection, select] = useState<string[] | null>(null)
+
   const refresh = () => {
     select(null)
     setPage({ content: '0', writing: '' })
   }
+
   const removal = useWorkRemoval(ctx, scope, refresh)
   const rows = works(content, drafts)
   const selected = rows.filter(row => selection?.includes(row.id)).flatMap(target)
+
   function open(row: Work, draft?: Draft) {
-    if (draft) host.navigate(writingPath((draft.local ? 'new=' : 'draft=') + encodeURIComponent(draft.id)))
-    else if (scope) host.navigate(scopePath(row.path, scope))
+    if (draft) {host.navigate(writingPath((draft.local ? 'new=' : 'draft=') + encodeURIComponent(draft.id)))}
+    else if (scope) {host.navigate(scopePath(row.path, scope))}
   }
+
   return (
     <section aria-label="全部作品" className="space-y-4 px-4 pb-5">
       <div className="flex flex-wrap items-center gap-2">
         {rows.length > 0 && (
-          <Button variant="outline" size="sm" onClick={() => select(selection ? null : [])}>
+          <Button onClick={() => select(selection ? null : [])} size="sm" variant="outline">
             {selection ? '取消多选' : '多选'}
           </Button>
         )}
         {selection && (
           <Button
-            size="sm"
-            variant="ghost"
             onClick={() =>
               select(
                 rows
@@ -161,13 +178,15 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
                   .map(r => r.id)
               )
             }
+            size="sm"
+            variant="ghost"
           >
             全选当前作品（最多 100 件）
           </Button>
         )}
         {selection && <span className="text-sm text-muted-foreground">已选 {selected.length} 件</span>}
         {selection && removal.button(selected, '删除所选（' + selected.length + '）', busy)}
-        <Button className="ml-auto" variant="ghost" size="sm" onClick={() => host.navigate(recyclePath)}>
+        <Button className="ml-auto" onClick={() => host.navigate(recyclePath)} size="sm" variant="ghost">
           回收站
         </Button>
       </div>
@@ -179,17 +198,17 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-5">
         {rows.map(row => (
-          <article key={row.id} className="relative min-w-0">
+          <article className="relative min-w-0" key={row.id}>
             {selection && target(row).length > 0 && (
               <label className="flex items-center gap-2 pb-2 text-sm">
                 <input
                   aria-label={'选择' + row.title}
-                  type="checkbox"
                   checked={selection.includes(row.id)}
                   disabled={selection.length >= 100 && !selection.includes(row.id)}
                   onChange={e =>
                     select(e.target.checked ? [...selection, row.id] : selection.filter(id => id !== row.id))
                   }
+                  type="checkbox"
                 />
                 选择
               </label>
@@ -226,11 +245,11 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       </div>
       <div className="flex gap-2">
         {next && (
-          <Button variant="outline" disabled={busy} onClick={() => setPage(next)}>
+          <Button disabled={busy} onClick={() => setPage(next)} variant="outline">
             加载更多作品
           </Button>
         )}
-        <Button variant="ghost" disabled={busy} onClick={refresh}>
+        <Button disabled={busy} onClick={refresh} variant="ghost">
           刷新作品
         </Button>
       </div>

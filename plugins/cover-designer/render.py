@@ -25,7 +25,7 @@ def compose(folder, spec):
         image = ImageOps.fit(ImageOps.exif_transpose(picture).convert('RGB'), (1080, 1440),
                              centering=(spec['x'], spec['y']))
     design = spec['design']
-    if design['template'] in ('cartoon', 'xiaohongshu'):
+    if design['template'] in ('cartoon', 'xiaohongshu') or design.get('keywords'):
         from .cover_renderer import render
         from .cover_variants import cover_font
         from io import BytesIO

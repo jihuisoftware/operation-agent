@@ -29,7 +29,7 @@ def checked_review(result, count):
 
 def inspect(store, record, *, manual=False):
     from .visual_sets import asset_bytes
-    from .model import generate
+    from .review_quality import generate
     from .policy import local_day
     pages = record['pages']
     sheet = Image.new('RGB', (1080, 720 * ((len(record['pages']) + 1) // 2)), 'white')
@@ -46,8 +46,11 @@ def inspect(store, record, *, manual=False):
     uri = 'data:image/jpeg;base64,' + base64.b64encode(output.getvalue()).decode()
     _, policy = store.policy()
     from .review_scores import instruction
-    try:
-        result = generate(store, policy, local_day(policy),
+    from .review_quality import verified_visual
+    day = local_day(policy)
+
+    def request(note):
+        return generate(store, policy, day,
             '检查实际组图的视觉质量。目标为清爽杂志与信息图：封面缩略图主题清楚，中文无裁切遮挡，层次清晰，'
             '各页有明确重点和统一风格，插画与主题相关且没有伪造文字、界面或水印；避免大面积无意义空白与拥挤小字。'
             '按实际页数逐页检查，单张封面无需组图，拼图末尾未使用的空格不算缺页。'
@@ -56,15 +59,16 @@ def inspect(store, record, *, manual=False):
             'unrelated_pages 仅列出与主题明确无关的图片页码，使用整数，封面为第1页。无关配图、文字裁切和严重可读性问题必须拦截。'
             '轻微留白等可选调整只放入 suggestions。通过时 issues 和 unrelated_pages 都必须为空数组。'
             '只根据实图判断视觉质量，不验证事实来源。逐页列全问题。若有 previous_issues，在 reason 中按序简述旧问题解决情况，'
-            '仅将仍存在和新增的问题列入 issues。页码按本次实图重新确定，禁止沿用旧页码。' + instruction('visual'),
+            '仅将仍存在和新增的问题列入 issues。页码按本次实图重新确定，禁止沿用旧页码。' + instruction('visual') + note,
             {'pages': record['plan']['pages'], 'image_count': len(pages), 'reading_order': '从左到右，从上到下',
              **({'previous_issues': record['previous_issues']} if record.get('previous_issues') else {})},
             image_parts=[{'type': 'image_url', 'image_url': {'url': uri}}], manual=manual or getattr(store, 'visual_manual', False))
-        return checked_review(result, len(pages))
+    try:
+        return verified_visual(store, policy, day, 'visual', request, lambda raw: checked_review(raw, len(pages)))
     except Exception as exc:
         logging.getLogger(__name__).exception('Visual production interrupted')
         return {'pass': None, 'reason': '视觉检查不可用，需要人工核对：' + str(exc), 'issues': [],
-                'technical': isinstance(exc, TECHNICAL_ERRORS)}
+                'technical': isinstance(exc, TECHNICAL_ERRORS), 'attempts': getattr(exc, 'review_attempts', 1)}
 
 
 def signature(ids):
@@ -78,7 +82,7 @@ def record_result(store, record):
     from .policy import now_iso
     from .operator_memory import remember
     review = record['review']
-    if review.get('reason'):
+    if type(review.get('pass')) is bool and review.get('reason'):
         remember(store, '视觉风格', review['reason'], [{'id':record['id'],'title':'实图评审'}],
                  assets=[page['asset_id'] for page in record['pages']])
     store.put('visual_review', {'signature': signature([page['asset_id'] for page in record['pages']]),

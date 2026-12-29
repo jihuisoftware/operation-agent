@@ -241,7 +241,12 @@ def _check_content(payload, result):
         raise ValueError("读取结果的账号不匹配")
     if payload["operation"] == "search":
         request = SearchRequest(payload["keyword"], payload.get("limit", 1))
-        if (result.keys() - {"ready", "urls", "account_id", "observation"}
+        fields = {"ready", "urls", "account_id", "observation"}
+        if payload.get("readonly_inventory") == "xiaohongshu_peers":
+            from ..peer_study import ranked_samples
+            ranked_samples(request, result)
+            fields.add("samples")
+        if (result.keys() - fields
                 or result.get("ready") is not True or not isinstance(result.get("observation"), dict)):
             raise ValueError("缺少只读搜索来源或包含无关内容")
         search_results(request, result)

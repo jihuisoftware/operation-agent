@@ -47,10 +47,10 @@ export function ModuleFields({ policy, onChange }: PolicyFieldsProps) {
     <div className="space-y-2">
       <h3 className="font-medium">需要执行哪些模块</h3>
       <p className="text-xs text-muted-foreground">
-        采集保存原文，整理模块分类并提炼依据，选题与内容使用整理资料；各环节可独立启停。
+        信息采集搜索公开网页和订阅。运营研究只看小红书同类作品，两项可单独开启。
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        {Object.entries(moduleLabels).map(([module, label]) => (
+        {Object.entries(moduleLabels).filter(([key]) => key !== 'peer_study' || key in policy.modules).map(([module, label]) => (
           <label className="flex items-center gap-2" key={module}>
             <Checkbox
               checked={policy.modules[module]}
@@ -62,6 +62,12 @@ export function ModuleFields({ policy, onChange }: PolicyFieldsProps) {
           </label>
         ))}
       </div>
+      {policy.modules.peer_study && (
+        <p className="text-sm text-muted-foreground">
+          请在运营窗口登录小红书。每天按主题搜索一次，优先读点赞较多的作品，每轮最多 3 篇，与采集共用每日读取额度。AI 分析标题、开头和选题角度，结果见「运营资料 → 运营研究」。
+          {!policy.modules.research && '无需开启资料整理。选题和写稿只使用当天的研究样本。'}
+        </p>
+      )}
     </div>
   )
 }
@@ -130,9 +136,9 @@ export function BudgetFields({ policy, onChange }: PolicyFieldsProps) {
         <p className="text-xs text-muted-foreground">重用底图和本地排版不占生图张数。</p>
       </div>
       {Object.entries(policy.limits)
-        .filter(([a]) => (a === 'source' ? policy.modules.research : policy.modules[actionModules[a]]))
+        .filter(([a]) => (a === 'source' ? policy.modules.research || policy.modules.peer_study : policy.modules[actionModules[a]]))
         .map(([action, value]) => action === 'source' ? (
-          <SourceLimitField minimum={5} key={action} onChange={next => setLimit('source', next)} value={value} />
+          <SourceLimitField key={action} minimum={5} onChange={next => setLimit('source', next)} value={value} />
         ) : (
           <ChoiceField
             key={action}

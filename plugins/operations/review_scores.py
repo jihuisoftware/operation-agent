@@ -32,7 +32,7 @@ def decide(policy, text, visual):
         if visual.get('pass') is False or visual.get('issues'):
             return False, '正文和图片均未通过检查，等待修复或人工审核', scores
         return False, '自动文本检查未通过，等待人工审核', scores
-    if visual.get('pass') is not True or visual.get('issues'):
+    if visual.get('pass') is not True or visual.get('issues') or visual.get('unrelated_pages'):
         return False, '图片检查未通过或不可用，等待人工审核', scores
     if policy['mode'] == 'score':
         if None in scores.values():

@@ -59,7 +59,7 @@ def hold_manuscript(db, identity, reason):
         content['review_control_revision'] = content.get('review_control_revision', 0) + 1
         if content.get('automatic_review'):
             content['automatic_review'].pop('retry_pending', None)
-            content['automatic_review'].update(approved=False, reason=reason)
+            content['automatic_review'].update(approved=False, outcome="manual", stage="approval", reason=reason)
         db.execute('UPDATE objects SET data=? WHERE id=?', (encoded(content), identity))
 
 

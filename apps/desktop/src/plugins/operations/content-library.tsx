@@ -13,6 +13,7 @@ import { PublicationConflict, type VerificationHold } from './publication-confli
 import { type PublicationWait, PublicationWaiting } from './publication-waiting'
 import { QuickCover } from './quick-cover'
 import {useWorkRemoval} from "./recycle-controls"
+import { type ReviewCounts, ReviewDetail, ReviewFilter, type ReviewOutcome, ReviewProgress, VerificationProgress } from './review-progress'
 import { PublishNow } from './schedule-actions'
 import { Problem } from './simple-problem'
 import type { RecordRow } from './types'
@@ -36,10 +37,13 @@ export interface Summary extends RecordRow {
   material_problem?:string
   cover_error?: string
   quality_reason?: string
+  review_outcome?: ReviewOutcome
+  tracking?: { state?: string; next_check_at?: string; attempts?: number }
   release?: { reviewer?: string; state: string; publish_at?: string; account_id?: string; detail?: string; waiting?: PublicationWait }
 }
 interface Catalog {
   layout_review?: LayoutReview | null
+  review_counts?: ReviewCounts
   compact: boolean
   content?: Summary[]
   actions: Summary[]
@@ -98,7 +102,9 @@ export function contentStatus(row: Summary) {
 
   if (row.release?.state === 'scheduled') { return row.release.waiting ? '等待网页执行器' : '已排期' }
 
-  if (['paused', 'needs_attention'].includes(row.release?.state || '')) { return '排期待处理' }
+  if (row.release?.state === 'paused') {return '排期暂停'}
+
+  if (row.release?.state === 'needs_attention') {return '排期待处理'}
 
   if (row.release?.state === 'awaiting_verification') {
     const prior = (row.release as VerificationHold).conflict
@@ -126,7 +132,15 @@ function ContentToolbar({ counts, restricted, refresh, showAll, children }: { ch
   </div>
 }
 
-function emptyMessage(tab: string, record: string) {
+function draftFilter(tab:string,record:string,data:Catalog|null,status:string,change:(next:string)=>void) {
+  if (tab !== 'drafts' || record || !data?.review_counts) {return null}
+
+  return <ReviewFilter change={change} counts={data.review_counts} value={status} />
+}
+
+function emptyMessage(tab: string, record: string, status:string) {
+  if(tab==='drafts' && status!=='all'){return '没有符合审核条件的稿件'}
+
   return record ? '未找到指定记录，可返回全部内容。' : emptyMessages[tab]
 }
 
@@ -201,6 +215,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
   return <div className="space-y-4 p-4">
     <LayoutNotice expand={setSelected} kind="publish" localRecord={localRecord} opened={opened} review={data?.layout_review} />
     <ContentToolbar counts={data?.counts} refresh={tab === 'pending' ? undefined : refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()}>
+      {draftFilter(tab,recordFilter,data,status,value=>{setStatus(value);showAll()})}
       {tab === 'drafts' && <GenerateCoversButton ctx={ctx} record={recordFilter} refresh={refresh} />}
     </ContentToolbar>
     {tab === 'drafts' && <div className="flex flex-wrap items-start gap-2"><Button onClick={() => openWriter('', {cursor})}>手动写稿</Button><GenerateContent ctx={ctx} refresh={refresh} /></div>}
@@ -213,7 +228,7 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
     {removal.notice}
     {error && <Problem error={error}/>}
     {!data && !error && <p role="status">正在加载内容…</p>}
-    {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter)}</p>}
+    {data && !rows.length && <p className="rounded border border-dashed p-8 text-center text-muted-foreground">{emptyMessage(tab, recordFilter,status)}</p>}
     {rows.map(row => <ContentCard ctx={ctx} expanded={selected === row.id} key={row.id} onCover={() => setCover(row.id)} onEdit={() => openWriter(row.id, {cursor})} onHold={release => setHeld({ row, release })} paused={!!data?.layout_review}
       refresh={refresh} remove={tab!=='published' && removal.button([{kind:'content',id:row.id}],'删除作品：'+(row.title||'未命名图文'))}
       restore={focusId === row.id ? restoreCard : undefined} row={row}
@@ -291,15 +306,17 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex items-start gap-3">
             <h2 className="min-w-0 flex-1 break-words font-semibold">{row.title || '未命名图文'}</h2>
-            {(!editable || status !== '待审核') && <span className="shrink-0 rounded bg-muted px-2 py-1 text-xs">{status}</span>}
+            {!row.review_outcome && <ReviewProgress editable={editable} row={row} status={status} />}
             {editable && <Button onClick={onEdit} size="sm" variant="outline">编辑文章</Button>}
           </div>
+          {row.review_outcome && <ReviewProgress editable={editable} row={row} status={status} />}
           {!expanded && <p className="line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">{row.excerpt}</p>}
           {children}
-          <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
-          {(row.quality_pass === false || row.quality_pass === 0) && <p className="text-sm">自动检查待完善：{row.quality_reason}</p>}
+          <p className="text-xs text-muted-foreground">{formatTimestamp(row.created)}{row.release?.publish_at && ` · 计划发布时间：${formatTimestamp(row.release.publish_at)}`}</p>
+          <ReviewDetail row={row} />
+          <VerificationProgress row={row} />
           {row.material_problem&&<p className="text-sm text-destructive">{row.material_problem}</p>}
-          {row.cover_error && <div className="text-sm">待补封面<Problem error={row.cover_error}/></div>}
+          {row.cover_error && row.review_outcome !== 'incomplete' && <div className="text-sm">待补封面<Problem error={row.cover_error}/></div>}
           {row.retry_error && <div className="text-sm">上次重试<Problem error={row.retry_error}/></div>}
           {row.publish_step && <p className="text-xs text-muted-foreground">步骤更新时间：{formatTimestamp(row.publish_step.at)}</p>}
           <PublicationWaiting waiting={row.release?.waiting} />

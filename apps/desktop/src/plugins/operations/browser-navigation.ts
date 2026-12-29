@@ -29,6 +29,29 @@ function matchesDocument(actual: string, target: URL) {
     [...target.searchParams].every(([key, value]) => current.searchParams.getAll(key).includes(value))
 }
 
+function searchDowngrade(actual: string, target: URL) {
+  if (target.origin !== 'https://www.xiaohongshu.com' || target.pathname !== '/search_result/' || !URL.canParse(actual)) {
+    return false
+  }
+
+  const url = new URL(actual)
+
+  return url.origin === 'http://www.xiaohongshu.com' && /^\/search_result\/?$/.test(url.pathname)
+}
+
+function loadError(event: Event, target: URL) {
+  const detail = event as Event & { errorCode: number; errorDescription?: string; isMainFrame: boolean; validatedURL?: string }
+
+  if (!detail.isMainFrame || detail.errorCode === -3) { return }
+
+  const reason = detail.errorDescription?.trim() || '浏览器未提供错误描述'
+  const code = Number.isInteger(detail.errorCode) ? '（' + detail.errorCode + '）' : ''
+
+  return new BrowserReadinessError(searchDowngrade(detail.validatedURL || '', target)
+    ? '小红书搜索跳转到非 HTTPS 页面，已停止读取' + code
+    : '网页加载失败' + code + '：' + reason, 'PAGE_UNAVAILABLE')
+}
+
 /** A visible DOM can still be loading: Electron queues executeJavaScript until the main frame finishes. */
 export async function navigateGuest(guest: Guest, url: string, sleep?: (ms: number) => Promise<unknown>, execution?: BrowserExecution, reload = false) {
   const target = new URL(url)
@@ -40,13 +63,17 @@ export async function navigateGuest(guest: Guest, url: string, sleep?: (ms: numb
 
   const ready = (event?: Event) => {
     if ((event as Event & { isMainFrame?: boolean } | undefined)?.isMainFrame === false) { return }
-    loaded = matchesDocument(guest.getURL(), target)
+    const actual = guest.getURL()
+
+    if (searchDowngrade(actual, target)) {
+      failure = new BrowserReadinessError('小红书搜索跳转到非 HTTPS 页面，已停止读取', 'PAGE_UNAVAILABLE')
+    }
+
+    loaded = matchesDocument(actual, target)
   }
 
   const failed = (event: Event) => {
-    const detail = event as Event & { errorCode: number; errorDescription: string; isMainFrame: boolean }
-
-    if (detail.isMainFrame && detail.errorCode !== -3) { failure = new BrowserReadinessError(`网页加载失败：${detail.errorDescription}`, 'PAGE_UNAVAILABLE') }
+    failure = loadError(event, target) ?? failure
   }
 
   const events = ['dom-ready', 'did-navigate-in-page', 'did-stop-loading']
@@ -59,7 +86,7 @@ export async function navigateGuest(guest: Guest, url: string, sleep?: (ms: numb
       execution?.assert()
 
       if (samePage) {
-        loaded = matchesDocument(guest.getURL(), target)
+        ready()
       } else {
         void guest.loadURL(target.href).catch((reason: Error & { code?: string; errno?: number }) => {
           if (reason.code !== 'ERR_ABORTED' && reason.errno !== -3) {

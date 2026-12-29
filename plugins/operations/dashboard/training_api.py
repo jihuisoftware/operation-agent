@@ -28,6 +28,18 @@ def change(body: dict):
     return checked_resource(lambda: service.mutate(Store(), body))
 
 
+@router.post("/link")
+def link(body: dict):
+    from ..training import links
+    return checked_resource(lambda: links.preview(Store(), body))
+
+
+@router.post("/example")
+def example(body: dict):
+    from ..training import library
+    return checked_resource(lambda: library.detail(Store(), body))
+
+
 @router.post("/evidence")
 def evidence(body: dict):
     from ..training import selections

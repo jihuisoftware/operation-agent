@@ -5,18 +5,26 @@ from .policy import local_day
 
 def catalog(store, query='', category='', cursor=0):
     version, policy = store.policy()
+    from .peer_study import insights
+    peers = category == "运营研究"
+    studies = insights(store, policy) if peers else {}
     pairs = materials(store, policy, local_day(policy), include_history=True)
     items, counts = [], {name: 0 for name in CATEGORIES}
     for source, row in pairs:
         if row is None:
             continue
         counts[row['category']] += 1
-        if category and row['category'] != category:
+        study = studies.get(row['id'])
+        if peers and not study:
             continue
-        if query and query.casefold() not in str([row, source.get('title', '')]).casefold():
+        if category and not peers and row['category'] != category:
             continue
-        items.append({**row, **{k: source.get(k) for k in ('title', 'url', 'images', 'published_at')},
+        if query and query.casefold() not in str([row, source.get('title', ''), study or '']).casefold():
+            continue
+        items.append({**row, **({"peer_study": study} if study else {}), **{k: source.get(k) for k in ('title', 'url', 'images', 'published_at')},
                       'source_day': source.get('day')})
+    if studies:
+        items.sort(key=lambda item: item.get('peer_study', {}).get('day', ''), reverse=True)
     import json
     with store.connection() as db:
         record = db.execute("SELECT data FROM objects WHERE kind='organization' AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "

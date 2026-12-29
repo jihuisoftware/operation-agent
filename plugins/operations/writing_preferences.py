@@ -123,15 +123,27 @@ def read(store, db, policy, platform):
 
 
 def writing_inputs(store, policy, platform, text):
+    skill, refs, scores, _ = _inputs(store, policy, platform, text, formal=False)
+    return skill, refs, scores
+
+
+def formal_inputs(store, policy, text):
+    return _inputs(store, policy, 'xiaohongshu', text, formal=True)
+
+
+def _inputs(store, policy, platform, text, *, formal):
+    from .training import application, memory
+
     with store.connection() as db:
         current = read(store, db, policy, platform)
         rows = style_rules.article_rows(db, current)
         from .training.materials import writing_examples
         refs = style_rules.examples(db, current, rows) + writing_examples(db, current, policy, platform)
         scores = article_scores.evidence(current, rows, current['values']['scene'], text)
-        from .training.memory import inject
-        skill = inject(db, style_rules.compose(current, platform, text, refs))
-    return skill, refs, scores
+        skill = style_rules.compose(current, platform, text, refs)
+        if formal:
+            return skill, refs, scores, application.prepare(db, current, policy, platform)
+        return memory.inject(db, skill), refs, scores, {}
 
 
 def snapshot(store, policy, platform='xiaohongshu', *, text=''):
@@ -269,9 +281,13 @@ def update(store, body):
                      'time': current.get('time'), 'reason': current.get('reason', '初始偏好')}
             current['history'] = [*current['history'], entry][-20:]
             current.update(own=True, values=values, revision=current['revision'] + 1, time=now_iso(), reason=reason)
-        for field in ('shared', 'shared_key', 'inherited'):
-            current.pop(field)
-        db.execute("INSERT INTO objects VALUES (?, 'writing_preferences', ?, ?) "
-                   "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                   ('writing-preferences:' + current['key'], encoded(current), now_iso()))
+        persist(db, current)
     return catalog(store, platform, body.get("article") if body.get("single") else None)
+
+
+def persist(db, current):
+    for field in ('shared', 'shared_key', 'inherited'):
+        current.pop(field)
+    db.execute("INSERT INTO objects VALUES (?, 'writing_preferences', ?, ?) "
+               "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+               ('writing-preferences:' + current['key'], encoded(current), now_iso()))
