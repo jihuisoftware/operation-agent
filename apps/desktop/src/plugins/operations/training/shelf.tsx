@@ -12,7 +12,7 @@ export function Shelf({ room }: { room: Room }) {
   const sessions = data.sessions.filter(s => s.versions.some(v => v.title.includes(search.trim())))
 
   const list = sessions.flatMap(s => {
-    const versions = tab === '收藏' ? s.versions.filter(v => v.favorite || v.reference) : [latest(s)]
+    const versions = tab === '收藏' ? s.versions.filter(v => v.favorite) : [latest(s)]
 
     return versions.map(row => ({ s, row }))
   })
@@ -84,7 +84,7 @@ export function Shelf({ room }: { room: Room }) {
               : tab === '已有文章'
                 ? '当前平台暂无可导入的文章'
                 : tab === '收藏'
-                  ? '收藏的版本和范文会出现在这里'
+                  ? '收藏的版本会出现在这里，范文请到「范文库」查看'
                   : '试写和批改记录会保存在这里'}
           </div>
         )}

@@ -216,6 +216,8 @@ def catalog(store, platform, selected="", message="", *, selection=None):
         if enabled and expire(data):
             save(db, data, current)
         options = materials.catalog(db, current, platform, policy)
+        from . import library
+        options["library"] = library.catalog(db, current)
         if platform.startswith("manual-"):
             from . import web_candidates
             options["website"] = web_candidates.status(store, db, data, current, policy, version)

@@ -50,6 +50,7 @@ export interface Version {
   rules?: Record<string, string>[]
 }
 export interface Session {
+  article?: string
   id: string
   seed: string
   best?: string
@@ -93,7 +94,20 @@ export interface Website {
   purpose: string
   editor: string
 }
+export interface Example {
+  id: string
+  kind: 'file' | 'training' | 'work'
+  title: string
+  body?: string
+  excerpt?: string
+  scene: string
+  size: number
+  enabled: boolean
+  revision?: string
+  structure_only?: boolean
+}
 export interface Catalog {
+  library?: Example[]
   website?: Website
   platform: string
   platforms: Record<string, string>
@@ -131,6 +145,8 @@ export interface Catalog {
     problems: string[]
   }
 }
+export type LinkPreview = { site: string; title: string; body: string } | { embedded: string }
+
 export interface Room {
   ctx: PluginContext
   data: Catalog
@@ -142,6 +158,8 @@ export interface Room {
   selected: string
   openReview: (id: string) => void
   evidence: (id: string) => Promise<TrialSource[]>
+  previewLink: (url: string, embedded?: string) => Promise<LinkPreview>
+  readExample: (item: Example) => Promise<{ title: string; body: string }>
 }
 export const latest = (item: Session) => item.versions[item.versions.length - 1]
 

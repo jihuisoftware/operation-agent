@@ -269,9 +269,13 @@ def update(store, body):
                      'time': current.get('time'), 'reason': current.get('reason', '初始偏好')}
             current['history'] = [*current['history'], entry][-20:]
             current.update(own=True, values=values, revision=current['revision'] + 1, time=now_iso(), reason=reason)
-        for field in ('shared', 'shared_key', 'inherited'):
-            current.pop(field)
-        db.execute("INSERT INTO objects VALUES (?, 'writing_preferences', ?, ?) "
-                   "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                   ('writing-preferences:' + current['key'], encoded(current), now_iso()))
+        persist(db, current)
     return catalog(store, platform, body.get("article") if body.get("single") else None)
+
+
+def persist(db, current):
+    for field in ('shared', 'shared_key', 'inherited'):
+        current.pop(field)
+    db.execute("INSERT INTO objects VALUES (?, 'writing_preferences', ?, ?) "
+               "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+               ('writing-preferences:' + current['key'], encoded(current), now_iso()))
