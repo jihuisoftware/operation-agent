@@ -410,7 +410,7 @@ export function Marking({ room, item, row, dirty, toolbar, versions, lesson }: P
             提交批改
           </Button>
         </div>
-        <p className="tr-hint">提交时，文章和批改内容会发给已配置的模型。</p>
+        <p className="tr-hint">文章和批改会发给已配置的模型。后续写稿可参考本次意见和高分试写稿；不想跨篇使用时，请将适用范围选为「本篇」。</p>
       </div>
     </>
   )

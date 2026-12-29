@@ -177,6 +177,10 @@ def detail(store, identity, *, publication=False):
         from .publication_waiting import annotate
         annotate(db, [content])
         options = editor_options(db, content)
+        from .training.application import detail as training_detail
+        report = training_detail(store, db, policy, content)
+        if report is not None:
+            options["training_application"] = report
         if publication:
             from .publication_measurements import entry_key
             if key := entry_key(store, db, action, version):

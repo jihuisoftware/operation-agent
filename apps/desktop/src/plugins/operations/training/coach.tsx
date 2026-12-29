@@ -145,7 +145,7 @@ function Memories({ room }: { room: Room }) {
         自动积累偏好
       </label>
       <p className="text-xs leading-5 text-muted-foreground">
-        同一篇多次批改只算一次。已确认、稳定和明确要求用于正式写稿。候选只供练习参考。
+        同一篇多次批改只计一票。明确要求和已确认写法优先。开启自动积累后，候选和具体批注从下篇图文开始作为弱参考，4–5 星试写稿也可提供开头示例。关闭后保留已生效写法和指定范文。
       </p>
       {data.rules.length > 4 && (
         <input

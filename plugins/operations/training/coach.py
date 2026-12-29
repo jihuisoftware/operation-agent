@@ -150,7 +150,7 @@ def learn(data, row, answer):
     signals = signals if isinstance(signals, list) else []
     picked = [key for key in memory.RULES if key in signals and memory.OPPOSITE[key] not in signals]
     evidence = row["kind"] == "手改" or any(review.get(field) for field in ("tags", "note", "annotations", "edit", "dimensions"))
-    review.update(summary=summary, learned=True,
+    review.update(summary=summary, learned=True, skip_transfer=data["paused"],
                   signals=picked if evidence and not data["paused"] and review["scope"] != "本篇" else [])
 
 

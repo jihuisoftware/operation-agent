@@ -134,7 +134,7 @@ def decide(book, body):
         for item in book["sessions"]:
             for version in item["versions"]:
                 if version.get("review"):
-                    version["review"].update(signals=[], explicit=False)
+                    version["review"].update(signals=[], explicit=False, skip_transfer=True)
         return
     if action == "add":
         text, scene = instruction(body.get("text")), body.get("scene", AUTO)

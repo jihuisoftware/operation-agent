@@ -43,6 +43,12 @@ it('在生成稿下评分，能看到上一轮提炼的写法，改分和撤销�
             rating_count: 2
           }
         },
+        training_application: {
+          rules: [],
+          candidates: [{ 写法: '用短句', 范围: '当前平台', 支持篇数: 2 }],
+          feedback: [{ title: '早餐练习', score: 4, comments: ['开头直接说重点'] }],
+          examples: [{ title: '早餐练习', score: 4, scene: '日常记录' }]
+        },
         sources: [],
         assets: []
       }}
@@ -65,6 +71,11 @@ it('在生成稿下评分，能看到上一轮提炼的写法，改分和撤销�
     </MemoryRouter>
   )
   expect(await screen.findByText('第一句先说一个细节。')).toBeTruthy()
+  fireEvent.click(screen.getByText('训练成果应用记录'))
+  expect(screen.getByText('用短句')).toBeTruthy()
+  expect(screen.getByText(/候选 · 弱参考 · 当前平台 · 2 篇支持/)).toBeTruthy()
+  expect(screen.getByText('《早餐练习》4 星：开头直接说重点')).toBeTruthy()
+  expect(screen.getByText('《早餐练习》 · 4 星训练稿')).toBeTruthy()
   fireEvent.click(await screen.findByRole('button', { name: '4 星，满意' }))
   fireEvent.click(screen.getByText('像 AI 写的'))
   fireEvent.click(screen.getByText('口吻自然'))

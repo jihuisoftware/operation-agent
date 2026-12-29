@@ -138,8 +138,11 @@ def _produce_content(store, policy, day, version, session):
     assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
     from .content_recovery import fingerprint, pending
     subject = getattr(store, 'plan_instruction', '') or (topic or {}).get('title') or policy['topic']
-    skill, references, scores = writing_preferences.writing_inputs(store, policy, 'xiaohongshu', subject)
+    from .training import application
+    from .writing_style import AUTO, choose
+    skill, references, scores, training = writing_preferences.formal_inputs(store, policy, subject)
     guidance = writing_preferences.instructions(skill)
+    application.apply(guidance, training, AUTO if skill.get('automatic_scene') else skill['scene'])
     if guidance.get('automatic_scene'):
         # Select the two excerpts after planning, when the actual genre is known.
         guidance.pop('examples', None)
@@ -154,7 +157,7 @@ def _produce_content(store, policy, day, version, session):
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     from .model_fingerprint import fingerprint as route_digest
     from .operator_memory import identity as style_id
-    base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references),
+    base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references, training),
                         'model_route': route_digest('text')}, version, analysis)
     signature = content_writer.variant_key(store, base)
     draft = pending(store, day, signature)
@@ -165,15 +168,18 @@ def _produce_content(store, policy, day, version, session):
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
         return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
-    content, writing_state, outline_id = content_writer.write(store, policy, day, version, analysis, data, sources, signature, prior, session, references)
+    content, writing_state, outline_id = content_writer.write(
+        store, policy, day, version, analysis, data, sources, signature, prior, session, references, training)
+    report = content.pop('training_application')
     from .editorial import overlap
     content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
-    from .writing_style import choose, AUTO
     scene = content.pop('writing_scene', None)
     if skill.get('automatic_scene') and scene:
         skill = choose({**skill, 'scene': AUTO}, subject, scene)
     if scores:
         skill.update(rating_lesson=content.pop("rating_lesson", ""), rating_count=len(scores))
+    if report["rules"]:
+        skill["training_rules"] = report["rules"]
     # Keep the frozen style, not text copied from another work.
     content["writing_skill"] = {k: v for k, v in skill.items() if k not in ('examples', 'automatic_scene')}
     content["analysis_context"] = analysis
@@ -202,6 +208,7 @@ def _produce_content(store, policy, day, version, session):
         completed, _ = manuscripts(store, day)
         if len(completed) >= policy['draft_goal']:
             raise StageSkipped('今日新稿目标已完成')
+    application.save(store, signature, skill["scope"], report)
     draft['id'] = store.put('content', draft)
     return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': writing_state, 'draft_mode': mode}
 
