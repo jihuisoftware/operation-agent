@@ -94,6 +94,11 @@ def design_cover(store, job):
     existing = assets([a for a in store.objects('asset') if a['id'] in referenced and a.get('authorized') and not a.get('revoked')]) if referenced else []
     brief = {'existing_images': existing[:18], **job['spec'], 'body': job.get('excerpt') or body[:6000], 'audience': policy.get('audience'), 'channel': '小红书',
              'has_background': bool(job.get('background')), 'image_model': not no_image_model() and not (job['automatic'] and policy.get('image_mode') == 'basic')}
+    if job['automatic'] and job['kind'] == 'content':
+        from .cover_lists import headings, discouraged
+        brief['discouraged_templates'] = discouraged(store, (draft.get('writing_skill') or {}).get('scope'))
+        brief['list_items'] = headings(brief['title'], job.get('excerpt') or body)
+        brief['list_rule'] = '完整清单须逐项绘制。版式容量不足时仅使用原题，不生成不完整的清单。'
     available = {a['id'] for a in existing}
     originals = {a['id'] for a in existing if not any(a.get(key) for key in
                  ('generated_typography', 'designer_cover', 'generated_magazine'))}
@@ -181,6 +186,16 @@ def render_round(store, job, brief, image):
         for key in ("title", "template")
     ):
         raise ModelOutputError("封面插件没有首图判断，且新封面方案不完整")
+    from .cover_lists import compatible
+    renderer = choice.get("renderer_version")
+    job["renderer_version"] = renderer
+    capacity = 6 if renderer == 6 and choice["design"].get("template") == "checklist" else 3
+    if not compatible(choice["design"], capacity):
+        if not job["automatic"]:
+            raise ValueError("关键词与标题数量或模板容量不符，请更换版式")
+        reason = "清单数量与版式不匹配，改用原题封面并核对实图"
+        job.update(design=title_design(brief["title"]), panel="bottom", template_fallback=reason)
+        return engine.render(store, job), reason
     job.update(design=choice["design"], panel=choice["panel"])
     prompt = choice.get("background_prompt")
     if job["mode"] == "ai" and brief["image_model"] and prompt:
@@ -207,13 +222,25 @@ def review_round(store, job, brief, asset, reason):
         "subtitle": brief.get("subtitle", ""),
         "body": brief["body"][:1500],
         "business_experience": brief.get("business_experience", []),
+        "expected_keywords": job["design"].get("keywords", []),
     }
-    try:
-        response = model_step(store, job, "review", context, asset_bytes(store, asset))
+    from .review_quality import verified_visual
+
+    def request(note):
+        check_current(store, job)
+        prompt = {**context, "correction": note} if note else context
+        response = model_step(store, job, "review", prompt, asset_bytes(store, asset))
+        return response.get("review")
+
+    def validate(raw):
         try:
-            review = assess(response.get("review"))
+            return assess(raw)
         except ValueError as exc:
             raise ModelOutputError(str(exc)) from exc
+
+    try:
+        policy = store.policy()[1]
+        review = verified_visual(store, policy, local_day(policy), "cover", request, validate)
     except StageSkipped:
         raise
     except Exception as exc:
@@ -250,7 +277,10 @@ def run_rounds(store, job, brief, reference, body_images, excluded):
     from .cover_assessment import MAX_ATTEMPTS, best, choose
     from .outcomes import StageSkipped
 
+    from .cover_recheck import recover
     job["rounds"] = []
+    if recover(store, job, brief):
+        return
     for attempt in range(MAX_ATTEMPTS):
         check_current(store, job)
         polishing = best(job) is not None

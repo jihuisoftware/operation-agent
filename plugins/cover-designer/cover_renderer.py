@@ -39,7 +39,14 @@ def keywords(draw, spec, path, colors, y=1040, *, numbered=False, dark=False):
         geometry(draw, colors, dark=dark)
         return
     fill, ink = (colors['paper'], colors['ink']) if dark else (colors['soft'], colors['ink'])
-    if numbered:
+    if numbered and len(words) > 3:
+        for index, word in enumerate(words):
+            top = y + (index // 2) * 116
+            left = 76 + (index % 2) * 476
+            draw.rounded_rectangle((left, top, left + 448, top + 100), radius=18, fill=fill)
+            label(draw, f'{index + 1:02}', path, (left + 18, top + 34), colors['accent'], 30)
+            draw_block(draw, word, path, (left + 74, top + 9, 354, 84), color=ink, maximum=36, max_lines=2)
+    elif numbered:
         for index, word in enumerate(words):
             top = y + index * 82
             draw.rounded_rectangle((80, top, 146, top + 58), radius=16, fill=colors['accent'])
@@ -97,6 +104,8 @@ def spotlight(draw, spec, path, colors):
 
 
 def render(spec, path):
+    if len(spec['keywords']) > (6 if spec['template'] == 'checklist' else 3):
+        raise ValueError("关键词超出版式容量，请更换清单版式")
     if spec['template'] == 'cartoon':
         from .cover_cartoon import render as render_cartoon
         return render_cartoon(spec, path)

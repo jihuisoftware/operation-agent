@@ -51,6 +51,8 @@ REVISE = (
 )
 CONTRACT = (
     "只使用本轮给出的来源、已授权素材和可公开分析。不编造亲历、对话、数字、日期或效果。"
+    "逐项核对提纲的 claim、source_ids 和 limit，保留可能、部分等条件，不把个案写成普遍结论。"
+    "若有 verified_corrections，仅当本篇存在同类问题时参考，用户明确偏好优先，事实与授权边界不变。"
     "不能仅凭图片名称或链接描述画面。采集日不是发表日，历史分析注明时间窗口；区分作者发文日期与转述报道日期。"
     "区分事实、转述和个人判断。转述时自然交代出处，引用ID只放在source_ids。"
     "节选无法证明的内容可省略，不能断言全文没有提到。标题最多20字，正文最多900字，均无最低字数。"
@@ -277,6 +279,9 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         "outline": outline,
         "sources": excerpts,
     }
+    corrections = data.get('verified_corrections')
+    if corrections:
+        drafting['verified_corrections'] = corrections
     if scores and not outline.get("rating_lesson"):
         drafting["article_scores"] = scores
     skill = dict(drafting['writing_skill'])

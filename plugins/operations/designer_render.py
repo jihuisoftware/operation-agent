@@ -23,6 +23,7 @@ def check_plugin():
     from packaging.version import Version
     if Version(selected['version']) < Version('2.0.0'):
         raise CoverPluginError('请更新封面设计插件至 2.0 或更高版本以使用 Agent 设计与复检')
+    return {"version": selected["version"], "source": selected.get("source", "unknown")}
 
 
 @contextmanager

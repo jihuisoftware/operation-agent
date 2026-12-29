@@ -2,7 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
-from .model import generate
+from .review_quality import generate
 from .policy import now_iso
 from .organization import production_evidence
 from .outcomes import StageSkipped
@@ -72,6 +72,12 @@ def check_content(store, policy, day, version, content, sources):
          **({"visual_review": visual} if visual else {})})
     from .editorial import overlap
     from .operating_goals import context
+    from .fact_checks import claims
+    checks = claims(content, data['sources'])
+    if checks:
+        data['claim_checks'] = checks
+        instruction += ('claim_checks 仅为待核对原句及候选片段，不是结论。对照全部引用逐条验证数字、限定条件和可能性。'
+                        '不能将个案推为普遍结论，将可能写成必然。无依据的问题必须指出原句和来源编号。')
     data['similar_paragraphs']=overlap(content['body'],history)
     data['objectives']=context(store,day)
     instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。逐条核对价格限定、日期、时效和承诺依据，一次列全所有须修改的问题。'
@@ -100,7 +106,7 @@ def check_content(store, policy, day, version, content, sources):
     result.update(scope="text_and_asset_metadata", visual_review="not_performed")
     if visual:
         result['visual_review'] = visual
-        if visual.get('pass') is not True:
+        if visual.get('pass') is not True and not visual.get('technical'):
             result['pass'] = False
             result['reason'] = visual.get('reason') or '组图视觉检查未通过'
             result['issues'] = [*issues, {'code': 'visual', 'message': result['reason']}]
@@ -168,6 +174,10 @@ def _produce_content(store, policy, day, version, session):
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
         return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
     prior = pending(store, day, base) if signature != base else None
+    from .fact_checks import lessons
+    corrections = lessons(store, skill.get('scope'))
+    if corrections:
+        data['verified_corrections'] = corrections
     content, writing_state, outline_id = content_writer.write(
         store, policy, day, version, analysis, data, sources, signature, prior, session, references, training)
     report = content.pop('training_application')

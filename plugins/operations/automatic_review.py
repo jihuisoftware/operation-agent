@@ -42,6 +42,8 @@ def after_production(store, result):
 
 def validate_draft(store, draft, version, recheck):
     from .content_release import validate
+    if (draft.get('quality') or {}).get('preflight') and not draft.get('designer_applied_title'):
+        raise ValueError('请先修订正文并核对引用，再制作封面')
     if draft.get('designer_required') and draft.get('designer_applied_title') != draft['title']:
         raise ValueError('插件封面尚未完成，请重新检查稿件与封面')
     if draft.get('visual_required') and draft.get('visual_error'):
@@ -78,32 +80,44 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
     interrupted = False
     account_id, account_scope = '', ''
     consent, signatures = {}, {}
+    stage = 'text' if failure is not None else 'validation'
+    if draft.get('cover_error'):
+        stage = 'cover'
+    elif draft.get('visual_error'):
+        stage = 'visual'
+    error = None
     try:
         if failure is not None:
             raise failure
         consent = asset_consent.observe(store, draft)
         signatures = validate_draft(store, draft, version, recheck)
         if recheck or retry or draft.get('kanban_target'):
+            stage = 'text'
             text = check_content(store, policy, draft['day'], version, draft, store.objects('source'))
             checked_text = True
         # A real rejection still needs page-level feedback before the first repair.
         if type(text.get('pass')) is bool and (checked_text or not draft.get('review_pending')):
+            stage = 'visual'
             visual = for_content(store, draft)
         approved, reason, scores = decide(settings, text, visual)
         if approved:
+            stage = 'account'
             from .content_release import account
             account_id, account_scope = account(store, policy)
     except (ValueError, ModelOutputError, ModelServiceUnavailable, TimeoutError, ConnectionError) as exc:
+        error = exc
         interrupted = isinstance(exc, TECHNICAL_ERRORS)
         approved, reason, scores = False, '检查不可用，等待人工审核：' + str(exc), {'text': None, 'visual': None}
     value = {'approved': approved, 'reason': reason, 'scores': scores, 'mode': settings['mode'], 'asset_consent': consent,
              'account_id': account_id, 'account_scope': account_scope, 'operating_version': version,
              'threshold': settings['threshold'], 'policy_revision': settings['revision'], 'rubric': VERSION,
              'content_revision': signature, 'control_revision': draft.get('review_control_revision', 0), 'checked_at': now_iso()}
+    from .review_quality import describe
+    describe(value, draft, text, visual, settings, stage, error)
     if approved:
         value["source_signatures"] = signatures
     if visual and not approved:
-        value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions', 'unrelated_pages')}
+        value['visual_feedback'] = {key: visual.get(key) for key in ('pass', 'reason', 'issues', 'suggestions', 'unrelated_pages', 'technical', 'attempts')}
     if recheck and (interrupted or visual.get('technical')):
         value['check_interrupted'] = True
     if failure is not None:

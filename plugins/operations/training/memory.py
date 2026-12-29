@@ -130,6 +130,8 @@ def decide(book, body):
     if action == "clear":
         if body.get("confirm") is not True:
             raise ValueError("请先确认清空写作记忆")
+        from ..policy import now_iso
+        book["review_history_since"] = now_iso()
         book["manual"], book["decisions"] = [], {}
         for item in book["sessions"]:
             for version in item["versions"]:
@@ -159,6 +161,15 @@ def decide(book, body):
         if action == "on":
             book["decisions"][identity(row["scene"], OPPOSITE[row["code"]])] = "off"
 
+
+
+def review_history_since(db, scope):
+    """Keep aggregate review hints subject to this workbook's pause and clear controls."""
+    row = db.execute("SELECT json_extract(data,'$.paused'),json_extract(data,'$.review_history_since') "
+                     "FROM objects WHERE id=? AND kind='writing_training'", (key(scope),)).fetchone()
+    if not row:
+        return ""
+    return None if row[0] else row[1] or ""
 
 
 def manage(data, body):

@@ -6,6 +6,7 @@ interface ReviewPolicy {
   threshold: number
   revision: number
 }
+
 export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onDirty?: (dirty: boolean) => void }) {
   const [value, setValue] = useState<ReviewPolicy | null>(null)
   const [error, setError] = useState('')
@@ -13,7 +14,8 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
   const generation = useRef(0)
   useEffect(() => {
     let active = true
-    generation.current++
+    const version = generation
+    version.current++
     setValue(null)
     setError('')
     setBusy(false)
@@ -29,23 +31,28 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
         }
       }
     )
+
     return () => {
       active = false
-      generation.current++
+      version.current++
     }
   }, [ctx])
+
   const save = async () => {
     if (!value) {
       return
     }
+
     const epoch = generation.current
     setBusy(true)
     setError('')
+
     try {
       const result = await ctx.rest<ReviewPolicy>('/review-policy', {
         method: 'PUT',
         body: { mode: value.mode, threshold: value.threshold, expected_revision: value.revision }
       })
+
       if (epoch === generation.current) {
         setValue(result)
         onDirty?.(false)
@@ -60,6 +67,7 @@ export function ReviewPolicySettings({ ctx, onDirty }: { ctx: PluginContext; onD
       }
     }
   }
+
   return (
     <section aria-label="内容审核策略" className="space-y-3 rounded border p-3">
       <h3 className="font-medium">内容审核策略</h3>
@@ -115,8 +123,11 @@ interface Decision {
   mode: string
   reason: string
   threshold: number
+  outcome?: string
+  stage?: string
   scores: { text: number | null; visual: number | null }
 }
+
 export function ContentReviewDecision({
   row,
   ctx,
@@ -129,9 +140,11 @@ export function ContentReviewDecision({
   const decision = row.automatic_review as Decision | undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
   const recheck = async () => {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest(`/content/${row.id}/recheck-review`, {
         method: 'POST',
@@ -145,9 +158,11 @@ export function ContentReviewDecision({
       setBusy(false)
     }
   }
+
   const manual = async () => {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest(`/content/${row.id}/manual-review`, {
         method: 'POST',
@@ -160,11 +175,12 @@ export function ContentReviewDecision({
       setBusy(false)
     }
   }
+
   return (
     <section aria-label="自动审核结果" className="space-y-2">
       {decision && (
         <>
-          <p>{row.release?.state === 'scheduled' ? '审核已通过，等待排期执行' : decision.reason}</p>
+          <p>{decision.approved && row.release && row.release.state !== 'cancelled' ? '本版已通过自动审核' : decision.reason}</p>
           <p>审核方式：{({ manual: '人工审核', automatic: '检查通过自动放行', score: '按评分分流' } as Record<string, string>)[decision.mode]}</p>
           <p>
             正文评分：{decision.scores.text ?? '不可用'} · 图片评分：{decision.scores.visual ?? '不可用'}
@@ -180,7 +196,7 @@ export function ContentReviewDecision({
       )}
       {!row.manual && !row.publication_state && (!row.release || row.release.state === 'cancelled') && (
         <Button disabled={busy} onClick={() => void recheck()} variant="outline">
-          {busy ? '正在检查…' : '重新检查并应用当前策略'}
+          {busy ? '正在检查…' : decision?.outcome === 'incomplete' && decision.stage === 'visual' ? '重试图片检查并核对审核依据' : '重新检查并应用当前策略'}
         </Button>
       )}
       {error && <p role="alert">{error}</p>}

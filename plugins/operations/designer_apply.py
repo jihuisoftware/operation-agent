@@ -94,7 +94,7 @@ def automatic(store, draft, policy, version, *, template_only=False):
             current.update(state='needs_review', ready=False, review_pending=True)
         origin = 'article_image' if job.get('cover_choice') == 'use_first' else 'designer'
         current.update(asset_ids=list(dict.fromkeys([job['asset_id'], *images])), cover_origin=origin, designer_required=True,
-                       designer_background_job=job['id'], designer_applied_title=draft['title'], cover_error='', visual_required=False if template_only else current.get('visual_required', False))
+                       designer_background_job=job['id'], designer_applied_title=draft['title'], cover_error='', cover_technical=False, visual_required=False if template_only else current.get('visual_required', False))
         if current['asset_ids'] == [job['asset_id']] and job.get('rounds'):
             from .visual_review import remember_cover
             chosen = next(r for r in job['rounds'] if r['asset_id'] == job['asset_id'])

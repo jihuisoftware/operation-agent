@@ -162,7 +162,7 @@ def latest(store, kind, identity):
 def execute(store, job, upload):
     from . import designer_render as engine
     try:
-        engine.check_plugin()
+        job['designer_plugin'] = engine.check_plugin()
         if upload:
             job['background'] = store.add_asset(upload['name'], base64.b64decode(upload['data'], validate=True), True)
             if not job['background']:

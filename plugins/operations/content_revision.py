@@ -224,6 +224,11 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
     try:
         if repair and child.get('designer_required') and (visual_feedback or child.get('designer_applied_title') != child['title']):
             from .content_repair import redesign
+            if draft['quality'].get('preflight'):
+                from .content import check_content
+                checked = check_content(store, policy, day, version, child, sources)
+                if checked.get('pass') is not True or checked.get('issues'):
+                    raise ValueError('修订仍未通过正文预检，保留原稿，不生成封面')
             feedback = visual_feedback or {'reason': '正文修订后，请根据新标题和正文重做封面'}
             child = redesign(store, draft, child, version, {**feedback, 'text_issues': draft['quality'].get('issues', [])})
             guard(store, policy, version, draft)
