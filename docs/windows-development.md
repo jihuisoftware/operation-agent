@@ -1,8 +1,8 @@
 # Windows x64 开发与测试包
 
-当前状态：已恢复 Windows x64 的源码准入、MSIX 构建与辅助验收入口，**尚未完成 Windows 原生构建、安装、签名及升级验收**。macOS 原有流程保留。恢复范围及未完成条件见[恢复计划](windows-desktop-recovery-plan.md)。
+Windows x64 已提供[轻量预览版安装向导](../README.md#下载与试用)。本轮已在 Windows 上构建 EXE 和 MSIX，检查了解包应用的窗口和独立后台启动。**公开的 EXE 未签名，安装、卸载、升级和真实平台操作仍需进一步验收。** 详情见[恢复计划](windows-desktop-recovery-plan.md)和[公开预览说明](windows-preview.md)。
 
-按本轮确认，暂沿用仓库已有产品身份、MSIX Publisher 和更新配置；没有自动上传产物或更新正式渠道。正式对外分发前，再确认发行身份与签名凭据是否属于本项目。
+Windows 预览版通过 GitHub Releases 手动下载，未接入正式更新渠道。MSIX 保留为测试产物。正式发行前需确认产品身份、MSIX Publisher 和签名凭据。
 
 ## 开发运行
 
