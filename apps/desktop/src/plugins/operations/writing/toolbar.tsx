@@ -1,14 +1,52 @@
-import { Button, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, type PluginContext, Tip } from '@hermes/plugin-sdk'
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconBold,
+  IconCode,
+  IconHighlight,
+  IconItalic,
+  IconLink,
+  IconList,
+  IconListNumbers,
+  IconPhoto,
+  IconQuote,
+  IconTable,
+  IconUnderline
+} from '@tabler/icons-react'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import { useState } from 'react'
 
 import { uploadImages, validLink } from './media'
 
-interface Props { editor: Editor; ctx: PluginContext }
+const icons: Record<string, typeof IconBold> = {
+  bold: IconBold,
+  italic: IconItalic,
+  underline: IconUnderline,
+  highlight: IconHighlight,
+  bulletList: IconList,
+  orderedList: IconListNumbers,
+  blockquote: IconQuote,
+  codeBlock: IconCode
+}
+
+interface Props {
+  editor: Editor
+  ctx: PluginContext
+}
 
 export function Toolbar({ editor, ctx }: Props) {
-  useEditorState({ editor, selector: ({ editor: current }) => current.state })
+  const formatting = useEditorState({
+    editor,
+    selector: ({ editor: current }) => ({
+      marks: Object.keys(icons).filter(name => current.isActive(name)),
+      heading: [1, 2, 3].find(level => current.isActive('heading', {level})) ?? 0,
+      table: current.isActive('table'),
+      undo: current.can().undo(),
+      redo: current.can().redo()
+    })
+  })
 
   const [link, setLink] = useState(''),
     [showLink, setShowLink] = useState(false)
@@ -27,7 +65,10 @@ export function Toolbar({ editor, ctx }: Props) {
   return (
     <div
       aria-label="正文格式"
-      className="sticky top-0 z-10 flex flex-wrap gap-1 border-b bg-background p-2"
+      className="sticky top-0 z-10 flex flex-wrap items-center gap-1 border-b border-(--ui-stroke-tertiary) bg-background px-4 py-2"
+      onMouseDown={event => {
+        if ((event.target as HTMLElement).closest('button')) {event.preventDefault()}
+      }}
       role="toolbar"
     >
       <select
@@ -42,7 +83,7 @@ export function Toolbar({ editor, ctx }: Props) {
             editor.chain().focus().setParagraph().run()
           }
         }}
-        value={[1, 2, 3].find(level => editor.isActive('heading', { level })) || 0}
+        value={formatting.heading}
       >
         <option value={0}>正文</option>
         {[1, 2, 3].map(n => (
@@ -51,23 +92,46 @@ export function Toolbar({ editor, ctx }: Props) {
           </option>
         ))}
       </select>
-      {actions.map(([title, name, action]) => (
-        <Button aria-pressed={editor.isActive(name)} key={name} onClick={action} size="sm" variant="ghost">
-          {title}
+      {actions.map(([title, name, action]) => {
+        const Icon = icons[name]
+        const active = formatting.marks.includes(name)
+        return (
+          <Tip key={name} label={title} placement="toolbar">
+            <Button
+              aria-label={title}
+              aria-pressed={active}
+              onClick={action}
+              size="icon-sm"
+              variant={active ? 'secondary' : 'ghost'}
+            >
+              <Icon aria-hidden size={16} />
+            </Button>
+          </Tip>
+        )
+      })}
+      <Tip label="链接" placement="toolbar">
+        <Button
+          aria-expanded={showLink}
+          aria-label="链接"
+          onClick={() => setShowLink(!showLink)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconLink aria-hidden size={16} />
         </Button>
-      ))}
-      <Button onClick={() => setShowLink(!showLink)} size="sm" variant="ghost">
-        链接
-      </Button>
-      <Button
-        disabled={editor.isActive('table')}
-        onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-        size="sm"
-        variant="ghost"
-      >
-        表格
-      </Button>
-      {editor.isActive('table') && (
+      </Tip>
+      <Tip label="插入表格" placement="toolbar">
+        <Button
+          aria-label="表格"
+          disabled={formatting.table}
+          onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconTable aria-hidden size={16} />
+        </Button>
+      </Tip>
+      {formatting.table && (
         <>
           <Button onClick={() => editor.chain().focus().addRowAfter().run()} size="sm" variant="ghost">
             加行
@@ -80,7 +144,8 @@ export function Toolbar({ editor, ctx }: Props) {
           </Button>
         </>
       )}
-      <label className="cursor-pointer p-1 text-sm">
+      <label className="flex cursor-pointer items-center gap-1 rounded p-1 text-xs hover:bg-muted focus-within:ring-2 focus-within:ring-primary">
+        <IconPhoto aria-hidden size={16} />
         插图
         <input
           accept="image/png,image/jpeg,image/webp"
@@ -94,27 +159,33 @@ export function Toolbar({ editor, ctx }: Props) {
           type="file"
         />
       </label>
-      <Button
-        disabled={!editor.can().undo()}
-        onClick={() => editor.chain().focus().undo().run()}
-        size="sm"
-        variant="ghost"
-      >
-        撤销
-      </Button>
-      <Button
-        disabled={!editor.can().redo()}
-        onClick={() => editor.chain().focus().redo().run()}
-        size="sm"
-        variant="ghost"
-      >
-        重做
-      </Button>
+      <Tip label="撤销" placement="toolbar">
+        <Button
+          aria-label="撤销"
+          disabled={!formatting.undo}
+          onClick={() => editor.chain().focus().undo().run()}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconArrowBackUp aria-hidden size={16} />
+        </Button>
+      </Tip>
+      <Tip label="重做" placement="toolbar">
+        <Button
+          aria-label="重做"
+          disabled={!formatting.redo}
+          onClick={() => editor.chain().focus().redo().run()}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconArrowForwardUp aria-hidden size={16} />
+        </Button>
+      </Tip>
       {showLink && (
-        <div className="flex w-full gap-2">
+        <div className="flex w-full flex-wrap gap-2">
           <input
             aria-label="链接地址"
-            className="flex-1 border bg-background p-2"
+            className="min-w-0 flex-1 basis-40 border bg-background p-2"
             onChange={event => setLink(event.target.value)}
             placeholder="https://"
             value={link}

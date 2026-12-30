@@ -227,7 +227,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
 
   return (
     <main className="flex min-h-full flex-col" ref={container}>
-      <header className="flex flex-wrap items-center gap-2 border-b p-3">
+      <header className="flex flex-wrap items-center gap-2 border-b border-(--ui-stroke-tertiary) p-3">
         {back !== null && <Button
           onClick={() =>
             void act(async () => {
@@ -239,9 +239,23 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
         >
           返回内容
         </Button>}
-        <span className="mr-auto text-sm" role="status">
+        <span className="mr-auto text-xs text-muted-foreground" role="status">
           {state.status}
         </span>
+        {canSave && (editing || state.draft.revision > 0) && (
+        <Button
+          disabled={busy}
+          onClick={() => void act(async () => {
+            const copy = await controller.copy()
+            draftListRevision.set(draftListRevision.get() + 1)
+            host.navigate(writingPath(`draft=${copy.id}`))
+          })}
+          size="sm"
+          variant="ghost"
+        >
+          另存副本
+        </Button>
+        )}
         <Button disabled={busy || state.conflict || !canSave} onClick={() => void act(controller.save)} variant="outline">
           保存草稿 ⌘S
         </Button>
@@ -270,19 +284,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
           {error || state.error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2 px-4 py-2">
-        <Button
-          disabled={busy || !canSave || (!state.draft.revision && !editing)}
-          onClick={() => void act(async () => {
-            const copy = await controller.copy()
-            draftListRevision.set(draftListRevision.get() + 1)
-            host.navigate(writingPath(`draft=${copy.id}`))
-          })}
-          size="sm"
-          variant="ghost"
-        >
-          另存副本
-        </Button>
+      <div className="flex flex-wrap gap-2 px-4 py-2 empty:hidden">
         {state.conflict && (
           <Button
             disabled={busy}
