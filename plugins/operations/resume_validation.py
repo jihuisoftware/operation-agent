@@ -1,11 +1,20 @@
 """Previously generated artifacts remain reusable only while their evidence and permissions hold."""
-from .execution_pause import identity
+from .execution_pause import account_key, identity
+
+
+def require_link(store, pause, db=None):
+    if pause["account_link"] != account_key(store, db) or (
+        store.workspace and store.scope["account"] != pause["account_link"]
+    ):
+        raise ValueError("账号关联已变化，不能继续旧批次")
 
 
 def check(store, pause):
     from .content import validate_content
     from .industry import check_public_context
     from .organization import material_id
+    # Do not resolve the next account's topic or creative preferences after a probe.
+    require_link(store, pause)
     policy = store.policy()[1]
     store.resume_artifacts = dict(pause.get('artifacts') or {})
     if store.resume_artifacts.get('analytics_report_id'):

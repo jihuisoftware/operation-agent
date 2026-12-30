@@ -63,7 +63,14 @@ def analysis(context, sources):
 
 
 def selected_topic(value):
-    return fields(value, ('title', 'reason', 'source_ids', 'origin')) if value else None
+    if not value:
+        return None
+    result = fields(value, ('title', 'reason', 'source_ids', 'origin'))
+    if card := value.get('creative_brief'):
+        result.pop('reason', None)
+        result['creative_brief'] = fields(card, ('mode', 'scene', 'intent', 'focus', 'need', 'technique', 'rhythm', 'image_role', 'avoid',
+                                                'primary_id', 'facts', 'observation', 'asset_id', 'limit', 'route'))
+    return result
 
 
 def tasks(rows):

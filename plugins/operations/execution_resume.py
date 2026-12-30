@@ -15,11 +15,8 @@ def validate(store, data, body, db):
         raise ValueError('暂停状态已变化，请刷新执行记录')
     if data['version'] != version or data['day'] != local_day(policy):
         raise ValueError('日期或规则已变化，请发起新批次；不会重新执行旧批次')
-    linked = account_key(store, db)
-    if store.workspace:
-        linked = db.execute('SELECT account FROM directory.businesses WHERE id=?', (store.scope['business_id'],)).fetchone()[0]
-    if data['account_link'] != linked:
-        raise ValueError('账号关联已变化，不能继续旧批次')
+    from .resume_validation import require_link
+    require_link(store, data, db)
     if not policy['enabled'] or policy['paused']:
         raise ValueError('请先解除计划暂停')
     from .action_admission import check_resume

@@ -11,6 +11,8 @@ from . import asset_consent, publication_sources
 def fingerprint(content):
     keys = ('title', 'body', 'asset_ids', 'source_ids', 'organization_ids', 'analysis_context')
     value = {key: content.get(key) for key in keys}
+    if card := (content.get("selected_topic") or {}).get("creative_brief"):
+        value["creative_revision"] = card["revision"]
     value.update({key: content[key] for key in ('editor_document', 'editor_document_version', 'authorship', 'edit_revision') if key in content})
     return hashlib.sha256(encoded(value).encode()).hexdigest()
 
@@ -82,6 +84,8 @@ def review(store, identity, body, *, automatic=None, preview_at=None, from_card=
         require_current(db, identity)
         if fingerprint(current) != body['content_revision']:
             raise ValueError('稿件已变化，请重新审核')
+        from .creative_cards import check_release
+        check_release(store, db, policy, current)
         from .draft_feedback import require_review
         require_review(db, identity, body, automatic)
         if current.get('kanban_target'):

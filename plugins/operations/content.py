@@ -6,7 +6,7 @@ from .review_quality import generate
 from .policy import now_iso
 from .organization import production_evidence
 from .outcomes import StageSkipped
-from . import model_inputs as inputs, writing_preferences
+from . import creative_cards, creative_writing, model_inputs as inputs, writing_preferences
 from .store import encoded
 from .planning.session import PlanningSession, PlanningTools
 
@@ -54,6 +54,8 @@ def check_content(store, policy, day, version, content, sources):
         '不能把未提供的原文当作已经核对或断言原文没有相关内容，证据不足时指出具体需补证的句子。')
     from .review_scores import instruction as score_instruction
     instruction += score_instruction('text')
+    if creative_writing.card_of(content):
+        instruction += creative_writing.REVIEW
     if any(asset.get('cover_spec') for asset in assets):
         instruction += 'cover_spec是实际绘制的封面文案，也应核对是否含有无依据的数字、承诺或实测说法；不评价图片视觉质量。'
     if any(asset.get('visual_page') for asset in assets):
@@ -84,7 +86,11 @@ def check_content(store, policy, day, version, content, sources):
     data['objectives']=context(store,day)
     instruction+='对照相似段落指出重复结论与不同读者场景的改写方向。系列背景相同不能单独判为重复。逐条核对价格限定、日期、时效和承诺依据，一次列全所有须修改的问题。'
     from .model_fingerprint import fingerprint as route_digest
-    signature = hashlib.sha256(encoded({'model':route_digest('text'),'instruction': instruction, 'data': data, 'version': version}).encode()).hexdigest()
+    lineage = {'model':route_digest('text'),'instruction': instruction, 'data': data, 'version': version}
+    if card := creative_writing.card_of(content):
+        from .creative_claims import VERSION
+        lineage["creative_revision"] = (card["revision"], VERSION)
+    signature = hashlib.sha256(encoded(lineage).encode()).hexdigest()
     cached = next((row for row in store.objects('check', day) if row.get('input_signature') == signature and row['result'].get('pass') is True), None)
     from .review_policy import get as review_settings
     from .review_scores import score
@@ -104,6 +110,7 @@ def check_content(store, policy, day, version, content, sources):
 
     result = checked(store, policy, day, 'content_check', request, review_result,
                      allow_retry=not (content.get('automatic_review') or {}).get('retry_pending'))
+    creative_writing.review(content, result, sources)
     issues = result.get('issues', [])
     result.update(scope="text_and_asset_metadata", visual_review="not_performed")
     if visual:
@@ -140,17 +147,27 @@ def _produce_content(store, policy, day, version, session):
     if not sources:
         raise StageSkipped("缺少可追溯来源，暂不生成内容")
     source_evidence = evidence
+    strategy = creative_cards.require(store, policy, topic, evidence)
+    card = (topic or {}).get("creative_brief")
     evidence = inputs.evidence(evidence, topic.get('source_ids', []) if topic else ())
     included = {row['id'] for row in evidence}
     sources = [row for row in sources if row['id'] in included]
-    assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
+    approved_assets = [a for a in store.objects("asset") if a.get("authorized") and not a.get("revoked")]
+    assets = approved_assets
     from .content_recovery import fingerprint, pending
     subject = getattr(store, 'plan_instruction', '') or (topic or {}).get('title') or policy['topic']
     from .training import application
     from .writing_style import AUTO, choose
     skill, references, scores, training = writing_preferences.formal_inputs(store, policy, subject)
+    excluded = []
+    if strategy:
+        skill, excluded = creative_writing.style_inputs(skill, references, training, strategy, card)
+        evidence = creative_writing.inspiration(evidence, card)
+        assets = [asset for asset in assets if asset["id"] == card["asset_id"]]
+        scores = [score for score in scores if score.get("场景") == card["scene"]]
     guidance = writing_preferences.instructions(skill)
-    application.apply(guidance, training, AUTO if skill.get('automatic_scene') else skill['scene'])
+    if not strategy:
+        application.apply(guidance, training, AUTO if skill.get('automatic_scene') else skill['scene'])
     if guidance.get('automatic_scene'):
         # Select the two excerpts after planning, when the actual genre is known.
         guidance.pop('examples', None)
@@ -162,7 +179,10 @@ def _produce_content(store, policy, day, version, session):
     from . import content_writer
     from .automatic_review import finish_production
     from .operator_evidence import grounded_input
-    data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
+    data = grounded_input(store, policy, day, data, sources=creative_writing.inspiration(sources, card), platform='xiaohongshu')
+    if card:
+        data["creative_revision"] = card["revision"]
+        data["creative_instruction"] = creative_writing.directions(card)
     from .model_fingerprint import fingerprint as route_digest
     from .operator_memory import identity as style_id
     base = fingerprint({**data, 'writing_scope': skill['scope'], 'reference_set': style_id(references, training),
@@ -171,7 +191,7 @@ def _produce_content(store, policy, day, version, session):
     draft = pending(store, day, signature)
     mode = getattr(store, 'draft_mode', 'reuse')
     if draft:
-        validate_content(draft, sources, assets)
+        validate_content(draft, sources, approved_assets)
         store.event('content_reused', {'content_id': draft['id'], 'source_ids': draft['source_ids'], 'revision_index': draft.get('revision_index', 0)})
         store.progress('复用已保存图文，继续尚未完成的检查或修订', {'content_id': draft['id']})
         return {**finish_production(store, policy, day, version, draft, sources, session), 'writing_state': 'reused', 'draft_mode': mode}
@@ -183,6 +203,9 @@ def _produce_content(store, policy, day, version, session):
     content, writing_state, outline_id = content_writer.write(
         store, policy, day, version, analysis, data, sources, signature, prior, session, references, training)
     report = content.pop('training_application')
+    if card:
+        report["excluded"] = excluded
+        creative_writing.bind(content, card)
     from .editorial import overlap
     content["overlap_notes"]=overlap(content["body"],data.get("recent_content",[]))
     scene = content.pop('writing_scene', None)
@@ -193,12 +216,14 @@ def _produce_content(store, policy, day, version, session):
     if report["rules"]:
         skill["training_rules"] = report["rules"]
     # Keep the frozen style, not text copied from another work.
-    content["writing_skill"] = {k: v for k, v in skill.items() if k not in ('examples', 'automatic_scene')}
+    content["writing_skill"] = {k: v for k, v in skill.items() if k not in (
+        'examples', 'automatic_scene', 'training_feedback', 'confirmed_background', 'edit_pairs', 'persona', '不要使用的表达')}
     content["analysis_context"] = analysis
     content["selected_topic"] = topic
     if production_topic(store, policy, day) != topic:
         raise StageSkipped('写稿期间选题已变化，请按当前选题重新生成')
     current_sources, current_evidence = production_evidence(store, policy, day, preferred)
+    creative_cards.require(store, policy, topic, current_evidence)
     current_ids = {row['id']: row['organization_id'] for row in current_evidence}
     if any(current_ids.get(row['id']) != row['organization_id'] for row in evidence if row['id'] in content['source_ids']):
         raise StageSkipped('写稿期间引用资料已变化，请按最新资料重新生成')
@@ -207,6 +232,8 @@ def _produce_content(store, policy, day, version, session):
     content['designer_required'] = True
     if content['asset_ids']:
         content['cover_origin'] = 'article_image'
+    if card and card["asset_id"]:
+        content.update(cover_origin="user_selected", designer_required=False)
     cited = [row for row in source_evidence if row['id'] in content['source_ids']]
     content['organization_ids'] = [row['organization_id'] for row in cited]
     content['organized_evidence'] = cited

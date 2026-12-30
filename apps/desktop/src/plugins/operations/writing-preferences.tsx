@@ -19,6 +19,7 @@ import {
 import { useState } from 'react'
 
 import { ScoreOverview } from './article-score'
+import { CreativeSettings } from './creative-settings'
 import { PlatformAppIcon } from './platform-app-icon'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
 import { ReferenceWorks } from './writing-references'
@@ -340,7 +341,7 @@ function StyleHeader({ model }: { model: Model }) {
       <span className="ml-auto text-xs text-muted-foreground">
         {dirty ? '未保存' : data.inherited ? '沿用账号默认' : data.revision ? 'V' + data.revision : '初始偏好'}
       </span>
-      {data.can_share && (
+      {data.can_share && !model.creationDirty && (
         <details className="relative text-xs">
           <summary className="cursor-pointer">账号默认</summary>
           <div className="absolute right-0 z-10 mt-2 w-56 space-y-2 rounded-lg bg-popover p-3 shadow-nous">
@@ -363,7 +364,7 @@ function StyleHeader({ model }: { model: Model }) {
           </div>
         </details>
       )}
-      <History key={data.stamp} model={model} />
+      {!model.creationDirty && <History key={data.stamp} model={model} />}
     </header>
   )
 }
@@ -388,6 +389,8 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
   return (
     <section aria-label="创作偏好" className="@container mx-5 my-5 rounded-xl border border-foreground/10 bg-card">
       <StyleHeader model={model} />
+      {data.creation && data.platform === 'xiaohongshu' &&
+        <CreativeSettings initial={data.creation} key={data.stamp} model={model} />}
       {error && (
         <p className="px-5 pt-3 text-sm text-destructive" role="alert">
           {error}{' '}
@@ -398,7 +401,7 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
       )}
       <fieldset
         className="grid min-w-0 gap-6 p-5 @2xl:grid-cols-[minmax(0,1.55fr)_minmax(15rem,1fr)]"
-        disabled={!!busy || !data.active}
+        disabled={!!busy || !data.active || model.creationDirty}
       >
         <Choices model={model} />
         <div className="min-w-0 space-y-5">
@@ -408,14 +411,14 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
       </fieldset>
       <footer className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-b-xl border-t border-foreground/10 bg-card px-5 py-3">
         <span className="mr-auto text-xs text-muted-foreground basis-full @md:basis-auto" role="status">
-          {!data.active ? '当前业务只读' : notice || '推荐和试写使用模型额度'}
+          {!data.active ? '当前业务只读' : model.creationDirty ? '请先保存或还原创作策略' : notice || '推荐和试写使用模型额度'}
         </span>
         {dirty && (
           <Button disabled={!!busy} onClick={() => model.edit(data.values)} variant="ghost">
             撤销修改
           </Button>
         )}
-        <Button disabled={!!busy || !data.active} onClick={() => void model.run('suggest')} variant="outline">
+        <Button disabled={!!busy || !data.active || model.creationDirty} onClick={() => void model.run('suggest')} variant="outline">
           <Codicon name="sparkle" />
           {busy === 'suggest' ? '推荐中…' : 'AI 推荐'}
         </Button>

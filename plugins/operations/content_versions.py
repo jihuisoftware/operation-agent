@@ -44,6 +44,8 @@ def proposed(store, parent, body, policy, version, *, design_cover=True):
         value['cover_origin'] = 'generated_typography' if cover.get('generated_typography') else 'designer' if cover.get('designer_cover') else 'user_selected'
     if parent.get('editor_document') and value['body'] == parent['body']:
         value.update(editor_document=parent['editor_document'], editor_document_version=parent['editor_document_version'])
+    if (parent.get('selected_topic') or {}).get('creative_brief'):
+        value["require_operator_release"] = True
     for key in ('analysis_context', 'selected_topic'):
         if key in parent and key not in value:
             value[key] = parent[key]

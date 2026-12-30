@@ -157,13 +157,15 @@ def generate(store, body):
                 from .training.materials import writing_examples
                 refs = writing_style.examples(db, current, rows) + writing_examples(db, current, policy, platform)
                 scores = article_scores.evidence(current, rows, values['scene'], seed.strip() or policy['topic'])
-            if scores:
-                data['article_scores'] = scores
-                instruction += article_scores.GUIDE
             skill = writing_style.compose({**current, 'values': values}, platform, seed.strip() or policy['topic'], refs)
             from .training.memory import inject
             with store.connection() as db:
                 inject(db, skill)
+            from .creative_writing import preview
+            skill, scores = preview(current, skill, refs, scores)
+            if scores:
+                data['article_scores'] = scores
+                instruction += article_scores.GUIDE
             data['writing_skill'] = prefs.instructions(skill)
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')

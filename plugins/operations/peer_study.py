@@ -71,6 +71,8 @@ def _authorize(store, version, day):
 
 
 def _sample(store, policy, target, request, access):
+    from .peer_visual import consent
+    images = consent(store, policy)
     response = embedded(store, policy, target, **access, **search_payload(request))
     samples = ranked_samples(request, response)
     result, fingerprints = [], set()
@@ -87,7 +89,7 @@ def _sample(store, policy, target, request, access):
         attempts += 1
         try:
             saved = read_note(store, policy, target, link, search_page(request), **access,
-                              origin={"type": "peer_study"}, discovery=response.get("_collection"))
+                              origin={"type": "peer_study"}, discovery=response.get("_collection"), study_images=images)
         except NoteUnavailable:
             continue
         with store.connection() as db:
@@ -99,7 +101,7 @@ def _sample(store, policy, target, request, access):
         if requires_repair(source) or len(source["text"]) > 6000 or fingerprint in fingerprints:
             continue
         fingerprints.add(fingerprint)
-        result.append((source, key, likes))
+        result.append(({**source, "peer_images": saved.get("peer_images", []), "image_consent": images}, key, likes))
     return result
 
 
@@ -109,35 +111,53 @@ def _advice(row):
 
 
 def _study(store, policy, day, version, samples):
+    from .creative_cards import RESEARCH, research_card
+    from .creative_profile import read
+    from .peer_visual import study
+    strategy = read(store, policy)
+    structured = strategy and strategy["mode"] == "peer"
     sources = [s for s, _, _ in samples]
     plan = SourcePlan(store, policy, version, sources)
     with store.connection() as db:
         db.execute("BEGIN")
         plan.begin(db)
+
+    def authorize():
+        _authorize(store, version, day)
+        with store.connection() as db:
+            db.execute("BEGIN")
+            plan.validate(db)
+
+    visual = study(store, policy, day, samples, authorize) if structured else {}
+    authorize()
     data = request_data(policy, sources, task="peer_study")
     data.update(goal=policy["goal"], audience=policy["audience"])
     for item, (_, _, likes) in zip(data["sources"], samples):
         item["likes"] = likes
+        if item["id"] in visual:
+            item["visual_observations"] = visual[item["id"]]
     store.progress(f"正在比较 {len(samples)} 篇作品的标题、开头与原创角度")
-    answer = model.generate(store, policy, day, INSTRUCTION, data)
+    answer = model.generate(store, policy, day, INSTRUCTION + RESEARCH if structured else INSTRUCTION, data)
     rows, _ = normalize(answer, sources)
     if not rows:
         raise ValueError("运营研究未返回可核对的作品分析，请重试")
-    suggestions = {row["source_id"]: _advice(row) for row in response_rows(answer)
+    suggestions = {row["source_id"]: row for row in response_rows(answer)
                    if isinstance(row, dict) and isinstance(row.get("source_id"), str)}
     _authorize(store, version, day)
     organization.save_rows(store, policy, day, version, sources, rows, plan=plan)
     useful = {r["source_id"] for r in rows if r["relevant"]}
     count = 0
     for source, key, likes in samples:
-        advice = suggestions.get(source["id"], {})
+        suggestion = suggestions.get(source["id"], {})
+        advice = _advice(suggestion)
         if source["id"] not in useful or len(advice) != 2:
             continue
         with store.connection() as db:
             if not organization.usable_for_writing(db, store, policy, {"id": source["id"], "organization_id": key}):
                 continue
         store.put("peer_insight", {"day": day, "scope_topic": policy["topic"], "source_id": source["id"],
-                  "organization_id": key, "likes": likes, "observed_at": now_iso(), **advice},
+                  "organization_id": key, "likes": likes, "observed_at": now_iso(),
+                  **({"card": research_card(suggestion, source, visual.get(source["id"]))} if structured else {}), **advice},
                   organization_plan=plan)
         count += 1
     return count
@@ -174,7 +194,7 @@ def insights(store, policy, day=None):
     for item in store.objects("peer_insight", day):
         if item["scope_topic"] != policy["topic"] or item.get("debug_id") not in (None, debug):
             continue
-        result.setdefault(item["organization_id"], {key: item[key] for key in ("source_id", "day", "likes", "technique", "angle")})
+        result.setdefault(item["organization_id"], {key: item[key] for key in ("source_id", "day", "likes", "technique", "angle", "card") if key in item})
     return result
 
 

@@ -22,6 +22,12 @@ def guard(store, policy, version, draft):
     if store.policy() != (version, policy):
         raise ValueError('修订或检查期间规则已变化，草稿已保留')
     check_public_context(store, draft, policy, draft['day'])
+    if (draft.get("selected_topic") or {}).get("creative_brief"):
+        from .creative_cards import require
+        from .organization import production_evidence
+        topic = draft["selected_topic"]
+        _, evidence = production_evidence(store, policy, draft["day"], topic["source_ids"])
+        require(store, policy, topic, evidence)
     with store.connection() as db:
         released = db.execute("SELECT 1 FROM objects WHERE kind='content_release' AND json_extract(data,'$.content_id')=? AND json_extract(data,'$.state')!='cancelled'", (draft['id'],)).fetchone()
         acted = db.execute("SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?", (draft['id'],)).fetchone()
@@ -151,6 +157,7 @@ def revision_assets(store, draft):
 
 
 def revision_input(store, policy, day, draft, sources, attempt, assets, visual_feedback=None):
+    from .creative_writing import inspiration, card_of
     from .content import public_history
     from .content_evidence import review_sources
     from .writing_preferences import instructions
@@ -160,7 +167,7 @@ def revision_input(store, policy, day, draft, sources, attempt, assets, visual_f
         'task': 'revise_content', 'revision': attempt['revision'], 'policy': inputs.policy(policy),
         'writing_skill': instructions(draft.get('writing_skill')),
         'draft': inputs.fields(draft, ('title', 'body', 'source_ids', 'asset_ids')),
-        'review': draft['quality'], 'sources': review_sources(draft, sources), 'assets': inputs.assets(assets),
+        'review': draft['quality'], 'sources': inspiration(review_sources(draft, sources), card_of(draft)), 'assets': inputs.assets(assets),
         **({'visual_feedback': visual_feedback} if visual_feedback else {}),
         'cover': draft.get('cover'), 'selected_topic': inputs.selected_topic(draft.get('selected_topic')),
         'history': inputs.history(public_history(store, policy, day))})
@@ -203,8 +210,10 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
         finish(store, attempt, state='failed', error=str(exc))
         raise
     proposed = {**inputs.fields(generated, ('title', 'body', 'source_ids')), 'asset_ids': draft.get('asset_ids', [])}
+    from .creative_writing import bind, card_of
     try:
         validate_content(proposed, sources, assets)
+        bind(proposed, card_of(draft))
     except (ValueError, TypeError) as exc:
         finish(store, attempt, state='failed', error=str(exc))
         return None, '修订结果格式或引用无效，原草稿已保留：' + str(exc)

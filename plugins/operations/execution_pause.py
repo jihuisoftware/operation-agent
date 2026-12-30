@@ -144,12 +144,13 @@ def save(store, db, key, result, payload=None):
     policy = json.loads(settings['data'])
     run_id = payload.get('run_id') or store.current_run_id
     run = db.execute('SELECT * FROM runs WHERE id=?', (run_id,)).fetchone()
+    link = store.scope["account"] if store.workspace else "local"
     account = payload.get('account_id') or policy['account_id']
     if not account and store.workspace:
-        account = db.execute('SELECT identity FROM directory.accounts WHERE id=?', (account_key(store, db),)).fetchone()[0]
+        account = db.execute('SELECT identity FROM directory.accounts WHERE id=?', (link,)).fetchone()[0]
     data = {**(prior or {}), 'id': key, 'state': 'paused', 'revision': (prior or {}).get('revision', 0) + 1,
             'attempt': (prior or {}).get('attempt', 0), 'version': run['version'] if run else settings['version'],
-            'day': run['day'] if run else local_day(policy), 'account_link': account_key(store, db), 'account_id': account,
+            'day': run['day'] if run else local_day(policy), 'account_link': link, 'account_id': account,
             'run_id': run_id, 'stage': run['stage'] if run else None, 'slot': run['slot'] if run else None,
             'error_code': result['error_code'], 'error': result['error'], 'paused_at': now_iso(),
             **({'cause_at': result['cause_at']} if 'cause_at' in result else {})}
@@ -161,7 +162,9 @@ def save(store, db, key, result, payload=None):
              else payload.get('manual_run_id') or store.manual_run_id)
     if batch:
         data['manual_run_id'] = batch
-    data['artifacts'] = capture(store, db, data['day'], policy, (prior or {}).get('artifacts'), batch=batch)
+    # A late rejection belongs to the original batch even if its business has been relinked.
+    if link == account_key(store, db):
+        data['artifacts'] = capture(store, db, data['day'], policy, (prior or {}).get('artifacts'), batch=batch)
     db.execute("INSERT OR REPLACE INTO objects VALUES (?,'execution_pause',?,?)", ('execution-pause:' + key, encoded(data), now_iso()))
     return data
 

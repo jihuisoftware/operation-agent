@@ -21,7 +21,7 @@ export function collectionScript(data: Record<string, unknown>, hybrid = false) 
     return `(${metricPage.toString()})(${JSON.stringify({ note_id: data.note_id, account_id: data.account_id, hybrid })})`
   }
 
-  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)},${hybrid},${data.peer === true},${JSON.stringify(data.account_id)})`
+  return `(${collectionPage.toString()})(${JSON.stringify(data.target)},${JSON.stringify(data.limit)},${hybrid},${data.peer === true},${JSON.stringify(data.account_id)},${data.studyImages === true})`
 }
 
 export function readInventory(execution: BrowserExecution, modules: Record<string, boolean>,
@@ -49,7 +49,8 @@ async function inspect(reader: WebReader, target: string, account: string, limit
   await navigate(target)
 
   return waitForRead(
-    () => read('collection', { target, account_id: account, limit, peer: execution.command.payload.readonly_inventory === 'xiaohongshu_peers' }),
+    () => read('collection', { target, account_id: account, limit, peer: execution.command.payload.readonly_inventory === 'xiaohongshu_peers',
+      studyImages: !search && Boolean(execution.command.payload.study_images) }),
     value => value.ready === true || Boolean(value.error), READINESS_MS, search, sleep, execution
   )
 }
@@ -121,7 +122,7 @@ export async function readCollection(payload: BrowserCommand['payload'], enabled
 }
 
 // Runs in the embedded document. Only the requested search cards or note body leave the page.
-export function collectionPage(target: string, limit: number, hybrid=false, peer=false, account?: string) {
+export function collectionPage(target: string, limit: number, hybrid=false, peer=false, account?: string, studyImages=false) {
   const here = new URL(location.href)
   const wanted = new URL(target)
   const noteId = (path: string) => path.match(/^\/(?:explore|search_result|discovery\/item)\/([a-f\d]{24})\/?$/i)?.[1]?.toLowerCase()
@@ -274,5 +275,23 @@ export function collectionPage(target: string, limit: number, hybrid=false, peer
   const text = readBody()
   const title = document.querySelector<HTMLElement>('#detail-title,.note-detail .title')?.innerText?.trim() || ''
 
-  return { ready: Boolean(text), title, text, url: here.origin + '/explore/' + noteId(here.pathname) }
+  const pictures = () => {
+    const urls = new Set<string>()
+    const root = document.querySelector('#noteContainer,.note-detail')
+    if (!root || root.querySelector('video')) { return [] }
+    const bound = root.getAttribute('data-note-id')
+    if (bound && bound !== noteId(here.pathname)) { return [] }
+    for (const image of root.querySelectorAll<HTMLImageElement>('.swiper-slide img, .media-container img.note-slider-img')) {
+      if (image.closest('aside,nav,.comments-container,.author,[hidden],[aria-hidden=true]')) { continue }
+      const link = image.currentSrc || image.src
+      if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.xhscdn\.com\/[a-zA-Z0-9_!/.-]{1,600}$/.test(link) && !link.includes('..')) {
+        urls.add(link)
+      }
+      if (urls.size === 2) { break }
+    }
+    return [...urls]
+  }
+
+  return { ready: Boolean(text), title, text, url: here.origin + '/explore/' + noteId(here.pathname),
+    ...(peer && studyImages ? { peer_images: pictures() } : {}) }
 }

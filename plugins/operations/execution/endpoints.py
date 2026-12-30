@@ -239,6 +239,12 @@ def _check_content(payload, result):
 
     if result.get("account_id") != payload["account_id"]:
         raise ValueError("读取结果的账号不匹配")
+    if "peer_images" in result:
+        from ..peer_visual import validate_urls
+        if not payload.get("study_images") or payload.get("operation") != "read" or result.get("state") == "unavailable":
+            raise ValueError("未授权读取研究图片")
+        validate_urls(result["peer_images"])
+        result = {key: value for key, value in result.items() if key != "peer_images"}
     if payload["operation"] == "search":
         request = SearchRequest(payload["keyword"], payload.get("limit", 1))
         fields = {"ready", "urls", "account_id", "observation"}

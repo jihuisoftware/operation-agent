@@ -142,7 +142,8 @@ def _inputs(store, policy, platform, text, *, formal):
         scores = article_scores.evidence(current, rows, current['values']['scene'], text)
         skill = style_rules.compose(current, platform, text, refs)
         if formal:
-            return skill, refs, scores, application.prepare(db, current, policy, platform)
+            active_strategy = current.get("creation", {}).get("mode", "legacy") != "legacy"
+            return skill, refs, scores, application.prepare(db, current, policy, platform, all_scenes=active_strategy)
         return memory.inject(db, skill), refs, scores, {}
 
 
@@ -185,7 +186,7 @@ def checked(store, db, platform, version, policy, body=None):
     from .session_authority import revision
     generation = revision(db, 'binding', store.scope['business_id']) if store.workspace else 0
     stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current.get('scores'), current['shared'], version,
-                     (store.scope or {}).get('run_epoch'), generation)
+                     (store.scope or {}).get('run_epoch'), generation, current.get('creation_version', 0))
     if website:
         _, binding_stamp = sites.target(store, db, platform)
         stamp = identity(stamp, binding_stamp)
@@ -195,6 +196,7 @@ def checked(store, db, platform, version, policy, body=None):
 
 
 def catalog(store, platform, article=None):
+    from .creative_profile import view
     from .writing_learning import suggestions
     version, policy = store.policy()
     with store.connection() as db:
@@ -209,7 +211,8 @@ def catalog(store, platform, article=None):
         account = account_identity(db, store.scope['account'], platform) if store.workspace else ''
         if not account and platform == 'xiaohongshu':
             account = policy.get('account_id', '')
-    return {'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits')} for row in articles.values()
+    return {**(view(current, policy) if platform == 'xiaohongshu' and not article else {}),
+            'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits')} for row in articles.values()
                          if not article or row['id'] == article],
             'scores': {key: {k: m[k] for k in ('score', 'tags', 'note')} for key, m in scores.items()
                        if not article or key == article},
@@ -268,10 +271,12 @@ def update(store, body):
         db.execute('BEGIN IMMEDIATE')
         current, _, _ = checked(store, db, platform, version, policy, body)
         values = current['values']
-        if action == 'feedback':
-            style_rules.rate(db, current, body)
-        elif action == 'score':
-            article_scores.save(db, current, body)
+        handlers = {'feedback': style_rules.rate, 'score': article_scores.save}
+        if action in handlers:
+            handlers[action](db, current, body)
+        elif action in ('creation', 'creative_reference', 'creative_edit'):
+            from .creative_profile import update as update_creation
+            update_creation(db, policy, current, body)
         elif action in ('share', 'unshare'):
             _share(db, current, action)
         else:

@@ -14,6 +14,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type PeerStudy, StudyChoice } from './creative-settings'
 import { useMaterialRemoval } from './material-removal'
 import { type DocumentCoverage, OrganizationCoverage } from './organization-coverage'
 import { ReferencePreview } from './source-image-preview'
@@ -35,7 +36,7 @@ interface Material {
   keywords: string[]
   created: string
   source_day: string
-  peer_study?: { day: string; likes: string; technique: string; angle: string }
+  peer_study?: PeerStudy
   text_truncated: boolean
   coverage?: DocumentCoverage
   images?: { id?: string; url: string; state: string }[]
@@ -323,6 +324,7 @@ function MaterialCard({ ctx, row, remove }: { ctx: PluginContext; row: Material;
                 <p className="text-xs text-muted-foreground">运营研究 · {row.peer_study.day} · {row.peer_study.likes ? row.peer_study.likes + ' 赞' : '点赞未显示'}</p>
                 <p><strong>写法观察</strong> {row.peer_study.technique}</p>
                 <p><strong>原创角度</strong> {row.peer_study.angle}</p>
+                <StudyChoice ctx={ctx} source={row.source_id} study={row.peer_study} />
               </div>
             )}
             {row.coverage && <OrganizationCoverage coverage={row.coverage} />}

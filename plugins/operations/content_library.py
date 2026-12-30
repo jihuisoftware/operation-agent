@@ -193,6 +193,9 @@ def detail(store, identity, *, publication=False):
         report = training_detail(store, db, policy, content)
         if report is not None:
             options["training_application"] = report
+        if card := (content.get("selected_topic") or {}).get("creative_brief"):
+            from .creative_cards import visible_record
+            visible_record(store, db, policy, content, card)
         if publication:
             from .publication_measurements import entry_key
             if key := entry_key(store, db, action, version):

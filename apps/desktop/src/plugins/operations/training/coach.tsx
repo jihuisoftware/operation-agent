@@ -1,6 +1,8 @@
 import { Button, Codicon, Textarea } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { PairForm } from '../creative-settings'
+
 import { findVersion, type Room, type Session, type Version } from './types'
 
 function Notes({ room, row, item }: { room: Room; row: Version; item: Session }) {
@@ -223,6 +225,19 @@ function Memories({ room }: { room: Room }) {
   )
 }
 
+function exampleEdit(item: Session, row: Version) {
+  const changed = row.kind === '手改' ? row : item.versions.find(v => v.id === row.review?.edit)
+  const original = changed && item.versions.find(v => v.id === changed.parent)
+  if (!original || !changed || changed.kind !== '手改') { return }
+  for (const key of ['body', 'title'] as const) {
+    const before = original[key].trim()
+    const after = changed[key].trim()
+    if (before && after && before !== after && before.length <= 160 && after.length <= 160) {
+      return { before, after }
+    }
+  }
+}
+
 export function Coach({ room, target }: { room: Room; target?: { item: Session; row: Version } }) {
   const { data, run, busy } = room
   const stats = data.stats
@@ -259,6 +274,9 @@ export function Coach({ room, target }: { room: Room; target?: { item: Session; 
           </details>
           {stats.problems.length > 0 && <p className="mt-2 text-xs">常见问题 · {stats.problems.join('，')}</p>}
         </section>
+        {data.creative_edits && !(target?.item.mode === '独立考试' && !target.row.review) &&
+          <PairForm initialScene={target?.item.scene} key={target?.row.id} pairs={data.creative_edits}
+            revision={target && exampleEdit(target.item, target.row)} save={entry => run('creative_edit', { ...entry })} />}
         <Memories room={room} />
         <section className="space-y-2">
           <h3 className="tr-label">记录保留时间</h3>

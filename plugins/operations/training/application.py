@@ -60,7 +60,7 @@ def _feedback(book, rules):
             sample = _sample(item, version) if review["score"] >= 4 else None
             notes = _comments(review)
             if notes or sample:
-                rows.append(dict(scene=scene, family=item["family"], at=review["at"], score=review["score"],
+                rows.append(dict(scene=scene, genre=item["scene"], family=item["family"], at=review["at"], score=review["score"],
                                  title=_safe(version["title"]) or "训练稿", notes=notes, sample=sample))
     return sorted(rows, key=lambda row: row["at"], reverse=True)
 
@@ -78,7 +78,7 @@ def _references(feedback, scene):
                 seen.add((family, field))
                 comments.extend(values)
         if comments and len(notes) < 4:
-            notes.append({"title": row["title"], "score": row["score"], "comments": comments[:4]})
+            notes.append({"title": row["title"], "scene": row["genre"], "score": row["score"], "comments": comments[:4]})
         if family not in samples:
             samples[family] = row["sample"]
     if notes:
@@ -104,7 +104,7 @@ def _for_scene(rules, feedback, scene):
     return result
 
 
-def prepare(db, current, policy, platform):
+def prepare(db, current, policy, platform, *, all_scenes=False):
     row = db.execute("SELECT data FROM objects WHERE kind='writing_training' AND id=?",
                      (memory.key(current["key"]),)).fetchone()
     if not row:
@@ -125,7 +125,7 @@ def prepare(db, current, policy, platform):
         rules = [rule for rule in rules if rule["state"] != "候选"]
     rules.sort(key=lambda rule: (rule["state"] not in ("明确要求", "已确认"), -rule.get("count", 0)))
     feedback = [] if book["paused"] else _feedback(book, rules)
-    scenes = (AUTO, *SCENES) if current["values"]["scene"] == AUTO else (current["values"]["scene"],)
+    scenes = (AUTO, *SCENES) if all_scenes or current["values"]["scene"] == AUTO else (current["values"]["scene"],)
     return {scene: plan for scene in scenes if (plan := _for_scene(rules, feedback, scene))}
 
 
@@ -143,7 +143,9 @@ def apply(skill, plans, scene, *, drafting=False):
 def receipt(skill):
     examples = [{key: example[key] for key in ("scene", "title", "score") if key in example}
                 for example in skill.get("examples", [])]
-    return {"rules": skill.get("training_rules", []), "candidates": skill.get("training_candidates", []),
+    return {**({"edits": skill["edit_pairs"]} if skill.get("edit_pairs") else {}),
+            **({"avoided": skill["不要使用的表达"]} if skill.get("不要使用的表达") else {}),
+            "rules": skill.get("training_rules", []), "candidates": skill.get("training_candidates", []),
             "feedback": skill.get("training_feedback", []), "examples": examples}
 
 

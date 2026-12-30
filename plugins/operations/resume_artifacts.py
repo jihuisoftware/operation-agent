@@ -16,9 +16,12 @@ def capture(store, db, day, policy, previous=None, *, batch=None):
                 continue
             result[field] = row['id']
             break
-    selected = db.execute("SELECT id,data FROM objects WHERE kind='topic_selection' AND json_extract(data,'$.day')=? "
-                          "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
-    result.setdefault('selected_topic_snapshot', {**json.loads(selected['data']), 'id': selected['id']} if selected else None)
+    from .topics import selection_snapshot
+    from .creative_profile import read
+    strategy = read(store, policy, db)
+    stamp = strategy["stamp"] if strategy else None
+    result.setdefault('creative_stamp', stamp)
+    result.setdefault('selected_topic_snapshot', selection_snapshot(db, policy, day, stamp))
     return result
 
 

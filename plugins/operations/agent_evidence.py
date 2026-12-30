@@ -69,7 +69,10 @@ def source_in(db, policy, item, *, debug_id=None):
 
 
 def _rows(access):
-    return access.data.get("evidence" if access.analytics else "sources", [])
+    rows = access.data.get("evidence" if access.analytics else "sources", [])
+    if access.role == "content":
+        return [row for row in rows if row.get("role") != "仅作灵感"]
+    return rows
 
 
 def _find(rows, identity):

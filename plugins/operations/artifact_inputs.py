@@ -46,13 +46,16 @@ def analysis(store, kind, policy, day):
 
 
 def topic(store, policy, day):
-    from .topics import candidates
+    from .topics import candidates, selection_snapshot
+    from .creative_profile import read
     if not captured(store, 'selected_topic_snapshot'):
         raise ValueError('原批次的选题快照缺失，请发起新批次')
     with store.connection() as db:
-        row = db.execute("SELECT id,data FROM objects WHERE kind='topic_selection' AND json_extract(data,'$.day')=? "
-                         "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC,rowid DESC LIMIT 1", (day, policy['topic'])).fetchone()
-    selected = {**json.loads(row['data']), 'id': row['id']} if row else None
+        strategy = read(store, policy, db)
+        stamp = strategy["stamp"] if strategy else None
+        if store.resume_artifacts.get("creative_stamp") != stamp:
+            raise ValueError("创作策略已变化，请发起新批次")
+        selected = selection_snapshot(db, policy, day, stamp)
     if encoded(selected) != encoded(store.resume_artifacts['selected_topic_snapshot']):
         raise ValueError('手动选题已变化，请发起新批次；不会用新选择替换原批次')
     brief = record(store, 'brief_id', 'brief')
@@ -61,4 +64,6 @@ def topic(store, policy, day):
             raise ValueError('原批次的选题日期、主题或规则已变化，请发起新批次')
         signatures = set(brief.get('result', {}).get('organization_ids', []))
         _sources(store, policy, {identity: signatures for identity in brief.get('source_ids', [])})
+    if brief and brief["result"].get("creative_stamp") != stamp:
+        raise ValueError("原批次创作卡已变化，请发起新批次")
     return {'brief_id': brief['id'] if brief else None, 'candidates': candidates(brief) if brief else [], 'selected': selected}, brief

@@ -1,5 +1,6 @@
 import type { PluginContext, PluginStorage } from '@hermes/plugin-sdk'
 
+import type { EditPair } from '../creative-settings'
 import type { DraftObservation } from '../draft-observation'
 import type { ScoreOption } from '../use-writing-preferences'
 
@@ -113,6 +114,7 @@ export interface Example {
   structure_only?: boolean
 }
 export interface Catalog {
+  creative_edits?: EditPair[]
   library?: Example[]
   website?: Website
   platform: string

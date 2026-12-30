@@ -221,7 +221,7 @@ function Workspace({
         setData({ ...next, signal })
         setImport('')
 
-        if (!['rule', 'retain', 'favorite', 'best'].includes(action)) {
+        if (!['rule', 'retain', 'favorite', 'best', 'creative_edit'].includes(action)) {
           pick(result.selected)
         }
       }

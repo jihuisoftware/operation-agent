@@ -18,7 +18,10 @@ def save_brief(store, day, result, sources, *, scope_topic=None, version=None):
     for fact in result.get("facts", []):
         if not isinstance(fact, dict) or not fact.get("source_ids") or not set(fact["source_ids"]) <= set(known):
             raise ValueError("信息结论缺少有效来源依据")
-    if result.get("publication_feedback") and "topics" in result:
+    if result.get("creative_stamp") and "topics" in result:
+        result = dict(result)
+        result["creative_topics"] = result.pop("topics")
+    elif result.get("publication_feedback") and "topics" in result:
         # Older clients cannot check withdrawal. Keep the immutable recommendations
         # outside their automatic selection path. User selections are independent.
         result = dict(result)
@@ -28,6 +31,8 @@ def save_brief(store, day, result, sources, *, scope_topic=None, version=None):
 
 
 def proposals(result):
+    if result.get("creative_stamp") and "creative_topics" in result:
+        return result["creative_topics"]
     if result.get("publication_feedback") and "feedback_topics" in result:
         return result["feedback_topics"]
     return result.get("topics", [])

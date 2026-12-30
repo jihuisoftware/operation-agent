@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AssetImage } from './asset-image'
 import { ContentReview } from './content-review'
 import { versionRequest } from './content-version-actions'
+import { CreativeRecord } from './creative-card'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
 import { PublicationMeasurements } from './publication-measurements'
@@ -40,8 +41,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
 
-      {data.training_application && <TrainingRecord report={data.training_application} />}
-      <ArticleLearning ctx={ctx} row={data.content} />
+      <WritingRecords ctx={ctx} data={data} />
       {data.content.cover_error ? <p role="status">待补封面 · {String(data.content.cover_error)}</p> : null}
       <details onToggle={event => setVisualOpen(event.currentTarget.open)}><summary className="cursor-pointer">杂志组图 · AI 主视觉与信息图</summary>
         {visualOpen && <ImageStudio apply={async job => {
@@ -60,6 +60,17 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       </details>}
     </>}
   </div>
+}
+
+function WritingRecords({ ctx, data }: { ctx: PluginContext; data: Detail }) {
+  const { content, training_application: report } = data
+  return <>
+    <CreativeRecord ctx={ctx} excluded={report?.excluded} previous={content.creative_previous}
+      quality={content.quality} release={content.release} topic={content.selected_topic}
+      unavailable={content.creative_unavailable} />
+    {report && <TrainingRecord report={report} />}
+    <ArticleLearning ctx={ctx} row={content} />
+  </>
 }
 
 function ArticleLearning({ ctx, row }: { ctx: PluginContext; row: RecordRow }) {

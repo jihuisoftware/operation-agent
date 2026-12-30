@@ -8,7 +8,7 @@ from .xhs_account import account_problem
 HOME = "https://www.xiaohongshu.com"
 _CONTEXT = {"account_id", "readonly_inventory", "operation", "business_id", "topic_id", "phone_revision", "web_revision",
             "account_slot", "run_epoch", "policy_version", "run_id", "manual_run_id", "step_id", "resume_key"}
-_FIELDS = {"search": {"keyword", "limit"}, "read": {"url", "fallback_url"}}
+_FIELDS = {"search": {"keyword", "limit"}, "read": {"url", "fallback_url", "study_images"}}
 
 
 def note_link(value):
@@ -77,6 +77,10 @@ def _validate(payload):
 def validate_binding(store, db, payload, policy, version):
     _validate(payload)
     peer = payload.get("readonly_inventory") == "xiaohongshu_peers"
+    if "study_images" in payload:
+        from ..peer_visual import consent
+        if not peer or not payload["study_images"] or payload["study_images"] != consent(store, policy, db):
+            raise ValueError("研究配图授权已变化")
     if peer and not db.execute(
         "SELECT 1 FROM runs WHERE id=? AND stage='peer_study' AND state='running' AND version=?",
         (payload.get("run_id"), version),

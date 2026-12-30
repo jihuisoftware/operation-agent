@@ -27,10 +27,24 @@ def pending(store, day, signature):
     return max(candidates, key=lambda row: (row.get('created', ''), row.get('revision_index', 0)), default=None)
 
 
+def _needs_review(draft):
+    from .content_revision import REVIEW_VERSION
+    from .creative_claims import VERSION
+    from .creative_writing import card_of
+
+    if draft.get("review_pending") or draft.get("review_version") != REVIEW_VERSION:
+        return True
+    card = card_of(draft)
+    if not card:
+        return False
+    check = (draft.get("quality") or {}).get("creative_check") or {}
+    return check.get("revision") != card["revision"] or check.get("evidence_version") != VERSION
+
+
 def review(store, policy, day, version, draft, sources, session):
     from .template_fallback import no_image_model, unstarted
     from .content import check_content
-    from .content_revision import guard, root, revise, REVIEW_VERSION, MAX_REVISIONS
+    from .content_revision import guard, root, revise, MAX_REVISIONS
     from .model_budget import remaining_calls
     from .fact_checks import preflight
     while True:
@@ -54,7 +68,7 @@ def review(store, policy, day, version, draft, sources, session):
             if draft.get('visual_error'):
                 return {'content_id': draft['id'], 'ready': False, 'missing': ['组图尚未完成'], 'reason': draft['visual_error'], 'revision_count': 0}
         guard(store, policy, version, draft)
-        if draft.get('review_pending') or draft.get('review_version') != REVIEW_VERSION:
+        if _needs_review(draft):
             quality = check_content(store, policy, day, version, draft, sources)
             guard(store, policy, version, draft)
             draft = save_review(store, version, draft, quality)

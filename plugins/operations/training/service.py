@@ -46,6 +46,11 @@ def mutate(store, body):
             data, current, _, _ = book.load(store, db, platform, version, policy, body)
             if body["action"] in library.ACTIONS:
                 result = library.change(db, data, current, body)
+            elif body["action"] == "creative_edit":
+                from .. import creative_profile, writing_preferences
+                creative_profile.update(db, policy, current, body)
+                writing_preferences.persist(db, current)
+                result = body.get("version_id", ""), "已更新创作偏好，请重新生成选题。已有稿件保持不变。"
             elif body["action"] in ("prepare_web", "withdraw_web"):
                 from . import web_candidates
                 result = web_candidates.change(store, db, data, current, policy, version, body)

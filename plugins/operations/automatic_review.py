@@ -10,7 +10,7 @@ from .review_scores import decide, VERSION
 
 def decision_current(db, content, decision):
     settings = read(db)
-    if requires_manual(db):
+    if requires_manual(db) or content.get('require_operator_release'):
         return False
     return (decision.get('approved') is True and decision.get('policy_revision') == settings['revision']
             and decision.get('operating_version') == db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
@@ -31,6 +31,8 @@ def after_production(store, result):
     if getattr(store, 'debug_id', None) or not result.get('content_id'):
         return result
     draft = manuscript(store, result['content_id'])
+    if (draft.get("selected_topic") or {}).get("creative_brief"):
+        return result
     settings = get(store)
     if store.policy()[1].get('manual_confirmation') or settings['mode'] == 'manual' or draft.get('review_policy_revision') != settings['revision'] or draft.get('manual'):
         return result
@@ -66,6 +68,8 @@ def evaluate(store, draft, settings, *, recheck=False, retry=False, failure=None
     old = draft.get('automatic_review') or {}
     if policy.get('manual_confirmation'):
         raise ValueError('半自动运营需要逐篇人工确认')
+    if (draft.get("selected_topic") or {}).get("creative_brief"):
+        raise ValueError("该稿件需要人工确认")
     if (failure is None and not (recheck or retry) and old.get('content_revision') == signature
             and old.get('policy_revision') == settings['revision']):
         if old.get("approved") and old.get("asset_consent", {}) != asset_consent.observe(store, draft):
@@ -201,7 +205,8 @@ def finish_production(store, policy, day, version, draft, sources, session):
         result = review(store, policy, day, version, draft, sources, session)
     except (ValueError, ModelServiceUnavailable, TimeoutError, ConnectionError) as exc:
         settings = get(store)
-        if policy.get('manual_confirmation') or settings['mode'] == 'manual' or getattr(store, 'debug_id', None):
+        if (policy.get('manual_confirmation') or settings['mode'] == 'manual' or getattr(store, 'debug_id', None)
+                or (draft.get("selected_topic") or {}).get("creative_brief")):
             raise
         current = manuscript(store, draft['id'])
         decision = evaluate(store, current, settings, failure=exc)

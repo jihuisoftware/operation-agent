@@ -218,6 +218,8 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
         options = materials.catalog(db, current, platform, policy)
         from . import library
         options["library"] = library.catalog(db, current)
+        if platform == "xiaohongshu" and current.get("creation", {}).get("mode", "legacy") != "legacy":
+            options["creative_edits"] = current.get("creative_edits", [])
         if platform.startswith("manual-"):
             from . import web_candidates
             options["website"] = web_candidates.status(store, db, data, current, policy, version)

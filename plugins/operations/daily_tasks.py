@@ -162,6 +162,8 @@ def internal_slots(store, policy, day):
         if policy["modules"][stage]:
             yield stage, "daily:" + signature([state.get(key) for key in inputs])
     writing = policy["modules"]["content"]
+    from .creative_profile import read as creative_strategy
+    strategy = creative_strategy(store, policy) if writing or policy["modules"]["topics"] else None
     if writing:
         missing, used, topic = writing_demand(store, policy, day)
         if not missing:
@@ -170,6 +172,8 @@ def internal_slots(store, policy, day):
         inputs = [state.get("organized_source"), state.get("industry_report")]
         if policy["modules"].get("peer_study"):
             inputs.append(state.get("peer_insight"))
+        if strategy:
+            inputs.extend([strategy["stamp"], state.get("asset")])
         if writing:
             # A new claim requires changed evidence, a changed goal or real writing progress.
             inputs.extend([missing, sorted(used)])

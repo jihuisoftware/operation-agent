@@ -1,6 +1,7 @@
 import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import type { Creation, EditPair } from './creative-settings'
 import { guardWorkspaceChange } from './workspace-navigation'
 import { $workspaceDirty, ownerKey } from './workspace-state'
 
@@ -48,6 +49,10 @@ interface ScoreStat {
   count: number
 }
 interface Catalog {
+  creation?: Creation
+  preferred_source?: string
+  suggest_peer?: boolean
+  creative_edits?: EditPair[]
   score_options?: ScoreOption[]
   scores?: Record<string, SavedScore>
   score_summary?: { count: number; average: number | null; keep: ScoreStat[]; change: ScoreStat[]; sample_size: number }
@@ -104,6 +109,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
   const [proposal, setProposal] = useState<Proposal>()
   const [sample, setSample] = useState<Sample>()
   const [seed, setSeed] = useState('')
+  const [creationDirty, setCreationDirty] = useState(false)
 
   const dirty = Boolean(
     values &&
@@ -112,7 +118,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
   )
 
   useEffect(() => {
-    if (!dirty) {
+    if (!dirty && !creationDirty) {
       return
     }
 
@@ -125,7 +131,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
         $workspaceDirty.set({ ...$workspaceDirty.get(), [key]: undefined })
       }
     }
-  }, [owner, dirty, data?.stamp])
+  }, [owner, dirty, creationDirty, data?.stamp])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -138,6 +144,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     setProposal(undefined)
     setSample(undefined)
     setSeed('')
+    setCreationDirty(false)
     void ctx
       .rest<Catalog>(
         path + '?platform=' + encodeURIComponent(platform) + (article ? '&article=' + encodeURIComponent(article) : '')
@@ -221,6 +228,8 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
       edit(saved.values)
 
       const confirmations: Record<string, string> = {
+        creation: '已保存创作策略。请重新生成选题，已有稿件保持不变。',
+        creative_reference: '已恢复自动选择，请重新生成选题。',
         ignore: '已忽略',
         share: '已设为账号默认',
         unshare: '已取消账号默认',
@@ -263,6 +272,8 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     sample,
     seed,
     dirty,
+    creationDirty,
+    setCreationDirty,
     edit,
     run,
     retry: () => guardWorkspaceChange(owner, () => setReload(n => n + 1)),

@@ -4,7 +4,7 @@ from functools import partial
 import hashlib
 import time
 
-from . import article_scores, model_inputs as inputs
+from . import article_scores, creative_writing, model_inputs as inputs
 from .collection_ledger import load
 from .content_evidence import review_sources
 from .model import generate
@@ -235,12 +235,18 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
 
     from .peer_study import GUIDANCE as peer_guidance
 
-    guidance = peer_guidance if any("peer_study" in source for source in data["sources"]) else ""
+    card = (data.get("selected_topic") or {}).get("creative_brief")
+    guidance = creative_writing.directions(card) if card else (
+        peer_guidance if any("peer_study" in source for source in data["sources"]) else "")
     key = f"writing-outline:v1:{day}:{signature}"
     scores = data.get('article_scores', [])
     saved = load(store, key)
     state = "resumed_outline" if saved else "generated"
-    if not saved:
+    if card and card["route"] == "light":
+        outline = creative_writing.local_outline(data["selected_topic"], card)
+        state = "local_brief"
+        key = None
+    elif not saved:
         outline_data = dict(data)
         if prior:
             outline_data["prior_article"] = inputs.fields(prior, ("title", "body"))
@@ -292,13 +298,15 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         skill = choose({**skill, 'scene': AUTO}, '', outline['scene'])
     elif skill.get('scene') and 'scene' in outline:
         drafting['outline'] = {**outline, 'scene': skill['scene']}
-    if references:
+    if references and not card:
         skill['examples'] = matching(references, skill['scene'])
-    application.apply(skill, training, skill['scene'], drafting=True)
+    if not card:
+        application.apply(skill, training, skill['scene'], drafting=True)
+    drafting["sources"] = creative_writing.inspiration(excerpts, card)
     drafting['writing_skill'] = skill
     if session.history:
         drafting["business_experience"] = []  # Already in the outline turn. Avoid a second retrieval.
-    check_inputs(store, policy, version, day, analysis)
+    check_inputs(store, policy, version, day, analysis, evidence=data["sources"] if card else ())
 
     def validate(value):
         return checked_draft(value, set(ids), {a["id"] for a in drafting["assets"]})
@@ -319,7 +327,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
             policy,
             day,
             "writing_shorten",
-            SHORTEN + CONTRACT,
+            SHORTEN + guidance + CONTRACT,
             data,
             validate,
         )
@@ -334,7 +342,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
 
 def revise(session, store, policy, day, data):
     # A separately scheduled repair has no live production session.
-    instructions = REVISE
+    instructions = REVISE + creative_writing.directions(creative_writing.card_of(data))
     if data.get("visual_feedback"):
         instructions += ("结合 visual_feedback 逐项核对图文矛盾，错配图由排版环节处理。"
                          "保留有来源的事实和选题，不能为迁就错图改写事实或更换素材。")

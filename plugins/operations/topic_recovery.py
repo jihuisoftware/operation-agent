@@ -27,6 +27,8 @@ def recover(store, policy, day, version, error, *, requested_count=12, used_titl
     sources, evidence = production_evidence(store, policy, day, preferred_sources(context))
     evidence = project(evidence)
     for brief in store.objects('brief', day):
+        if brief["result"].get("creative_stamp"):
+            continue
         if brief.get('debug_id') not in (None, getattr(store, 'debug_id', None)):
             continue
         if brief.get('scope_topic') != policy['topic'] or brief.get('version') != version:

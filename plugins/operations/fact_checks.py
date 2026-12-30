@@ -45,8 +45,9 @@ def sentences(text):
 
 
 def claims(content, sources):
+    from .creative_claims import factual_sources
     candidates = []
-    for source in sources:
+    for source in factual_sources(content, sources):
         for line in sentences(source["text"]):
             candidates.append((source["id"], line[:450]))
     result = []
@@ -69,6 +70,15 @@ def claims(content, sources):
     return result
 
 
+def _requires_check(draft, sources):
+    from .creative_claims import unsupported
+    from .creative_writing import card_of
+    card = card_of(draft)
+    if card and unsupported(draft, card, sources):
+        return True
+    return bool(claims(draft, review_sources(draft, sources)))
+
+
 def preflight(store, policy, version, draft, sources, session):
     """Intercept high-risk claims before spending a cover or artwork call."""
     from .content import check_content
@@ -80,7 +90,7 @@ def preflight(store, policy, version, draft, sources, session):
         return draft
     day = draft["day"]
     while (draft.get("review_pending") and not draft.get("designer_applied_title")
-           and claims(draft, review_sources(draft, sources))):
+           and _requires_check(draft, sources)):
         guard(store, policy, version, draft)
         store.progress("制作封面前核对正文中的数字和事实范围", {"content_id": draft["id"]})
         quality = check_content(store, policy, day, version, draft, sources)
