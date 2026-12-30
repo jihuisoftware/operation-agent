@@ -1,6 +1,7 @@
 import { Button, CopyButton, formatTimestampMinute, type PluginContext, Streamdown } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { DataDialog } from './data-dialog'
 import type { RecordRow } from './types'
 import { download } from './workbench-widgets'
 
@@ -72,6 +73,6 @@ function ReportText({ text }: { text: string }) {
 
   return <>
     <FormattedText text={sections.filter(section => section !== tokens).join('')} />
-    <details><summary>分阶段 Token 用量</summary><FormattedText text={tokens.slice(tokens.indexOf('\n') + 1)} /></details>
+    <DataDialog label="查看 AI 用量" title="分阶段 Token 用量"><FormattedText text={tokens.slice(tokens.indexOf('\n') + 1)} /></DataDialog>
   </>
 }

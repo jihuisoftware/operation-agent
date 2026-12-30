@@ -1,6 +1,7 @@
 import { Button, type CronBlueprintOwner, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { DataDialog } from './data-dialog'
 import type { OverviewData } from './overview-data'
 
 const modelRoles: Record<string, string> = {
@@ -116,8 +117,7 @@ export function ModelActivity({ ctx, owner, data }: Props) {
 
   if (!activity || !Object.keys(activity.roles).length) {return null}
 
-  return <details className="text-xs text-muted-foreground">
-    <summary className="cursor-pointer font-medium text-foreground">今日模型调用明细</summary>
+  return <DataDialog icon="graph" key={key} label="今日模型调用明细" title="今日 AI 用量">
     <ul className="my-2 flex flex-wrap gap-2">
       {Object.entries(activity.roles).map(([role, count]) =>
         <li className="rounded bg-muted/40 px-2 py-1" key={role}>{modelRoleLabel(role)} · {count} 次</li>)}
@@ -125,5 +125,5 @@ export function ModelActivity({ ctx, owner, data }: Props) {
     <p>其中追加请求 {activity.followups} 次，不占日常额度 {activity.exempt} 次。两项可能重叠，服务商仍可能收费。</p>
     <p>统计本主题当日记录的调用尝试，包含图片生成。旧记录未标注的用途归入其他。</p>
     {data.supports_model_usage && <UsageCheck ctx={ctx} data={data} key={key} owner={owner} />}
-  </details>
+  </DataDialog>
 }

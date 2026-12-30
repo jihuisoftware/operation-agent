@@ -1,5 +1,5 @@
 export const analysisSamplesZh = {
-  title: '采集样本质量',
+  title: '资料概况',
   coveragePeriod: '周期',
   current: '本期',
   previous: '前期',
@@ -25,9 +25,9 @@ export const analysisSamplesZh = {
   unavailable: '不可比较',
   missing: '暂无数据',
   points: (n: string) => `${n} 个百分点`,
-  note: '有效资料指去重后已整理且与主题相关的文章。覆盖天数按有效资料的采集日统计。',
-  termNote: '各期显示篇数和占有效资料的比例，同一篇文章只计一次。按占比变化幅度排序。任一期仅出现 1 至 4 篇时标注小样本。',
-  siteNote: '有效率按有效篇数除以有正文的采集篇数计算。同一正文在本期只归入最先入库的站点。采集不足 5 篇时标注小样本。',
+  note: '只统计去重、整理后与主题相关的文章。',
+  termNote: '按占比变化排序。任一期只有 1 至 4 篇时标为小样本。',
+  siteNote: '有效率＝有效篇数 ÷ 有正文的篇数。重复文章只算首次来源。',
   empty: '当前统计范围内没有对应资料。',
   pages: '样本分析分页'
 }

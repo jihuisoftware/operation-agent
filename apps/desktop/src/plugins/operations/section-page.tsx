@@ -396,7 +396,7 @@ function DataPanel({ bound, params, tab }: Pick<PanelProps, 'bound' | 'params' |
   }
 
   if (tab === 'reports') {
-    return <DailyReportPage ctx={bound} initialRecord={params.get('record') || ''} key={params.toString()} />
+    return <DailyReportPage ctx={bound} embedded initialRecord={params.get('record') || ''} key={params.toString()} />
   }
 
   if (tab === 'weekly') {

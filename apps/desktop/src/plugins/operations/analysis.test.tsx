@@ -39,6 +39,7 @@ it('compares sample shares, distinguishes missing baselines and resets the page 
   try {
     const updated = { ...report, sources: { ...report.sources!, sample } }
     render(<AnalysisResults api={vi.fn()} onSource={vi.fn()} report={updated} view="content" />)
+    fireEvent.click(screen.getByRole('button',{name:'查看明细'}))
     const first = screen.getByRole('row', { name: /^关键词1 / })
     expect(first.textContent).toContain('本期新增')
     expect(first.textContent).toContain('小样本')
@@ -95,6 +96,8 @@ it.each([
   render(<OwnedAnalysisPage ctx={{ rest } as unknown as PluginContext} owner={{ connectionId: 'a', profile: 'a' }} stage={stage} />)
   fireEvent.click(await screen.findByRole('button', { name: history }))
   await screen.findByText('周五报告')
+  expect(screen.queryByRole('button', {name:'导出'})).toBeNull()
+  expect(screen.queryByText('读到的资料')).toBeNull()
   const date = screen.getByRole('button', { name: /报告日期/ })
   const version = screen.getByRole('combobox', { name: '当日版本' })
   fireEvent.click(date)
@@ -117,6 +120,16 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: '2024年2月29日' }))
   await screen.findByText('闰日报告')
   expect(screen.queryByRole('dialog')).toBeNull()
+  expect(rest.mock.calls.some(([path])=>path==='/analysis/reports/leap')).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告'}))
+  await screen.findByRole('button',{name:'返回最新'})
+  expect(screen.queryByRole('button',{name:'立即分析'})).toBeNull()
+  expect(screen.getByRole('button',{name:stage==='analytics'?'分析概览':'内容运营'}).getAttribute('aria-pressed')).toBe('true')
+  expect(await screen.findByRole('button',{name:'导出'})).toBeTruthy()
+  expect(rest.mock.calls.some(([path])=>path==='/analysis/reports/leap')).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'返回最新'}))
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'返回最新'})).toBeNull())
+  await waitFor(()=>expect(rest.mock.calls.filter(([path])=>path==='/analysis/reports/latest')).toHaveLength(2))
 })
 
 it('pages findings per industry view and starts a newly selected report on its first page', async () => {
@@ -143,8 +156,10 @@ it('pages findings per industry view and starts a newly selected report on its f
   expect(screen.getByText('第 2 页 / 共 2 页')).toBeTruthy()
   expect(screen.getAllByRole('article')).toHaveLength(1)
   expect(screen.getByText('本期-content-17')).toBeTruthy()
-  fireEvent.click(screen.getByText('依据、适用范围与待核实事项'))
+  fireEvent.click(screen.getByText('查看依据'))
   expect(screen.getByRole('button', { name: '查看原始图文' })).toBeTruthy()
+  fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'})
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.getByRole('button', { name: '下一页' }).hasAttribute('disabled')).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: '市场经营' }))
@@ -157,18 +172,21 @@ it('pages findings per industry view and starts a newly selected report on its f
   expect(screen.getByText('第 1 页 / 共 2 页')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: '证据与历史' }))
-  expect(screen.getAllByRole('article')).toHaveLength(16)
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
-  expect(screen.getByText('第 2 页 / 共 2 页')).toBeTruthy()
-  expect(screen.getByText('本期-content-17')).toBeTruthy()
+  expect(screen.queryByText('本期-content-1')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /报告日期/ }))
   fireEvent.click(await screen.findByRole('button', { name: '2026年11月26日' }))
+  expect(screen.queryByText('上期-content-1')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '内容运营' }))
+  await screen.findByText('本期-content-1')
+  fireEvent.click(screen.getByRole('button', { name: '证据与历史' }))
+  fireEvent.click(screen.getByRole('button', { name: /报告日期/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '2026年11月26日' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看报告' }))
   await screen.findByText('上期-content-1')
   expect(screen.getAllByRole('article')).toHaveLength(16)
   expect(screen.getByRole('button', { name: '上一页' }).hasAttribute('disabled')).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: '内容运营' }))
-  expect(screen.getByText('第 1 页 / 共 2 页')).toBeTruthy()
-  expect(screen.getByText('上期-content-1')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'返回最新'}))
+  await screen.findByText('本期-content-1')
 })
 
 it('reads, refreshes and switches full logs inside the selected run', async () => {
@@ -188,10 +206,9 @@ it('reads, refreshes and switches full logs inside the selected run', async () =
 
   for (const [index, id] of ['first', 'first', 'second'].entries()) {
     const summary = screen.getByText(new RegExp(`· ${id}$`))
-    const row = summary.closest('details')!
+    const row = summary.closest('article')!
 
-    if (!row.open) {fireEvent.click(summary)}
-    fireEvent.click(within(row).getByRole('button', { name: '读取完整过程' }))
+    fireEvent.click(within(row).getByRole('button', { name: /查看记录|刷新记录/ }))
     expect(await within(row).findByText(new RegExp(`日志 ${index + 1} /analysis/logs/${id}`))).toBeTruthy()
   }
 
@@ -217,7 +234,7 @@ it('opens each cited article below its summary without displaying the source URL
     counter: '暂无', unknowns: '待验证', evidence_ids: evidence.map(item => item.id), visibility: 'public' }
 
   render(<AnalysisResults api={vi.fn()} onSource={onSource} report={{ ...report, sources: undefined, findings: [finding], evidence }} view="content" />)
-  fireEvent.click(screen.getByText('依据、适用范围与待核实事项'))
+  fireEvent.click(screen.getByText('查看依据'))
 
   for (const item of evidence) {
     const title = screen.getByText(item.title)
@@ -269,9 +286,30 @@ it('分析未开启时引导检查计划，不发送无效分析请求', async (
   const rest = vi.fn(async (_path: string) => ({
     ...catalog, policy: { ...catalog.policy, enabled: true, modules: {analytics:false,industry:true} }
   }))
+
   const owner = {connectionId:'local',profile:'test'}
   render(<OwnedAnalysisPage ctx={{rest} as unknown as PluginContext} owner={owner} stage="analytics"/>)
   expect(await screen.findByRole('button',{name:'去计划设置'})).toBeTruthy()
   expect(screen.queryByRole('button',{name:'立即分析'})).toBeNull()
   expect(rest.mock.calls.some(([path])=>path.includes('/run/'))).toBe(false)
+})
+
+it('显示当前主题和周期，取消修改不写入，保存范围不自动分析', async () => {
+  const rest = vi.fn(async (_path:string, _options?:unknown)=>catalog)
+  render(<OwnedAnalysisPage ctx={{rest} as unknown as PluginContext} owner={{connectionId:'a',profile:'one'}} stage="analytics"/>)
+  await screen.findByText('收纳')
+  expect(screen.getByText('最近 7 天')).toBeTruthy()
+  const open=screen.getByRole('button',{name:'调整范围'})
+  fireEvent.click(open)
+  const form=within(await screen.findByRole('dialog'))
+  fireEvent.click(form.getByRole('button',{name:'最近 30 天'}))
+  fireEvent.click(form.getByRole('button',{name:'取消'}))
+  expect(rest.mock.calls.filter(([path])=>path!=='/analysis')).toEqual([])
+  fireEvent.click(open)
+  const second=within(await screen.findByRole('dialog'))
+  expect(second.getByRole('button',{name:'最近 7 天'}).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(second.getByRole('button',{name:'最近 30 天'}))
+  fireEvent.click(second.getByRole('button',{name:'保存'}))
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  expect(rest.mock.calls.filter(([path])=>path!=='/analysis')).toEqual([['/analysis/settings',expect.objectContaining({method:'POST',body:{version:0,config:{...catalog.settings.config,period:'30'}}})]])
 })

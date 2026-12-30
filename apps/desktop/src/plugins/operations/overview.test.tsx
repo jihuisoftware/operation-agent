@@ -60,12 +60,16 @@ it('shows ledger outcomes, expandable progress and links to the relevant managem
 
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  expect(await screen.findByText('个人运营')).toBeTruthy()
+  const summary=await screen.findByRole('region',{name:'业务运行汇总'})
+  const topic=await screen.findByText('个人运营')
+  expect(summary.compareDocumentPosition(topic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(summary).getByRole('button',{name:'当前业务'}).getAttribute('aria-pressed')).toBe('true')
+
   expect(screen.getByText('126')).toBeTruthy()
   expect(screen.getByText('今日日报尚未生成')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '查看模型调用' }))
   expect(navigate).toHaveBeenCalledWith('/token-usage')
-  expect(screen.getByText('新增 126 条来源').closest('details')).toBeTruthy()
+  expect(screen.getByText('新增 126 条来源').closest('details')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '查看候选选题' }))
   expect(navigate).toHaveBeenCalledWith('/content?tab=topics')
   expect(rest).toHaveBeenCalledWith('/overview', expect.objectContaining({ owner }))
@@ -277,8 +281,7 @@ it('opens recent executions for the displayed topic or the selected stage run', 
     expect(navigate).toHaveBeenLastCalledWith('/cron?tab=recent&business_id=b&topic_id=t')
   }
 
-  const summary = within(screen.getByRole('region', { name: '最近执行' })).getAllByText('信息采集')[1].closest('summary')!
-  fireEvent.click(summary)
-  fireEvent.click(within(summary.closest('details')!).getByRole('button', { name: '完整执行记录' }))
+  const summary = within(screen.getByRole('region', { name: '最近执行' })).getAllByText('信息采集')[1].closest('article')!
+  fireEvent.click(within(summary).getByRole('button', { name: '完整执行记录' }))
   expect(navigate).toHaveBeenLastCalledWith('/cron?tab=recent&record=run%3A2&business_id=b&topic_id=t')
 })

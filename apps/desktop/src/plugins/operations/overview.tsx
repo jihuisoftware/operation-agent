@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router'
 import { ActivityTrend } from './activity-trend'
 import { CoffeeDemo } from './coffee-demo'
 import { DailyReportPage } from './daily-report-page'
+import { DataDialog } from './data-dialog'
 import { $loginNavigation, $loginRequest, $loginWorker } from './login-state'
 import { ModelActivity } from './overview-activity'
 import { type OverviewData, useOverview } from './overview-data'
@@ -73,7 +74,7 @@ export function OwnedOverview({
   startDemo?: () => void
   workspaceCtx?: PluginContext
 }) {
-  const { data, error, retry } = useOverview(ctx, owner)
+  const { data, error, retry, revision } = useOverview(ctx, owner)
   const workspaces = useValue($workspaces)
   const workspace = workspaces[ownerKey(owner)]
 
@@ -109,13 +110,13 @@ export function OwnedOverview({
             </Button>
           </div>
         </header>
+        <WorkspaceSummary ctx={workspaceCtx} key={String(showSummary)} revision={revision} showAll={showSummary} />
         {stopped && (
           <p role="status">
             最近停止「{stopped.name}」：已停排 {stopped.unscheduled} 篇，已撤销 {stopped.cancelled} 项，
             {stopped.unresolved} 项待核对
           </p>
         )}
-        {showSummary && <WorkspaceSummary ctx={workspaceCtx} showAll />}
         {error && (
           <p className="text-destructive" role="alert">
             总览更新失败，已显示的数据可能过期。{error}
@@ -136,7 +137,6 @@ export function OwnedOverview({
           ) : (
             <OverviewContent accountId={selectedAccount} ctx={ctx} data={data} owner={owner} />
           ))}
-        {!showSummary && <WorkspaceSummary ctx={workspaceCtx} />}
         {startDemo && (
           <Button onClick={startDemo} variant="ghost">
             体验咖啡店演示
@@ -179,12 +179,7 @@ function OverviewContent({
             {data.online ? '桌面已连接' : '桌面未连接'}
           </Badge>
         </div>
-        {data.goal && (
-          <details className="space-y-2 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">查看运营目标</summary>
-            <p className="whitespace-pre-wrap break-words">{data.goal}</p>
-          </details>
-        )}
+        {data.goal && <p className="line-clamp-2 text-sm text-muted-foreground" title={data.goal}>{data.goal}</p>}
       </section>
       <div className="grid items-start gap-4 @[50rem]:grid-cols-2">
         <Attention data={data} />
@@ -213,22 +208,10 @@ function OverviewContent({
         </Region>
       </div>
       <ModelActivity ctx={ctx} data={data} owner={owner} />
-      <details className="space-y-2">
-        <summary className="cursor-pointer text-muted-foreground">分析与行业结论</summary>
-        <Region icon="graph" title="数据与行业分析" to="/analysis">
-          {data.analysis?.length ? (
-            data.analysis.map(item => (
-              <div key={item.id}>
-                <p>{item.detail}</p>
-                <Time value={item.created} />
-              </div>
-            ))
-          ) : (
-            <Empty icon="graph">暂无分析报告</Empty>
-          )}
-          <Open to="/analysis?tab=industry">查看行业结论</Open>
-        </Region>
-      </details>
+      <div className="flex flex-wrap items-center gap-3">
+        <Open to={data.scope ? scopePath('/analysis?tab=analytics',data.scope):'/analysis?tab=analytics'}>查看数据分析</Open>
+        <Open to={data.scope ? scopePath('/analysis?tab=industry',data.scope):'/analysis?tab=industry'}>查看行业结论</Open>
+      </div>
       <p className="text-xs text-muted-foreground">
         更新于 <ReportTime value={data.updated_at} />
       </p>
@@ -379,16 +362,18 @@ function Publications({ data }: { data: OverviewData }) {
     <Region icon="send" title="今日平台已发布" to={data.scope ? scopePath('/content?tab=published',data.scope):'/content?tab=published'}>
       {!data.publications.length && <Empty icon="file-media">暂无平台确认发布</Empty>}
       {data.publications.map(item => (
-        <details className="space-y-2" key={item.id}>
-          <summary className="cursor-pointer font-medium">{item.title || '已发布内容'}</summary>
+        <article className="flex flex-wrap items-center gap-2" key={item.id}>
+          <span className="mr-auto font-medium">{item.title || '已发布内容'}</span>
+          <DataDialog label="发布信息" title={item.title||'已发布内容'}>
+            <p>账号 {item.account_id || '未记录'}</p>
+            <p>创建时间 <Time value={item.created}/></p>
+            {item.url && <p className="break-all select-text">{item.url}</p>}
+            <Open to={publicationLink(data,item.id)}>查看发布记录</Open>
+          </DataDialog>
           {item.content_state && item.content_state !== 'matched' && item.state !== 'published' && (
             <p className="text-amber-600">平台已发布，图文一致性仍待核对；不会重复发布。</p>
           )}
-          <p className="text-xs text-muted-foreground">
-            账号：{item.account_id || '未记录'} · 动作创建于 <Time value={item.created} />
-          </p>
-          <p className="break-all text-xs select-text">{item.url || '未取得链接，请在执行记录查看核对证据。'}</p>
-        </details>
+        </article>
       ))}
     </Region>
   )
@@ -465,4 +450,10 @@ function Accounts({ accountId, data, owner }: { accountId?: string; data: Overvi
       )}
     </Region>
   )
+}
+
+function publicationLink(data:OverviewData,id:string){
+ const path='/content?tab=published&record='+encodeURIComponent(id)
+
+ return data.scope?scopePath(path,data.scope):path
 }

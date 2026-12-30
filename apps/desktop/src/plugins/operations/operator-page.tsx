@@ -78,7 +78,7 @@ function PlanToolbar({ busy, day, selectDate, tab, refresh, plan }: PlanToolbarP
             ? '历史记录 · 只读'
             : '本业务的全部主题'
           : tab === 'reports'
-            ? '每周复盘'
+            ? '本业务的全部主题'
             : tab === 'options'
               ? '本业务的全部主题'
               : '我的运营经验'}
@@ -432,8 +432,7 @@ export function OperatorPage({
                 plan={data}
                 refresh={() => setRevision(n => n + 1)}
               />
-              <details className="space-y-3 border-t border-(--ui-stroke-tertiary) pt-4">
-                <summary className="cursor-pointer text-sm text-muted-foreground">经营目标与每周复盘</summary>
+              <section aria-label="各主题复盘" className="space-y-4">
                 <MeasurementHistory
                   ctx={ctx}
                   day={day}
@@ -443,7 +442,8 @@ export function OperatorPage({
                 />
                 <BusinessDirection strategy={data.strategy} />
                 <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
-              </details>
+              <ReviewEmpty data={data} day={day} />
+              </section>
             </div>
           )}
           {tab === 'experience' && (
@@ -548,4 +548,12 @@ export function OperatorPage({
 
 function isReadOnly(data: Overview | undefined, busy: boolean, day: string, loadError: string) {
   return !data?.active || busy || Boolean(day || loadError)
+}
+
+function ReviewEmpty({data,day}:{data:Overview;day:string}){
+  const current = !day && data.active && data.objectives?.review_metric && data.measurement_reviews?.some(group=>group.revision===data.objectives?.revision)
+
+  if(current || data.measurement_history?.length || data.weekly?.length || data.strategy?.topics?.length){return null}
+
+  return <p className="rounded-lg bg-muted/30 px-4 py-8 text-center text-muted-foreground">这周还没有复盘记录</p>
 }

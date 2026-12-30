@@ -51,7 +51,7 @@ function fixture(reply: (op: string, body: Batch) => unknown) {
 }
 
 async function open() {
-  fireEvent.click(await screen.findByText(/咖啡 · 2026-11-02/))
+  await screen.findByText(/咖啡 · 2026-11-02/)
   await click('批量登记读数')
   await screen.findByRole('dialog')
 }

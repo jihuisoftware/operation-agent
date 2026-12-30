@@ -1,6 +1,7 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
 
+import { DataDialog } from './data-dialog'
 import { scopePath } from './workspace-state'
 import type { SummaryRow } from './workspace-summary'
 
@@ -39,19 +40,24 @@ export function PlanRerunButton({ ctx, disabled, refresh, row }: Props) {
   const active = rerun?.state === 'pending' || rerun?.state === 'running'
 
   async function submit() {
-    if (sending.current || disabled || active) return
-    if (!window.confirm(`重新执行「${row.name}」的运营计划？当前步骤结束后，将重跑所有已启用模块，包括今天已完成的模块。重跑成功后跳过今天剩余的常规排程，单独排期的稿件继续按原安排发布。`)) return
+    if (sending.current || disabled || active) {return}
+
+    if (!window.confirm(`重新执行「${row.name}」的运营计划？当前步骤结束后，将重跑所有已启用模块，包括今天已完成的模块。重跑成功后跳过今天剩余的常规排程，单独排期的稿件继续按原安排发布。`)) {return}
     sending.current = true
     setBusy(true)
     setError('')
+
     if (request.current?.version !== row.version) {
       request.current = { version: row.version, id: crypto.randomUUID() }
     }
+
     try {
       const path = scopePath('/plan/rerun', { business_id: row.business_id, topic_id: row.id })
+
       const result = await ctx.rest<PlanRerun>(path, {
         method: 'POST', body: { request_id: request.current.id, version: row.version }
       })
+
       setReceipt(result)
       request.current = null
     } catch (reason) {
@@ -64,13 +70,14 @@ export function PlanRerunButton({ ctx, disabled, refresh, row }: Props) {
   }
 
   return <>
-    <Button disabled={disabled || busy || active} onClick={() => void submit()} size="sm" variant="outline">重新执行本计划</Button>
+    <Button aria-label="重新执行本计划" disabled={disabled || busy || active} onClick={() => void submit()} size="sm" variant="ghost">重新执行</Button>
     {error && <p className="basis-full text-xs text-destructive" role="alert">{error}</p>}
-    {rerun && <details className="basis-full text-xs">
-      <summary className="cursor-pointer">已加入重跑队列 · {rerun.day} · {states[rerun.state]} · 查看详情</summary>
+    {rerun && <div className="flex basis-full flex-wrap items-center gap-2 text-xs">
+      <span>重新执行 · {rerun.day} · {states[rerun.state]}</span>
+      <DataDialog label="执行详情" title={row.name}>
       <p className="whitespace-pre-line">{runningModule ? `正在执行：${runningModule.title}` : rerun.detail}</p>
       {rerun.ended && <time>{new Date(rerun.ended).toLocaleString('zh-CN')}</time>}
       {rerun.steps?.map(step => <p key={step.stage}>{step.title} · {states[step.state] ?? step.state} · {step.detail}</p>)}
-    </details>}
+    </DataDialog></div>}
   </>
 }

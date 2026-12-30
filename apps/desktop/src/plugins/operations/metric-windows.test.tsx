@@ -130,7 +130,8 @@ it('shows the duration and denominators and keeps missing readings distinct from
   render(<BusinessDirection strategy={{ topics: [
     { topic_id: 't', topic: '咖啡', day: draft.day, reason: '测试', goal: '经营', direction: '继续观察', signals: [signal] }
   ] }} />)
-  fireEvent.click(screen.getByText('咖啡 · 测试'))
+  fireEvent.click(screen.getByRole('button', { name: '咖啡 · 查看数据' }))
+  expect(screen.getByRole('dialog', { name: '咖啡' }).textContent).toContain('测试')
   expect(screen.getByText('观察 24 小时')).toBeTruthy()
   expect(screen.getByText('0次')).toBeTruthy()
   expect(screen.getByText('暂无数据')).toBeTruthy()

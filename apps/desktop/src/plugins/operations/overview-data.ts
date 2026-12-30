@@ -69,5 +69,5 @@ export function useOverview(ctx: PluginContext, owner: CronBlueprintOwner) {
     }
   }, [ctx, owner, revision, loginRevision])
 
-  return { data: loadedFor===ctx?data:null, error, retry: () => setRevision(value => value + 1) }
+  return { revision, data: loadedFor===ctx?data:null, error, retry: () => setRevision(value => value + 1) }
 }

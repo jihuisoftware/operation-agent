@@ -1,10 +1,11 @@
-import { useMaterialRemoval } from './material-removal'
-import { type PluginContext, Badge, Button, Checkbox } from '@hermes/plugin-sdk'
+import { Badge, Button, Checkbox, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import type { AnalysisApi, AnalysisCatalog, Dataset, Sharing, Template } from './analysis-types'
 import { BusinessImport } from './business-import'
 import { BusinessSharing } from './business-sharing'
+import { DataDialog } from './data-dialog'
+import { useMaterialRemoval } from './material-removal'
 
 function DatasetPermissions({
   dataset,
@@ -96,12 +97,13 @@ export function BusinessDatasets({
 }) {
   const datasets = useMaterialRemoval({ ctx, kind: 'dataset', rows: data.datasets, refresh: saved })
   const batches = useMaterialRemoval({ ctx, kind: 'batch', rows: data.batches, refresh: saved })
+
   return (
     <div className="space-y-6">
       <BusinessImport api={api} saved={saved} templates={data.templates} />
-      <h3 className="font-medium">已保存的数据集</h3>
+      {!!data.datasets.length && <h3 className="font-medium">已导入的数据</h3>}
       {datasets.toolbar}
-      {!data.datasets.length && <p className="text-muted-foreground">还没有业务数据。可先使用已采集资料完成分析。</p>}
+
       {data.datasets.map(dataset => (
         <article className="space-y-3 border-t pt-4" key={`${dataset.id}:${dataset.version}`}>
           <h4 className="flex items-center gap-2 font-medium">
@@ -114,38 +116,54 @@ export function BusinessDatasets({
             {dataset.scope_topic} · 版本 {dataset.version} · {dataset.batches.length} 个有效批次 ·{' '}
             {dataset.config.definition}
           </p>
-          <details className="space-y-4">
-            <summary className="cursor-pointer">模型与公开权限</summary>
-            <DatasetPermissions
-              api={api}
-              dataset={dataset}
-              saved={saved}
-              template={data.templates[dataset.config.template]}
-            />
-          </details>
-          <details className="space-y-4">
-            <summary className="cursor-pointer">追加或替换数据</summary>
-            <BusinessImport api={api} dataset={dataset} saved={saved} templates={data.templates} />
-          </details>
+          <div className="flex flex-wrap gap-2">
+            <DataDialog label="使用权限" title={dataset.name + ' · 使用权限'}>
+              {close => (
+                <DatasetPermissions
+                  api={api}
+                  dataset={dataset}
+                  saved={() => {
+                    close()
+                    saved()
+                  }}
+                  template={data.templates[dataset.config.template]}
+                />
+              )}
+            </DataDialog>
+            <DataDialog label="追加或替换" title={dataset.name + ' · 更新数据'}>
+              {close => (
+                <BusinessImport
+                  api={api}
+                  dataset={dataset}
+                  saved={() => {
+                    close()
+                    saved()
+                  }}
+                  templates={data.templates}
+                />
+              )}
+            </DataDialog>
+          </div>
         </article>
       ))}
-      <details>
-        <summary className="cursor-pointer">导入记录与错误</summary>
-        {batches.toolbar}
-        {data.batches.map(batch => (
-          <div className="my-3 text-xs" key={batch.id}>
-            <p>
-              {batch.id} · 保存 {batch.inserted} · 重复 {batch.duplicates} · 无效 {batch.invalid}
-              {batches.control(batch.id, batch.id)}
-            </p>
-            {batch.errors.map(e => (
-              <p key={e.row}>
-                第 {e.row} 行：{e.error}
+      {!!data.batches.length && (
+        <DataDialog label="导入记录" title="导入记录与错误">
+          {batches.toolbar}
+          {data.batches.map(batch => (
+            <div className="my-3 text-xs" key={batch.id}>
+              <p>
+                {batch.id} · 保存 {batch.inserted} · 重复 {batch.duplicates} · 无效 {batch.invalid}
+                {batches.control(batch.id, batch.id)}
               </p>
-            ))}
-          </div>
-        ))}
-      </details>
+              {batch.errors.map(e => (
+                <p key={e.row}>
+                  第 {e.row} 行：{e.error}
+                </p>
+              ))}
+            </div>
+          ))}
+        </DataDialog>
+      )}
     </div>
   )
 }

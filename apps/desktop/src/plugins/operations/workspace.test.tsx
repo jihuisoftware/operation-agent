@@ -281,17 +281,17 @@ it('controls the summary card’s topic without switching the selected workspace
   })
 
   render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
-  fireEvent.click(await screen.findByText('业务运行汇总'))
-  fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
-  fireEvent.click(await screen.findByRole('button', { name: '暂停本主题' }))
+  await screen.findByRole('region',{name:'业务运行汇总'})
+  fireEvent.click(screen.getByRole('button', { name: '全部业务' }))
+  fireEvent.click(await screen.findByRole('button', { name: '暂停' }))
   expect(rest).toHaveBeenCalledWith('/plan/control?business_id=b&topic_id=two', {
     owner, method: 'POST', body: { action: 'pause', version: 3 }
   })
-  const resume = await screen.findByRole('button', { name: '启用／恢复本主题' })
-  expect((screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement).disabled).toBe(true)
+  const resume = await screen.findByRole('button', { name: '恢复' })
+  expect((screen.getByRole('button', { name: '继续任务' }) as HTMLButtonElement).disabled).toBe(true)
   await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(resume)
-  const run = screen.getByRole('button', { name: '继续今日任务' }) as HTMLButtonElement
+  const run = screen.getByRole('button', { name: '继续任务' }) as HTMLButtonElement
   await waitFor(() => expect(run.disabled).toBe(false))
   fireEvent.click(run)
   await screen.findByText('当天未完成的步骤已安排')
@@ -328,13 +328,13 @@ it('queues a confirmed rerun for the clicked card and keeps its receipt when a s
 
   try {
     render(<MemoryRouter><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
-    fireEvent.click(await screen.findByText('业务运行汇总'))
-    fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+    await screen.findByRole('region',{name:'业务运行汇总'})
+    fireEvent.click(screen.getByRole('button', { name: '全部业务' }))
     const button = await screen.findByRole('button', { name: '重新执行本计划' })
     fireEvent.click(button)
     expect(submitted).toBe(false)
     fireEvent.click(button)
-    await screen.findByText(/已加入重跑队列.*执行失败/)
+    await screen.findByText(/重新执行.*执行失败/)
     expect(rest).toHaveBeenCalledWith('/plan/rerun?business_id=b&topic_id=two', {
       owner, method: 'POST', body: { version: 3, request_id: expect.any(String) }
     })
@@ -372,19 +372,19 @@ it.each(['业务与主题', '业务运行汇总'])('edits the clicked topic in p
   </MemoryRouter>)
 
   if (entry === '业务运行汇总') {
-    fireEvent.click(await screen.findByText(entry))
-    fireEvent.click(screen.getByRole('button', { name: /点击切换范围/ }))
+    await screen.findByRole('region',{name:entry})
+    fireEvent.click(screen.getByRole('button', { name: '全部业务' }))
   }
 
   const container = entry === '业务与主题'
     ? (await screen.findByRole('heading', { name: '乙业务' })).closest('details')!
     : (await screen.findByText('乙业务 / 同名主题')).closest('article')!
 
-  const trigger = within(container).getByRole('button', { name: /打开运营计划/ })
+  const trigger = within(container).getByRole('button', { name: entry==='业务运行汇总'?'编辑计划':'打开运营计划' })
   fireEvent.click(trigger)
   const dialog = within(await screen.findByRole('dialog', { name: /运营计划/ }))
   const input = await dialog.findByDisplayValue('乙计划')
-  expect(dialog.queryByRole('button', { name: '继续今日任务' })).toBeNull()
+  expect(dialog.queryByRole('button', { name: '继续任务' })).toBeNull()
   fireEvent.change(input, { target: { value: '修改后的计划' } })
   fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
   fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
@@ -505,12 +505,12 @@ it('keeps a dispatch failure visible while its topic cannot open and refreshes w
   render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}>
     <OverviewPage ctx={{rest} as unknown as PluginContext} />
   </MemoryRouter>)
-  const summary = within((await screen.findByText('业务运行汇总')).closest('details')!)
+  const summary = within(await screen.findByRole('region',{name:'业务运行汇总'}))
   const broken = within((await summary.findByText('乙业务 / 同名主题')).closest('article')!)
   const healthy = within(summary.getByText('甲业务 / 同名主题').closest('article')!)
   expect(broken.getByText(/调度受阻.*2 次/)).toBeTruthy()
   expect(broken.getByText(/请检查磁盘空间/)).toBeTruthy()
-  expect(broken.queryByText('继续今日任务')).toBeNull()
+  expect(broken.queryByText('继续任务')).toBeNull()
   expect(healthy.queryByText(/调度受阻/)).toBeNull()
   repaired = true
   fireEvent.click(broken.getByRole('button', { name: '刷新状态' }))
@@ -538,8 +538,8 @@ it('opens the overview system-schedule link with the summary expanded across bus
   })
 
   render(<MemoryRouter initialEntries={['/overview?section=workspace-summary']}><OverviewPage ctx={{ rest } as unknown as PluginContext} /></MemoryRouter>)
-  const summary = (await screen.findByText('业务运行汇总')).closest('details')!
-  expect(summary.open).toBe(true)
+  const summary = await screen.findByRole('region',{name:'业务运行汇总'})
+  expect(within(summary).getByRole('button',{name:'全部业务'}).getAttribute('aria-pressed')).toBe('true')
   expect(await within(summary).findByText('甲业务 / 同名主题')).toBeTruthy()
   expect(within(summary).getByText('乙业务 / 同名主题')).toBeTruthy()
   fireEvent.click(within(summary).getByRole('button',{name:/跨日待核对 2 条.*通知 2.*2026-11-02/}))

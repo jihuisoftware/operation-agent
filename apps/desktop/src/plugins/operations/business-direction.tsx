@@ -1,3 +1,4 @@
+import { DataDialog } from './data-dialog'
 import { type MetricSample, SampleTime } from './metric-samples'
 
 interface Influence {
@@ -49,10 +50,8 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
         {focus.reason}。{focus.direction}。
       </p>
       {topics.map(topic => (
-        <details key={topic.topic_id}>
-          <summary className="cursor-pointer">
-            {topic.topic} · {topic.reason}
-          </summary>
+        <DataDialog key={topic.topic_id} label={topic.topic+' · 查看数据'} title={topic.topic}>
+          <p>{topic.reason}</p>
           <div className="space-y-2 py-2 text-sm">
             <p>{topic.goal}</p>
             {topic.feedback && <p>{topic.feedback}</p>}
@@ -108,7 +107,7 @@ export function BusinessDirection({ strategy }: { strategy?: Strategy }) {
             )}
             <p>{topic.direction}</p>
           </div>
-        </details>
+        </DataDialog>
       ))}
     </section>
   )

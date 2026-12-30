@@ -119,7 +119,7 @@ export function WeeklyMeasurements({ day, loadError, plan, ctx, refresh }: ListP
 
   return <section aria-label="本周指标复盘" className="space-y-2 rounded-lg border p-3">
     <h3 className="font-medium">本周指标复盘 · {metric.name}{due > 0 && <span> · {due} 篇待核对</span>}</h3>
-    <p className="text-xs text-muted-foreground">{metric.definition} · 观察 {metric.window_hours} 小时{metric.unit && ' · 单位 ' + metric.unit}。提醒按周历显示，请核对每篇作品的实际观察时长后再登记。</p>
+    <p className="text-xs text-muted-foreground">{metric.definition} · 观察 {metric.window_hours} 小时{metric.unit && ' · 单位 ' + metric.unit}</p>
     {current.map(group => <ReviewGroup business={plan.business_id} ctx={ctx} group={group} key={group.topic_id} metric={metric} refresh={refresh} />)}
   </section>
 }
@@ -131,7 +131,7 @@ export function MeasurementHistory({ day, loadError, plan, ctx, refresh }: ListP
 
   return <section aria-label="按发布周复盘" className="space-y-2 rounded-lg border p-3">
     <h3 className="font-medium">{day ? '所选日期的发布周' : '上周作品复盘'}</h3>
-    <p className="text-xs text-muted-foreground">按发布周最后确认的口径核对，包含之后补录的读数。在「查看运营日期」选择更早一周的任意一天即可回看。补录不会改写历史计划或重启当周提醒。</p>
+    <p className="text-xs text-muted-foreground">按作品发布周统计，包含后来补录的数据。</p>
     {groups.map(group => <ReviewGroup business={plan.business_id} ctx={ctx} group={group} key={group.topic_id + group.week_start} metric={group.metric} readOnly={!!day} refresh={refresh} />)}
   </section>
 }
@@ -153,10 +153,10 @@ function ReviewGroup({ business, group, metric, readOnly, ctx, refresh }: GroupP
   const progress = group.pending ? `待核对 ${group.pending} 篇` : '全部已登记'
   const past = 'week_end' in group ? group : undefined
 
-  return <details className="space-y-2">
-    <summary className="cursor-pointer text-sm">
+  return <article className="space-y-2 border-t border-(--ui-stroke-tertiary) py-3">
+    <p className="font-medium text-sm">
       {group.topic} · {group.week_start} 至 {past?.week_end ?? group.today} · 已登记 {group.recorded} 篇 · {'due' in group && !group.due ? `${group.review_on} 起提醒` : progress}
-    </summary>
+    </p>
     {past && <p className="text-xs text-muted-foreground">目标版本 {past.revision} · {past.metric.name} · {past.metric.definition} · 观察 {past.metric.window_hours} 小时{unit && ' · ' + unit} · 读数截至 {past.today}</p>}
     {!readOnly && group.batch && <MeasurementBatch batch={group.batch} ctx={ctx} items={group.items} key={group.batch.key}
       metric={metric} refresh={refresh} start={group.week_start} today={group.today} topic={group.topic} topicId={group.topic_id} />}
@@ -180,5 +180,5 @@ function ReviewGroup({ business, group, metric, readOnly, ctx, refresh }: GroupP
       <Button onClick={() => host.navigate(scopePath('/content?tab=published&record=' + encodeURIComponent(item.action_id),
         { business_id: business, topic_id: group.topic_id }))} size="sm" variant="outline">查看原发布记录</Button>
     </div>)}
-  </details>
+  </article>
 }
