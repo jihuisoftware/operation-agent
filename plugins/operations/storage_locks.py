@@ -2,14 +2,40 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 import sqlite3
+from threading import Lock
 from time import monotonic
+from weakref import WeakValueDictionary
 
 # Windows poll every two seconds. Leave room for the other topics, the
 # account lease and the final ownership check inside the presence window.
 POLL_WAIT = 1.0
 TOPIC_WAIT = 0.2
 _wait: ContextVar[tuple[float, float | None] | None] = ContextVar("operations_lock_wait", default=None)
+_accounts = WeakValueDictionary()
+_registry = Lock()
+
+
+def account_polls(poll):
+    """Keep local windows from racing each other for the same attached databases."""
+    @wraps(poll)
+    def ordered(directory, account, *args, **kwargs):
+        if not isinstance(account, str):
+            return poll(directory, account, *args, **kwargs)
+        # Requests construct separate Workspaces objects for the same profile.
+        with _registry:
+            gate = _accounts.setdefault((directory.path, account), Lock())
+        # Leave time for the heartbeat even if another request stalls. SQLite
+        # still arbitrates every claim, including polls in another process.
+        acquired = gate.acquire(timeout=4 * POLL_WAIT)
+        try:
+            return poll(directory, account, *args, **kwargs)
+        finally:
+            if acquired:
+                gate.release()
+
+    return ordered
 
 
 @contextmanager

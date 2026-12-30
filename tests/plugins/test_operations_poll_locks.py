@@ -129,3 +129,45 @@ def test_short_topic_lock_recovers_in_same_poll_without_displacing_ready_work(tm
         assert poll("owner")["command"]["id"] == delayed
     first.acknowledge(delayed, "owner", {"state": "logged_out"})
     assert not poll("observer")["command"]
+
+
+def test_overlapping_windows_wait_for_the_same_account_transaction(tmp_path, monkeypatch):
+    from plugins.operations.workspaces import Workspaces
+
+    directory = Workspaces(tmp_path)
+    sibling = Workspaces(tmp_path)
+    store = directory.store()
+    version, policy = store.policy()
+    policy["modules"]["research"] = True
+    store.configure(dict(policy, enabled=True, paused=False, goal="并发演练", topic="茶"), version)
+    account = store.scope["account"]
+    command = store.enqueue("account", {})
+    started, release, joined = Event(), Event(), Event()
+    heartbeat = workspace_broker.heartbeat
+
+    def slow_commit(db, worker, wake):
+        heartbeat(db, worker, wake)
+        if worker == "first":
+            started.set()
+            assert release.wait(timeout=12)
+
+    monkeypatch.setattr(workspace_broker, "heartbeat", slow_commit)
+
+    def another_window():
+        joined.set()
+        return workspace_broker.poll(sibling, account, "second", False)
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(workspace_broker.poll, directory, account, "first", False)
+        try:
+            assert started.wait(timeout=6)
+            second = pool.submit(another_window)
+            assert joined.wait(timeout=6)
+            # This transaction crosses the individual SQLite lock timeout.
+            with pytest.raises(TimeoutError):
+                second.result(timeout=2)
+        finally:
+            release.set()
+        replies = [result.result(timeout=10) for result in (first, second)]
+    assert all(r["heartbeat_topics"] == [store.scope["id"]] for r in replies)
+    assert [r["command"]["id"] for r in replies if r["command"]] == [command]

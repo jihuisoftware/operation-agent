@@ -24,6 +24,7 @@ def _protocols(read, write):
         raise ValueError("不支持的写入终端协议")
 
 
+@storage_locks.account_polls
 @storage_locks.poll_wait()
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
          read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False,
