@@ -54,7 +54,7 @@ def _proposal(store, review, day, run, fact):
     raise ValueError("仅接受一条拟回复或一个待核实问题")
 
 
-def _execute(store, review, day, run, fact):
+def execute(store, review, day, run, fact):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         site_reply.reserve(store, db, review, run)
@@ -78,7 +78,7 @@ def suggest(store, review, fact):
         if not run:
             raise Conflict(site_reply.STALE)
         try:
-            state = _execute(store, review, day, run, fact)
+            state = execute(store, review, day, run, fact)
         except Exception as exc:
             store.finish_run(run, "failed", "网站评论拟稿未完成，未向网站发送内容")
             if isinstance(exc, Conflict):

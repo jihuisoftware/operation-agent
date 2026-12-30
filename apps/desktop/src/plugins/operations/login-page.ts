@@ -206,15 +206,28 @@ export function inspectLoginPage(platform: string, diagnostics = false) {
 
   if (platform === 'zhihu' && zhihuAccountMenuVisible()) { return result('logged_in', 'account_menu') }
 
-  // The public article reader is not the official-account console. Never inspect query tokens.
-  if (platform === 'wechat') {
-    const account = all('.weui-desktop-account__nickname,.account_nickname')
-    const logout = all('.weui-desktop-account a,.account a').some(e => /^(退出|退出登录)$/.test(text(e)))
+  function officialAccount() {
+    const names = all('.weui-desktop-account__nickname,.account_nickname')
+    const box = names.length === 1 ? names[0].closest('.weui-desktop-account,.account') : null
 
-    if (account.length === 1 && logout) {
-      return result('logged_in', 'account_menu')
+    if (!box || box.closest('article,[role=feed]') ||
+        !all('.weui-desktop-account a,.account a').some(el => box.contains(el) && /^(退出|退出登录)$/.test(text(el)))) {
+      return result('unknown', 'no_identity')
     }
+
+    // Only the visible original ID in this same console widget can identify a public writer.
+    const originals = all('.weui-desktop-account__original,.account_original_id,[data-original-id]')
+      .filter(el => box.contains(el))
+      .map(el => text(el).match(/^(?:原始ID[：:]?\s*)?(gh_[a-zA-Z0-9]{12})$/i)?.[1])
+
+    const ids = new Set(originals)
+
+    if (ids.size > 1) {return result('unknown', 'multiple_accounts')}
+
+    return result('logged_in', 'account_menu', originals[0] || '')
   }
+
+  if (platform === 'wechat') {return officialAccount()}
 
   if (platform === 'xiaohongshu' && location.pathname === '/explore' && document.readyState === 'complete' &&
       !document.title.trim() && !document.body?.innerText?.trim() &&

@@ -11,6 +11,8 @@ interface Item {
   text: string
   time_label: string
   time_absolute?: string
+  native?: string
+  comment?: string
 }
 type Groups = Record<string, Item[]>
 
@@ -87,11 +89,14 @@ export function siteRows(origin: string, sources: string[]) {
 
     if (!native && (!links.length || !time?.dateTime)) {return}
     const id = native || JSON.stringify([links, time?.dateTime, text.replace(time?.textContent || '', '')])
+    const comments = [...el.querySelectorAll<HTMLElement>('[data-comment-text],.comment-content')].filter(visible)
+    const comment = comments.length === 1 ? (comments[0].innerText || comments[0].textContent || '').trim() : ''
     const entries = (groups[source] ??= [])
 
     if (entries.length < 200 && !entries.some(row => row.id === id))
       {entries.push({
         id,
+        ...(source === 'reply' && el.dataset.notificationId && comment ? {native, comment} : {}),
         text: text.slice(0, 2000),
         time_label: time?.textContent || '',
         time_absolute: time?.dateTime || undefined

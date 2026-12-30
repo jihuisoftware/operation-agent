@@ -80,6 +80,12 @@ def update(identity: str, body: dict):
         store = Store()
         if isinstance(body.get("operation"), str) and body["operation"] in site_reply.OPERATIONS:
             return site_reply.handle(store, identity, body)
+        if body.get("operation") == "site_release":
+            from ..site_delivery import release_cancelled
+            return release_cancelled(store, identity, body)
+        if body.get("operation") == "site_verify":
+            from ..site_delivery import recheck
+            return recheck(store, identity, body)
         if body.get('operation') == 'answer':
             from ..conversation_owner import answer
             return answer(store, identity, body)

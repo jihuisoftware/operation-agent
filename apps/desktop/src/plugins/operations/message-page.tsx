@@ -13,6 +13,7 @@ import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-pl
 import { readableError, webProblem } from './simple-problem'
 import { SiteAnswerBook } from './site-answer-book'
 import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
+import { DeliveryStatus, type SiteDelivery } from './site-delivery-panel'
 import { SiteReply, type SiteReplyOffer } from './site-reply'
 import { type SiteResult,SiteResults } from './site-reply-checks'
 import { SourcePagination } from './source-pagination'
@@ -84,7 +85,9 @@ function MessageStatusTabs({ platform, source, state, disabled, select }: {
 
 interface Message {
   site_results?:SiteResult[]
+  site_delivery?: SiteDelivery
   site_reply?: SiteReplyOffer
+  draft_state?: 'suggested' | 'question' | 'reviewed'
   lost_window?: LostWindow
   review_steps?: ReviewSteps
   phone_reply?: PhoneReplyOffer
@@ -344,6 +347,10 @@ function messageStatus(row: Message) {
 
   if (row.state === 'phone_returned') {return '手机已交还'}
 
+  if (row.draft_state) {
+    return { suggested: '草稿待复核', question: '需补充事实', reviewed: '草稿已复核' }[row.draft_state]
+  }
+
   if (siteComments(row.platform, row.kind)) {return commentStatus(row.state)}
 
   if (intakeOnly(row.platform)) {return '仅接收'}
@@ -362,6 +369,10 @@ function statusPrefix(row: Message) {
 function ReviewPanel({ row, busy, change }: { row: Message; busy: boolean; change: (op: string, value?: string) => Promise<void> }) {
   if (siteComments(row.platform, row.kind)) {
     if (row.read_only || row.action_id) {return null}
+
+    if (row.site_delivery) {
+      return <DeliveryStatus busy={busy} delivery={row.site_delivery} verify={() => void change(row.site_delivery?.state === 'cancelled' ? 'site_release' : 'site_verify')} />
+    }
 
     return <SiteCommentActions busy={busy} change={change} key={row.id + row.revision} state={row.state} text={row.text}/>
   }
@@ -419,7 +430,8 @@ function NotificationActions({row,ctx,busy,change,refresh}: NotificationActionsP
       <AnswerField busy={busy} change={change} key={row.id+row.revision} row={row}/>}
     {!!row.site_reply && siteComments(row.platform, row.kind) && !row.read_only && !row.action_id &&
       ['manual','working','site_checking'].includes(row.state) && (
-        <SiteReply busy={busy} comment={row.text} ctx={ctx} id={row.id}
+        <SiteReply busy={busy} comment={row.text} ctx={ctx}
+          destination={(row.platform_name || platforms[row.platform!] || '自定义网站') + ' · ' + row.account} id={row.id}
           key={JSON.stringify([row.id, row.revision, row.site_reply.review, row.site_reply.state])}
           manual={row.state === 'manual'} offer={row.site_reply} refresh={refresh} revision={row.revision} site={row.platform!} />
     )}
@@ -452,14 +464,16 @@ function MessageDetail({
 
   // A scoped link can target a notification outside the current list page.
   useEffect(() => {
-    if (listPolling || row?.flow_state !== 'executing' || row.read_only || busy) { return }
+    const pendingDelivery = ['queued', 'checking'].includes(row?.site_delivery?.state ?? '')
+
+    if (listPolling || (row?.flow_state !== 'executing' && !pendingDelivery) || row?.read_only || busy) { return }
 
     const timer = window.setInterval(() => {
       if (!document.hidden) { refreshProgress(value => value + 1) }
     }, 5000)
 
     return () => window.clearInterval(timer)
-  }, [listPolling, row?.flow_state, row?.read_only, busy])
+  }, [listPolling, row?.flow_state, row?.site_delivery?.state, row?.read_only, busy])
   useEffect(() => {
     setBusy(false)
 

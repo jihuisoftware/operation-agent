@@ -212,6 +212,9 @@ def poll_account(body: dict, directory: Workspaces = Depends(scope_dependency)):
                     notice_ack=body.get('notice_ack'), carryover=body.get('carryover_notices') is True,
                     carryover_inbox=body.get('carryover_inbox') is True,
                     carryover_drafts=carryover_drafts.protocol(body),
+                    site_editor_protocol=body.get("site_editor_protocol"),
+                    site_publish_protocol=body.get("site_publish_protocol"),
+                    site_reply_protocol=body.get("site_reply_protocol"),
                     read_protocol=body.get('read_protocol'),
                     write_protocol=body.get('write_protocol'), web_protocol=body.get('web_protocol'))
     except UnknownAccount as exc:

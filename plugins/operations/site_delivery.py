@@ -1,0 +1,199 @@
+"""Single-comment consent, immutable targets and read-only reconciliation for public web replies."""
+
+import json
+import re
+import time
+from uuid import uuid4
+
+from . import message_review, messages, scheduled_inboxes, web_control
+from .business_run import active
+from .policy import local_day, stored_policy
+from .session_authority import revision
+from .web_automation import digest
+from .workspace_execution import check_running
+
+STALE = "原评论、账号或回复授权已变化，请重新核对"
+UNKNOWN = "回复结果未确认，请只读核对原评论，勿重复发送"
+SOURCE = "site_reply"
+ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
+
+
+def target(item, site, source):
+    """Only a native identifier and a distinct, full public comment can become a reply target."""
+    if source != "reply" or not isinstance(item.get("native"), str) or not ID.fullmatch(item["native"]):
+        return {}
+    native = item["native"]
+    comment, tab = item.get("comment"), item.get("tab", "")
+    if not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 2000 or comment not in item["text"]:
+        return {}
+    if site in ("weibo", "bilibili"):
+        expected = "评论" if site == "weibo" else "reply"
+        if tab != expected or item["id"] != json.dumps([tab, native], ensure_ascii=False, separators=(",", ":")):
+            return {}
+    elif tab or item["id"] != native:
+        return {}
+    return {"reply_target": {"native": native, "comment": comment, "tab": tab}}
+
+
+def can_send(row, review):
+    item = json.loads(row["item"])
+    return bool(row["status"] == "manual" and review.state == "reviewed" and review.policy["allowed"]["reply"]
+                and item.get("reply_target") and not row["account"].startswith("web-"))
+
+
+def _scope(store, db, row, *, writing):
+    if not store.workspace or not active(store, db) or web_control.scope_account(store, db) != row["slot"]:
+        raise messages.Conflict(STALE)
+    site = row["kind"].partition(":")[0]
+    slot = store.scope["account"]
+    version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    policy = stored_policy(json.loads(raw))
+    if (not policy["enabled"] or policy["paused"] or row["topic"] != store.scope["id"]
+            or row["slot"] != slot or "reply" not in scheduled_inboxes.sources_for(policy, site)):
+        raise messages.Conflict(STALE)
+    if writing and (not policy["allowed"]["reply"] or
+                    (policy["deadline"] and local_day(policy) > policy["deadline"][:10])):
+        raise messages.Conflict("计划未授权回复或已经过期")
+    check_running(store, web=True, db=db)
+    bound = scheduled_inboxes.binding(store, db, site)
+    item = json.loads(row["item"])
+    if not item.get("reply_target") or row["account"] != bound["identity"] or row["account"].startswith("web-"):
+        raise messages.Conflict(STALE)
+    stamp = digest([
+        bound["binding"], store.scope["run_epoch"], version, row["id"], row["target"], item["text"],
+        item["reply_target"], revision(db, "binding", store.scope["business_id"]),
+        revision(db, "scheduled_login", slot + ":" + site), revision(db, "inbox_selection", "manual"),
+    ])
+    return policy, {
+        "platform": site, "account_id": row["account"], "message_id": row["id"], "target": row["target"],
+        "policy_version": version, "origin": bound["origin"], "site_delivery": item["reply_target"],
+        "approval_scope": stamp, "kind": "reply", "source": SOURCE,
+    }
+
+
+def _enqueue(store, db, row, text, verify, *, original=None):
+    policy, payload = _scope(store, db, row, writing=not verify)
+    if original and any(original[k] != payload[k] for k in ("site_delivery", "platform", "account_id", "origin", "target")):
+        raise messages.Conflict(STALE)
+    payload.update(verify_only=verify, previously_verified={}, proposal={"actions": ["reply"], "reply": text})
+    command = message_review.enqueue(store, db, row, payload, policy, uuid4().hex)
+    message_review.update(store, db, row, "review_queued", {
+        "event": "site_verify" if verify else "site_send", "command": command,
+    }, "等待只读核对" if verify else "已批准单条回复，等待网页执行")
+    return {"ok": True}
+
+
+def send(store, db, review, body):
+    row = messages.lookup(store, db, review.ident, account_view=True)
+    if body["confirmed"] is not True or not can_send(row, review):
+        raise messages.Conflict(STALE)
+    return _enqueue(store, db, row, review.draft["text"], False)
+
+
+def _latest(db, row):
+    event = json.loads(row["history"])[-1]
+    if event.get("event") not in ("site_verify", "site_send", "site_receipt"):
+        return None
+    return db.execute("SELECT * FROM commands WHERE kind='message_review' AND id=? "
+                      "AND json_extract(payload,'$.source')=? AND json_extract(payload,'$.message_id')=?",
+                      (event["command"], SOURCE, row["id"])).fetchone()
+
+
+def status(db, row):
+    if row["status"] not in ("review_queued", "review_verify", "handled") or not json.loads(row["history"]):
+        return None
+    cmd = _latest(db, row)
+    if not cmd:
+        return None
+    payload = json.loads(cmd["payload"])
+    if row["status"] == "handled":
+        state = "confirmed"
+    elif cmd["state"] == "cancelled" and cmd["worker"] is None and not payload["verify_only"]:
+        state = "cancelled"
+    elif cmd["state"] in ("queued", "running") and cmd["expires"] > time.time():
+        state = "checking" if payload["verify_only"] else "queued"
+    else:
+        state = "unknown"
+    return {"state": state, "reply": payload["proposal"]["reply"]}
+
+
+def release_cancelled(store, ident, body):
+    """Only unclaimed, cancelled requests can return directly to a reviewed draft."""
+    if set(body) != {"operation", "revision"}:
+        raise ValueError(STALE)
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = messages.lookup(store, db, ident, account_view=True)
+        if (not active(store, db) or row["topic"] != store.scope["id"]
+                or messages.present(row)["revision"] != body["revision"]
+                or (status(db, row) or {}).get("state") != "cancelled"
+                or _armed(db, _latest(db, row))):
+            raise messages.Conflict(STALE)
+        message_review.update(store, db, row, "manual", {"event": "site_cancelled"}, "网页未领取，请重新复核")
+    return {"ok": True}
+
+
+def recheck(store, ident, body):
+    if set(body) != {"operation", "revision"}:
+        raise ValueError(STALE)
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        store._expire(db)
+        row = messages.lookup(store, db, ident, account_view=True)
+        if (messages.present(row)["revision"] != body["revision"]
+                or (status(db, row) or {}).get("state") != "unknown"):
+            raise messages.Conflict(STALE)
+        prior = json.loads(_latest(db, row)["payload"])
+        return _enqueue(store, db, row, prior["proposal"]["reply"], True, original=prior)
+
+
+def verify_command(store, db, command, payload):
+    if not message_review.current_request(store, db, command, payload) or web_control.interruption(store, db, payload):
+        raise messages.Conflict(STALE)
+    row = messages.lookup(store, db, payload["message_id"], account_view=True)
+    _, live = _scope(store, db, row, writing=not payload["verify_only"])
+    if any(payload.get(k) != value for k, value in live.items()):
+        raise messages.Conflict(STALE)
+
+
+def _confirmed(result, payload):
+    proof = result.get("evidence")
+    if result.get("state") != "confirmed" or not isinstance(proof, dict):
+        return False
+    ident = proof.get("reply_id")
+    return bool(isinstance(ident, str) and ID.fullmatch(ident)
+                and ident != payload["site_delivery"]["native"]
+                and proof.get("native") == payload["site_delivery"]["native"]
+                and proof.get("author") == payload["account_id"]
+                and proof.get("text") == payload["proposal"]["reply"])
+
+
+def normalize_receipt(db, command, payload, result):
+    if result.get("state") != "confirmed" and not result.get("verified"):
+        return result
+    if _confirmed(result, payload) and (payload["verify_only"] or _armed(db, command)):
+        return {**result, "verified": {"reply": "原评论已确认"}}
+    return {"state": "unknown", "error": UNKNOWN, "submitted": not payload["verify_only"]}
+
+
+def _armed(db, command):
+    return db.execute("""SELECT 1 FROM write_permits p JOIN write_attempts a ON a.id=p.attempt
+                          WHERE a.command_id=? AND p.operation='reply'""", (command["id"],)).fetchone()
+
+
+def accept(store, db, command, payload, result):
+    if not message_review.current_request(store, db, command["id"], payload):
+        return
+    row = messages.lookup(store, db, payload["message_id"])
+    armed = _armed(db, command)
+    verified = _confirmed(result, payload) and (armed or payload["verify_only"])
+    if verified:
+        state, reason = "handled", "已在原评论核实本人回复"
+        db.execute("UPDATE directory.inbound_messages SET reply=? WHERE id=?",
+                   (payload["proposal"]["reply"], row["id"]))
+    elif not armed and not payload["verify_only"] and not result.get("submitted"):
+        state, reason = "manual", "未发放发送许可，需重新核对原评论"
+    else:
+        state, reason = "review_verify", UNKNOWN
+    message_review.update(store, db, row, state, {"event": "site_receipt", "command": command["id"],
+                                                 "text": reason}, reason)

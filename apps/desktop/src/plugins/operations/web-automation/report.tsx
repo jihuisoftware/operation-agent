@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import type { Api } from '../types'
 
+import { taskName, taskResult } from './activity-labels'
 import { labels } from './engine'
 interface Rule {
   id: string
@@ -53,40 +54,6 @@ interface Activity {
 }
 
 const outcomes = { pending: '尚未核实', verified: '已核实', unresolved: '未能恢复' }
-
-const kinds: Record<string, string> = {
-  'notifications.read': '收件',
-  'account.check': '检查账号',
-  'account.revalidate': '复核账号',
-  'publish.post': '发布',
-  'reply.create': '回复',
-  'comment.create': '评论',
-  'comment.candidates': '评论候选',
-  'account.follow': '关注',
-  'content.collect': '采集',
-  'publication.metrics': '作品数据',
-  'action.verify': '核验',
-  'message.apply': '处理通知',
-  'message.verify': '核对通知',
-  'direct_messages.read': '读取私信',
-  'direct_messages.send': '发送私信'
-}
-
-const status: Record<string, string> = {
-  done: '已结束',
-  running: '执行中',
-  failed: '未完成',
-  blocked: '已阻止',
-  unknown: '待核验',
-  confirmed: '已确认',
-  submitted: '已提交待核验',
-  published: '已发布',
-  logged_in: '已登录',
-  logged_out: '未登录',
-  cancelled: '已取消',
-  verification: '需验证',
-  measured: '已读取'
-}
 
 export function Experience({ api }: { api: Api }) {
   const [log, setLog] = useState<Activity>()
@@ -140,9 +107,9 @@ export function Experience({ api }: { api: Api }) {
           {log.runs.slice(0, 30).map((r, i) => (
             <div className="border-t py-1" key={i}>
               <p>
-                {sites[r.site]} · {kinds[r.intent] || '网页任务'} ·{' '}
+                {sites[r.site] || '自定义网站'} · {taskName(r.intent)} ·{' '}
                 {r.method === 'hybrid' ? '混合' : r.method === 'computer_use' ? '旧版视觉' : '普通'} ·{' '}
-                {status[r.state] || '待核对'}
+                {taskResult(r)}
               </p>
               <p>
                 {new Date(r.at).toLocaleString('zh-CN')} · {r.ms === null ? '耗时待核' : r.ms + ' ms'} · {r.calls}{' '}

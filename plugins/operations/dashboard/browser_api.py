@@ -186,7 +186,27 @@ def web_activity():
     return checked(lambda: recent(Store()))
 
 
+@router.get('/platforms/task-checks')
+def platform_task_checks():
+    from ..platform_checks import report
+    return checked(lambda: report(Store()))
+
+
 @router.post('/worker/site-check')
 def site_check(body: dict):
     from ..site_notifications import check
     return checked(lambda: check(Store(), body))
+
+
+@router.post('/worker/site-publication/prepare')
+def site_publication_media(body: dict):
+    from .request_errors import checked_resource
+    from ..site_publications import prepare
+    return checked_resource(lambda: prepare(Store(), body))
+
+
+@router.post('/worker/site-publication/check')
+def site_publication_check(body: dict):
+    from .request_errors import checked_resource
+    from ..site_publications import check
+    return checked_resource(lambda: check(Store(), body))

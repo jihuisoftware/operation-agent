@@ -14,6 +14,7 @@ from .web_automation import digest
 OPERATIONS = {
     **site_answers.OPERATIONS,
     **site_reply_checks.OPERATIONS,
+    "site_send": {"confirmed"},
     "site_suggest": {"confirmed", "fact"},
     "site_review": {"text"},
     "site_copy": set(),
@@ -36,6 +37,7 @@ class Review:
     state: str
     draft: dict
     book: tuple
+    request: dict | None = None
 
 
 def _identity(store, db, row, site, policy):
@@ -57,11 +59,51 @@ def key(ident):
     return "site-reply:" + ident
 
 
-def review_for(store, db, row):
+def draft_owner(store, row, site, text):
+    return digest(
+        [
+            store.scope["business_id"],
+            row["topic"],
+            site,
+            row["slot"],
+            row["account"],
+            row["id"],
+            row["target"],
+            row["created"],
+            text,
+        ]
+    )
+
+
+def list_states(store, db, rows):
+    """Only project status, never draft text or review authority into an account listing."""
+    targets = {
+        key(row["id"]): row for row in rows
+        if row["topic"] == store.scope["id"] and row["kind"].endswith(":reply")
+        and not row["kind"].startswith("zhihu:") and row["status"] in ("manual", "working")
+    }
+    if not targets:
+        return {}
+    records = db.execute(
+        "SELECT id,json_extract(data,'$.owner'),json_extract(data,'$.state') FROM objects "
+        "WHERE kind=? AND id IN (SELECT value FROM json_each(?))",
+        (KIND, json.dumps(list(targets))),
+    )
+    states = {}
+    for record, owner, state in records:
+        row = targets[record]
+        if state in ("suggested", "question", "reviewed") and owner == draft_owner(
+            store, row, row["kind"].partition(":")[0], json.loads(row["item"]).get("text")
+        ):
+            states[row["id"]] = state
+    return states
+
+
+def review_for(store, db, row, *, request=None):
     site, _, kind = row["kind"].partition(":")
     if (
         not store.workspace
-        or not re.fullmatch("manual-[a-f0-9]{32}", site)
+        or not re.fullmatch("manual-[a-f0-9]{32}|weibo|douyin|wechat|bilibili", site)
         or kind != "reply"
         or row["topic"] != store.scope["id"]
         or row["status"] not in ("manual", "working", "site_checking")
@@ -71,24 +113,16 @@ def review_for(store, db, row):
         raise messages.Conflict(STALE)
     version, raw = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
     policy = stored_policy(json.loads(raw))
-    book, identity = _identity(store, db, row, site, policy)
+    if request is not None or not site.startswith("manual-"):
+        from .inbox_drafts import identity as inbox_identity
+        book, identity = inbox_identity(store, db, row, policy, request)
+    else:
+        book, identity = _identity(store, db, row, site, policy)
     text = json.loads(row["item"]).get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or sensitive(text, keyword=True):
         raise ValueError("评论可能包含敏感信息，请人工处理")
     ident = row["id"]
-    owner = digest(
-        [
-            store.scope["business_id"],
-            row["topic"],
-            site,
-            row["slot"],
-            row["account"],
-            ident,
-            row["target"],
-            row["created"],
-            text,
-        ]
-    )
+    owner = draft_owner(store, row, site, text)
     saved = db.execute("SELECT data FROM objects WHERE id=? AND kind=?", (key(ident), KIND)).fetchone()
     draft = json.loads(saved[0]) if saved else {}
     if draft.get("owner") != owner:
@@ -110,7 +144,7 @@ def review_for(store, db, row):
     message = messages.present(row)["revision"]
     scope = digest([str(store.workspace.root), owner, message, version, identity])
     token = digest([scope, draft.get("nonce"), state])
-    return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book)
+    return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book, request)
 
 
 def offer(store, db, row):
@@ -123,7 +157,11 @@ def offer(store, db, row):
     if current.state == "pending":
         return {"state": "pending"}
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
-    if current.state == "reviewed":
+    from .site_delivery import can_send
+    if can_send(row, current):
+        result["can_send"] = True
+    custom = current.book[2].startswith("manual-")
+    if current.state == "reviewed" and custom:
         result["can_report"] = True
     if current.state == "checking":
         result["reported_at"] = current.draft["reported_at"]
@@ -132,7 +170,7 @@ def offer(store, db, row):
 
     if ref := reference(current, row):
         result["origin"] = ref
-    if current.state in ("available", "question", "reviewed"):
+    if custom and current.state in ("available", "question", "reviewed"):
         result["answer"] = site_answers.offer(db, current)
     if current.state in ("available", "question") and row["status"] == "manual":
         from .model_budget_ledger import TokenBudgetReached, budget_days
@@ -144,8 +182,8 @@ def offer(store, db, row):
     return result
 
 
-def _load(store, db, ident):
-    return review_for(store, db, messages.lookup(store, db, ident))
+def _load(store, db, ident, request=None):
+    return review_for(store, db, messages.lookup(store, db, ident), request=request)
 
 
 def _expected(store, db, ident, body):
@@ -166,7 +204,7 @@ def save(store, db, review, state, **fields):
 
 
 def active_request(store, db, review, run):
-    current = _load(store, db, review.ident)
+    current = _load(store, db, review.ident, review.request)
     if current.scope != review.scope or current.state != "pending" or current.draft["run_id"] != run:
         raise messages.Conflict(STALE)
 
@@ -205,6 +243,11 @@ def handle(store, ident, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         review = _expected(store, db, ident, body)
+        if action == "site_send":
+            from .site_delivery import send
+            return send(store, db, review, body)
+        if not review.book[2].startswith("manual-") and action in (site_answers.OPERATIONS | site_reply_checks.OPERATIONS):
+            raise messages.Conflict("此平台仅支持拟稿与本地复核")
         if action in site_reply_checks.OPERATIONS:
             return site_reply_checks.change(store, db, review, body)
         if action in site_answers.OPERATIONS:
@@ -226,6 +269,6 @@ def reserve(store, db, review, run):
     from .execution_pause import guard
 
     guard(store, web=True, db=db)
-    if _load(store, db, review.ident).token != review.token:
+    if _load(store, db, review.ident, review.request).token != review.token:
         raise messages.Conflict(STALE)
     save(store, db, review, "pending", lease=store.lease_token, run_id=run)

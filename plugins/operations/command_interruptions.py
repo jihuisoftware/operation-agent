@@ -38,6 +38,9 @@ def expire(store, db):
             result = cancellation_receipt(db, command, result)
         result['cause_command_id'] = command['id']
         db.execute('UPDATE commands SET state=?,result=? WHERE id=?', ('unknown' if uncertain else 'cancelled' if cancelled else 'interrupted', encoded(result), command['id']))
+        if command['kind'] == 'site_publish':
+            from .site_publication_receipts import accept
+            accept(store,db,command,result)
         if command['kind'] == 'message_review':
             from .message_review import accept_receipt
             accept_receipt(store, db, command, result)

@@ -32,6 +32,28 @@ WHEN OLD.held IS NOT NEW.held OR OLD.conflict IS NOT NEW.conflict BEGIN
     INSERT INTO agent_revisions VALUES ('login', NEW.id, 1)
     ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
 END;
+CREATE TRIGGER IF NOT EXISTS scheduled_inbox_login BEFORE INSERT ON account_logins
+WHEN NEW.platform NOT IN ('xiaohongshu','zhihu') AND NOT EXISTS(
+    SELECT 1 FROM account_logins WHERE account_id=NEW.account_id AND platform=NEW.platform
+    AND json_extract(record,'$.state') IS json_extract(NEW.record,'$.state')
+    AND json_extract(record,'$.account_id') IS json_extract(NEW.record,'$.account_id')
+) BEGIN
+    INSERT INTO agent_revisions VALUES ('scheduled_login', NEW.account_id||':'||NEW.platform, 1)
+    ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
+END;
+-- A separate trigger also upgrades databases with the existing inbox trigger.
+-- An approval from before Zhihu login tracking has no provable continuity.
+INSERT OR IGNORE INTO agent_revisions(kind,owner,version)
+    SELECT 'scheduled_login', account_id||':zhihu', 1 FROM account_logins WHERE platform='zhihu';
+CREATE TRIGGER IF NOT EXISTS zhihu_distribution_login BEFORE INSERT ON account_logins
+WHEN NEW.platform='zhihu' AND NOT EXISTS(
+    SELECT 1 FROM account_logins WHERE account_id=NEW.account_id AND platform=NEW.platform
+    AND json_extract(record,'$.state') IS json_extract(NEW.record,'$.state')
+    AND json_extract(record,'$.account_id') IS json_extract(NEW.record,'$.account_id')
+) BEGIN
+    INSERT INTO agent_revisions VALUES ('scheduled_login', NEW.account_id||':zhihu', 1)
+    ON CONFLICT(kind,owner) DO UPDATE SET version=version+1;
+END;
 CREATE TRIGGER IF NOT EXISTS manual_site_login BEFORE INSERT ON account_logins
 WHEN NEW.platform GLOB 'manual-*' AND NOT EXISTS(
     SELECT 1 FROM account_logins WHERE account_id=NEW.account_id AND platform=NEW.platform

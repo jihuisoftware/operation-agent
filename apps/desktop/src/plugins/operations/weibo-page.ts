@@ -229,6 +229,12 @@ export function weiboPage(
     return empty ? { uid, items: [] } : { uid }
   }
 
+  function replyTarget(row: HTMLElement, id: string | null | undefined) {
+    const parts = all('[data-comment-text],.comment-content,.CommentItem_text', row)
+
+    return label === '评论' && id && parts.length === 1 ? { native: id, tab: label, comment: text(parts[0]) } : {}
+  }
+
   const items = []
 
   for (const row of rows.slice(0, 100)) {
@@ -265,6 +271,7 @@ export function weiboPage(
 
     const stable = id || JSON.stringify([paths, absolute, body.replace(time, '').trim().slice(0, 2000)])
     items.push({
+      ...replyTarget(row, id),
       id: JSON.stringify([label, stable]),
       text: body.slice(0, 2000),
       time_label: time,

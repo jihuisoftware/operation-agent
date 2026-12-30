@@ -61,6 +61,13 @@ def target(store, db, stage, slot, policy, day):
             row = json.loads(trial[0])
             platforms = [row["platform"]]
             account = "人工发布" if row.get("account") == "人工发布" else ""
+    if stage == "dm" and policy.get("scheduled_inboxes"):
+        from .scheduled_inboxes import names_for, sources_for
+        names = names_for(store, db)
+        reads = [names.get(key, "已移除的网站")
+                 for key in policy["scheduled_inboxes"] if sources_for(policy, key)]
+    else:
+        reads = []
     if stage == "publish" and slot.startswith("content-release:"):
         release = db.execute(
             "SELECT data FROM objects WHERE kind='content_release' AND id=?",
@@ -87,6 +94,7 @@ def target(store, db, stage, slot, policy, day):
         deadline = datetime.fromisoformat(day).replace(tzinfo=zone) + timedelta(days=1)
     return {
         "accounts": accounts,
+        **({"read_inboxes": reads} if reads else {}),
         "authorization": AUTHORIZATION.get(stage, "业务计划内执行"),
         "window": [policy["work_start"], policy["work_end"]],
         "deadline": deadline.isoformat(),
@@ -147,7 +155,8 @@ def presentation(row):
     accounts = data.get("accounts", {})
     return {
         **data,
-        "platform": "、".join(CHANNELS.get(k, k) for k in accounts),
+        "platform": "、".join([*(CHANNELS.get(k, k) for k in accounts),
+                                *(name + "（收件）" for name in data.get("read_inboxes", []))]),
         "account": "、".join(v or "待核对账号" for v in accounts.values()),
         "owner": "运营人员" if row["status"] in ("manual", "review") else "业务 Agent",
     }

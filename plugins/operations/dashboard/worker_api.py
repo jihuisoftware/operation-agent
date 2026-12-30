@@ -13,6 +13,7 @@ router = APIRouter()
 
 @router.post("/worker/poll")
 def poll(body: dict, directory: Workspaces = Depends(scope_dependency)):
+    from ..review_queue import is_review_notice
     worker = str(body.get("worker", ""))
     if not 1 <= len(worker) <= 128:
         raise HTTPException(400, "执行者标识无效")
@@ -29,7 +30,8 @@ def poll(body: dict, directory: Workspaces = Depends(scope_dependency)):
         cancellations = worker_commands(db, worker)
     from plugins.operations.execution_pause import dispatch_block
     return {"command": command, 'cancel_commands': cancellations, "execution_block": dispatch_block(store), 'takeover': control, "latest_report": dict(report) if report else None,
-            'publication_notices': [{**json.loads(n['data']), 'id': n['id']} for n in notices]}
+            'publication_notices': [{**event, 'id': n['id']} for n in notices
+                                    if is_review_notice(event := json.loads(n['data']))]}
 
 
 @router.post("/worker/login-check")

@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderInbox(start = 'available', readOnly = false, reason = '') {
+function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false) {
   const copy = vi.fn(async () => {})
   vi.stubGlobal('hermesDesktop', { writeClipboard: copy })
   const writes: Record<string, unknown>[] = []
@@ -56,7 +56,7 @@ function renderInbox(start = 'available', readOnly = false, reason = '') {
       if (!body) {
         return {
           ...row,
-          site_reply: { state, text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
+          site_reply: { state, can_send: canSend, text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
         }
       }
 
@@ -213,4 +213,25 @@ it('修改已复核草稿使正在返回的复制结果失效', async () => {
   })
   expect(copy).not.toHaveBeenCalled()
   expect(screen.queryByText('复制已复核回复')).toBeNull()
+})
+
+it('原文、目标账号与回复须再次核对，取消不提交，编辑后隐藏批准按钮', async () => {
+  const {writes} = renderInbox('reviewed', false, '', true)
+  fireEvent.click(await screen.findByText(question))
+  await click('批准网页回复')
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toContain('茶站 · actor')
+  expect(dialog.textContent).toContain(question)
+  expect(dialog.textContent).toContain(generated)
+  await click('取消')
+  expect(writes).toEqual([])
+  const editor = screen.getByRole('textbox', {name:'回复草稿'})
+  fireEvent.change(editor,{target:{value:'尚未复核'}})
+  expect(screen.queryByRole('button',{name:'批准网页回复'})).toBeNull()
+  fireEvent.change(editor,{target:{value:generated}})
+  await click('批准网页回复')
+  expect(screen.getByRole('button', {name:'确认发送一次'})).toHaveProperty('disabled',true)
+  fireEvent.click(screen.getByRole('checkbox', {name:/确认尚未回复/}))
+  await click('确认发送一次')
+  await waitFor(()=>expect(writes).toEqual([{operation:'site_send',confirmed:true,review:'proof-reviewed',revision:'2:'}]))
 })

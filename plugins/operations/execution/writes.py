@@ -75,9 +75,11 @@ def _notification_owner(db, account, lease, owner):
     return db.execute("""SELECT 1 FROM inbound_messages m JOIN principal_leases p
                          ON p.account=m.slot AND p.topic=m.topic AND p.principal=m.account
                          WHERE m.id=? AND m.topic=? AND m.slot=? AND m.action_id=''
-                           AND m.kind IN (SELECT value FROM json_each(?)) AND m.status='review_queued'
+                           AND m.status='review_queued'
                            AND json_extract(m.history,'$[#-1].command')=p.command_id
-                           AND p.platform=CASE WHEN m.kind LIKE 'zhihu:%' THEN 'zhihu' ELSE 'xiaohongshu' END
+                           AND ((m.kind IN (SELECT value FROM json_each(?))
+                             AND p.platform=CASE WHEN m.kind LIKE 'zhihu:%' THEN 'zhihu' ELSE 'xiaohongshu' END)
+                             OR (m.kind=p.platform||':reply' AND json_extract(m.history,'$[#-1].event')='site_send'))
                            AND p.command_id=? AND p.worker=? AND p.expires>?""",
                       (owner["message_id"], owner["scope"]["topic_id"], account,
                        json.dumps(SOURCES), lease["command_id"], lease["worker"], time.time())).fetchone() is not None
@@ -230,6 +232,8 @@ def _admission(store, db, command, payload):
 
 
 def _operation(command, payload, intent, step):
+    if command["kind"] == "site_publish" and step == "prepare":
+        return "site.prepare"
     if command["kind"] != "message_review":
         if step is not None:
             raise ValueError("普通写入不接受额外提交步骤")
@@ -318,7 +322,9 @@ def _uncertain_if_armed(armed, result):
 
 def guarded_result(store, db, command, worker, supplied, result, interruption):
     """Endpoint expiry denies new clicks, but must not discard original delivery evidence."""
-    attempt = db.execute("""SELECT a.*,c.worker,c.kind,json_extract(c.payload,'$.kind') AS subject FROM write_attempts a
+    attempt = db.execute("""SELECT a.*,c.worker,c.kind,json_extract(c.payload,'$.kind') AS subject,
+                          CASE WHEN c.kind='message_review' AND json_extract(c.payload,'$.source')='site_reply'
+                               THEN c.payload END AS site_request FROM write_attempts a
                           JOIN commands c ON c.id=a.command_id WHERE a.command_id=?""", (command,)).fetchone()
     if not attempt:
         if supplied is not None:
@@ -336,6 +342,13 @@ def guarded_result(store, db, command, worker, supplied, result, interruption):
         raise ValueError(STALE)
     if attempt["kind"] == "publish":
         result = _publication(result)
+    if attempt["kind"] == "site_publish":
+        from ..site_publication_receipts import normalize
+        payload = json.loads(db.execute("SELECT payload FROM commands WHERE id=?", (command,)).fetchone()[0])
+        result = normalize(db,command,payload,result)
+    if attempt["site_request"]:
+        from ..site_delivery import normalize_receipt
+        result = normalize_receipt(db, {"id": command}, json.loads(attempt["site_request"]), result)
     reported_state = result["state"]
     if attempt["kind"] == "interact" and attempt["subject"] == "comment":
         result = comment_receipts.guard(store, db, attempt, armed, result)
@@ -374,3 +387,18 @@ def history(db, action_id):
              "receipts": [dict(r) for r in db.execute(
                  "SELECT outcome,received FROM write_receipts WHERE attempt=? ORDER BY received", (row["id"],))]}
             for row in rows]
+
+
+def normalize_readback(store, db, row, result, write_attempt):
+    if write_attempt is not None:
+        return result
+    if row["kind"] == "account" and (payload := json.loads(row["payload"])).get("readonly_inventory") == "site_editor":
+        from ..site_inspection import receipt
+        return receipt(store,db,payload,result)
+    if row["kind"] == "site_publish":
+        from ..site_publication_receipts import readback
+        return readback(store, db, row, result)
+    if row["kind"] == "message_review" and (payload := json.loads(row["payload"])).get("source") == "site_reply":
+        from ..site_delivery import normalize_receipt
+        return normalize_receipt(db, row, payload, result)
+    return result

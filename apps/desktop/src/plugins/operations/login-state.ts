@@ -25,6 +25,7 @@ export interface PlatformLogin {
   reason: string
 }
 export interface PlatformLogins {
+  web_distribution?: boolean
   manual_platforms?: PlatformLogin[]
   platforms: PlatformLogin[]
   worker_online: boolean

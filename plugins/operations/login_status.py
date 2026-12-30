@@ -90,7 +90,8 @@ def catalog(store, worker=None):
             from .platform_discovery import capabilities
             target = custom if platform in sites else rows
             target.append({**_row(platform, name, url, record, evidence, worker, policy), "capabilities": capabilities(platform)})
-    return {"platforms": rows, "worker_online": online, **({"manual_platforms": custom} if custom else {})}
+    return {"platforms": rows, "worker_online": online, "web_distribution": bool(policy.get("web_distribution")),
+            **({"manual_platforms": custom} if custom else {})}
 
 
 def _row(platform, name, url, record, evidence, worker, policy):

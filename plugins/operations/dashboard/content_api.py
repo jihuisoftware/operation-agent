@@ -112,3 +112,21 @@ def reschedule(identity: str, body: dict):
 def publish_now(identity: str, body: dict):
     from ..manual_schedule import publish_now as dispatch
     return checked_resource(lambda: dispatch(Store(), identity, body))
+
+
+@router.get('/{identity}/distribution')
+def distribution(identity: str):
+    from ..site_publications import catalog
+    return checked_resource(lambda: catalog(Store(), identity))
+
+
+@router.post('/{identity}/distribution')
+def distribute(identity: str, body: dict):
+    from ..site_publications import change
+    return checked_resource(lambda: change(Store(), identity, body))
+
+
+@router.get('/distribution')
+def distributions(status: str = "all", site: str = "", page: int = 1):
+    from ..site_history import listing
+    return checked_resource(lambda: listing(Store(), status=status, site=site, page=page))

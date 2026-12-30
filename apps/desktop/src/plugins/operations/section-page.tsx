@@ -22,6 +22,7 @@ const SourceLibrary = lazy(() => import('./source-library').then(m => ({ default
 const OrganizedLibrary = lazy(() => import('./organized-library').then(m => ({ default: m.OrganizedLibrary })))
 const TopicsPanel = lazy(() => import('./topics-panel').then(m => ({ default: m.TopicsPanel })))
 const AnalysisPage = lazy(() => import('./analysis-page').then(m => ({ default: m.AnalysisPage })))
+const SiteHistory = lazy(() => import('./site-history').then(m => ({ default: m.SiteHistory })))
 const ContentLibrary = lazy(() => import('./content-library').then(m => ({ default: m.ContentLibrary })))
 const BusinessFiles = lazy(() => import('./business-files').then(m => ({ default: m.BusinessFiles })))
 const BusinessPage = lazy(() => import('./business-page').then(m => ({ default: m.BusinessPage })))
@@ -71,6 +72,7 @@ export const sections = {
       ['needs_work', '待完善'],
       ['pending', '发布排期'],
       ['published', '发布记录'],
+      ['distribution', '跨平台分发'],
       ['training', '写作训练室'],
       ['trial', 'AI 试写']
     ]
@@ -342,6 +344,10 @@ function ContentPanel({ bound, params, selectPublicationStatus, tab }: Omit<Pane
 
   if (tab === 'trial') {
     return <ContentTrial close={() => host.navigate(scopedWritingLink('/content'))} ctx={bound} />
+  }
+
+  if (tab === 'distribution') {
+    return <SiteHistory ctx={bound} key={params.toString()} />
   }
 
   return tab === 'topics' ? (

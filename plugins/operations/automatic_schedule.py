@@ -9,7 +9,8 @@ from .automatic_review import decision_current
 
 def topic_capacity(policy, day, db):
     used = db.execute("SELECT count(DISTINCT coalesce(json_extract(data,'$.publication_reservation_id'),id)) FROM actions WHERE kind='publish' AND day=? AND state!='cancelled'", (day,)).fetchone()[0]
-    return max(0, policy['limits']['publish'] - used)
+    from .publication_attempts import site_count
+    return max(0, policy['limits']['publish'] - used - site_count(db,day))
 
 
 def capacity(store, policy, day, db, *, at=None):

@@ -46,7 +46,7 @@ export function recordWorkerState(event: 'WORKER_STARTED' | 'WORKER_STOPPED' | '
 }
 
 export function diagnosticPlatform(command: BrowserCommand) {
-  if (command.payload.readonly_inventory === 'site_notifications') {return String(command.payload.platform)}
+  if (command.kind === 'site_publish' || command.payload.readonly_inventory === 'site_editor' || command.payload.readonly_inventory === 'site_notifications' || command.payload.source === 'site_reply') {return String(command.payload.platform)}
 
   if (command.payload.readonly_inventory === 'weibo_notifications') { return 'weibo' }
 

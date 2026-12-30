@@ -130,7 +130,10 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
                 : '尚无检查记录'}
             </p>
             {platform.account_id && <p className="break-all">上次识别账号：{platform.account_id}</p>}
-            {platform.capabilities && <p>支持{platform.capabilities.join('、')} · {platform.capabilities.includes('发布') ? '审核后发布' : '需手动发布'}</p>}
+            {platform.capabilities && <p>支持{platform.capabilities.join('、')}</p>}
+            {platform.id === 'xiaohongshu' ? <p>审核后发布</p> : data.web_distribution !== undefined && (
+              <p>{data.web_distribution ? '跨平台分发已开启，仍需逐稿批准。' : '可在工作计划开启跨平台分发，逐稿批准后执行。'}</p>
+            )}
             {platform.state === 'logged_in' && <p>{platform.reason}</p>}
           </details>
           <Button

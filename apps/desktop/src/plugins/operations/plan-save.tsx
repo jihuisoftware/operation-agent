@@ -2,9 +2,13 @@ import { Button } from '@hermes/plugin-sdk'
 
 import { actionLabels, type BlueprintPreview, moduleLabels } from './blueprint-types'
 import { TOKENS_PER_MILLION } from './model-budget-fields'
+import { inboxName } from './scheduled-inboxes'
 import { replacesSavedValue } from './use-plan-editor'
 
 const fields: Record<string, string> = {
+  web_distribution: '允许跨平台分发',
+  inbox_drafts: '自动拟回复草稿',
+  scheduled_inboxes: '其他平台定时收件',
   receive: '收取消息',
   receive_reactions: '收取点赞等提醒',
   manual_confirmation: '逐项人工确认',
@@ -37,7 +41,17 @@ const fields: Record<string, string> = {
   priority: '优先级'
 }
 
+function inboxSelection(value: unknown) {
+  const sites = Array.isArray(value) ? value : Object.keys((value ?? {}) as Record<string, string>)
+
+  return sites.map(inboxName).join('、') || '全部关闭'
+}
+
 function formatChange(field: string, value: unknown) {
+  if (field === 'scheduled_inboxes' || field === 'inbox_drafts') {
+    return inboxSelection(value)
+  }
+
   if (field === 'publish_method') {
     return value === 'hybrid' ? '混合模式' : value === 'computer_use' ? '旧版视觉发布' : '普通模式'
   }
@@ -108,7 +122,7 @@ export function PlanSave({ enabled, paused, pending, canSaveSettings, confirm, p
             .filter(
               c =>
                 replacesSavedValue(c) ||
-                ['modules', 'allowed', 'receive', 'manual_confirmation', 'receive_reactions','web_visual_fallback','web_visual_controls','publish_method'].includes(c.field)
+                ['modules', 'allowed', 'receive', 'scheduled_inboxes', 'inbox_drafts', 'web_distribution', 'manual_confirmation', 'receive_reactions','web_visual_fallback','web_visual_controls','publish_method'].includes(c.field)
             )
             .map(c => (
               <details key={c.field}>

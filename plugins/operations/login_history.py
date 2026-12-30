@@ -82,6 +82,8 @@ def _task(command, stage):
     platform = {"weibo_notifications": "weibo", "zhihu_notifications": "zhihu"}.get(str(inventory), "xiaohongshu")
     if inventory == "site_notifications":
         return payload["platform"], stage + " · 接收通知"
+    if command["kind"] == "message_review" and payload.get("source") == "site_reply":
+        return payload["platform"], stage + " · 网页回复"
     if command["kind"] == "message_review" and payload.get("platform") == "zhihu":
         platform = "zhihu"
     name = TASKS.get(command["kind"], "网页操作")

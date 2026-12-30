@@ -109,7 +109,12 @@ def conditions(store, policy):
         if stage in EXTERNAL:
             if held:
                 reasons.append(held)
-            reasons.extend(login_problems(stage, policy, platforms))
+            from .scheduled_inboxes import sources_for
+            independent = stage == "dm" and any(
+                sources_for(policy, site) for site in policy.get("scheduled_inboxes", {})
+            )
+            if not independent:
+                reasons.extend(login_problems(stage, policy, platforms))
         waiting = stage in upstream and upstream[stage] not in present
         rows[stage] = {'waiting_upstream': waiting, 'selected': policy['modules'][stage], 'ready': not reasons, 'reasons': reasons,
                        'action': setup_action(stage, reasons)}

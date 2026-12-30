@@ -180,7 +180,7 @@ async function executeCommand(command: BrowserCommand, guest: Guest, request: Ap
     return pageScript(guest, execution, () => evaluateGuest(
       guest,
       `(${xhsPage.toString()})(${JSON.stringify({ operation, payload: data })}, (${xhsPublishControl.toString()}), (kind => (${xhsInteractionDom.toString()}).call(null, kind, (${xhsCommentDom.toString()}))), (${xhsImagesReady.toString()})${visual})`
-    ), `网页脚本：${operation}`, sleep, commit ? beforeSubmit : undefined, () => consumeWrite(execution, api, worker))
+    ), `网页脚本：${operation}`, sleep, commit ? beforeSubmit : undefined, async () => { await consumeWrite(execution, api, worker) })
   }
 
   const page = async (operation: string, data: Record<string, unknown> = payload) => {

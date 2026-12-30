@@ -16,6 +16,7 @@ import type { CommentReference } from './comment-inbox'
 import { CommentOriginLink } from './comment-origin-link'
 import { sensitiveLessonText } from './lesson-privacy'
 import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer } from './site-answers'
+import { SendSiteReply } from './site-delivery-panel'
 import type {SiteObservation} from './site-observation'
 import { CheckAttempt, type CheckOperation, ReportAttempt } from './site-reply-checks'
 
@@ -25,6 +26,7 @@ export interface SiteReplyOffer {
   answer?: AnswerOffer
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable' | 'checking'
   reported_at?:string
+  can_send?: boolean
   can_report?:boolean
   review?: string
   text?: string
@@ -38,6 +40,7 @@ const suggestLabel: Partial<Record<SiteReplyOffer['state'], string>> = {
 
 interface Props {
   site: string
+  destination?: string
   ctx: PluginContext
   busy: boolean
   id: string
@@ -107,14 +110,15 @@ interface EditorProps {
   link: ReactNode
   offer: SiteReplyOffer
   comment:string
-  save:(action:AnswerOperation|CheckOperation,fields:Record<string,unknown>)=>Promise<void>
+  destination?: string
+  save:(action:AnswerOperation|CheckOperation|'site_send',fields:Record<string,unknown>)=>Promise<void>
   busy: boolean
   review: (text: string) => void
   copy: () => Promise<string>
   onCopyError: () => void
 }
 
-function Editor({ link, offer, busy, review, copy, onCopyError, comment, save }: EditorProps) {
+function Editor({ link, offer, busy, review, copy, onCopyError, comment, save, destination }: EditorProps) {
   const [text, setText] = useState(offer.text || '')
   const reviewed = offer.state === 'reviewed' && text === offer.text
   const invalid = sensitiveLessonText(text, 'keyword')
@@ -147,7 +151,7 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save }:
           value={text}
         />
       </label>
-      <p className="text-sm text-muted-foreground">保存或复制都不会发送，请回到网站核对原评论后自行处理。</p>
+      <p className="text-sm text-muted-foreground">保存或复制都不会发送。请先核对原评论和回复。</p>
       {text === offer.text && link}
       {invalid && <p role="alert">草稿可能包含敏感内容，请先移除。</p>}
       {reviewed ? (
@@ -159,6 +163,8 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save }:
           复核并保存
         </Button>
       )}
+      {reviewed && offer.can_send && destination && <SendSiteReply busy={busy} comment={comment} destination={destination}
+        reply={text} submit={() => void save('site_send', {confirmed:true})} />}
       {reviewed && offer.answer && <RememberAnswer answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save} text={text}/>}
       {reviewed && offer.can_report && <ReportAttempt busy={busy} comment={comment} submit={save} text={text}/>}
     </>
@@ -175,7 +181,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   const { review } = offer
 
   async function save(
-    operation: 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation | CheckOperation,
+    operation: 'site_send' | 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation | CheckOperation,
     fields: Record<string, unknown> = {}
   ) {
     if (busy || pending.current) {
@@ -198,7 +204,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
       }
     } catch {
       if (!request.signal.aborted) {
-        const check = operation === 'site_attempt' || operation === 'site_conclude'
+        const check = operation === 'site_send' || operation === 'site_attempt' || operation === 'site_conclude'
         setReloadLabel(check?'重新读取核对进度':'重新查看拟稿')
         setError(check?'登记结果未确认，请重新查看核对进度，勿重复提交。':'拟稿结果未确认，请重新查看原消息。不会自动重试。')
       }
@@ -227,7 +233,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   return { error, setError, saving, save, copy,reloadLabel }
 }
 
-function ReplyBody({offer,comment,busy,id,site,actions}: Props & {actions:ReturnType<typeof useActions>}){
+function ReplyBody({offer,comment,busy,id,site,actions,destination}: Props & {actions:ReturnType<typeof useActions>}){
   const {saving,save,copy,setError}=actions
   const disabled=busy||saving
   const link=offer.origin && <CommentOriginLink busy={disabled} site={site} target={{...offer.origin,message:id}}/>
@@ -243,6 +249,7 @@ function ReplyBody({offer,comment,busy,id,site,actions}: Props & {actions:Return
       busy={disabled}
       comment={comment}
       copy={copy}
+      destination={destination}
       link={link}
       offer={offer}
       onCopyError={() => setError('复制未确认，请重新查看拟稿并核对剪贴板。')}

@@ -6,11 +6,14 @@ from .intents import intent_of
 from . import writes
 
 
-def _next(db, *, login_only, only_read, probe_only, negotiated):
+def _next(db, *, login_only, only_read, probe_only, negotiated, site_reply, site_publish, site_editor):
     # An account conflict permits a retry login check, never an inventory read.
     return db.execute(
         """SELECT * FROM commands
            WHERE state='queued'
+             AND (?=1 OR coalesce(json_extract(payload,'$.readonly_inventory'),'')!='site_editor')
+             AND (?=1 OR kind!='site_publish')
+             AND (?=1 OR coalesce(json_extract(payload,'$.source'),'')!='site_reply')
              AND (?=1 OR coalesce(json_extract(payload,'$.readonly_inventory'),'') NOT IN ('xiaohongshu_metrics','xiaohongshu_peers'))
              AND (?=0 OR (kind='account' AND action_id IS NULL
                          AND json_extract(payload,'$.retry_action_id') IS NOT NULL
@@ -20,7 +23,7 @@ def _next(db, *, login_only, only_read, probe_only, negotiated):
                          AND COALESCE(json_extract(payload,'$.wake_probe'),'') != ''))
            ORDER BY CASE WHEN json_extract(payload,'$.wake_probe') IS NOT NULL THEN 0 ELSE 1 END,
                     rowid LIMIT 1""",
-        (int(negotiated), int(login_only), int(only_read), int(probe_only)),
+        (int(site_editor), int(site_publish), int(site_reply), int(negotiated), int(login_only), int(only_read), int(probe_only)),
     ).fetchone()
 
 
@@ -31,6 +34,9 @@ def _refuse(store, db, row, *, error="无法确认任务操作类型，未派发
     result = encoded({"state": "blocked", "error_code": code, "error": error,
                       "submitted": False, "dispatch_state": "not_started"})
     db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (result, row["id"]))
+    if row["kind"] == "site_publish":
+        from ..site_publication_receipts import accept
+        accept(store,db,row,json.loads(result))
     if row["action_id"]:
         db.execute("UPDATE actions SET state='blocked',result=? WHERE id=? AND state='queued'",
                    (result, row["action_id"]))
@@ -61,6 +67,32 @@ def _handover_interlock(store, db, row, payload, intent):
     return False
 
 
+def _site_scope(store,db,row,payload,intent):
+    from ..execution_pause import ExecutionPaused
+    if intent.name == "site.editor.inspect":
+        from ..site_inspection import verify as verify_editor
+        try:
+            verify_editor(store,db,payload)
+        except (ValueError,OSError,ExecutionPaused) as exc:
+            _refuse(store,db,row,error=str(exc),code="EDITOR_CHANGED")
+            return False
+    if row["kind"] == "site_publish":
+        from ..site_publications import verify as verify_site
+        try:
+            verify_site(store,db,row,payload)
+        except (ValueError,OSError,ExecutionPaused) as exc:
+            _refuse(store,db,row,error=str(exc),code="SITE_PUBLICATION_CHANGED")
+            return False
+    if "scheduled_read" in payload:
+        from ..scheduled_inboxes import verify
+        try:
+            verify(store, db, payload)
+        except ValueError as exc:
+            _refuse(store, db, row, error=str(exc), code="INBOX_CHANGED")
+            return False
+    return True
+
+
 def _admit(store, db, row, payload, intent, version, cfg):
     from ..assistant_settings import compatible
     from .layout_holds import DRIFT, warning
@@ -75,6 +107,8 @@ def _admit(store, db, row, payload, intent, version, cfg):
         cancel_commands(db, payload["manual_run_id"])
         return False
     if not intent.account_probe and not _handover_interlock(store, db, row, payload, intent):
+        return False
+    if not _site_scope(store,db,row,payload,intent):
         return False
     if row["kind"] == "message_review":
         from ..message_review import current_request
@@ -116,13 +150,13 @@ def _attach_attempt(store, db, worker, command, intent, endpoint):
 
 
 def _web_compatible(cfg, protocol, payload):
-    requires = cfg.get("publish_method") == "hybrid" or payload.get("readonly_inventory") == "site_notifications"
+    requires = "scheduled_read" in payload or cfg.get("publish_method") == "hybrid" or payload.get("readonly_inventory") == "site_notifications"
     return not requires or (type(protocol) is int and protocol == 1)
 
 
-def _record_web_task(db, command, cfg):
+def _record_web_task(store, db, command, cfg):
     from ..web_activity import start
-    start(db, command, cfg.get("publish_method", "normal"))
+    start(db, command, cfg.get("publish_method", "normal"), store=store)
     if cfg.get("publish_method") == "hybrid":
         command["web_method"] = "hybrid"
 
@@ -159,6 +193,9 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None,
         cfg = json.loads(policy["data"])
         only_read = dispatch_block(store, db) is not None
         row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read, negotiated=read_endpoint is not None,
+                    site_editor=bool(read_endpoint and read_endpoint.get("site_editor_protocol") == 1),
+                    site_publish=bool(read_endpoint and read_endpoint.get("site_publish_protocol") == 1),
+                    site_reply=bool(read_endpoint and read_endpoint.get("site_reply_protocol") == 1),
                     probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
         if not row:
             return None
@@ -188,6 +225,6 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None,
             from ..review_queue import mark_running
             mark_running(db, row)
         command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
-        _record_web_task(db, command, cfg)
+        _record_web_task(store, db, command, cfg)
         advance(store, db, turn)
         return _attach_attempt(store, db, worker, command, intent, read_endpoint)

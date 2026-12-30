@@ -16,6 +16,7 @@ import {useWorkRemoval} from "./recycle-controls"
 import { type ReviewCounts, ReviewDetail, ReviewFilter, type ReviewOutcome, ReviewProgress, VerificationProgress } from './review-progress'
 import { PublishNow } from './schedule-actions'
 import { Problem } from './simple-problem'
+import { SiteDistribution } from './site-distribution'
 import type { RecordRow } from './types'
 import {$workspaces,ownerKey} from "./workspace-state"
 import { openWriter } from './writing/navigation'
@@ -291,6 +292,7 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
     <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
       {approve && !row.asset_ids?.length && <span className="mr-auto text-xs text-muted-foreground">添加封面后即可审核</span>}
       {remove}
+      {editable && <SiteDistribution ctx={ctx} identity={row.id} />}
       <PublicationControls ctx={ctx} paused={paused} refresh={refresh} row={row} tab={tab} />
       {approve ? <ApproveContent ctx={ctx} onHold={onHold} refresh={refresh} row={row} /> :
         <Button aria-expanded={expanded} onClick={toggle} size="sm" variant="ghost">

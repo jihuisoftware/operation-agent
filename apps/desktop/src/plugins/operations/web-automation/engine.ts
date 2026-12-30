@@ -768,7 +768,7 @@ export function strategyFor(command: BrowserCommand, execution: BrowserExecution
     return undefined
   }
 
-  if (command.payload.readonly_inventory === 'site_notifications') {
+  if (command.payload.readonly_inventory === 'site_notifications' || command.payload.source === 'site_reply') {
     return new WebStrategy(execution, api, worker, command.payload.platform)
   }
 

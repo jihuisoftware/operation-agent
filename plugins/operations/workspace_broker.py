@@ -24,13 +24,19 @@ def _protocols(read, write):
         raise ValueError("不支持的写入终端协议")
 
 
+def _site_protocols(protocols, write):
+    return {key:1 for key, value in protocols.items() if type(value) is int and value==1
+            and (key=="site_editor_protocol" or write==1)}
+
+
 @storage_locks.account_polls
 @storage_locks.poll_wait()
 def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, notice_ack=None, notify=False,
          read_protocol=None, write_protocol=None, web_protocol=None, carryover=False, carryover_inbox=False,
-         carryover_drafts=False):
+         carryover_drafts=False, site_reply_protocol=None, site_publish_protocol=None, site_editor_protocol=None):
     from .execution import writes
     from .business_run import current
+    from .review_queue import is_review_notice
     _protocols(read_protocol, write_protocol)
     endpoint = None
     with directory.connection() as db:
@@ -50,6 +56,9 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
             endpoint = register(db, account, worker, business, epoch,
                                 ready=not (wake_only or control["held"]))
             endpoint = writes.negotiate(db, endpoint, write_protocol)
+            protocols = {"site_reply_protocol":site_reply_protocol,"site_publish_protocol":site_publish_protocol,
+                         "site_editor_protocol":site_editor_protocol}
+            endpoint.update(_site_protocols(protocols,write_protocol))
         from .operator_notices import claim
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
         hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
@@ -90,7 +99,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         "command": command,
         "cancel_commands": sweep.cancellations,
         "latest_report": max(reports, key=lambda r: r["created"]) if reports and not notify else None,
-        "publication_notices": notices,
+        "publication_notices": [event for event in notices if is_review_notice(event)],
         "takeover": control,
     }
 

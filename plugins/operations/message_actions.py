@@ -73,7 +73,7 @@ def change(store, ident, body):
             f"UPDATE {table(store)} SET status=?,topic=?,revision=revision+1,history=?,reason=?,updated=? WHERE id=?",
             (status, next_topic, json.dumps(history), reason, stamp, ident),
         )
-        if operation in ("handle", "transfer") and row["kind"].startswith("manual-"):
+        if operation in ("handle", "transfer") and row["kind"].endswith(":reply") and row["kind"] != "zhihu:reply":
             from .site_reply import KIND, key
 
             db.execute("DELETE FROM objects WHERE id=? AND kind=?", (key(ident), KIND))

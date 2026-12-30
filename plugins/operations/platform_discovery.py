@@ -174,14 +174,14 @@ def login_ready(store, platform, account):
 
 def capabilities(platform):
     if platform == "weibo":
-        return ["手动收件"]
+        return ["手动收件", "定时收件需授权"]
     return [
         "研究",
         "拟稿",
         *{
             "xiaohongshu": ["收件", "回复", "评论", "发布", "私信需逐条确认并核对会话"],
             "zhihu": ["收件", "回复"],
-        }.get(platform, ["手动收件"]),
+        }.get(platform, ["手动收件", "定时收件需授权"]),
     ]
 
 

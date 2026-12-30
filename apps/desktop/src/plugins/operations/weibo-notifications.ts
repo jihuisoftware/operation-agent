@@ -36,7 +36,8 @@ export async function receiveWeibo(
   guest: Guest,
   api: Api,
   context: BrowserExecution,
-  sleep: (ms: number) => Promise<unknown>
+  sleep: (ms: number) => Promise<unknown>,
+  worker?: string
 ) {
   const requested: unknown = command.payload.notification_sources
 
@@ -55,10 +56,23 @@ export async function receiveWeibo(
     const state = await api<OperationsState>('/policy')
     context.assert()
 
-    return authorized(command, state, sources)
+    if (!authorized(command, state, sources)) {return false}
+
+    if (!command.payload.scheduled_read) {return true}
+
+    if (!worker || !command.payload.expected_uid) {return false}
+
+    const receipt = await api<{ ok: boolean }>('/worker/site-check', {
+      id: command.id, worker, platform: 'weibo', identity: command.payload.expected_uid
+    })
+
+    context.assert()
+
+    return receipt?.ok === true
   }
 
   const step = (label: string) => ({ 评论:'reply', 提到我的:'mention', 赞:'reaction', 新增关注:'follow' } as Record<string,string>)[label]
+
   const observe = (label = '', select = false, uid = ''): Promise<Observation> => {
     const args = JSON.stringify([label, select, uid, inboxPaths, context.strategy?.alias(step(label)) || ''])
     const script = `(${weiboPage.toString()})((${inspectLoginPage.toString()})("weibo"), ...${args})`
@@ -93,6 +107,7 @@ export async function receiveWeibo(
   if (command.payload.expected_uid && uid !== command.payload.expected_uid) {
     return { error: '微博登录账号与当前业务上次收件账号不一致，请到「运营平台」切回原账号', login_signal: 'mismatch' }
   }
+
   await context.logLoginCheck?.('before', 'logged_in')
 
   const groups: Partial<Record<Source, unknown[]>> = {}

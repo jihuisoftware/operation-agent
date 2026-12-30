@@ -6,6 +6,7 @@ import { AndroidUsb } from './android-usb'
 import { AddPlatform, ManualPlatforms } from './manual-platform-controls'
 import { weiboOrigin } from './manual-platforms'
 import { PlatformLoginsPanel } from './platform-logins'
+import { PlatformTaskChecks } from './platform-task-checks'
 import { SearchCatalog } from './search-lesson-versions'
 import { $workspaces, ownerKey } from './workspace-state'
 
@@ -62,7 +63,11 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
         </div>
         <p className="text-muted-foreground">登录后核对账号和支持的操作。完成验证后点击「结束接管」。</p>
       </header>
-      <PlatformLoginsPanel ctx={ctx} key={JSON.stringify(loginOwner)} owner={loginOwner}>
+      {state?.selected && topic && platformOwner && state.catalog?.current_business_id === business && (
+        <PlatformTaskChecks ctx={ctx} key={JSON.stringify([platformOwner, state.catalog?.run_epoch, pages.map(p => p.id)])}
+          owner={loginOwner} scope={state.selected} topic={topic.name} />
+      )}
+      <PlatformLoginsPanel ctx={ctx} key={JSON.stringify([loginOwner, state?.selected])} owner={loginOwner}>
         {platformOwner && (
           <ManualPlatforms ctx={ctx} key={JSON.stringify(platformOwner)} owner={platformOwner} pages={saved} />
         )}

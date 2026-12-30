@@ -20,6 +20,8 @@ def enqueue(store, db, kind, record, message, *, report_id=None):
 
     scope = store.scope
     key = identity(scope["business_id"], scope["run_epoch"], kind, record)
+    if kind == "distribution":
+        key = "distribution:" + key
     db.execute(
         "INSERT OR IGNORE INTO directory.operator_notices(id,business,epoch,topic,message,report_id,created) "
         "VALUES (?,?,?,?,?,?,?)",
@@ -90,6 +92,7 @@ def claim(directory, db, account, worker, acknowledged):
             "message": r["message"],
             "report_id": r["report_id"],
             "created": r["created"],
+            **({"destination": "distribution"} if r["id"].startswith("distribution:") else {}),
         }
         for r in rows
     ]

@@ -93,6 +93,18 @@ def _notifications(db):
             yield _record(row["id"], payload, operation, state, payload.get("day"))
 
 
+def _web_publications(db):
+    from .site_publications import _permit
+    for raw, in db.execute("SELECT data FROM objects WHERE kind='site_release'"):
+        record = json.loads(raw)
+        attempt = record.get("attempt")
+        if not attempt or not _permit(db, attempt, "site.publish"):
+            continue
+        payload = {"platform": record["site"], "account_id":record["account_id"], "target":record["target"]}
+        state = "applied" if record.get("url") else "pending"
+        yield _record(attempt,payload,"publish",state,record["at"][:10])
+
+
 def _phone_replies(db, topic):
     from .phone_replies import target
 
@@ -117,6 +129,7 @@ def capture(directory_db, db, scope):
         if state:
             rows.append(_record(row["id"], json.loads(row["data"]), row["kind"], state, row["day"]))
     rows.extend(_notifications(db))
+    rows.extend(_web_publications(db))
     phones = dict(_phone_replies(directory_db, scope["id"]))
     rows.extend(phones.values())
     rows.extend(portable_layouts.capture(db))

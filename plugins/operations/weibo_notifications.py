@@ -11,7 +11,8 @@ from .workflow import browser
 from .workspace_execution import check_running
 
 
-def _normalize(result, sources):
+def normalize(result, sources):
+    from .site_delivery import target
     if not isinstance(result, dict) or result.get("notification_platform") != "weibo":
         raise ValueError("微博通知返回格式无效")
     account = result.get("platform_identity")
@@ -39,7 +40,7 @@ def _normalize(result, sources):
             unique[identity] = {
                 "id": identity,
                 "text": item["text"][:2000],
-                **platform_fields(item, observed),
+                **target(item, "weibo", source), **platform_fields(item, observed),
             }
         groups[source] = list(unique.values())
     return account, groups
@@ -60,7 +61,7 @@ def receive(store, policy, version, sources):
         "intake_version": version,
         "resume_probe": True,
     })
-    account, groups = _normalize(result, sources)
+    account, groups = normalize(result, sources)
     missing = result.get("missing", [])
     if not isinstance(missing, list) or not all(isinstance(label, str) for label in missing):
         raise ValueError("微博通知栏目格式无效")

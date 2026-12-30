@@ -41,7 +41,7 @@ def require(policy, kind, *, writing=False, manual=False, approval=False):
 
     platform, source = route(kind)
     if platform == "weibo":
-        raise Conflict("微博仅支持手动接收通知")
+        raise Conflict("微博仅支持接收通知")
     # An explicit operator approval can authorize a single follow on a legacy plan
     # without an independent receive field. It cannot override an explicit opt-out.
     single_follow = (

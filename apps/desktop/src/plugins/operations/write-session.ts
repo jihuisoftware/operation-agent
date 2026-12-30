@@ -102,6 +102,8 @@ export async function consumeWrite(execution: BrowserExecution, api: Api, worker
   if (binding && response.permit?.comment_bound !== true) {
     throw new BrowserExecutionError(stale, 'SUBMISSION_UNCONFIRMED')
   }
+
+  if (step || command.kind === 'site_publish') {return response.permit?.expires}
 }
 
 function commentBinding(command: BrowserCommand, operation: string) {
@@ -114,4 +116,24 @@ function commentBinding(command: BrowserCommand, operation: string) {
   }
 
   return { comment_baseline: { target: baseline.target, ids: baseline.ids } }
+}
+
+export async function prepareSiteMedia(execution: BrowserExecution, api: Api, worker: string) {
+  const {command}=execution
+  const attempt=command.write_attempt
+
+  if (!attempt || !validAttempt(attempt) || resolveCommandIntent(command)?.name!=='site.publish') {
+    throw new BrowserExecutionError(stale,'SUBMISSION_UNCONFIRMED')
+  }
+
+  const started=performance.now()
+
+  const response=await execution.wait(()=>api<{permit:Grant;files:{name:string;data:string}[]}>(
+    '/worker/site-publication/prepare',{id:command.id,worker,write_attempt:attempt}
+  ),30000,false,'确认分发素材与填写许可')
+
+  execution.assert()
+  requireGrant(response?.permit,attempt,'site.prepare',command,started)
+
+  return {files:response.files,until:response.permit.expires*1000}
 }

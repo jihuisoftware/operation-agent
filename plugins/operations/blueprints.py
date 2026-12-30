@@ -67,6 +67,8 @@ def catalog(store):
     with store.connection() as db:
         from .store_reads import worker_status
         online = worker_status(db)["online"]
+        from .scheduled_inboxes import options
+        inboxes = options(store, db)
     templates = []
     for template in TEMPLATES:
         modules = template["modules"] if template["id"] != "daily" else [m for m in TIMES if policy["modules"][m]]
@@ -86,7 +88,7 @@ def catalog(store):
     image=settings.get("image_gen") or {}
     vision=(settings.get("auxiliary") or {}).get("vision") or {}
     hints={"vision":bool(isinstance(vision,dict) and vision.get("model")),"image":bool(isinstance(image,dict) and image.get("model"))}
-    return {"model_hints":hints,"model_ready": model_setup(), "readiness": refresh(store), "version": version, "policy": policy, "online": online, "templates": templates,
+    return {"inbox_options": inboxes, "model_hints":hints,"model_ready": model_setup(), "readiness": refresh(store), "version": version, "policy": policy, "online": online, "templates": templates,
             "schedule_state": schedule, "timeline": rows, "next_at": min((r["next_at"] for r in rows), default=None) if policy["enabled"] and not policy["paused"] and schedule == "ready" else None,
             "draft": {**drafts[0], "policy": stored_policy(drafts[0]["policy"])} if drafts else None,
             "assets": [{"id": a["id"], "name": a["name"], "revoked": a.get("revoked", False)} for a in assets]}

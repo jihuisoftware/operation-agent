@@ -67,7 +67,7 @@ def record_reviewed_comments(store, db, site, account, items, day):
     return {"added": added, "skipped": len(items) - added}
 
 
-def _record_items(store, db, slot, account, kind, items, auto, day, *, new_only=False):
+def _record_items(store, db, slot, account, kind, items, auto, day, *, new_only=False, new_ids=None):
     from .run_scope import annotate
 
     accepted = []
@@ -109,6 +109,8 @@ def _record_items(store, db, slot, account, kind, items, auto, day, *, new_only=
         if new_only and not inserted.rowcount:
             continue
         added += inserted.rowcount
+        if new_ids is not None and inserted.rowcount:
+            new_ids.append(ident)
         row = db.execute(f"SELECT topic,status,item FROM {table(store)} WHERE id=?", (ident,)).fetchone()
         shared_inbox.web(store, db, kind, ident, item, row["topic"])
         if row["topic"] != owner(store):
@@ -128,6 +130,8 @@ def _record_items(store, db, slot, account, kind, items, auto, day, *, new_only=
             else:
                 accepted.append(item)
         payload = {**json.loads(row["item"]), **item}
+        if "reply_target" in payload and "reply_target" not in item:
+            del payload["reply_target"]
         if json.loads(row["item"]) != payload:
             db.execute(
                 f"UPDATE {table(store)} SET item=?,updated=?,revision=revision+1 WHERE id=?",
@@ -325,7 +329,14 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
     with store.connection() as db:
         db.execute("BEGIN")
         rows, info = listing_page(db, source, args, before, page)
-    return {**info, "items": [present(r) for r in rows]}
+        items = [present(r) for r in rows]
+        if account_view and store.workspace:
+            from .site_reply import list_states
+            labels = list_states(store, db, rows)
+            for item in items:
+                if item["id"] in labels:
+                    item["draft_state"] = labels[item["id"]]
+    return {**info, "items": items}
 
 
 def _history(row):
@@ -421,8 +432,10 @@ def detail(store, ident, *, account_view=False):
         result = present(row, True)
         if result.get("read_only"):
             return result
-        if account_view and row["kind"].startswith("manual-") and result["kind"] == "reply":
-            from . import site_reply_checks
+        if account_view and result["platform"] not in ("xiaohongshu", "zhihu") and result["kind"] == "reply":
+            from . import site_reply_checks, site_delivery
+            if delivery := site_delivery.status(db, row):
+                result["site_delivery"] = delivery
             from .site_reply import offer
             if suggestion := offer(store, db, row):
                 result["site_reply"] = suggestion
@@ -526,3 +539,15 @@ def inbox_records(store, day=None, limit=None):
             }
         )
     return sorted(result, key=lambda r: r["created"], reverse=True)[:limit]
+
+
+def record_scheduled(store, db, site, account, groups, day):
+    """Keep each verified site's categories and identity in the same transaction."""
+    slot = slot_for(store, db)
+    _notification_identity(db, site, slot, account)
+    total, candidates = 0, []
+    for source, items in groups.items():
+        _, added = _record_items(store, db, slot, account, site + ":" + source, items, False, day,
+                                 new_ids=candidates if source == "reply" else None)
+        total += added
+    return total, candidates

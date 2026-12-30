@@ -134,6 +134,11 @@ def guard(db, action, *, skip=None, scope=None):
     return history
 
 
+def site_count(db, day):
+    return db.execute("""SELECT count(*) FROM commands WHERE kind='site_publish'
+        AND json_extract(payload,'$.day')=? AND json_extract(payload,'$.verify_only')=0""",(day,)).fetchone()[0]
+
+
 def quota(db, action, day, identity):
     # Legacy actions each consumed a slot. Only explicitly linked new retries share one.
     count = db.execute("SELECT count(DISTINCT coalesce(json_extract(data,'$.publication_reservation_id'),id)) "
@@ -144,4 +149,4 @@ def quota(db, action, day, identity):
     action['publication_reservation_id'] = identity
     if previous:
         action['publication_reservation_id'] = json.loads(previous['data']).get('publication_reservation_id') or previous['id']
-    return count, bool(previous and previous['state'] != 'cancelled')
+    return count + site_count(db,day), bool(previous and previous['state'] != 'cancelled')

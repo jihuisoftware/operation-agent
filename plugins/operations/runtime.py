@@ -139,6 +139,9 @@ def _tick(store, now, *, one_stage=False):
     with store.connection() as db:
         takeover = day_owner(db, day)
     permits_publish = takeover or nodes is None or any(node['id']=='publish' for node in eligible(store,day))
+    from .site_publications import due as site_due
+    if policy.get("web_distribution") and site_due(store, now) and one_stage:
+        return "已处理一项跨平台分发排期"
     from .publication_recovery import retry_due
     if permits_publish and one_stage and retry_due(store, policy, now, version):
         return '本轮已处理暂停的图文排期'

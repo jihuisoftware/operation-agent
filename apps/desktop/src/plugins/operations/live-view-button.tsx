@@ -5,6 +5,7 @@ import { $operationsBrowserActivity, $showOperationsBrowser } from './state'
 import type { BrowserCommand } from './types'
 
 const taskLabels: Record<BrowserCommand['kind'], string> = {
+  site_publish: '跨平台发布或核对作品',
   message_review: '执行或核验审核方案', account: '核对登录账号', inbox: '读取互动消息', publish: '发布内容', interact: '执行互动', verify: '核对操作结果'
 }
 

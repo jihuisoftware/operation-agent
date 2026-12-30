@@ -37,6 +37,8 @@ def describe(stage, result):
         return result["state"], result["detail"]
     if stage == 'organize' and isinstance(result, dict):
         return ('needs_attention' if result['pending'] or result.get('format_incomplete') else 'completed'), result['detail']
+    if stage in ("dm", "follow") and isinstance(result, dict) and result.get("inbox_detail"):
+        return "needs_attention", result["inbox_detail"]
     if stage in {"publish", "comments", "dm", "follow"}:
         receipts = result if isinstance(result, list) else [result]
         if stage == "comments" and isinstance(result, list):

@@ -166,9 +166,10 @@ export function usePlanEditor(ctx: PluginContext, owner: CronBlueprintOwner, edi
     }
 
     const expanded =
-      preview.changes.some(c => ['manual_confirmation', 'modules', 'allowed', 'receive'].includes(c.field)) &&
+      preview.changes.some(c => ['manual_confirmation', 'modules', 'allowed', 'receive', 'scheduled_inboxes', 'inbox_drafts'].includes(c.field)) &&
       ['publish', 'comments', 'dm', 'follow'].some(key => policy.modules[key])
-    if (!confirm && (expanded || (catalog.version > 0 && preview.changes.some(replacesSavedValue)))) {
+
+    if (!confirm && (expanded || preview.changes.some(c => c.field === 'web_distribution') || (catalog.version > 0 && preview.changes.some(replacesSavedValue)))) {
       setConfirm(true)
 
       return

@@ -8,6 +8,7 @@ import { CreativeRecord } from './creative-card'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
 import { PublicationMeasurements } from './publication-measurements'
+import { SiteDistribution } from './site-distribution'
 import { type TrainingApplication, TrainingRecord } from './training-application'
 import type { RecordRow } from './types'
 import { WritingFeedback } from './writing-references'
@@ -38,6 +39,7 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
     {!data && !error && <p>正在读取完整稿件…</p>}
     {data && <>
       <ArticleByline row={data.content} />
+      {publication && <SiteDistribution ctx={ctx} identity={data.content.id} />}
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
 

@@ -7,7 +7,10 @@ import { BACKEND_MS } from './browser-timeouts'
 import { createBrowserTrace } from './browser-trace'
 import { resolveCommandIntent } from './command-intent'
 import { executeReviewed } from './reviewed-notification'
+import { deliverSiteReply, replyPlatform } from './site-delivery'
+import { inspectEditor } from './site-editor-probe'
 import { receiveSite } from './site-notifications'
+import { publishSite } from './site-publisher'
 import type { Api, BrowserCommand, Guest } from './types'
 import { strategyFor } from './web-automation/engine'
 import { receiveWeibo } from './weibo-notifications'
@@ -18,11 +21,18 @@ export interface ActiveBrowserExecution { pending: Promise<unknown> | null; work
 export function notificationPage(command: BrowserCommand) {
   if (!resolveCommandIntent(command)) { return }
 
+  if (command.kind === 'site_publish') {return command.payload.platform as string}
+
+  if (command.kind === 'message_review' && command.payload.source === 'site_reply') {
+    return replyPlatform(command.payload.platform)
+  }
+
   if (command.kind === 'message_review' && command.payload.platform === 'zhihu') { return 'zhihu' }
 
   if (command.kind !== 'account') { return }
 
   switch (command.payload.readonly_inventory) {
+    case 'site_editor': return command.payload.platform === 'zhihu' ? 'zhihu' : replyPlatform(command.payload.platform)
     case 'site_notifications': {
       const site=command.payload.platform
 
@@ -35,6 +45,12 @@ export function notificationPage(command: BrowserCommand) {
 
     case 'zhihu_notifications': return 'zhihu'
   }
+}
+
+function authorizedDM(command: BrowserCommand) {
+  return (command.kind === 'inbox' && command.payload.operator_dm === 'receive') ||
+      (command.kind === 'verify' && command.payload.operator_dm === 'verify' && command.payload.verification_action_id && command.payload.item?.thread_id) ||
+      (command.kind === 'interact' && command.payload.operator_dm === 'approved' && command.payload.item?.thread_id)
 }
 
 export async function runBrowserCommand(command: BrowserCommand, guest: Guest, api: Api, worker: string,
@@ -88,19 +104,23 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
 
     context.assert()
 
-    const authorizedDM = (command.kind === 'inbox' && command.payload.operator_dm === 'receive') ||
-      (command.kind === 'verify' && command.payload.operator_dm === 'verify' && command.payload.verification_action_id && command.payload.item?.thread_id) ||
-      (command.kind === 'interact' && command.payload.operator_dm === 'approved' && command.payload.item?.thread_id)
-
-    if ((command.payload.kind === 'dm' && !authorizedDM) || (command.kind === 'message_review' && command.payload.source === 'dm')) {
+    if ((command.payload.kind === 'dm' && !authorizedDM(command)) || (command.kind === 'message_review' && command.payload.source === 'dm')) {
       return { state: 'blocked', submitted: false, error: '互动仅处理通知，历史私信任务已停止' }
     }
 
+    if (command.kind === 'site_publish') {return publishSite(context, api, worker, sleep)}
+
     if (command.kind === 'message_review') {
+      if (command.payload.source === 'site_reply') {
+        return deliverSiteReply(context, api, worker, sleep)
+      }
+
       return executeReviewed(command, guest, api, worker, context, sleep)
     }
 
     const platform = notificationPage(command)
+
+    if (command.payload.readonly_inventory==='site_editor') {return inspectEditor(context)}
 
     if (command.payload.readonly_inventory==='site_notifications'){
       return receiveSite(command,guest,api,context,sleep,worker)
@@ -109,7 +129,7 @@ export async function runBrowserCommand(command: BrowserCommand, guest: Guest, a
     if (platform) {
       const receive = platform==='zhihu'?receiveZhihu:receiveWeibo
 
-      return receive(command, guest, api, context, sleep)
+      return receive(command, guest, api, context, sleep, worker)
     }
 
     return trace.step('execution', () => executeBrowser(command, guest, api, sleep, trace, worker, context))

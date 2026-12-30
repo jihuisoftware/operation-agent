@@ -1,4 +1,4 @@
-"""Manually receive the three notification tabs into the bound account inbox."""
+"""Receive public notifications in a manual or scheduled topic pass."""
 import hashlib
 import json
 import time
@@ -272,6 +272,15 @@ def scheduled(store, policy, day, version, *, sources=None):
         execute_approved_notifications,
         prepare_notifications,
     )
+    from .scheduled_inboxes import receive
+    details, attention = receive(store, policy, day, version, sources)
+    if details and automated_platforms(policy):
+        from .login_status import catalog
+        from .readiness import login_problems
+        rows = {row["id"]: row for row in catalog(store)["platforms"]}
+        problems = list(login_problems("dm", policy, rows))
+        if problems:
+            return {"state": "needs_attention", "inbox_detail": "；".join([*details, *problems])}
     receive_selected(store,policy,version,sources)
     prepared = prepare_notifications(
         store,
@@ -287,4 +296,7 @@ def scheduled(store, policy, day, version, *, sources=None):
         version,
         sources=sources,
     )
-    return f"{prepared}；{executed}"
+    detail = "；".join([*details, prepared, executed])
+    if attention:
+        return {"state": "needs_attention", "inbox_detail": detail}
+    return detail

@@ -67,8 +67,18 @@ def cancel_commands(db, batch):
 
 
 def worker_commands(db, worker):
-    return [row[0] for row in db.execute("SELECT c.id FROM commands c WHERE c.worker=? AND c.state='running' AND c.kind!='verify' "
-            "AND EXISTS(SELECT 1 FROM objects o WHERE o.id='batch-cancel:'||json_extract(c.payload,'$.manual_run_id') AND o.kind='batch_cancel')", (worker,))]
+    rows = db.execute("""
+        SELECT c.id FROM commands c WHERE c.worker=? AND c.state='running' AND c.kind!='verify'
+          AND (EXISTS(SELECT 1 FROM objects o WHERE o.id='batch-cancel:'||json_extract(c.payload,'$.manual_run_id')
+                      AND o.kind='batch_cancel')
+               OR (c.kind='site_publish' AND (json_extract(c.payload,'$.sampling') IS NOT NULL
+                                             OR json_extract(c.payload,'$.reconcile')=1)
+                   AND NOT EXISTS(SELECT 1 FROM objects r WHERE r.id=json_extract(c.payload,'$.site_release')
+                       AND r.kind='site_release' AND json_extract(r.data,'$.command')=c.id
+                       AND CASE WHEN json_extract(c.payload,'$.reconcile')=1 THEN json_extract(r.data,'$.auto_check')
+                                ELSE json_extract(r.data,'$.track') END=1)))
+    """, (worker,))
+    return [row[0] for row in rows]
 
 
 def receipt(db, command, result):

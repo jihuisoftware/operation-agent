@@ -168,3 +168,14 @@ it.each([
   document.body.innerHTML = '<nav><a href="/user/profile/mine">我</a></nav><div role="dialog">扫码登录</div>'
   expect(inspectLoginPage('xiaohongshu').state).toBe('logged_out')
 })
+
+it('公众号只用同一账号菜单可见的原始 ID 核实发件账号，其他区域和冲突信号无效', () => {
+  const box = '<div class="weui-desktop-account"><span class="weui-desktop-account__nickname">账号</span><a>退出</a></div>'
+  const marker = '<span class="weui-desktop-account__original">原始ID：gh_a123456789ab</span>'
+  page('mp.weixin.qq.com', box + marker)
+  expect(inspectLoginPage('wechat').account_id).toBe('')
+  document.querySelector('div')!.insertAdjacentHTML('beforeend', marker)
+  expect(inspectLoginPage('wechat').account_id).toBe('gh_a123456789ab')
+  document.querySelector('div')!.insertAdjacentHTML('beforeend', marker.replace('789ab','789ac'))
+  expect(inspectLoginPage('wechat').state).toBe('unknown')
+})

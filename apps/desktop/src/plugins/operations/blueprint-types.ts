@@ -1,5 +1,6 @@
 import { seedTemplateDefaults } from './business-config'
 import type { Readiness } from './plan-readiness'
+import type { InboxOption } from './scheduled-inboxes'
 import type { Policy } from './types'
 
 export interface BlueprintTemplate {
@@ -25,6 +26,7 @@ export interface PlanTime {
   next_at: string
 }
 export interface BlueprintCatalog {
+  inbox_options?: InboxOption[]
   model_ready?: boolean | null
   model_hints?:{image:boolean;vision:boolean}
   version: number

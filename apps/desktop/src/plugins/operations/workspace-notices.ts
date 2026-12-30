@@ -8,10 +8,13 @@ export interface Reminder {
   message: string
   scope: OperationScope
   report_id?: string | null
+  destination?: 'distribution'
   carryover_day?: string
 }
 
 export function operatorDestination(reminder: Reminder) {
+  if (reminder.destination === 'distribution') { return '/content?tab=distribution' }
+
   if (reminder.carryover_day && /^\d{4}-\d{2}-\d{2}$/.test(reminder.carryover_day)) {
     return carryoverPath(reminder.carryover_day)
   }

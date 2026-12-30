@@ -28,6 +28,9 @@ export interface Policy {
   keywords: string[]
   knowledge: string[]
   follow_terms: string[]
+  inbox_drafts?: string[]
+  web_distribution?: boolean
+  scheduled_inboxes?: Record<string, string>
   notification_platforms?: ('xiaohongshu' | 'zhihu' | 'weibo')[]
   receive_reactions?: boolean
   receive?: { reply: boolean; dm: boolean; follow?: boolean } | null
@@ -99,7 +102,7 @@ export interface BrowserCommand {
   read_attempt?: ReadAttempt
   id: string
   intent?: string
-  kind: 'account' | 'inbox' | 'publish' | 'interact' | 'verify' | 'message_review'
+  kind: 'account' | 'inbox' | 'publish' | 'interact' | 'verify' | 'message_review' | 'site_publish'
   payload: Record<string, any>
   expires: number
 }

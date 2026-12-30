@@ -39,7 +39,7 @@ function setup() {
   const api = vi.fn(async (_path: string, _body: unknown) => ({ ok: true, permit }))
   const consume = () => consumeWrite(execution, api as unknown as Api, 'web')
   const preflight = vi.fn(async () => {})
-  const submit = () => pageScript(guest, execution, click, '提交', undefined, preflight, consume)
+  const submit = () => pageScript(guest, execution, click, '提交', undefined, preflight, async () => { await consume() })
 
   return { attempt, command, execution, api, consume, submit, preflight, click, state, permit, journal }
 }

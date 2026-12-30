@@ -8,6 +8,7 @@ import { ChoiceField, KeywordChoices } from './configuration-choices'
 import { goalChoices, topicExamples } from './configuration-presets'
 import { selectBusiness, selectMode, workMode, type WorkMode } from './plan-config'
 import { PlanSection } from './plan-section'
+import { ScheduledInboxes } from './scheduled-inboxes'
 import type { Policy } from './types'
 
 interface Props {
@@ -125,7 +126,9 @@ export function PlanForm({
   )
 }
 
-export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'change'>) {
+export function OperationFields({ policy, change, inboxes }: Pick<Props, 'policy' | 'change'> & {
+  inboxes?: BlueprintCatalog['inbox_options']
+}) {
   return (
     <>
       <div className="grid min-w-0 items-start gap-4 @lg:grid-cols-2">
@@ -204,7 +207,13 @@ export function OperationFields({ policy, change }: Pick<Props, 'policy' | 'chan
         {['publish', 'comments', 'dm', 'follow'].some(name => policy.modules[name]) && (
           <AccountSelection onChange={change} policy={policy} />
         )}
+        <label className="flex items-center gap-2">
+          <Checkbox checked={!!policy.web_distribution} onCheckedChange={checked =>
+            change({ ...policy, web_distribution: checked === true })} />
+          允许跨平台分发，在作品页逐稿批准，共用每日发布额度
+        </label>
         <ReceivePermissions change={change} policy={policy} />
+        <ScheduledInboxes change={change} options={inboxes} policy={policy} />
         <div className="flex flex-wrap gap-4">
           {Object.entries(actionLabels)
             .filter(

@@ -281,7 +281,7 @@ it('keeps the hidden guest mounted and heartbeats without claiming another task 
   expect(rest).toHaveBeenCalledWith(
     '/workspaces/worker/poll',
     expect.objectContaining({
-      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, carryover_notices: true, carryover_inbox: true, carryover_drafts: true, carryover_evidence: true, notice_ack: [] },
+      body: { worker: 'worker', read_protocol: 2, write_protocol: 1, web_protocol: 1, site_reply_protocol: 1, site_publish_protocol: 1, site_editor_protocol: 1, busy: true, takeover: false, account_id: 'account', operator_notices: true, carryover_notices: true, carryover_inbox: true, carryover_drafts: true, carryover_evidence: true, notice_ack: [] },
       owner: workerOwner
     })
   )
@@ -1759,4 +1759,46 @@ it.each(['failed', 'paused', 'blocked', 'unknown'])('records a %s search stop wi
     expect(cancels[0]).toMatchObject({ reason, revision: 7, attempt: 'one' })
     expect(JSON.stringify(cancels)).not.toContain('private')
   } finally { guest.remove() }
+})
+
+it('收到旧版跨站回执时继续执行同一轮领取的任务，分发提醒打开原主题', async () => {
+  vi.useFakeTimers()
+  const scope = { business_id: 'b', topic_id: 't' }
+  let deliver = false
+  vi.mocked(executeBrowser).mockResolvedValueOnce({ state: 'confirmed' })
+
+  const rest = vi.fn(async (path: string) => {
+    if (path === '/workspaces') { return catalog }
+
+    if (path === '/workspaces/worker/poll' && deliver) {
+      deliver = false
+
+      return {
+        operator_notices: [{ id: 'reminder', message: '读者社区 · 已核实发布', scope, destination: 'distribution' }],
+        publication_notices: [
+          { id: 'old', scope, content_id: 'sample', site: 'reader', state: 'published' },
+          { id: 'review', scope, action_id: 'abc12345', platform: 'published' }
+        ],
+        command: { id: 'next', kind: 'account', scope, payload: {}, expires: Date.now() / 1000 + 120 }
+      }
+    }
+
+    return { command: null }
+  })
+
+  const { container } = render(<OperationsWorker ctx={{ rest } as unknown as PluginContext} />)
+  await showReadyWorker()
+  Object.assign(container.querySelector('webview')!, { getURL: () => 'https://www.xiaohongshu.com/explore' })
+  deliver = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(executeBrowser).toHaveBeenCalledTimes(1)
+  expect(rest).toHaveBeenCalledWith(expect.stringContaining('/worker/ack?'), expect.objectContaining({
+    body: expect.objectContaining({ id: 'next' })
+  }))
+  expect(host.notify).toHaveBeenCalledTimes(2)
+  const [notice, review] = vi.mocked(host.notify).mock.calls
+  notice[0].action!.onClick()
+  expect(host.navigate).toHaveBeenCalledWith('/content?tab=distribution&business_id=b&topic_id=t')
+  review[0].action!.onClick()
+  expect(host.navigate).toHaveBeenCalledWith('/content?tab=published&record=abc12345&business_id=b&topic_id=t')
 })

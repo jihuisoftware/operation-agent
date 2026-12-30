@@ -1,4 +1,4 @@
-"""Operator-initiated notification reads for registered, signed-in webviews."""
+"""Public notification reads for registered, signed-in webviews."""
 import hashlib
 import json
 import re
@@ -48,6 +48,10 @@ def binding(store, db, site):
         if not page:
             raise ValueError("该平台已移除或需重新确认首页")
         name, url = page["name"], page["url"]
+    return {"name": name, "origin": "https://" + urlsplit(url).netloc, "identity": login_identity(db, slot, site)}
+
+
+def login_identity(db, slot, site):
     row = db.execute("SELECT record,evidence FROM directory.account_logins WHERE account_id=? AND platform=?",
                      (slot, site)).fetchone()
     evidence = json.loads(row["evidence"]) if row and row["evidence"] else {}
@@ -57,7 +61,7 @@ def binding(store, db, site):
     selected = db.execute("SELECT data FROM directory.preferences WHERE id='pull_platforms'").fetchone()
     if not selected or site not in json.loads(selected[0]):
         raise ValueError("请先在「接收平台通知」中勾选该平台")
-    return {"name": name, "origin": "https://" + urlsplit(url).netloc, "identity": identity}
+    return identity
 
 
 def verify(store, db, site, version, account):
@@ -72,6 +76,7 @@ def verify(store, db, site, version, account):
 
 
 def normalize(result, site, sources, name):
+    from .site_delivery import target
     if not isinstance(result, dict) or result.get("notification_platform") != site:
         raise ValueError("网页回执与平台不符")
     account, groups = result.get("platform_identity"), result.get("groups")
@@ -93,7 +98,7 @@ def normalize(result, site, sources, name):
                 raise ValueError("无效的通知时间")
             key = hashlib.sha256(json.dumps([site, account, source, item["id"]]).encode()).hexdigest()
             unique[key] = {"id": key, "text": item["text"][:2000], "platform_name": name,
-                           **platform_fields(item, observed)}
+                           **target(item, site, source), **platform_fields(item, observed)}
         normalized[source] = list(unique.values())
     return account, normalized
 
@@ -148,11 +153,19 @@ def check(store, body):
             raise ValueError("收件任务已结束或窗口已变化")
         payload = json.loads(row["payload"])
         site = payload.get("platform")
-        if (payload.get("readonly_inventory") != "site_notifications" or site != body["platform"]
+        scheduled = "scheduled_read" in payload
+        inventory = "weibo_notifications" if scheduled and site == "weibo" else "site_notifications"
+        if (payload.get("readonly_inventory") != inventory or site != body["platform"]
                 or not store.workspace or payload.get("run_epoch") != store.scope["run_epoch"]
                 or web_control.interruption(store, db, payload, writing=False)):
             raise ValueError("平台或网页控制权已变化")
         check_running(store, web=True, db=db)
+        if scheduled:
+            from .scheduled_inboxes import verify as verify_scheduled
+            verify_scheduled(store, db, payload)
+            if body["identity"] != payload.get("expected_identity", payload.get("expected_uid")):
+                raise ValueError("收件平台的登录账号已变化")
+            return {"ok": True}
         scope = verify(store, db, site, payload["policy_version"], body["identity"])
         if payload["site_origin"] != scope["origin"]:
             raise ValueError("平台地址已变化")

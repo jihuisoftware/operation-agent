@@ -61,6 +61,7 @@ def new_policy(directory, name, business, category, copy_topic):
         if not original:
             raise ValueError('复制来源不存在')
         policy = _policy_to_copy(directory, original)
+        policy.update(scheduled_inboxes={}, inbox_drafts=[], web_distribution=False)
         if original['business_id'] != business:
             policy.update(account_id='', knowledge=[], brand='')
         if business:

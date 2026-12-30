@@ -38,7 +38,7 @@ async function inspectWithDeadline(guest: Guest, platform: string, origin?: stri
 
   try {
     return await Promise.race([
-      origin ? readSiteLogin(guest,platform,origin) : guest.executeJavaScript(
+      origin || platform === 'wechat' ? readSiteLogin(guest, platform, origin ?? 'https://mp.weixin.qq.com') : guest.executeJavaScript(
         `(${inspectLoginPage.toString()})(${JSON.stringify(platform)}, true)`
       ) as Promise<LoginObservation>,
       new Promise<LoginObservation>((_, reject) => {

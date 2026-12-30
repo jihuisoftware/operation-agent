@@ -11,7 +11,7 @@ LIMITS = {"source": 10_000, "publish": 1, "comment": 5, "reply": 20, "dm": 10, "
 DEFAULT = {"schema_version": 5, "manual_confirmation": False, "modules": {k: False for k in TIMES}, "enabled": False, "paused": False, "topic": "", "audience": "", "goal": "",
            "style": "真实、清楚、具体", "brand": "", "image_mode": "magazine", "designer_style": "清爽编辑风", "designer_daily_limit": 1, "publish_method": "normal", "web_visual_fallback": False, "web_visual_controls": False, "account_id": "", "timezone": "Asia/Shanghai",
            "sources": [], "rss_sources": [], "keywords": [], "knowledge": [], "follow_terms": [],
-           "notification_platforms": ["xiaohongshu"], "receive_reactions": True, "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
+           "web_distribution": False, "scheduled_inboxes": {}, "inbox_drafts": [], "notification_platforms": ["xiaohongshu"], "receive_reactions": True, "receive": None, "allowed": {k: k != "follow" for k in LIMITS if k != "source"}, "limits": LIMITS,
            "work_start": "08:00", "work_end": "22:00", "draft_goal": 1, "inbox_interval": 180,
            "times": TIMES, "deadline": "", "priority": 1, "model_calls": DEFAULT_CALLS, **POLICY_DEFAULTS,
            "business_theme": "", "business_subtype": ""}
@@ -79,11 +79,14 @@ def validate_policy(value):
     result = deepcopy(stored_policy(value))
     if not valid_notification_platforms(result['notification_platforms']) or type(result['receive_reactions']) is not bool:
         raise ValueError('通知接收配置无效')
+    from .scheduled_inboxes import valid
+    if not valid(result["scheduled_inboxes"], result["inbox_drafts"]):
+        raise ValueError("定时收件配置无效")
     receive = result['receive']
     if receive is not None and (not isinstance(receive, dict) or set(receive) not in ({'reply', 'dm'}, {'reply', 'dm', 'follow'}) or
                                 any(type(v) is not bool for v in receive.values())):
         raise ValueError('消息接收开关无效')
-    for key in ("enabled", "paused", "manual_confirmation", "web_visual_fallback", "web_visual_controls"):
+    for key in ("enabled", "paused", "web_distribution", "manual_confirmation", "web_visual_fallback", "web_visual_controls"):
         if not isinstance(result[key], bool):
             raise ValueError(f"{key} 必须是布尔值")
     for key in ("topic", "audience", "goal", "style", "account_id", "deadline", "brand", "business_theme", "business_subtype"):

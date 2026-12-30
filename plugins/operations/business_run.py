@@ -329,7 +329,7 @@ def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, s
         raise ValueError("业务轮次已结束")
     command = db.execute(
         "SELECT * FROM commands WHERE id=? AND worker=? AND state='running' "
-        "AND kind IN ('publish','interact','message_review') AND expires>? AND json_extract(payload,'$.run_epoch')=?",
+        "AND kind IN ('publish','interact','message_review','site_publish') AND expires>? AND json_extract(payload,'$.run_epoch')=?",
         (command_id, worker, time.time(), epoch),
     ).fetchone()
     if not command:
@@ -347,6 +347,11 @@ def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, s
     if command["kind"] == "message_review":
         from .message_review import verify_command
         verify_command(store, db, command_id, payload)
+    if command["kind"] == "site_publish":
+        from .site_publications import verify, _permit
+        verify(store,db,command,payload)
+        if step is None and not _permit(db,command_id,"site.prepare"):
+            raise ValueError("尚未核实稿件和上传许可")
     from .execution.principals import check_submission
     check_submission(store, db, command, payload)
     platform = payload.get("platform", "xiaohongshu")

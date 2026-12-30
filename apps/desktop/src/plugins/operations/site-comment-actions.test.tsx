@@ -110,3 +110,35 @@ it('本地处理响应丢失后要求重读，不自动重试', async () => {
   await screen.findByText('标记本地已处理')
   expect(writes).toHaveLength(1)
 })
+
+it('抖音的定时拟稿在消息列表提示复核，复核只写入本地草稿', async () => {
+  const row = {
+    id: 'drafted', platform: 'douyin', kind: 'reply', state: 'manual', text: '读者问周六开放吗',
+    draft_state: 'suggested', account: 'user', revision: '1:', action_id: '', flow_state: null
+  }
+  const writes: unknown[] = []
+
+  const rest = vi.fn(async (path: string, options?: { body?: unknown }) => {
+    if (path === '/messages/drafted') {
+      if (options?.body) {
+        writes.push(options.body)
+        return { ok: true }
+      }
+
+      return { ...row, site_reply: { state: 'suggested', review: 'v', text: '周六会开放。' } }
+    }
+    return { items: [row], total: 1, page: 1, total_pages: 1 }
+  })
+  const ctx = { rest, storage: { get: vi.fn(), set: vi.fn() } } as unknown as PluginContext
+  render(
+    <MemoryRouter initialEntries={['/interactions?tab=messages&source=reply&platform=douyin']}>
+      <MessagePage ctx={ctx} />
+    </MemoryRouter>
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /草稿待复核/ }))
+  const editor = await screen.findByRole('textbox', { name: '回复草稿' })
+  fireEvent.change(editor, { target: { value: '周六十点开放。' } })
+  fireEvent.click(screen.getByRole('button', { name: '复核并保存' }))
+  await waitFor(() => expect(writes).toEqual([{ operation: 'site_review', revision: '1:', review: 'v', text: '周六十点开放。' }]))
+  expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
+})

@@ -20,6 +20,7 @@ from .storage_locks import lock_wait
 from .planning.revisions import TOPIC as PLAN_REVISIONS
 from .run_scope import CALL_INDEX
 from .run_outputs import SCHEMA as RUN_OUTPUT_SCHEMA
+from .site_tracking import SCHEMA as SITE_TRACKING_SCHEMA
 from .policy import DEFAULT, local_day, now_iso, permitted, stored_policy, validate_policy
 
 SCHEMA = """
@@ -63,7 +64,7 @@ CREATE TRIGGER IF NOT EXISTS assistant_command_insert AFTER INSERT ON commands B
  INSERT OR IGNORE INTO assistant_command_birth VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END;
 CREATE INDEX IF NOT EXISTS events_run_progress ON events(json_extract(data,'$.run_id'),id DESC) WHERE kind='progress';
 CREATE INDEX IF NOT EXISTS events_debug_progress ON events(json_extract(data,'$.debug_id'),json_extract(data,'$.step_id'),id) WHERE kind='progress';
-""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA + QUALITY_SCHEMA + LAYOUT_SCHEMA + CALL_INDEX + RUN_OUTPUT_SCHEMA
+""" + COLLECTION_FAILURE_INDEXES + OPERATOR_SCHEMA + PLAN_REVISIONS + READ_SCHEMA + OBSERVATION_SCHEMA + WRITE_SCHEMA + POLL_SCHEMA + QUALITY_SCHEMA + LAYOUT_SCHEMA + CALL_INDEX + RUN_OUTPUT_SCHEMA + SITE_TRACKING_SCHEMA
 
 
 def encoded(value):
@@ -147,6 +148,8 @@ class Store:
                 if approved_queues != queue_impact(db,approved_queues['since']):
                     raise ValueError('排队操作已变化，请重新确认影响范围')
             previous = stored_policy(json.loads(row['data']))
+            from .scheduled_inboxes import validate_changes
+            validate_changes(self, db, previous, policy)
             from .assistant_settings import FIELDS, save as save_metadata
             if not first_run and all(
                 previous[k] == policy[k] for k in previous.keys() - FIELDS
@@ -452,7 +455,7 @@ class Store:
             return row["id"]
         from .execution.intents import intent_of
         intent = intent_of(kind, payload)
-        if intent is None or intent.may_submit or kind == "message_review" or intent.name == "publication.metrics":
+        if intent is None or intent.may_submit or kind in ("message_review","site_publish") or intent.name == "publication.metrics":
             raise ValueError("不支持的读取任务；外部动作须通过专用审核与预留流程")
         identity = uuid.uuid4().hex
         version, _ = self.policy()
@@ -543,6 +546,8 @@ class Store:
             from .command_interruptions import receipt
             from .batch_cancellation import receipt as cancellation_receipt
             result = cancellation_receipt(db, row, result)
+            from .execution.writes import normalize_readback
+            result = normalize_readback(self, db, row, result, write_attempt)
             from .business_run import active
             live = active(self, db) and (not self.workspace or json.loads(row['payload']).get('run_epoch') == self.scope['run_epoch'])
             if live:
@@ -554,6 +559,9 @@ class Store:
             db.execute("UPDATE commands SET state='done',result=? WHERE id=?", (encoded(result), identity))
             from .web_activity import finish
             finish(db, identity)
+            if row['kind'] == 'site_publish':
+                from .site_publication_receipts import accept
+                accept(self,db,row,result)
             if row['kind'] == 'message_review':
                 # A lost approval must be reconciled before dropping its lease evidence.
                 from .message_review import accept_receipt

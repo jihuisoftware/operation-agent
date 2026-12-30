@@ -255,7 +255,7 @@ def generate_plan(store, ident, revision, *, draft_only=False):
 
 
 def command_for(store, db, row, proposal, verify, *, phone_check=None, edited=None):
-    from .workspace_execution import check_running, charge
+    from .workspace_execution import check_running
     from .readiness import web_block_reason
 
     from .web_control import release_for_task
@@ -295,13 +295,20 @@ def command_for(store, db, row, proposal, verify, *, phone_check=None, edited=No
         payload.update(phone_check=phone_check, previously_verified={})
         if edited:
             payload["edited"] = edited
+    return enqueue(store, db, row, payload, policy, command)
+
+
+def enqueue(store, db, row, payload, policy, command):
+    from .workspace_execution import charge
+    verify = payload["verify_only"]
+    kind = payload.get("kind", payload["source"])
     if not verify and kind == 'reply' and not policy['allowed']['reply']:
         raise ValueError('计划未授权回复通知')
     if not verify:
         day = local_day(policy)
         used = db.execute(
             "SELECT count(*) FROM commands WHERE kind='message_review' AND json_extract(payload,'$.day')=? "
-            "AND json_extract(payload,'$.source')=? AND json_extract(payload,'$.verify_only')=0",
+            "AND coalesce(json_extract(payload,'$.kind'),json_extract(payload,'$.source'))=? AND json_extract(payload,'$.verify_only')=0",
             (day, kind),
         ).fetchone()[0]
         used += db.execute(
@@ -475,6 +482,9 @@ def _lost_control(store, db, command):
 
 def accept_receipt(store, db, command, result):
     payload = json.loads(command["payload"])
+    if payload.get("source") == "site_reply":
+        from .site_delivery import accept
+        return accept(store, db, command, payload, result)
     if "phone_check" in payload:
         from .phone_reply_checks import accept
         return accept(store, db, command, payload, result)
@@ -558,6 +568,9 @@ def verify_command(store, db, command_id, payload):
     from .assistant_settings import compatible
     from .workspace_execution import check_running
 
+    if payload.get("source") == "site_reply":
+        from .site_delivery import verify_command as verify_site
+        return verify_site(store, db, command_id, payload)
     row = owned(store, db, payload["message_id"])
     from .conversation_owner import require_agent
     require_agent(store,db,row)

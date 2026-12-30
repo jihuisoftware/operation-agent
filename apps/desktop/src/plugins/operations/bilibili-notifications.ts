@@ -18,6 +18,9 @@ interface Notice {
   text: string
   time_label: string
   time_absolute: string
+  native?: string
+  tab?: string
+  comment?: string
 }
 
 // Serialized into the guest. A hash change can precede the corresponding list render.
@@ -77,7 +80,9 @@ export function bilibiliRows(route: (typeof tabs)[number]['route']): Notice[] | 
     const text = [field('uname'), content].filter(Boolean).join(' · ').slice(0, 2000)
     // Vue list keys are not DOM attributes. Keep today's and tomorrow's reads of one notice identical.
     const id = JSON.stringify(native ? [route, native] : [route, authors, absolute, content])
-    items.set(id, { id, text, time_label: label, time_absolute: absolute })
+    const msg = field('msg')
+    const target = route === 'reply' && native && msg ? {native, tab:route, comment:msg} : {}
+    items.set(id, { id, text, time_label: label, time_absolute: absolute, ...target })
 
     if (items.size >= 200) {
       break

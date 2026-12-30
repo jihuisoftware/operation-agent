@@ -9,6 +9,11 @@ from .policy import now_iso
 from .execution import comment_receipts
 
 
+def is_review_notice(event):
+    # Old topic databases and cached projections may also contain site receipts.
+    return isinstance(event.get("action_id"), str) and bool(event["action_id"])
+
+
 def fingerprint(result):
     return hashlib.sha256(encoded(result).encode()).hexdigest()
 
