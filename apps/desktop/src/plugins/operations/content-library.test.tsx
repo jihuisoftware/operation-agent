@@ -221,7 +221,7 @@ it('opens cover design in the editor with the originating list page and card', a
   try {
     window.location.hash = '/content?tab=needs_work'
     render(<ContentLibrary ctx={{rest} as unknown as PluginContext} initialCursor="50" tab="needs_work" />)
-    fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
+    fireEvent.click(await screen.findByRole('button', {name:'添加封面'}))
     fireEvent.click(screen.getByRole('button', {name:'设计封面'}))
     const link = new URL(navigate.mock.calls[0][0], 'http://local')
     expect(link.pathname).toBe('/create')
@@ -257,7 +257,7 @@ it('previews distinct AI covers and applies only the chosen candidate', async ()
   })
 
   render(<ContentLibrary ctx={{rest} as unknown as PluginContext} tab="drafts" />)
-  fireEvent.click(await screen.findByRole('button', {name:'换封面'}))
+  fireEvent.click(await screen.findByRole('button', {name:'添加封面'}))
   fireEvent.click(await screen.findByRole('button', {name:'AI 生成封面'}))
   fireEvent.click(await screen.findByAltText('/assets/image-1'))
   const dialogs = await screen.findAllByRole('dialog', { hidden: true })

@@ -123,9 +123,11 @@ export function contentStatus(row: Summary) {
   return '待审核'
 }
 
-function ContentToolbar({ counts, restricted, refresh, showAll, children }: { children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh?: () => Promise<unknown>; showAll: () => void }) {
-  return <div className="flex flex-wrap items-center gap-3 text-sm">
-    {counts && <p className="mr-auto text-muted-foreground">{counts.needs_work !== undefined && `待完善 ${counts.needs_work} · `}待审核 {counts.drafts} · 发布排期 {counts.pending} · 发布记录 {counts.published}</p>}
+function ContentToolbar({ counts, tab, restricted, refresh, showAll, children }: { tab:string; children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh?: () => Promise<unknown>; showAll: () => void }) {
+  const captions: Record<string,string> = {drafts:'待审核',needs_work:'待完善',pending:'发布排期',published:'发布记录'}
+  const count = counts?.[tab as keyof Catalog['counts']]
+  return <div className="flex flex-wrap items-center gap-2 text-sm">
+    {count !== undefined && <p className="mr-auto font-medium">{captions[tab]} · {count}</p>}
     {restricted && <Button onClick={showAll} variant="outline">查看全部记录</Button>}
     {children}
     {refresh && <Button onClick={() => void refresh()} variant="outline">刷新内容</Button>}
@@ -212,13 +214,14 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
 
   const showAll = () => { setRecordFilter(''); setCursor(''); setSelected(null); setData(null); setRevision(value => value + 1) }
 
-  return <div className="space-y-4 p-4">
+  return <div className="space-y-4 px-5 py-3">
     <LayoutNotice expand={setSelected} kind="publish" localRecord={localRecord} opened={opened} review={data?.layout_review} />
-    <ContentToolbar counts={data?.counts} refresh={tab === 'pending' ? undefined : refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()}>
+    <ContentToolbar counts={data?.counts} refresh={tab === 'pending' ? undefined : refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()} tab={tab}>
       {draftFilter(tab,recordFilter,data,status,value=>{setStatus(value);showAll()})}
+      {tab === 'drafts' && <><Button onClick={() => openWriter('', {cursor})} variant="outline">手动写稿</Button><GenerateContent ctx={ctx} refresh={refresh} /></>}
       {tab === 'drafts' && <GenerateCoversButton ctx={ctx} record={recordFilter} refresh={refresh} />}
     </ContentToolbar>
-    {tab === 'drafts' && <div className="flex flex-wrap items-start gap-2"><Button onClick={() => openWriter('', {cursor})}>手动写稿</Button><GenerateContent ctx={ctx} refresh={refresh} /></div>}
+
     {tab === 'published' && <div aria-label="发布状态筛选" className="flex flex-wrap gap-2">{filters.map(([value, title]) => <Button aria-pressed={status === value} key={value} onClick={() => {
       if (onStatusChange) {onStatusChange(value)}
       else {setStatus(value); showAll()}
@@ -285,7 +288,8 @@ function ContentCard({ctx, row, tab, expanded, toggle, refresh, onEdit, onCover,
           row.phone_feedback, row.source_signatures, row.material_problem])} />}
     </CardSummary>
     {hold && <PublicationConflict ctx={ctx} hold={hold} images={row.asset_ids.length} key={hold.revision} title={row.title || '未命名图文'} />}
-    <div className="flex items-start justify-end gap-2 px-4 pb-3">
+    <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
+      {approve && !row.asset_ids?.length && <span className="mr-auto text-xs text-muted-foreground">添加封面后即可审核</span>}
       {remove}
       <PublicationControls ctx={ctx} paused={paused} refresh={refresh} row={row} tab={tab} />
       {approve ? <ApproveContent ctx={ctx} onHold={onHold} refresh={refresh} row={row} /> :
@@ -304,7 +308,7 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
   return <div className="flex gap-4 p-4">
         <CardCover asset={row.asset_ids?.[0]} ctx={ctx} editable={editable} onCover={onCover} />
         <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex items-start gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <h2 className="min-w-0 flex-1 break-words font-semibold">{row.title || '未命名图文'}</h2>
             {!row.review_outcome && <ReviewProgress editable={editable} row={row} status={status} />}
             {editable && <Button onClick={onEdit} size="sm" variant="outline">编辑文章</Button>}
@@ -377,11 +381,12 @@ function CardCover({ctx, asset, editable, onCover}: {
   if (!asset && !editable) {return null}
 
   return <div className="w-20 shrink-0 space-y-1 self-start sm:w-24">
-    <div className="aspect-[3/4] overflow-hidden rounded-lg bg-muted">
-      {asset && <AssetImage className="size-full object-cover" ctx={ctx} id={asset} thumbnail />}
+    <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-lg bg-muted/50">
+      {asset ? <AssetImage className="size-full object-cover" ctx={ctx} id={asset} thumbnail /> :
+        <span className="flex flex-col items-center gap-1 text-xs text-muted-foreground"><Codicon name="file-media" size={20}/>缺少封面</span>}
     </div>
     {editable && <Button className="w-full" onClick={onCover} size="sm" variant="outline">
-      <span aria-hidden="true"><Codicon name="file-media" /></span>换封面
+      <span aria-hidden="true"><Codicon name={asset?'file-media':'add'} /></span>{asset ? '换封面' : '添加封面'}
     </Button>}
   </div>
 }

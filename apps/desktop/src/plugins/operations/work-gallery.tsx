@@ -1,4 +1,4 @@
-import { Button, formatTimestampMinute, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, Codicon, formatTimestampMinute, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { AssetImage } from './asset-image'
@@ -36,6 +36,7 @@ interface Work {
   title: string
   time: string
   status: string
+  excerpt?: string
   asset?: string
   path: string
   draft?: Draft
@@ -62,6 +63,7 @@ function article(row: Summary): Work {
     status: galleryProgress(row, contentStatus(row)),
     time: row.created,
     asset: row.asset_ids?.[0],
+    excerpt: row.excerpt,
     path: '/content?' + new URLSearchParams({ tab, record })
   }
 }
@@ -161,7 +163,7 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
   }
 
   return (
-    <section aria-label="全部作品" className="space-y-4 px-4 pb-5">
+    <section aria-label="全部作品" className="@container space-y-4 px-5 pb-5">
       <div className="flex flex-wrap items-center gap-2">
         {rows.length > 0 && (
           <Button onClick={() => select(selection ? null : [])} size="sm" variant="outline">
@@ -196,9 +198,9 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       {!busy && !error && !rows.length && (
         <p className="text-muted-foreground">还没有作品。点「新建作品」自己写，或让助手试写一篇。</p>
       )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-5">
+      <div className="grid grid-cols-1 gap-3 @[18rem]:grid-cols-2 @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:gap-5 @5xl:grid-cols-5">
         {rows.map(row => (
-          <article className="relative min-w-0" key={row.id}>
+          <article className="@container relative min-w-0" key={row.id}>
             {selection && target(row).length > 0 && (
               <label className="flex items-center gap-2 pb-2 text-sm">
                 <input
@@ -218,11 +220,14 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
                 <AssetImage className="h-full min-h-0 w-full object-cover" ctx={ctx} id={row.asset} thumbnail />
               ) : (
                 <button
-                  className="size-full cursor-pointer px-5"
+                  aria-label={'打开' + row.title}
+                  className="flex size-full cursor-pointer flex-col justify-center gap-2 bg-linear-to-br from-primary/[0.07] to-background px-4 pb-3 pt-9 text-left transition-colors hover:from-primary/10"
                   onClick={() => open(row, row.path ? undefined : row.draft)}
                   type="button"
                 >
-                  <span className="line-clamp-4 break-words font-medium">{row.title}</span>
+                  <Codicon className="text-primary" name={row.draft ? 'edit' : 'file-text'} size={20}/>
+                  <span className="line-clamp-3 break-words text-sm font-semibold @[12rem]:text-base">{row.title}</span>
+                  {row.excerpt && <span className="line-clamp-2 break-words text-xs leading-5 @[12rem]:line-clamp-4 text-(--ui-text-secondary)">{row.excerpt}</span>}
                 </button>
               )}
             </div>
@@ -231,7 +236,7 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
               onClick={() => open(row, row.path ? undefined : row.draft)}
               type="button"
             >
-              <h2 className="truncate font-medium group-hover:text-primary">{row.title}</h2>
+              {row.asset && <h2 className="truncate font-medium group-hover:text-primary">{row.title}</h2>}
               <p className="text-xs text-muted-foreground">
                 {row.status} · {formatTimestampMinute(row.time)}
               </p>
