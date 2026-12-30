@@ -1,4 +1,4 @@
-import { Badge, Button, Codicon, Input, type PluginContext } from '@hermes/plugin-sdk'
+import { Badge, Button, Input, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import { CollectionSummary, type CollectionSummaryData } from './collection-summary'
@@ -121,15 +121,14 @@ export function SourceLibrary({
   }
 
   return (
-    <section aria-label="来源素材库" className="space-y-5">
+    <section aria-label="来源素材库" className="min-w-0 space-y-4 px-5 py-3 text-sm">
       <WorkspaceReferences ctx={ctx} />
       {data?.phone_articles && <PhoneArticleLinks ctx={ctx} info={data.phone_articles}
         key={[data.phone_articles.topic, data.phone_articles.account, data.phone_articles.epoch].join(':')}
         refresh={reload} select={setSelected} />}
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <Codicon name="library" />
-          来源素材库
+        <h2 className="font-medium">
+          {data ? `共 ${data.total} 条资料 · 长期复用 ${data.selected_count} 条` : '来源素材库'}
         </h2>
         <div className="flex gap-2">
           <Button aria-pressed={picking} onClick={trial.toggle} variant="outline">
@@ -140,9 +139,10 @@ export function SourceLibrary({
           </Button>
         </div>
       </header>
-      <p className="text-sm text-muted-foreground">
-        采集资料自动保存图文。当天同主题资料经整理归类后用于选题；历史资料可设为当前主题的长期素材，跨天复用。参考图片不等于已获发布授权。
-      </p>
+      <details className="space-y-1 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">这些资料怎么用？</summary>
+        <p>当天资料整理后可用于选题。想以后继续用，设为长期素材。参考图片发布前需要另行授权。</p>
+      </details>
       <form
         className="flex gap-2"
         onSubmit={event => {
@@ -174,11 +174,9 @@ export function SourceLibrary({
       {data ? (
         <>
           {data.latest_collection && <CollectionSummary ctx={ctx} data={data.latest_collection} />}
-          <p className="text-xs text-muted-foreground">
-            {data.topic || '尚未设置主题'} · 共 {data.total} 条资料 · 长期复用 {data.selected_count} 条
-          </p>
+
           {!data.items.length && <p>暂无匹配的来源；信息采集完成后会自动显示。</p>}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-4">
             {data.items.map(source => (
               <article className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/20 p-4" key={source.id}>
                 <ReferencePreview ctx={ctx} image={source.images?.find(image => image.id)} />

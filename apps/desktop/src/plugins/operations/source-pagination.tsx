@@ -11,6 +11,7 @@ interface SourcePaginationProps {
 export function SourcePagination({ label = "来源素材分页", page, totalPages, onPageChange }: SourcePaginationProps) {
   const id = useId()
   const [target, setTarget] = useState(String(page))
+  if (totalPages <= 1 && page <= 1) {return null}
   const value = Number(target)
   const valid = target.trim() !== '' && Number.isInteger(value) && value >= 1 && value <= totalPages
 

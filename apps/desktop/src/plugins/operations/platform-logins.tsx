@@ -100,7 +100,7 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
         <h2 className="font-medium">平台登录状态{data ? ` · ${attention} 个待检查或处理` : ''}</h2>
         <LoginHistory ctx={ctx} key={loginOwnerKey(owner)} owner={owner} platforms={data?.platforms ?? []} />
       </div>
-      <p className="text-xs text-muted-foreground">已打开的平台每 2 秒自动检查，状态不变不重复记日志。点击「检查／登录」可立即核验。</p>
+
       {window.hermesDesktop?.loginDiagnostics && (
         <div className="flex flex-wrap items-center gap-2">
           <LoginDiagnosticExport ids="all" />
@@ -110,15 +110,15 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
       {error && <p className="text-destructive">登录状态暂不可用：{error}</p>}
       {!data && !error && <p>正在读取登录状态…</p>}
       {data?.platforms.map(platform => (
-        <div className="flex flex-wrap items-center gap-2 py-1" key={platform.id}>
+        <div className="flex flex-wrap items-center gap-2 border-b border-(--ui-stroke-tertiary) pb-3" key={platform.id}>
           <PlatformName id={platform.id} name={platform.name} />
           <Badge variant={platform.state === 'logged_in' ? 'success' : 'muted'}>{loginLabels[platform.state]}</Badge>
           {platform.account_mismatch && <Badge variant="muted">账号与运营规则不匹配</Badge>}
           {platform.observed_state && platform.state !== platform.observed_state && (
             <span className="text-xs text-muted-foreground">最近检查结果：{loginLabels[platform.observed_state]}</span>
           )}
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">检查记录</summary>
+          <details className="order-last w-full space-y-1 text-xs text-muted-foreground">
+            <summary className="w-fit cursor-pointer">登录详情</summary>
             {platform.confirmed_at && platform.state === 'logged_in' && (
               <span className="text-xs text-muted-foreground">
                 登录确认：{new Date(platform.confirmed_at).toLocaleString('zh-CN')}
@@ -129,12 +129,13 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
                 ? `上次检查：${new Date(platform.checked_at).toLocaleString('zh-CN')}`
                 : '尚无检查记录'}
             </p>
+            {platform.account_id && <p className="break-all">上次识别账号：{platform.account_id}</p>}
+            {platform.capabilities && <p>支持{platform.capabilities.join('、')} · {platform.capabilities.includes('发布') ? '审核后发布' : '需手动发布'}</p>}
+            {platform.state === 'logged_in' && <p>{platform.reason}</p>}
           </details>
-          {platform.account_id && (
-            <span className="text-xs text-muted-foreground">上次识别账号：{platform.account_id}</span>
-          )}
           <Button
             aria-label={`${platform.name}检查／登录`}
+            className="ml-auto"
             disabled={Boolean(navigating)}
             onClick={() => {
               $loginRequest.set({ owner, platform: platform.id, url: platform.url, id: crypto.randomUUID() })
@@ -144,13 +145,7 @@ export function PlatformLoginsPanel({ ctx, owner, children }: PlatformLoginsProp
           >
             检查／登录
           </Button>
-          {platform.capabilities && (
-            <p className="w-full text-xs">
-              已接入 {platform.capabilities.join('、')} ·{' '}
-              {platform.capabilities.includes('发布') ? '按稿件审批执行' : '发布需人工办理'}
-            </p>
-          )}
-          <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>
+          {platform.state !== 'logged_in' && platform.state !== 'unchecked' && <p className="w-full text-xs text-muted-foreground">{platform.reason}</p>}
         </div>
       ))}
       <ManualLoginContext.Provider value={data?.manual_platforms}>{children}</ManualLoginContext.Provider>

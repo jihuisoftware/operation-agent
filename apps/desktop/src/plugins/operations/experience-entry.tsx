@@ -1,4 +1,4 @@
-import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import { Badge, Button, formatTimestamp, formatTimestampMinute, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { AssetImage } from './asset-image'
@@ -140,8 +140,11 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
 function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
   return (
     <>
-      <h3 className="font-medium">
-        {row.category} · {row.unverified_metric ? '暂停使用' : states[row.status] || row.status} {row.platform} · {formatTimestamp(row.created)}
+      <h3 className="flex flex-wrap items-center gap-2 font-medium">
+        {row.category}
+        <Badge variant={row.unverified_metric ? 'warn' : row.status === 'adopted' ? 'success' : 'muted'}>{row.unverified_metric ? '暂停使用' : states[row.status] || row.status}</Badge>
+        <span className="text-xs font-normal text-muted-foreground">{row.platform}</span>
+        <span className="ml-auto text-xs font-normal text-muted-foreground">{formatTimestampMinute(row.created)}</span>
       </h3>
       {row.question && <p>授权问题 · {row.question}</p>}
       {row.question_origin && <p>研究问题 · {row.question_origin}</p>}
@@ -166,11 +169,18 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
   )
 }
 
+function hasResults(row: Experience) {
+  return Boolean(row.observations?.length || row.assets.length || row.evidence.length || row.experiment || row.outcome ||
+    row.comparisons?.length || row.valid_until || row.review_on || row.conclusion || row.choice_reason || row.guidance)
+}
+
 function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
   const revised = row.observations?.slice(-2).some(sample => sample.superseded)
 
+  if (!hasResults(row)) {return null}
   return (
-    <>
+    <details className="space-y-2 text-sm">
+      <summary className="cursor-pointer text-xs text-muted-foreground">依据与结果</summary>
       {row.observations?.map(sample => (
         <p key={sample.day}>
           复盘于 {sample.day} · {sample.platform} {sample.account_id} · {sample.definition} · {sample.window_hours ? `观察 ${sample.window_hours} 小时` : '观察时长未记录'} · 试验组 {sample.value}
@@ -210,7 +220,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
       ))}
       {row.review_on && !row.unverified_metric && <p>复盘日期 {row.review_on}</p>}
       {row.conclusion && <p>{revised || row.unverified_metric ? '原复盘（指标已更新）' : '本轮复盘'} · {row.conclusion}</p>}
-    </>
+    </details>
   )
 }
 
@@ -251,7 +261,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
           if (event.currentTarget.open) {void loadHistory()}
         }}
       >
-        <summary className="cursor-pointer">修订与历史版本</summary>
+        <summary className="cursor-pointer text-xs text-muted-foreground">修订与历史版本</summary>
         <div className="grid gap-2 py-2">
           <textarea
             aria-label="修订经验"
