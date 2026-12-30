@@ -157,3 +157,37 @@ it('reloads a competing feedback change without replaying the rejected write', a
   expect((await screen.findByRole('button', { name: '减少同类' })).getAttribute('aria-pressed')).toBe('true')
   expect(rest.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
 })
+
+it('按站点显示选题反馈，只在明确选择后采用同账号的 24 小时对比', async () => {
+  const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
+
+  const post = {
+    key: 'site-ref', title: '春茶', day: '2026-12-27', revision: 0, direction: '', site_name: '抖音',
+    origin: { business_id: 'biz', topic_id: 'tea', site: 'douyin' }
+  }
+
+  const writes: unknown[] = []
+
+  const rest = vi.fn(async (path: string, options?: { method: string; body: unknown }) => {
+    if (path === '/topics') {return { day: '2026-12-30', scope_topic: '茶', candidates: [] }}
+
+    if (path !== '/topics/feedback') {throw Error('不应触发网页操作或选题生成')}
+
+    if (options?.method === 'POST') {writes.push(options.body)}
+
+    return { items: [writes.length ? { ...post, direction: 'auto_likes', revision: 1,
+      comparison: { direction: 'extend', median: 4, value: 9, name: '点赞数' } } : post] }
+  })
+
+  render(<TopicsPanel ctx={{ rest } as unknown as PluginContext} />)
+  fireEvent.click(await screen.findByRole('button', { name: '根据已发布作品调整选题' }))
+  expect(await screen.findByText('抖音')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '查看分发记录' }))
+  expect(navigate).toHaveBeenCalledWith('/content?tab=distribution&platform=douyin&business_id=biz&topic_id=tea')
+  navigate.mockRestore()
+  expect(writes).toHaveLength(0)
+  fireEvent.click(screen.getByText('按 24 小时数据调整'))
+  fireEvent.click(screen.getByRole('button', { name: '点赞数' }))
+  expect(await screen.findByText(/本篇 9.*中位数 4.*继续深挖/)).toBeTruthy()
+  expect(writes).toEqual([{ key: 'site-ref', revision: 0, direction: 'auto_likes' }])
+})

@@ -8,7 +8,7 @@ from .policy import local_day, stored_policy
 from .trial_attribution import ELIGIBLE
 
 
-def _project(key, sample):
+def project_reading(key, sample):
     return {
         "day": sample.row["day"], "name": key.name, "unit": key.unit,
         "definition": key.definition, "window_hours": key.window_hours,
@@ -72,6 +72,6 @@ def readings(db, rows, *, limit=3):
 
     result = {}
     for ref, measures in groups.items():
-        values = [_project(key, sample) for key, group in measures.items() for sample in group.subjects()]
+        values = [project_reading(key, sample) for key, group in measures.items() for sample in group.subjects()]
         result[ref] = sorted(values, key=lambda v: v["day"], reverse=True)[:limit]
     return result

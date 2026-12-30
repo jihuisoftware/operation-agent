@@ -62,10 +62,14 @@ def generate_topics(store, policy, day, version, *, force=False):
     if request:
         instruction += '只补齐 requested_count 个新选题，避开 used_titles 中今天已写的题目和同义改写。'
     titles = [inputs.fields(row, ("id", "title", "day")) for row in history]
-    feedback = topic_feedback.attach(store, titles, history)
+    feedback, site_notes = topic_feedback.attach(store, titles, history)
     if feedback:
         instruction += topic_feedback.GUIDANCE
+    if site_notes:
+        from .site_topic_feedback import GUIDANCE as site_guidance
+        instruction += site_guidance
     data = inputs.checked(store, "topics", {
+        **({"site_feedback": site_notes} if site_notes else {}),
         **({"creation": planning} if planning else {}),
         **request,
         "operating_day": day, "analysis": inputs.analysis(analysis, evidence),
@@ -109,7 +113,7 @@ def generate_topics(store, policy, day, version, *, force=False):
     if analysis and not valid(store, analysis, policy, day):
         raise StageSkipped("选题依据的分析权限或范围已变更，请重新生成选题")
     result["analysis_context"] = analysis
-    excluded = titles + [{"title": title} for title in request.get("used_titles", [])]
+    excluded = titles + site_notes + [{"title": title} for title in request.get("used_titles", [])]
     ranked = _ranked(store, policy, result, evidence, excluded, strategy, planning)
     result["topics"] = ranked[:request.get("requested_count", 12)]
     if request and not result["topics"]:
