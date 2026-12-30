@@ -1,6 +1,6 @@
 import { Button, Codicon } from '@hermes/plugin-sdk'
 
-import { type Agenda, duration, planned, taskTitle } from './agenda-model'
+import { type Agenda, duration, hasIssue, planned, taskTitle } from './agenda-model'
 
 interface WeekProps {
   data: Agenda
@@ -8,10 +8,11 @@ interface WeekProps {
   select: (day: string) => void
   shift: (offset: number) => void
   offset: number
-  history: boolean
+  issuesOnly: boolean
+  toggleIssues: () => void
 }
 
-export function Week({ data, selected, select, shift, offset, history }: WeekProps) {
+export function Week({ data, selected, select, shift, offset, issuesOnly, toggleIssues }: WeekProps) {
   const { days, today } = data
 
   return (
@@ -31,7 +32,7 @@ export function Week({ data, selected, select, shift, offset, history }: WeekPro
         </span>
         <Button
           aria-label="下一周"
-          disabled={offset >= (history ? 0 : 520)}
+          disabled={offset >= 520}
           onClick={() => shift(offset + 1)}
           size="sm"
           variant="outline"
@@ -51,8 +52,8 @@ export function Week({ data, selected, select, shift, offset, history }: WeekPro
       </div>
       <div className="grid grid-cols-7 gap-1 @lg:gap-2">
         {days.map((day, index) => {
-          const count = data.runs.filter(r => r.day === day).length
-          const releases = data.releases.filter(r => r.day === day).length
+          const runs = data.runs.filter(r => r.day === day)
+          const releases = day >= today ? data.releases.filter(r => r.day === day).length : 0
           const active = selected === day
 
           return (
@@ -63,28 +64,35 @@ export function Week({ data, selected, select, shift, offset, history }: WeekPro
                 'min-w-0 rounded-lg border py-2 text-xs transition-colors ' +
                 (active ? 'border-primary bg-primary/5 text-primary' : 'border-(--ui-stroke-tertiary) hover:bg-muted')
               }
-              disabled={history && day > today}
               key={day}
               onClick={() => select(day)}
               type="button"
             >
               <span>{day === today ? '今天' : '周' + '一二三四五六日'[index]}</span>
               <span className="my-1 block text-lg font-semibold tabular-nums">{Number(day.slice(-2))}</span>
-              <span className="block @[30rem]:hidden">
-                {!history && releases ? releases + ' 篇' : count ? count + ' 条' : '—'}
-              </span>
-              <span className="hidden @[30rem]:block">
-                {!history && releases
-                  ? releases + ' 篇排期'
-                  : count
-                    ? count + ' 条记录'
-                    : !history && planned(data, day)
-                      ? '按计划'
-                      : '—'}
-              </span>
+              <DaySummary
+                count={runs.length}
+                issues={runs.filter(hasIssue).length}
+                planned={planned(data, day)}
+                releases={releases}
+              />
             </button>
           )
         })}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-semibold">{selected === data.today ? '今天 · ' + selected : selected}</h2>
+        {selected <= data.today && (
+          <Button
+            aria-pressed={issuesOnly}
+            onClick={toggleIssues}
+            size="sm"
+            variant={issuesOnly ? 'secondary' : 'outline'}
+          >
+            {issuesOnly && <Codicon name="check" />}
+            只看异常
+          </Button>
+        )}
       </div>
     </section>
   )
@@ -110,4 +118,35 @@ export function Forecast({ day, data }: { day: string; data: Agenda }) {
       ))}
     </div>
   )
+}
+
+interface DaySummaryProps {
+  count: number
+  issues: number
+  releases: number
+  planned: boolean
+}
+
+function DaySummary({ count, issues, releases, planned }: DaySummaryProps) {
+  if (issues) {
+    return <span className="block font-medium text-(--ui-orange)">异常 {issues}</span>
+  }
+
+  if (releases) {
+    return (
+      <span className="block">
+        {releases} 篇<span className="hidden @[30rem]:inline">排期</span>
+      </span>
+    )
+  }
+
+  if (count) {
+    return (
+      <span className="block">
+        {count} 条<span className="hidden @[30rem]:inline">记录</span>
+      </span>
+    )
+  }
+
+  return <span className="block">{planned ? '按计划' : '—'}</span>
 }

@@ -12,7 +12,7 @@ import { type OperationScope, scopePath } from './workspace-state'
 interface Props {
   ctx: PluginContext
   scope?: OperationScope
-  view: 'plan' | 'week' | 'history'
+  view: 'plan' | 'week'
   select: (key: string) => void
 }
 
@@ -69,24 +69,12 @@ interface DayProps {
   data: Agenda
   day: string
   actions: AgendaActions
-  history: boolean
-  week: boolean
+  calendar: boolean
+  issuesOnly: boolean
 }
 
-function Timeline({ data, day, actions, history, week }: DayProps) {
-  const [issuesOnly, setIssuesOnly] = useState(false)
-  const { untimed, timed: all } = rowsFor(data, day, history || day !== data.today ? [] : data.tasks, history)
-
-  const timed =
-    history && issuesOnly
-      ? all.filter(
-          row =>
-            'run' in row &&
-            (['paused', 'failed', 'interrupted', 'needs_attention'].includes(row.run.state) ||
-              row.run.receipts.some(r => r.partial || r.error || r.code))
-        )
-      : all
-
+function Timeline({ data, day, actions, calendar, issuesOnly }: DayProps) {
+  const { untimed, timed } = rowsFor(data, day, calendar ? [] : data.tasks, issuesOnly)
   const pending = untimed.filter(t => t.status === 'manual' || t.status === 'review')
   const others = untimed.filter(t => !pending.includes(t))
 
@@ -113,23 +101,10 @@ function Timeline({ data, day, actions, history, week }: DayProps) {
           {pending.map(taskRow)}
         </section>
       )}
-      {week && day >= data.today && !history && <Forecast data={data} day={day} />}
+      {calendar && !issuesOnly && <Forecast data={data} day={day} />}
       {!!others.length && <section className="divide-y divide-(--ui-stroke-tertiary)">{others.map(taskRow)}</section>}
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold">
-          {day === data.today ? '今天 · ' + day.slice(5) : day}
-          {history && (
-            <Button
-              aria-pressed={issuesOnly}
-              className="ml-3"
-              onClick={() => setIssuesOnly(v => !v)}
-              size="sm"
-              variant={issuesOnly ? 'secondary' : 'ghost'}
-            >
-              只看异常
-            </Button>
-          )}
-        </h2>
+        {!calendar && <h2 className="text-sm font-semibold">今天 · {day.slice(5)}</h2>}
         {!timed.length && (
           <div className="rounded-xl bg-muted/30 px-3 py-8 text-center text-sm text-muted-foreground">
             {issuesOnly ? '当天没有异常记录。' : day > data.today ? '这天还没有定时发布的稿件。' : '当天暂无执行记录。'}
@@ -143,7 +118,7 @@ function Timeline({ data, day, actions, history, week }: DayProps) {
             >
               <time className="pt-0.5 text-sm font-medium tabular-nums text-(--ui-text-secondary)">{row.time}</time>
               {'run' in row ? (
-                <RunEvent actions={actions} data={data} history={history} run={row.run}>
+                <RunEvent actions={actions} data={data} readOnly={calendar} run={row.run}>
                   {row.task &&
                     (row.task.can_undo ? (
                       taskRow(row.task)
@@ -241,7 +216,7 @@ function AgendaBody(props: Props & { offset: number; shift: (n: number) => void 
   const [notice, setNotice] = useState('')
   const [failure, fail] = useState('')
   const { data, error } = useAgenda(props, offset, revision)
-  const history = view === 'history'
+  const [onlyIssues, setOnlyIssues] = useState(false)
 
   if (!data) {
     return (
@@ -259,6 +234,8 @@ function AgendaBody(props: Props & { offset: number; shift: (n: number) => void 
   }
 
   const selected = (data.days.includes(day) && day) || (offset === 0 ? data.today : data.days[0])
+
+  const issuesOnly = onlyIssues && selected <= data.today
 
   const actions: AgendaActions = {
     go: path => host.navigate(scope ? scopePath(path, scope) : path),
@@ -293,7 +270,7 @@ function AgendaBody(props: Props & { offset: number; shift: (n: number) => void 
 
   return (
     <main className="min-w-0 space-y-5 p-5 text-sm">
-      <AgendaHeader actions={actions} data={data} refresh={() => refresh(n => n + 1)} scope={scope} view={view} />
+      <AgendaHeader actions={actions} data={data} refresh={() => refresh(n => n + 1)} select={select} view={view} />
       {error && <Problem error={error} />}
       {failure && <Problem error={failure} />}
       {(notice || busy) && <p role="status">{busy ? '正在处理…' : notice}</p>}
@@ -319,9 +296,23 @@ function AgendaBody(props: Props & { offset: number; shift: (n: number) => void 
           )}
         </>
       ) : (
-        <Week data={data} history={history} offset={offset} select={choose} selected={selected} shift={shift} />
+        <Week
+          data={data}
+          issuesOnly={issuesOnly}
+          offset={offset}
+          select={value => {
+            choose(value)
+
+            if (value > data.today) {
+              setOnlyIssues(false)
+            }
+          }}
+          selected={selected}
+          shift={shift}
+          toggleIssues={() => setOnlyIssues(v => !v)}
+        />
       )}
-      <Timeline actions={actions} data={data} day={selected} history={history} week={view === 'week'} />
+      <Timeline actions={actions} calendar={view === 'week'} data={data} day={selected} issuesOnly={issuesOnly} />
     </main>
   )
 }
@@ -330,11 +321,11 @@ interface HeaderProps {
   actions: AgendaActions
   data: Agenda
   refresh: () => void
-  scope?: OperationScope
+  select: Props['select']
   view: Props['view']
 }
 
-function AgendaHeader({ actions, data, refresh, scope, view }: HeaderProps) {
+function AgendaHeader({ actions, data, refresh, select, view }: HeaderProps) {
   const controllable =
     data.configured && !data.archived && !data.business_paused && (!data.deadline || data.today <= data.deadline)
 
@@ -369,9 +360,9 @@ function AgendaHeader({ actions, data, refresh, scope, view }: HeaderProps) {
           {data.enabled ? '暂停计划' : '恢复计划'}
         </Button>
       )}
-      {view === 'history' && (
-        <Button onClick={() => host.navigate(recentRunsLink(scope))} size="sm" variant="outline">
-          查看详细记录
+      {view === 'week' && (
+        <Button onClick={() => select('all')} size="sm" variant="outline">
+          全部主题记录
         </Button>
       )}
       <Button aria-label="刷新日程" onClick={refresh} size="sm" variant="ghost">

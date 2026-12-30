@@ -99,7 +99,8 @@ function start(path: string) {
 
 it('没有任务时可直接设置计划，切换页签前保护尚未保存的时间修改', async () => {
   const rest = start('/operator?view=plan')
-  fireEvent.click(await screen.findByRole('button', { name: '编辑计划' }))
+  fireEvent.click(await screen.findByRole('button', { name: '每日计划' }))
+  expect(screen.getByRole('button', { name: '每日计划' }).getAttribute('aria-pressed')).toBe('true')
   const startTime = await screen.findByLabelText('运营开始时间')
   fireEvent.change(startTime, { target: { value: '10:30' } })
   fireEvent.click(screen.getByRole('button', { name: '今日日程' }))
@@ -124,8 +125,8 @@ it('从计划进入执行记录，保留当前业务和主题', async () => {
   const go = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   start('/operator?view=plan')
   await screen.findByText('当天暂无执行记录。')
-  fireEvent.click(screen.getByRole('button', { name: '执行历史' }))
-  fireEvent.click(await screen.findByRole('button', { name: '查看详细记录' }))
+  fireEvent.click(screen.getByRole('button', { name: '工作日历' }))
+  fireEvent.click(await screen.findByRole('button', { name: '执行记录' }))
   expect(go).toHaveBeenCalledWith('/cron?tab=recent&business_id=shop&topic_id=cafe')
 })
 
@@ -165,7 +166,10 @@ it('按时间展示每个平台的通知结果，重收只请求失败的平台�
       modules: ['dm'],
       tasks: [],
       window: ['08:00', '18:00'],
-      releases: [],
+      releases: [
+        { id: 'one', day: '2026-12-30', time: '18:00', title: '今日发稿' },
+        { id: 'two', day: '2026-12-31', time: '11:00', title: '明日发稿' }
+      ],
       runs: [
         {
           id: 'dm',
@@ -212,10 +216,36 @@ it('按时间展示每个平台的通知结果，重收只请求失败的平台�
 
   fireEvent.click(screen.getByRole('button', { name: '重新接收知乎通知' }))
   await screen.findByText(/知乎通知已重新接收/)
-  fireEvent.click(screen.getByRole('button', { name: '执行历史' }))
+  fireEvent.click(screen.getByRole('button', { name: '工作日历' }))
   await screen.findByText('部分完成')
   expect(screen.queryByRole('button', { name: '重新接收知乎通知' })).toBeNull()
+  expect(screen.getByText('今日发稿')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '只看异常' }))
+  expect(screen.queryByText('今日发稿')).toBeNull()
+  expect(screen.queryByText('已跳过')).toBeNull()
+  expect(screen.getByText('部分完成')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '2026-12-31' }))
+  expect(screen.getByText('明日发稿')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '只看异常' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '回到今天' }))
+  expect(screen.getByText('已跳过')).toBeTruthy()
   expect(rest.mock.calls.filter(([, opts]) => opts)).toEqual([
     ['/messages/sync-notifications', expect.objectContaining({ body: { platform: 'zhihu' }, method: 'POST' })]
   ])
+})
+
+it.each(['week', 'history'])('旧链接 %s 打开同一个工作日历，能看排期、异常和全部主题', async view => {
+  const rest = start('/operator?view=' + view)
+  const nav = screen.getByRole('navigation', { name: '工作计划分类' })
+  expect(Array.from(nav.querySelectorAll('button'), b => b.textContent)).toEqual(['今日日程', '工作日历', '每日计划'])
+  expect(screen.getByRole('button', { name: '工作日历' }).getAttribute('aria-pressed')).toBe('true')
+  await screen.findByRole('button', { name: '只看异常' })
+  fireEvent.click(screen.getByRole('button', { name: '2026-12-29' }))
+  expect(screen.queryByText('08:00 – 18:00')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '2026-12-31' }))
+  expect(screen.getByText('08:00 – 18:00')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '全部主题记录' }))
+  await screen.findByText('本业务的全部主题')
+  expect(screen.getByLabelText('当前页').textContent).toContain('business_id=shop&topic_id=cafe')
+  expect(rest.mock.calls.filter(([, options]) => options)).toEqual([])
 })

@@ -167,12 +167,19 @@ export function statusText(data: Agenda) {
   return data.enabled ? '计划已开启' : '计划已暂停'
 }
 
-export function rowsFor(data: Agenda, day: string, tasks: PlanTask[], history: boolean) {
-  const runs = data.runs.filter(r => r.day === day)
+export function hasIssue(run: Run) {
+  return (
+    ['paused', 'failed', 'interrupted', 'needs_attention'].includes(run.state) ||
+    run.receipts.some(receipt => receipt.partial || receipt.error || receipt.code)
+  )
+}
+
+export function rowsFor(data: Agenda, day: string, tasks: PlanTask[], issuesOnly: boolean) {
+  const runs = data.runs.filter(r => r.day === day && (!issuesOnly || hasIssue(r)))
   const untimed = tasks.filter(task => !runs.some(r => r.id === task.run_id))
   const rows = runs.map(run => ({ time: run.time, id: run.id, run, task: tasks.find(t => t.run_id === run.id) }))
 
-  const releases = (history ? [] : data.releases)
+  const releases = (issuesOnly || day < data.today ? [] : data.releases)
     .filter(r => r.day === day)
     .map(release => ({ time: release.time, id: release.id, release }))
 

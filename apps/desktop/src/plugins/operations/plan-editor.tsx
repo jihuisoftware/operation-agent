@@ -222,9 +222,9 @@ function PlanMode({ catalog, saved, simple, policy, change, busy, toggle, onPend
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto flex items-center gap-2 text-lg font-semibold">
+        <h2 className="mr-auto flex min-w-0 items-center gap-2 text-lg font-semibold">
           <Codicon className="text-primary" name="calendar" size={20} />
-          每日计划
+          <span className="truncate" title={saved.topic}>{saved.topic || '新建计划'}</span>
           <Badge variant={saved.enabled && !saved.paused ? 'success' : 'muted'}>
             {saved.paused ? '已暂停' : saved.enabled ? '已启用' : '未启用'}
           </Badge>

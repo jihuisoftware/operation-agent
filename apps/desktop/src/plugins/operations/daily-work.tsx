@@ -8,19 +8,18 @@ import { OperatorPage } from './operator-page'
 import { PlanEditor } from './plan-editor'
 import { TodayTasks } from './today-tasks'
 import { WorkTabs } from './work-navigation'
-import { guardWorkspaceChange } from './workspace-navigation'
+import { guardWorkspaceChange, recentRunsLink } from './workspace-navigation'
 import { $workspaces, ownerKey } from './workspace-state'
 import { WritingPreferences } from './writing-preferences'
 
 const main = [
   ['plan', '今日日程'],
-  ['week', '每周日历'],
-  ['history', '执行历史']
+  ['week', '工作日历'],
+  ['settings', '每日计划']
 ] as const
 
 const tools = [
   ['progress', '发稿进度'],
-  ['settings', '编辑计划'],
   ['reports', '运营报告'],
   ['options', '业务设置'],
   ['all', '全部主题'],
@@ -38,7 +37,8 @@ export function DailyWork({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
   const workspace = useValue($workspaces)[ownerKey(owner)]
   const scope = workspace?.selected
-  const tab = views.find(([key]) => key === params.get('view'))?.[0] ?? 'plan'
+  const requested = params.get('view')
+  const tab = requested === 'history' ? 'week' : (views.find(([key]) => key === requested)?.[0] ?? 'plan')
 
   const archived =
     workspace?.catalog?.topics.some(t => t.id === scope?.topic_id && t.archived) ||
@@ -69,28 +69,16 @@ export function DailyWork({ ctx }: { ctx: PluginContext }) {
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-xl font-semibold tracking-tight">工作计划</h1>
           <Button
-            onClick={() => select(tab === 'settings' ? 'plan' : 'settings')}
-            variant={tab === 'settings' ? 'outline' : 'default'}
+            onClick={() => guardWorkspaceChange(owner, () => host.navigate(recentRunsLink(scope)))}
+            variant="outline"
           >
-            <Codicon name={tab === 'settings' ? 'arrow-left' : 'edit'} />
-            {tab === 'settings' ? '返回日程' : '编辑计划'}
+            <Codicon name="history" />
+            执行记录
           </Button>
         </div>
-        <WorkTabs
-          current={tab}
-          extra={
-            tab === 'history' ? (
-              <Button onClick={() => select('all')} size="sm" variant="ghost">
-                全部主题记录
-              </Button>
-            ) : undefined
-          }
-          label="工作计划分类"
-          select={select}
-          tabs={main}
-        />
+        <WorkTabs current={tab} label="工作计划分类" select={select} tabs={main} />
       </header>
-      {tab === 'plan' || tab === 'week' || tab === 'history' ? (
+      {tab === 'plan' || tab === 'week' ? (
         <AgendaPage ctx={ctx} key={tab} scope={scope} select={select} view={tab} />
       ) : tab === 'settings' ? (
         archived ? (

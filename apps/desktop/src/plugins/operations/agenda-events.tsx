@@ -120,13 +120,13 @@ export function RunEvent({
   data,
   actions,
   children,
-  history = false
+  readOnly = false
 }: {
   run: Run
   data: Agenda
   actions: AgendaActions
   children?: ReactNode
-  history?: boolean
+  readOnly?: boolean
 }) {
   const state = outcome(run)
   const done = state === '已完成'
@@ -141,7 +141,7 @@ export function RunEvent({
         : 'text-(--ui-orange)'
 
   const brief = reason(run.detail)
-  const canAct = !history && run.day === data.today && planned(data, run.day)
+  const canAct = !readOnly && run.day === data.today && planned(data, run.day)
 
   return (
     <article className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">
@@ -179,7 +179,7 @@ export function RunEvent({
           </div>
         </details>
       </div>
-      {!history && <NextStep actions={actions} data={data} run={run} />}
+      {!readOnly && <NextStep actions={actions} data={data} run={run} />}
     </article>
   )
 }
