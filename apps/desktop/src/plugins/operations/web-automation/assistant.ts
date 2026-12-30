@@ -16,6 +16,8 @@ import {
 import { applyHint } from './recovery'
 import { current, inspect } from './surface'
 
+export class UnresolvedStep extends Error {}
+
 export interface Goal {
   kind: 'account' | 'discover' | 'list' | 'fields' | 'login' | 'open' | 'locate' | 'post' | 'comment' | 'search'
   name: string
@@ -43,6 +45,16 @@ const forbidden =
 
 const normalize = (s: string) => s.replace(/^(?:麻烦|请|帮我|给我|先|再|并且)+/, '').trim()
 
+function checkPrevious(previous?: Goal) {
+  if (previous?.kind === 'comment') {
+    throw Error('打开空评论框后必须结束')
+  }
+
+  if (previous?.kind === 'login') {
+    throw Error('打开登录页后请先手动完成登录，再执行其他步骤')
+  }
+}
+
 export function parse(text: string, site: string) {
   if (!text.trim() || text.length > 300) {
     throw Error('请输入 1 到 300 字的网页目标')
@@ -65,9 +77,7 @@ export function parse(text: string, site: string) {
       throw Error('网页助手只处理浏览、定位和空评论框。真实发布与互动请使用运营审批流程。')
     }
 
-    if (steps.at(-1)?.kind === 'comment') {
-      throw Error('打开空评论框后必须结束')
-    }
+    checkPrevious(steps.at(-1))
 
     const search = part.match(/^(?:搜索|搜一下|查找关键词)[：: ]?(.{1,100})$/)
 
@@ -136,6 +146,7 @@ interface Context {
   origin: string
   guard: () => void
   progress?: (message: string) => void
+  requireEvidence?: boolean
   visual?: boolean
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -263,6 +274,10 @@ async function recoverRead(ctx: Context, kind: Goal['kind'], view: Surface, url:
 }
 
 async function readOnly(ctx: Context, step: Goal, view: Surface, url: string, check: () => Promise<void>) {
+  if (ctx.requireEvidence && ctx.binding.local && !view.privatePage && inconclusive(view, step.kind)) {
+    throw new UnresolvedStep(describe(view, step.kind) + '。本步未核实，已暂停后续操作。')
+  }
+
   if (!inconclusive(view, step.kind) || view.privatePage || ctx.binding.local) {
     return describe(view, step.kind)
   }
@@ -270,7 +285,7 @@ async function readOnly(ctx: Context, step: Goal, view: Surface, url: string, ch
   const after = await recoverRead(ctx, step.kind, view, url, check)
 
   if (inconclusive(after, step.kind)) {
-    throw Error(describe(after, step.kind) + '。未能从当前网页核实，请手动查看。')
+    throw new UnresolvedStep(describe(after, step.kind) + '。未能从当前网页核实，请手动查看。')
   }
 
   return describe(after, step.kind)
@@ -348,7 +363,7 @@ export async function perform(ctx: Context, step: Goal, view: Surface, demonstra
   let picked = await pick()
 
   if (!picked) {
-    throw Error(
+    throw new UnresolvedStep(
       task === 'login'
         ? '未核实可打开的登录入口。请在网页内打开登录窗口，账号和验证码由你填写。'
         : '未核实可用的目标入口，请在网页内展开对应栏目再试。'

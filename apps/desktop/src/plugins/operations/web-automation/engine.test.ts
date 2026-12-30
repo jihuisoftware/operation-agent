@@ -113,6 +113,7 @@ it('同义入口优先本地，只有唯一控件可执行，悬停后重查坐�
 it('网页助手拒绝提交，检查登录与发现入口不调用模型', async () => {
   const { guest } = fixture()
   expect(() => parse('进入活动页面，提交报名', 'manual-abc')).toThrow()
+  expect(() => parse('打开登录页，进入活动中心', 'manual-abc')).toThrow('手动完成登录')
   expect(parse('随便进入一个帖子，找到评论按钮，并点击但不发评论。', 'xiaohongshu')?.map(s => s.kind)).toEqual([
     'post',
     'locate',

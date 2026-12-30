@@ -8,10 +8,11 @@ import { reviewedDraft } from '../manual-site-session'
 import type { Api, Guest, OperationsState } from '../types'
 import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
-import { type Goal, observe, parse, perform } from './assistant'
+import { type Goal, observe, parse } from './assistant'
 import type { Candidate } from './controls'
 import { DraftLesson } from './draft-lesson'
 import { guardedScreenshot } from './fallback'
+import { executeSteps, type StepCheckpoint } from './guided-steps'
 import { NotificationLesson } from './notification-lesson'
 import { NotificationOrigin } from './notification-origin'
 import { Experience } from './report'
@@ -63,6 +64,7 @@ export function WebAssistant(props: Props) {
 }
 
 function Tools({ api, guest, worker, site, home, acquire, release, owner }: Props & { api: Api }) {
+  const [resume, setResume] = useState<StepCheckpoint | null>(null)
   const [goal, setGoal] = useState('发现入口')
   const [lines, setLines] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -82,6 +84,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
       if (assistantScope) {
         if (assistantScope !== inbox?.key || request.url !== home || busy) {return}
         setPlan(null)
+        setResume(null)
         setLinks([])
         setVisual(false)
         setLesson(request.draftScope ? 'draft' : request.commentTarget ?? 'notification')
@@ -126,6 +129,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
     }
 
     setBusy(true)
+    setResume(null)
     setError('')
     setLines([])
     setLinks([])
@@ -181,7 +185,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
       }
 
       append(local ? '普通模式 · 仅使用本地控件' : '混合模式 · 优先使用已验证经验和本地控件')
-      let view = await observe(context)
+      const view = await observe(context)
       authorized = true
       const identity = view.identity
 
@@ -277,42 +281,19 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
         return steps
       }
 
-      const executeSteps = async (steps: Goal[]) => {
-        for (const [i, step] of steps.entries()) {
-          await check()
-          view = await observe(context)
-
-          if (identity && identity !== view.identity) {
-            throw Error('当前账号已变化')
-          }
-
-          currentStep = step
-
-          if (demo && (steps.length !== 1 || !['open', 'login'].includes(step.kind))) {
-            throw Error('请只输入一个打开入口的目标进行示范')
-          }
-
-          const summary = await perform(context, step, view, demo)
-          guard()
-          append(i + 1 + ' · ' + (step.kind === 'search' ? '站内搜索' : step.name) + ' · ' + summary)
-
-          if (step.kind === 'discover' || step.kind === 'list') {
-            setLinks(view.controls.filter(c => c.name).slice(0, 20))
-          }
-
-          if (step.kind === 'login' || step.kind === 'comment') {
-            break
-          }
-        }
-      }
-
-      const steps = await resolveSteps()
+      const steps = resume?.steps ?? await resolveSteps()
 
       if (!steps) {
         return
       }
 
-      await executeSteps(steps)
+      await executeSteps({
+        context: { ...context, requireEvidence: steps.length > 1 },
+        goal, identity, steps, demo, resume, generation: lease.generation, version: state.version,
+        starting: step => { currentStep = step },
+        checkpoint: setResume,
+        links: setLinks
+      })
 
       if (accepted && receipt) {
         await check()
@@ -393,6 +374,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
             disabled={busy}
             maxLength={300}
             onChange={e => {
+              setResume(null)
               setGoal(e.target.value)
               setPlan(null)
             }}
@@ -417,6 +399,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
                 disabled={busy}
                 key={text}
                 onClick={() => {
+                  setResume(null)
                   setGoal(text)
                   setPlan(null)
                 }}
@@ -431,6 +414,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
             {site.startsWith('manual-') && (['draft', 'notification'] as const).map(type => (
               <Button disabled={busy} key={type} onClick={() => {
                 setPlan(null)
+                setResume(null)
                 setVisual(false)
                 setLinks([])
                 setLesson(type)
@@ -442,13 +426,14 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
               </Button>
             ) : (
               <Button onClick={() => void start()} size="sm">
-                {plan ? '确认执行' : '接管并执行'}
+                {resume ? '从第 ' + (resume.index + 1) + ' 步继续' : plan ? '确认执行' : '接管并执行'}
               </Button>
             )}
             <Button
               disabled={busy}
               onClick={() => {
                 setPlan(null)
+                setResume(null)
                 void release()
                   .then(() => append('已结束接管'))
                   .catch(e => setError(String(e)))
@@ -459,6 +444,7 @@ function Tools({ api, guest, worker, site, home, acquire, release, owner }: Prop
               结束接管
             </Button>
           </div>
+          {resume && <p>请在原页面核对第 {resume.index + 1} 步，限两分钟内继续。已完成的步骤不会重做。</p>}
           <div role="status">
             {lines.map((line, i) => (
               <p key={i}>{line}</p>

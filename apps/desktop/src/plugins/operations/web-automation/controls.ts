@@ -13,6 +13,7 @@ export interface Candidate {
 }
 
 export interface Surface {
+  documentTime?: number
   controls: Candidate[]
   privatePage: boolean
   loginPage?: boolean
@@ -491,6 +492,7 @@ export function inspectSurface(input: Inspection): Surface | { x: number; y: num
   if (!input.action) {
     return {
       controls: entries.map(r => r.item),
+      documentTime: performance.timeOrigin,
       privatePage,
       loginPage,
       visualBlocked,
