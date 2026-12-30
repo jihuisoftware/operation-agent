@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>十组同题盲评 · 小红书图文</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5f0;color:#203a36;font:16px/1.65 system-ui,sans-serif}
+main{max-width:1080px;margin:2em auto;padding:0 20px}header,footer,nav,.group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font-size:26px;margin:0}h2{font-size:21px;margin:1em 0 .3em}
+p{margin:6px 0 14px}small,#hint{color:#45645f}button,textarea{font:inherit;color:inherit;border:1px solid #c3d1ca;background:white;border-radius:9px;padding:6px 13px}
+button{cursor:pointer;font-size:15px}button[aria-pressed=true],#finish{background:#155951;color:white;border-color:#155951}
+button:disabled{opacity:.45;cursor:default}button:hover:enabled{border-color:#155951}nav{margin:18px 0}nav button{flex:1;min-width:46px}
+nav .done{box-shadow:inset 0 -3px #20ae87}article{padding:22px;background:white;border-radius:12px;display:flex;flex-direction:column;border:1px solid #e1e5dc}
+.sides{margin:1em 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}article h3{margin:10px 0}
+.copy{white-space:pre-wrap;line-height:1.85;overflow-wrap:anywhere;flex:1;margin-bottom:18px}
+textarea{width:100%;margin:8px 0;resize:vertical}footer{margin-top:10px}#summary{padding:16px 20px;background:#e0efe6;border-radius:10px;margin-top:15px}
+@media(max-width:690px){.sides{grid-template-columns:1fr}main{margin:1em auto;padding:0 12px}article{padding:16px}}
+</style>
+<main>
+<header><h1>如果是你的账号，哪篇更想发？</h1><strong id="progress"></strong></header>
+<p id="hint">同题、同素材，左右顺序随机。先给每篇打分，再选更喜欢的版本。只评合成文字，答案留在本机。</p>
+<section id="summary" hidden></section>
+<nav aria-label="选择题目"></nav>
+<section id="question"></section>
+<footer><button id="prev">上一组</button><span id="status" role="status"></span><button id="next">下一组</button><button id="finish" disabled>提交并揭晓</button></footer>
+<noscript>请用浏览器打开此本地文件，并启用 JavaScript。</noscript>
+</main>
+<script>
+const data=__PAYLOAD__
+const find=selector=>document.querySelector(selector)
+const key="writing-v1-"+data.key
+const choices=["原样可发","需修改","不发"], votes=["左边","右边","平局","都不发"]
+let index=0, local=true
+let state={revealed:false, answers:data.items.map(()=>({ratings:[null,null],vote:null,note:""}))}
+try{state=JSON.parse(localStorage.getItem(key))||state}catch{local=false}
+const done=a=>a.vote!==null&&a.ratings.every(x=>x!==null)
+function element(parent,tag,value,cls){
+ const el=document.createElement(tag)
+ if(cls)el.className=cls
+ if(value!==undefined)el.textContent=value
+ parent.append(el)
+ return el
+}
+function save(){
+ try{localStorage.setItem(key,JSON.stringify(state))}catch{local=false}
+ find("#status").textContent=state.revealed?"已揭晓，选择已锁定":local?"已保存在当前浏览器":"浏览器未保存进度，请在本页完成"
+}
+function options(parent,name,labels,selected,choose){
+ const group=element(parent,"div",undefined,"group")
+ group.setAttribute("role","group")
+ group.setAttribute("aria-label",name)
+ labels.forEach((label,i)=>{
+  const b=element(group,"button",label)
+  b.setAttribute("aria-pressed",i===selected)
+  b.onclick=()=>{choose(i);save();render()}
+ })
+}
+function totals(){
+ let wins=0,losses=0,ready=0,previous=0
+ state.answers.forEach((a,i)=>{
+  const side=data.order[i]
+  wins+=Number(a.vote===side)
+  losses+=Number(a.vote===1-side)
+  ready+=Number(a.ratings[side]===0)
+  previous+=Number(a.ratings[1-side]===0)
+ })
+ const perReady=(arm,n)=>data.usage&&n?Math.round(data.usage[arm]/n):null
+ return {wins,losses,ready,previous,met:wins>=7&&ready>=6&&ready>previous,
+  tokensPerReady:{old:perReady("old",previous),new:perReady("new",ready)}}
+}
+function reveal(){
+ const panel=find("#summary"), score=totals()
+ panel.hidden=false
+ element(panel,"strong","新版胜出 "+score.wins+" 组，旧版胜出 "+score.losses+" 组。原样可发的稿件中新版 "+score.ready+" 篇，旧版 "+score.previous+" 篇。")
+ element(panel,"p",(score.met?"达到偏好门槛，仍需核查事实、权限和成本。":"未达到偏好门槛，保留试点。")+" 本轮比较初稿，未另行改写。"+data.model+" 共用 "+data.tokens.toLocaleString()+" Token。")
+ if(data.usage){
+  const cost=arm=>score.tokensPerReady[arm]?.toLocaleString()??"无可用稿"
+  element(panel,"p","每篇原样可发稿的平均 Token 用量为新版 "+cost("new")+"，旧版 "+cost("old")+"。按两版各自的全部试验用量计算，含审核与失败的请求。")
+ }
+ element(panel,"p","选题号可回看每组依据、版本和模型的正文审核意见。下载结果后可将文件发回对话。")
+ element(panel,"button","下载评审结果").onclick=()=>{
+  const blob=new Blob([JSON.stringify({trial:data.key,score,results:state.answers.map((a,i)=>({
+    task:data.items[i].task, newSide:votes[data.order[i]], vote:votes[a.vote], left:choices[a.ratings[0]], right:choices[a.ratings[1]], note:a.note
+  }))},null,2)],{type:"application/json"})
+  const link=document.createElement("a")
+  link.href=URL.createObjectURL(blob)
+  link.download="创作盲评结果.json"
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),500)
+ }
+}
+function render(){
+ const nav=find("nav"),q=find("#question"),item=data.items[index],a=state.answers[index]
+ nav.replaceChildren()
+ q.replaceChildren()
+ const count=state.answers.filter(done).length
+ find("#progress").textContent="已评 "+count+" / 10"
+ data.items.forEach((_,i)=>{
+  const b=element(nav,"button",String(i+1).padStart(2,"0"),done(state.answers[i])?"done":"")
+  b.setAttribute("aria-pressed",i===index)
+  b.onclick=()=>{index=i;render()}
+ })
+ element(q,"h2",item.task+" · "+item.purpose)
+ element(q,"p",item.material)
+ if(state.revealed&&item.basis){
+  element(q,"p","合成参考 · "+item.basis.source)
+  element(q,"p","本题要求 · "+item.basis.avoid)
+ }
+ const sides=element(q,"div",undefined,"sides")
+ item.sides.forEach((draft,i)=>{
+  const card=element(sides,"article")
+  const label=votes[i]
+  element(card,"small",label+(state.revealed?(i===data.order[index]?" · 新版":" · 旧版"):""))
+  element(card,"h3",draft.title)
+  element(card,"div",draft.body,"copy")
+  if(state.revealed){
+   element(card,"strong",choices[a.ratings[i]])
+   element(card,"small",(draft.passed?"模型通过 · ":"模型未通过 · ")+draft.review)
+  }else options(card,label+"可用程度",choices,a.ratings[i],v=>a.ratings[i]=v)
+ })
+ if(state.revealed)element(q,"strong","你的选择为"+votes[a.vote])
+ else options(q,"更愿意发哪篇",votes,a.vote,v=>a.vote=v)
+ const note=element(q,"textarea")
+ note.placeholder="最想删改的一句，或说说理由（选填）"
+ note.setAttribute("aria-label","删改建议")
+ note.value=a.note
+ note.readOnly=state.revealed
+ note.oninput=()=>{a.note=note.value;save()}
+ find("#prev").disabled=index===0
+ find("#next").disabled=index===9
+ find("#finish").disabled=count!==10
+ find("#finish").hidden=state.revealed
+}
+find("#prev").onclick=()=>{index--;render()}
+find("#next").onclick=()=>{index++;render()}
+find("#finish").onclick=()=>{
+ if(!state.answers.every(done)||state.revealed)return
+ state.revealed=true
+ save();reveal();render();window.scrollTo(0,0)
+}
+if(state.revealed)reveal()
+render()
+</script>
+</html>
