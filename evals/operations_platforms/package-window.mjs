@@ -123,7 +123,7 @@ async function checkRegionSkill(window) {
 
 async function checkDraft(window) {
   await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click({ timeout: 10000 })
-  await window.getByRole('navigation', { name: '内容作品分类' }).getByRole('button', { name: '草稿', exact: true }).click()
+  await window.getByRole('navigation', { name: /^内容(?:作品)?分类$/ }).getByRole('button', { name: '草稿', exact: true }).click()
   const title = '引用复核演练'
   await window.getByRole('region', { name: '最近草稿' }).getByText(title, { exact: true }).click({ timeout: 30000 })
   await expect(window.getByLabel('稿件标题')).toHaveValue(title, { timeout: 30000 })
@@ -205,6 +205,8 @@ async function checkCommentInbox(window) {
 }
 
 async function inspect(instance, previous) {
+  const distribution = process.argv.includes('--distribution') ? await import('./package-distribution.mjs') : null
+  const pages = distribution && await distribution.install(instance)
   const reply = process.argv.includes('--phone-reply') ? await import('./package-reply.mjs') : null
   const site = reply && await reply.installSite(instance)
   const paths = await instance.evaluate(({ app }) => ({
@@ -228,6 +230,10 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (distribution) {
+      await distribution.exercise(window, pages, process.argv[process.argv.indexOf('--distribution') + 1])
+      return
+    }
     if (process.argv.includes('--phone-article')) {
       const { exercise } = await import('./package-article.mjs')
       await exercise(instance, window, home)

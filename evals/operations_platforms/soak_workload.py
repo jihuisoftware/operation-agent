@@ -172,7 +172,10 @@ class Workload:
         started = time.monotonic_ns()
         reply = workspace_broker.poll(self.directory, self.store.scope["account"], worker, False,
                                       read_protocol=2, write_protocol=1)
-        require(reply["heartbeat_topics"] == [self.store.scope["id"]], "心跳范围错误")
+        if reply["heartbeat_topics"] != [self.store.scope["id"]]:
+            reasons = [item["reason"] for item in reply.get("heartbeat_issues", {}).get("topics", [])]
+            elapsed = (time.monotonic_ns() - started) / 1e6
+            raise RuntimeError(f"心跳范围错误，窗口 {index}，耗时 {elapsed:.1f} ms，原因 {reasons}")
         return worker, reply["command"], (time.monotonic_ns() - started) / 1e6
 
     def tick(self):
