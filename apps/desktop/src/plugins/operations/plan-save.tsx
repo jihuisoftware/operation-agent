@@ -1,6 +1,6 @@
 import { Button } from '@hermes/plugin-sdk'
 
-import { actionLabels, moduleLabels, type BlueprintPreview } from './blueprint-types'
+import { actionLabels, type BlueprintPreview, moduleLabels } from './blueprint-types'
 import { TOKENS_PER_MILLION } from './model-budget-fields'
 import { replacesSavedValue } from './use-plan-editor'
 
@@ -41,6 +41,7 @@ function formatChange(field: string, value: unknown) {
   if (field === 'publish_method') {
     return value === 'hybrid' ? '混合模式' : value === 'computer_use' ? '旧版视觉发布' : '普通模式'
   }
+
   if (field === 'model_tokens') {
     if (value === null) {
       return '不限 Token'
@@ -51,8 +52,10 @@ function formatChange(field: string, value: unknown) {
     }
   }
 
-  if (typeof value === 'boolean') return value ? '开' : '关'
-  if (typeof value === 'string') return value || '未设置'
+  if (typeof value === 'boolean') {return value ? '开' : '关'}
+
+  if (typeof value === 'string') {return value || '未设置'}
+
   if (value && typeof value === 'object' && ['allowed', 'modules', 'receive'].includes(field)) {
     const labels =
       field === 'modules'
@@ -60,6 +63,7 @@ function formatChange(field: string, value: unknown) {
         : field === 'receive'
           ? { reply: '评论', dm: '私信', follow: '关注' }
           : actionLabels
+
     return (
       Object.entries(value)
         .filter(([, enabled]) => enabled)
@@ -72,6 +76,8 @@ function formatChange(field: string, value: unknown) {
 }
 
 interface Props {
+  enabled: boolean
+  paused: boolean
   pending?: boolean
   canSaveSettings: boolean
   confirm: boolean
@@ -82,7 +88,7 @@ interface Props {
   save: (start: boolean) => Promise<void>
 }
 
-export function PlanSave({ pending, canSaveSettings, confirm, preview, busy, notice, first, save }: Props) {
+export function PlanSave({ enabled, paused, pending, canSaveSettings, confirm, preview, busy, notice, first, save }: Props) {
   const disabled = pending || busy || !preview || Boolean(preview.blocking?.length)
 
   return (
@@ -114,17 +120,17 @@ export function PlanSave({ pending, canSaveSettings, confirm, preview, busy, not
             ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant={first ? 'outline' : 'default'}
+      <div className="flex flex-wrap items-center gap-2">
+        {!enabled && !paused && <Button
           disabled={disabled || Boolean(notice)}
           onClick={() => void save(true)}
         >
           {busy ? '正在保存…' : first ? '开始运营' : '保存并启用每日运营'}
-        </Button>
-        <Button disabled={disabled || !canSaveSettings} onClick={() => void save(false)} variant="outline">
+        </Button>}
+        <Button disabled={disabled || !canSaveSettings} onClick={() => void save(false)} variant={enabled || paused ? 'default' : 'outline'}>
           {first ? '保存，稍后开始' : '保存设置'}
         </Button>
+        {paused && <span className="text-xs text-muted-foreground">保存后仍然暂停，可在运营总览中恢复。</span>}
       </div>
     </>
   )

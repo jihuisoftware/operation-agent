@@ -1,4 +1,4 @@
-import { Button, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
+import { Button, Codicon, formatTimestamp, type PluginContext } from '@hermes/plugin-sdk'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
@@ -10,6 +10,7 @@ import { type Observation, ObservationList, PhoneObservations, PhoneReply, type 
 import { PlatformAppIcon } from './platform-app-icon'
 import { PullMenu } from './pull-menu'
 import { intakeOnly,type Platform, platforms, usePullPlatforms } from './pull-platforms'
+import { readableError, webProblem } from './simple-problem'
 import { SiteAnswerBook } from './site-answer-book'
 import { CommentFilters, commentStatus, SiteCommentActions, siteComments, siteProgress } from './site-comment-actions'
 import { SiteReply, type SiteReplyOffer } from './site-reply'
@@ -38,18 +39,9 @@ const statusTabs = [['', '全部'], ...Object.entries(reviewStates).map(([key, l
 const sources: Record<string, string> = { reply: '评论和 @', reaction: '赞和收藏', follow: '新增关注' }
 
 function receiveError(reason: unknown) {
-  const message = reason instanceof Error ? reason.message : String(reason)
-  const body = message.match(/\b[45]\d\d:\s*(\{.*\})$/s)?.[1]
+  const message = readableError(reason instanceof Error ? reason.message : String(reason))
 
-  if (!body) { return message }
-
-  try {
-    const { detail } = JSON.parse(body)
-
-    return typeof detail === 'string' && detail.trim() ? detail : message
-  } catch {
-    return message
-  }
+  return webProblem(message) || message
 }
 
 function ReceiveHint({ selected, syncing }: { selected: Platform[]; syncing: boolean }) {
@@ -71,13 +63,22 @@ function MessageStatusTabs({ platform, source, state, disabled, select }: {
 
   if (intakeOnly(platform)) {return null}
 
-  return <nav aria-label="消息状态" className="flex flex-wrap gap-2">
-    {statusTabs.map(([value, label]) => (
+  const primary = new Set(['', 'flow_generate', 'flow_review', 'flow_execute', 'flow_verify', 'flow_done'])
+  const others = statusTabs.filter(([key]) => !primary.has(key))
+  const extra = others.some(([key]) => key === state)
+
+  return <nav aria-label="消息状态" className="flex flex-wrap items-center gap-1">
+    {statusTabs.filter(([key]) => primary.has(key)).map(([value, label]) => (
       <Button aria-pressed={state === value} disabled={disabled} key={value} onClick={() => select(value)}
         size="sm" variant={state === value ? 'secondary' : 'ghost'}>
         {label}
       </Button>
     ))}
+    <select aria-label="更多消息状态" className={extra ? 'rounded bg-secondary p-1 text-xs font-medium' : 'bg-transparent p-1 text-xs text-muted-foreground'}
+      disabled={disabled} onChange={event => select(event.target.value)} value={extra ? state : ''}>
+      <option disabled value="">更多状态</option>
+      {others.map(([key, label])=><option key={key} value={key}>{label}</option>)}
+    </select>
   </nav>
 }
 
@@ -122,6 +123,10 @@ interface Page {
   total: number
   page: number
   total_pages: number
+}
+
+function InboxTitle({ page }: { page?: Page | null }) {
+  return <h2 className="mr-auto text-sm font-medium">{page ? `共 ${page.total} 条通知` : '互动通知'}</h2>
 }
 
 export function MessagePage({ ctx }: { ctx: PluginContext }) {
@@ -224,24 +229,25 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
   }, [waiting])
 
   return (
-    <section aria-label="消息处理" className="space-y-3 p-4">
-      <MessageStatusTabs disabled={!!batch} platform={platform} select={value => navigate('state', value)} source={source} state={state} />
+    <section aria-label="消息处理" className="space-y-4 px-5 py-3 text-sm">
       <header className="flex flex-wrap items-center gap-3">
-        <h2 className="mr-auto font-semibold">消息处理 {page && `（${page.total}）`}</h2>
-        <label>
+        <InboxTitle page={page} />
+        <div className="flex flex-wrap gap-3">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
           平台{' '}
-          <select disabled={!!batch} onChange={e => navigate('platform', e.target.value)} value={platform}>
+          <select className="max-w-32 rounded bg-muted/60 px-2 py-1 text-foreground" disabled={!!batch} onChange={e => navigate('platform', e.target.value)} value={platform}>
             <option value="">全部</option>
             {pages.map(page => <option key={page.id} value={page.id}>{page.name}</option>)}
           </select>
         </label>
-        <label>
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
           来源{' '}
-          <select disabled={!!batch} onChange={e => navigate('source', e.target.value)} value={source}>
+          <select className="max-w-32 rounded bg-muted/60 px-2 py-1 text-foreground" disabled={!!batch} onChange={e => navigate('source', e.target.value)} value={source}>
             <option value="">全部</option>
             {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
+        </div>
         <div className="inline-flex items-center gap-0.5">
           <Button className="rounded-r-none" disabled={!!batch || saving || syncing || !pullPlatforms.length} onClick={() => void receive()} size="sm">{syncing ? '正在接收…' : '接收平台通知'}</Button>
           <PullMenu busy={syncing} selection={selection}/>
@@ -266,6 +272,7 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
           state={state}
         />}
       </header>
+      <MessageStatusTabs disabled={!!batch} platform={platform} select={value => navigate('state', value)} source={source} state={state} />
       <PhoneObservations ctx={ctx} openMessage={id => navigate('record', id)} platform={platform}
         refresh={refresh} revision={revision} source={source} />
       {saving && <p className="text-xs text-muted-foreground" role="status">正在保存接收平台…</p>}
@@ -273,11 +280,11 @@ export function MessagePage({ ctx }: { ctx: PluginContext }) {
       {localOnly && <p className="text-xs text-muted-foreground">当前后端尚不支持保存接收平台。请更新并重启后端，再勾选需要接收的平台。</p>}
       <ReceiveHint selected={pullPlatforms} syncing={syncing} />
       {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{readableError(error)}</p>}
       {!page && !error && <p role="status">正在读取消息…</p>}
       {page && <MessageRows detail={selected ? <MessageDetail ctx={ctx} embedded={page.items.some(row => row.id === selected)} id={selected} key={selected} listPolling={waiting} revision={revision+commentRevision} saved={refresh} /> : null} items={page.items} selected={selected}
         toggle={id => navigate('record', id)} />}
-      {page && <SourcePagination key={page.page} label="互动消息分页" onPageChange={value => navigate('page', String(value))} page={page.page}
+      {page && page.total_pages > 1 && <SourcePagination key={page.page} label="互动消息分页" onPageChange={value => navigate('page', String(value))} page={page.page}
         totalPages={page.total_pages} />}
     </section>
   )
@@ -294,11 +301,11 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
   return <>
     {selected && !items.some(row => row.id === selected) && detail}
     {items.length === 0 && <p>当前没有符合条件的消息。</p>}
-    {items.map(row => (
-      <div className="rounded border" key={row.id}>
+    <div className="min-w-0">{items.map(row => (
+      <div className="min-w-0 border-b border-(--ui-stroke-tertiary)" key={row.id}>
         <button
           aria-expanded={selected === row.id}
-          className="block w-full rounded p-3 text-left"
+          className="block w-full min-w-0 rounded-md px-2 py-3 text-left hover:bg-muted/40 aria-expanded:bg-muted/40"
           onClick={() => toggle(selected === row.id ? '' : row.id)}
         >
           <span className="inline-flex items-center gap-1.5 align-middle text-sm font-medium">
@@ -308,11 +315,12 @@ function MessageRows({ items, selected, toggle, detail }: MessageRowsProps) {
           </span>
           {row.platform_time && <span className="ml-3 text-xs text-muted-foreground">{row.platform_time}</span>}
           {row.read_only && <span className="ml-3 text-xs text-muted-foreground">由「{row.owner_topic}」处理</span>}
-          <p className={selected === row.id ? 'whitespace-pre-wrap' : 'line-clamp-2'}>{row.text || '历史记录缺少原文'}</p>
+          <span className="float-right inline-flex text-muted-foreground"><Codicon name={selected === row.id ? 'chevron-up' : 'chevron-down'} /></span>
+          <span className={'mt-1 block break-words text-(--ui-text-secondary) ' + (selected === row.id ? 'whitespace-pre-wrap' : 'line-clamp-2')}>{row.text || '历史记录缺少原文'}</span>
         </button>
         {selected === row.id && detail}
       </div>
-    ))}
+    ))}</div>
   </>
 }
 
@@ -516,7 +524,7 @@ function MessageDetail({
   return (
     <article aria-label="消息详情" className={embedded ? 'space-y-2 px-3 pb-3' : 'space-y-2 rounded border p-3'}>
       {!row && !error && <p role="status">正在读取详情…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{readableError(error)}</p>}
       {!row && error && <Button disabled={busy} onClick={saved} size="sm" variant="outline">重新读取原消息</Button>}
       {row && (
         <>

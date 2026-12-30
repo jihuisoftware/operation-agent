@@ -1,6 +1,7 @@
-import { Badge, Button, ConfirmDialog, formatTimestamp, host } from '@hermes/plugin-sdk'
+import { Badge, Button, Codicon, ConfirmDialog, formatTimestamp, formatTimestampMinute, host } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { reason } from './agenda-model'
 import { recentRunsLink } from './workspace-navigation'
 import { scopePath } from './workspace-state'
 
@@ -37,6 +38,8 @@ interface PlanChange {
 }
 
 export interface PlanTask {
+  run_id?: string
+  stage?: string
   id: string
   topic: string
   topic_id: string
@@ -120,34 +123,54 @@ const decisions: Record<string, string> = {
 }
 
 function DecisionContext({ entry }: { entry: PlanChange }) {
-  if (!entry.review_on) { return null }
+  if (!entry.review_on) {
+    return null
+  }
 
-  return <div className="space-y-1 text-sm">
-    {entry.goal && <p>调整目标 · {entry.goal}</p>}
-    {entry.counter_basis?.length
-      ? entry.counter_basis.map((item, index) => <p key={index}>相反依据 · {item}</p>)
-      : <p className="text-muted-foreground">本次建议未引用相反依据</p>}
-    <p>建议复查日 · {entry.review_on}{entry.alternatives?.[0]?.default_review && '（默认一周后）'}</p>
-    {entry.reconsider_if && <p>重新考虑的条件 · {entry.reconsider_if}</p>}
-    {entry.alternatives?.[0] && <p className="text-muted-foreground">
-      相对估计（1–5 分） · 成本 {entry.alternatives[0].factors[2]} · 风险 {entry.alternatives[0].factors[3]}
-      {entry.alternatives[0].default_estimates && ' · 部分评分使用默认值'}
-    </p>}
-  </div>
+  return (
+    <div className="space-y-1 text-sm">
+      {entry.goal && <p>调整目标 · {entry.goal}</p>}
+      {entry.counter_basis?.length ? (
+        entry.counter_basis.map((item, index) => <p key={index}>相反依据 · {item}</p>)
+      ) : (
+        <p className="text-muted-foreground">本次建议未引用相反依据</p>
+      )}
+      <p>
+        建议复查日 · {entry.review_on}
+        {entry.alternatives?.[0]?.default_review && '（默认一周后）'}
+      </p>
+      {entry.reconsider_if && <p>重新考虑的条件 · {entry.reconsider_if}</p>}
+      {entry.alternatives?.[0] && (
+        <p className="text-muted-foreground">
+          相对估计（1–5 分） · 成本 {entry.alternatives[0].factors[2]} · 风险 {entry.alternatives[0].factors[3]}
+          {entry.alternatives[0].default_estimates && ' · 部分评分使用默认值'}
+        </p>
+      )}
+    </div>
+  )
 }
 
 function AlternativeBasis({ option }: { option: Alternative }) {
-  return <>
-    <p>{option.reason}</p>
-    {option.basis?.map((label, i) => <p key={i}>备选依据 · {label}</p>)}
-    {option.counter_basis?.map((label, i) => <p key={i}>备选相反依据 · {label}</p>)}
-    {option.review_on && <p>建议复查日 · {option.review_on}</p>}
-    {option.reconsider_if && <p>重新考虑的条件 · {option.reconsider_if}</p>}
-  </>
+  return (
+    <>
+      <p>{option.reason}</p>
+      {option.basis?.map((label, i) => (
+        <p key={i}>备选依据 · {label}</p>
+      ))}
+      {option.counter_basis?.map((label, i) => (
+        <p key={i}>备选相反依据 · {label}</p>
+      ))}
+      {option.review_on && <p>建议复查日 · {option.review_on}</p>}
+      {option.reconsider_if && <p>重新考虑的条件 · {option.reconsider_if}</p>}
+    </>
+  )
 }
 
 function TaskHistory({ changes, current }: { changes: PlanChange[]; current?: number }) {
-  if (!changes.length) {return null}
+  if (!changes.length) {
+    return null
+  }
+
   const decision = current && changes.find(entry => entry.actor === 'agent' && entry.revision === current)
 
   return (
@@ -208,23 +231,32 @@ function UndoAdjustment({ task, onChange, disabled }: TaskProps & { disabled?: b
   const [open, setOpen] = useState(false)
   const prior = task.changes?.[0]
 
-  if (!task.can_undo || prior?.actor !== 'agent' || prior.revision !== task.revision) { return null }
+  if (!task.can_undo || prior?.actor !== 'agent' || prior.revision !== task.revision) {
+    return null
+  }
 
-  return <>
-    <Button disabled={disabled} onClick={() => setOpen(true)} variant="outline">撤销本次调整</Button>
-    {open && <ConfirmDialog
-      confirmLabel="恢复原计划"
-      description={`${task.topic} · ${task.label}\n恢复后 · ${prior.previous_instruction || prior.previous_reason || '沿用原计划'}\n任务将恢复为待执行。本轮不再自动调整这项任务。`}
-      dismissOnConfirm
-      onClose={() => setOpen(false)}
-      onConfirm={() => onChange(task, 'undo')}
-      open
-      title="撤销最近一次智能体调整？"
-    />}
-  </>
+  return (
+    <>
+      <Button disabled={disabled} onClick={() => setOpen(true)} variant="outline">
+        撤销本次调整
+      </Button>
+      {open && (
+        <ConfirmDialog
+          confirmLabel="恢复原计划"
+          description={`${task.topic} · ${task.label}\n恢复后 · ${prior.previous_instruction || prior.previous_reason || '沿用原计划'}\n任务将恢复为待执行。本轮不再自动调整这项任务。`}
+          dismissOnConfirm
+          onClose={() => setOpen(false)}
+          onConfirm={() => onChange(task, 'undo')}
+          open
+          title="撤销最近一次智能体调整？"
+        />
+      )}
+    </>
+  )
 }
 
 function TaskControls({ task, onChange }: TaskProps) {
+  const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<{ text: string; revision: number }>()
 
   const stale =
@@ -235,46 +267,80 @@ function TaskControls({ task, onChange }: TaskProps) {
 
   return (
     <>
-      <label className="block text-sm">
-        本次任务要求
-        <textarea
-          className="mt-1 block w-full rounded border bg-transparent p-2 text-sm"
-          maxLength={800}
-          onChange={event =>
-            setDraft({ text: event.target.value, revision: editing && draft ? draft.revision : task.revision })
-          }
-          rows={2}
-          value={draft?.text ?? task.instruction}
-        />
-      </label>
-      {stale && (
-        <div role="alert">
-          <p>任务已更新。当前要求&emsp;{task.instruction || '沿用原计划'}</p>
-          <Button onClick={() => setDraft({ text: stale.text, revision: task.revision })} variant="link">
-            保留我的修改
+      <div className="mb-2 space-y-2" hidden={!open}>
+        <label className="block text-sm">
+          本次任务要求
+          <textarea
+            className="mt-1 block w-full rounded border bg-transparent p-2 text-sm"
+            maxLength={800}
+            onChange={event =>
+              setDraft({ text: event.target.value, revision: editing && draft ? draft.revision : task.revision })
+            }
+            rows={2}
+            value={draft?.text ?? task.instruction}
+          />
+        </label>
+        {stale && (
+          <div role="alert">
+            <p>任务已更新。当前要求&emsp;{task.instruction || '沿用原计划'}</p>
+            <Button onClick={() => setDraft({ text: stale.text, revision: task.revision })} variant="link">
+              保留我的修改
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {editing && (
+          <Button
+            disabled={!editing || Boolean(stale)}
+            onClick={() => void onChange(task, 'edit', draft?.text)}
+            size="sm"
+            variant="outline"
+          >
+            保存本次要求
           </Button>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
+        )}
+        {waiting && (
+          <Button disabled={editing} onClick={() => void onChange(task, 'approve')} size="sm">
+            {task.proposed_skip ? '批准跳过' : '批准执行'}
+          </Button>
+        )}
         <Button
-          disabled={!editing || Boolean(stale)}
-          onClick={() => void onChange(task, 'edit', draft?.text)}
+          aria-expanded={open}
+          disabled={editing}
+          onClick={() => {
+            setDraft(undefined)
+            setOpen(!open)
+          }}
+          size="sm"
           variant="outline"
         >
-          保存本次要求
+          {open ? '收起调整' : '调整任务'}
         </Button>
-        <Button disabled={editing} onClick={() => void onChange(task, waiting ? 'approve' : 'hold')}>
-          {waiting ? (task.proposed_skip ? '批准跳过' : '批准执行') : '等待审核'}
-        </Button>
-        <Button disabled={editing} onClick={() => void onChange(task, 'skip')} variant="ghost">
-          跳过
-        </Button>
-        <Button disabled={editing} onClick={() => void onChange(task, 'take')} variant="ghost">
-          人工接手
-        </Button>
+        {open && (
+          <>
+            {!waiting && (
+              <Button disabled={editing} onClick={() => void onChange(task, 'hold')} size="sm" variant="outline">
+                改为人工确认
+              </Button>
+            )}
+            <Button disabled={editing} onClick={() => void onChange(task, 'skip')} variant="ghost">
+              跳过
+            </Button>
+            <Button disabled={editing} onClick={() => void onChange(task, 'take')} variant="ghost">
+              人工接手
+            </Button>
+          </>
+        )}
         <UndoAdjustment disabled={editing} key={task.revision} onChange={onChange} task={task} />
         {editing && (
-          <Button onClick={() => setDraft(undefined)} variant="link">
+          <Button
+            onClick={() => {
+              setDraft(undefined)
+              setOpen(false)
+            }}
+            variant="link"
+          >
             放弃修改
           </Button>
         )}
@@ -330,116 +396,338 @@ function Outcome({ task }: { task: PlanTask }) {
 
 const needsReview = new Set(['failed', 'expired', 'needs_attention', 'paused', 'interrupted'])
 
-function TaskRow({ task, onChange }: TaskProps) {
+function groupFor(status: string) {
+  if (status === 'review' || status === 'manual') {
+    return 'decision'
+  }
+
+  if (needsReview.has(status)) {
+    return 'issue'
+  }
+
+  if (status === 'running') {
+    return 'running'
+  }
+
+  if (status === 'ready') {
+    return 'ready'
+  }
+
+  return 'closed'
+}
+
+const groups = {
+  decision: { title: '等我处理', icon: 'clock', tone: 'text-(--ui-orange)' },
+  issue: { title: '需要核对', icon: 'warning', tone: 'text-destructive' },
+  running: { title: '正在进行', icon: 'play', tone: 'text-primary' },
+  ready: { title: '待执行', icon: 'circle-dashed', tone: 'text-muted-foreground' },
+  closed: { title: '其他执行记录', icon: 'history', tone: 'text-muted-foreground' }
+}
+
+type Group = keyof typeof groups
+
+function taskTone(status: string) {
+  if (status === 'completed' || status === 'handled') {
+    return 'success'
+  }
+
+  if (needsReview.has(status)) {
+    return 'destructive'
+  }
+
+  if (status === 'review' || status === 'manual') {
+    return 'warn'
+  }
+
+  return status === 'running' ? 'default' : 'muted'
+}
+
+const taskNames: Record<string, string> = {
+  收到通知处理: '处理通知',
+  内容生产: '写稿',
+  日内改排: '调整今日安排',
+  平台专项研读: '研究平台',
+  资料整理与归类: '整理资料',
+  稿件审核修复: '修改待完善稿件',
+  条件回关: '按条件回关'
+}
+
+interface TaskInfoProps {
+  task: PlanTask
+  expanded: boolean
+}
+
+function taskAccount(task: PlanTask) {
+  return [task.account, task.authorization].filter(Boolean).join(' · ')
+}
+
+function TaskInfo({ task, expanded }: TaskInfoProps) {
   const waiting = task.status === 'review'
+  const attention = waiting || task.status === 'manual'
+  const issue = needsReview.has(task.status)
+  const label = waiting ? '待确认' : states[task.status] || task.status
+  const summary = taskAccount(task)
 
   return (
-    <article className="space-y-2 border-b py-3">
+    <div className="min-w-0 space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">
-          {task.topic} · {task.label}
-        </h3>
-        <Badge variant="muted">{states[task.status] || task.status}</Badge>
-        {task.priority === 'first' && <span className="text-sm">优先处理</span>}
-        {task.priority === 'later' && <span className="text-sm">稍后处理</span>}
+        <h3 className="font-semibold">{taskNames[task.label] || task.label}</h3>
+        <Badge variant={taskTone(task.status)}>{label}</Badge>
+        {task.priority === 'first' && <span className="text-xs text-(--ui-orange)">优先</span>}
+        {task.priority === 'later' && <span className="text-xs text-muted-foreground">稍后</span>}
       </div>
-      <p className="text-sm text-muted-foreground">
-        {task.window.join('–')} · 预期产出 {task.expected_output}
-        {task.platform && ' · ' + task.platform + ' · ' + (task.account || '待核对账号')}
-      </p>
-      <p>
-        {task.owner} · {task.authorization} {task.publish_at && ' · 排期 ' + formatTimestamp(task.publish_at)}
-      </p>
-      {waiting && task.deadline && <p>请在 {formatTimestamp(task.deadline)} 前决定</p>}
-      {task.status === 'manual' && <Button onClick={() => void onChange(task, 'finish')}>办结跟进</Button>}
-      <Outcome task={task} />
-      <details open={waiting}>
-        <summary className="cursor-pointer text-sm text-muted-foreground">任务依据与调整记录</summary>
-        {task.objectives && (
-          <p className="text-sm text-muted-foreground">
-            目标版本 {task.objectives.revision} ·{' '}
-            {[task.objectives.quarter, task.objectives.month, task.objectives.week].filter(Boolean).join(' / ')}
-          </p>
-        )}
-        <p>{task.reason}</p>
-        {task.basis?.map((item, index) => (
-          <p className="text-sm text-muted-foreground" key={index}>
-            {item}
-          </p>
-        ))}
-        <TaskHistory changes={task.changes || []} current={task.decision_revision} />
-      </details>
-      {waiting && <p className="font-medium">{task.question || '请确认是否按当前要求继续执行'}</p>}
-      {task.detail && <p>{task.detail}</p>}
-      {needsReview.has(task.status) && (
-        <Button onClick={() => host.navigate(recentRunsLink(task))} variant="link">核对该主题的执行记录</Button>
+      <TaskMeta task={task} />
+      {attention && summary && <p className="text-xs text-muted-foreground">{summary}</p>}
+      {waiting && <p>{task.question || (task.proposed_skip ? '要跳过这项任务吗？' : '按当前要求执行吗？')}</p>}
+      {attention && task.instruction && <p className="whitespace-pre-wrap">{task.instruction}</p>}
+      {(issue || attention) && task.detail && (
+        <p className={'whitespace-pre-wrap text-(--ui-text-secondary) ' + (expanded || waiting ? '' : 'line-clamp-2')}>
+          {taskDescription(task.detail,expanded)}
+        </p>
       )}
+    </div>
+  )
+}
+
+function TaskBasis({ task }: { task: PlanTask }) {
+  return (
+    <details className="space-y-2">
+      <summary className="cursor-pointer text-xs text-muted-foreground">任务依据与调整记录</summary>
+      {task.objectives && (
+        <p className="text-muted-foreground">
+          目标版本 {task.objectives.revision} ·{' '}
+          {[task.objectives.quarter, task.objectives.month, task.objectives.week].filter(Boolean).join(' / ')}
+        </p>
+      )}
+      {task.reason && <p>{task.reason}</p>}
+      {task.basis?.map((item, index) => (
+        <p className="text-muted-foreground" key={index}>
+          {item}
+        </p>
+      ))}
+      <TaskHistory changes={task.changes || []} current={task.decision_revision} />
+    </details>
+  )
+}
+
+export function TaskDetails({ task, expanded }: TaskInfoProps) {
+  const attention = task.status === 'review' || task.status === 'manual'
+  const summary = taskAccount(task)
+
+  return (
+    <div className="col-span-full space-y-2 rounded-lg bg-muted/50 p-3" hidden={!expanded}>
+      {task.owner && (
+        <p className="text-muted-foreground">负责人 · {task.owner === '业务 Agent' ? '运营助手' : task.owner}</p>
+      )}
+      {!!task.window?.length && <p className="text-muted-foreground">工作时段 · {task.window.join(' – ')}</p>}
+      {!attention && summary && <p className="text-muted-foreground">{summary}</p>}
+      {task.expected_output && <p>预期结果 · {task.expected_output}</p>}
+      {!attention && task.instruction && <p>{task.instruction}</p>}
+      {!needsReview.has(task.status) && !attention && task.detail && (
+        <p className="whitespace-pre-wrap">{task.detail}</p>
+      )}
+      <Outcome task={task} />
+      <TaskBasis task={task} />
       {task.status === 'completed' && (
-        <Button onClick={() => host.navigate(scopePath('/operator?view=experience&feedback=topic', task))} variant="link">
+        <Button
+          onClick={() => host.navigate(scopePath('/operator?view=experience&feedback=topic', task))}
+          size="inline"
+          variant="link"
+        >
           记录本主题的运营反馈
         </Button>
       )}
-      {task.status === 'ready' || waiting ? (
-        <TaskControls onChange={onChange} task={task} />
-      ) : (
-        <>
-          {task.instruction && <p>{task.instruction}</p>}
-          <UndoAdjustment key={task.revision} onChange={onChange} task={task} />
-        </>
-      )}
+    </div>
+  )
+}
+
+export function TaskRow({ task, onChange, disabled }: TaskProps & { disabled?: boolean }) {
+  const waiting = task.status === 'review'
+  const manual = task.status === 'manual'
+  const issue = needsReview.has(task.status)
+  const [expanded, setExpanded] = useState(false)
+  const showActions = task.status === 'ready' || waiting
+  const done = task.status === 'completed' || task.status === 'handled'
+  const group = groups[groupFor(task.status)]
+
+  return (
+    <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-3 text-sm [overflow-wrap:anywhere] @[36rem]:grid-cols-[auto_minmax(0,1fr)_auto]">
+      <span
+        className={
+          'grid size-9 place-items-center rounded-lg bg-current/10 ' + (done ? 'text-(--ui-green)' : group.tone)
+        }
+      >
+        <Codicon name={done ? 'check' : group.icon} size={18} />
+      </span>
+      <TaskInfo expanded={expanded} task={task} />
+      <div className="col-span-full flex min-w-0 flex-wrap items-center gap-2 @[22rem]:pl-12 @[36rem]:col-span-1 @[36rem]:justify-end @[36rem]:pl-0 has-[fieldset_button[aria-expanded=true]]:col-span-full">
+        {issue && (
+          <Button
+            aria-label="核对该主题的执行记录"
+            onClick={() => host.navigate(recentRunsLink(task))}
+            size="sm"
+            variant="outline"
+          >
+            查看记录
+          </Button>
+        )}
+        {manual && (
+          <fieldset disabled={disabled}>
+            <Button onClick={() => void onChange(task, 'finish')} size="sm">
+              标为已处理
+            </Button>
+          </fieldset>
+        )}
+        {!showActions && task.can_undo && (
+          <fieldset disabled={disabled}>
+            <UndoAdjustment key={task.revision} onChange={onChange} task={task} />
+          </fieldset>
+        )}
+        {showActions && (
+          <fieldset className="min-w-0 has-[button[aria-expanded=true]]:grow" disabled={disabled}>
+            <TaskControls onChange={onChange} task={task} />
+          </fieldset>
+        )}
+        <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)} size="sm" variant="ghost">
+          {expanded ? '收起' : '详情'}
+          <Codicon name={expanded ? 'chevron-up' : 'chevron-down'} />
+        </Button>
+      </div>
+      <TaskDetails expanded={expanded} task={task} />
     </article>
   )
 }
 
-export function TaskList({ tasks, onChange }: { tasks: PlanTask[]; onChange: TaskProps['onChange'] }) {
-  const pending = tasks.filter(t => t.status === 'review')
-  const running = tasks.filter(t => t.status === 'running')
-  const open = tasks.filter(t => t.status === 'ready' || t.status === 'manual')
-  const issues = tasks.filter(t => needsReview.has(t.status))
-  const closed = tasks.filter(t => !needsReview.has(t.status) && !['running', 'ready', 'review', 'manual'].includes(t.status))
-  const row = (task: PlanTask) => <TaskRow key={task.id} onChange={onChange} task={task} />
+interface ListProps {
+  tasks: PlanTask[]
+  onChange: TaskProps['onChange']
+  disabled?: boolean
+  overview?: boolean
+  history?: boolean
+}
+
+interface AgendaSummaryProps {
+  groupsByStatus: Record<Group, PlanTask[]>
+  filter: Group | 'all'
+  select: (value: Group | 'all') => void
+  complete: number
+  history?: boolean
+  total: number
+}
+
+function AgendaSummary({ groupsByStatus, filter, select, complete, total, history }: AgendaSummaryProps) {
+  const attention = groupsByStatus.decision.length
+  const active = groupsByStatus.running.length + groupsByStatus.ready.length
+  const headline = history ? '当日任务' : attention ? `${attention} 项需要你处理` : active || groupsByStatus.issue.length ? '暂无需要你确认的任务' : '任务已结束'
+  const filters = (Object.keys(groups) as Group[]).filter(k => k !== 'closed' && groupsByStatus[k].length > 0)
 
   return (
-    <>
-      {!!pending.length && (
-        <section>
-          <h2 className="font-medium">等我决定 · {pending.length}</h2>
-          {pending.map(row)}
-        </section>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-4 rounded-xl bg-linear-to-r from-primary/[0.085] to-primary/[0.025] px-5 py-4">
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-lg font-semibold">{headline}</p>
+          <p className="text-xs text-(--ui-text-secondary)">
+            共 {total} 项，已完成 {complete} 项
+          </p>
+        </div>
+      </div>
+      {filters.length > 0 && (
+        <div aria-label="筛选任务" className="flex flex-wrap items-center gap-1" role="group">
+          <Button
+            aria-pressed={filter === 'all'}
+            onClick={() => select('all')}
+            size="sm"
+            variant={filter === 'all' ? 'secondary' : 'ghost'}
+          >
+            全部任务
+          </Button>
+          {filters.map(key => (
+            <Button
+              aria-label={groups[key].title + ' ' + groupsByStatus[key].length + ' 项'}
+              aria-pressed={filter === key}
+              key={key}
+              onClick={() => select(filter === key ? 'all' : key)}
+              size="sm"
+              variant={filter === key ? 'secondary' : 'ghost'}
+            >
+              {groups[key].title}
+              <span className={'font-semibold tabular-nums ' + groups[key].tone}>{groupsByStatus[key].length}</span>
+            </Button>
+          ))}
+        </div>
       )}
-      {!!issues.length && (
-        <section>
-          <h2 className="font-medium">需要核对 · {issues.length}</h2>
-          <p className="text-sm text-muted-foreground">先查看原记录和平台结果，确认没有提交后再决定是否重试。</p>
-          {issues.map(row)}
-        </section>
+    </div>
+  )
+}
+
+export function TaskList({ tasks, onChange, disabled, overview, history }: ListProps) {
+  const [selected, select] = useState<Group | 'all'>('all')
+  const byGroup: Record<Group, PlanTask[]> = { decision: [], issue: [], running: [], ready: [], closed: [] }
+
+  for (const task of tasks) {
+    byGroup[groupFor(task.status)].push(task)
+  }
+
+  const filter = selected !== 'all' && byGroup[selected].length ? selected : 'all'
+  const complete = tasks.filter(t => t.status === 'completed').length
+  const row = (task: PlanTask) => <TaskRow disabled={disabled} key={task.id} onChange={onChange} task={task} />
+  const keys = Object.keys(groups) as Group[]
+
+  return (
+    <div>
+      {overview && Boolean(tasks.length) && (
+        <AgendaSummary complete={complete}
+          filter={filter}
+          groupsByStatus={byGroup}
+          history={history}
+          select={select}
+          total={tasks.length}
+        />
       )}
-      {!!running.length && (
-        <section>
-          <h2 className="font-medium">正在进行 · {running.length}</h2>
-          {running.map(row)}
-        </section>
-      )}
-      {!!open.length && (
-        <section>
-          <h2 className="font-medium">接下来与跟进 · {open.length}</h2>
-          {open.map(row)}
-        </section>
-      )}
-      {!!closed.length && (
-        <details>
-          <summary className="cursor-pointer">其他执行记录 · {closed.length}</summary>
-          {closed.map(row)}
-        </details>
-      )}
-    </>
+      {keys.map(key => {
+        const list = byGroup[key]
+
+        if (!list.length) {
+          return null
+        }
+
+        const title = groups[key].title + ' · ' + list.length
+
+        if (key === 'closed') {
+          return (
+            <details className="pt-3 text-sm" hidden={filter !== 'all'} key={key}>
+              <summary className="cursor-pointer text-muted-foreground">{title}</summary>
+              <div className="divide-y divide-(--ui-stroke-tertiary)">{list.map(row)}</div>
+            </details>
+          )
+        }
+
+        return (
+          <section
+            className="border-b border-(--ui-stroke-tertiary)"
+            hidden={filter !== 'all' && filter !== key}
+            key={key}
+          >
+            <h2 className={overview ? 'sr-only' : 'flex items-center gap-2 text-sm font-semibold'}>
+              <Codicon className={groups[key].tone} name={groups[key].icon} />
+              {title}
+            </h2>
+            <div className="divide-y divide-(--ui-stroke-tertiary)">{list.map(row)}</div>
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
 export function PlanCard({ plan }: { plan: BusinessCard }) {
   const topic = plan.tasks[0]?.topic_id || plan.topic_id
 
-  if (!topic) {return null}
+  if (!topic) {
+    return null
+  }
+
   const waiting = plan.tasks.filter(t => t.status === 'review')
 
   const focus = waiting.length
@@ -452,8 +740,9 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
 
   for (const task of plan.tasks) {
     for (const m of task.manuscripts ?? []) {
-      if (m.tab === 'drafts')
-        {drafts.set(scopePath('/content?tab=drafts&record=' + encodeURIComponent(m.id), task), m.title)}
+      if (m.tab === 'drafts') {
+        drafts.set(scopePath('/content?tab=drafts&record=' + encodeURIComponent(m.id), task), m.title)
+      }
     }
   }
 
@@ -512,11 +801,13 @@ export function PlanCard({ plan }: { plan: BusinessCard }) {
 }
 
 export function PendingMessages({ plan }: { plan: BusinessCard }) {
-  if (!plan.followups?.length) {return null}
+  if (!plan.followups?.length) {
+    return null
+  }
 
   return (
-    <section className="space-y-2">
-      <h2 className="font-medium">待确认与跟进 · {plan.followups.length}</h2>
+    <details className="space-y-2">
+      <summary className="cursor-pointer font-medium text-primary">待跟进消息 · {plan.followups.length}</summary>
       {plan.followups.map(row => (
         <div className="flex flex-wrap items-center gap-2" key={row.id}>
           <span>
@@ -532,6 +823,25 @@ export function PendingMessages({ plan }: { plan: BusinessCard }) {
           </Button>
         </div>
       ))}
-    </section>
+    </details>
   )
+}
+
+function TaskMeta({ task }: { task: PlanTask }) {
+  const metadata = [task.topic, task.platform].filter(Boolean)
+  const waiting = task.status === 'review'
+
+  return (
+    <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+      <span>{metadata.join(' · ')}</span>
+      {task.publish_at && <span>排期 {formatTimestampMinute(task.publish_at)}</span>}
+      {waiting && task.deadline && (
+        <span className="text-(--ui-orange)">{formatTimestampMinute(task.deadline)} 前确认</span>
+      )}
+    </p>
+  )
+}
+
+function taskDescription(detail:string,expanded:boolean) {
+  return expanded ? detail : reason(detail) || '查看详情了解原因'
 }

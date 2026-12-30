@@ -14,7 +14,7 @@ import {
 } from '@hermes/plugin-sdk'
 import { createRoot } from 'react-dom/client'
 
-import { AccountsPage } from './accounts'
+import { AccountsRoute } from './accounts'
 import { analysisSamplesZh } from './analysis-samples-zh'
 import { AssistantCards } from './assistant-cards'
 import { AssistantHome } from './assistant-home'
@@ -62,6 +62,18 @@ export default {
       title: '运营助手',
       data: { path: '/assistant-home' },
       render: () => <AssistantHome ctx={ctx} />
+    })
+    ctx.register({
+      id: 'assistant-chat',
+      area: ROUTES_AREA,
+      title: 'AI 助手',
+      data: { path: '/operations/assistant' },
+      render: () => <AssistantHome chat ctx={ctx} />
+    })
+    ctx.register({
+      id: 'assistant-nav',
+      area: SIDEBAR_NAV_AREA,
+      data: { path: '/operations/assistant', label: 'AI 助手', codicon: 'comment' } satisfies SidebarNavContribution
     })
     ctx.register({
       id: 'preferences',
@@ -118,7 +130,7 @@ export default {
     ctx.register({
       id: 'overview',
       area: ROUTES_AREA,
-      title: '运营总览',
+      title: '首页',
       data: { path: '/overview' },
       render: () => <OverviewPage ctx={ctx} />
     })
@@ -160,14 +172,16 @@ export default {
       data: {
         home: '/assistant-home',
         homeOnLaunch: true,
-        hide: ['upcoming', 'activity', 'artifacts', 'operations:creation-nav', 'operations:token-usage-nav'],
+        hide: ['upcoming', 'activity', 'artifacts', 'operations:creation-nav'],
         order: [
+          'operations:overview-nav',
           'operations:operator-nav',
           'operations:content-nav',
           'operations:interactions-nav',
           'operations:analysis-nav',
           'operations:materials-nav',
-          'operations:overview-nav',
+          'operations:assistant-nav',
+          'operations:studio-nav',
           'cron',
           'kanban:nav',
           'new-session',
@@ -179,10 +193,10 @@ export default {
         ],
         sessionListLabel: '会话历史与项目',
         footer: ['operations:accounts-nav', 'operations:settings-nav'],
-        more: [],
+        more: ['cron', 'operations:token-usage-nav', 'kanban:nav', 'new-session', 'capabilities', 'operations:debug-nav'],
         labels: {
           cron: '任务与执行记录',
-          'operations:overview-nav': '运营总览',
+          'operations:overview-nav': '首页',
           'new-session': '新建通用会话',
           capabilities: '扩展工具'
         }
@@ -227,14 +241,14 @@ export default {
       area: ROUTES_AREA,
       title: '运营平台',
       data: { path: '/accounts' },
-      render: () => <WorkspacePage ctx={ctx}>{scoped => <AccountsPage ctx={scoped} />}</WorkspacePage>
+      render: () => <WorkspacePage ctx={ctx}>{scoped => <AccountsRoute ctx={scoped} />}</WorkspacePage>
     })
     ctx.register({
       id: 'accounts-nav',
       area: SIDEBAR_NAV_AREA,
       data: {
         path: '/accounts',
-        label: '运营平台',
+        label: '平台账号',
         codicon: 'account',
         activity: $loginActivity
       } satisfies SidebarNavContribution

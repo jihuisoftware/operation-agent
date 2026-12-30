@@ -1,4 +1,5 @@
-import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { Button, Codicon, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
+import { useSearchParams } from 'react-router'
 
 import { AccountCalendar } from './account-calendar'
 import { AndroidUsb } from './android-usb'
@@ -7,6 +8,22 @@ import { weiboOrigin } from './manual-platforms'
 import { PlatformLoginsPanel } from './platform-logins'
 import { SearchCatalog } from './search-lesson-versions'
 import { $workspaces, ownerKey } from './workspace-state'
+
+export function AccountsRoute({ctx}: {ctx: PluginContext}) {
+  const [params,setParams] = useSearchParams()
+  const owner = useValue(host.state.requestOwner)
+  const selected = useValue($workspaces)[ownerKey(owner)]?.selected
+  if (params.get('view') !== 'schedule') {return <AccountsPage ctx={ctx}/>}
+  const back = () => setParams(previous => {
+    const next = new URLSearchParams(previous)
+    next.delete('view')
+    return next
+  })
+  return <main className="mx-auto max-w-3xl space-y-4 p-5 text-sm">
+    <Button onClick={back} variant="ghost"><Codicon name="chevron-left" />运营平台</Button>
+    <AccountCalendar ctx={ctx} key={JSON.stringify([owner,selected])}/>
+  </main>
+}
 
 export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const owner = useValue(host.state.requestOwner)
@@ -21,9 +38,9 @@ export function AccountsPage({ ctx }: { ctx: PluginContext }) {
   const platformOwner = account && business ? { ...owner, account_id: account, business_id: business } : null
 
   return (
-    <section aria-label="账号登录" className="h-full overflow-auto p-5 text-sm">
+    <section aria-label="账号登录" className="mx-auto h-full w-full max-w-5xl overflow-auto p-5 text-sm">
       <header className="mb-5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-xl font-semibold">运营平台</h1>
           {platformOwner && (
             <div className="flex flex-wrap gap-2">

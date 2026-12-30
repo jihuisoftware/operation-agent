@@ -35,12 +35,12 @@ export function PlanReadiness({ rows, navigate = host.navigate }: { rows: Record
             .filter(([, row]) => row.ready && row.waiting_upstream)
             .map(([key]) => (
               <Badge key={key} variant="muted">
-                {moduleLabels[key]} · 等待上游产出
+                {moduleLabels[key]} · 等前一步完成
               </Badge>
             ))}
         </div>
         <p className="text-xs text-muted-foreground">
-          各步骤依次执行，等待上游资料时会记录原因；网页动作还需执行器在线。
+          网页任务需要桌面端在线。
         </p>
       </div>
       <div className="space-y-2">
@@ -60,7 +60,7 @@ export function PlanReadiness({ rows, navigate = host.navigate }: { rows: Record
               </Button>}
             </div>
           ))}
-        <p className="text-xs text-muted-foreground">补齐后按下次排期执行，也可手动执行；补资料本身不会发布或发送。</p>
+        <p className="text-xs text-muted-foreground">补齐后可手动执行，或等下次排期。</p>
       </div>
     </section>
   )

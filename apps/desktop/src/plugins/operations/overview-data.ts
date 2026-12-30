@@ -1,12 +1,14 @@
 import { type CronBlueprintOwner, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import type { ActivityDay } from './activity-trend'
 import type { PlanTime } from './blueprint-types'
 import { $loginStatusRevision, type PlatformLogin } from './login-state'
 import type { PauseOrigin } from './pause-details'
 import type { StageRun } from './types'
 
 export interface OverviewData {
+  trend?: ActivityDay[]
   supports_model_usage?: boolean
   model_activity?: { roles: Record<string, number>; followups: number; exempt: number }
   scope?: { business_id: string; topic_id: string } | null

@@ -1,7 +1,6 @@
-import { Button, Codicon, type PluginContext, useI18n } from '@hermes/plugin-sdk'
+import { Button, Checkbox, Codicon, Input, type PluginContext, Textarea, useI18n } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
-import { BusinessByline } from './assistant-avatar'
 import { BusinessDirection, type Strategy } from './business-direction'
 import type { PlanView } from './daily-work'
 import { type Experience, ExperienceEntry } from './experience-entry'
@@ -9,10 +8,15 @@ import { type Direction, Objectives } from './objectives'
 import { type BusinessCard, PendingMessages, TaskList } from './operator-tasks'
 import { PlanningLimits, type TopicLimits } from './planning-limits'
 import { type Candidate, PlatformCandidates, usePlatformText } from './platform-candidates'
-import { Problem } from './simple-problem'
+import { Problem, readableError } from './simple-problem'
 import { type TrialDraft, TrialRecord } from './trial-record'
 import { type WeeklyDecision, WeeklySummary } from './weekly-decisions'
-import { type ClosedReview, MeasurementHistory, type MeasurementReview, WeeklyMeasurements } from './weekly-measurements'
+import {
+  type ClosedReview,
+  MeasurementHistory,
+  type MeasurementReview,
+  WeeklyMeasurements
+} from './weekly-measurements'
 interface Overview extends BusinessCard {
   measurement_reviews?: MeasurementReview[]
   measurement_history?: ClosedReview[]
@@ -40,9 +44,10 @@ interface DateControlProps {
 interface PlanToolbarProps extends DateControlProps {
   tab: PlanView
   refresh: () => void
+  plan?: Overview
 }
 
-function PlanToolbar({ busy, day, selectDate, tab, refresh }: PlanToolbarProps) {
+function PlanToolbar({ busy, day, selectDate, tab, refresh, plan }: PlanToolbarProps) {
   const research = usePlatformText()
   const { t } = useI18n()
 
@@ -65,18 +70,44 @@ function PlanToolbar({ busy, day, selectDate, tab, refresh }: PlanToolbarProps) 
       )}
     </header>
   ) : (
-    <header>
-      <label>
-        查看运营日期 <input disabled={busy} onChange={e => selectDate(e.target.value)} type="date" value={day} />
-      </label>
-      {day && (
-        <Button disabled={busy} onClick={() => selectDate('')} variant="link">
-          返回今天
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <h2 className="flex items-center gap-2 text-sm font-medium text-(--ui-text-secondary)">
+        <Codicon name={tab === 'plan' ? 'organization' : 'bulb'} />
+        {tab === 'plan'
+          ? day
+            ? '历史记录 · 只读'
+            : '本业务的全部主题'
+          : tab === 'reports'
+            ? '每周复盘'
+            : tab === 'options'
+              ? '本业务的全部主题'
+              : '我的运营经验'}
+      </h2>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        {day && (
+          <Button disabled={busy} onClick={() => selectDate('')} size="sm" variant="link">
+            返回今天
+          </Button>
+        )}
+        <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-muted/60 px-3 py-1.5 text-xs font-medium focus-within:ring-2 focus-within:ring-primary">
+          <Codicon name="calendar" />
+          {day || plan?.day || '选择日期'}
+          <Codicon name="chevron-down" />
+          <input
+            aria-label="查看运营日期"
+            className="absolute inset-0 size-full cursor-pointer opacity-0"
+            disabled={busy}
+            onChange={e => selectDate(e.target.value)}
+            onClick={e => e.currentTarget.showPicker?.()}
+            type="date"
+            value={day || plan?.day || ''}
+          />
+        </label>
+        <Button onClick={refresh} size="sm" variant="ghost">
+          <Codicon name="refresh" />
+          刷新
         </Button>
-      )}
-      <Button onClick={refresh} variant="link">
-        刷新
-      </Button>
+      </div>
     </header>
   )
 }
@@ -117,14 +148,60 @@ function PlatformDrafts({ busy, day, selectDate, drafts, readOnly, change }: Pla
   )
 }
 
+function BrowseControl({
+  enabled,
+  readOnly,
+  toggle
+}: {
+  enabled: boolean
+  readOnly: boolean
+  toggle: () => Promise<void>
+}) {
+  return (
+    <details className="space-y-3 text-sm">
+      <summary className="cursor-pointer text-muted-foreground">额外采集 · {enabled ? '已开启' : '已关闭'}</summary>
+      <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
+        <Checkbox checked={enabled} disabled={readOnly} onCheckedChange={() => void toggle()} />
+        允许助手主动浏览公开内容，占用采集额度
+      </label>
+    </details>
+  )
+}
+
+function formState(feedback: boolean, data?: Overview) {
+  return { open: feedback || data?.experiences.length === 0, key: feedback ? 'feedback' : 'new' }
+}
+
+function NoTasks({ plan, day, setup }: { plan: Overview; day: string; setup?: () => void }) {
+  if (plan.tasks.length) {
+    return null
+  }
+
+  const scheduled = !day && plan.active
+
+  return (
+    <div className="grid justify-items-center gap-2 rounded-xl bg-muted/40 px-4 py-10 text-center">
+      <Codicon className="text-primary" name="calendar" size={26} />
+      <p className="font-medium">{scheduled ? '今天还没有任务' : '当天没有任务记录。'}</p>
+      {scheduled && setup && (
+        <Button onClick={setup} variant="outline">
+          查看计划设置
+        </Button>
+      )}
+    </div>
+  )
+}
+
 export function OperatorPage({
   ctx,
   tab = 'plan',
+  onSetup,
   topicFeedback = false,
   record
 }: {
   ctx: PluginContext
   tab?: PlanView
+  onSetup?: () => void
   topicFeedback?: boolean
   record?: string | null
 }) {
@@ -291,22 +368,50 @@ export function OperatorPage({
     }
   }
 
-  const readOnly = !data?.active || busy || Boolean(day || loadError)
+  const readOnly = isReadOnly(data, busy, day, loadError)
+  const experienceForm = formState(topicFeedback, data)
 
   return (
-    <main className="space-y-5 p-5">
-      <PlanToolbar busy={busy} day={day} refresh={() => setRevision(n => n + 1)} selectDate={selectDate} tab={tab} />
+    <main className="@container min-w-0 space-y-4 p-5 text-sm">
+      {tab !== 'options' && (
+        <PlanToolbar
+          busy={busy}
+          day={day}
+          plan={data}
+          refresh={() => setRevision(n => n + 1)}
+          selectDate={selectDate}
+          tab={tab}
+        />
+      )}
       {error && <Problem error={error} />}
-      {loadError && <p role="alert">计划读取失败，请刷新后再操作。{loadError}</p>}
+      {loadError && <p role="alert">计划读取失败，请刷新后再操作。{readableError(loadError)}</p>}
       {!data ? (
         !loadError && <p role="status">正在读取运营计划…</p>
       ) : (
         <>
           {!data.active && <p>业务已停止 · 最近停排 {data.stops.reduce((n, r) => n + r.unscheduled, 0)} 篇</p>}
-          <div hidden={tab !== 'plan'}>
-            <details className="space-y-3">
-              <summary className="cursor-pointer text-sm text-muted-foreground">经营目标与每周复盘</summary>
-              {!day && data.objectives && (
+          {tab === 'plan' && (
+            <div className="space-y-5" id="today-tasks">
+              <NoTasks day={day} plan={data} setup={onSetup} />
+              <TaskList
+                disabled={readOnly}
+                history={!!day || !data.active}
+                onChange={(task, action, instruction) =>
+                  change('tasks', task, action, task.topic_id, instruction === undefined ? undefined : { instruction })
+                }
+                overview
+                tasks={data.tasks}
+              />
+
+              <PendingMessages plan={data} />
+            </div>
+          )}
+          {tab === 'options' && (
+            <div className="space-y-4">
+              <h3 className="font-medium">本业务的全部主题</h3>
+              <PlanningLimits day={day} topics={data.planning_limits} />
+              {!day && <BrowseControl enabled={data.browse} readOnly={readOnly} toggle={toggleBrowse} />}
+              {data.objectives && (
                 <Objectives
                   ctx={ctx}
                   disabled={readOnly}
@@ -316,111 +421,131 @@ export function OperatorPage({
                   refresh={() => setRevision(n => n + 1)}
                 />
               )}
-              <MeasurementHistory ctx={ctx} day={day} loadError={loadError} plan={data} refresh={() => setRevision(n => n + 1)} />
-              <BusinessDirection strategy={data.strategy} />
-              <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
-            </details>
-            <WeeklyMeasurements ctx={ctx} day={day} loadError={loadError} plan={data} refresh={() => setRevision(n => n + 1)} />
-            <PlanningLimits day={day} topics={data.planning_limits} />
-            <PendingMessages plan={data} />
-            <fieldset className="space-y-3" disabled={readOnly} id="today-tasks">
-              <legend>{day ? day + ' 运营计划' : '今日计划'}</legend>
-              <BusinessByline businessId={data.business_id} ctx={ctx} />
-              <label>
-                <input checked={data.browse} onChange={() => void toggleBrowse()} type="checkbox" />{' '}
-                随便逛逛（使用已有采集额度）
-              </label>
-              {!data.tasks.length && (
-                <p>{day || !data.active ? '当天没有任务记录。' : '调度器将在运营时段生成可执行任务。'}</p>
-              )}
-              {data.briefing && (
-                <p className="text-sm">
-                  已完成 {data.briefing.finished} 项 · 待决定 {data.briefing.waiting} 项 · 需跟进 {data.briefing.issues}{' '}
-                  项
-                </p>
-              )}
-              <TaskList
-                onChange={(task, action, instruction) =>
-                  change('tasks', task, action, task.topic_id, instruction === undefined ? undefined : { instruction })
-                }
-                tasks={data.tasks}
+            </div>
+          )}
+          {tab === 'reports' && (
+            <div className="space-y-4">
+              <WeeklyMeasurements
+                ctx={ctx}
+                day={day}
+                loadError={loadError}
+                plan={data}
+                refresh={() => setRevision(n => n + 1)}
               />
-              {data.reports.map(report => (
-                <details key={report.id + report.created}>
-                  <summary>运营日结 · {new Date(report.created).toLocaleTimeString('zh-CN')}</summary>
-                  <p className="whitespace-pre-wrap">{report.summary}</p>
+              <details className="space-y-3 border-t border-(--ui-stroke-tertiary) pt-4">
+                <summary className="cursor-pointer text-sm text-muted-foreground">经营目标与每周复盘</summary>
+                <MeasurementHistory
+                  ctx={ctx}
+                  day={day}
+                  loadError={loadError}
+                  plan={data}
+                  refresh={() => setRevision(n => n + 1)}
+                />
+                <BusinessDirection strategy={data.strategy} />
+                <WeeklySummary ctx={ctx} data={data} readOnly={readOnly} refresh={() => setRevision(n => n + 1)} />
+              </details>
+            </div>
+          )}
+          {tab === 'experience' && (
+            <fieldset className="min-w-0 space-y-4" disabled={readOnly}>
+              <legend className="sr-only" id="business-experiences">
+                我的偏好与运营经验
+              </legend>
+              {topicFeedback && <p className="text-sm text-muted-foreground">记下读者的反馈，供下次选题和写稿参考。</p>}
+              {!!data.gaps?.length && (
+                <details>
+                  <summary>待研究的问题 · {data.gaps.length}</summary>
+                  {data.gaps.map(row => (
+                    <p key={row.id}>
+                      {row.day} · {row.category} · {row.question}
+                    </p>
+                  ))}
                 </details>
+              )}
+              {!day && (
+                <details
+                  className="space-y-3 rounded-lg bg-muted/40 p-4"
+                  key={experienceForm.key}
+                  open={experienceForm.open}
+                >
+                  <summary className="cursor-pointer font-medium text-primary">记录一条经验</summary>
+                  <div className="grid items-end gap-3 @lg:grid-cols-2">
+                    <label className="grid gap-1.5">
+                      类别
+                      <select
+                        className="rounded border bg-background p-2"
+                        onChange={e => setCategory(e.target.value)}
+                        value={category}
+                      >
+                        {['长期偏好', '行业知识', '受众反馈', '内容实验', '视觉风格', '平台特点'].map(value => (
+                          <option key={value}>{value}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1.5">
+                      有效至（可选）
+                      <Input onChange={e => setValidUntil(e.target.value)} type="date" value={validUntil} />
+                    </label>
+                  </div>
+                  <label className="grid gap-1.5">
+                    经验或已核实的答复
+                    <Textarea
+                      maxLength={800}
+                      onChange={e => setStatement(e.target.value)}
+                      placeholder="什么做法有效？下次想试试什么？"
+                      rows={2}
+                      value={statement}
+                    />
+                  </label>
+                  <label className="grid gap-1.5">
+                    允许自动回答的原问题（可选）
+                    <Input maxLength={200} onChange={e => setQuestion(e.target.value)} value={question} />
+                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2">
+                      <Checkbox checked={topicOnly} onCheckedChange={v => setTopicOnly(v === true)} />
+                      仅用于当前主题
+                    </label>
+                    <Button disabled={!statement.trim()} onClick={() => void add()}>
+                      {question.trim() ? '确认并授权此问答' : '保存业务经验'}
+                    </Button>
+                  </div>
+                </details>
+              )}
+              {!data.experiences.length && <p className="text-muted-foreground">还没有运营经验</p>}
+              {data.experiences.map(row => (
+                <ExperienceEntry
+                  change={(action, fields) => change('experiences', row, action, undefined, fields)}
+                  ctx={ctx}
+                  key={row.id + ':' + row.revision}
+                  row={row}
+                />
               ))}
             </fieldset>
-          </div>
-          <fieldset className="space-y-3" disabled={readOnly} hidden={tab !== 'experience'}>
-            <legend id="business-experiences">我的偏好与运营经验</legend>
-            {topicFeedback && (
-              <p className="text-sm text-muted-foreground">记录读者的实际反应和下次想调整的做法。保存后可供后续选题和写稿参考。</p>
-            )}
-            {!!data.gaps?.length && (
-              <details>
-                <summary>待研究的问题 · {data.gaps.length}</summary>
-                {data.gaps.map(row => (
-                  <p key={row.id}>
-                    {row.day} · {row.category} · {row.question}
-                  </p>
-                ))}
-              </details>
-            )}
-            <label>
-              类别{' '}
-              <select onChange={e => setCategory(e.target.value)} value={category}>
-                {['长期偏好', '行业知识', '受众反馈', '内容实验', '视觉风格', '平台特点'].map(value => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              经验或已核实的答复{' '}
-              <input maxLength={800} onChange={e => setStatement(e.target.value)} value={statement} />
-            </label>
-            <label>
-              允许自动回答的原问题（可选）{' '}
-              <input maxLength={200} onChange={e => setQuestion(e.target.value)} value={question} />
-            </label>
-            <label>
-              有效至（可选） <input onChange={e => setValidUntil(e.target.value)} type="date" value={validUntil} />
-            </label>
-            <label>
-              <input checked={topicOnly} onChange={e => setTopicOnly(e.target.checked)} type="checkbox" />{' '}
-              仅用于当前主题
-            </label>
-            <Button disabled={!statement.trim()} onClick={() => void add()}>
-              {question.trim() ? '确认并授权此问答' : '保存业务经验'}
-            </Button>
-            {!data.experiences.length && <p>完成资料研读或指标复盘后，经验将出现在这里。</p>}
-            {data.experiences.map(row => (
-              <ExperienceEntry
-                change={(action, fields) => change('experiences', row, action, undefined, fields)}
-                ctx={ctx}
-                key={row.id + ':' + row.revision}
-                row={row}
+          )}
+          {tab === 'platforms' && (
+            <section aria-label={research('title')} className="min-w-0 space-y-6">
+              <PlatformCandidates
+                candidates={data.candidates}
+                change={(row, action) => change('platforms', row, action)}
+                disabled={readOnly}
               />
-            ))}
-          </fieldset>
-          <section aria-label={research('title')} className="min-w-0 space-y-6" hidden={tab !== 'platforms'}>
-            <PlatformCandidates
-              candidates={data.candidates}
-              change={(row, action) => change('platforms', row, action)}
-              disabled={readOnly}
-            />
-            <PlatformDrafts
-              busy={busy}
-              change={(row, action, fields) => change('trials', row, action, row.topic_id, fields)}
-              day={day}
-              drafts={data.drafts}
-              readOnly={readOnly}
-              selectDate={selectDate}
-            />
-          </section>
+              <PlatformDrafts
+                busy={busy}
+                change={(row, action, fields) => change('trials', row, action, row.topic_id, fields)}
+                day={day}
+                drafts={data.drafts}
+                readOnly={readOnly}
+                selectDate={selectDate}
+              />
+            </section>
+          )}
         </>
       )}
     </main>
   )
+}
+
+function isReadOnly(data: Overview | undefined, busy: boolean, day: string, loadError: string) {
+  return !data?.active || busy || Boolean(day || loadError)
 }

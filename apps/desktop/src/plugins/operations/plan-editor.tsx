@@ -1,5 +1,7 @@
 import {
+  Badge,
   Button,
+  Codicon,
   type CronBlueprintOwner,
   host,
   type PluginContext,
@@ -10,22 +12,23 @@ import {
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import type { BlueprintCatalog } from './blueprint-types'
 import { BudgetFields, ScheduleFields } from './blueprint-fields'
+import type { BlueprintCatalog } from './blueprint-types'
 import { timezoneChoices } from './configuration-presets'
-import { OperationFields, PlanForm } from './plan-form'
-import { Problem } from './simple-problem'
-import { SimplePlan } from './simple-plan'
+import { OperationFields, PlanForm, TopicField } from './plan-form'
 import { PlanReadiness } from './plan-readiness'
 import { PlanSave } from './plan-save'
+import { PlanSection } from './plan-section'
 import { ReviewPolicySettings } from './review-policy'
+import { SimplePlan } from './simple-plan'
+import { Problem } from './simple-problem'
 import type { Policy } from './types'
 import { useOwnerContext } from './use-owner-context'
-import { Experience } from './web-automation/report'
-import { WritingTrial } from './writing-trial'
 import { usePlanEditor } from './use-plan-editor'
+import { Experience } from './web-automation/report'
 import { currentWorkspaceLink, guardWorkspaceChange, workspaceLink } from './workspace-navigation'
-import { chooseScope, type OperationScope,scopePath } from './workspace-state'
+import { chooseScope, type OperationScope, scopePath } from './workspace-state'
+import { WritingTrial } from './writing-trial'
 
 interface Props {
   ctx: PluginContext
@@ -67,7 +70,7 @@ function ScheduleSummary({ policy, label }: { policy: Policy; label: string }) {
   }
 
   return parts.length ? (
-    <p className="text-muted-foreground">
+    <p className="text-xs text-muted-foreground">
       {label} · {parts.join('，')}
     </p>
   ) : null
@@ -86,6 +89,7 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
       if (scope) {
         chooseScope(owner, scope, false)
       }
+
       host.navigate(path)
     })
 
@@ -111,13 +115,14 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
     >
       <div className="space-y-5">
         <PlanMode
-          onPending={setPending}
-          simple={simple}
-          policy={policy}
-          change={change}
           busy={editor.busy}
+          catalog={catalog}
+          change={change}
+          onPending={setPending}
+          policy={policy}
+          saved={catalog.policy}
+          simple={simple}
           toggle={() => {
-            setPending(false)
             setMode(simple ? 'expert' : 'simple')
             setTab('content')
           }}
@@ -131,59 +136,47 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
               </TabsList>
               <TabsContent forceMount hidden={tab !== 'content'} value="content">
                 <fieldset className="min-w-0 space-y-5" disabled={editor.busy}>
-                  <PlanForm catalog={catalog} change={change} navigate={navigate} policy={policy} />
+                  <PlanForm catalog={catalog} change={change} hideTopic navigate={navigate} policy={policy} />
                 </fieldset>
               </TabsContent>
               <TabsContent className="space-y-5" forceMount hidden={tab !== 'operations'} value="operations">
-                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                  <legend className="font-medium">工作方式与权限</legend>
-                  <OperationFields change={change} policy={policy} />
-                  <Experience api={(path,body)=>ctx.rest(scope?scopePath(path,scope):path,{owner,method:body?'POST':'GET',body})}/>
-                </fieldset>
-                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                  <legend className="font-medium">时间与数量</legend>
-                  <ScheduleSummary
-                    label={first ? '新计划预览' : editor.canSaveSettings ? '修改预览' : '已保存设置'}
-                    policy={policy}
-                  />
-                  <ScheduleFields onChange={change} policy={policy} />
-                </fieldset>
-                <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
-                  <legend className="font-medium">每日额度</legend>
-                  <BudgetFields onChange={change} policy={policy} />
-                </fieldset>
-                {policy.manual_confirmation && (
-                  <p>半自动运营期间，稿件和评论需要人工确认。下面的审核策略仅在取消此限制后生效。</p>
-                )}
-                <ReviewPolicySettings ctx={ctx} onDirty={editor.reviewChanged} />
+                <DailyOptions ctx={ctx} editor={editor} first={first} owner={owner} policy={policy} scope={scope} />
               </TabsContent>
             </Tabs>
           </div>
         )}
-        <SetupHints simple={simple} policy={policy} change={change} catalog={catalog} navigate={navigate} />
-        <WritingTrial
-          ctx={ctx}
-          navigate={navigate}
-          scope={scope}
-          version={catalog.version}
-          policy={policy}
-          ready={catalog.model_ready}
-        />
+        {(simple || tab === 'content') && (
+          <ModelSummary catalog={catalog} change={change} navigate={navigate} policy={policy} simple={simple} />
+        )}
+        <div hidden={!simple && tab === 'operations'}>
+          <WritingTrial
+            ctx={ctx}
+            navigate={navigate}
+            policy={policy}
+            ready={catalog.model_ready}
+            scope={scope}
+            version={catalog.version}
+          />
+        </div>
         {catalog.draft?.version === catalog.version && (
           <Button onClick={() => change(catalog.draft!.policy)} variant="outline">
             恢复之前保存的配置草稿
           </Button>
         )}
         {preview?.readiness && (
-          <details open={!simple}>
-            <summary className="cursor-pointer text-muted-foreground">查看运行条件</summary>
+          <PlanSection hint={readinessHint(preview.readiness)} icon="check-all" title="运行条件">
             <PlanReadiness navigate={navigate} rows={preview.readiness} />
-          </details>
+          </PlanSection>
         )}
         {preview?.blocking?.length ? <p role="alert">{preview.blocking.join('；')}</p> : null}
-        <section className="space-y-2 border-t pt-4">
-          <DailySummary policy={policy} />
-          <PlanSave {...editor} pending={pending} first={first} />
+        <section className="space-y-3 border-t border-(--ui-stroke-tertiary) pt-4">
+          <PlanSave
+            {...editor}
+            enabled={catalog.policy.enabled}
+            first={first}
+            paused={catalog.policy.paused}
+            pending={pending}
+          />
         </section>
       </div>
       {error && <Problem error={error} navigate={navigate} />}
@@ -193,26 +186,30 @@ function OwnedEditor({ ctx, initialTab, owner, scope }: Props) {
         onClick={() => navigate(scope ? workspaceLink('history', scope) : currentWorkspaceLink('history', owner))}
         variant="link"
       >
-        查看运营台账与临时任务
+        执行记录与临时任务
       </Button>
     </section>
   )
 }
 
-function DailySummary({ policy }: { policy: Policy }) {
-  return (
-    <>
-      <h3 className="font-medium">每日运营</h3>
-      <p className="text-muted-foreground">
-        每日目标 {policy.draft_goal ?? 1} 篇 ·{' '}
-        {policy.work_start && policy.work_end && `${policy.work_start}–${policy.work_end} · `}{' '}
-        {policy.model_tokens == null ? '未单独限制 AI 用量' : '每日最多 ' + policy.model_tokens + ' Token'}
-      </p>
-    </>
-  )
+function readinessHint(rows: Record<string, { selected: boolean; ready: boolean; waiting_upstream?: boolean }>) {
+  const active = Object.values(rows).filter(row => row.selected)
+  const missing = active.filter(row => !row.ready).length
+
+  if (missing) {
+    return missing + ' 项待补充'
+  }
+
+  if (active.some(row => row.waiting_upstream)) {
+    return '等待资料'
+  }
+
+  return active.length ? '已就绪' : '尚未选择任务'
 }
 
 interface PlanModeProps {
+  catalog: BlueprintCatalog
+  saved: Policy
   simple: boolean
   policy: Policy
   change: (value: Policy) => void
@@ -220,16 +217,29 @@ interface PlanModeProps {
   onPending: (pending: boolean) => void
   toggle: () => void
 }
-function PlanMode({ simple, policy, change, busy, toggle, onPending }: PlanModeProps) {
+
+function PlanMode({ catalog, saved, simple, policy, change, busy, toggle, onPending }: PlanModeProps) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-lg font-semibold">运营计划</h2>
-        <Button variant="ghost" onClick={toggle}>
-          {simple ? '切换到专业模式' : '切换到简易模式'}
+        <h2 className="mr-auto flex items-center gap-2 text-lg font-semibold">
+          <Codicon className="text-primary" name="calendar" size={20} />
+          每日计划
+          <Badge variant={saved.enabled && !saved.paused ? 'success' : 'muted'}>
+            {saved.paused ? '已暂停' : saved.enabled ? '已启用' : '未启用'}
+          </Badge>
+        </h2>
+      </div>
+      <fieldset className="min-w-0" disabled={busy}>
+        <TopicField catalog={catalog} change={change} policy={policy} />
+      </fieldset>
+      <SimplePlan busy={busy} change={change} onPending={onPending} policy={policy} />
+      <div className="border-t border-(--ui-stroke-tertiary) pt-3">
+        <Button aria-expanded={!simple} onClick={toggle} variant="outline">
+          <Codicon name="settings-gear" />
+          {simple ? '更多设置' : '收起更多设置'} <Codicon name={simple ? 'chevron-down' : 'chevron-up'} />
         </Button>
       </div>
-      {simple && <SimplePlan onPending={onPending} busy={busy} change={change} policy={policy} />}
     </>
   )
 }
@@ -239,8 +249,26 @@ interface SummaryProps {
   policy: Policy
   navigate: (path: string) => void
 }
-function ModelSummary({ catalog, policy, navigate }: SummaryProps) {
-  if (!catalog.model_hints) return null
+
+function ModelSummary({
+  catalog,
+  policy,
+  navigate,
+  change,
+  simple
+}: SummaryProps & { change: (value: Policy) => void; simple: boolean }) {
+  if (simple) {
+    return catalog.model_ready === false ? (
+      <Button onClick={() => navigate('/settings?tab=providers')} variant="link">
+        连接文字模型
+      </Button>
+    ) : null
+  }
+
+  if (!catalog.model_hints && !policy.modules.content) {
+    return null
+  }
+
   return (
     <details className="space-y-2">
       <summary>启动条件与费用</summary>
@@ -250,47 +278,80 @@ function ModelSummary({ catalog, policy, navigate }: SummaryProps) {
       </p>
       {policy.modules.content && (
         <p>
-          封面评审 · {catalog.model_hints.vision ? '已指定视觉模型' : '请确认模型具备看图能力，无法评审时请人工核对'}
+          封面评审 · {catalog.model_hints?.vision ? '已指定视觉模型' : '请确认模型具备看图能力，无法评审时请人工核对'}
         </p>
       )}
       {policy.modules.content && policy.image_mode !== 'basic' && (
-        <p>图片生成 · {catalog.model_hints.image ? '已指定生图模型' : '未指定独立生图模型，可以选用本地模板'}</p>
+        <p>图片生成 · {catalog.model_hints?.image ? '已指定生图模型' : '未指定独立生图模型，可以选用本地模板'}</p>
       )}
       <p>
         授权素材 {catalog.assets.filter(a => a && !a.revoked).length} 项。配置检查不会调用模型。手动测试连接时可能计费。
       </p>
-      <Button variant="link" onClick={() => navigate('/settings?tab=providers')}>
+      {policy.modules.content && policy.image_mode !== 'basic' && (
+        <Button onClick={() => change({ ...policy, image_mode: 'basic' })} variant="link">
+          选用本地模板
+        </Button>
+      )}
+      <Button onClick={() => navigate('/settings?tab=providers')} variant="link">
         查看模型连接
       </Button>
     </details>
   )
 }
 
-function SetupHints({
-  simple,
-  policy,
-  change,
-  catalog,
-  navigate
-}: SummaryProps & { simple: boolean; change: (value: Policy) => void }) {
-  if (simple)
-    return catalog.model_ready === false ? (
-      <Button variant="link" onClick={() => navigate('/settings?tab=providers')}>
-        连接文字模型
-      </Button>
-    ) : null
+interface DailyOptionsProps extends Props {
+  first: boolean
+  editor: ReturnType<typeof usePlanEditor>
+  policy: Policy
+}
+
+function DailyOptions({ ctx, owner, scope, first, editor, policy }: DailyOptionsProps) {
+  const { change } = editor
+
   return (
     <>
-      {policy.modules.content && (
-        <p className="text-muted-foreground">
-          文字试写只用文字模型。封面检查需要视觉模型。
-          {policy.image_mode === 'basic' ? '当前使用本地模板，不请求新底图。' : '杂志组图需要生图服务。'}
-          <Button variant="link" onClick={() => change({ ...policy, image_mode: 'basic' })}>
-            选用本地模板
-          </Button>
-        </p>
-      )}
-      <ModelSummary catalog={catalog} policy={policy} navigate={navigate} />
+      <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
+        <legend className="sr-only">工作方式与权限</legend>
+        <OperationFields change={change} policy={policy} />
+      </fieldset>
+      <div>
+        <PlanSection
+          hint={[
+            policy.work_start && [policy.work_start, policy.work_end].join(' – '),
+            policy.draft_goal && '每天 ' + policy.draft_goal + ' 篇'
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          icon="clock"
+          title="时区与截止日期"
+        >
+          <ScheduleSummary
+            label={first ? '新计划预览' : editor.canSaveSettings ? '修改预览' : '已保存设置'}
+            policy={policy}
+          />
+          <fieldset className="min-w-0" disabled={editor.busy}>
+            <ScheduleFields hideWindow onChange={change} policy={policy} />
+          </fieldset>
+        </PlanSection>
+        <PlanSection icon="graph" title="每日额度">
+          <fieldset className="min-w-0" disabled={editor.busy}>
+            <BudgetFields onChange={change} policy={policy} />
+          </fieldset>
+        </PlanSection>
+        <PlanSection hint={policy.manual_confirmation ? '逐篇人工确认' : '单独保存'} icon="checklist" title="稿件审核">
+          {policy.manual_confirmation && <p>当前需逐篇人工确认。关闭人工确认后，以下策略才会生效。</p>}
+          <ReviewPolicySettings ctx={ctx} onDirty={editor.reviewChanged} />
+        </PlanSection>
+        <PlanSection icon="history" title="网页操作记录与经验">
+          <fieldset className="min-w-0" disabled={editor.busy}>
+            <Experience
+              api={(path, body) =>
+                ctx.rest(scope ? scopePath(path, scope) : path, { owner, method: body ? 'POST' : 'GET', body })
+              }
+            />
+          </fieldset>
+        </PlanSection>
+      </div>
     </>
   )
 }

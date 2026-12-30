@@ -1,8 +1,10 @@
-import { Button, Input } from '@hermes/plugin-sdk'
+import { Button, Codicon, RowButton } from '@hermes/plugin-sdk'
 import { useState } from 'react'
-import type { Policy } from './types'
+
+import { DailyWindowFields } from './blueprint-fields'
 import { applyMode } from './plan-config'
 import { modeFor, modes, type SimpleMode } from './simple-start'
+import type { Policy } from './types'
 
 interface Props {
   policy: Policy
@@ -13,50 +15,42 @@ interface Props {
 
 export function SimplePlan({ policy, change, busy, onPending }: Props) {
   const [choice, select] = useState<SimpleMode>()
+
   function setChoice(id?: SimpleMode) {
     select(id)
     onPending?.(!!id)
   }
+
   const mode = modeFor(policy)
   const pending = modes.find(m => m.id === choice)
+
   return (
-    <fieldset disabled={busy} className="grid min-w-0 gap-4">
-      <label className="grid gap-1 font-medium">
-        想做什么内容？
-        <Input
-          placeholder="给第一次买手冲豆的人写一篇选豆指南"
-          value={policy.topic}
-          onChange={e => change({ ...policy, topic: e.target.value })}
-        />
-      </label>
-      <details className="space-y-2">
-        <summary className="cursor-pointer text-muted-foreground">读者和目标 · 可选</summary>
-        <label className="grid gap-1">
-          主要读者
-          <Input value={policy.audience} onChange={e => change({ ...policy, audience: e.target.value })} />
-        </label>
-        <label className="grid gap-1">
-          想达成什么目标
-          <Input value={policy.goal} onChange={e => change({ ...policy, goal: e.target.value })} />
-        </label>
-      </details>
+    <fieldset className="grid min-w-0 gap-4" disabled={busy}>
       <div className="space-y-2">
         <h3 className="font-medium">希望助手做哪些事？</h3>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid gap-2 @md:grid-cols-3">
           {modes.map(m => (
-            <Button
-              key={m.id}
-              variant={mode === m.id ? 'secondary' : 'outline'}
+            <RowButton
+              aria-label={m.title}
               aria-pressed={mode === m.id}
+              className="flex min-w-0 flex-col items-start gap-1 rounded-lg border border-(--ui-stroke-tertiary) p-3 text-left hover:bg-muted/60 focus-visible:outline-primary aria-pressed:border-primary/50 aria-pressed:bg-primary/[0.06]"
+              key={m.id}
               onClick={() => setChoice(mode === m.id ? undefined : m.id)}
             >
-              {m.title}
-            </Button>
+              <span className="flex w-full items-center gap-2 font-medium">
+                <Codicon className="text-primary" name={{ content:'edit', assisted:'checklist', automatic:'zap' }[m.id]} />
+                {m.title}
+                {mode === m.id && <Codicon className="ml-auto text-primary" name="check" />}
+              </span>
+              <span className="text-xs leading-5 text-(--ui-text-secondary)">
+                {{ content:'只准备稿件，不发布', assisted:'你确认后才发布和回复', automatic:'按审核设置发布，可主动评论' }[m.id]}
+              </span>
+            </RowButton>
           ))}
         </div>
-        <p>{modes.find(m => m.id === mode)?.hint ?? '保留你的自定义设置。切换到专业模式可以查看每一项权限。'}</p>
+        {mode === 'custom' && <p className="text-xs text-muted-foreground">已自定义任务，可在「更多设置」中调整。</p>}
         {pending && (
-          <section className="space-y-2 border-l-2 border-primary pl-3" aria-label="确认工作方式">
+          <section aria-label="确认工作方式" className="space-y-2 border-l-2 border-primary pl-3">
             <strong>切换为{pending.title}</strong>
             <p>{pending.hint}</p>
             {pending.id !== 'content' && (
@@ -74,12 +68,16 @@ export function SimplePlan({ policy, change, busy, onPending }: Props) {
               >
                 确认选择，待保存
               </Button>
-              <Button variant="ghost" onClick={() => setChoice(undefined)}>
+              <Button onClick={() => setChoice(undefined)} variant="ghost">
                 取消选择
               </Button>
             </div>
           </section>
         )}
+      </div>
+      <div className="space-y-2">
+        <h3 className="font-medium">每天的安排</h3>
+        <DailyWindowFields onChange={change} policy={policy} />
       </div>
     </fieldset>
   )

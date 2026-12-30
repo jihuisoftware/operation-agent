@@ -46,7 +46,7 @@ it('expands public citations in the originating topic without sending any action
 
 it('asks for explicit confirmation and stops showing the next action, keeping the judgment', async () => {
   const rest = vi.fn(async (url: string) => url === withdraw ? receipt : plan)
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="reports" />)
   fireEvent.click(await screen.findByText('经营目标与每周复盘'))
   fireEvent.click(screen.getByRole('button', { name: '撤回这条判断' }))
   fireEvent.click(screen.getByRole('button', { name: '取消' }))

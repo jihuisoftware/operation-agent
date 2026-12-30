@@ -1,6 +1,23 @@
 import { Button, host } from '@hermes/plugin-sdk'
 
-const known = [
+const webProblems = [
+  { pattern: /桌面未接收任务|COMMAND_EXPIRED/, text: '桌面端没有接到任务，这次没有执行。' },
+  { pattern: /网页导航失败|GUEST_VIEW_MANAGER_CALL|BROWSER_UNAVAILABLE/, text: '网页没能打开。' }
+]
+
+export function webProblem(message: string) {
+  return webProblems.find(item => item.pattern.test(message))?.text
+}
+
+interface ProblemRule {
+  pattern: RegExp
+  text: string
+  label?: string
+  path?: string
+}
+
+const known: ProblemRule[] = [
+  ...webProblems,
   {
     pattern: /封面样式无效|请选择有效的自动配图方式/,
     text: '当前封面样式不可用。请打开稿件，重新选择封面样式或上传图片。'
@@ -43,16 +60,34 @@ const known = [
   },
   { pattern: /TOOL_ERROR|ValueError|TypeError|Traceback/i, text: '这一步没有完成，请查看原因后再处理。' }
 ]
-export function simpleProblem(error: string) {
-  return known.find(rule => rule.pattern.test(error))?.text || error.replace(/^Error:\s*/, '')
+
+export function readableError(error: string) {
+  const raw = error.replace(/^(?:Error:\s*)?(?:Error invoking remote method '[^']+':\s*)?(?:Error:\s*)?/, '')
+  const detail = raw.match(/^[45]\d\d:\s*(\{.*\})$/s)
+
+  if (!detail) {return raw}
+
+  try {
+    const response = JSON.parse(detail[1])
+
+    if (typeof response.detail === 'string' && response.detail.trim()) {return response.detail.trim()}
+  } catch {return raw}
+
+  return raw
 }
+
+export function simpleProblem(error: string) {
+  return known.find(rule => rule.pattern.test(error))?.text || readableError(error)
+}
+
 export function Problem({ error, navigate = host.navigate }: { error: string; navigate?: (path: string) => void }) {
   const rule = known.find(item => item.pattern.test(error))
+
   return (
     <div className="space-y-1 text-sm">
       <div role="alert">{simpleProblem(error)}</div>
       {rule?.path && (
-        <Button variant="link" onClick={() => navigate(rule.path!)}>
+        <Button onClick={() => navigate(rule.path!)} variant="link">
           {rule.label}
         </Button>
       )}

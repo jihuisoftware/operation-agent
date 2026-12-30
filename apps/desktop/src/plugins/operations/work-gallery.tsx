@@ -196,7 +196,11 @@ export function WorkGallery({ ctx }: { ctx: PluginContext }) {
       {error && <Problem error={error} />}
       {busy && <p role="status">正在整理作品…</p>}
       {!busy && !error && !rows.length && (
-        <p className="text-muted-foreground">还没有作品。点「新建作品」自己写，或让助手试写一篇。</p>
+        <div className="grid justify-items-center gap-2 py-12">
+          <Codicon className="text-primary" name="file-text" size={30}/>
+          <p className="font-medium">还没有作品</p>
+          <p className="text-sm text-muted-foreground">点「新建作品」自己写，或用「AI 试写」生成草稿。</p>
+        </div>
       )}
       <div className="grid grid-cols-1 gap-3 @[18rem]:grid-cols-2 @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:gap-5 @5xl:grid-cols-5">
         {rows.map(row => (

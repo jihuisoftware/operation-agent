@@ -5,23 +5,25 @@ import { AssistantAvatar } from './assistant-avatar'
 import { BusinessChat, openBusinessConversation } from './business-chat'
 import { CoffeeDemo } from './coffee-demo'
 import { FirstDraft } from './first-draft'
+import { GettingStarted } from './getting-started'
 import { recyclePath } from './recycle-controls'
 import { simpleProblem } from './simple-problem'
 import { guardWorkspaceChange, workspaceLink, WORKSPACES_PATH } from './workspace-navigation'
-import { $workspaces, loadWorkspaces, ownerKey, scopedContext } from './workspace-state'
+import { $workspaces, loadWorkspaces, ownerKey, scopedContext, scopePath } from './workspace-state'
 
-export function AssistantHome({ ctx }: { ctx: PluginContext }) {
+export function AssistantHome({ ctx, chat=false }: { ctx: PluginContext; chat?: boolean }) {
   const owner = useValue(host.state.requestOwner)
 
-  return <Landing ctx={ctx} key={ownerKey(owner)} owner={owner} />
+  return <Landing chat={chat} ctx={ctx} key={ownerKey(owner)} owner={owner} />
 }
 
 interface LandingProps {
+  chat: boolean
   ctx: PluginContext
   owner: CronBlueprintOwner
 }
 
-function Landing({ ctx, owner }: LandingProps) {
+function Landing({ ctx, owner, chat }: LandingProps) {
   const state = useValue($workspaces)[ownerKey(owner)]
   const [phase, setPhase] = useState<'loading' | 'fresh' | 'empty' | 'paused' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
@@ -53,7 +55,9 @@ function Landing({ ctx, owner }: LandingProps) {
         return
       }
 
-      if (!model.topics.some(t => t.business_id === current.id && !t.archived)) {
+      const activeTopics = model.topics.filter(t => t.business_id === current.id && !t.archived)
+
+      if (!activeTopics.length) {
         setPhase('empty')
 
         return
@@ -84,19 +88,19 @@ function Landing({ ctx, owner }: LandingProps) {
       if (primary.business !== current.id || primary.read_only || primary.epoch !== model.run_epoch)
         {throw new Error('业务已变化，请刷新')}
 
-      if (
-        !primary.session_id &&
-        !current.folder &&
-        current.name === '我的业务' &&
-        model.topics.length === 1 &&
-        model.topics[0].name === '未设置主题'
-      ) {
+      if (!chat && !primary.session_id && isNewBusiness(current,model.topics)) {
+
         setPhase('fresh')
 
         return
       }
 
-      await openBusinessConversation({ ctx, owner, business: current }, stillCurrent, primary)
+      if (chat) {
+        await openBusinessConversation({ ctx, owner, business: current }, stillCurrent, primary)
+      } else {
+        const topic = activeTopics.find(t => t.id === initial?.topic_id) ?? activeTopics[0]
+        host.navigate(scopePath('/overview', { business_id:current.id, topic_id:topic.id }))
+      }
 
       if (valid()) {setPhase('ready')}
     }
@@ -111,7 +115,7 @@ function Landing({ ctx, owner }: LandingProps) {
     return () => {
       live = false
     }
-  }, [ctx, owner, attempt])
+  }, [ctx, owner, attempt, chat])
   const topic = catalog?.topics.find(t => t.business_id === business?.id && !t.archived)
   const businessId = topic?.business_id
   const topicId = topic?.id
@@ -141,6 +145,12 @@ function Landing({ ctx, owner }: LandingProps) {
     )
   }
 
+  if (phase === 'fresh' && trial) {
+    return <GettingStarted demo={()=>showDemo(true)} navigate={go} setup={()=>go(scopePath('/operator?view=settings',trial.scope))}
+      startWriting={()=>setWriting(true)}
+      write={()=>go(scopePath('/create?new='+crypto.randomUUID(),trial.scope))}/>
+  }
+
   const plan = topic ? workspaceLink('plan', { business_id: topic.business_id, topic_id: topic.id }) : WORKSPACES_PATH
 
   return (
@@ -154,18 +164,6 @@ function Landing({ ctx, owner }: LandingProps) {
           <>
             <p role="alert">{simpleProblem(error)}</p>
             <Button onClick={() => retry(n => n + 1)}>重新连接</Button>
-          </>
-        )}
-        {phase === 'fresh' && (
-          <>
-            <h1 className="text-2xl font-semibold">你想让我帮你运营什么？</h1>
-            <p className="text-muted-foreground">
-              先连接文字模型，写一篇草稿看看效果。无需登录运营平台，也不会自动发布或回复。
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button onClick={() => setWriting(true)}>先试写一篇</Button>
-              <Button onClick={() => go(WORKSPACES_PATH + '?view=new')} variant="outline">介绍我的业务</Button>
-            </div>
           </>
         )}
         {phase === 'ready' && business && (
@@ -208,4 +206,8 @@ function Landing({ ctx, owner }: LandingProps) {
       </div>
     </main>
   )
+}
+
+function isNewBusiness(current:{folder?:string|null; name:string},topics:{name:string}[]){
+  return !current.folder && current.name==='我的业务' && topics.length===1 && topics[0].name==='未设置主题'
 }

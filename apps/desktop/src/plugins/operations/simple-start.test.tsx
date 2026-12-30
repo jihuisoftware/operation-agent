@@ -59,9 +59,9 @@ const primary = {
 
 const context = (rest: PluginContext['rest'] | ReturnType<typeof vi.fn>) => ({ rest }) as unknown as PluginContext
 
-it('restores the active business session on launch with no write or generation', async () => {
+it('opens the active business session from the assistant with no write or generation', async () => {
   const rest = vi.fn(async (path: string) => (path === '/workspaces' ? state : primary))
-  render(<AssistantHome ctx={context(rest)} />)
+  render(<AssistantHome chat ctx={context(rest)} />)
   await waitFor(() =>
     expect(host.openSession).toHaveBeenCalledWith('existing', expect.objectContaining({ profile: 'one' }))
   )
@@ -127,7 +127,7 @@ it('uses simple setup by default and requires a decision before enabling externa
   })
   const rest = vi.fn(async (path: string) => (path === '/blueprints' ? start : { changes: [], blocking: [] }))
   render(<PlanEditor ctx={context(rest)} owner={owner} />)
-  expect(await screen.findByText('切换到专业模式')).toBeTruthy()
+  expect(await screen.findByText('更多设置')).toBeTruthy()
   expect(screen.queryByRole('tab', { name: '日常操作' })).toBeNull()
   expect(screen.getByRole('button', { name: '内容助手' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: '半自动运营' }))
@@ -253,4 +253,12 @@ it('writes the first draft in the current topic only after checking the model an
     owner, body: expect.objectContaining({ topic: '家庭咖啡器具', version: 4 })
   })]])
   expect(host.navigate).toHaveBeenCalledWith('/create?draft=sample&business_id=shop&topic_id=topic')
+})
+
+it('已有业务启动进入首页，不打开会话或执行计划',async()=>{
+ const rest=vi.fn(async(path:string)=>path==='/workspaces'?state:primary)
+ render(<AssistantHome ctx={context(rest)}/>)
+ await waitFor(()=>expect(host.navigate).toHaveBeenCalledWith('/overview?business_id=shop&topic_id=topic'))
+ expect(host.openSession).not.toHaveBeenCalled()
+ expect(rest).toHaveBeenCalledTimes(2)
 })

@@ -72,7 +72,7 @@ afterEach(() => {
 
 it('今日安排按原主题提交，保留零值，空行跳过，统一日期不覆盖逐篇填写，确认后刷新', async () => {
   const f = fixture((op, body) => op === 'preview' ? response(body) : { state: 'saved', saved: 1 })
-  render(<OperatorPage ctx={f.ctx} />)
+  render(<OperatorPage ctx={f.ctx} tab="reports" />)
   await open()
   expect(screen.getByRole('dialog').textContent).toContain('按访客去重')
   await click('预览本批读数')

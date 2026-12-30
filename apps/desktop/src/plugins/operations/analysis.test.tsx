@@ -264,3 +264,14 @@ it('requires a fresh permission preview after changing publication fields', asyn
   expect(screen.queryByRole('button', { name: '确认使用选项并保存' })).toBeNull()
   expect(api).not.toHaveBeenCalledWith('/confirm', expect.anything())
 })
+
+it('分析未开启时引导检查计划，不发送无效分析请求', async () => {
+  const rest = vi.fn(async (_path: string) => ({
+    ...catalog, policy: { ...catalog.policy, enabled: true, modules: {analytics:false,industry:true} }
+  }))
+  const owner = {connectionId:'local',profile:'test'}
+  render(<OwnedAnalysisPage ctx={{rest} as unknown as PluginContext} owner={owner} stage="analytics"/>)
+  expect(await screen.findByRole('button',{name:'去计划设置'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'立即分析'})).toBeNull()
+  expect(rest.mock.calls.some(([path])=>path.includes('/run/'))).toBe(false)
+})

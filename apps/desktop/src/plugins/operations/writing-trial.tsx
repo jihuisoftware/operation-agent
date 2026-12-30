@@ -1,8 +1,9 @@
-import { Button, type PluginContext, host } from '@hermes/plugin-sdk'
+import { Button, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useRef, useState } from 'react'
-import type { Policy } from './types'
-import { scopePath, type OperationScope } from './workspace-state'
+
 import { Problem } from './simple-problem'
+import type { Policy } from './types'
+import { type OperationScope, scopePath } from './workspace-state'
 import { writingPath } from './writing/navigation'
 
 interface Result {
@@ -26,9 +27,9 @@ export function WritingTrial({ ctx, policy, version, ready, scope, navigate = ho
   const fields = { topic, audience, goal, style, version }
   const key = JSON.stringify(fields)
   const submit = async (action: 'write' | 'cancel' | 'check') => {
-    if (action === 'write' && intent.current?.key !== key) intent.current = { id: crypto.randomUUID(), key }
+    if (action === 'write' && intent.current?.key !== key) {intent.current = { id: crypto.randomUUID(), key }}
     const request = intent.current
-    if (!request) return
+    if (!request) {return}
     setError('')
     setPending(true)
     try {
@@ -42,11 +43,11 @@ export function WritingTrial({ ctx, policy, version, ready, scope, navigate = ho
           : await ctx.rest<Result>('/operator/try-writing/' + request.id + (action === 'cancel' ? '/cancel' : ''), {
               method: action === 'cancel' ? 'POST' : 'GET'
             })
-      if (request === intent.current) setResult(response)
+      if (request === intent.current) {setResult(response)}
     } catch (reason) {
-      if (request === intent.current) setError(String(reason))
+      if (request === intent.current) {setError(String(reason))}
     } finally {
-      if (request === intent.current) setPending(false)
+      if (request === intent.current) {setPending(false)}
     }
   }
   const openDraft = () => {
@@ -55,34 +56,33 @@ export function WritingTrial({ ctx, policy, version, ready, scope, navigate = ho
   }
   const busy = pending || result.state === 'running'
   return (
-    <section className="space-y-2 rounded-lg bg-muted/50 p-4" aria-label="单次试写">
-      <h3 className="font-medium">先看看效果</h3>
-      <p className="text-muted-foreground">只写一篇文字草稿，不会开启每日运营或联系用户。使用 AI 服务可能产生费用。</p>
+    <section aria-label="单次试写" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 px-4 py-3">
+      <p className="mr-auto text-xs text-muted-foreground">试写仅生成草稿，不会发布。AI 服务可能收费。</p>
       <div className="flex flex-wrap items-center gap-2">
         {!busy && !result.draft && !result.state && !error && (
-          <Button disabled={!topic.trim() || ready === false || policy.paused} onClick={() => void submit('write')}>
+          <Button disabled={!topic.trim() || ready === false || policy.paused} onClick={() => void submit('write')} variant="outline">
             试写一篇
           </Button>
         )}
         {busy && (
-          <Button variant="outline" onClick={() => void submit('cancel')}>
+          <Button onClick={() => void submit('cancel')} variant="outline">
             停止保存试写
           </Button>
         )}
         {(error || result.state === 'running') && (
-          <Button variant="outline" onClick={() => void submit('check')}>
+          <Button onClick={() => void submit('check')} variant="outline">
             核对试写结果
           </Button>
         )}
         {result.draft && <Button onClick={openDraft}>打开试写草稿</Button>}
         {!busy && (result.state || error) && (
           <Button
-            variant="link"
             onClick={() => {
               intent.current = null
               setResult({})
               setError('')
             }}
+            variant="link"
           >
             准备新的试写
           </Button>

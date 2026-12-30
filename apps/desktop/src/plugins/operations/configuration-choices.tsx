@@ -27,7 +27,7 @@ export function ChoiceField({ label, value, options, onChange, placeholder, type
   const [custom, setCustom] = useState(false)
   const isCustom = allowCustom && (custom || (!!value && !options.some(option => option.value === value)))
 
-  return <div className="grid gap-2">
+  return <div className="grid min-w-0 gap-2">
     <label htmlFor={id}>{label}</label>
     <Select onValueChange={next => {
       setCustom(next === '__custom__')
@@ -44,7 +44,7 @@ export function ChoiceField({ label, value, options, onChange, placeholder, type
     {isCustom && (type === 'number' ? (
       <Input aria-label={`自定义${label}`} max={max} min={0} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} type="number" value={value} />
     ) : (
-      <Textarea aria-label={`自定义${label}`} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} rows={6} value={value} />
+      <Textarea aria-label={`自定义${label}`} onChange={event => onChange(event.target.value)} placeholder={placeholder || `输入${label}`} rows={2} value={value} />
     ))}
   </div>
 }

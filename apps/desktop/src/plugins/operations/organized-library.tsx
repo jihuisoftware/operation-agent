@@ -134,7 +134,7 @@ export function OrganizedLibrary({
   }, [ctx, query, category, cursor, revision])
 
   return (
-    <section aria-label={heading} className="space-y-5">
+    <section aria-label={heading} className="min-w-0 space-y-4 px-5 py-3 text-sm">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Codicon name="library" />

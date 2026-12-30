@@ -216,3 +216,20 @@ def thread_note(body: dict):
         return {**result, "epoch": store.scope["run_epoch"]}
 
     return checked(perform)
+
+
+@router.get("/operator/agenda")
+def topic_agenda(offset: int = 0):
+    from ..agenda import agenda
+
+    return checked(lambda: agenda(Store(), offset))
+
+
+@router.get("/operator/activity")
+def activity():
+    from ..overview import activity_trend
+    from ..policy import local_day
+
+    store = Store()
+    with store.connection() as db:
+        return activity_trend(db, local_day(store.policy()[1]))

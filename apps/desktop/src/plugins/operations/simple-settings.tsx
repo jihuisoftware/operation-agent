@@ -4,9 +4,9 @@ import { useSearchParams } from 'react-router'
 import { EvidenceStorage } from './evidence-storage'
 import { RecycleBin } from './recycle-bin'
 import { recyclePath } from './recycle-controls'
-import { currentWorkspaceLink, guardWorkspaceChange, WORKSPACES_PATH } from './workspace-navigation'
+import { guardWorkspaceChange, WORKSPACES_PATH } from './workspace-navigation'
 import { WorkspacePage } from './workspace-page'
-import { ownerKey } from './workspace-state'
+import { $workspaces, ownerKey, scopePath } from './workspace-state'
 
 const advanced = [
   ['定时任务与执行记录', '/cron'],
@@ -19,6 +19,7 @@ const advanced = [
 export function SimpleSettings({ ctx }: { ctx: PluginContext }) {
   const [params, setParams] = useSearchParams()
   const owner = useValue(host.state.requestOwner)
+  const scope = useValue($workspaces)[ownerKey(owner)]?.selected
   const open = (path: string) => guardWorkspaceChange(owner, () => host.navigate(path))
 
   if (params.get('view') === 'trash') {return <RecycleBin ctx={ctx} key={ownerKey(owner)} />}
@@ -40,7 +41,7 @@ export function SimpleSettings({ ctx }: { ctx: PluginContext }) {
 
   const links = [
     ['AI 服务', '连接写稿、看图和生图服务', '/settings?tab=providers'],
-    ['运营权限', '选择工作方式，核对发布与互动权限', currentWorkspaceLink('plan', owner)],
+    ['运营权限', '选择工作方式，核对发布与互动权限', scope ? scopePath('/operator?view=settings&planTab=operations',scope) : '/operator?view=settings&planTab=operations'],
     ['用量与费用', '查看用量和预算，单篇费用在作品详情中', '/token-usage'],
     ['通知提醒', '选择希望收到的提醒', '/settings?tab=notifications'],
     ['存储与备份', '查看占用、清理预览与业务备份', '/operations/preferences?view=storage'],

@@ -2,25 +2,43 @@ import { Button, Codicon, host, type PluginContext, useValue } from '@hermes/plu
 import { lazy, Suspense } from 'react'
 import { Navigate, useLocation, useSearchParams } from 'react-router'
 
+import { ActivityPage } from './activity-trend'
+import { FirstDraft } from './first-draft'
+import { LibraryPage } from './library-page'
 import { useOwnerContext } from './use-owner-context'
-import { openWriter } from './writing/navigation'
+import { WorkTabs, WorkTools } from './work-navigation'
+import { $workspaces, ownerKey } from './workspace-state'
+import { WritingList } from './writing/list'
+import { openWriter, scopedWritingLink } from './writing/navigation'
 
+const OperatorPage = lazy(() => import('./operator-page').then(m => ({ default: m.OperatorPage })))
+const DailyReportPage = lazy(() => import('./daily-report-page').then(m => ({ default: m.DailyReportPage })))
+const WritingPreferences = lazy(() => import('./writing-preferences').then(m => ({ default: m.WritingPreferences })))
 const DirectMessages = lazy(() => import('./direct-messages').then(m => ({ default: m.DirectMessages })))
 const MessagePage = lazy(() => import('./message-page').then(m => ({ default: m.MessagePage })))
 const WritingTraining = lazy(() => import('./training/room').then(m => ({ default: m.WritingTraining })))
 const WorkGallery = lazy(() => import('./work-gallery').then(m => ({ default: m.WorkGallery })))
-const WritingList = lazy(() => import('./writing/list').then(m => ({ default: m.WritingList })))
 const SourceLibrary = lazy(() => import('./source-library').then(m => ({ default: m.SourceLibrary })))
 const OrganizedLibrary = lazy(() => import('./organized-library').then(m => ({ default: m.OrganizedLibrary })))
 const TopicsPanel = lazy(() => import('./topics-panel').then(m => ({ default: m.TopicsPanel })))
 const AnalysisPage = lazy(() => import('./analysis-page').then(m => ({ default: m.AnalysisPage })))
-const LibraryPage = lazy(() => import('./library-page').then(m => ({ default: m.LibraryPage })))
 const ContentLibrary = lazy(() => import('./content-library').then(m => ({ default: m.ContentLibrary })))
 const BusinessFiles = lazy(() => import('./business-files').then(m => ({ default: m.BusinessFiles })))
 const BusinessPage = lazy(() => import('./business-page').then(m => ({ default: m.BusinessPage })))
 export const sections = {
+  studio: {
+    title: '智能创作',
+    icon: 'sparkle',
+    tabs: [
+      ['trial', 'AI 试写'],
+      ['topics', '选题'],
+      ['training', '写作训练室'],
+      ['style', '创作偏好'],
+      ['experience', '运营经验']
+    ]
+  },
   materials: {
-    title: '运营资料',
+    title: '素材库',
     icon: 'library',
     tabs: [
       ['sources', '采集来源'],
@@ -32,32 +50,36 @@ export const sections = {
     ]
   },
   analysis: {
-    title: '运营报告',
+    title: '数据',
     icon: 'graph',
     tabs: [
+      ['activity', '近 7 天'],
       ['analytics', '数据分析'],
-      ['industry', '行业分析']
+      ['industry', '行业分析'],
+      ['reports', '日报'],
+      ['weekly', '每周复盘']
     ]
   },
   content: {
-    title: '内容作品',
+    title: '内容',
     icon: 'file-media',
     tabs: [
-      ['all', '全部'],
-      ['training', '写作训练室'],
+      ['all', '全部作品'],
+      ['topics', '选题'],
       ['writing', '草稿'],
       ['drafts', '待审核'],
       ['needs_work', '待完善'],
       ['pending', '发布排期'],
       ['published', '发布记录'],
-      ['topics', '选题']
+      ['training', '写作训练室'],
+      ['trial', 'AI 试写']
     ]
   },
   interactions: {
-    title: '用户互动',
+    title: '互动',
     icon: 'comment-discussion',
     tabs: [
-      ['messages', '消息处理'],
+      ['messages', '互动通知'],
       ['direct', '私信'],
       ['comment', '主动评论']
     ]
@@ -80,7 +102,10 @@ export function SectionPage(props: SectionProps) {
     next.set('tab', 'messages')
     const record = params.get('record') || params.get('action') || params.get('selected')
 
-    if (record) {next.set('record', record)}
+    if (record) {
+      next.set('record', record)
+    }
+
     next.set(old === 'inbox' ? 'state' : 'source', old === 'inbox' ? 'attention' : old)
 
     return <Navigate replace to={location.pathname + '?' + next} />
@@ -91,7 +116,9 @@ export function SectionPage(props: SectionProps) {
     next.set('tab', 'history')
     next.set('historyView', 'operations.unverified')
 
-    if (!next.has('record') && next.has('action')) {next.set('record', next.get('action')!)}
+    if (!next.has('record') && next.has('action')) {
+      next.set('record', next.get('action')!)
+    }
 
     return <Navigate replace to={'/cron?' + next} />
   }
@@ -105,36 +132,60 @@ interface SectionHeaderProps {
   selectTab: (key: string) => void
 }
 
+const contentTools = [
+  ['topics', '选题', 'bulb'],
+  ['writing-style', '创作偏好', 'edit'],
+  ['training', '写作训练室', 'book'],
+  ['files', '成果文件', 'folder-opened']
+] as const
+
 function SectionHeader({ section, tab, selectTab }: SectionHeaderProps) {
   const config = sections[section]
+  const mainTabs = config.tabs.filter(([id]) => section !== 'content' || !['training', 'trial', 'topics'].includes(id))
+
+  const selectTool = (key: string) => {
+    if (key === 'training' || key === 'topics') {
+      selectTab(key)
+    } else {
+      host.navigate(key === 'files' ? '/artifacts' : scopedWritingLink('/operator?view=writing'))
+    }
+  }
 
   return (
-    <header className="flex flex-wrap items-center gap-2 p-4">
-      <Codicon name={config.icon} />
-      <h1 className="mr-auto text-xl font-semibold">{config.title}</h1>
-      {section === 'analysis' && (
-        <Button onClick={() => host.navigate('/overview?tab=reports')} variant="outline">
-          查看运营日报
-        </Button>
-      )}
-      {section === 'interactions' && (
-        <Button onClick={() => selectTab(tab === 'direct' ? 'messages' : 'direct')} size="sm" variant="ghost">
-          {tab === 'direct' ? '返回消息列表' : '私信'}
-        </Button>
-      )}
-      {section === 'interactions' && (
-        <Button onClick={() => selectTab(tab === 'comment' ? 'messages' : 'comment')} size="sm" variant="ghost">
-          {tab === 'comment' ? '返回消息列表' : '主动评论'}
-        </Button>
-      )}
-      {section === 'content' && (
-        <>
-          <Button onClick={() => host.navigate('/artifacts')} variant="ghost">
-            成果文件
+    <header className="space-y-4 px-5 pt-5 pb-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-xl font-semibold tracking-tight">{config.title}</h1>
+        {section === 'studio' && (
+          <Button onClick={() => openWriter()}>
+            <Codicon name="edit" />
+            自己写稿
           </Button>
-          <Button onClick={() => openWriter()}>新建作品</Button>
-        </>
-      )}
+        )}
+        {section === 'materials' && (
+          <Button onClick={() => host.navigate(scopedWritingLink('/operator?view=platforms'))} variant="outline">
+            <Codicon name="globe" />
+            平台研究
+          </Button>
+        )}
+        {section === 'content' && (
+          <>
+            <WorkTools compact current={tab} items={contentTools} select={selectTool} title="创作工具" />
+            {['all', 'writing'].includes(tab) && (
+              <Button onClick={() => selectTab('trial')} variant="outline">
+                <Codicon name="sparkle" />
+                AI 试写
+              </Button>
+            )}
+            {tab !== 'drafts' && (
+              <Button onClick={() => openWriter()}>
+                <Codicon name="add" />
+                新建作品
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      <WorkTabs current={tab} label={config.title + '分类'} select={selectTab} tabs={mainTabs} />
     </header>
   )
 }
@@ -151,11 +202,13 @@ function SectionContent({ ctx, section }: SectionProps) {
   const bound = useOwnerContext(ctx, owner)
 
   const [params, setParams] = useSearchParams()
-  const config = sections[section]
 
   const tab = selectedTab(
     section,
-    params.get('tab') ?? (section === 'content' && params.has('record') ? 'drafts' : null)
+    params.get('tab') ??
+      (params.has('record')
+        ? (({ content: 'drafts', analysis: 'analytics' } as Record<string, string>)[section] ?? null)
+        : null)
   )
 
   const selectTab = (key: string) =>
@@ -163,7 +216,23 @@ function SectionContent({ ctx, section }: SectionProps) {
       const next = new URLSearchParams(previous)
       next.set('tab', key)
 
-      for (const field of ['record', 'trainingPlatform', 'materialSet', 'selected', 'action', 'status', 'before', 'focus', 'page', 'source', 'state']) {
+      for (const field of [
+        'record',
+        'trainingPlatform',
+        'materialSet',
+        'selected',
+        'action',
+        'status',
+        'before',
+        'focus',
+        'page',
+        'source',
+        'state',
+        'q',
+        'category',
+        'import',
+        'platform'
+      ]) {
         next.delete(field)
       }
 
@@ -174,31 +243,20 @@ function SectionContent({ ctx, section }: SectionProps) {
     setParams(previous => {
       const next = new URLSearchParams(previous)
 
-      for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) {next.delete(key)}
+      for (const key of ['record', 'selected', 'action', 'before', 'focus', 'page', 'status']) {
+        next.delete(key)
+      }
 
-      if (value !== 'all') {next.set('status', value)}
+      if (value !== 'all') {
+        next.set('status', value)
+      }
 
       return next
     })
 
   return (
-    <main className="flex h-full min-w-0 flex-col" key={JSON.stringify(owner)}>
+    <main className="@container mx-auto flex h-full w-full min-w-0 max-w-6xl flex-col" key={JSON.stringify(owner)}>
       <SectionHeader section={section} selectTab={selectTab} tab={tab} />
-      {section !== 'interactions' && (
-        <nav aria-label={`${config.title}分类`} className="flex flex-wrap gap-2 px-4 pb-3">
-          {config.tabs.map(([key, label]) => (
-            <Button
-              aria-pressed={tab === key}
-              key={key}
-              onClick={() => selectTab(key)}
-              size="sm"
-              variant={tab === key ? 'secondary' : 'ghost'}
-            >
-              {label}
-            </Button>
-          ))}
-        </nav>
-      )}
       <div className="min-h-0 flex-1 overflow-auto">
         <Suspense
           fallback={
@@ -207,13 +265,17 @@ function SectionContent({ ctx, section }: SectionProps) {
             </p>
           }
         >
-          <SectionPanel
-            bound={bound}
-            params={params}
-            section={section}
-            selectPublicationStatus={selectPublicationStatus}
-            tab={tab}
-          />
+          {section === 'content' && tab === 'trial' ? (
+            <ContentTrial close={() => selectTab('all')} ctx={bound} />
+          ) : (
+            <SectionPanel
+              bound={bound}
+              params={params}
+              section={section}
+              selectPublicationStatus={selectPublicationStatus}
+              tab={tab}
+            />
+          )}
         </Suspense>
       </div>
     </main>
@@ -229,14 +291,11 @@ interface PanelProps {
 }
 
 function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: PanelProps) {
-  return section === 'analysis' ? (
-    <AnalysisPage
-      ctx={bound}
-      initialReport={params.get('record') || ''}
-      key={params.toString()}
-      stage={tab as 'analytics' | 'industry'}
-    />
-  ) : tab === 'direct' ? (
+  if (section === 'analysis') {
+    return <DataPanel bound={bound} params={params} tab={tab} />
+  }
+
+  return tab === 'direct' ? (
     <DirectMessages ctx={bound} />
   ) : tab === 'messages' ? (
     <MessagePage ctx={bound} />
@@ -255,7 +314,7 @@ function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: 
       key={params.toString()}
       peers={tab === 'peer-study'}
     />
-  ) : section === 'content' ? (
+  ) : section === 'content' || section === 'studio' ? (
     <ContentPanel bound={bound} params={params} selectPublicationStatus={selectPublicationStatus} tab={tab} />
   ) : tab === 'files' ? (
     <BusinessFiles ctx={bound} />
@@ -272,12 +331,28 @@ function SectionPanel({ section, tab, bound, params, selectPublicationStatus }: 
   )
 }
 
-function ContentPanel({bound,params,selectPublicationStatus,tab}:Omit<PanelProps,'section'>) {
+function ContentPanel({ bound, params, selectPublicationStatus, tab }: Omit<PanelProps, 'section'>) {
+  if (tab === 'experience') {
+    return <OperatorPage ctx={bound} tab="experience" />
+  }
+
+  if (tab === 'style') {
+    return <WritingPreferences ctx={bound} />
+  }
+
+  if (tab === 'trial') {
+    return <ContentTrial close={() => host.navigate(scopedWritingLink('/content'))} ctx={bound} />
+  }
+
   return tab === 'topics' ? (
     <TopicsPanel ctx={bound} />
   ) : tab === 'training' ? (
-    <WritingTraining ctx={bound} initialArticle={params.get('record') || ''} initialPlatform={params.get('trainingPlatform') || 'xiaohongshu'}
-      materialSet={params.get('materialSet') || ''} />
+    <WritingTraining
+      ctx={bound}
+      initialArticle={params.get('record') || ''}
+      initialPlatform={params.get('trainingPlatform') || 'xiaohongshu'}
+      materialSet={params.get('materialSet') || ''}
+    />
   ) : tab === 'all' ? (
     <WorkGallery ctx={bound} />
   ) : tab === 'writing' ? (
@@ -292,6 +367,48 @@ function ContentPanel({bound,params,selectPublicationStatus,tab}:Omit<PanelProps
       onStatusChange={selectPublicationStatus}
       record={params.get('record') || ''}
       tab={tab}
+    />
+  )
+}
+
+function ContentTrial({ ctx, close }: { ctx: PluginContext; close: () => void }) {
+  const owner = useValue(host.state.requestOwner)
+  const scope = useValue($workspaces)[ownerKey(owner)]?.selected
+
+  if (!scope) {
+    return (
+      <p className="p-5" role="status">
+        请选择要写稿的主题。
+      </p>
+    )
+  }
+
+  return (
+    <div className="mx-auto max-w-xl p-5">
+      <FirstDraft close={close} ctx={ctx} fromContent navigate={path => host.navigate(path)} scope={scope} />
+    </div>
+  )
+}
+
+function DataPanel({ bound, params, tab }: Pick<PanelProps, 'bound' | 'params' | 'tab'>) {
+  if (tab === 'activity') {
+    return <ActivityPage ctx={bound} />
+  }
+
+  if (tab === 'reports') {
+    return <DailyReportPage ctx={bound} initialRecord={params.get('record') || ''} key={params.toString()} />
+  }
+
+  if (tab === 'weekly') {
+    return <OperatorPage ctx={bound} tab="reports" />
+  }
+
+  return (
+    <AnalysisPage
+      ctx={bound}
+      initialReport={params.get('record') || ''}
+      key={params.toString()}
+      stage={tab as 'analytics' | 'industry'}
     />
   )
 }

@@ -261,7 +261,7 @@ it('opens the existing empty topic from quick start without creating another wor
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   render(<OwnedOverview ctx={{ rest } as unknown as PluginContext} owner={owner} />)
   fireEvent.click(await screen.findByRole('button', { name: /快速开始/ }))
-  expect(navigate).toHaveBeenCalledWith('/operations/workspaces?view=plan&business_id=first-business&topic_id=first-topic')
+  expect(navigate).toHaveBeenCalledWith('/operator?view=settings&business_id=first-business&topic_id=first-topic')
   expect(rest.mock.calls.some(([path]) => path === '/workspaces' || path === '/quick-start')).toBe(false)
 })
 

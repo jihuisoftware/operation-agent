@@ -30,9 +30,8 @@ const group = {
 it('saves the explicit business review criterion without parsing the free text or changing any task', async () => {
   const initial = { revision: 3, week: '读者复访', measure: '也要看留言' }
   const rest = vi.fn().mockResolvedValue({ ...base, objectives: initial })
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
-  fireEvent.click(await screen.findByText('经营目标与每周复盘'))
-  fireEvent.click(screen.getByText(/经营目标与视觉档案/))
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="options" />)
+  fireEvent.click(await screen.findByText(/经营目标与视觉档案/))
   const submit = screen.getByRole<HTMLButtonElement>('button', { name: '保存并确认本期目标' })
   fireEvent.click(screen.getByLabelText('在今日安排提醒本周指标复盘'))
   expect(submit.disabled).toBe(true)
@@ -60,7 +59,7 @@ it('counts only due gaps and opens the exact original post without a write', asy
     { ...group, topic_id: 'closed', topic: '待登录', unavailable: true }
   ] })
 
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="reports" />)
   const review = within(await screen.findByRole('region', { name: '本周指标复盘' }))
   expect(review.getByRole('heading').textContent).toContain('2 篇待核对')
   expect(review.getByText(/另一个方向.*起提醒/)).toBeTruthy()
@@ -106,7 +105,7 @@ it('shows late readings under the publication week while keeping the current rev
   const rest = vi.fn().mockResolvedValue({ ...base, objectives: { revision: 4, review_metric: metric },
     measurement_reviews: [group], measurement_history: [past] })
 
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="reports" />)
   fireEvent.click(await screen.findByText('经营目标与每周复盘'))
   const history = within(screen.getByRole('region', { name: '按发布周复盘' }))
   fireEvent.click(history.getByText(/上周主题.*2026-10-26 至 2026-11-01/))
@@ -125,7 +124,7 @@ it('selects a closed week by date without enabling goal edits or a reminder', as
     metric, revision: 1, today: '2026-11-06', unavailable: true
   }] })
 
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="reports" />)
   await screen.findByText('经营目标与每周复盘')
   fireEvent.change(screen.getByLabelText('查看运营日期'), { target: { value: '2025-12-31' } })
   fireEvent.click(await screen.findByText('经营目标与每周复盘'))

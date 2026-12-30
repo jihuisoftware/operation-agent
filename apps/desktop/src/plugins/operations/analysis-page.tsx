@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  Codicon,
   CopyButton,
   type CronBlueprintOwner,
   formatTimestamp,
@@ -18,6 +17,7 @@ import { BusinessDatasets } from './business-datasets'
 import { ReportVersionPicker } from './report-version-picker'
 import { SourceDetail } from './source-detail'
 import { useOwnerContext } from './use-owner-context'
+import { scopedWritingLink } from './writing/navigation'
 
 export function AnalysisPage({
   ctx,
@@ -39,6 +39,13 @@ export function AnalysisPage({
       stage={stage}
     />
   )
+}
+
+function setupReason(data: AnalysisCatalog | null, stage: string, title:string) {
+  if (!data) {return ''}
+  if (data.policy.paused) {return '每日计划已暂停'}
+  if (data.policy.enabled === false) {return '每日计划尚未启用'}
+  return data.policy.modules[stage] ? '' : '尚未开启' + title
 }
 
 export function OwnedAnalysisPage({
@@ -202,27 +209,24 @@ export function OwnedAnalysisPage({
         ]
 
   const title = stage === 'analytics' ? '数据分析' : '行业分析'
+  const setup = setupReason(data, stage, title)
 
   return (
-    <main aria-label={title} className="h-full overflow-auto p-5 text-sm">
+    <section aria-label={title} className="h-full overflow-auto px-5 py-3 text-sm">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <Codicon name={stage === 'analytics' ? 'graph' : 'globe'} />
-            {title}
-          </h1>
+          <nav aria-label={title+'页签'} className="flex flex-wrap gap-1">
+            {tabs.map(([key,label])=>(
+              <Button aria-pressed={tab===key} key={key} onClick={()=>setTab(key)} size="sm"
+                variant={tab===key?'secondary':'ghost'}>{label}</Button>
+            ))}
+          </nav>
           <div className="flex gap-2">
-            <Button
-              disabled={pending || !data}
-              onClick={() =>
-                void act(async () => {
-                  await api(`/run/${stage}`, { version: data!.version, request_id: crypto.randomUUID() })
-                  setSelected('')
-                })
-              }
-            >
-              立即分析
-            </Button>
+            <AnalysisAction pending={pending} run={version => void act(async () => {
+                await api(`/run/${stage}`, {version, request_id:crypto.randomUUID()})
+                setSelected('')
+              })} setup={setup}
+              version={data?.version}/>
             <Button onClick={refresh} variant="ghost">
               刷新
             </Button>
@@ -236,46 +240,27 @@ export function OwnedAnalysisPage({
         {!data && !error && <p>正在读取分析数据…</p>}
         {data && (
           <>
-            {!data.policy.modules[stage] && (
-              <p className="text-muted-foreground">
-                该模块尚未启用。
-                <Button onClick={() => host.navigate('/cron')} variant="link">
-                  前往运营蓝图配置
-                </Button>
-              </p>
-            )}
+            {setup && <p className="text-muted-foreground">{setup}。可在计划设置中检查「任务与账号权限」。</p>}
             <AnalysisSettings api={api} data={data} failed={setError} key={data.settings.version} saved={refresh} />
-            <nav aria-label={`${title}页签`} className="flex gap-2">
-              {tabs.map(([key, label]) => (
-                <Button
-                  aria-pressed={tab === key}
-                  key={key}
-                  onClick={() => setTab(key)}
-                  variant={tab === key ? 'secondary' : 'ghost'}
-                >
-                  {label}
-                </Button>
-              ))}
-            </nav>
             {tab === 'business' ? (
-              <BusinessDatasets ctx={boundCtx} api={api} data={data} saved={refresh} />
+              <BusinessDatasets api={api} ctx={boundCtx} data={data} saved={refresh} />
             ) : (
               <>
                 {isHistory && (
-                  <ReportVersionPicker reports={reports} selectedId={reportId} loadedReport={report} onSelect={setSelected} />
+                  <ReportVersionPicker loadedReport={report} onSelect={setSelected} reports={reports} selectedId={reportId} />
                 )}
                 {report ? (
                   <AnalysisResults
                     api={api}
+                    heading={isHistory ? `${title}报告` : undefined}
                     key={`${report.id}:${tab}:${revision}`}
                     onSource={setSourceId}
                     report={report}
-                    heading={isHistory ? `${title}报告` : undefined}
                     view={tab === 'market' ? 'market' : 'content'}
                   />
                 ) : (
                   <p className="bg-muted/30 p-5 text-muted-foreground">
-                    暂无分析结果。启用模块并执行后，这里会显示统计图表与可追溯结论。
+                    {setup ? '暂无历史报告' : '暂无报告，点「立即分析」生成第一份。'}
                   </p>
                 )}
               </>
@@ -303,7 +288,7 @@ export function OwnedAnalysisPage({
                       <div className="flex gap-2">
                         <Button
                           onClick={() => {
-                            if (logRequest?.runId !== run.id) setLog(null)
+                            if (logRequest?.runId !== run.id) {setLog(null)}
                             setLogError('')
                             setLogRequest({ runId: run.id })
                           }}
@@ -354,6 +339,25 @@ export function OwnedAnalysisPage({
           <SourceDetail ctx={boundCtx} identity={sourceId} key={sourceId} onClose={() => setSourceId(null)} />
         )}
       </div>
-    </main>
+    </section>
+  )
+}
+
+
+interface AnalysisActionProps {
+  pending: boolean
+  setup: string
+  version?: number
+  run: (version: number) => void
+}
+
+function AnalysisAction({ pending, setup, version, run }: AnalysisActionProps) {
+  if (setup) {
+    return <Button onClick={() => host.navigate(scopedWritingLink('/operator?view=settings&planTab=operations'))}>去计划设置</Button>
+  }
+  return (
+    <Button disabled={pending || version === undefined} onClick={() => version !== undefined && run(version)}>
+      {pending ? '正在分析…' : '立即分析'}
+    </Button>
   )
 }

@@ -48,7 +48,7 @@ it('keeps superseded weekly evidence visible without recommending the old next s
     next_action: '增加内容', reconsider_if: '咨询减少', evidence: [{ name: '咨询', value: 6, unit: '次' }]
   }] })
 
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="reports" />)
   expect(await screen.findByText(/指标已更新，本周判断已停用/)).toBeTruthy()
   expect(screen.getByText(/咖啡咨询增加/)).toBeTruthy()
   expect(screen.getByText(/咨询 6次/)).toBeTruthy()
@@ -67,7 +67,7 @@ it('shows current planning limits without resuming the business or enabling a le
     planning_limits: [{ topic_id: 't', topic: '咖啡店', notes: ['小红书账号未绑定', '手动平台已停用'] }]
   })
 
-  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} />)
+  render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="options" />)
   const summary = await screen.findByText('执行条件待核对 · 1 个主题')
   fireEvent.click(summary)
   expect(screen.getByText('小红书账号未绑定').closest('details')?.open).toBe(true)
@@ -85,7 +85,7 @@ it('keeps uncertain tasks visible and separate from closed tasks without retryin
   await screen.findByText('需要核对 · 1')
   expect(screen.getByText('先到平台核对').closest('details')).toBeNull()
   expect(screen.getByText('其他执行记录 · 1')).toBeTruthy()
-  expect(screen.getByText('核对该主题的执行记录')).toBeTruthy()
+  expect(screen.getByRole('button', {name:'核对该主题的执行记录'})).toBeTruthy()
   expect(rest).toHaveBeenCalledOnce()
 })
 
@@ -122,6 +122,8 @@ it('shows the basis and counterevidence and confirms only the displayed revision
   expect(screen.getByText(/复访下降/)).toBeTruthy()
   expect(screen.getByText(/相对估计.*成本 2.*风险 3/)).toBeTruthy()
   const undo = screen.getByRole('button', { name: '撤销本次调整' })
+  expect(screen.queryByRole('textbox', {name: '本次任务要求'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'调整任务'}))
   fireEvent.change(screen.getByLabelText('本次任务要求'), { target: { value: '先保留草稿' } })
   expect(undo.hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
@@ -150,4 +152,24 @@ it('allows reversing an automatic skip but not a historical or already confirmed
   const buttons = screen.getAllByRole('button', { name: '撤销本次调整' })
   expect(buttons).toHaveLength(1)
   expect(buttons[0].closest('article')?.textContent).toContain('随便逛逛')
+})
+
+it('按状态筛选任务，切回全部时保留未保存的要求，展开详情不会执行任务', async () => {
+  const rest = vi.fn().mockResolvedValue({...card, tasks: [
+    {...card.tasks[0], status:'review'}, {...card.tasks[0],id:'second',label:'写稿',status:'ready', expected_output:'另一份稿件'}
+  ]})
+
+  render(<OperatorPage ctx={{rest} as unknown as PluginContext} />)
+  const review = await screen.findByRole('button',{name:'等我处理 1 项'})
+  fireEvent.click(review)
+  expect(screen.queryByRole('heading',{name:'写稿'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'详情'}))
+  expect(screen.getByText(/预期结果.*一份待审稿件/).closest('[hidden]')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'调整任务'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'本次任务要求'}),{target:{value:'等新素材'}})
+  fireEvent.click(screen.getByRole('button',{name:'待执行 1 项'}))
+  expect(screen.getByRole('heading',{name:'写稿'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'全部任务'}))
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'本次任务要求'}).value).toBe('等新素材')
+  expect(rest).toHaveBeenCalledOnce()
 })

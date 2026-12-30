@@ -19,6 +19,7 @@ def overview(store):
     with store.connection() as db:
         db.execute("BEGIN")
         counts = _counts(store, db, day)
+        trend = activity_trend(db, day)
         activity = daily_activity(db, day)
         counts["model_calls"] = sum(activity["roles"].values())
         pending = pending_counts(store, db, day)
@@ -43,7 +44,7 @@ def overview(store):
         "scope": {"business_id": store.scope["business_id"], "topic_id": store.scope["id"]} if store.scope else None,
         "topic": policy["topic"], "goal": policy["goal"], "enabled": policy["enabled"],
         "paused": paused, "online": online, "counts": counts, "pending": pending,
-        "runs": runs, "publications": publications, "report": dict(report) if report else None,
+        "trend": trend, "runs": runs, "publications": publications, "report": dict(report) if report else None,
         "model_activity": activity, "supports_model_usage": True,
         "schedule": sorted(scheduled, key=lambda row: row["next_at"])[:6],
         "analysis": _analysis(store, policy),
@@ -84,3 +85,20 @@ def _analysis(store, policy):
     with store.connection() as db:
         return [dict(r) for r in db.execute("SELECT id,kind,json_extract(data,'$.created') AS created,json_extract(data,'$.detail') AS detail "
                 "FROM objects WHERE kind IN ('analytics_report','industry_report') AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? ORDER BY created DESC LIMIT 2", (policy['topic'],))]
+
+
+def activity_trend(db, day):
+    """Count confirmed actions on the ledger's own operating day, including quiet days."""
+    from datetime import date, timedelta
+
+    end = date.fromisoformat(day)
+    days = {(end - timedelta(days=i)).isoformat(): {"published": 0, "interactions": 0} for i in reversed(range(7))}
+    for stamp, kind, count in db.execute(
+        "SELECT day,kind,count(*) FROM actions WHERE day BETWEEN ? AND ? AND "
+        f"((kind='publish' AND {PLATFORM_PUBLISHED_SQL}) OR "
+        "(kind IN ('comment','reply','follow','dm') AND state IN ('published','confirmed'))) GROUP BY day,kind",
+        (min(days), day),
+    ):
+        if stamp in days:
+            days[stamp]["published" if kind == "publish" else "interactions"] += count
+    return [{"day": stamp, **values} for stamp, values in days.items()]

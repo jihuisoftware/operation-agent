@@ -90,7 +90,7 @@ it.each([false, true])('starts from content without account prerequisites, with 
   })
 
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   expect((await screen.findByRole('tab', { name: '运营内容' })).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByRole('button', { name: '连接模型' })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: '你想做什么内容？' }).closest('details')).toBeNull()
@@ -154,7 +154,7 @@ it('simple and detailed edits preserve saved values, and Profile switching drops
 
   const ctx = { rest } as unknown as PluginContext
   const view = render(<PlanEditor ctx={ctx} owner={owner} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   await screen.findByLabelText('你想做什么内容？')
   fireEvent.change(screen.getByLabelText('你想做什么内容？'), { target: { value: '修改主题' } })
   const save = screen.getByRole('button', { name: '保存设置' })
@@ -172,7 +172,7 @@ it('simple and detailed edits preserve saved values, and Profile switching drops
     allowed: initial.policy.allowed
   })
   view.rerender(<PlanEditor ctx={ctx} owner={{ ...owner, profile: 'two' }} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   await waitFor(() => expect((screen.getByLabelText('你想做什么内容？') as HTMLInputElement).value).toBe('另一份主题'))
   expect(screen.queryByText(/将更新以下已保存配置/)).toBeNull()
 })
@@ -190,12 +190,13 @@ it('previews the topic schedule and distinguishes edits from the saved policy', 
   })
 
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   const topic = await screen.findByRole('textbox', { name: '你想做什么内容？' })
   fireEvent.change(topic, { target: { value: '手冲指南' } })
   fireEvent.mouseDown(screen.getByRole('tab', { name: '日常操作' }), { button: 0 })
   const saved = await screen.findByText(/修改预览.*09:15–18:45.*UTC.*每日新稿目标 4 篇.*收件间隔 2 小时/)
   expect(saved).toBeTruthy()
+  fireEvent.click(screen.getByText('时区与截止日期'))
   const interval = screen.getByLabelText('收件间隔（分钟）')
   expect((interval as HTMLInputElement).value).toBe('120')
   fireEvent.change(interval, { target: { value: '45' } })
@@ -223,7 +224,7 @@ it('keeps unsaved keyword and review inputs when switching tabs and saves the re
   })
 
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   const content = await screen.findByRole('tab', { name: '运营内容' })
   const daily = screen.getByRole('tab', { name: '日常操作' })
   const topic = screen.getByRole('textbox', { name: '你想做什么内容？' })
@@ -232,6 +233,7 @@ it('keeps unsaved keyword and review inputs when switching tabs and saves the re
   fireEvent.click(screen.getByText('内容来源'))
   fireEvent.change(screen.getByRole('textbox', { name: '手动添加关键词' }), { target: { value: '未添加的词' } })
   fireEvent.keyDown(daily, { key: 'Enter' })
+  fireEvent.click(await screen.findByText('稿件审核'))
   fireEvent.change(await screen.findByRole('combobox', { name: '审核模式' }), { target: { value: 'score' } })
   fireEvent.change(screen.getByRole('spinbutton', { name: '自动放行门槛' }), { target: { value: 88 } })
   fireEvent.mouseDown(content, { button: 0 })
@@ -312,7 +314,7 @@ it.each(['提交超时', '读回失败'])('replays the same save after %s, disab
   })
 
   render(<PlanEditor ctx={{ rest } as unknown as PluginContext} owner={owner} />)
-  fireEvent.click(await screen.findByText('切换到专业模式'))
+  fireEvent.click(await screen.findByText('更多设置'))
   const input = await screen.findByLabelText('你想做什么内容？')
   const save = screen.getByRole('button', { name: '保存设置' }) as HTMLButtonElement
 
@@ -321,6 +323,7 @@ it.each(['提交超时', '读回失败'])('replays the same save after %s, disab
     fireEvent.click(save)
   }
 
+  fireEvent.click(await screen.findByText('运行条件'))
   await screen.findByRole('region', { name: '运行条件' })
   expect(save.disabled).toBe(true)
   fireEvent.change(input, { target: { value: '第一次修改' } })

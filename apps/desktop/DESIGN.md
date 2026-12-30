@@ -45,19 +45,20 @@ one-off at the call site.
 
 ## Information architecture
 
-- **Ordinary launch opens the active business conversation.** A fresh workspace offers onboarding, a writing trial and the offline demo. A stopped business stays stopped. Explicit deep links keep their destination.
-  内容作品 opens the gallery. 新建作品 and existing editor links use the dedicated writing route.
+- **Ordinary launch opens 首页 for the active business. AI 助手 opens its conversation.** A fresh workspace offers onboarding, a writing trial and the offline demo. A stopped business stays stopped. Explicit deep links keep their destination.
+  内容 opens the gallery. 新建作品 and existing editor links use the dedicated writing route.
 - **Business conversations live under 我的业务.** The active business opens its existing conversation.
   历史业务 opens a read-only transcript. The topic picker still opens the business directory.
-  工作计划, 内容作品, 用户互动, 运营报告 and 运营资料 are the daily destinations. 会话历史与项目
-  expands on request or via the session search shortcut. The footer keeps 运营平台, 设置 and 更多 in one row.
+  工作计划, 内容, 互动, 数据, 素材库, AI 助手 and 智能创作 are the daily destinations. 会话历史与项目
+  expands on request or via the session search shortcut. The footer keeps 平台账号, 设置 and 更多 in one row.
   更多 stays visible and disabled while its menu is empty.
-  The main navigation continues below 运营资料 with 运营总览, 任务与执行记录, the board, 新建通用会话, 扩展工具 and development-only 任务调试.
+  首页 comes first. The 更多 menu contains 任务与执行记录, Token 用量, the board, 新建通用会话, 扩展工具 and development-only 任务调试.
   Core navigation consumes contribution preferences and the registered activity indicators.
 - **Tasks group running, upcoming and history, including the scoped operations ledger.** Upcoming steps keep their independent cancellation;
   cancelling a pending occurrence does not undo a started step. Ordinary Cron tasks remain manageable.
+- **Topic agenda.** Separate the daily draft target from publishing and comment caps. Show actual start times, distinct scheduled releases and per-platform receipts. Keep raw errors in details. Execution history has no resume or publish actions.
 - **One configuration editor.** Home links to the current topic plan in 业务与主题. Browsing the directory preserves selection. The directory and business summary open topic plans in a dialog and preserve the underlying selection. Direct plan routes select their topic.
-  Common and advanced controls progressively disclose detail. Shared model budgets and profile-wide pause belong to the directory settings.
+  工作计划 → 编辑计划 uses the same editor for the selected topic. Common and advanced controls progressively disclose detail. Shared model budgets and profile-wide pause belong to the directory settings.
   Missing account/assets/knowledge block their modules, not saving the whole plan. Preserve saved settings.
 - **Separate selection, readiness and execution.** Never present “selected” as “ready” or a submitted
   external action as verified success. Web takeover is distinct from global pause.

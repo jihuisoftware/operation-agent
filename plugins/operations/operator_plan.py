@@ -225,10 +225,49 @@ def display_order(task):
     return 5
 
 
+def day_tasks(store, db, date, version, policy, instant, *, historical=False):
+    from .manual import LABELS
+    from .operator_results import activity, artifacts
+
+    topic = store.scope
+    business = topic["business_id"]
+    changes = history(db, date)
+    results = activity(db, date)
+    epoch = topic["run_epoch"]
+    if historical:
+        epoch = db.execute(
+            "SELECT max(epoch) FROM operator_tasks WHERE day=?", (date,)
+        ).fetchone()[0]
+    for r in db.execute(
+        """SELECT t.*,r.id AS run_id,coalesce(r.state,t.state) AS status,r.detail,g.data AS target
+          FROM operator_tasks t LEFT JOIN operator_targets g ON g.task_id=t.id LEFT JOIN runs r ON r.stage=t.stage AND r.slot=t.slot AND r.day=t.day
+          WHERE t.day=? AND t.epoch=? ORDER BY t.rowid""",
+        (date, epoch),
+    ):
+        task = {
+            **dict(r),
+            **details(changes[r["id"]]),
+            "business_id": business,
+            "topic_id": topic["id"],
+            "topic": topic["name"],
+            "expected_output": OUTPUTS.get(r["stage"], "流程产出"),
+            "window": [policy["work_start"], policy["work_end"]],
+            **presentation(r),
+            "date": date,
+            "label": LABELS.get(r["stage"], r["stage"]),
+        }
+        task["can_undo"] = bool(
+            not historical and not topic["paused"] and not topic["archived"]
+            and plan_undo.available(task, epoch=topic["run_epoch"], version=version, now=instant)
+        )
+        task.pop("target", None)
+        artifacts(db, task, *results)
+        yield task
+
+
 def snapshot(directory, business, day=None, *, card_only=False, objectives=None):
     from datetime import UTC, datetime
-    from .manual import LABELS
-    from .operator_results import activity, artifacts, briefing
+    from .operator_results import briefing
     from .weekly_measurements import PlanReviews
 
     catalog = directory.catalog()
@@ -265,38 +304,8 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
                     notes.extend(search_schedule.notes(store, db, date))
                     if notes:
                         planning_limits.append({"topic_id": topic["id"], "topic": topic["name"], "notes": notes})
-            changes = history(db, date)
-            results = activity(db, date)
-            epoch = catalog["run_epoch"]
-            if day or business != catalog["current_business_id"]:
-                epoch = db.execute(
-                    "SELECT max(epoch) FROM operator_tasks WHERE day=?", (date,)
-                ).fetchone()[0]
-            for r in db.execute(
-                """SELECT t.*,r.id AS run_id,coalesce(r.state,t.state) AS status,r.detail,g.data AS target
-                  FROM operator_tasks t LEFT JOIN operator_targets g ON g.task_id=t.id LEFT JOIN runs r ON r.stage=t.stage AND r.slot=t.slot AND r.day=t.day
-                  WHERE t.day=? AND t.epoch=? ORDER BY t.rowid""",
-                (date, epoch),
-            ):
-                task = {
-                    **dict(r),
-                    **details(changes[r["id"]]),
-                    "business_id": business,
-                    "topic_id": topic["id"],
-                    "topic": topic["name"],
-                    "expected_output": OUTPUTS.get(r["stage"], "流程产出"),
-                    "window": [policy["work_start"], policy["work_end"]],
-                    **presentation(r),
-                    "date": date,
-                    "label": LABELS.get(r["stage"], r["stage"]),
-                }
-                task["can_undo"] = bool(
-                    not day and not store.scope["paused"] and not topic["archived"]
-                    and plan_undo.available(task, epoch=catalog["run_epoch"], version=version, now=instant)
-                )
-                task.pop("target", None)
-                artifacts(db, task, *results)
-                tasks.append(task)
+            tasks.extend(day_tasks(store, db, date, version, policy, instant,
+                                   historical=bool(day or business != catalog["current_business_id"])))
             reports.extend(
                 dict(r, topic_id=topic['id'], topic=topic['name'])
                 for r in db.execute(

@@ -35,6 +35,9 @@ def test_overview_aggregates_all_records_without_exposing_source_bodies(tmp_path
         db.execute("INSERT INTO runs VALUES (?,?, 'research','09:00',0,'failed','采集失败',?,NULL)",
                    ("failed", day, f"{day}T01:00:00+00:00"))
     result = overview(store)
+    assert len(result["trend"]) == 7
+    assert result["trend"][-1] == {"day": day, "published": 1, "interactions": 1}
+    assert not any(row["published"] for row in result["trend"][:-1])
     assert result["counts"] == {"sources": 126, "sources_read": 125, "topics": 1, "content": 1,
                                 "published": 1, "interactions": 1, "model_calls": 1}
     assert result["pending"] == {"unverified": 2, "inbox": 1, "content": 1, "failed_today": 1}
