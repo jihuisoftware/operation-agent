@@ -104,9 +104,8 @@ def generate_topics(store, policy, day, version, *, force=False):
     return f"使用 {len(evidence)} 条已整理资料，生成 {len(result['topics'])} 个候选选题；未进行采集或内容生产"
 
 
-def candidates(brief, *, published=None):
+def _proposals(brief):
     # Legacy briefs can contain plain titles. New proposals must cite their own evidence.
-    rows = []
     known = brief.get("source_ids", [])
     suggestions = proposals(brief.get("result", {}))
     if not isinstance(suggestions, list):
@@ -117,14 +116,16 @@ def candidates(brief, *, published=None):
         if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
             continue
         title = item["title"].strip()[:200]
-        ids = item.get("source_ids")
-        if published is not None and not ids:
-            continue
-        ids = ids or known
+        explicit = bool(item.get("source_ids"))
+        ids = item["source_ids"] if explicit else known
         if not isinstance(ids, list) or any(not isinstance(i, str) or i not in known for i in ids):
             continue
-        rows.append({"title": title, "reason": str(item.get("reason", item.get("angle", "")))[:2000],
-                     "source_ids": ids, **topic_scoring.rating(item)})
+        yield {"title": title, "reason": str(item.get("reason", item.get("angle", "")))[:2000],
+               "source_ids": ids, **topic_scoring.rating(item)}, explicit
+
+
+def candidates(brief, *, published=None):
+    rows = [row for row, explicit in _proposals(brief) if published is None or explicit]
     # Saved indices are part of the selection contract. Rank once before persistence.
     return topic_scoring.rank(rows, published) if published is not None else rows
 
@@ -140,23 +141,30 @@ def catalog_snapshot(store, policy, day):
     day = day or local_day(policy)
     with store.connection() as db:
         db.execute("BEGIN")
-        rows = {}
-        for kind in ("brief", "topic_selection"):
-            row = db.execute(
-                "SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.day')=? "
-                "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
-                "AND (json_extract(data,'$.debug_id') IS NULL OR json_extract(data,'$.debug_id')=?) "
-                "ORDER BY created DESC,rowid DESC LIMIT 1",
-                (kind, day, policy["topic"], getattr(store, "debug_id", None))).fetchone()
-            rows[kind] = {**json.loads(row["data"]), "id": row["id"]} if row else None
-        brief = rows["brief"]
-        refs = brief["result"].get("publication_feedback") if brief else None
-        stale = not topic_feedback.current(store, db, refs)
+        data, brief, _ = snapshot_in(store, db, version, policy, day)
+        return data, brief
+
+
+def snapshot_in(store, db, version, policy, day):
+    rows = {}
+    for kind in ("brief", "topic_selection"):
+        row = db.execute(
+            "SELECT id,data FROM objects WHERE kind=? AND json_extract(data,'$.day')=? "
+            "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? "
+            "AND (json_extract(data,'$.debug_id') IS NULL OR json_extract(data,'$.debug_id')=?) "
+            "ORDER BY created DESC,rowid DESC LIMIT 1",
+            (kind, day, policy["topic"], getattr(store, "debug_id", None))).fetchone()
+        rows[kind] = {**json.loads(row["data"]), "id": row["id"]} if row else None
+    brief = rows["brief"]
+    refs = brief["result"].get("publication_feedback") if brief else None
+    stale = not topic_feedback.current(store, db, refs)
+    proposals = list(_proposals(brief)) if brief and not stale else []
+    explicit = {index for index, (_, cited) in enumerate(proposals) if cited}
     return {"version": version, "day": day, "scope_topic": policy["topic"],
-            "brief_id": brief["id"] if brief else None, "candidates": candidates(brief) if brief and not stale else [],
+            "brief_id": brief["id"] if brief else None, "candidates": [item for item, _ in proposals],
             "feedback_versions": dict(refs) if refs and not stale else {}, "feedback_stale": stale,
             "score_dimensions": topic_scoring.dimensions(),
-            "selected": rows["topic_selection"]}, brief
+            "selected": rows["topic_selection"]}, brief, explicit
 
 
 def select(store, body):

@@ -7,7 +7,7 @@ import { $workspaces, ownerKey, scopePath } from '../workspace-state'
 
 import { Coach } from './coach'
 import { ExampleLibrary } from './library'
-import { backToSources, expired, loadSelection } from './selection'
+import { backToSources, backToTopics, expired, fromTopics, loadSelection } from './selection'
 import { Shelf } from './shelf'
 import { Exercise, NewExercise } from './studio'
 import { type Catalog, findVersion, type LinkPreview, type Room, type TrialSource } from './types'
@@ -59,13 +59,21 @@ function Loading({ error, platform, materialSet, switchPlatform, reload }: Loadi
           返回小红书训练室
         </Button>
       )}
-      {materialSet && (
+      {materialSet && (fromTopics(materialSet) ? (
+        <Button onClick={backToTopics} size="sm" variant="link">
+          返回选题管理
+        </Button>
+      ) : (
         <Button onClick={backToSources} size="sm" variant="link">
           返回来源素材库
         </Button>
-      )}
+      ))}
     </div>
   )
+}
+
+function keepsExerciseOpen(action: string) {
+  return action === 'reference' || (action.startsWith('library_') && action !== 'library_train')
 }
 
 function Workspace({
@@ -190,9 +198,7 @@ function Workspace({
         }
       }
 
-      const manage = (action.startsWith('library_') && action !== 'library_train') || action === 'reference'
-
-      if (manage) {
+      if (keepsExerciseOpen(action)) {
         setData({
           ...data,
           stamp: result.stamp,
@@ -201,7 +207,18 @@ function Workspace({
           stats: result.stats
         })
       } else {
-        setData({ ...result, signal })
+        // A failed first exercise returns an ordinary catalog. Keep the reviewed
+        // editions and the proposal boundary when the user elects to retry.
+        const next =
+          data.materialSet && !selected && !result.selected
+            ? await loadSelection(ctx, data.materialSet, platform)
+            : result
+
+        if (signal.aborted) {
+          return false
+        }
+
+        setData({ ...next, signal })
         setImport('')
 
         if (!['rule', 'retain', 'favorite', 'best'].includes(action)) {
@@ -445,7 +462,7 @@ function RoomNotice({ busy, notice }: { busy: string; notice: string }) {
   if (busy) {
     const progress = ['learn', 'next', 'rewrite'].includes(busy)
       ? 'AI 正在阅读批改…'
-      : ['generate', 'retry'].includes(busy)
+      : ['generate', 'topic_trial', 'retry'].includes(busy)
         ? 'AI 正在试写…'
         : '正在保存…'
 

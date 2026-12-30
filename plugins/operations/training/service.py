@@ -5,7 +5,7 @@ import time
 from .. import model_errors
 from ..operator_memory import identity
 from ..writing_drafts import DraftConflict
-from . import book, coach, library, materials, submission
+from . import book, coach, library, materials, proposals, submission
 
 
 def replay(data, body):
@@ -34,7 +34,9 @@ def mutate(store, body):
         prior = replay(data, body)
     if prior:
         return book.catalog(store, platform, *prior)
-    if body["action"] in coach.ACTIONS:
+    if "proposal" in body and body["action"] != "topic_trial":
+        raise ValueError("请从选题试写入口重新选择")
+    if body["action"] in coach.ACTIONS or body["action"] == "topic_trial":
         result = generate(store, body, version, policy)
     elif body["action"] == "submit":
         result = handoff(store, body, version, policy)
@@ -84,7 +86,9 @@ def generate(store, body, version, policy):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, stamp = book.load(store, db, body["platform"], version, policy, body)
-            job, context = coach.inputs(db, store, data, current, body, policy)
+            proposals.verify(store, db, policy, version, body)
+            exercise = dict(body, action="generate") if body["action"] == "topic_trial" else body
+            job, context = coach.inputs(db, store, data, current, exercise, policy)
             remember(data, body, (job["parent"], "上一请求已经受理，请刷新查看结果，避免重复调用"))
             book.save(db, data, current)
             next_stamp = identity(stamp, data["revision"])
@@ -99,6 +103,7 @@ def generate(store, body, version, policy):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, _ = book.load(store, db, body["platform"], version, policy, {**body, "stamp": next_stamp})
+            proposals.verify(store, db, policy, version, body)
             if job["parent"]:
                 materials.validate(db, policy, current, body["platform"], book.locate(data, job["parent"])[0])
             for key, signature in job["links"].items():

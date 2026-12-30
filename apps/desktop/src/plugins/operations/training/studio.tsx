@@ -35,7 +35,10 @@ export function NewExercise({ room }: { room: Room }) {
   const create = async () => {
     const ok = await (paste
       ? run('paste', { title, body: seed, scene })
-      : run('generate', { mode, seed, scene, focus, count, ...sourceRequest(data, sources) }))
+      : run(data.proposal ? 'topic_trial' : 'generate', {
+        mode, seed, scene, focus, count, ...sourceRequest(data, sources),
+        ...(data.proposal && { proposal: data.proposal.reference })
+      }))
 
     if (ok) {
       clear()
@@ -56,7 +59,8 @@ export function NewExercise({ room }: { room: Room }) {
           ))}
         </select>
       </div>
-      {data.selection && <SelectionPreview ids={sources} remove={id => setSources(sources.filter(key => key !== id))} selection={data.selection} />}
+      {data.selection && <SelectionPreview ids={sources} proposal={data.proposal?.title}
+        remove={id => setSources(sources.filter(key => key !== id))} selection={data.selection} />}
       {mode === '独立考试' && (
         <p className="tr-banner">AI 使用已确认的写作记忆和当前偏好。批改前隐藏总结，不提供以前的批改原文。</p>
       )}

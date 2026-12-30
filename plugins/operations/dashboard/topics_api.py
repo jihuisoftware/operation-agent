@@ -16,8 +16,14 @@ def generate(body: dict):
 
 @router.get("")
 def topics_catalog():
-    from plugins.operations.topics import catalog
+    from ..training.proposals import catalog
     return checked(lambda: catalog(Store()))
+
+
+@router.post("/training")
+def preview_training(body: dict):
+    from ..training.proposals import preview
+    return checked_resource(lambda: preview(Store(), body))
 
 
 @router.get("/feedback")

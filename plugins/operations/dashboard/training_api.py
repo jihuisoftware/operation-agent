@@ -16,9 +16,10 @@ def read(platform: str = "xiaohongshu"):
 @router.post("/selection")
 def prepare(body: dict):
     def preview():
-        if set(body) != {"platform", "selection"} or not isinstance(body["selection"], list):
+        if (set(body) not in ({"platform", "selection"}, {"platform", "selection", "proposal"})
+                or not isinstance(body["selection"], list) or ("proposal" in body and not isinstance(body["proposal"], dict))):
             raise ValueError("请从素材库重新选择资料")
-        return book.catalog(Store(), body["platform"], selection=body["selection"])
+        return book.catalog(Store(), body["platform"], selection=body["selection"], proposal=body.get("proposal"))
     return checked_resource(preview)
 
 

@@ -431,6 +431,17 @@ scripts/run_tests.sh tests/plugins/test_operations_weekly_measurements.py
 scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 ```
 
+## 从候选选题进入训练室
+
+从已激活的仓库根目录运行，需项目测试环境和本地提交 `52f59fa6d4`。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_topic_training.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/topic_training_rollback.py
+```
+
+[交替演练](topic_training_rollback.py)用六个离线进程共用临时业务。旧插件通过本地模型传输生成有原文引用和作品反馈的候选，保留已指定的题目。升级预览后降级，旧插件拒绝新选材和试写请求。再次升级后只生成一次训练稿。旧插件复查原回执并撤回选题反馈。新插件拒绝过期候选的新试写，原练习和指定题目仍保留。备份恢复不得带入练习正文或临时凭据，网页命令和提交许可不得增加。
+
 ## 发布反馈和选题撤回
 
 在已激活的仓库根目录运行。使用本地提交 `a8bc12123b` 和当前插件，五个离线进程共用隔离业务库。旧版建立合成发布记录和零值读数，新版保存反馈、生成候选、验证复用并选定题目。另一个进程撤回反馈后，旧版及再升级的新版都应保留已指定题目，不能继续自动选用原候选。全程仅有最初的合成发布动作和一份本地许可，不访问真实平台或付费模型。
