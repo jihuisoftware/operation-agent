@@ -91,3 +91,41 @@ def test_a_failed_poll_does_not_shorten_a_real_receipt_on_the_same_worker(worker
         pending.result(timeout=5)
     assert store.command(key)["state"] == "done"
     assert not client.post(path, json=body).json()["command"]
+
+
+@pytest.mark.parametrize("other_ready", [False, True])
+def test_short_topic_lock_recovers_in_same_poll_without_displacing_ready_work(tmp_path, monkeypatch, other_ready):
+    from tests.plugins.test_operations_workspace_accounts import account_topics
+
+    directory, (first, second) = account_topics(tmp_path)
+    delayed = first.enqueue("account", {})
+    ready = second.enqueue("account", {}) if other_ready else None
+    original = directory.store
+    contended = False
+
+    def open_topic(business, topic):
+        nonlocal contended
+        if topic == first.scope["id"] and not contended:
+            contended = True
+            # Hold a real exclusive lock through the first open only, independent of host speed.
+            with closing(sqlite3.connect(first.path)) as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+                return original(business, topic)
+        return original(business, topic)
+
+    monkeypatch.setattr(directory, "store", open_topic)
+
+    def poll(worker):
+        return workspace_broker.poll(directory, first.scope["account"], worker, False,
+                                     read_protocol=2, write_protocol=1)
+
+    result = poll("owner")
+    assert contended and not result.get("heartbeat_issues")
+    assert set(result["heartbeat_topics"]) == {first.scope["id"], second.scope["id"]}
+    assert result["command"]["id"] == (ready or delayed)
+    assert not poll("observer")["command"]
+    if other_ready:
+        second.acknowledge(ready, "owner", {"state": "logged_out"})
+        assert poll("owner")["command"]["id"] == delayed
+    first.acknowledge(delayed, "owner", {"state": "logged_out"})
+    assert not poll("observer")["command"]

@@ -56,7 +56,7 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
     command, reports, notices = None, [], []
     heartbeat_topics = []
     writers = {}
-    for topic in rotation.ordered(topics, previous):
+    for topic in sweep.ordered(topics, previous):
         scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
         label = topic['business_name'] + ' / ' + topic['name']
         hint = hints.get(topic["id"])
@@ -106,10 +106,24 @@ class _TopicSweep:
     deadline: float = field(default_factory=lambda: monotonic() + storage_locks.POLL_WAIT)
     cancellations: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
+    deferred: list = field(default_factory=list)
+    retrying: bool = False
+
+    def ordered(self, topics, previous):
+        # Visit all available queues first. A competing heartbeat may have
+        # released its locks by then, without extending this sweep's budget.
+        yield from rotation.ordered(topics, previous)
+        self.retrying = True
+        for topic in self.deferred:
+            if monotonic() < self.deadline:
+                yield topic
+            else:
+                self.issues.append({"topic_id": topic["id"], "reason": "busy"})
 
     def observe(self, topic, hint, skip_queue, alerts):
-        from . import dispatch_status
+        from . import dispatch_status, kanban_receipts
 
+        committed = False
         try:
             if hint and (not hint["queued"] or skip_queue):
                 report, events = rotation.projection(hint)
@@ -118,13 +132,23 @@ class _TopicSweep:
                 store = self.directory.store(topic["business_id"], topic["id"])
                 if store.scope["run_epoch"] != self.epoch or store.scope["account"] != self.account:
                     return None
-                report, events, pending, writer = _refresh(
-                    store, self.worker, self.wake_only, self.cancellations, alerts, self.include_inbox, self.include_drafts
-                )
+                with store.connection() as db:
+                    report, events, pending, writer = _refresh(
+                        store, db, self.worker, self.wake_only, self.cancellations, alerts,
+                        self.include_inbox, self.include_drafts,
+                    )
+                    committed = True
+                    # Board receipt lookup may open another reader. Publish the heartbeat first.
+                    db.execute("BEGIN")
+                    changed = kanban_receipts.changed(db)
+                kanban_receipts.sync(store, changed)
             return report, events, writer, store if pending else None
         except dispatch_status.TOPIC_ERRORS as error:
             reason = "busy" if storage_locks.busy(error) else dispatch_status.reason(error)
-            self.issues.append({"topic_id": topic["id"], "reason": reason})
+            if reason == "busy" and not committed and not self.retrying:
+                self.deferred.append(topic)
+            else:
+                self.issues.append({"topic_id": topic["id"], "reason": reason})
             return None
 
     def status(self, business, topics, endpoint, writers, write_protocol):
@@ -149,31 +173,25 @@ def _reference(scope, epoch, writer):
     return {"scope": scope, "epoch": epoch, "kind": writer["kind"], "action_id": writer["action_id"]}
 
 
-def _refresh(store, worker, wake_only, cancellations, alerts, carryover_inbox, carryover_drafts):
-    from . import kanban_receipts
+def _refresh(store, db, worker, wake_only, cancellations, alerts, carryover_inbox, carryover_drafts):
     from .batch_cancellation import worker_commands
     from .execution import carryover_notices
 
-    with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        heartbeat(db, worker, wake_only)
-        cancelled = worker_commands(db, worker)
-        row = db.execute("""SELECT id,created,json_extract(data,'$.day') AS day FROM objects
-                          WHERE kind='report' ORDER BY created DESC LIMIT 1""").fetchone()
-        report = dict(row) if row else None
-        events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
-            "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
-        pending, writer = rotation.remember(store, db, report, events)
-        staged = alerts.copy() if alerts is not None else None
-        carryover_notices.collect(store, db, worker, staged, include_inbox=carryover_inbox, include_drafts=carryover_drafts)
-        # Board receipt lookup may open another reader. Publish the heartbeat first.
-        db.commit()
-        cancellations.extend(cancelled)
-        if staged is not None:
-            alerts[:] = staged
-        db.execute("BEGIN")
-        changed = kanban_receipts.changed(db)
-    kanban_receipts.sync(store, changed)
+    db.execute("BEGIN IMMEDIATE")
+    heartbeat(db, worker, wake_only)
+    cancelled = worker_commands(db, worker)
+    row = db.execute("""SELECT id,created,json_extract(data,'$.day') AS day FROM objects
+                      WHERE kind='report' ORDER BY created DESC LIMIT 1""").fetchone()
+    report = dict(row) if row else None
+    events = [{**json.loads(item["data"]), "id": item["id"]} for item in db.execute(
+        "SELECT id,data FROM events WHERE kind='publication_notice' ORDER BY id DESC LIMIT 10")]
+    pending, writer = rotation.remember(store, db, report, events)
+    staged = alerts.copy() if alerts is not None else None
+    carryover_notices.collect(store, db, worker, staged, include_inbox=carryover_inbox, include_drafts=carryover_drafts)
+    db.commit()
+    cancellations.extend(cancelled)
+    if staged is not None:
+        alerts[:] = staged
     return report, events, pending, writer
 
 
