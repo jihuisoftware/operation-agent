@@ -12,8 +12,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
 from . import portable_citations, portable_creative, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
-from . import portable_files, portable_writing
-from .folder_files import publish_exclusive as publish_backup, unlink_created, verified_bytes
+from . import portable_assets, portable_files, portable_writing
+from .folder_files import publish_exclusive as publish_backup, unlink_created
 from .portable_files import publish_exclusive
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -45,7 +45,6 @@ RESOURCES = {
     "operator_setting",
     "assistant_portrait",
 }
-FILES = {"asset": "assets", "source_image": "reference-images"}
 
 
 def inactive(settings):
@@ -66,16 +65,7 @@ def inactive(settings):
     }
 
 
-def media_name(row):
-    name = row["data"]["file"]
-    if not re.fullmatch(
-        r"[a-f0-9]{64}(?:\.(?:jpeg|jpg|webp|png))?", name
-    ) or name.split(".")[0] != row["id"].removeprefix("reference-image:"):
-        raise ValueError("备份素材标识不一致")
-    return FILES[row["kind"]] + "/" + name
-
-
-def snapshot_topic(store, db, archive, files, directory_db):
+def snapshot_topic(store, db, directory_db):
     version, policy = db.execute(
         "SELECT version,data FROM settings WHERE id=1"
     ).fetchone()
@@ -87,17 +77,6 @@ def snapshot_topic(store, db, archive, files, directory_db):
         row = {**dict(record), "data": json.loads(record["data"])}
         if row["data"].get("debug_id"):
             continue
-        if row["kind"] in FILES:
-            name = media_name(row)
-            if name not in files:
-                raw = verified_bytes(
-                    store,
-                    row["kind"],
-                    row["id"].removeprefix("reference-image:"),
-                    row["data"]["file"],
-                )
-                files[name] = len(raw)
-                archive.writestr(name, raw)
         portable_creative.capture(db, store.scope, row)
         rows.append(row)
     from .training.memory import portable_rules
@@ -191,12 +170,12 @@ def export_business(directory, business, path):
             )
             if row["kind"] in RESOURCES
         ]
-        files = {}
         with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
             topics = [
-                snapshot_topic(store, conn, archive, files, db)
+                snapshot_topic(store, conn, db)
                 for store, conn in zip(stores, connections, strict=True)
             ]
+            files = portable_assets.capture(db, business, stores, topics, archive)
             base = portable_citations.envelope(topics, _schema(topics))
             manifest = encoded(
                 dict(
@@ -306,8 +285,8 @@ def _inspect_objects(data, topic, referenced):
         if row["kind"] == "writing_draft":
             portable_writing.verify(data["business"], topic["id"], row)
         portable_creative.verify(data, topic, row)
-        if row["kind"] in FILES:
-            referenced.add(media_name(row))
+        if row["kind"] in portable_assets.FILES:
+            referenced.add(portable_assets.media_name(row, data["business"], topic["id"]))
 
 
 def verify(path):
@@ -347,7 +326,7 @@ def rebuild(topic, path):
                 value.pop("automatic_review", None)
                 value.update(ready=False, review_pending=False, require_operator_release=True, state="declined")
                 value["editorial_hold"]["transferred"] = True
-            if kind in FILES:
+            if kind in portable_assets.FILES:
                 value["authorized"] = False
             db.execute(
                 "INSERT INTO objects VALUES (?,?,?,?)",
@@ -441,6 +420,7 @@ def install(directory, data, staging, sources, existing):
                 "INSERT INTO resources VALUES (?,?,?,?,?)",
                 (business, item["kind"], item["id"], encoded(value), item["created"]),
             )
+        portable_assets.install(db, business, data["topics"])
         (directory.root / "topics").mkdir(exist_ok=True)
         if (directory.root / "topics").is_symlink():
             raise ValueError("主题目录无效")

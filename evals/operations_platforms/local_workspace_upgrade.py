@@ -151,6 +151,46 @@ def check_retry(directory, backup, business):
     enforce(not list(root.glob(".operations-restore-*")), "仍有未清理的恢复暂存目录")
 
 
+def prepare_library(directory, data):
+    from io import BytesIO
+    from PIL import Image
+    from plugins.operations import recycle, workspace_resources
+
+    business = data["business"]
+    first, second = data["topics"]
+    owner = directory.store(business, first["id"])
+    stale = directory.store(business, second["id"])
+    withdrawn = first["images"][0]
+    workspace_resources.withdraw_asset(owner, withdrawn)
+    revision = next(row["consent_revision"] for row in owner.objects("asset") if row["id"] == withdrawn)
+    enforce(not any(row.get("revoked") for row in stale.objects("asset")), "未留下旧授权副本")
+
+    # Only the temporary topic receives this third image before its removal.
+    scratch = directory.create("临时相册", business=business)["topic_id"]
+    stream = BytesIO()
+    Image.new("RGB", (8, 12), "orange").save(stream, "PNG")
+    key = directory.store(business, scratch).add_asset("落日.png", stream.getvalue(), True)
+    request = dict(kind="topic", business_id=business, topic_id=scratch)
+    preview = recycle.change(directory, {**request, "action": "preview"})
+    recycle.change(directory, {**request, "action": "delete", "ticket": preview["ticket"]})
+    return dict(extra=key, withdrawn=withdrawn, revision=revision)
+
+
+def check_library(directory, data):
+    from plugins.operations.publication_snapshot import asset_bytes
+
+    expected = data["library"]
+    for entry in reversed(data["topics"]):
+        store = directory.store(data["business"], entry["id"])
+        images = {row["id"]: row for row in store.objects("asset")}
+        enforce(set(images) == {*entry["images"], expected["extra"]}, "共享原图丢失或串入其他业务")
+        enforce(all(image["authorized"] is False for image in images.values()), "恢复后重新授予了素材权限")
+        extra = images[expected["extra"]]
+        enforce(sha256(asset_bytes(extra, store)).hexdigest() == expected["extra"], "共享图片与原件不符")
+        prior = images[expected["withdrawn"]]
+        enforce(prior.get("revoked") and prior.get("consent_revision") == expected["revision"], "旧副本覆盖撤回记录")
+
+
 def step(stage, root, source, data):
     enforce(root.name.startswith("ops-local-workspace-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
             "仅在隔离配置中演练")
@@ -174,14 +214,19 @@ def step(stage, root, source, data):
             check_retry(directory, backup, data["business"])
         else:
             check_restore(directory, backup)
+        if data.get("library"):
+            check_library(directory, data)
     for index, entry in enumerate(data["topics"]):
         store = directory.store(data["business"], entry["id"])
         if (stage, index) in (("upgrade", 0), ("rollback", 1)):
             edit(store, entry)
         verify(store, entry, index, stage)
     if stage == "return":
+        if data.get("shared_assets"):
+            data["library"] = prepare_library(directory, data)
         result = portable.export_business(directory, data["business"], backup)
-        enforce(result["files"] == 2 and portable.verify(backup)["topics"] == 2, "素材去重或备份清单异常")
+        count = 3 if data.get("library") else 2
+        enforce(result["files"] == count and portable.verify(backup)["topics"] == 2, "素材去重或备份清单异常")
     return data
 
 
@@ -191,7 +236,7 @@ def run(args):
     with TemporaryDirectory(prefix="ops-local-workspace-") as folder:
         root = Path(folder).resolve()
         env = isolated_profile(root)
-        data = {}
+        data = {"shared_assets": args.shared_assets}
         final = ("interrupt", "restore") if args.interrupt_restore else ("restore",)
         for stage in ("seed", "upgrade", "rollback", "return", *final):
             if stage == final[0]:
@@ -221,4 +266,5 @@ if __name__ == "__main__":
         parser.add_argument("--built-from", required=True)
         parser.add_argument("--legacy-from", default=BASE)
         parser.add_argument("--interrupt-restore", action="store_true", help="在临时配置中断素材安装并重新恢复")
+        parser.add_argument("--shared-assets", action="store_true", help="核对未同步的共享原图与撤回记录")
         run(parser.parse_args())
