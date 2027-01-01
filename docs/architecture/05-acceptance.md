@@ -249,6 +249,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 选题依据与独立试写
 
+[二期工具](../../evals/operations_creation/pilot-v2.md)分开保存候选标注、同图同文标题盲选及同条件写稿对照。测试覆盖缺题、改序、输入漂移、超时、双拒、费用未知、失败回执和严重误放。离线浏览器演练只验证交互和文件往返。实际筛选准确率、标题偏好和新稿采用率均须另用本人选择和真实回执核对。
+
 [改稿与采用回归](../../tests/plugins/test_operations_writing_outcomes.py)核对同篇多次手改、撤回、只换图、人工采用与核实发布并存、暂停参考与恢复、旧版稿件和登录变化。检查推荐请求不重复统计同一作品，稿件、授权或本人反馈失效后不采纳过期结果。[跨版本演练](../../evals/operations_platforms/README.md#改稿与采用记录)确认明确采纳后才更新偏好，不代替本人盲评。
 
 [单篇不发与恢复](../../tests/plugins/test_operations_creative_decisions.py)验证请求重放、迟到确认、账号切换后再切回、已排期、分发结果不明、素材撤权、旧快照和备份恢复。[界面测试](../../apps/desktop/src/plugins/operations/creative-decision.test.tsx)覆盖取消、确认、原请求重试和从待审核页恢复。[旧版回读](../../evals/operations_platforms/README.md#暂不发与恢复)检查暂不发稿件不能被旧版误选。

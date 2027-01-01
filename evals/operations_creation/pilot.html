@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>创作评审 · 宠物生活</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f6f5f0;color:#212e2b;font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:1080px;margin:auto;padding:38px 28px 60px}header,.row,nav,footer,.choices,.meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}header{border-bottom:1px solid #cdd6cf;padding-bottom:18px}.eyebrow,.meta{font-size:13px;font-weight:600;color:#196555;letter-spacing:.04em}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}h1{font-size:clamp(24px,4vw,34px);font-weight:650;line-height:1.35;margin-top:6px}h2{font-size:23px;line-height:1.4;margin:8px 0 14px}h3{font-size:18px;margin:4px 0 10px}
+#intro,small,#save,#status{color:#54635e;font-size:14px}#intro{margin:16px 0}nav{gap:7px;margin:20px 0}nav button{min-width:44px;padding:6px 11px;font-variant-numeric:tabular-nums}nav button.done{background:#dbeae1;color:#214d40;border-color:transparent}
+button,textarea{font:inherit;border:1px solid #c5cec7;border-radius:9px;color:inherit;background:#fff}button{cursor:pointer;min-height:42px;font-size:15px;padding:8px 16px}button:hover{border-color:#1c6556}button:disabled{opacity:.45;cursor:default}button[aria-pressed=true],nav button[aria-current=step],.primary{background:#185647;color:#fff;border-color:#185647}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #c48125;outline-offset:3px}
+#basis,article{background:#fff;border:1px solid #dce0d9;border-radius:16px;padding:24px}#basis p{margin:8px 0;white-space:pre-wrap}.muted{color:#56655f}.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+article{display:flex;flex-direction:column;gap:14px}.copy{white-space:pre-wrap;overflow-wrap:anywhere;flex:1}.photos{display:flex;gap:8px;overflow:auto;scroll-snap-type:x mandatory}.photos img{display:block;width:100%;max-height:320px;object-fit:contain;flex:0 0 100%;scroll-snap-align:start;background:#f4f4f1;border-radius:10px}
+section{margin-top:18px}fieldset{border:0;padding:0;margin:18px 0 0;min-width:0}legend{font-weight:600;padding:0 0 8px}article fieldset{margin:0}.choices{gap:8px}article .choices button{padding:6px 11px;font-size:14px}
+#counts{display:flex;gap:16px;flex-wrap:wrap;color:#185647;font-size:14px}#counts span{font-variant-numeric:tabular-nums}#counts .over,.warn{color:#ad4a1e}
+textarea{display:block;resize:vertical;min-height:78px;padding:10px 14px;width:100%;margin:8px 0}.note{display:block;margin-top:18px;font-size:14px}
+footer{margin-top:22px;border-top:1px solid #cdd6cf;padding-top:18px}#status{margin-top:12px}progress{accent-color:#185647;width:140px;height:8px}#progress{font-size:14px;font-weight:600;text-align:right}
+@media(max-width:700px){main{padding:22px 14px 35px}.columns{grid-template-columns:1fr}#basis,article{padding:16px}button{padding:8px 12px}footer>.primary{width:100%}nav button{min-width:38px;padding:4px 8px}#progress{text-align:left}}
+</style>
+</head>
+<body><main>
+<header><div><div class="eyebrow">营运智能体　/　宠物生活　/　二期</div><h1></h1></div>
+<div><div id="progress"></div><progress></progress></div></header>
+<p id="intro"></p>
+<div id="counts" aria-live="polite"></div>
+<nav aria-label="题目"></nav>
+<div id="basis"></div>
+<section id="choices"></section>
+<label class="note">备注（可选，最多 500 字）<textarea placeholder="只写影响你决定的原因即可" maxlength="500"></textarea></label>
+<small id="save"></small>
+<footer><div class="row"><button id="prev">上一题</button><button id="next">下一题</button></div><button class="primary" id="export" disabled>导出本人选择</button></footer>
+<p id="status" role="status"></p>
+<noscript>请在本机浏览器中启用 JavaScript。</noscript>
+</main>
+<script>
+const data = __PAYLOAD__
+const $ = selector => document.querySelector(selector)
+const screenStage = data.stage === 'screen'
+const count = data.cases.length
+const names = {screen:'哪些题目值得写？',title:'这张图需要标题吗？',writing:'哪一篇更愿意发？'}
+const labels = ['值得写','待补素材','放弃']
+const ratings = ['原样可发','只改标题','只改正文','需要换图','不发']
+const ballot = 'creative-v2-' + data.trial
+let index = 0
+const rows = data.cases.map(item => screenStage
+  ? {id:item.id,label:null,missing:null,note:''}
+  : {id:item.id,left:null,right:null,vote:null,ack:false,note:''})
+try {
+  const saved = JSON.parse(localStorage.getItem(ballot))
+  if (Array.isArray(saved) && saved.length === count && saved.every((row,i) => row.id === rows[i].id)) {
+    rows.splice(0, count, ...saved)
+  }
+} catch { /* Browser storage is optional for a local file. */ }
+function add(parent, tag, text, cls) {
+  const child = document.createElement(tag)
+  if (text !== undefined) child.textContent = text
+  if (cls) child.className = cls
+  parent.append(child)
+  return child
+}
+function totals() {
+  return labels.map(label => rows.filter(row => row.label === label).length)
+}
+function validMark(mark) {
+  return mark && ratings.includes(mark.rating) && (['原样可发','不发'].includes(mark.rating) || typeof mark.minor === 'boolean')
+}
+function done(row, i) {
+  if (screenStage) return labels.includes(row.label) && typeof row.missing === 'boolean'
+    && !(row.label === '值得写' && row.missing) && !(row.label === '待补素材' && !row.missing)
+  const sides = data.cases[i].sides
+  const rated = sides.every((arm,j) => !arm || validMark(j ? row.right : row.left))
+  if (!rated) return false
+  return sides.includes(null) ? row.ack : Boolean(row.vote)
+}
+function status() {
+  const finished = rows.filter(done).length
+  const sizes = totals()
+  const valid = finished === count && (!screenStage || sizes.every(n => n === 4))
+  $('#progress').textContent = '已完成 ' + finished + ' / ' + count
+  $('progress').max = count
+  $('progress').value = finished
+  $('#counts').replaceChildren()
+  if (screenStage) labels.forEach((label,i) => add($('#counts'),'span',label + ' ' + sizes[i] + ' / 4',sizes[i] > 4 ? 'over' : ''))
+  $('#export').disabled = !valid
+  $('#prev').disabled = index === 0
+  $('#next').disabled = index === count - 1
+  $('#status').textContent = valid ? '可以导出。文件仅含本批编号和你的逐题选择，不含图片。'
+    : finished === count ? '请将三类调整为各 4 题。' : '请完成每道题的选择。未完成的题目不会自动评分。'
+  for (const [i,button] of [...$('nav').children].entries()) {
+    button.className = done(rows[i],i) ? 'done' : ''
+    button.setAttribute('aria-current',i === index ? 'step' : 'false')
+  }
+}
+function save() {
+  try {
+    localStorage.setItem(ballot,JSON.stringify(rows))
+    $('#save').textContent = '进度只保存在此浏览器，完成后请导出。'
+  } catch { $('#save').textContent = '本机存储不可用，请完成并导出后再关闭。' }
+  status()
+}
+function group(parent, legend, options, selected, update, disabled=[]) {
+  const field = add(parent,'fieldset')
+  add(field,'legend',legend)
+  const wrap = add(field,'div',undefined,'choices')
+  for (const option of options) {
+    const button = add(wrap,'button',option)
+    button.setAttribute('aria-pressed',String(option === selected))
+    button.disabled = disabled.includes(option)
+    button.onclick = () => {
+      const scroll = window.scrollY
+      update(option)
+      save()
+      render()
+      const fields = [...document.querySelectorAll('fieldset')]
+      const again = fields.find(item => item.querySelector('legend').textContent === legend)
+      const target = [...(again?.querySelectorAll('button') || [])].find(b => b.textContent === option)
+      target?.focus({preventScroll:true})
+      window.scrollTo(0,scroll)
+    }
+  }
+}
+function screenChoices(root,row) {
+  group(root,'你会怎样处理这个选题？',labels,row.label,v => { row.label = v })
+  group(root,'按目前的素材，是否缺少支撑本题的关键证据？',['缺少','不缺少'],
+    row.missing === null ? '' : row.missing ? '缺少' : '不缺少',v => { row.missing = v === '缺少' })
+  if (row.label && row.missing !== null && !done(row,index)) {
+    add(root,'p','“值得写”需要关键证据齐备。“待补素材”需要指出关键证据缺失。放弃时两种情况都可以。','warn')
+  }
+}
+function pairChoices(root,row,item) {
+  const columns = add(root,'div',undefined,'columns')
+  item.sides.forEach((side,j) => {
+    const panel = add(columns,'article')
+    const label = j ? '右边' : '左边'
+    const key = j ? 'right' : 'left'
+    add(panel,'div',label,'meta')
+    if (!side) { add(panel,'p','本版未成稿，保留在统计中。','muted'); return }
+    const strip = add(panel,'div',undefined,'photos')
+    item.images.forEach((url,i) => {
+      const image = add(strip,'img')
+      image.src = url
+      image.alt = '第 ' + (i+1) + ' 张图片'
+    })
+    if (item.images.length > 1) add(panel,'small','共 ' + item.images.length + ' 张，可横向查看')
+    if (side.title) add(panel,'h3',side.title)
+    add(panel,'p',side.body,'copy')
+    group(panel,label + '这篇能直接发吗？',ratings,row[key]?.rating,v => {
+      row[key] = {rating:v,minor:null}; row.vote = null; row.ack = false
+    })
+    if (ratings.slice(1,4).includes(row[key]?.rating)) {
+      group(panel,label + '是否只需少量修改就能发？',['是','否'],
+        row[key].minor === null ? '' : row[key].minor ? '是' : '否',v => { row[key].minor = v === '是' })
+    }
+  })
+  if (item.sides.includes(null)) {
+    group(root,'本组无法完整比较',['确认保留本组'],row.ack ? '确认保留本组' : '',() => {row.ack = true})
+    return
+  }
+  const rejected = [row.left?.rating === '不发', row.right?.rating === '不发']
+  const choices = ['左边','右边','平局','都不发']
+  const blocked = !validMark(row.left) || !validMark(row.right) ? choices
+    : rejected.every(Boolean) ? choices.slice(0,3)
+    : rejected.some(Boolean) ? [choices[Number(rejected[1])],'平局','都不发'] : ['都不发']
+  group(root,'如果现在要发，你会选哪边？',choices,row.vote,v => {row.vote = v},blocked)
+}
+function render() {
+  const item = data.cases[index]
+  const row = rows[index]
+  const basis = $('#basis')
+  basis.replaceChildren()
+  add(basis,'div',item.id + '　/　' + item.scene,'meta')
+  if (item.task) add(basis,'h2',item.task)
+  add(basis,'p',item.material)
+  if (item.purpose) add(basis,'p','关注点 · ' + item.purpose,'muted')
+  if (item.avoid) add(basis,'p','限制 · ' + item.avoid,'muted')
+  const root = $('#choices')
+  root.replaceChildren()
+  if (screenStage) screenChoices(root,row)
+  else pairChoices(root,row,item)
+  $('textarea').value = row.note
+  status()
+}
+function go(i) {
+  index = i
+  render()
+  window.scrollTo(0,0)
+  $('nav').children[i].focus({preventScroll:true})
+}
+$('h1').textContent = names[data.stage]
+document.title = names[data.stage] + ' · 二期创作评审'
+$('#intro').textContent = (data.demo ? '合成演练，不用于正式验收。' : '') + (screenStage
+  ? '以下是独立设计的合成情境。请按自己的判断分成三类，每类 4 题。先完成标注，再让系统筛选。'
+  : '两边共用本题素材，左右顺序已随机。请分别评价每一篇，再选择希望发布的版本。答案只保存在本机。')
+rows.forEach((row,i) => { add($('nav'),'button',String(i+1).padStart(2,'0')).onclick = () => go(i) })
+$('textarea').oninput = e => { rows[index].note = e.target.value; save() }
+$('#prev').onclick = () => go(index-1)
+$('#next').onclick = () => go(index+1)
+$('#export').onclick = () => {
+  if ($('#export').disabled) return
+  const file = new Blob([JSON.stringify({stage:data.stage,trial:data.trial,answers:rows},null,2)],{type:'application/json'})
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = '创作评审-' + data.stage + '-' + data.trial.slice(0,8) + '.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href),1000)
+  $('#status').textContent = '已请求下载，请确认文件保存成功。'
+}
+render()
+</script>
+</body></html>
