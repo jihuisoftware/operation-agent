@@ -112,6 +112,14 @@ ARTICLE_ID = """COALESCE(json_extract(data,'$.last_submission.content_id'),
          THEN json_extract(data,'$.origin.content_id') END)"""
 
 
+def _copy_guard(store, data):
+    # Submission may change the parent and citation evidence without a new
+    # editor revision. Bind the reviewed snapshot, not just its revision.
+    scope = store.scope or {}
+    bound = [scope.get(name) for name in ("business_id", "id", "account")]
+    return hashlib.sha256(encoded([bound, data]).encode()).hexdigest()
+
+
 def create(store, body):
     identity = body.get('id') or uuid.uuid5(uuid.NAMESPACE_URL, str(body.get('request_id'))).hex
     record_key = key(identity)
@@ -123,6 +131,8 @@ def create(store, body):
             return previous
         if db.execute('SELECT 1 FROM objects WHERE id=?', (record_key,)).fetchone():
             raise DraftConflict('草稿标识已存在，请重新打开或另存副本')
+        if "copy_guard" in body and body["copy_guard"] != _copy_guard(store, read(db, body.get("copy_from"))):
+            raise DraftConflict("后台草稿已变化，请重新对照两版")
         from .writing_origin import initial
         data = initial(db, body)
         if body.get('from_content') and not body.get('copy_from'):
@@ -262,6 +272,7 @@ def detail(store, identity, *, review_changes=False):
         if review_changes:
             submission_choices(db, destination, candidate(data)[0])
     checked = preview(store, data)
+    guard = _copy_guard(store, data)
     data.pop('source_evidence', None)
-    return {**data, 'policy_version': store.policy()[0], 'preview': checked,
+    return {**data, 'copy_guard': guard, 'policy_version': store.policy()[0], 'preview': checked,
             'submission_target': destination}

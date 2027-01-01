@@ -1,6 +1,7 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
+import { type ConflictReview, keepCopy, reviewedDraft } from './conflict'
 import { rejectedCover } from './designer-save'
 import { firstCopy, journal, type OpenedRecovery, type Pending, type Recovery } from './journal'
 import { reviewNavigation } from './review-navigation'
@@ -109,7 +110,7 @@ export function writer(ctx: PluginContext, key: string, initial: OpenedRecovery)
           status: conflict ? '版本冲突，已保留本机内容' : '仅本机暂存 · 点击保存重试',
           conflict,
           error,
-          ...(/40[023]|413|422/.test(error) ? { pending: undefined, ...rejectedCover(pending, state.get().draft) } : {})
+          ...(!conflict && /40[023]|413|422/.test(error) ? { pending: undefined, ...rejectedCover(pending, state.get().draft) } : {})
         })
         await persist().catch(() => undefined)
         throw reason
@@ -147,6 +148,43 @@ export function writer(ctx: PluginContext, key: string, initial: OpenedRecovery)
         void save().catch(() => undefined)
       }, 2000)
     }
+  }
+
+  async function resolve(review: ConflictReview, keep: boolean) {
+    if (saving) {await saving.catch(() => undefined)}
+
+    const current = () => {
+      const value = state.get()
+
+      if (disposed || !value.conflict || value.draft !== review.local || !value.pending) {
+        throw new Error('本机草稿已变化，请重新对照两版')
+      }
+
+      return value.pending
+    }
+
+    current()
+    let draft = await reviewedDraft(ctx, review)
+    const pending = current()
+    const id = keep ? await keepCopy(ctx, review, pending.request_id, current) : undefined
+
+    if (id) {draft = await reviewedDraft(ctx, review)}
+
+    const clean = { draft, dirty: false, pending: undefined }
+
+    // Serialize with autosave. A failed local commit must leave the recoverable
+    // draft on screen, and typing during this write queues a newer checkpoint.
+    writes = writes.catch(() => undefined).then(async () => {
+      current()
+      await journal(key, clean, resumedFrom)
+      resumedFrom = undefined
+      current()
+      clearTimeout(timer)
+      patch({ ...clean, conflict: false, error: '', status: '已重新载入' })
+    })
+    await writes
+
+    return { id: id ?? draft.id }
   }
 
   return {
@@ -215,14 +253,18 @@ export function writer(ctx: PluginContext, key: string, initial: OpenedRecovery)
         schedule()
       }
     },
-    async reload() {
-      if (saving) {
-        await saving.catch(() => undefined)
+    async compare(): Promise<ConflictReview> {
+      const { draft: local } = state.get()
+      const remote = await ctx.rest<Draft>(`${base}/${local.id}`)
+
+      if (!state.get().conflict || state.get().draft !== local || remote.id !== local.id) {
+        throw new Error('草稿已变化，请重新对照两版')
       }
 
-      const draft = await ctx.rest<Draft>(`${base}/${state.get().draft.id}`)
-      patch({ draft, dirty: false, pending: undefined, conflict: false, error: '', status: '已重新载入' })
-      await persist().catch(() => undefined)
+      return { local, remote }
+    },
+    async reload(review: ConflictReview) {
+      await resolve(review, false)
     },
     async submit(mode?: 'new' | 'update', confirmedRevision?: string, confirmedFeedback?: string) {
       await prepare()
@@ -274,8 +316,12 @@ export function writer(ctx: PluginContext, key: string, initial: OpenedRecovery)
 
       return { content_id: result.content_id }
     },
-    async copy() {
+    async copy(review?: ConflictReview) {
+      if (review) {return resolve(review, true)}
+
       const current = state.get()
+
+      if (current.conflict) {throw new Error('请先对照两版草稿')}
 
       if (!current.draft.revision) {await prepare()}
 

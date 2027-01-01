@@ -44,13 +44,39 @@ def check_draft(draft, entry, stage, index):
     enforce(draft["source_ids"] == ["notes"] and not draft["original"], "引用或原创声明意外变化")
 
 
-def check_first_input(store, expected):
+def peer_edit(directory, stage):
+    from plugins.operations import writing_drafts as drafts
+    from plugins.operations.writing_document import from_plain
+
+    scope = directory.catalog()["selection"]
+    store = directory.store(scope["business_id"], scope["topic_id"])
+    enforce(store.scope["paused"], "并发改稿演练只能用于已暂停的临时业务")
+    item, = (row for row in drafts.listing(store)["items"] if row["title"] == "临时笔记")
+    expected, text = {"peer-first": (1, "另一个窗口的初稿。"), "peer-next": (2, "另一个窗口的修订。")}[stage]
+    with store.connection() as db:
+        current = drafts.read(db, item["id"])
+    body = dict(drafts.fields(current), document=from_plain(text), expected_revision=expected, request_id=stage)
+    result = drafts.save(store, item["id"], body)
+    enforce(result["revision"] == expected + 1, "独立写入未生成预期修订")
+    return result
+
+
+def check_first_input(store, expected, conflict):
+    from plugins.operations import writing_drafts as drafts
     from plugins.operations.writing_document import project
 
     copies = [row for row in store.objects("writing_draft") if row["title"] == "临时笔记"]
     if not expected:
         enforce(not copies, "未保存的输入串入其他主题或提前写入后台")
         return
+    if conflict:
+        kept, = (row for row in store.objects("writing_draft") if row["title"] == "保留现场记录")
+        enforce(len(copies) == 1 and kept["revision"] == 1, "工作副本重复或丢失")
+        with store.connection() as db:
+            source = drafts.read(db, kept["copied_from"])
+        enforce(source["revision"] == 3 and project(source["document"])["body"] == "另一个窗口的修订。",
+                "保留两版时覆盖了后台修改")
+        copies = [kept]
     enforce(len(copies) == 1 and copies[0]["revision"] == 1, "首次保存重复或未落盘")
     enforce(project(copies[0]["document"])["body"] == "记得问店主店名的来历。", "恢复后保存的内容不完整")
 
@@ -77,8 +103,9 @@ def inspect(directory, data, stage):
         check_draft(draft, entry, "return" if stage in ARCHIVES else stage, index)
         if data["first_input"]:
             extra = stage in ("return", "after-save") and index == 0
-            check_first_input(store, extra)
-            enforce(len(store.objects("writing_draft")) == 1 + int(extra), "工作稿数量不符")
+            conflict = extra and data["draft_conflict"]
+            check_first_input(store, extra, conflict)
+            enforce(len(store.objects("writing_draft")) == 1 + int(extra) + int(conflict), "工作稿数量不符")
         authorized = {item["id"]: item.get("consent_revision") for item in store.objects("asset")
                       if item["authorized"] and not item.get("revoked")}
         if stage == "upgrade" and index == 0:
@@ -102,6 +129,8 @@ def probe(stage, root, source, data):
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(root), "业务目录超出临时空间")
     archive = root / "workspace.zip"
+    if stage in ("peer-first", "peer-next"):
+        return peer_edit(directory, stage)
     if stage == "seed":
         store = directory.store()
         business = store.scope["business_id"]
@@ -125,6 +154,8 @@ def window(root, app, commit, node, stage, env, data):
     options = ["--first-input"] if data["first_input"] and stage == "return" else []
     if options and data["backup_drafts"]:
         options.append("--backup-drafts")
+    if options and data["draft_conflict"]:
+        options.append("--draft-conflict")
     subprocess.run([node, Path(__file__).resolve().with_name("package-window.mjs"), app, commit, stage, "--local-writing", *options],
                    env=env, cwd=root, check=True, timeout=260)
 
@@ -138,8 +169,9 @@ def run(args):
         initial = root / "initial"
         initial.mkdir()
         old_env, new_env = isolated_profile(initial), isolated_profile(root)
-        data = {"first_input": args.first_input or args.backup_drafts, "backup_drafts": args.backup_drafts}
-        archives = ARCHIVES if args.backup_drafts else ()
+        backup = args.backup_drafts or args.draft_conflict
+        data = {"first_input": args.first_input or backup, "backup_drafts": backup, "draft_conflict": args.draft_conflict}
+        archives = ARCHIVES if backup else ()
         for stage in ("seed", "restore", "upgrade", "rollback", "return", *archives):
             app, commit = legacy if stage in ("seed", "rollback") else current
             env = old_env if stage == "seed" else new_env
@@ -170,4 +202,5 @@ if __name__ == "__main__":
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--first-input", action="store_true", help="核对第一次保存前的本机暂存、删除与恢复")
         parser.add_argument("--backup-drafts", action="store_true", help="核对备份前提示及显式保存前后的两份归档")
+        parser.add_argument("--draft-conflict", action="store_true", help="用另一个包内进程改稿，核对两版和分别还原结果")
         run(parser.parse_args())

@@ -26,6 +26,7 @@ export interface Draft extends Fields {
   last_submission?: { content_id: string; revision?: number }
   submission_target?: SubmissionTarget
   copied_from?: string
+  copy_guard?: string
   folder_revision?: boolean
 }
 export interface Preview {

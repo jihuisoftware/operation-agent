@@ -110,7 +110,7 @@ async function backup(window, name, localOnly) {
   return file
 }
 
-async function checkFirstInput(window, root, backupDrafts) {
+async function checkFirstInput(window, root, backupDrafts, peer) {
   const button = name => window.getByRole('button', { name, exact: true })
   const recent = window.getByRole('navigation', { name: '创作草稿' })
   const heading = window.getByLabel('稿件标题', { exact: true })
@@ -154,6 +154,10 @@ async function checkFirstInput(window, root, backupDrafts) {
   await expect(window.getByText('已保存', { exact: true }).first()).toBeVisible()
   await expect(local).toHaveCount(1)
   await expect(local).not.toContainText('本机暂存')
+  if (peer) {
+    const { checkConflict } = await import('./package-writing-conflict.mjs')
+    await checkConflict(window, root, peer)
+  }
   if (backupDrafts) {
     const after = await backup(window, name, false)
     await writeFile(path.join(root, 'archive-order.json'), JSON.stringify([before, after]), { flag: 'wx' })
@@ -161,11 +165,11 @@ async function checkFirstInput(window, root, backupDrafts) {
   console.log('first local input, renderer reload, removal, restore and explicit save verified')
 }
 
-export async function exercise(window, stage, root, firstInput, backupDrafts) {
+export async function exercise(window, stage, root, firstInput, backupDrafts, peer) {
   window.setDefaultTimeout(15000)
   try {
     await checkEditor(window, stage, root)
-    if (firstInput) await checkFirstInput(window, root, backupDrafts)
+    if (firstInput) await checkFirstInput(window, root, backupDrafts, peer)
   } catch (error) {
     console.error('local editor', await window.locator('aside details[open]').allTextContents(),
       await window.getByRole('alert').allTextContents())

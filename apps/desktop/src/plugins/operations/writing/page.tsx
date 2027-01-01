@@ -2,8 +2,10 @@ import { Button, host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 
+import { readableError } from '../simple-problem'
 import { $workspaces, ownerKey, scopeKey } from '../workspace-state'
 
+import { ConflictPanel } from './conflict-panel'
 import { writer, type Writer } from './controller'
 import { WritingEditor } from './editor'
 import { useEditorPosition } from './editor-position'
@@ -149,6 +151,31 @@ function DraftLoader({ ctx, viewKey, id }: LoaderProps) {
   )
 }
 
+interface HintProps {
+  copy: boolean
+  editing: boolean
+  target?: SubmissionTarget
+}
+
+const hints = {
+  missing: '原文章已删除。提交审核时可以选择作为新文章提交。',
+  changed: '原文章已变化。提交审核时可以选择更新原文章或创建新文章。'
+}
+
+function DestinationHint({ copy, editing, target }: HintProps) {
+  if (!editing && !copy) {return null}
+
+  const text = target?.state === 'missing' || target?.state === 'changed'
+    ? hints[target.state]
+    : '提交审核会更新原文章并取消旧排期，其他草稿不受影响。'
+
+  return (
+    <p className="px-4 py-2 text-sm text-muted-foreground">
+      {editing ? text : '副本将作为新文章提交审核，保留原文章和排期。'}
+    </p>
+  )
+}
+
 function WritingSession({ controller, ctx, viewKey }: SessionProps) {
   const container = useEditorPosition(viewKey)
   const [params, setParams] = useSearchParams()
@@ -157,6 +184,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
   const state = useValue(controller.state),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [keptCopy, setKeptCopy] = useState(''),
     [choice, setChoice] = useState<SubmissionTarget>(),
     [epoch, setEpoch] = useState(0)
 
@@ -242,7 +270,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
         <span className="mr-auto text-xs text-muted-foreground" role="status">
           {state.status}
         </span>
-        {canSave && (editing || state.draft.revision > 0) && (
+        {!state.conflict && canSave && (editing || state.draft.revision > 0) && (
         <Button
           disabled={busy}
           onClick={() => void act(async () => {
@@ -266,39 +294,39 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
           提交审核
         </Button>
       </header>
-      {choice ? (
+      {state.conflict ? (
+        <ConflictPanel
+          act={act}
+          busy={busy}
+          controller={controller}
+          ctx={ctx}
+          resolved={id => {
+            setKeptCopy(id || '')
+            setEpoch(n => n + 1)
+            setChoice(undefined)
+            draftListRevision.set(draftListRevision.get() + 1)
+          }}
+        />
+      ) : choice ? (
         <SubmissionChoice busy={busy} cancel={() => setChoice(undefined)}
           key={JSON.stringify([choice.revision, choice.feedback?.version])}
           submit={mode => void act(() => submit(mode))} target={choice} />
-      ) : !submitted && editing && destination?.state === 'missing' ? (
-        <p className="px-4 py-2 text-sm text-muted-foreground">原文章已删除。提交审核时可以选择作为新文章提交。</p>
-      ) : !submitted && editing && destination?.state === 'changed' ? (
-        <p className="px-4 py-2 text-sm text-muted-foreground">原文章已变化。提交审核时可以选择更新原文章或创建新文章。</p>
-      ) : !submitted && editing ? (
-        <p className="px-4 py-2 text-sm text-muted-foreground">提交审核会更新原文章并取消旧排期，其他草稿不受影响。</p>
-      ) : !submitted && state.draft.copied_from ? (
-        <p className="px-4 py-2 text-sm text-muted-foreground">副本将作为新文章提交审核，保留原文章和排期。</p>
-      ) : null}
+      ) : !submitted && (
+        <DestinationHint copy={Boolean(state.draft.copied_from)} editing={Boolean(editing)} target={destination} />
+      )}
       {(state.error || error) && (
         <p className="p-3" role="alert">
-          {error || state.error}
+          {readableError(error || state.error)}
         </p>
       )}
       <div className="flex flex-wrap gap-2 px-4 py-2 empty:hidden">
-        {state.conflict && (
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                await controller.reload()
-                setEpoch(n => n + 1)
-              })
-            }
-            size="sm"
-            variant="outline"
-          >
-            放弃本机修改，载入服务器版本
-          </Button>
+        {keptCopy && !state.conflict && (
+          <div className="flex items-center gap-2 text-sm" role="status">
+            本机修改已另存。当前显示后台版本。
+            <Button onClick={() => host.navigate(writingPath(`draft=${keptCopy}`))} size="sm" variant="link">
+              打开本机副本
+            </Button>
+          </div>
         )}
         {submitted && (
           <Button onClick={() => host.navigate(scopedWritingLink(`/content?tab=drafts&record=${submitted}`))} variant="link">
@@ -321,7 +349,7 @@ function WritingSession({ controller, ctx, viewKey }: SessionProps) {
         </p>
         <div className="flex flex-col xl:flex-row">
           <WritingEditor controller={controller} ctx={ctx} disabled={busy || state.draft.archived} key={epoch} viewKey={viewKey} />
-          <WritingPanels controller={controller} ctx={ctx} initialCover={params.get('panel') === 'cover'} />
+          <WritingPanels controller={controller} ctx={ctx} initialCover={params.get('panel') === 'cover'} key={`panels-${epoch}`} />
         </div>
       </fieldset>
     </main>
