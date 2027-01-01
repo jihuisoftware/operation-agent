@@ -6,6 +6,7 @@ import uuid
 from . import article_scores, model, writing_preferences as prefs, writing_style
 from .operator_memory import identity
 from .policy import local_day
+from .writing_drafts import DraftConflict
 
 
 def sentence_length(text):
@@ -142,6 +143,16 @@ def _check_live(db, store, platform, version, policy, body, report):
     live, _, _ = prefs.checked(store, db, platform, version, policy, body)
     if body["mode"] == "suggest":
         writing_outcomes.check(writing_outcomes.collect(store, db, live, policy, platform), (report or {}).get("stamp"))
+    return live
+
+
+def _preview_inputs(db, current, policy, platform, values, seed):
+    from .creative_writing import preview
+
+    skill, refs, scores = prefs.compose_inputs(
+        db, {**current, "values": values}, policy, platform, seed.strip() or policy["topic"])
+    skill, scores = preview(current, skill, refs, scores)
+    return {"writing_skill": prefs.instructions(skill), **({"article_scores": scores} if scores else {})}
 
 
 def generate(store, body):
@@ -185,31 +196,24 @@ def generate(store, body):
         else:
             data['素材'] = seed.strip()
             instruction = writing_style.WRITING_RULES + writing_style.DRAFT_RULES
-            with store.connection() as db:
-                rows = writing_style.article_rows(db, current)
-                from .training.materials import writing_examples
-                refs = writing_style.examples(db, current, rows) + writing_examples(db, current, policy, platform)
-                scores = article_scores.evidence(current, rows, values['scene'], seed.strip() or policy['topic'])
-            skill = writing_style.compose({**current, 'values': values}, platform, seed.strip() or policy['topic'], refs)
-            from .training.memory import inject
-            with store.connection() as db:
-                inject(db, skill)
-            from .creative_writing import preview
-            skill, scores = preview(current, skill, refs, scores)
-            if scores:
-                data['article_scores'] = scores
-                instruction += article_scores.GUIDE
-            data['writing_skill'] = prefs.instructions(skill)
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')
         with store.connection() as db:
-            _check_live(db, store, platform, version, policy, body, report)
+            live = _check_live(db, store, platform, version, policy, body, report)
+            if mode == "preview":
+                inputs = _preview_inputs(db, live, policy, platform, values, seed)
+                preview_stamp = identity(inputs)
+                data.update(inputs)
+                if inputs.get("article_scores"):
+                    instruction += article_scores.GUIDE
             if platform.startswith("manual-"):
                 from .training import sites
                 sites.adapt(data, sites.target(store, db, platform)[0])
         result = model.generate(store, policy, day, instruction + task, data, manual=True, evidence_only=True, output_limit=1800)
         with store.connection() as db:
-            _check_live(db, store, platform, version, policy, body, report)
+            live = _check_live(db, store, platform, version, policy, body, report)
+            if mode == "preview" and identity(_preview_inputs(db, live, policy, platform, values, seed)) != preview_stamp:
+                raise DraftConflict("试写依据已变化，请核对创作偏好后重试")
         if not isinstance(result, dict):
             raise ValueError('生成结果无效，请重试')
         if mode == 'preview':

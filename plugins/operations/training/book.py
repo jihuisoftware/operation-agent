@@ -148,7 +148,10 @@ def manual(db, data, current, policy, body):
     if action == "import":
         return import_article(db, data, current, policy, body)
     if action == "rule":
-        memory.manage(data, body)
+        eligible = None
+        if body["decision"] in ("on", "off", "removed"):
+            eligible, _ = materials.reviewed(db, data, current, policy, body["platform"])
+        memory.manage(data, body, eligible=eligible)
         return body.get("version_id", "")
     if action == "retain":
         if body["days"] not in (7, 30, 90, 0):
@@ -222,6 +225,7 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
         enabled = active(store, db)
         if enabled and expire(data):
             save(db, data, current)
+        eligible, unavailable = materials.reviewed(db, data, current, policy, platform)
         options = materials.catalog(db, current, platform, policy)
         from . import images, library
         options.update(images.catalog(db, current["key"], platform, data["sessions"]))
@@ -242,6 +246,7 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
     return {**options, "topics": available_topics, "platform": platform, "platforms": names, "scope": current["key"],
             "topic": policy["topic"], "active": enabled, "stamp": identity(stamp, data["revision"]),
             "scenes": [writing_style.AUTO, *writing_style.SCENES], "dimensions": memory.DIMENSIONS,
-            "tags": article_scores.OPTIONS, "rules": memory.compiled(data), "paused": data["paused"],
+            "tags": article_scores.OPTIONS, "rules": [{**rule, "basis": identity(rule)} for rule in memory.compiled(eligible)],
+            "paused": data["paused"], "unavailable_reviews": unavailable,
             "sessions": [creative.display(item) for item in sorted(data["sessions"], key=lambda s: s["updated"], reverse=True)],
             "selected": selected, "notice": message, "can_undo": bool(data.get("undo")), "stats": stats(data), "days": data["days"]}

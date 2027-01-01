@@ -5,6 +5,7 @@ import re
 
 from ..lesson_privacy import sensitive
 from ..operator_memory import identity
+from ..writing_drafts import DraftConflict
 from ..writing_style import AUTO, SCENES
 
 # Candidate pairs are mutually exclusive in the same scene. Model prose cannot become a standing rule.
@@ -97,30 +98,42 @@ def compiled(book):
     return [*book["manual"], *explicit(book), *rows]
 
 
-def selected(rows, scene, *, exercise=False):
-    allowed = {"明确要求", "已确认", "稳定"}
+def applicable(rows, scene, *, exercise=False):
+    priority = {"明确要求": 0, "已确认": 1, "稳定": 2}
     if exercise:
-        allowed.add("候选")
+        priority["候选"] = 3
     result = []
-    for row in rows:
-        if row["state"] not in allowed or row["scene"] not in (scene, AUTO):
+    seen = set()
+    eligible = [row for row in rows if row["state"] in priority and row["scene"] in (scene, AUTO)]
+    for row in sorted(eligible, key=lambda r: (priority[r["state"]], r["scene"] != scene, -r.get("count", 0))):
+        if row["text"] in seen:
             continue
-        result.append({"范围": "当前平台" if row["scene"] == AUTO else scene, "状态": row["state"],
-                       "写法": row["text"]})
-    return result[:16]
+        seen.add(row["text"])
+        result.append(row)
+    return result
 
 
-def inject(db, skill):
-    row = db.execute("SELECT json_extract(data, '$.active_rules') FROM objects "
-                     "WHERE kind='writing_training' AND id=?", (key(skill["scope"]),)).fetchone()
-    if row and row[0]:
-        active = selected(json.loads(row[0]), skill["scene"])
+def selected(rows, scene, *, exercise=False):
+    return [{"范围": "当前平台" if row["scene"] == AUTO else scene, "状态": row["state"], "写法": row["text"]}
+            for row in applicable(rows, scene, exercise=exercise)[:16]]
+
+
+def inject(db, skill, current, policy):
+    from . import creative, materials
+
+    # The workbook revision alone cannot detect a removed source or a new
+    # manuscript edition. Never rely on the export cache for live writing.
+    row = db.execute("SELECT data FROM objects WHERE kind='writing_training' AND id=?",
+                     (key(skill["scope"]),)).fetchone()
+    if row:
+        eligible, _ = materials.reviewed(db, creative.unpack(json.loads(row[0])), current, policy, skill["platform"])
+        active = selected(compiled(eligible), skill["scene"])
         if active:
             skill["training_rules"] = active
     return skill
 
 
-def decide(book, body):
+def decide(book, body, *, eligible=None):
     action = body["decision"]
     if action == "pause":
         if type(body.get("paused")) is not bool:
@@ -146,7 +159,10 @@ def decide(book, body):
         if not any(r["id"] == uid for r in book["manual"]):
             book["manual"].insert(0, dict(id=uid, text=text, scene=scene, state="明确要求", sources=[]))
         return
-    row = next((r for r in compiled(book) if r["id"] == body.get("rule")), None)
+    rows = compiled(eligible if eligible is not None else book)
+    row = next((r for r in rows if r["id"] == body.get("rule")), None)
+    if action == "on" and (not row or "basis" in body and body["basis"] != identity(row)):
+        raise DraftConflict("写作记忆的依据已变化，请刷新后核对")
     if not row or action not in ("on", "off", "removed"):
         raise ValueError("请选择有效的写作记忆")
     if row.get("linked"):
@@ -172,7 +188,7 @@ def review_history_since(db, scope):
     return None if row[0] else row[1] or ""
 
 
-def manage(data, body):
+def manage(data, body, *, eligible=None):
     if body["decision"] == "undo":
         if not data.get("undo"):
             raise ValueError("没有可恢复的记忆版本")
@@ -185,7 +201,7 @@ def manage(data, body):
         from copy import deepcopy
         snapshot = {key: deepcopy(data[key]) for key in ("manual", "decisions", "paused")}
         data["undo"] = [*data.get("undo", []), snapshot][-12:]
-    decide(data, body)
+    decide(data, body, eligible=eligible)
 
 
 def portable_rules(db):

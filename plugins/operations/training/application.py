@@ -91,7 +91,7 @@ def _references(feedback, scene):
 
 def _for_scene(rules, feedback, scene):
     result = _references(feedback, scene)
-    selected = [row for row in rules if row["scene"] in (scene, AUTO)]
+    selected = memory.applicable(rules, scene, exercise=True)
     strong = memory.selected(selected, scene)
     if strong:
         result["training_rules"] = strong
@@ -110,21 +110,10 @@ def prepare(db, current, policy, platform, *, all_scenes=False):
     if not row:
         return {}
     from .creative import unpack
-    book = unpack(json.loads(row[0]))
-    eligible = []
-    for item in book["sessions"]:
-        if not any(version.get("review") for version in item["versions"]):
-            continue
-        try:
-            materials.validate(db, policy, current, platform, item)
-        except ValueError:
-            continue
-        eligible.append(item)
-    book["sessions"] = eligible
+    book, _ = materials.reviewed(db, unpack(json.loads(row[0])), current, policy, platform)
     rules = memory.compiled(book)
     if book["paused"]:
         rules = [rule for rule in rules if rule["state"] != "候选"]
-    rules.sort(key=lambda rule: (rule["state"] not in ("明确要求", "已确认"), -rule.get("count", 0)))
     feedback = [] if book["paused"] else _feedback(book, rules)
     scenes = (AUTO, *SCENES) if all_scenes or current["values"]["scene"] == AUTO else (current["values"]["scene"],)
     return {scene: plan for scene in scenes if (plan := _for_scene(rules, feedback, scene))}

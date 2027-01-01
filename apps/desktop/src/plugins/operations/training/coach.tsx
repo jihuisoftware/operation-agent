@@ -74,6 +74,33 @@ function Notes({ room, row, item }: { room: Room; row: Version; item: Session })
   )
 }
 
+function UnavailableReviews({ room }: { room: Room }) {
+  const unavailable = room.data.unavailable_reviews
+
+  if (!unavailable?.length) {return null}
+
+  const ids = new Set(unavailable)
+  const rows = room.data.sessions.flatMap(session => session.versions.filter(row => ids.has(row.id)))
+
+  return (
+    <details className="space-y-2 text-xs leading-5">
+      <summary className="cursor-pointer font-medium">{unavailable.length} 篇训练稿暂不参与写作</summary>
+      <p className="text-muted-foreground">
+        原稿、引用资料或配图已变化或不可用。批改记录仍保留，相关意见和范文暂不用于新稿。恢复原资料后可刷新核对。
+      </p>
+      <ul className="max-h-48 overflow-auto">
+        {rows.map(row => (
+          <li key={row.id}>
+            <Button onClick={() => room.pick(row.id)} size="sm" variant="link">
+              <span className="truncate">查看训练稿 · {row.title}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function Memories({ room }: { room: Room }) {
   const { data, run } = room
   const [text, setText] = useState('')
@@ -147,8 +174,9 @@ function Memories({ room }: { room: Room }) {
         自动积累偏好
       </label>
       <p className="text-xs leading-5 text-muted-foreground">
-        同一篇多次批改只计一票。明确要求和已确认写法优先。开启自动积累后，候选和具体批注从下篇图文开始作为弱参考，4–5 星试写稿也可提供开头示例。关闭后保留已生效写法和指定范文。
+        同一篇多次批改只计一票。明确要求和已确认写法优先。关闭自动积累后，试写和写稿都不再使用候选写法，已生效写法和指定范文仍需通过资料核对。
       </p>
+      <UnavailableReviews room={room} />
       {data.rules.length > 4 && (
         <input
           className="tr-select w-full"
@@ -161,6 +189,7 @@ function Memories({ room }: { room: Room }) {
         <details className="tr-rule" key={rule.id}>
           <summary>
             <span className="tr-pill">{rule.state}</span> {rule.text}
+            {data.paused && rule.state === '候选' && <span className="ml-2 text-xs text-muted-foreground">已暂停参考</span>}
           </summary>
           <p className="mt-2 text-xs text-muted-foreground">
             {rule.scene === '自动判断' ? '当前平台' : rule.scene}
@@ -173,7 +202,7 @@ function Memories({ room }: { room: Room }) {
           ))}
           <div className="flex flex-wrap gap-1">
             {rule.state !== '明确要求' && rule.state !== '已确认' && (
-              <Button onClick={() => void decide('on', { rule: rule.id })} size="sm" variant="link">
+              <Button onClick={() => void decide('on', { rule: rule.id, basis: rule.basis })} size="sm" variant="link">
                 {rule.state === '已停用' ? '启用' : '确认'}
               </Button>
             )}
@@ -199,7 +228,7 @@ function Memories({ room }: { room: Room }) {
           </div>
         </details>
       ))}
-      {data.rules.length > 0 &&
+      {(data.rules.length > 0 || Boolean(data.unavailable_reviews?.length)) &&
         (confirm ? (
           <div className="space-y-2">
             清空当前平台记忆，保留批改记录？
@@ -228,10 +257,13 @@ function Memories({ room }: { room: Room }) {
 function exampleEdit(item: Session, row: Version) {
   const changed = row.kind === '手改' ? row : item.versions.find(v => v.id === row.review?.edit)
   const original = changed && item.versions.find(v => v.id === changed.parent)
+
   if (!original || !changed || changed.kind !== '手改') { return }
+
   for (const key of ['body', 'title'] as const) {
     const before = original[key].trim()
     const after = changed[key].trim()
+
     if (before && after && before !== after && before.length <= 160 && after.length <= 160) {
       return { before, after }
     }

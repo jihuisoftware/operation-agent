@@ -27,6 +27,7 @@ export interface Review {
 }
 export interface Rule {
   id: string
+  basis?: string
   state: string
   scene: string
   text: string
@@ -153,6 +154,7 @@ export interface Catalog {
   images: { id: string; name: string; edition?: string }[]
   topics: { title: string; sources: string[] }[]
   rules: Rule[]
+  unavailable_reviews?: string[]
   scenes: string[]
   dimensions: string[]
   tags: ScoreOption[]

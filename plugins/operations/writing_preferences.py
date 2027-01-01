@@ -131,20 +131,29 @@ def formal_inputs(store, policy, text):
     return _inputs(store, policy, 'xiaohongshu', text, formal=True)
 
 
+def compose_inputs(db, current, policy, platform, text, *, formal=False):
+    from .training import memory
+    from .training.materials import writing_examples
+
+    rows = style_rules.article_rows(db, current)
+    refs = style_rules.examples(db, current, rows) + writing_examples(db, current, policy, platform)
+    scores = article_scores.evidence(current, rows, current['values']['scene'], text)
+    skill = style_rules.compose(current, platform, text, refs)
+    if not formal:
+        memory.inject(db, skill, current, policy)
+    return skill, refs, scores
+
+
 def _inputs(store, policy, platform, text, *, formal):
-    from .training import application, memory
+    from .training import application
 
     with store.connection() as db:
         current = read(store, db, policy, platform)
-        rows = style_rules.article_rows(db, current)
-        from .training.materials import writing_examples
-        refs = style_rules.examples(db, current, rows) + writing_examples(db, current, policy, platform)
-        scores = article_scores.evidence(current, rows, current['values']['scene'], text)
-        skill = style_rules.compose(current, platform, text, refs)
+        skill, refs, scores = compose_inputs(db, current, policy, platform, text, formal=formal)
         if formal:
             active_strategy = current.get("creation", {}).get("mode", "legacy") != "legacy"
             return skill, refs, scores, application.prepare(db, current, policy, platform, all_scenes=active_strategy)
-        return memory.inject(db, skill), refs, scores, {}
+        return skill, refs, scores, {}
 
 
 def snapshot(store, policy, platform='xiaohongshu', *, text=''):

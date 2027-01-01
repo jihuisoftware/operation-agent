@@ -117,6 +117,10 @@ def generate(store, body, version, policy):
                 materials.validate(db, policy, current, body["platform"], book.locate(data, job["parent"])[0])
             for key, signature in job["links"].items():
                 materials.source(db, policy, key, signature)
+            # A recycled source can invalidate an indirect example or vote
+            # without changing this job's direct links or workbook revision.
+            if identity(*coach.guidance(db, data, current, policy, body["platform"], job)) != job["guidance_stamp"]:
+                raise DraftConflict("训练参考依据已变化，请核对学习记录后重新试写")
             result = complete(store, db, data, job, context, answer, problem)
             remember(data, body, result)
             book.save(db, data, current)

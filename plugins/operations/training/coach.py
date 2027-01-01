@@ -3,6 +3,7 @@ import re
 
 from .. import article_scores, model, model_inputs, writing_preferences as prefs, writing_style
 from ..model_budget_ledger import prefix, topic_id
+from ..operator_memory import identity
 from ..policy import local_day
 from . import book, creative, materials, memory
 
@@ -107,23 +108,33 @@ def inputs(db, store, data, current, body, policy, *, topic=None):
     return job, prompt(db, store, data, current, policy, platform, job, context)
 
 
-def prompt(db, store, data, current, policy, platform, job, context):
+def guidance(db, data, current, policy, platform, job):
     scene = job["scene"]
     exam = job["mode"] == "独立考试"
-    if exam or job["mode"] == "新题训练":
-        context["已用题目，仅用于避开重复"] = [s["versions"][0]["title"] for s in data["sessions"][-20:]]
     refs = [] if exam else materials.references(db, data, current, policy, platform) + writing_style.examples(db, current)
     values = dict(current["values"], scene=scene)
     skill = writing_style.compose({**current, "values": values}, platform, job["seed"], refs)
-    rules = memory.selected(memory.compiled(data), skill["scene"], exercise=not exam)
+    eligible, _ = materials.reviewed(db, data, current, policy, platform)
+    rules = memory.selected(memory.compiled(eligible), skill["scene"], exercise=not exam and not data["paused"])
     skill, rules = creative.exercise(current, policy, job, skill, refs, rules)
-    sources = [materials.source(db, policy, k, v) for k, v in job["links"].items()]
-    sources = creative.brief_context(job, sources, context)
+    evidence = {}
+    if exam or job["mode"] == "新题训练":
+        evidence["已用题目，仅用于避开重复"] = materials.prior_titles(db, data, current, policy, platform)
     if not exam:
         rows = writing_style.article_rows(db, current)
-        context["article_scores"] = article_scores.evidence(current, rows, scene, job["seed"])[:5]
+        scores = article_scores.evidence(current, rows, scene, job["seed"])[:5]
         if "表达任务" in skill:
-            context["article_scores"] = [mark for mark in context["article_scores"] if mark["场景"] == skill["scene"]]
+            scores = [mark for mark in scores if mark["场景"] == skill["scene"]]
+        evidence["article_scores"] = scores
+    return skill, rules, evidence
+
+
+def prompt(db, store, data, current, policy, platform, job, context):
+    skill, rules, evidence = guidance(db, data, current, policy, platform, job)
+    job["guidance_stamp"] = identity(skill, rules, evidence)
+    context.update(evidence)
+    sources = [materials.source(db, policy, k, v) for k, v in job["links"].items()]
+    sources = creative.brief_context(job, sources, context)
     data = {**context, "计划": model_inputs.policy(policy), "writing_skill": prefs.instructions(skill),
             "训练记忆": rules, "模式": job["mode"], "专项": job["focus"], "生成篇数": job["count"],
             "任务": job["seed"] or "按当前主题自主选择新题", "可选写法": memory.RULES,

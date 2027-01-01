@@ -94,6 +94,35 @@ def validate(db, policy, current, platform, item):
     return rows
 
 
+def reviewed(db, data, current, policy, platform):
+    """Recheck support without removing historical exercises from the workbook."""
+    eligible = []
+    unavailable = []
+    for item in data["sessions"]:
+        versions = [row for row in item["versions"] if row.get("review") or row.get("reference")]
+        if not versions:
+            continue
+        try:
+            validate(db, policy, current, platform, item)
+        except ValueError:
+            unavailable.append(versions[-1]["id"])
+        else:
+            eligible.append(item)
+    return {**data, "sessions": eligible}, sorted(unavailable)
+
+
+def prior_titles(db, data, current, policy, platform):
+    # Even a title supplied only to avoid repetition can contain source facts.
+    titles = []
+    for item in sorted(data["sessions"], key=lambda row: row["updated"], reverse=True)[:20]:
+        try:
+            validate(db, policy, current, platform, item)
+        except ValueError:
+            continue
+        titles.append(item["versions"][0]["title"])
+    return list(dict.fromkeys(titles))
+
+
 def parent(db, current, platform, item):
     if not item.get("article"):
         return {"id": None}
