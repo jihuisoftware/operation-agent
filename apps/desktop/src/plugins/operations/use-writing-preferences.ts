@@ -91,6 +91,16 @@ interface Sample {
 
 const path = '/writing-preferences'
 
+function evidence(action: string, outcomes?: OutcomeReport, proposal?: Proposal) {
+  // A later edit must not silently become the basis for accepting a
+  // recommendation that was made when there were no usable samples.
+  if (outcomes || action === 'suggest' || (action === 'save' && proposal)) {
+    return { outcome_stamp: outcomes?.stamp ?? null }
+  }
+
+  return {}
+}
+
 function message(error: unknown) {
   const text = String(error)
 
@@ -191,7 +201,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     setNotice('')
 
     const body = { stamp: data.stamp, platform, action, ...(article ? { single: true } : {}),
-      ...(data.outcomes ? { outcome_stamp: data.outcomes.stamp } : {}), ...extra }
+      ...evidence(action, data.outcomes, proposal), ...extra }
 
     try {
       if (action === 'suggest' || action === 'preview') {

@@ -79,8 +79,8 @@ def _sample(current, key, work, original, verified, adopted):
                 feedback_revision=(verified or {}).get("revision"))
 
 
-def collect(store, db, current, policy, platform):
-    if (platform != "xiaohongshu" or not store.workspace or getattr(store, "debug_id", None)
+def _cards(store, db, current, policy, platform):
+    if (platform != "xiaohongshu" or not store.workspace
             or current.get("creation", {}).get("mode", "legacy") == "legacy"):
         return None
     try:
@@ -109,10 +109,25 @@ def collect(store, db, current, policy, platform):
     return dict(items=items, declined=declined, stamp=stamp)
 
 
+def collect(store, db, current, policy, platform):
+    from .writing_edits import samples
+
+    if getattr(store, "debug_id", None):
+        return None
+    cards = _cards(store, db, current, policy, platform)
+    items = (cards or {}).get("items", [])
+    seen = {item["key"] for item in items}
+    edits = [item for item in samples(store, db, current, policy, platform) if item["key"] not in seen]
+    if not edits:
+        return cards
+    stamp = identity("writing-edits", (cards or {}).get("stamp"), edits, current.get("outcome_revision", 0))
+    return dict(items=[*items, *edits], declined=(cards or {}).get("declined", 0), stamp=stamp, edits_only=not cards)
+
+
 def display(report):
     if report is None:
         return {}
-    rows = [{k: v for k, v in row.items() if k not in ("signal", "edition", "feedback_revision")}
+    rows = [{k: v for k, v in row.items() if k not in ("signal", "edition", "feedback_revision", "history_id")}
             for row in report["items"]]
     return {"outcomes": dict(report, items=rows)}
 
@@ -125,6 +140,8 @@ def active(report, scene=AUTO):
 def prompts(report, scene):
     records = []
     for item in active(report, scene):
+        if item.get("kind") == "edit":
+            continue
         if not (item["signal"] or item["adopted"] or item["verified"]):
             continue
         row = {"场景": item["scene"], "本人审核采用": item["adopted"], "已核实发布": item["verified"],

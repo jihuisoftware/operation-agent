@@ -40,43 +40,34 @@ def differences(current, value):
             'removed_question': before.endswith(('?', '？')) and not after.endswith(('?', '？'))}
 
 
-def observations(db, current, report=None):
+def observations(current, report, *, ordinary=False):
     from .writing_outcomes import active
 
-    rows = db.execute("""
-        SELECT h.id, json_extract(h.data,'$.writing_edit') AS signal,
-               json_extract(h.data,'$.content_id') AS article
-        FROM objects h JOIN objects c ON c.id=json_extract(h.data,'$.content_id') AND c.kind='content'
-        WHERE h.kind='content_edit_history' AND json_extract(h.data,'$.writing_edit.key') IN (SELECT value FROM json_each(?))
-        AND json_extract(c.data,'$.selected_topic.creative_brief') IS NULL
-        ORDER BY h.created DESC,h.rowid DESC LIMIT 30
-    """, (json.dumps([current['key'], *current.get('prior_keys', [])]),))
-    samples = {item["key"]: dict(item["signal"], id=identity(item["key"], item["signal"]), title=item["title"])
-               for item in active(report, current["values"].get("scene", writing_style.AUTO)) if item["signal"]}
-    for row in rows:
-        samples.setdefault(row['article'], {'id': row['id'], **json.loads(row['signal'])})
-    return list(samples.values())[:8]
+    rows = active(report, current["values"].get("scene", writing_style.AUTO))
+    return [item for item in rows if item["signal"] and (not ordinary or item.get("kind") == "edit")][:8]
 
 
-def suggestions(db, current, report=None):
-    samples = observations(db, current, report)
-    scene = current['values'].get('scene', writing_style.AUTO)
-    if scene != writing_style.AUTO:
-        samples = [s for s in samples if s.get('scene') == scene]
+def suggestions(current, report):
+    samples = observations(current, report)
     total = len(samples)
     if total < 3:
         return []
     ideas = []
     values = current['values']
 
+    ids = [identity(row["key"], row["signal"]) for row in samples]
+    # Preserve dismissals recorded before ordinary edits were grouped by work.
+    legacy = [row.get("history_id", token) for row, token in zip(samples, ids, strict=True)]
+    if any("history_id" not in row for row in samples):
+        legacy.sort()
+
     def propose(match, label, changes):
-        supporting = [row for row in samples if match(row)]
+        supporting = [row for row in samples if match(row["signal"])]
         count = len(supporting)
         if count < 3 or count * 3 < total * 2 or all(values[k] == v for k, v in changes.items()):
             return
-        ids = [row['id'] for row in samples]
-        key = identity(sorted(ids) if any('title' in row for row in samples) else ids, changes)
-        if key not in current['ignored']:
+        key = identity(sorted(ids), changes)
+        if key not in current['ignored'] and identity(legacy, changes) not in current['ignored']:
             ideas.append({'id': key, 'evidence': f'最近 {total} 篇改稿中，{count} 篇{label}', 'changes': changes,
                           'sources': [row['title'] for row in supporting if row.get('title')]})
 
@@ -105,9 +96,9 @@ def context(store, policy, day, platform, current, report=None):
 
     with store.connection() as db:
         # Card edits travel in the one per-work record alongside approval and verified feedback.
-        edits = observations(db, current)
+        edits = observations(current, report, ordinary=True)
         rows = writing_style.article_rows(db, current)
-        edits = [{k: v for k, v in r.items() if k not in ('key', 'id', 'title')} for r in edits]
+        edits = [{k: v for k, v in r["signal"].items() if k != "key"} for r in edits]
         scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
         signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
@@ -123,7 +114,7 @@ def context(store, policy, day, platform, current, report=None):
     trials = [dict(variable=r['variable'], metric=r['metric'], guidance=r['guidance']) for r in lessons(store, day)
               if account and all(o.get('platform') == platform and o.get('account_id') == account for o in r['observations'])]
     return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores,
-            **({'创作采用': prompts(report, current['values']['scene'])} if report is not None else {}),
+            **({'创作采用': prompts(report, current['values']['scene'])} if report and not report.get("edits_only") else {}),
             '已采用经验': [c['statement'][:240] for c in choices if not c['stale']],
             '平台研究': [f['text'][:240] for f in findings[:5]], '已验证试验': trials}
 
@@ -182,7 +173,7 @@ def generate(store, body):
         instruction = RULES
         if mode == 'suggest':
             evidence = context(store, policy, day, platform, current, report)
-            if report is not None:
+            if report and not report.get("edits_only"):
                 instruction += ('创作采用按作品去重，结合每篇的改动和原场景观察表达习惯。仅改图不推断文风，'
                                 '未采用的改稿只作线索。本人审核不代表已发布，发布不证明效果，选题方向不代表写作口吻。')
             data.update(evidence)

@@ -107,6 +107,9 @@ def probe(stage, source, state):
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(root), "业务目录超出隔离环境")
     store = directory.store()
+    if state.get("ordinary_edits"):
+        import local_edit_history
+        return local_edit_history.check(stage, store, state)
     if stage == "seed":
         return seed(store)
     check(store, stage, state)
@@ -119,7 +122,7 @@ def run(args):
     with TemporaryDirectory(prefix="ops-training-") as folder:
         root = Path(folder).resolve()
         env = isolated_profile(root)
-        state = {}
+        state = {"ordinary_edits": args.ordinary_edits}
         for stage in ("seed", "upgrade", "rollback", "return"):
             app, commit = old if stage in ("seed", "rollback") else current
             python, source, variables = interpreter(app, commit, env)
@@ -139,4 +142,5 @@ if __name__ == "__main__":
         parser.add_argument("--built-from", required=True)
         parser.add_argument("--legacy-app", type=Path, required=True)
         parser.add_argument("--legacy-from", required=True)
+        parser.add_argument("--ordinary-edits", action="store_true", help="使用合成普通稿件核对改稿计票和暂停记录")
         run(parser.parse_args())

@@ -1,6 +1,9 @@
 import { Badge, Button } from '@hermes/plugin-sdk'
 
 interface Work {
+  kind?: 'edit'
+  before?: number
+  after?: number
   key: string
   title: string
   scene: string
@@ -12,6 +15,7 @@ interface Work {
 }
 
 export interface OutcomeReport {
+  edits_only?: boolean
   items: Work[]
   declined: number
   stamp: string
@@ -38,9 +42,9 @@ export function WritingOutcomes({ report, disabled, select }: Props) {
   if (!items.length && !declined) { return null }
 
   return <details className="space-y-3 text-sm">
-    <summary className="cursor-pointer font-medium">改稿与采用记录 · {included.length} 篇可参考</summary>
+    <summary className="cursor-pointer font-medium">{report.edits_only ? '改稿记录' : '改稿与采用记录'} · {included.length} 篇可参考</summary>
     <p className="text-xs leading-5 text-muted-foreground">
-      核对最近 30 篇创作卡作品，同一作品按初稿与当前稿的差异只算一次。人工审核和核实发布分开记录，不能据此推断效果。
+      同一作品只比较成稿和当前版本，改回原文后不再统计这次修改。普通稿件只参考文字改动，不能据此推断审核、发布或效果。
     </p>
     {declined > 0 && <p className="text-xs">暂不发 {declined} 篇，不参与改稿建议，也不推测原因。</p>}
     <p className="text-xs text-muted-foreground">
@@ -54,7 +58,9 @@ export function WritingOutcomes({ report, disabled, select }: Props) {
           <Badge variant="muted">{description(item)}</Badge>
           {item.adopted && <Badge variant="success">人工审核采用</Badge>}
           {item.verified && <Badge variant="success">已核实发布</Badge>}
-          {!item.verified && !item.adopted && <Badge variant="muted">尚未采用</Badge>}
+          {item.kind === 'edit' ? (
+            <Badge variant="muted">正文 {item.before} → {item.after} 字</Badge>
+          ) : !item.verified && !item.adopted && <Badge variant="muted">尚未采用</Badge>}
           {!item.included && <Badge variant="muted">已暂停</Badge>}
         </div>
         {item.direction && <p className="text-xs">本人选题反馈 · {item.direction}</p>}

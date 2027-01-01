@@ -213,7 +213,7 @@ def catalog(store, platform, article=None):
         db.execute('BEGIN IMMEDIATE')
         current, names, stamp = checked(store, db, platform, version, policy)
         report = writing_outcomes.collect(store, db, current, policy, platform) if not article else None
-        ideas = suggestions(db, current, report)
+        ideas = suggestions(current, report)
         articles = style_rules.article_rows(db, current, recent=not article, article=article)
         feedback = style_rules.ratings(current, articles)
         scores = article_scores.valid(current, articles)
@@ -249,7 +249,7 @@ def _share(db, current, action):
         db.execute('DELETE FROM directory.preferences WHERE id=?', (current['shared_key'],))
 
 
-def _change(db, current, body, report):
+def _change(current, body, report):
     from .writing_learning import suggestions
     action = body.get('action')
     if action == 'restore':
@@ -260,7 +260,7 @@ def _change(db, current, body, report):
             raise ValueError('未找到此版本')
         values, reason = validate(prior['values']), '恢复版本 ' + str(prior['revision'])
     elif action in ('accept', 'ignore'):
-        idea = next((row for row in suggestions(db, current, report) if row['id'] == body.get('suggestion')), None)
+        idea = next((row for row in suggestions(current, report) if row['id'] == body.get('suggestion')), None)
         if not idea:
             raise DraftConflict('学习建议已变化，请刷新')
         current['ignored'] = [*current['ignored'], idea['id']][-30:]
@@ -299,7 +299,7 @@ def update(store, body):
         elif action in ('share', 'unshare'):
             _share(db, current, action)
         else:
-            values, reason = _change(db, current, body, report)
+            values, reason = _change(current, body, report)
         if values != current['values']:
             entry = {'revision': current['revision'], 'values': current['values'],
                      'time': current.get('time'), 'reason': current.get('reason', '初始偏好')}
