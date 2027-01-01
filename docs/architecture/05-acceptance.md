@@ -680,6 +680,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 作品范文和评分回读
+
+2027 年 1 月 2 日，Apple Silicon 本地轻量包取自干净提交 `d304fef102e6d3359230a943e0eec149f55a16fe`。应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。产物位于 `apps/desktop/release/validation-d304fef102/`。DMG 校验通过，只读挂载的运行时清单与 ZIP 内一致。构建目录、DMG 和 ZIP 中的应用均通过严格签名校验。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-d304fef102-local-arm64.dmg | 478054238 | `4188e428d42d86b2765ec906da7a041ee1f2fe26e635cc3a96507fbcb4db0438` |
+| Operations-Agent-0.5.0-d304fef102-local-arm64.zip | 484839191 | `2014350a556feab7d7059c70c801a55bc01899fb01279f9a19fbe67cce4afe78` |
+
+- [作品参考跨包演练](../../evals/operations_platforms/local_writing_references.py) 从 `local_training_upgrade.py --references` 进入。旧包 `661200b403` 曾在回收来源后继续使用相关范文或评分。新包与 `661200b403`、`52b9136b53` 分别完成旧版创建、升级暂停参考、恢复资料后回退、再次升级撤销反馈。核对训练室范文库、写作输入、评分统计和旧版保存的手动要求。原始资料再次恢复时不重建已撤销的记录，计划不变，无审核排期和外部动作。
+- 与 `661200b403` 另验训练依据、普通改稿、业务备份二次迁移。五组共 22 步均在隔离目录使用真实包内运行时和合成记录。旧版无本次暂停逻辑，不能用来判断资料失效后的参考状态。
+- [离线回归](../../tests/plugins/test_operations_writing_references.py) 覆盖跨平台旧稿、资料版本错配、其他主题撤回共享图片、生成或保存推荐期间依据变化、单独移除与撤销。后端 4 文件 33 项、桌面 3 文件 8 项、TypeScript、改动文件 ESLint、项目 12 项检查与桌面构建通过。没有使用真实账号或付费模型，未运行小红书相关测试，用户盲评、异机安装和正式长测仍待验。
+
 ### v0.5.0 训练记忆迁移核对
 
 2027 年 1 月 2 日，从干净提交 `661200b4033873881e69a6c11f9a2ff70afa031d` 构建 Apple Silicon 本地轻量包，应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-661200b403/`。DMG 校验通过，只读挂载后与 ZIP 解压应用的运行时清单一致。构建目录、镜像和 ZIP 中的应用均通过严格签名检查。
