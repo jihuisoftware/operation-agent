@@ -650,6 +650,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 ## 本机打包与升级
 
+### v0.5.0 本地轻量预览
+
+2027 年 1 月 1 日，独立干净副本 `a6fe4abe6a7969f8b7dcaa8b968574b19022a619`，Apple Silicon，应用标识 `com.jihuisoftware.operations.preview`，临时签名，未经 Apple 公证。未推送或发布。进入 `apps/desktop/release/validation-a6fe4abe6a/`，可用 `shasum -a 256 -c SHA256SUMS` 核对本机文件。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-a6fe4abe6a-local-arm64.dmg | 478007133 | `51df4d9617c671694edac143a9fba32d3387f8a5ce058877c86542646662d51e` |
+| Operations-Agent-0.5.0-a6fe4abe6a-local-arm64.zip | 484766152 | `60758b97ff5c8992b3649f815d08d19a38dc3d5390371c7c7cc44b509c9c837e` |
+
+- 镜像校验、只读挂载、包内清单比对、构建目录及 DMG 和 ZIP 应用严格签名检查通过。解压副本在临时配置下通过依赖导入、离线后台就绪与停止检查。
+- [窗口演练](../../evals/operations_platforms/package-window.mjs)已适配拆分后的今日日程、业务设置及每周复盘。原版 `1992246c0c` 与新版窗口先后打开同一隔离业务，新版通过平台入口与工作草稿引用核对。随后[页面变化暂停检查](../../evals/operations_platforms/upgrade_layout.py)未通过，尚未完成回退和再次升级。2027 年 1 月 2 日暂停小红书相关测试。
+- 本轮 18 个测试文件中 128 项通过、14 项跳过、13 项失败。三个旧发行流程测试文件在远端基线 `f0913d7538` 的独立副本复现同名 13 项失败，涉及 Windows 构建及通用包任务缺失、Mac 更新发布任务识别不唯一。没有调整旧工作流、放宽签名要求或取消失败用例。
+
 ### v0.4.0 分时搜索与手机试稿迁移
 
 独立工作副本 `13b077351c94604c590e6269f52b393208c4fe1c` 离线构建 Apple Silicon 轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未经 Apple 公证。仅本机留存。进入 `apps/desktop/release/validation-13b077351c/` 后执行 `shasum -a 256 -c SHA256SUMS` 可核对四份文件。两个 Android 测试应用沿用上一轮相同的文件。

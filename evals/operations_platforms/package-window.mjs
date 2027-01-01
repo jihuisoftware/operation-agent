@@ -121,6 +121,25 @@ async function checkRegionSkill(window) {
   console.log(stage, 'packaged search region, article status and stop after reopening verified')
 }
 
+async function checkPlan(window) {
+  const previous = window.getByText('经营目标与每周复盘', { exact: true })
+  const tabs = window.getByRole('navigation', { name: '工作计划分类', exact: true })
+  const today = tabs.getByRole('button', { name: '今日日程', exact: true })
+  await expect(previous.or(today).first()).toBeVisible({ timeout: 30000 })
+  if (await previous.isVisible()) return
+
+  // The new work plan separates daily scheduling, business settings and weekly review.
+  await expect(today).toHaveAttribute('aria-pressed', 'true')
+  await expect(window.getByRole('button', { name: '刷新日程', exact: true })).toBeVisible({ timeout: 30000 })
+  await tabs.getByRole('button', { name: '每日计划', exact: true }).click()
+  await window.getByText('业务目标与采集设置', { exact: true }).click()
+  await expect(window.getByRole('heading', { name: '本业务的全部主题', exact: true })).toBeVisible({ timeout: 30000 })
+  await window.locator('[data-tour="sidebar-nav-operations:analysis-nav"]').click({ timeout: 10000 })
+  await window.getByRole('navigation', { name: '数据分类', exact: true })
+    .getByRole('button', { name: '每周复盘', exact: true }).click()
+  await expect(window.getByRole('region', { name: '各主题复盘', exact: true })).toBeVisible({ timeout: 30000 })
+}
+
 async function checkDraft(window) {
   await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click({ timeout: 10000 })
   await window.getByRole('navigation', { name: /^内容(?:作品)?分类$/ }).getByRole('button', { name: '草稿', exact: true }).click()
@@ -269,7 +288,7 @@ async function inspect(instance, previous) {
     }
     await expect(window.locator('header').getByText('我的业务 / 升级前的演练主题', { exact:true }).first())
       .toBeVisible({ timeout: 30000 })
-    await expect(window.getByText('经营目标与每周复盘', { exact: true })).toBeVisible({ timeout: 30000 })
+    await checkPlan(window)
     if (stage !== 'seed' && process.argv.includes('--shortcut-privacy')) await checkShortcut(window)
     if (stage === 'return' && process.argv.includes('--shortcut-privacy') && process.argv.includes('--region-articles')) {
       await checkRegionSkill(window)
