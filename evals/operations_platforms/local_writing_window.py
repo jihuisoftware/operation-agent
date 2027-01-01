@@ -7,11 +7,12 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
 
 from local_workspace_upgrade import BODY, DRAFT, TITLE, seed
 from package_upgrade import build_commit, enforce, interpreter, isolated_profile
 from upgrade_probe import offline
+
+ARCHIVES = ("before-save", "after-save")
 
 
 def prepare(directory, data, archive):
@@ -54,34 +55,17 @@ def check_first_input(store, expected):
     enforce(project(copies[0]["document"])["body"] == "记得问店主店名的来历。", "恢复后保存的内容不完整")
 
 
-def check_archives(directory, data):
-    from plugins.operations import portable
-    from plugins.operations.writing_document import project
-
+def backup_paths(directory):
     paths = {path.name: path for path in (directory.root / "backups").glob("*.zip")}
     order = json.loads(Path("archive-order.json").read_text(encoding="utf-8"))
-    enforce(len(paths) == 2 and set(order) == set(paths), "备份文件数量或显示的位置不符")
-    for expected, name in enumerate(order):
-        with ZipFile(paths[name]) as archive:
-            manifest = portable.inspect(archive)
-        enforce(manifest["business"] == data["business"] and len(manifest["topics"]) == 2, "备份业务或主题不符")
-        for index, entry in enumerate(data["topics"]):
-            topic, = (item for item in manifest["topics"] if item["id"] == entry["id"])
-            drafts = [row["data"] for row in topic["objects"] if row["kind"] == "writing_draft"]
-            original, = (row for row in drafts if row["id"] == DRAFT)
-            check_draft(original, entry, "return", index)
-            if expected and index == 0:
-                extra, = (row for row in drafts if row["title"] == "临时笔记")
-                enforce(len(drafts) == 2 and project(extra["document"])["body"] == "记得问店主店名的来历。",
-                        "新增工作稿不完整或重复")
-            else:
-                enforce(len(drafts) == 1, "未保存的输入提前写入备份或串入其他主题")
+    enforce(len(order) == len(paths) == 2 and set(order) == set(paths), "备份文件数量或显示的位置不符")
+    return {stage: str(paths[name]) for stage, name in zip(ARCHIVES, order, strict=True)}
 
 
 def inspect(directory, data, stage):
     from plugins.operations import writing_drafts as drafts
 
-    confirmed = stage != "restore"
+    confirmed = stage in ("upgrade", "rollback", "return")
     first = data["topics"][0]["images"][0]
     for index, entry in enumerate(data["topics"]):
         store = directory.store(data["business"], entry["id"])
@@ -90,9 +74,11 @@ def inspect(directory, data, stage):
             for table in ("actions", "commands", "write_permits"):
                 enforce(not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone(), "出现未要求的任务或许可")
             enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "主题库完整性检查失败")
-        check_draft(draft, entry, stage, index)
+        check_draft(draft, entry, "return" if stage in ARCHIVES else stage, index)
         if data["first_input"]:
-            check_first_input(store, stage == "return" and index == 0)
+            extra = stage in ("return", "after-save") and index == 0
+            check_first_input(store, extra)
+            enforce(len(store.objects("writing_draft")) == 1 + int(extra), "工作稿数量不符")
         authorized = {item["id"]: item.get("consent_revision") for item in store.objects("asset")
                       if item["authorized"] and not item.get("revoked")}
         if stage == "upgrade" and index == 0:
@@ -101,7 +87,7 @@ def inspect(directory, data, stage):
         enforce(authorized == ({first: data["consent"]} if confirmed else {}), "授权范围或授权编号变化")
         enforce(store.scope["paused"] and not store.objects("content"), "业务恢复执行或工作稿被提交")
     if stage == "return" and data["backup_drafts"]:
-        check_archives(directory, data)
+        data["archives"] = backup_paths(directory)
     return data
 
 
@@ -128,6 +114,10 @@ def probe(stage, root, source, data):
         return data
     if stage == "restore":
         prepare(directory, data, archive)
+    elif stage in ARCHIVES:
+        saved = Path(data["archives"][stage])
+        enforce(saved.resolve(strict=True).is_relative_to(root / "home"), "备份超出隔离环境")
+        prepare(directory, data, saved)
     return inspect(directory, data, stage)
 
 
@@ -149,9 +139,14 @@ def run(args):
         initial.mkdir()
         old_env, new_env = isolated_profile(initial), isolated_profile(root)
         data = {"first_input": args.first_input or args.backup_drafts, "backup_drafts": args.backup_drafts}
-        for stage in ("seed", "restore", "upgrade", "rollback", "return"):
+        archives = ARCHIVES if args.backup_drafts else ()
+        for stage in ("seed", "restore", "upgrade", "rollback", "return", *archives):
             app, commit = legacy if stage in ("seed", "rollback") else current
             env = old_env if stage == "seed" else new_env
+            if stage in ARCHIVES:
+                destination = root / stage
+                destination.mkdir()
+                env = isolated_profile(destination)
             python, source, variables = interpreter(app, commit, env)
             if stage in ("upgrade", "rollback", "return"):
                 window(root, app, commit, node, stage, {**env, "HERMES_RUNTIME_DIR": variables["HERMES_RUNTIME_DIR"]},
