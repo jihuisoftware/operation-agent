@@ -193,3 +193,33 @@ it('在创作偏好中显示文章评分和理由频次，并可撤销已保存�
     action: 'score'
   })
 })
+
+it('逐篇核对采用依据，暂停和恢复只修改这份样本的使用状态', async () => {
+  const work = { key: 'sample', scene: '日常记录', title: '小手放得很整齐', included: true, adopted: true,
+    parts: ['标题'], verified: true, direction: '换个角度' }
+
+  const first = { ...data, outcomes: { items: [work], declined: 2, stamp: 'evidence-1' },
+    suggestions: [{ ...data.suggestions[0], sources: [work.title] }] }
+
+  const paused = { ...first, outcomes: { ...first.outcomes, stamp: 'evidence-2', items: [{ ...work, included: false }] }, suggestions: [] }
+  const rest = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(paused).mockResolvedValueOnce(first)
+
+  render(<WritingPreferences ctx={ctx(rest)} />)
+  fireEvent.click(await screen.findByText(/改稿与采用记录/))
+  expect(screen.getByText('只改标题')).toBeTruthy()
+  expect(screen.getByText('人工审核采用')).toBeTruthy()
+  expect(screen.getByText('已核实发布')).toBeTruthy()
+  expect(screen.getByText(/暂不发 2 篇/)).toBeTruthy()
+  expect(screen.getByText(/本人选题反馈 · 换个角度/)).toBeTruthy()
+  expect(screen.getByText('查看支持这条建议的作品')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '暂停参考 · ' + work.title }))
+  const restore = await screen.findByRole('button', { name: '恢复参考 · ' + work.title })
+  expect(screen.queryByText('采纳并保存')).toBeNull()
+  expect(rest.mock.calls[1][1]).toMatchObject({
+    method: 'PUT', body: { action: 'outcome', sample: work.key, included: false, outcome_stamp: 'evidence-1' }
+  })
+  fireEvent.click(restore)
+  await screen.findByText('采纳并保存')
+  expect(rest.mock.calls[2][1].body).toMatchObject({ action: 'outcome', included: true, outcome_stamp: 'evidence-2' })
+  expect(rest.mock.calls.every(([url]) => !url.includes('generate'))).toBe(true)
+})

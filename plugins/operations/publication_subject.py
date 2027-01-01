@@ -38,11 +38,12 @@ def _project(store, row, account):
             or not isinstance(title, str) or not title.strip()):
         return None
     scope = store.scope
+    edition = fingerprint(content)
     key = identity(scope["business_id"], scope["id"], scope["account"], account, row["id"], article,
-                   result.get("note_id"), fingerprint(content))
+                   result.get("note_id"), edition)
     origin = {"business_id": scope["business_id"], "topic_id": scope["id"], "action_id": row["id"]}
     return {"key": key, "day": row["day"], "title": title[:200], "article": article, "origin": origin,
-            "account": account, "note_id": result.get("note_id"), "created": row["created"]}
+            "account": account, "note_id": result.get("note_id"), "created": row["created"], "content_revision": edition}
 
 
 def verified(store, db, row):

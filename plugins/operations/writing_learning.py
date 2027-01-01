@@ -16,6 +16,11 @@ def edit_signal(current, value):
     skill = current.get('writing_skill')
     if not skill or not current.get('production_input') or not value.get('writing_draft_id'):
         return None
+    return differences(current, value)
+
+
+def differences(current, value):
+    skill = current['writing_skill']
     before, after = current['body'].strip(), value['body'].strip()
     if not before or not after or current.get('debug_id'):
         return None
@@ -34,22 +39,26 @@ def edit_signal(current, value):
             'removed_question': before.endswith(('?', '？')) and not after.endswith(('?', '？'))}
 
 
-def observations(db, current):
+def observations(db, current, report=None):
+    from .writing_outcomes import active
+
     rows = db.execute("""
         SELECT h.id, json_extract(h.data,'$.writing_edit') AS signal,
                json_extract(h.data,'$.content_id') AS article
         FROM objects h JOIN objects c ON c.id=json_extract(h.data,'$.content_id') AND c.kind='content'
         WHERE h.kind='content_edit_history' AND json_extract(h.data,'$.writing_edit.key') IN (SELECT value FROM json_each(?))
+        AND json_extract(c.data,'$.selected_topic.creative_brief') IS NULL
         ORDER BY h.created DESC,h.rowid DESC LIMIT 30
     """, (json.dumps([current['key'], *current.get('prior_keys', [])]),))
-    samples = {}
+    samples = {item["key"]: dict(item["signal"], id=identity(item["key"], item["signal"]), title=item["title"])
+               for item in active(report, current["values"].get("scene", writing_style.AUTO)) if item["signal"]}
     for row in rows:
         samples.setdefault(row['article'], {'id': row['id'], **json.loads(row['signal'])})
     return list(samples.values())[:8]
 
 
-def suggestions(db, current):
-    samples = observations(db, current)
+def suggestions(db, current, report=None):
+    samples = observations(db, current, report)
     scene = current['values'].get('scene', writing_style.AUTO)
     if scene != writing_style.AUTO:
         samples = [s for s in samples if s.get('scene') == scene]
@@ -59,17 +68,21 @@ def suggestions(db, current):
     ideas = []
     values = current['values']
 
-    def propose(count, label, changes):
+    def propose(match, label, changes):
+        supporting = [row for row in samples if match(row)]
+        count = len(supporting)
         if count < 3 or count * 3 < total * 2 or all(values[k] == v for k, v in changes.items()):
             return
-        key = identity([row['id'] for row in samples], changes)
+        ids = [row['id'] for row in samples]
+        key = identity(sorted(ids) if any('title' in row for row in samples) else ids, changes)
         if key not in current['ignored']:
-            ideas.append({'id': key, 'evidence': f'最近 {total} 篇改稿中，{count} 篇{label}', 'changes': changes})
+            ideas.append({'id': key, 'evidence': f'最近 {total} 篇改稿中，{count} 篇{label}', 'changes': changes,
+                          'sources': [row['title'] for row in supporting if row.get('title')]})
 
-    propose(sum(s['after'] <= min(150, s['before'] * .7) and not s.get('removed_numbers') for s in samples),
+    propose(lambda s: s['after'] <= min(150, s['before'] * .7) and not s.get('removed_numbers'),
             '缩短了三成以上并保留在 150 字以内', {'length': '简短几句'})
-    propose(sum(s['after'] >= max(300, s['before'] * 1.5) for s in samples), '增加了至少一半篇幅', {'length': '详细展开'})
-    propose(sum(bool(s.get('question_title_added')) for s in samples),
+    propose(lambda s: s['after'] >= max(300, s['before'] * 1.5), '增加了至少一半篇幅', {'length': '详细展开'})
+    propose(lambda s: s.get('question_title_added'),
             '将标题改为问句', {'headline': '直接提问'})
     for field, label, avoid in (
         ('removed_question', '去掉了结尾的问句', '不要用提问收尾'),
@@ -78,20 +91,22 @@ def suggestions(db, current):
     ):
         amended = '、'.join(filter(None, (values['avoid'], avoid)))
         if avoid not in values['avoid'] and len(amended) <= prefs.LIMITS['avoid']:
-            propose(sum(bool(s.get(field)) for s in samples), label, {'avoid': amended})
+            propose(lambda s, field=field: s.get(field), label, {'avoid': amended})
     return ideas
 
 
-def context(store, policy, day, platform, current):
+def context(store, policy, day, platform, current, report=None):
+    from .writing_outcomes import prompts
     from .operator_experiments import lessons
     from .operator_memory import retrieve
     from .operator_targets import account_identity
     from .platform_summary import saved_findings
 
     with store.connection() as db:
+        # Card edits travel in the one per-work record alongside approval and verified feedback.
         edits = observations(db, current)
         rows = writing_style.article_rows(db, current)
-        edits = [{k: v for k, v in r.items() if k not in ('key', 'id')} for r in edits]
+        edits = [{k: v for k, v in r.items() if k not in ('key', 'id', 'title')} for r in edits]
         scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
         signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
@@ -107,6 +122,7 @@ def context(store, policy, day, platform, current):
     trials = [dict(variable=r['variable'], metric=r['metric'], guidance=r['guidance']) for r in lessons(store, day)
               if account and all(o.get('platform') == platform and o.get('account_id') == account for o in r['observations'])]
     return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores,
+            **({'创作采用': prompts(report, current['values']['scene'])} if report is not None else {}),
             '已采用经验': [c['statement'][:240] for c in choices if not c['stale']],
             '平台研究': [f['text'][:240] for f in findings[:5]], '已验证试验': trials}
 
@@ -119,7 +135,17 @@ RULES = (
 )
 
 
+def _check_live(db, store, platform, version, policy, body, report):
+    from . import writing_outcomes
+
+    db.execute("BEGIN")
+    live, _, _ = prefs.checked(store, db, platform, version, policy, body)
+    if body["mode"] == "suggest":
+        writing_outcomes.check(writing_outcomes.collect(store, db, live, policy, platform), (report or {}).get("stamp"))
+
+
 def generate(store, body):
+    from . import writing_outcomes
     from .model_inputs import policy as project
     version, policy = store.policy()
     platform = body.get('platform')
@@ -131,7 +157,11 @@ def generate(store, body):
     if not isinstance(seed, str) or len(seed) > 300:
         raise ValueError('试写素材最多 300 字')
     with store.connection() as db:
+        db.execute("BEGIN")
         current, names, _ = prefs.checked(store, db, platform, version, policy, body)
+        report = writing_outcomes.collect(store, db, current, policy, platform) if mode == "suggest" else None
+        if "outcome_stamp" in body and mode == "suggest":
+            writing_outcomes.check(report, body["outcome_stamp"])
     token = uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError('当前主题有任务进行中，请稍后再试')
@@ -140,7 +170,10 @@ def generate(store, body):
         data = {'计划': project(policy), '平台': names[platform], '当前偏好': values}
         instruction = RULES
         if mode == 'suggest':
-            evidence = context(store, policy, day, platform, current)
+            evidence = context(store, policy, day, platform, current, report)
+            if report is not None:
+                instruction += ('创作采用按作品去重，结合每篇的改动和原场景观察表达习惯。仅改图不推断文风，'
+                                '未采用的改稿只作线索。本人审核不代表已发布，发布不证明效果，选题方向不代表写作口吻。')
             data.update(evidence)
             data['可选值'] = prefs.CHOICES
             instruction += '区分纠错和语气变化。综合同场景改稿、文章评分、写法反馈和已验证试验，给出可验证的建议。'
@@ -170,13 +203,13 @@ def generate(store, body):
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')
         with store.connection() as db:
-            prefs.checked(store, db, platform, version, policy, body)
+            _check_live(db, store, platform, version, policy, body, report)
             if platform.startswith("manual-"):
                 from .training import sites
                 sites.adapt(data, sites.target(store, db, platform)[0])
         result = model.generate(store, policy, day, instruction + task, data, manual=True, evidence_only=True, output_limit=1800)
         with store.connection() as db:
-            prefs.checked(store, db, platform, version, policy, body)
+            _check_live(db, store, platform, version, policy, body, report)
         if not isinstance(result, dict):
             raise ValueError('生成结果无效，请重试')
         if mode == 'preview':

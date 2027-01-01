@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { Creation, EditPair } from './creative-settings'
 import { guardWorkspaceChange } from './workspace-navigation'
 import { $workspaceDirty, ownerKey } from './workspace-state'
+import type { OutcomeReport } from './writing-outcomes'
 
 export const dimensions = { voice: '口吻', length: '篇幅', headline: '标题', visual: '配图' }
 type Dimension = keyof typeof dimensions
@@ -22,6 +23,7 @@ interface Suggestion {
   id: string
   evidence: string
   changes: Partial<StyleValues>
+  sources?: string[]
 }
 export interface WritingArticle {
   id: string
@@ -49,6 +51,7 @@ interface ScoreStat {
   count: number
 }
 interface Catalog {
+  outcomes?: OutcomeReport
   creation?: Creation
   preferred_source?: string
   suggest_peer?: boolean
@@ -186,7 +189,9 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     setBusy(action)
     setError('')
     setNotice('')
-    const body = { stamp: data.stamp, platform, action, ...(article ? { single: true } : {}), ...extra }
+
+    const body = { stamp: data.stamp, platform, action, ...(article ? { single: true } : {}),
+      ...(data.outcomes ? { outcome_stamp: data.outcomes.stamp } : {}), ...extra }
 
     try {
       if (action === 'suggest' || action === 'preview') {
@@ -231,6 +236,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
         creation: '已保存创作策略。请重新生成选题，已有稿件保持不变。',
         creative_reference: '已恢复自动选择，请重新生成选题。',
         ignore: '已忽略',
+        outcome: extra.included ? '已恢复参考本篇改稿和采用记录' : '已暂停参考本篇改稿和采用记录',
         share: '已设为账号默认',
         unshare: '已取消账号默认',
         feedback: '已更新写法反馈',

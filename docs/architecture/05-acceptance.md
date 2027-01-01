@@ -249,6 +249,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 选题依据与独立试写
 
+[改稿与采用回归](../../tests/plugins/test_operations_writing_outcomes.py)核对同篇多次手改、撤回、只换图、人工采用与核实发布并存、暂停参考与恢复、旧版稿件和登录变化。检查推荐请求不重复统计同一作品，稿件、授权或本人反馈失效后不采纳过期结果。[跨版本演练](../../evals/operations_platforms/README.md#改稿与采用记录)确认明确采纳后才更新偏好，不代替本人盲评。
+
 [单篇不发与恢复](../../tests/plugins/test_operations_creative_decisions.py)验证请求重放、迟到确认、账号切换后再切回、已排期、分发结果不明、素材撤权、旧快照和备份恢复。[界面测试](../../apps/desktop/src/plugins/operations/creative-decision.test.tsx)覆盖取消、确认、原请求重试和从待审核页恢复。[旧版回读](../../evals/operations_platforms/README.md#暂不发与恢复)检查暂不发稿件不能被旧版误选。
 
 [标题对照](../../apps/desktop/src/plugins/operations/creative-preview.test.tsx)使用同一图片节点和配文验证双预览、标题改写、图片顺序、撤回及切换稿件。[服务端回归](../../tests/plugins/test_operations_creative_preview.py)核对公开标题与作品名、授权中断、排期失效、旧请求和不支持的标题模式。[四进程演练](../../evals/operations_platforms/README.md#公开标题与局部修改)检查旧版读到的仍是公开标题。未在真实平台尝试无标题发布，二期六组盲选需本人另行完成。

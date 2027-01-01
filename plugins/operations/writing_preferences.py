@@ -196,13 +196,15 @@ def checked(store, db, platform, version, policy, body=None):
 
 
 def catalog(store, platform, article=None):
+    from . import writing_outcomes
     from .creative_profile import view
     from .writing_learning import suggestions
     version, policy = store.policy()
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current, names, stamp = checked(store, db, platform, version, policy)
-        ideas = suggestions(db, current)
+        report = writing_outcomes.collect(store, db, current, policy, platform) if not article else None
+        ideas = suggestions(db, current, report)
         articles = style_rules.article_rows(db, current, recent=not article, article=article)
         feedback = style_rules.ratings(current, articles)
         scores = article_scores.valid(current, articles)
@@ -211,7 +213,7 @@ def catalog(store, platform, article=None):
         account = account_identity(db, store.scope['account'], platform) if store.workspace else ''
         if not account and platform == 'xiaohongshu':
             account = policy.get('account_id', '')
-    return {**(view(current, policy) if platform == 'xiaohongshu' and not article else {}),
+    return {**writing_outcomes.display(report), **(view(current, policy) if platform == 'xiaohongshu' and not article else {}),
             'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits')} for row in articles.values()
                          if not article or row['id'] == article],
             'scores': {key: {k: m[k] for k in ('score', 'tags', 'note')} for key, m in scores.items()
@@ -238,7 +240,7 @@ def _share(db, current, action):
         db.execute('DELETE FROM directory.preferences WHERE id=?', (current['shared_key'],))
 
 
-def _change(db, current, body):
+def _change(db, current, body, report):
     from .writing_learning import suggestions
     action = body.get('action')
     if action == 'restore':
@@ -249,7 +251,7 @@ def _change(db, current, body):
             raise ValueError('未找到此版本')
         values, reason = validate(prior['values']), '恢复版本 ' + str(prior['revision'])
     elif action in ('accept', 'ignore'):
-        idea = next((row for row in suggestions(db, current) if row['id'] == body.get('suggestion')), None)
+        idea = next((row for row in suggestions(db, current, report) if row['id'] == body.get('suggestion')), None)
         if not idea:
             raise DraftConflict('学习建议已变化，请刷新')
         current['ignored'] = [*current['ignored'], idea['id']][-30:]
@@ -264,6 +266,7 @@ def _change(db, current, body):
 
 
 def update(store, body):
+    from . import writing_outcomes
     version, policy = store.policy()
     platform = body.get('platform')
     action = body.get('action')
@@ -271,8 +274,15 @@ def update(store, body):
         db.execute('BEGIN IMMEDIATE')
         current, _, _ = checked(store, db, platform, version, policy, body)
         values = current['values']
+        report = None
+        if action in ('outcome', 'accept', 'ignore') or body.get('recommended'):
+            report = writing_outcomes.collect(store, db, current, policy, platform)
+            if 'outcome_stamp' in body:
+                writing_outcomes.check(report, body['outcome_stamp'])
         handlers = {'feedback': style_rules.rate, 'score': article_scores.save}
-        if action in handlers:
+        if action == 'outcome':
+            writing_outcomes.toggle(current, body, report)
+        elif action in handlers:
             handlers[action](db, current, body)
         elif action in ('creation', 'creative_reference', 'creative_edit'):
             from .creative_profile import update as update_creation
@@ -280,7 +290,7 @@ def update(store, body):
         elif action in ('share', 'unshare'):
             _share(db, current, action)
         else:
-            values, reason = _change(db, current, body)
+            values, reason = _change(db, current, body, report)
         if values != current['values']:
             entry = {'revision': current['revision'], 'values': current['values'],
                      'time': current.get('time'), 'reason': current.get('reason', '初始偏好')}

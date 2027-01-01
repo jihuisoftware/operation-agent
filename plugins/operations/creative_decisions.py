@@ -29,7 +29,7 @@ class Owner:
     stamp: str
 
 
-def _owner(store, db):
+def decision_owner(store, db):
     from .writing_preferences import binding
 
     if not store.workspace or getattr(store, "debug_id", None) or not business_run.active(store, db):
@@ -72,7 +72,7 @@ def offer(store, db, post):
     if not card or post.get("debug_id") or post.get("kanban_target") or post.get("publication_state"):
         return None
     try:
-        owner, _ = _owner(store, db)
+        owner, _ = decision_owner(store, db)
     except DraftConflict:
         return None
     if card["scope"] != owner.scope or _busy(db, post["id"]):
@@ -91,7 +91,7 @@ def count(store, db):
     if not db.execute("SELECT 1 FROM objects WHERE kind='declined_content' LIMIT 1").fetchone():
         return 0
     try:
-        owner, _ = _owner(store, db)
+        owner, _ = decision_owner(store, db)
     except DraftConflict:
         return 0
     return db.execute("SELECT count(*) FROM objects WHERE " + VISIBLE, (owner.scope, owner.portable)).fetchone()[0]
@@ -102,7 +102,7 @@ def listing(store, page=1):
         raise ValueError("页码无效")
     with store.connection() as db:
         db.execute("BEGIN")
-        owner, _ = _owner(store, db)
+        owner, _ = decision_owner(store, db)
         result = []
         rows = db.execute("SELECT id,data FROM objects WHERE " + VISIBLE +
                           " ORDER BY json_extract(data,'$.editorial_hold.at') DESC, rowid DESC LIMIT ? OFFSET ?",
@@ -176,7 +176,7 @@ def change(store, key, body):
     receipt = "creative-decision:" + body["request_id"]
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        owner, policy = _owner(store, db)
+        owner, policy = decision_owner(store, db)
         digest = identity(owner.scope, key, body)
         prior = db.execute("SELECT data FROM objects WHERE kind='creative_decision' AND id=?", (receipt,)).fetchone()
         if prior:

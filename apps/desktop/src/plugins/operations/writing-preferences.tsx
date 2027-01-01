@@ -22,6 +22,7 @@ import { ScoreOverview } from './article-score'
 import { CreativeSettings } from './creative-settings'
 import { PlatformAppIcon } from './platform-app-icon'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
+import { WritingOutcomes } from './writing-outcomes'
 import { ReferenceWorks } from './writing-references'
 
 type Model = ReturnType<typeof useWritingPreferences>
@@ -241,6 +242,7 @@ function TryStyle({ model }: { model: Model }) {
 
 function Learning({ model }: { model: Model }) {
   const proposal = model.proposal
+  const report = model.data?.outcomes
   const labels = { ...dimensions, notes: '写作习惯', avoid: '避免使用' }
 
   const changes = (Object.keys(labels) as (keyof typeof labels)[]).filter(
@@ -249,6 +251,8 @@ function Learning({ model }: { model: Model }) {
 
   return (
     <div className="space-y-4">
+      {report && <WritingOutcomes disabled={model.dirty} report={report}
+        select={(sample, included) => void model.run('outcome', { sample, included })} />}
       {proposal && (
         <section className="space-y-2 border-l-2 border-primary/50 pl-3 text-sm" role="status">
           <p className="font-medium">{changes.length ? '建议调整' : '推荐与当前偏好一致'}</p>
@@ -290,6 +294,10 @@ function Learning({ model }: { model: Model }) {
               从改稿中发现
             </h3>
             <p>{idea.evidence}</p>
+            {Boolean(idea.sources?.length) && <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">查看支持这条建议的作品</summary>
+              <ul>{idea.sources?.map((title, i) => <li className="break-words" key={i}>{title}</li>)}</ul>
+            </details>}
             <p className="break-words text-muted-foreground">建议调整为「{Object.values(idea.changes).join('、')}」</p>
             <div className="flex gap-2">
               <Button

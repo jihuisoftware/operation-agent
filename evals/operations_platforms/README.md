@@ -458,6 +458,15 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 改稿与采用记录
+
+使用项目测试环境和本地提交 `c93d68a658`。[六进程演练](writing_outcomes_rollback.py)用旧版生成三篇合成稿件并分别改题。升级后暂停一条样本，回退时拒绝不支持的操作，再升级确认暂停仍生效。恢复参考后明确采纳建议，用旧版恢复历史偏好，最后核对同一组依据不会再次生成相同建议。全程不产生排期或外部操作。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_writing_outcomes.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/writing_outcomes_rollback.py
+```
+
 ### 暂不发与恢复
 
 使用项目测试环境和本地提交 `3c58ff517b`。[六进程演练](creative_decision_rollback.py)从旧版待审稿开始，新版确认暂不发，旧版核对不能列出、审核或分发，再升级恢复。旧版和新版回读正文、图片、创作卡及人工审核状态。重复请求不能恢复旧许可或新增外部动作。

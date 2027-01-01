@@ -17,9 +17,7 @@ GUIDANCE = (
 STALE = "选题反馈已变化或原作不可用，请重新生成选题"
 
 
-def _rows(store, db, *, display=False):
-    sites = site_topic_feedback.recent(store, db)
-    rows = recent(store, db) + sites[:15]
+def _directions(db, rows):
     keys = ["topic-feedback:" + row["key"] for row in rows]
     saved = {key: json.loads(data) for key, data in db.execute(
         """SELECT id,data FROM objects WHERE kind='topic_feedback' AND id IN (SELECT value FROM json_each(?))""",
@@ -27,6 +25,18 @@ def _rows(store, db, *, display=False):
     for key, row in zip(keys, rows):
         signal = saved.get(key, {})
         row.update(direction=signal.get("direction", ""), revision=signal.get("revision", 0))
+
+
+def writing_feedback(store, db):
+    rows = recent(store, db)
+    _directions(db, rows)
+    return {(row["article"], row["content_revision"]): row for row in rows}
+
+
+def _rows(store, db, *, display=False):
+    sites = site_topic_feedback.recent(store, db)
+    rows = recent(store, db) + sites[:15]
+    _directions(db, rows)
     site_topic_feedback.enrich(db, sites, display=display)
     return rows
 
