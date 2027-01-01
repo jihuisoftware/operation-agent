@@ -5,8 +5,23 @@ import {
 import { useEffect, useRef, useState } from 'react'
 
 export interface DecisionOffer {
-  action: 'decline' | 'restore'
+  action: 'decline' | 'restore' | 'rebind'
   revision: string
+}
+
+const labels = {
+  decline: {
+    button: '这条不发', prompt: '将这篇稿件放入「暂不发」？', confirm: '确认不发',
+    detail: '保留原文和图片顺序，停止此稿的审核与分发。可在待审核页恢复。只记录本篇选择，不推断原因。'
+  },
+  restore: {
+    button: '恢复到待审核', prompt: '恢复这篇稿件？', confirm: '确认恢复',
+    detail: '恢复后需要重新核对素材和人工审核。不会恢复旧排期或自动发布。'
+  },
+  rebind: {
+    button: '关联迁移的创作卡', prompt: '将创作卡重新关联到这篇稿件？', confirm: '确认关联',
+    detail: '已核对原账号。请确认原稿的素材和真实观察仍可使用。保留原文、配图顺序和创作要求，关联后仍需人工审核。不会恢复旧排期或开启发布权限。'
+  }
 }
 
 interface ChoiceProps {
@@ -23,7 +38,7 @@ export function DecisionButton({ ctx, id, title, offer, done }: ChoiceProps) {
   const [busy, setBusy] = useState(false)
   const [request] = useState(() => crypto.randomUUID())
   const working = useRef(false)
-  const decline = offer.action === 'decline'
+  const label = labels[offer.action]
 
   async function choose() {
     if (working.current) { return }
@@ -47,21 +62,19 @@ export function DecisionButton({ ctx, id, title, offer, done }: ChoiceProps) {
 
   return <>
     <Button onClick={() => { show(true); report('') }} size="sm" variant="outline">
-      {decline ? '这条不发' : '恢复到待审核'}
+      {label.button}
     </Button>
     <Dialog onOpenChange={open => { if (!working.current) { show(open) } }} open={confirm}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{decline ? '将这篇稿件放入「暂不发」？' : '恢复这篇稿件？'}</DialogTitle>
-          <DialogDescription>{decline
-            ? '保留原文和图片顺序，停止此稿的审核与分发。可在待审核页恢复。只记录本篇选择，不推断原因。'
-            : '恢复后需要重新核对素材和人工审核。不会恢复旧排期或自动发布。'}</DialogDescription>
+          <DialogTitle>{label.prompt}</DialogTitle>
+          <DialogDescription>{label.detail}</DialogDescription>
         </DialogHeader>
         <p className="break-words text-sm font-medium">{title}</p>
         {error && <p role="alert">{error}</p>}
         <DialogFooter>
           <Button disabled={busy} onClick={() => show(false)} variant="ghost">取消</Button>
-          <Button disabled={busy} onClick={() => void choose()}>{decline ? '确认不发' : '确认恢复'}</Button>
+          <Button disabled={busy} onClick={() => void choose()}>{label.confirm}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

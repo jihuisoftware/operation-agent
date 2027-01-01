@@ -3,7 +3,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from . import asset_consent, business_run, content_release, creative_cards, publication_sources
+from . import asset_consent, business_run, content_release, creative_cards, portable_creative, publication_sources
 from .creative_writing import card_of
 from .operator_memory import identity
 from .policy import now_iso, stored_policy
@@ -72,11 +72,20 @@ def offer(store, db, post):
     if not card or post.get("debug_id") or post.get("kanban_target") or post.get("publication_state"):
         return None
     try:
-        owner, _ = decision_owner(store, db)
+        owner, policy = decision_owner(store, db)
     except DraftConflict:
         return None
-    if card["scope"] != owner.scope or _busy(db, post["id"]):
+    if _busy(db, post["id"]):
         return None
+    if card["scope"] != owner.scope:
+        try:
+            proposal = portable_creative.offer(store, db, owner, policy, post)
+        except ValueError as exc:
+            post["creative_unavailable"] = str(exc)
+            return None
+        if proposal:
+            post["creative_unavailable"] = "已核对原账号。请确认关联创作卡，再检查正文和配图。"
+        return proposal
     return _offer(db, owner, post["id"], post, "decline")
 
 
@@ -118,13 +127,9 @@ def listing(store, page=1):
 
 
 def _restore(store, db, owner, policy, value):
-    hold = value.pop("editorial_hold")
-    if hold.get("transferred"):
-        # A transfer keeps the business/topic but creates a new local account slot.
-        card = creative_cards.finalize(dict(card_of(value), scope=owner.scope))
-        value["selected_topic"] = dict(value["selected_topic"], creative_brief=card)
-        if value.get("writing_skill"):
-            value["writing_skill"]["scope"] = owner.scope
+    hold = value.pop("editorial_hold", None)
+    if hold and hold.get("transferred"):
+        portable_creative.bind_card(value, card_of(value), owner)
     value.update(state="pending_review", manual=True, manual_revision=True,
                  quality={"pass": None, "reason": "已恢复，请重新核对正文和图片后人工审核"})
     try:
@@ -141,16 +146,20 @@ def _change(store, db, owner, policy, key, body):
 
     action = body["action"]
     declining = action == "decline"
-    source, target = ("content", HELD) if declining else (HELD, "content")
+    source = HELD if action == "restore" else "content"
+    target = HELD if declining else "content"
     row = db.execute("SELECT data FROM objects WHERE kind=? AND id=?", (source, key)).fetchone()
     if not row or _busy(db, key):
         raise DraftConflict(STALE)
     before = json.loads(row[0])
     post = dict(before)
     require_current(db, key)
-    if not card_of(post) or post.get("debug_id") or post.get("kanban_target") or not _can_read(owner, post):
+    if not card_of(post) or post.get("debug_id") or post.get("kanban_target"):
         raise DraftConflict(STALE)
-    if _offer(db, owner, key, post, action)["revision"] != body["revision"]:
+    if action == "rebind":
+        post["id"] = key
+        portable_creative.rebind(store, db, owner, policy, post, body["revision"])
+    elif not _can_read(owner, post) or _offer(db, owner, key, post, action)["revision"] != body["revision"]:
         raise DraftConflict(STALE)
     stamp = now_iso()
     # Edit revisions also invalidate old clients' approvals, without inventing a text edit.
@@ -170,7 +179,7 @@ def _change(store, db, owner, policy, key, body):
 
 def change(store, key, body):
     if (set(body) != {"action", "revision", "request_id", "confirmed"} or body["confirmed"] is not True
-            or body["action"] not in ("decline", "restore") or not isinstance(body["request_id"], str)
+            or body["action"] not in ("decline", "restore", "rebind") or not isinstance(body["request_id"], str)
             or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", body["request_id"])):
         raise ValueError("请在当前稿件中明确确认本次选择")
     receipt = "creative-decision:" + body["request_id"]

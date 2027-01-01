@@ -315,7 +315,7 @@ def visible_record(store, db, policy, content, card):
     from .organization import usable_for_writing
     if card["scope"] != identity(*binding(store, db, policy, "xiaohongshu")):
         content["selected_topic"] = {"title": content["selected_topic"]["title"]}
-        content["creative_unavailable"] = "请切回写稿时的账号查看创作卡"
+        content.setdefault("creative_unavailable", "请切回写稿时的账号查看创作卡")
         return
     previous = db.execute("SELECT json_extract(data,'$.content.title'),json_extract(data,'$.content.body') "
                           "FROM objects WHERE kind='content_edit_history' AND json_extract(data,'$.content_id')=? "

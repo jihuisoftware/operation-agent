@@ -25,6 +25,7 @@ interface Detail {
   training_application?: TrainingApplication
   creative_preview?: PreviewOptions
   decision_offer?: DecisionOffer
+  creative_rebind?: DecisionOffer
 }
 
 interface ActionsProps {
@@ -36,6 +37,13 @@ interface ActionsProps {
 
 function CreativeActions({ data, ctx, changed, declined }: ActionsProps) {
   const row = data.content
+  const rebind = data.creative_rebind
+
+  if (rebind?.action === 'rebind') {
+    return <DecisionButton ctx={ctx} done={() => void changed()} id={row.id} key={rebind.revision}
+      offer={rebind} title={String(row.title)} />
+  }
+
   const offer = data.decision_offer
 
   const decision = offer && <DecisionButton ctx={ctx} done={declined} id={row.id} key={offer.revision}

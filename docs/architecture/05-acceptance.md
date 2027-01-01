@@ -298,6 +298,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 [引用历史迁移](../../tests/plugins/test_operations_portable_citations.py)在两个独立配置中连续恢复，核对原引用及补读后的正文。历史未带走无关记录、旧提取内容或私有旧版。配图重新授权后才能更新引用。移除历史、修改当前正文或降低格式号，即使重算外层摘要也会被拒绝。[旧插件回退](../../evals/operations_platforms/citation-rollback.py)在独立进程用 `01ae8f3316` 恢复普通备份并拒绝格式 7。未在第二台实体电脑验证。
 
+[创作卡业务迁移](../../tests/plugins/test_operations_portable_creative.py)在两次独立还原后检查原账号、换号切回、同图撤权后重新授权、响应丢失和单独的人工审核。重新计算清单摘要后，修改账号位置、正文、真实观察、移除关联凭据或降级格式仍须在安装前拒绝。跨主题同时存在格式 7 历史正文与格式 8 创作卡时，两者分别核对。旧格式的网页分发、定时收件、拟稿与视觉辅助授权也在恢复时清除。[六进程演练](../../evals/operations_platforms/creative_transfer_rollback.py)检查三图顺序、旧版拒收及回退再升级。
+
 ## 原编辑页或列表不可用时回退版式
 
 - [后台验证](../../tests/plugins/test_operations_web_lesson_versions.py)覆盖跳过中间版本、历史上限、账号与栏目隔离、过期或重放、旧记录无编号、停用和删除。[桌面验证](../../apps/desktop/src/plugins/operations/web-automation/lesson-versions.test.tsx)检查目标版本、账号切换、结果不明时不重试和错误回执。

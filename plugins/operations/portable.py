@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
-from . import portable_citations, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
+from . import portable_citations, portable_creative, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -52,6 +52,12 @@ def inactive(settings):
         "enabled": False,
         "paused": True,
         "account_id": "",
+        "web_distribution": False,
+        "scheduled_inboxes": {},
+        "inbox_drafts": [],
+        "web_visual_fallback": False,
+        "web_visual_controls": False,
+        "publish_method": "normal",
         "allowed": dict.fromkeys(DEFAULT["allowed"], False),
         "receive": dict.fromkeys(("reply", "dm", "follow"), False),
         "receive_reactions": False,
@@ -90,6 +96,7 @@ def snapshot_topic(store, db, archive, files, directory_db):
                 )
                 files[name] = len(raw)
                 archive.writestr(name, raw)
+        portable_creative.capture(db, store.scope, row)
         rows.append(row)
     from .training.memory import portable_rules
     rows.extend(portable_rules(db))
@@ -188,9 +195,10 @@ def export_business(directory, business, path):
                 snapshot_topic(store, conn, archive, files, db)
                 for store, conn in zip(stores, connections, strict=True)
             ]
+            base = portable_citations.envelope(topics, _schema(topics))
             manifest = encoded(
                 dict(
-                    **portable_citations.envelope(topics, _schema(topics)),
+                    **portable_creative.envelope(topics, base),
                     business=business,
                     name=name,
                     category=category,
@@ -234,7 +242,8 @@ def inspect(archive):
         raise ValueError("备份清单校验失败")
     data = json.loads(raw)
     if (
-        type(data["schema"]) is not int or data["schema"] not in (1, 2, 3, 4, 5, 6, portable_citations.FORMAT)
+        type(data["schema"]) is not int
+        or data["schema"] not in (1, 2, 3, 4, 5, 6, portable_citations.FORMAT, portable_creative.FORMAT)
         or not data["topics"]
         or not re.fullmatch("[a-f0-9]{32}", data["business"])
     ):
@@ -249,7 +258,7 @@ def inspect(archive):
     referenced = set()
     if len({t["id"] for t in data["topics"]}) != len(data["topics"]):
         raise ValueError("备份包含重复主题")
-    schema = portable_citations.base_schema(data)
+    schema = portable_citations.base_schema(portable_creative.unwrap(data))
     seen = set()
     for topic in data["topics"]:
         if not re.fullmatch("[a-f0-9]{32}", topic["id"]):
@@ -270,6 +279,7 @@ def inspect(archive):
         for row in topic["objects"]:
             if row["kind"] not in OBJECTS:
                 raise ValueError("不支持的备份记录")
+            portable_creative.verify(data, topic, row)
             if row["kind"] in FILES:
                 referenced.add(media_name(row))
     _check_schema(schema, data["topics"])
@@ -319,7 +329,8 @@ def rebuild(topic, path):
                 identity = "archive:" + identity
             if kind == "content":
                 value.pop("automatic_review", None)
-                value.update(ready=False, review_pending=True, state="needs_review")
+                value.update(ready=False, review_pending=True, require_operator_release=True, state="needs_review")
+                portable_creative.restore(db, row)
             if kind == "declined_content":
                 value.pop("automatic_review", None)
                 value.update(ready=False, review_pending=False, require_operator_release=True, state="declined")

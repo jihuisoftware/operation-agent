@@ -200,12 +200,17 @@ def detail(store, identity, *, publication=False):
             options["training_application"] = report
         if card := (content.get("selected_topic") or {}).get("creative_brief"):
             from .creative_cards import visible_record
+            if not publication:
+                from .creative_decisions import offer
+                if decision := offer(store, db, content):
+                    # Older desktops treat any non-decline decision as restoring a held draft.
+                    if decision["action"] == "rebind":
+                        options["creative_rebind"] = decision
+                    else:
+                        options["decision_offer"] = decision
             visible_record(store, db, policy, content, card)
             if not publication:
                 from .creative_preview import describe
-                from .creative_decisions import offer
-                if decision := offer(store, db, content):
-                    options["decision_offer"] = decision
                 if preview := describe(db, content):
                     options["creative_preview"] = preview
         if publication:
