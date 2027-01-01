@@ -680,6 +680,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 同文计票与范文去重
+
+2027 年 1 月 2 日，Apple Silicon 本地轻量包来自干净提交 `d8e7e5c130d0f7c3d85470b2baa9732d563366ff`。应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-d8e7e5c130/`。DMG 校验与只读挂载通过，镜像与 ZIP 内运行时清单一致。构建目录、镜像和 ZIP 内的应用通过严格签名校验。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-d8e7e5c130-local-arm64.dmg | 478006112 | `59aeb98fd9de68a23b83ab7a98ab5daff8fd4fe721ea20ee9dd3c3a67725f559` |
+| Operations-Agent-0.5.0-d8e7e5c130-local-arm64.zip | 484842001 | `6c5245d24bab7673e0bec8cc9e827e04798db21bcb35e5a1fbea489be4dd640a` |
+
+- [同文回读演练](../../evals/operations_platforms/local_training_copies.py) 使用 `local_training_upgrade.py --copies`。历史包 `d304fef102` 和 `661200b403` 各写入三次同文批改与一篇独立范文。新版保留原记录，只计一票，独立范文可供选用。回退只改保留期，再升级核对同文票数、撤销最新意见、增加独立样本和撤销后退回候选。旧版自身仍可能重复计票。
+- 与 `d304fef102` 另验训练依据、改稿、作品参考和业务备份迁移。六组共 26 步通过。只运行隔离目录里的合成样本，未登录、未调用真实模型、未外发。
+- [同文回归](../../tests/plugins/test_operations_training_copies.py) 覆盖改标题、空白及 Unicode 写法、作品多版本、跨入口重复、结构参考、低分及撤销。离线后端 5 文件 41 项和桌面 3 文件 9 项通过，TypeScript、改动文件 ESLint、项目 12 项检查和桌面构建通过。创作策略原先传入范文读取函数的参数已失效，现改用共用读取入口。按用户要求继续暂停小红书相关及混合测试，该专用入口待复验。
+
 ### v0.5.0 作品范文和评分回读
 
 2027 年 1 月 2 日，Apple Silicon 本地轻量包取自干净提交 `d304fef102e6d3359230a943e0eec149f55a16fe`。应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。产物位于 `apps/desktop/release/validation-d304fef102/`。DMG 校验通过，只读挂载的运行时清单与 ZIP 内一致。构建目录、DMG 和 ZIP 中的应用均通过严格签名校验。

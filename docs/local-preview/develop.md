@@ -46,7 +46,7 @@ source ./activate
 scripts/run_tests.sh tests/plugins/test_operations_restore_files.py tests/plugins/test_operations_portable_writing.py \
   tests/plugins/test_operations_portable_assets.py tests/plugins/test_operations_writing_images.py tests/plugins/test_operations_writing_conflicts.py \
   tests/plugins/test_operations_training_transfer.py tests/plugins/test_operations_training_evidence.py \
-  tests/plugins/test_operations_writing_references.py tests/plugins/test_operations_writing_edits.py tests/scripts/test_local_preview.py tests/scripts/test_desktop_downloads.py
+  tests/plugins/test_operations_training_copies.py tests/plugins/test_operations_writing_references.py tests/plugins/test_operations_writing_edits.py tests/scripts/test_local_preview.py tests/scripts/test_desktop_downloads.py
 scripts/run-in-hermes-env python scripts/check --base @BASE@
 ```
 
@@ -56,7 +56,7 @@ scripts/run-in-hermes-env python scripts/check --base @BASE@
 
 - 本机已用 0.3.0 与 0.4.0 两套历史包内运行时完成升级、回退、再升级以及导入中断后的恢复。复核入口为 `evals/operations_platforms/local_workspace_upgrade.py`，详见同目录 README 的「本地工作草稿跨版本回读」。
 - 复核真实草稿窗口可使用 `evals/operations_platforms/local_writing_window.py`，加 `--first-input` 可核对首次保存前的本机恢复。加 `--backup-drafts` 还会从窗口分别创建保存前后的备份，再用两个独立临时配置还原核对。加 `--draft-conflict` 还会用独立进程并发改稿并复核保留的两版。详见同目录 README 的「仅用本地草稿的 Mac 窗口演练」。这一步会启动临时网关和新旧应用，需独立的测试配置及图形会话。
-- 在支持写作训练室的两份应用包之间运行 `evals/operations_platforms/local_training_upgrade.py`，复核关闭自动积累、关联资料回收、恢复和撤回批改。加 `--ordinary-edits` 改为检查普通稿件改回原文、暂停与恢复参考、采纳及还原偏好。单独加 `--transfer` 检查业务备份的依据重算、跨版本还原和二次迁移。单独加 `--references` 检查作品范文和评分在回收、还原资料后的状态，验证撤销后不再恢复参考。四组都只用本地合成记录，不需要配置模型。
+- 在支持写作训练室的两份应用包之间运行 `evals/operations_platforms/local_training_upgrade.py`，复核关闭自动积累、关联资料回收、恢复和撤回批改。加 `--ordinary-edits` 改为检查普通稿件改回原文、暂停与恢复参考、采纳及还原偏好。单独加 `--transfer` 检查业务备份的依据重算、跨版本还原和二次迁移。单独加 `--references` 检查作品范文和评分在回收、还原资料后的状态，验证撤销后不再恢复参考。单独加 `--copies` 核对同文多次批改、撤销后重新计票和范文去重。旧包可能重复计算同一正文的不同副本。五组都只用本地合成记录，不需要配置模型。
 - 旧发行流程的 13 项失败已在本地离线回归中复核通过。含平台的窗口演练停在页面变化暂停检查，尚未完成后续回退。请保留未验范围和原有权限、签名检查。
 - 用户本人盲评、真实账号、Windows 实机、Mac 公证和独立候选版 168 小时长测尚未完成。没有授权外发或调用付费模型。
 - 源码回退请在独立目录检出所需提交。数据恢复必须单独处理，参阅 `docs/operations-business-transfer.md`。不得用旧客户端覆盖新配置或将结果不明的动作重新提交。
