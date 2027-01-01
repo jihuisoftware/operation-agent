@@ -11,10 +11,9 @@ import {
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { AssetImage } from '../asset-image'
-
 import { Marking } from './marking'
 import { CardSummary, SelectionPreview, sourceRequest, TrainingEvidence } from './selection-preview'
+import { Submit } from './submit'
 import { findVersion, type Room, type Session, type Version } from './types'
 import { useExerciseInput } from './use-exercise-input'
 import { WebCandidate } from './web-candidate'
@@ -160,95 +159,6 @@ function StartExercise({ count, create, fromLibrary, paste, seed, title }: Start
         {startLabel(paste, seed)}
       </Button>
     </div>
-  )
-}
-
-function Submit({ room, item, row, close }: { room: Room; item: Session; row: Version; close: () => void }) {
-  const { data, run } = room
-  const [source, setSource] = useState('')
-  const [cover, setCover] = useState(item.card?.asset_id || item.assets?.find(id => data.images.some(img => img.id === id)) || '')
-  const [confirmed, confirm] = useState(false)
-  const links = Object.keys(item.links)
-
-  return (
-    <section className="tr-submit space-y-3">
-      <h3 className="font-medium">
-        提交第 {item.versions.indexOf(row) + 1} 版 · {row.title}
-      </h3>
-      <p className="text-xs">只会创建一篇新的正式稿件。不会修改原稿、排期或发布。</p>
-      {links.map(id => (
-        <p className="text-xs" key={id}>
-          {item.card?.primary_id === id ? '仅作写法参考' : '依据'} · {data.sources.find(s => s.id === id)?.title || '原稿引用资料'}
-        </p>
-      ))}
-      {!item.card && <label className="tr-input-label">
-        引用来源
-        <select
-          className="tr-select"
-          onChange={e => {
-            setSource(e.target.value)
-            confirm(false)
-          }}
-          value={source}
-        >
-          <option value="">{links.length ? '沿用原有来源' : '请选择相符的公开资料'}</option>
-          {data.sources.map(s => (
-            <option key={s.id} value={s.id}>
-              {s.title}
-            </option>
-          ))}
-        </select>
-      </label>}
-      <label className="tr-input-label">
-        授权封面
-        <select
-          className="tr-select"
-          disabled={!!item.card?.asset_id}
-          onChange={e => {
-            setCover(e.target.value)
-            confirm(false)
-          }}
-          value={cover}
-        >
-          <option value="">选择授权图片</option>
-          {item.card?.asset_id && !data.images.some(image => image.id === cover) && <option value={cover}>本篇确认的实拍图</option>}
-          {data.images.map(i => (
-            <option key={i.id} value={i.id}>
-              {i.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {cover && (
-        <div className="max-w-32">
-          <AssetImage ctx={room.ctx} id={cover} />
-        </div>
-      )}
-      {(!cover || (!source && !links.length)) && (
-        <p className="text-xs text-muted-foreground">缺少资料或图片时，先在「运营资料」中补齐，训练记录会保留。</p>
-      )}
-      <label className="flex items-center gap-2">
-        <input checked={confirmed} onChange={e => confirm(e.target.checked)} type="checkbox" />
-        我已核对当前版本的事实、来源和封面
-      </label>
-      <div className="flex gap-2">
-        <Button
-          disabled={!confirmed || !cover || (!source && !links.length)}
-          onClick={() =>
-            void run('submit', { version_id: row.id, cover, source, confirmed }).then(ok => {
-              if (ok) {
-                close()
-              }
-            })
-          }
-        >
-          确认提交待审核
-        </Button>
-        <Button onClick={close} variant="ghost">
-          取消
-        </Button>
-      </div>
-    </section>
   )
 }
 
@@ -421,7 +331,7 @@ export function Exercise({ room, item, row }: ExerciseProps) {
       <TrainingEvidence id={row.id} key={data.stamp} links={item.links} room={room} />
       <WebCandidate changed={changed} item={item} key={'web:' + data.stamp} room={room} row={row} />
       {submit && !changed && !row.handoff && (
-        <Submit close={() => setSubmit(false)} item={item} room={room} row={row} />
+        <Submit close={() => setSubmit(false)} item={item} key={JSON.stringify([data.scope, data.stamp, row.id])} room={room} row={row} />
       )}
       {compare && <Compare item={item} row={row} />}
       <fieldset className="min-w-0" disabled={remove || submit}>

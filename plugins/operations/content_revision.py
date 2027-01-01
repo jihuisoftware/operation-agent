@@ -231,7 +231,7 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
     from .creative_writing import bind, card_of
     try:
         validate_content(proposed, sources, assets)
-        bind(proposed, card_of(draft))
+        bind(proposed, card_of(draft), text_only=True)
     except (ValueError, TypeError) as exc:
         finish(store, attempt, state='failed', error=str(exc))
         return None, '修订结果格式或引用无效，原草稿已保留：' + str(exc)

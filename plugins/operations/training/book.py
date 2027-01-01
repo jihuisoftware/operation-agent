@@ -223,7 +223,8 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
         if enabled and expire(data):
             save(db, data, current)
         options = materials.catalog(db, current, platform, policy)
-        from . import library
+        from . import images, library
+        options.update(images.catalog(db, current["key"], platform, data["sessions"]))
         options["library"] = library.catalog(db, current)
         if platform == "xiaohongshu" and current.get("creation", {}).get("mode", "legacy") != "legacy":
             options["creative_edits"] = current.get("creative_edits", [])

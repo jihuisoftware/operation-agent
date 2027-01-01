@@ -267,6 +267,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 采集来源与写作训练室
 
+[训练室多图送审](../../tests/plugins/test_operations_training_images.py)通过隔离业务和真实 HTTP 入口核对图片顺序、主实拍、旧素材、撤权后重授、提交期间撤权、修订与防重。[桌面交接](../../apps/desktop/src/plugins/operations/topic-training.test.tsx)检查增图及调序后确认失效。跨版本核对见[六进程演练](../../evals/operations_platforms/README.md#训练室多图送审)。
+
 [试写选材测试](../../tests/plugins/test_operations_training_selection.py)从超过 100 条的历史资料和另一网站的公开正文中选材，核对传给测试模型的节选、日期、引用关系和独立待审稿。错误主题、调试资料、非公开、撤回、正文不完整、同编号正文变化和生成中撤权均不能产生有效新稿。已提交版本不生成发布排期。[桌面回归](../../apps/desktop/src/plugins/operations/training/selection.test.tsx)覆盖跨页、切换平台、移除、过期链接及原版依据核对。
 
 [离线 Chrome 正文演练](../../evals/operations_platforms/article.mjs)在日语目录栏目里经过示范、两份独立验证、预览与明确入库。训练室接口读回同一条公开资料的版本节选，只扣一次资料额度，无长期复用、模型调用或自动发布。未使用真实网站或付费模型评估写作质量。

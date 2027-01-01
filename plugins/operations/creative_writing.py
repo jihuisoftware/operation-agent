@@ -153,12 +153,14 @@ def local_outline(topic, card):
                         "use": card["technique"] or card["intent"], "limit": card["avoid"]}]}
 
 
-def bind(content, card):
+def bind(content, card, *, text_only=False):
     if not card:
         return
     if card["primary_id"] and card["primary_id"] not in content["source_ids"]:
         content["source_ids"].append(card["primary_id"])
-    if card["asset_id"]:
+    if text_only and card["asset_id"] and card["asset_id"] not in content["asset_ids"]:
+        raise ValueError("原稿缺少本篇确认的实拍图，请先核对配图")
+    if card["asset_id"] and not text_only:
         content["asset_ids"] = [card["asset_id"]]
     content["require_operator_release"] = True
 

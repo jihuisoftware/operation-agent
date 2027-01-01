@@ -67,12 +67,7 @@ def catalog(db, current, platform, policy):
         except ValueError:
             continue
         sources.append({k: item[k] for k in ("id", "title", "signature")})
-    images = []
-    for key, raw in db.execute("SELECT id,data FROM objects WHERE kind='asset' ORDER BY rowid DESC LIMIT 150"):
-        asset = json.loads(raw)
-        if asset.get("authorized") and not asset.get("revoked") and not asset.get("debug_id"):
-            images.append({"id": key, "name": asset.get("name") or asset.get("title") or key[:12]})
-    return {"works": works, "sources": sources, "images": images}
+    return {"works": works, "sources": sources}
 
 
 def link(db, policy, ids):

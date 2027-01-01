@@ -149,7 +149,8 @@ export interface Catalog {
   selection?: TrialSource[]
   proposal?: { title: string; reference: TopicReference; card?: ExerciseCard }
   materialSet?: string
-  images: { id: string; name: string }[]
+  image_limit?: number
+  images: { id: string; name: string; edition?: string }[]
   topics: { title: string; sources: string[] }[]
   rules: Rule[]
   scenes: string[]

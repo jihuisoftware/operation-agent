@@ -458,6 +458,15 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 训练室多图送审
+
+使用项目测试环境和本地提交 `49d827c8e6`。[六进程演练](training_images_rollback.py)用临时业务交替读取训练簿。旧版创建带实拍的练习，新版选择三张合成图并调序，旧版须拒绝新请求且不生成单图稿。升级后送审，旧版核对原卡和图片顺序，再升级重放只得到同一份待审稿。全程不得新增排期、外部命令、发布动作或许可。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_training_images.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/training_images_rollback.py
+```
+
 ### 公开标题与局部修改
 
 使用项目测试环境和本地提交 `aab061ae01`。[四进程演练](creative_preview_rollback.py)用旧插件产生待审稿，新版只修改公开标题，回退后旧版能读到公开标题但拒绝新的编辑请求。再升级后从修改记录撤回，核对正文、图片、引用、原卡和历史。全程使用临时业务、合成图片与本地响应，禁止产生发布动作或许可。

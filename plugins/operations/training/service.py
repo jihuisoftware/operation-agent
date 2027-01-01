@@ -38,7 +38,7 @@ def mutate(store, body):
         raise ValueError("请从选题试写入口重新选择")
     if body["action"] in coach.ACTIONS or body["action"] == "topic_trial":
         result = generate(store, body, version, policy)
-    elif body["action"] == "submit":
+    elif body["action"] in ("submit", "submit_images"):
         result = handoff(store, body, version, policy)
     else:
         with store.connection() as db:
@@ -65,6 +65,7 @@ def mutate(store, body):
 def handoff(store, body, version, policy):
     platform = body["platform"]
     with store.connection() as db:
+        db.execute("BEGIN")
         data, current, _, _ = book.load(store, db, platform, version, policy, body)
         prepared = submission.prepare(store, db, data, current, policy, version, body)
     if "saved" in prepared:

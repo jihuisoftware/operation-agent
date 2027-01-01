@@ -19,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function setup(count = 2, locked = false) {
+function setup(count = 2, locked = false, gallery = false) {
   $workspaces.set({ [owner()]: { selected: scope } })
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
 
@@ -71,7 +71,13 @@ function setup(count = 2, locked = false) {
     const base = {
       active: true, topic: '散步', platform: body.platform, platforms: { xiaohongshu: '小红书', zhihu: '知乎' },
       scope: 'local', stamp: 'fresh', sessions: [], scenes: ['自动判断', '趣事分享'], tags: [], dimensions: ['标题'],
-      rules: [], stats: { count: 0, first_count: 0, problems: [] }, images: [{ id: 'chosen', name: '原实拍' }], topics: [], works: []
+      rules: [], stats: { count: 0, first_count: 0, problems: [] }, topics: [], works: [],
+      ...(gallery ? {
+        image_limit: 18, images: [
+          { id: 'chosen', name: '原实拍', edition: 'first' },
+          { id: 'second', name: '第二张', edition: 'second-image' }
+        ]
+      } : { images: [{ id: 'chosen', name: '原实拍' }] })
     }
 
     if (url.pathname === '/writing-training/selection') {
@@ -94,11 +100,12 @@ function setup(count = 2, locked = false) {
       const draft = { id: 'private', parent: '', kind: 'AI', title: '一份试稿', body: '试稿的第一段', at: '2026-12-26T08:00:00Z' }
 
       return { ...base, stamp: 'saved', selected: draft.id, sources: [], notice: '已保存', sessions: [
-        { id: 'test', card, seed: body.seed, mode: '自由试写', links: body.source_editions, scene: '日常记录', updated: 1000, versions: [draft] }
+        { id: 'test', card, seed: body.seed, mode: '自由试写', links: body.source_editions ?? {}, scene: '日常记录', updated: 1000,
+          versions: body.action === 'submit_images' ? [{ ...draft, handoff: 'review' }] : [draft] }
       ] }
     }
 
-    if (url.pathname === '/assets/chosen') {return { name: '实拍.png', data: '' }}
+    if (url.pathname.startsWith('/assets/')) {return { name: '实拍.png', data: 'AA==' }}
     throw Error('意外请求 ' + path)
   }
 
@@ -239,4 +246,36 @@ it('按创作卡试写时锁定引用、场景和实拍，不把同行原文或�
   expect(screen.getByText(/仅作写法参考 ·/)).toBeTruthy()
   expect(JSON.stringify(f.calls)).not.toMatch(/两只前爪并拢|动作反差/)
   expect(f.calls.at(-1)?.body).toMatchObject({ action: 'topic_trial', scene: '趣事分享' })
+})
+
+it('训练室按预览顺序送审，增图和调整封面后都要重新核对', async () => {
+  const f = setup(1, true, true)
+  await click('查看依据并试写')
+  await click('带入训练室')
+  f.open()
+  await click('开始试写')
+  await click('送去审核')
+  const submit = await screen.findByRole<HTMLButtonElement>('button', { name: '确认提交待审核' })
+  const check = screen.getByRole<HTMLInputElement>('checkbox', { name: /全部图片授权和排列顺序/ })
+  expect(submit.disabled).toBe(true)
+  fireEvent.click(check)
+  expect(submit.disabled).toBe(false)
+  fireEvent.change(screen.getByLabelText('添加已授权图片'), { target: { value: 'second' } })
+  expect(check.checked).toBe(false)
+  fireEvent.click(check)
+  await click('前移')
+  expect(check.checked).toBe(false)
+  expect(submit.disabled).toBe(true)
+  await click('查看第 2 张')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '移除这张' }).disabled).toBe(true)
+  fireEvent.click(check)
+  fireEvent.click(submit)
+  expect(await screen.findByText('查看待审核稿')).toBeTruthy()
+  const sent = f.calls.filter(call => call.body.action === 'submit_images')
+  expect(sent).toHaveLength(1)
+  expect(sent[0].body).toMatchObject({
+    confirmed: true, version_id: 'private',
+    images: [{ id: 'second', edition: 'second-image' }, { id: 'chosen', edition: 'first' }]
+  })
+  expect(sent[0].body).not.toHaveProperty('cover')
 })

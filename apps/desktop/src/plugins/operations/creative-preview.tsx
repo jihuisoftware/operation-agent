@@ -4,8 +4,8 @@ import {
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
-import { AssetImage } from './asset-image'
 import { versionRequest } from './content-version-actions'
+import { OrderedPictures } from './ordered-pictures'
 import type { RecordRow } from './types'
 import { openWriter } from './writing/navigation'
 
@@ -30,51 +30,6 @@ interface Props {
   row: RecordRow
   options: PreviewOptions
   changed: () => Promise<unknown>
-}
-
-interface PictureProps {
-  ctx: PluginContext
-  ids: string[]
-  options: PreviewOptions
-  locked?: string
-  onChange?: (ids: string[]) => void
-}
-
-function Pictures({ ctx, ids, options, locked, onChange }: PictureProps) {
-  const [index, select] = useState(0)
-  const current = Math.min(index, ids.length - 1)
-  const id = ids[current]
-
-  function move(delta: number) {
-    const ordered = [...ids]
-    const next = current + delta
-    ordered.splice(current, 1)
-    ordered.splice(next, 0, id)
-    onChange?.(ordered)
-    select(next)
-  }
-
-  return <div className="space-y-2">
-    <AssetImage alt={`预览图 ${current + 1}`} className="h-56 w-full rounded-lg bg-muted/30 object-contain" ctx={ctx} eager id={id} />
-    <div className="flex flex-wrap items-center justify-center gap-2">
-      {ids.length > 1 && ids.map((key, i) =>
-        <Button aria-label={`查看第 ${i + 1} 张`} aria-pressed={i === current} key={key} onClick={() => select(i)} size="sm"
-          variant={i === current ? 'secondary' : 'ghost'}>{i + 1}</Button>)}
-      {id === locked && <span className="text-xs text-muted-foreground">创作卡实拍 · 必须保留</span>}
-    </div>
-    {onChange && <div className="flex flex-wrap items-center justify-center gap-2">
-      <Button disabled={current === 0} onClick={() => move(-1)} size="sm" variant="outline">前移</Button>
-      <Button disabled={current === ids.length - 1} onClick={() => move(1)} size="sm" variant="outline">后移</Button>
-      <Button disabled={id === locked || ids.length === 1} onClick={() => onChange(ids.filter(key => key !== id))} size="sm" variant="ghost">移除这张</Button>
-      <select aria-label="添加已授权图片" className="max-w-full rounded border bg-background p-2 text-sm" disabled={ids.length >= 18}
-        onChange={e => { onChange([...ids, e.target.value]); select(ids.length) }} value="">
-        <option disabled value="">添加已授权图片</option>
-        {options.choices.filter(asset => !ids.includes(asset.id)).map(asset =>
-          <option key={asset.id} value={asset.id}>{asset.name}</option>)}
-      </select>
-      <span className="text-xs text-muted-foreground">第 1 张作为封面 · 共 {ids.length} 张</span>
-    </div>}
-  </div>
 }
 
 function Copy({ title, body, mode }: { title: string; body: string; mode: Mode }) {
@@ -178,7 +133,7 @@ function Panel(props: PanelProps) {
           {modes.map(item => <Button aria-pressed={item === mode} key={item} onClick={() => compare(item)}
             size="sm" variant={item === mode ? 'secondary' : 'ghost'}>{item}</Button>)}
         </div>}
-        <Pictures ctx={ctx} ids={ids} locked={locked} onChange={part === 'asset_ids' && !saving ? setPictures : undefined} options={options} />
+        <OrderedPictures choices={options.choices} ctx={ctx} ids={ids} locked={locked} onChange={part === 'asset_ids' && !saving ? setPictures : undefined} />
         {part === 'title' && <label className="block text-sm">公开标题
           <Input disabled={saving} maxLength={20} onChange={e => change(e.target.value)} value={text} />
         </label>}
