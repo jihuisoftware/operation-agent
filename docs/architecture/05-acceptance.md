@@ -650,6 +650,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 ## 本机打包与升级
 
+### v0.5.0 本地业务导入中断恢复
+
+2027 年 1 月 2 日，以干净提交 `ef31cfc6088fa9191f6020619f1b9eadcddc3259` 构建 Apple Silicon 轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未公证、未发布。在 `apps/desktop/release/validation-ef31cfc608/` 可执行 `shasum -a 256 -c SHA256SUMS`。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-ef31cfc608-local-arm64.dmg | 478007662 | `d01cdef3de57a29460abc654d4dfa9542d2b1440f30389e5edb57314b14121aa` |
+| Operations-Agent-0.5.0-ef31cfc608-local-arm64.zip | 484773716 | `018d03a1d49bd9948851d6a96536d0f7188ba4761d46e4a629756606d46c8249` |
+
+- [包内演练](../../evals/operations_platforms/local_workspace_upgrade.py)加 `--interrupt-restore`，分别从 0.3.0 的 `1992246c0c` 和 0.4.0 的 `13b077351c` 开始。每组建库、升级、回退、再升级、写入首张配图后强制退出、重开恢复，共六个进程。重试前不存在半份业务，重试后两个主题各有一份登记库，暂存目录已收回，图序、正文、引用、版本和停用状态均通过核对。
+- [文件故障回归](../../tests/plugins/test_operations_restore_files.py)覆盖硬链接、强制走复制分支、并发导入、末项冲突、预检后改文、原件与参考图并存和外部替换。无硬链接分支通过注入不支持硬链接的错误验证，未在独立 exFAT 或 Windows 主机验收。中断测试针对进程退出，不覆盖断电或磁盘物理损坏。
+- 镜像、只读挂载、版本及清单、解压后的文件恢复模块和三个版本应用签名检查通过。本轮未启动桌面窗口、网关或平台测试。
+
 ### v0.5.0 纯本地草稿升级与回退
 
 2027 年 1 月 2 日，以干净提交 `08d1bfaa491ebf0033b6fd0b1a95c8c19fdd274a` 生成 Apple Silicon 本地轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未公证、未发布。进入 `apps/desktop/release/validation-08d1bfaa49/` 运行 `shasum -a 256 -c SHA256SUMS` 可复核。
