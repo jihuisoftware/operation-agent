@@ -44,7 +44,7 @@ export HERMES_HOME="$(mktemp -d)"
 export HERMES_RUNTIME_DIR="$HERMES_HOME/tools"
 source ./activate
 scripts/run_tests.sh tests/plugins/test_operations_restore_files.py tests/plugins/test_operations_portable_writing.py \
-  tests/plugins/test_operations_portable_assets.py tests/plugins/test_operations_writing_images.py \
+  tests/plugins/test_operations_portable_assets.py tests/plugins/test_operations_writing_images.py tests/plugins/test_operations_writing_conflicts.py \
   tests/scripts/test_local_preview.py tests/scripts/test_desktop_downloads.py
 scripts/run-in-hermes-env python scripts/check --base @BASE@
 ```
@@ -54,7 +54,7 @@ scripts/run-in-hermes-env python scripts/check --base @BASE@
 ## 验收边界与回退
 
 - 本机已用 0.3.0 与 0.4.0 两套历史包内运行时完成升级、回退、再升级以及导入中断后的恢复。复核入口为 `evals/operations_platforms/local_workspace_upgrade.py`，详见同目录 README 的「本地工作草稿跨版本回读」。
-- 复核真实草稿窗口可使用 `evals/operations_platforms/local_writing_window.py`，加 `--first-input` 可核对首次保存前的本机恢复。加 `--backup-drafts` 还会从窗口分别创建保存前后的备份，再用两个独立临时配置还原核对。详见同目录 README 的「仅用本地草稿的 Mac 窗口演练」。这一步会启动临时网关和新旧应用，需独立的测试配置及图形会话。
+- 复核真实草稿窗口可使用 `evals/operations_platforms/local_writing_window.py`，加 `--first-input` 可核对首次保存前的本机恢复。加 `--backup-drafts` 还会从窗口分别创建保存前后的备份，再用两个独立临时配置还原核对。加 `--draft-conflict` 还会用独立进程并发改稿并复核保留的两版。详见同目录 README 的「仅用本地草稿的 Mac 窗口演练」。这一步会启动临时网关和新旧应用，需独立的测试配置及图形会话。
 - 旧发行流程的 13 项失败已在本地离线回归中复核通过。含平台的窗口演练停在页面变化暂停检查，尚未完成后续回退。请保留未验范围和原有权限、签名检查。
 - 用户本人盲评、真实账号、Windows 实机、Mac 公证和独立候选版 168 小时长测尚未完成。没有授权外发或调用付费模型。
 - 源码回退请在独立目录检出所需提交。数据恢复必须单独处理，参阅 `docs/operations-business-transfer.md`。不得用旧客户端覆盖新配置或将结果不明的动作重新提交。

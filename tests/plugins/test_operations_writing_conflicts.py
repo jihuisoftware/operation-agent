@@ -1,4 +1,8 @@
 """Resolving a writing conflict is scoped, non-destructive and safe to retry."""
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from threading import Barrier
+
 import pytest
 
 from plugins.operations import writing_drafts as drafts
@@ -47,8 +51,19 @@ def test_confirmed_copy_replays_one_receipt_without_changing_the_other_version(n
         drafts.save(store, "notes", dict(local, request_id="local", expected_revision=1))
     current = drafts.detail(store, "notes")
     request = dict(copy_from="notes", local=local, request_id="branch", copy_guard=current["copy_guard"])
-    receipt = drafts.create(store, request)
+    gate = Barrier(2, timeout=12)
+
+    def keep():
+        gate.wait()
+        return drafts.create(store, request)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [pool.submit(copy_context().run, keep) for _ in range(2)]
+        receipt = first.result()
+        assert receipt == second.result()
     assert receipt == drafts.create(store, request)
+    with pytest.raises(drafts.DraftConflict):
+        drafts.create(store, {**request, "local": {**local, "title": "另一份修改"}})
     copy = drafts.detail(store, receipt["id"])
     assert copy["copied_from"] == "notes" and drafts.fields(copy) == local
     assert copy["revision"] == 1 and copy["origin"] == current["origin"]
