@@ -2,7 +2,7 @@ import {
   Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Input, type PluginContext, Textarea
 } from '@hermes/plugin-sdk'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { versionRequest } from './content-version-actions'
 import { OrderedPictures } from './ordered-pictures'
@@ -26,6 +26,7 @@ export interface PreviewOptions {
 }
 
 interface Props {
+  decision?: ReactNode
   ctx: PluginContext
   row: RecordRow
   options: PreviewOptions
@@ -160,6 +161,7 @@ function Panel(props: PanelProps) {
             <Button onClick={() => start('asset_ids')} variant="outline">换图</Button>
           </>}
           {options.undo && <Button onClick={() => start('undo')} variant="outline">撤回上次修改</Button>}
+          {props.decision}
           <Button onClick={close}>结束预览</Button>
         </>}
       </DialogFooter>

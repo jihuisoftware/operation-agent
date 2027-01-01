@@ -5,6 +5,7 @@ import { AssetImage } from './asset-image'
 import { ContentReview } from './content-review'
 import { versionRequest } from './content-version-actions'
 import { CreativeRecord } from './creative-card'
+import { DecisionButton, type DecisionOffer } from './creative-decision'
 import { CreativePreview, type PreviewOptions } from './creative-preview'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
@@ -23,39 +24,72 @@ interface Detail {
   measurement_key?: string
   training_application?: TrainingApplication
   creative_preview?: PreviewOptions
+  decision_offer?: DecisionOffer
+}
+
+interface ActionsProps {
+  data: Detail
+  ctx: PluginContext
+  changed: () => Promise<unknown>
+  declined: () => void
+}
+
+function CreativeActions({ data, ctx, changed, declined }: ActionsProps) {
+  const row = data.content
+  const offer = data.decision_offer
+
+  const decision = offer && <DecisionButton ctx={ctx} done={declined} id={row.id} key={offer.revision}
+    offer={offer} title={String(row.title)} />
+
+  if (!data.creative_preview) { return decision ?? null }
+
+  return <div className="flex flex-wrap gap-2">
+    <CreativePreview changed={changed} ctx={ctx} decision={decision}
+      key={JSON.stringify([row.id, row.content_revision, row.policy_version, row.release, row.asset_consent, offer?.revision])}
+      options={data.creative_preview} row={row} />
+    {decision}
+  </div>
 }
 
 function useDetail(ctx: PluginContext, identity: string, publication: boolean, refresh: () => Promise<unknown>, snapshotKey?: string) {
   const [loaded, setData] = useState<{ ctx: PluginContext; identity: string; publication: boolean; detail: Detail }>()
+  const [held, hold] = useState<{ ctx: PluginContext; identity: string; snapshotKey?: string }>()
+  const archived = held?.ctx === ctx && held.identity === identity && held.snapshotKey === snapshotKey && !publication
   const data = loaded?.ctx === ctx && loaded.identity === identity && loaded.publication === publication ? loaded.detail : null
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const changed = useCallback(async () => { setRevision(value => value + 1); await refresh() }, [refresh])
   useEffect(() => {
+    if (archived) { return }
     let disposed = false
     void ctx.rest<Detail>(publication ? `/content/publications/${encodeURIComponent(identity)}` : `/content/${encodeURIComponent(identity)}/details`)
       .then(detail => { if (!disposed) { setData({ ctx, identity, publication, detail }); setError('') } })
       .catch(reason => { if (!disposed) { setData(undefined); setError(String(reason)) } })
 
     return () => { disposed = true }
-  }, [ctx, identity, publication, revision, snapshotKey])
+  }, [ctx, identity, publication, revision, snapshotKey, archived])
 
-  return { data, changed, error, setError }
+  function declined() {
+    hold({ ctx, identity, snapshotKey })
+    void refresh()
+  }
+
+  return { data, changed, declined, archived, error, setError }
 }
 
 export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
-  const { data, changed, error, setError } = useDetail(ctx, identity, publication, refresh, snapshotKey)
+  const { data, changed, declined, archived, error, setError } = useDetail(ctx, identity, publication, refresh, snapshotKey)
   const [visualOpen, setVisualOpen] = useState(false)
   const [newVersion, setNewVersion] = useState('')
+
+  if (archived) { return <p role="status">已放入「暂不发」，可在待审核页恢复。</p> }
 
   return <div className="space-y-4">
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>正在读取完整稿件…</p>}
     {data && <>
       <ArticleByline row={data.content} />
-      {data.creative_preview && !publication && <CreativePreview changed={changed} ctx={ctx}
-        key={JSON.stringify([identity, data.content.content_revision, data.content.policy_version, data.content.release, data.content.asset_consent])}
-        options={data.creative_preview} row={data.content} />}
+      {!publication && <CreativeActions changed={changed} ctx={ctx} data={data} declined={declined} />}
       {publication && <SiteDistribution ctx={ctx} identity={data.content.id} />}
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>

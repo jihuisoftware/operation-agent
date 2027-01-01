@@ -8,6 +8,18 @@ from .request_errors import checked_resource
 router = APIRouter(prefix='/content')
 
 
+@router.get('/declined')
+def declined(page: int = 1):
+    from ..creative_decisions import listing
+    return checked_resource(lambda: listing(Store(), page))
+
+
+@router.post('/{identity}/decision')
+def decision(identity: str, body: dict):
+    from ..creative_decisions import change
+    return checked_resource(lambda: change(Store(), identity, body))
+
+
 @router.get('/editor-options')
 def options(draft_id: str = "", from_content: str = "", from_revision: str = ""):
     from ..writing_drafts import editor_choices

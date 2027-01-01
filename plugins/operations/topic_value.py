@@ -114,7 +114,7 @@ def completed_angles(db, day, scope, used):
         return set()
     saved = db.execute("""
         SELECT json_extract(data,'$.selected_topic.title'), json_extract(data,'$.selected_topic.creative_brief')
-        FROM objects WHERE kind='content' AND json_extract(data,'$.day')=?
+        FROM objects WHERE kind IN ('content','declined_content') AND json_extract(data,'$.day')=?
         AND json_extract(data,'$.selected_topic.creative_brief.scope')=?
         AND json_extract(data,'$.debug_id') IS NULL AND coalesce(json_extract(data,'$.draft_mode'),'')!='new_variant'
         """, (day, scope))

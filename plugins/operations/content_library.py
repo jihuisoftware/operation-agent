@@ -77,6 +77,8 @@ def listing(store, before=0, filter='', record='', status='all', compact=False):
                   'next': str(page[-1]['cursor']) if len(rows) > size else None}
         if compact:
             if filter == 'drafts':
+                from .creative_decisions import count
+                result['declined_count'] = count(store, db)
                 result['review_counts'] = review_listing.counts(db, JOIN, FILTERS['drafts'])
             result['content'] = summaries(page)
             draft_feedback.annotate(db, result['content'])
@@ -201,6 +203,9 @@ def detail(store, identity, *, publication=False):
             visible_record(store, db, policy, content, card)
             if not publication:
                 from .creative_preview import describe
+                from .creative_decisions import offer
+                if decision := offer(store, db, content):
+                    options["decision_offer"] = decision
                 if preview := describe(db, content):
                     options["creative_preview"] = preview
         if publication:

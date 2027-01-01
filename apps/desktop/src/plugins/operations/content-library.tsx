@@ -7,6 +7,7 @@ import { AssetImage } from './asset-image'
 import { PUBLICATION_RETRY_MS } from './browser-timeouts'
 import { ContentPreview } from './content-preview'
 import { ApproveContent, GenerateContent } from './content-review'
+import { DeclinedWorks } from './creative-decision'
 import { GenerateCoversButton } from './generate-covers-button'
 import { LayoutNotice, type LayoutReview } from './layout-review'
 import { PublicationConflict, type VerificationHold } from './publication-conflict'
@@ -44,6 +45,7 @@ export interface Summary extends RecordRow {
   release?: { reviewer?: string; state: string; publish_at?: string; account_id?: string; detail?: string; waiting?: PublicationWait }
 }
 interface Catalog {
+  declined_count?: number
   layout_review?: LayoutReview | null
   review_counts?: ReviewCounts
   compact: boolean
@@ -157,6 +159,23 @@ function filterTitle(value: string, title: string, data: Catalog | null) {
   return value === 'in_progress' && data?.queue_count ? `${title}（${data.queue_count}）` : title
 }
 
+interface DraftToolsProps {
+  ctx: PluginContext
+  cursor: string
+  record: string
+  refresh: () => Promise<unknown>
+  declined?: number
+}
+
+function DraftTools({ ctx, cursor, record, refresh, declined }: DraftToolsProps) {
+  return <>
+    <Button onClick={() => openWriter('', { cursor })} variant="outline">手动写稿</Button>
+    <GenerateContent ctx={ctx} refresh={refresh} />
+    <GenerateCoversButton ctx={ctx} record={record} refresh={refresh} />
+    {declined ? <DeclinedWorks count={declined} ctx={ctx} refresh={refresh} /> : null}
+  </>
+}
+
 function refreshInterval(tab: string, active = false) {
   if (active || tab === 'published') {return 5000}
 
@@ -183,7 +202,8 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(async () => { setRevision(value => value + 1) }, [])
   const owner=useValue(host.state.requestOwner)
-  const removal=useWorkRemoval(ctx,useValue($workspaces)[ownerKey(owner)]?.selected,refresh)
+  const workspace=useValue($workspaces)[ownerKey(owner)]?.selected
+  const removal=useWorkRemoval(ctx,workspace,refresh)
   const polling = refreshInterval(tab, data?.has_active)
   useEffect(() => {
     let disposed = false, busy = false
@@ -221,8 +241,8 @@ export function ContentLibrary({ ctx, tab, record = '', initialStatus = 'all', i
     <LayoutNotice expand={setSelected} kind="publish" localRecord={localRecord} opened={opened} review={data?.layout_review} />
     <ContentToolbar counts={data?.counts} refresh={tab === 'pending' ? undefined : refresh} restricted={Boolean(recordFilter)} showAll={() => onStatusChange ? onStatusChange(status) : showAll()} tab={tab}>
       {draftFilter(tab,recordFilter,data,status,value=>{setStatus(value);showAll()})}
-      {tab === 'drafts' && <><Button onClick={() => openWriter('', {cursor})} variant="outline">手动写稿</Button><GenerateContent ctx={ctx} refresh={refresh} /></>}
-      {tab === 'drafts' && <GenerateCoversButton ctx={ctx} record={recordFilter} refresh={refresh} />}
+      {tab === 'drafts' && <DraftTools ctx={ctx} cursor={cursor} declined={data?.declined_count}
+        key={JSON.stringify([ownerKey(owner), workspace?.business_id, workspace?.topic_id])} record={recordFilter} refresh={refresh} />}
     </ContentToolbar>
 
     {tab === 'published' && <div aria-label="发布状态筛选" className="flex flex-wrap gap-2">{filters.map(([value, title]) => <Button aria-pressed={status === value} key={value} onClick={() => {

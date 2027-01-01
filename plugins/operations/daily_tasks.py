@@ -90,6 +90,10 @@ def manuscripts(store, day):
         if row["ready"] or (row["state"] in ("needs_review", "pending_review") and (row["decided"] or not row["pending"]))
     }
     with store.connection() as db:
+        # Declining a draft must not immediately trigger an automatic rewrite of the same topic.
+        for title, in db.execute("""SELECT coalesce(json_extract(data,'$.selected_topic.title'),json_extract(data,'$.title'))
+                                   FROM objects WHERE kind='declined_content' AND json_extract(data,'$.day')=?""", (day,)):
+            used.add(title.strip().casefold())
         for row in db.execute(
             "SELECT json_extract(data,'$.root'),json_extract(data,'$.topic') FROM objects WHERE kind='daily_draft' AND json_extract(data,'$.day')=?",
             (day,),

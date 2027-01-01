@@ -458,6 +458,15 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 暂不发与恢复
+
+使用项目测试环境和本地提交 `3c58ff517b`。[六进程演练](creative_decision_rollback.py)从旧版待审稿开始，新版确认暂不发，旧版核对不能列出、审核或分发，再升级恢复。旧版和新版回读正文、图片、创作卡及人工审核状态。重复请求不能恢复旧许可或新增外部动作。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_creative_decisions.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/creative_decision_rollback.py
+```
+
 ### 训练室多图送审
 
 使用项目测试环境和本地提交 `49d827c8e6`。[六进程演练](training_images_rollback.py)用临时业务交替读取训练簿。旧版创建带实拍的练习，新版选择三张合成图并调序，旧版须拒绝新请求且不生成单图稿。升级后送审，旧版核对原卡和图片顺序，再升级重放只得到同一份待审稿。全程不得新增排期、外部命令、发布动作或许可。

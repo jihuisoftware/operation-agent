@@ -24,7 +24,7 @@ def _needed(objects, policy):
     needed = {}
     for row in objects:
         data = row["data"]
-        if row["kind"] == "content" and _public(data, policy) and data.get("organization_ids"):
+        if row["kind"] in ("content", "declined_content") and _public(data, policy) and data.get("organization_ids"):
             for identity in data.get("source_ids", []):
                 needed.setdefault(identity, set()).update(data["organization_ids"])
     return needed

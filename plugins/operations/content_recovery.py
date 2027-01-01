@@ -21,7 +21,8 @@ def pending(store, day, signature):
         protected = {row[0] for row in db.execute("SELECT json_extract(data,'$.content_id') FROM objects WHERE kind='content_release' AND json_extract(data,'$.state')!='cancelled'")}
         protected.update(row[0] for row in db.execute("SELECT json_extract(data,'$.content.id') FROM actions WHERE kind='publish'"))
         protected.update(row[0] for row in db.execute(SUPERSEDED_IDS))
-    candidates = [row for row in store.objects('content', day) if row.get('production_input') == signature and row['id'] not in protected]
+    candidates = [row for row in store.objects('content', day) if row.get('production_input') == signature
+                  and not row.get('manual_revision') and row['id'] not in protected]
     if getattr(store,'daily_writing',False):
         candidates = [row for row in candidates if not row.get('debug_id') and row.get('draft_mode')!='new_variant']
     return max(candidates, key=lambda row: (row.get('created', ''), row.get('revision_index', 0)), default=None)

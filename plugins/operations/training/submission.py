@@ -61,7 +61,7 @@ def commit(store, db, data, current, policy, body, pending, content):
     writing_integrity.confirm_assets(db, content["asset_ids"], pending["assets"])
     creative.check_submission(store, db, policy, content)
     analysis_publication.check(db, {"kind": "publish", "content": content, "human_review": True}, policy)
-    if db.execute("SELECT 1 FROM objects WHERE kind='content' AND json_extract(data,'$.body')=?",
+    if db.execute("SELECT 1 FROM objects WHERE kind IN ('content','declined_content') AND json_extract(data,'$.body')=?",
                   (content["body"],)).fetchone():
         raise ValueError("正式内容库已有相同正文，请修改或直接查看原稿")
     key = book.uid()

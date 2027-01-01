@@ -85,7 +85,10 @@ def create(store, identity, body):
         previous = replay(db, key, digest)
         if previous:
             return previous
-        current = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()[0])
+        stored = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)).fetchone()
+        if not stored:
+            raise ValueError("稿件已变化，请刷新后重新编辑")
+        current = json.loads(stored[0])
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version or fingerprint(current) != body['content_revision']:
             raise ValueError('编辑期间原稿或规则已变化，请刷新')
         from .analysis_publication import check

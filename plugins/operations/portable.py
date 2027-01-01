@@ -19,6 +19,7 @@ from .web_draft_transfer import portable_guard
 
 OBJECTS = {
     "content",
+    "declined_content",
     "content_edit_history",
     "writing_draft",
     "training_archive",
@@ -319,6 +320,10 @@ def rebuild(topic, path):
             if kind == "content":
                 value.pop("automatic_review", None)
                 value.update(ready=False, review_pending=True, state="needs_review")
+            if kind == "declined_content":
+                value.pop("automatic_review", None)
+                value.update(ready=False, review_pending=False, require_operator_release=True, state="declined")
+                value["editorial_hold"]["transferred"] = True
             if kind in FILES:
                 value["authorized"] = False
             db.execute(
