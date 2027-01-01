@@ -13,10 +13,9 @@ from urllib.parse import quote, unquote
 import pytest
 
 from tests.ci.desktop_release_roles import (
-    commit_summary, native_builds, needs_of, selection_gates, stage_step, termux_builder, universal_assembler,
+    commit_summary, native_builds, needs_of, selection_gates, stage_step, termux_builder,
 )
 from tests.ci.test_desktop_release_tag_admission import _BASH, _child_env, _workflow
-from tests.scripts.test_release_r2 import r2_server
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,8 +61,26 @@ def shell_step(tmp_path, r2_server, job, name, env, *, script=None):
                           env=environment, capture_output=True, text=True, encoding='utf-8', timeout=60, check=False)
 
 
-@pytest.mark.parametrize("has_download", [True, False])
-def test_failed_commit_summary_publishes_downloads_or_run_links(tmp_path, r2_server, has_download):
+def native_stage_script(jobs, target, *, commit=True):
+    """Exercise live Mac producers and the handoff CLI for historical Windows receipts."""
+    if target.startswith("darwin-"):
+        name = native_builds(jobs)[(target, "commit" if commit else "release")]
+        return stage_step(jobs[name])["run"]
+    pattern = {
+        "windows-universal": "HermesBundled-*-win.msixbundle",
+        "win32-x64": "HermesBundled-*-win-x64.msix",
+        "win32-arm64": "HermesBundled-*-win-arm64.msix",
+    }[target]
+    return ('python -m scripts.releases.handoff stage --commit "$RELEASE_COMMIT" '
+            f'--name {target} --root apps/desktop/release --include "{pattern}"')
+
+
+@pytest.mark.parametrize("target,downloads", [
+    ("win32-x64", ["HermesBundled-0.33.0-win-x64.msix"]),
+    ("darwin-arm64", ["HermesBundled-0.33.0-mac-arm64.dmg", "HermesBundled-0.33.0-mac-arm64.zip"]),
+    ("darwin-x64", []),
+])
+def test_failed_commit_summary_publishes_downloads_or_run_links(tmp_path, r2_server, target, downloads):
     sha = 'a' * 40
     run_url = 'https://github.example/o/r/actions/runs/12345'
     base = f'http://127.0.0.1:{r2_server.server_port}/hermes-releases'
@@ -75,19 +92,22 @@ def test_failed_commit_summary_publishes_downloads_or_run_links(tmp_path, r2_ser
     env = dict(HERMES_BUILD_COMMIT=sha, HERMES_PAYLOAD_TAG='', RELEASE_COMMIT=sha,
                GITHUB_REPOSITORY='fixture-owner/fixture-repo',
                HERMES_BUNDLE_ENV_JSON=json.dumps(bundle_env), CI_SECRET='must-not-appear',
-               RELEASE_PHASE='', TARGET='win32-x64', RUN_URL=run_url,
-               GITHUB_STEP_SUMMARY=str(summary), CLOUDFLARE_R2_PUBLIC_URL=base,
+               RELEASE_PHASE='', TARGET=target, RUN_URL=run_url,
+               CLOUDFLARE_R2_PUBLIC_URL=base,
                CLOUDFLARE_R2_ACCOUNT_ID='loopback', CLOUDFLARE_R2_ACCESS_KEY_ID='test-inert',
                CLOUDFLARE_R2_SECRET_ACCESS_KEY='test-inert', CLOUDFLARE_R2_BUCKET='hermes-releases',
                RELEASE_NEEDS=json.dumps({name: {'result': 'success' if name == 'validate' else 'failure'}
                                          for name in needs_of(jobs[summary_job])}))
-    if has_download:
-        artifact = tmp_path / 'apps/desktop/release/HermesBundled-0.33.0-win-x64.msix'
-        artifact.parent.mkdir(parents=True)
-        artifact.write_bytes(b'inert downloadable fixture')
-        producer = jobs[native_builds(jobs)[('win32-x64', 'commit')]]
-        staged = shell_step(tmp_path, r2_server, '', '', env, script=stage_step(producer)['run'])
+    if downloads:
+        release = tmp_path / 'apps/desktop/release'
+        release.mkdir(parents=True)
+        for name in downloads:
+            (release / name).write_bytes(b'inert downloadable fixture')
+            if name.endswith('.zip'):
+                (release / (name + '.blockmap')).write_bytes(b'blockmap')
+        staged = shell_step(tmp_path, r2_server, '', '', env, script=native_stage_script(jobs, target))
         assert staged.returncode == 0, staged.stdout + staged.stderr
+    env['GITHUB_STEP_SUMMARY'] = str(summary)
     result = shell_step(tmp_path, r2_server, summary_job,
                         'Render the full expected-binary matrix', env)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -101,13 +121,13 @@ def test_failed_commit_summary_publishes_downloads_or_run_links(tmp_path, r2_ser
     assert html.escape(json.dumps(bundle_env['HERMES_SHARED_AUTH_DIR'], ensure_ascii=False)) in page
     assert '<script>' not in page and 'must-not-appear' not in page and 'CI_SECRET' not in page
     links = re.findall(r'\]\((https?://[^)]+)\)', text)
-    download_links = [url for url in links if url.endswith('.msix')]
+    download_links = [url for url in links if url.endswith(('.msix', '.zip', '.dmg', '.blockmap'))]
     assert run_url in links
-    assert text.count('✅ Built') == page.count('✅ Built') == int(has_download)
+    assert text.count('✅ Built') == page.count('✅ Built') == len(downloads)
+    assert sorted(download_links) == sorted(f'{base}/releases/commit/{sha}/{name}' for name in downloads)
     for url in download_links:
-            assert url.startswith(base + '/')
-            with urlopen(url, timeout=5) as response:
-                assert response.read() == b'inert downloadable fixture'
+        with urlopen(url, timeout=5) as response:
+            assert response.read() == b'inert downloadable fixture'
     for line in text.splitlines():
         if 'Not built' in line:
             assert f'[View build run]({run_url})' in line and base not in line
@@ -134,28 +154,27 @@ def test_commit_staging_and_summary_bind_every_produced_file_without_channels(tm
     release = tmp_path / 'apps/desktop/release'
     release.mkdir(parents=True)
     jobs = _workflow()['jobs']
-    legs = native_builds(jobs)
     gates = selection_gates(jobs)
     summary_job = commit_summary(jobs)
     producers = [
-        (legs[('win32-x64', 'commit')], 'win32-x64', ['HermesBundled-0.33.0-win-x64.msix']),
-        (legs[('win32-arm64', 'commit')], 'win32-arm64', ['HermesBundled-0.33.0-win-arm64.msix']),
-        (legs[('darwin-arm64', 'commit')], 'darwin-arm64', [
+        ('win32-x64', ['HermesBundled-0.33.0-win-x64.msix']),
+        ('win32-arm64', ['HermesBundled-0.33.0-win-arm64.msix']),
+        ('darwin-arm64', [
             'HermesBundled-0.33.0-mac-arm64.dmg', 'HermesBundled-0.33.0-mac-arm64.zip',
             'HermesBundled-0.33.0-mac-arm64.zip.blockmap']),
-        (legs[('darwin-x64', 'commit')], 'darwin-x64', [
+        ('darwin-x64', [
             'HermesBundled-0.33.0-mac-x64.dmg', 'HermesBundled-0.33.0-mac-x64.zip',
             'HermesBundled-0.33.0-mac-x64.zip.blockmap']),
-        (universal_assembler(jobs), 'windows-universal', ['HermesBundled-0.33.0.0-win.msixbundle']),
+        ('windows-universal', ['HermesBundled-0.33.0.0-win.msixbundle']),
     ]
     artifact_keys = set()
-    for job, target, names in producers:
+    for target, names in producers:
         for file in release.iterdir():
             file.unlink()
         for filename in names:
             (release / filename).write_bytes(f'transport fixture: {filename}'.encode())
         result = shell_step(tmp_path, r2_server, '', '', {**env, 'TARGET': target},
-                            script=stage_step(jobs[job])['run'])
+                            script=native_stage_script(jobs, target))
         assert result.returncode == 0, result.stdout + result.stderr
         receipt_key = f'releases/commit/{sha}/handoff-{target}.json'
         receipt = json.loads(r2_server.store[receipt_key][0])

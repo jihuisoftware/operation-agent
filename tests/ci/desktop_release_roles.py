@@ -90,29 +90,18 @@ def _stages(job: dict, receipt: str) -> bool:
                for step in job.get("steps", []))
 
 
-def universal_assembler(jobs: dict) -> str:
-    return _only([name for name, job in jobs.items() if _stages(job, "windows-universal")],
-                 "universal bundle assembly")
-
-
 def termux_builder(jobs: dict) -> str:
     return _only([name for name, job in jobs.items() if _stages(job, "termux")], "termux deb")
 
 
-def updater_publishers(jobs: dict) -> dict[str, str]:
-    """platform -> the job that publishes that platform's updater feed.
-
-    It is the job gated on exactly that platform's smokes; channel publication
-    and summaries need every platform's smoke.
-    """
+def darwin_updater(jobs: dict) -> str:
+    """Find the feed writer, not another observer of the same two smoke jobs."""
+    publisher = _only([name for name, job in jobs.items()
+                       if any("scripts.releases.r2 finalize" in step.get("run", "")
+                              for step in job.get("steps", []))], "macOS updater publisher")
     smokes = smoke_callers(jobs)
-    publishers = {}
-    for platform in PLATFORMS:
-        own = {smokes[f"{platform}-{arch}"] for arch in ARCHES}
-        publishers[platform] = _only(
-            [name for name, job in jobs.items() if set(needs_of(job)) & set(smokes.values()) == own],
-            f"{platform} updater publisher")
-    return publishers
+    assert {smokes[f"darwin-{arch}"] for arch in ARCHES} <= set(needs_of(jobs[publisher]))
+    return publisher
 
 
 def _renders(job: dict, flag: str) -> bool:

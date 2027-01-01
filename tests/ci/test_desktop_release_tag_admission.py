@@ -278,12 +278,19 @@ def _builds(step: dict) -> bool:
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 def test_downloadable_native_builds_refuse_to_ship_unsigned(tmp_path: Path):
-    """The Windows signer only warns without AZURE_SIGN_*; every native build
-    leg whose artifacts are downloadable must therefore fail before building,
-    under one gate shared with the macOS signing-credential check."""
-    jobs = _workflow()["jobs"]
-    legs = native_builds(jobs)
-    for name in legs.values():
+    """Every downloadable leg must reject missing credentials before building."""
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    required = {"CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"}
+    names = required | {"CLOUDFLARE_R2_PUBLIC_URL", "CLOUDFLARE_R2_BUCKET"}
+
+    def run(step, values):
+        env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path)}
+        env.update({key: "fixture" if key in values else "" for key in names})
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env,
+                              capture_output=True, text=True, timeout=60, check=False)
+
+    for name in native_builds(jobs).values():
         steps = jobs[name]["steps"]
         step = credential_gate(jobs[name])
         builds = [index for index, candidate in enumerate(steps) if _builds(candidate)]
@@ -291,23 +298,11 @@ def test_downloadable_native_builds_refuse_to_ship_unsigned(tmp_path: Path):
         for dispatch, inputs in DOWNLOADABLE_DISPATCHES.items():
             assert gate(step["if"], inputs, {}, job_if=False), (name, dispatch)
         assert not gate(step["if"], DRY_DISPATCH, {}, job_if=False), name
-
-    windows = {credential_gate(jobs[name])["run"]: credential_gate(jobs[name])
-               for (target, _), name in legs.items() if target.startswith("win32-")}
-    assert windows, "walk broken: no Windows build legs"
-    for step in windows.values():
-        names = list(step["env"])
-        assert {"AZURE_SIGN_ENDPOINT", "AZURE_SIGN_ACCOUNT", "AZURE_SIGN_PROFILE", "AZURE_CLIENT_ID"} <= set(names)
-
-        def run(**values: str) -> subprocess.CompletedProcess:
-            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path)}
-            env.update({name: "" for name in names})
-            env.update(values)
-            return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env,
-                                  capture_output=True, text=True, timeout=60, check=False)
-
-        proc = run()
-        assert proc.returncode != 0 and "::error::" in proc.stdout and "AZURE_SIGN_ENDPOINT" in proc.stdout
-        assert run(**{name: "x" for name in names}).returncode == 0
-        partial = run(**{name: "x" for name in names if name != "AZURE_CLIENT_ID"})
-        assert partial.returncode != 0 and "AZURE_CLIENT_ID" in partial.stdout
+        assert required <= set(step["env"])
+        assert names <= set(step["env"]) | set(jobs[name].get("env", {})) | set(workflow.get("env", {}))
+        assert run(step, names).returncode == 0
+        missing = run(step, set())
+        assert missing.returncode != 0 and "::error::" in missing.stdout
+        for key in names:
+            partial = run(step, names - {key})
+            assert partial.returncode != 0 and key in partial.stdout, (name, key)

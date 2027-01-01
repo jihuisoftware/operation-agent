@@ -656,6 +656,18 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 发行流程离线回归
+
+2027 年 1 月 2 日，基于 `fff5c9998d` 复核此前 13 项失败。正式发行流水线已移除 Windows 构建、通用包和商店任务，多个 Mac 任务依赖同一组安装检查。[任务识别](../../tests/ci/desktop_release_roles.py)现在用实际生成更新清单的命令定位写入任务，同时要求它依赖两种架构的检查。另复现并修正了标签摘要 2 项和下载状态表 5 项对旧任务的依赖。
+
+| 核对范围 | 本机验证 |
+| --- | --- |
+| [签名门槛](../../tests/ci/test_desktop_release_tag_admission.py) | 对两个架构的正式和提交构建逐项撤掉签名、公证及存储参数，确认在构建前拒绝。只使用占位值，未执行真实签名或公证。 |
+| [更新文件](../../tests/ci/test_desktop_bundle_smoke.py) | 在本机回环服务中运行工作流的暂存、取回与双架构检查。分别缺一份清单时拒绝。任一 ZIP 等长替换时校验失败，不写入更新入口。两份均通过后才写入合并清单。 |
+| [下载摘要](../../tests/scripts/test_render_builds_binding.py)及[交接回执](../../tests/ci/test_commit_build_staging.py) | 下载和安装检查分开显示。保留 Windows 历史 MSIX、通用包和 App Installer 的文件、身份与完整性校验。旧任务结果不能替代 Mac 检查。 |
+
+本批定向运行 13 个文件，121 项通过。未改发布配置或安装包，未连接线上存储。该结果不覆盖 Windows 实机安装、线上更新、全部发行工作流或暂停中的平台窗口升级演练。
+
 ### v0.5.0 本地业务导入中断恢复
 
 2027 年 1 月 2 日，以干净提交 `ef31cfc6088fa9191f6020619f1b9eadcddc3259` 构建 Apple Silicon 轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未公证、未发布。在 `apps/desktop/release/validation-ef31cfc608/` 可执行 `shasum -a 256 -c SHA256SUMS`。

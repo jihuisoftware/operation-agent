@@ -10,13 +10,16 @@ from pathlib import Path
 import hermes_yaml
 import pytest
 
+from scripts.bundles import release_artifacts
+from scripts.releases import darwin, handoff
+from scripts.releases.job_groups import JOB_GROUPS
 from tests.ci.desktop_release_roles import (
-    CANARY_TAG as TAG, NATIVE_TARGETS, SHA, native_builds, needs_of, phase_result, selection_gates,
-    smoke_callers, stage_step, termux_builder, universal_assembler, updater_publishers,
+    CANARY_TAG as TAG, NATIVE_TARGETS, SHA, darwin_updater, needs_of, phase_result, selection_gates,
+    smoke_callers, termux_builder,
 )
-from tests.ci.test_commit_build_staging import ROOT, shell_step
+from tests.ci.test_commit_build_staging import ROOT, native_stage_script, shell_step
 from tests.ci.test_desktop_release_tag_admission import _child_env, _workflow
-from tests.scripts.test_release_r2 import r2_server
+from tests.scripts.test_release_darwin import _inputs
 
 
 def smoke_workflow():
@@ -29,20 +32,6 @@ def smoke_fetch_script():
                for step in job.get('steps', []) if step.get('id') == 'artifact'}
     (script,) = scripts
     return script
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def transport_env(tmp_path, server, *, commit=False):
@@ -69,14 +58,14 @@ def test_public_smoke_fetches_the_receipt_bound_native_format(tmp_path, r2_serve
     (release / ('Store-' + filename)).write_bytes(b'not eligible')
     universal = fmt == 'msixbundle'
     jobs = _workflow()['jobs']
-    producer = universal_assembler(jobs) if universal else native_builds(jobs)[(f'{platform}-{arch}', 'commit')]
+    target = 'windows-universal' if universal else f'{platform}-{arch}'
     if platform == 'darwin':
         # The producer stages all of its formats together; smoke selects one.
         for ext in ('dmg', 'zip', 'zip.blockmap'):
             (release / f'HermesBundled-0.28.0-mac-{arch}.{ext}').write_bytes(payload)
         (release / f'{arch}-canary-mac.yml').write_bytes(payload)
-    staged = shell_step(tmp_path, r2_server, '', '', {**env, 'TARGET': f'{platform}-{arch}'},
-                        script=stage_step(jobs[producer])['run'])
+    staged = shell_step(tmp_path, r2_server, '', '', {**env, 'TARGET': target},
+                        script=native_stage_script(jobs, target, commit=commit))
     assert staged.returncode == 0, staged.stdout + staged.stderr
     assert all('/canary/' not in key for key in r2_server.store)
     script = smoke_fetch_script()
@@ -122,16 +111,13 @@ def test_stable_phase_result_requires_smoke_but_preserves_other_phases(tmp_path,
     jobs = _workflow()['jobs']
     gates, smokes = selection_gates(jobs), smoke_callers(jobs)
     group_jobs = {target: [gates[target], smokes[target]] for target in NATIVE_TARGETS}
-    group_jobs['win32-bundle'] = [universal_assembler(jobs)]
     group_jobs['termux'] = [termux_builder(jobs)]
     verdict = phase_result(jobs)
     members = {member for group in group_jobs.values() for member in group}
-    # Beyond admission and the build groups, the verdict needs the file publication
-    # and the Store submission; both run off validate, and only the Store is advisory.
-    publication = [name for name in needs_of(jobs[verdict]) if name not in members | {'validate'}
-                   and not set(needs_of(jobs[name])) - {'validate'}]
-    (store,) = [name for name in publication if jobs[name].get('continue-on-error') is True]
-    (publish,) = [name for name in publication if name != store]
+    assert set(group_jobs) == set(JOB_GROUPS)
+    assert members <= set(needs_of(jobs[verdict]))
+    (publish,) = set(needs_of(jobs[verdict])) - members - {'validate'}
+    assert not jobs[publish].get('continue-on-error')
 
     def run_phase(phase, selected, failed=None, skip_tests=False, skip_signed=False):
         needs = {name: {'result': 'success'} for name in needs_of(jobs[verdict])}
@@ -144,9 +130,6 @@ def test_stable_phase_result_requires_smoke_but_preserves_other_phases(tmp_path,
         if skip_tests:
             for smoke in smokes.values():
                 needs[smoke]['result'] = 'skipped'
-        if skip_signed:
-            for target in ('win32-arm64', 'win32-x64'):
-                needs[smokes[target]]['result'] = 'skipped'
         if failed:
             needs[failed]['result'] = 'cancelled'
         (step,) = [step for step in jobs[verdict]['steps'] if 'SKIP_TESTS' in (step.get('env') or {})]
@@ -159,31 +142,76 @@ def test_stable_phase_result_requires_smoke_but_preserves_other_phases(tmp_path,
     assert run_phase('candidate', every).returncode == 0
     # A claim that skipped tests runs no smoke, and every build still counts.
     assert run_phase('candidate', every, skip_tests=True).returncode == 0
-    assert run_phase('candidate', every, failed=gates['win32-x64'], skip_tests=True).returncode != 0
-    # A Store-only Windows claim smokes no Windows package, but its builds and the Mac smoke still count.
     assert run_phase('candidate', every, skip_signed=True).returncode == 0
-    assert run_phase('candidate', every, failed=gates['win32-x64'], skip_signed=True).returncode != 0
-    assert run_phase('candidate', every, failed=smokes['darwin-arm64'], skip_signed=True).returncode != 0
+    for target in NATIVE_TARGETS:
+        assert run_phase('candidate', every, failed=gates[target], skip_tests=True).returncode != 0
+        for failed in (gates[target], smokes[target]):
+            assert run_phase('candidate', every, failed=failed, skip_signed=True).returncode != 0
     assert run_phase('publish', every).returncode == 0
     assert run_phase('publish', every - {'termux'}).returncode == 0
     for group in group_jobs:
         # A group that was not selected is not a failure of the phase.
         assert run_phase('candidate', every - {group}).returncode == 0, group
-    for failed in (smokes['darwin-arm64'], gates['win32-x64'], termux_builder(jobs)):
+    for failed in members | {'validate'}:
         assert run_phase('candidate', every, failed=failed).returncode != 0, failed
     assert run_phase('candidate', every, failed=publish).returncode == 0
     # A partial selection still judges the groups it selected.
     assert run_phase('candidate', {'darwin-arm64'}).returncode == 0
     assert run_phase('candidate', {'darwin-arm64'}, failed=smokes['darwin-arm64']).returncode != 0
-    # The Store is not a release gate: a failed submission leaves the publish phase green
-    # (the job names the package for a manual upload), while stable-publish still gates it.
-    assert run_phase('publish', set(), failed=store).returncode == 0
     assert run_phase('publish', set(), failed=publish).returncode != 0
-    assert jobs[store].get('continue-on-error') is True
+    assert run_phase('publish', set(), failed='validate').returncode != 0
 
 
+def test_canary_mac_updater_requires_both_feeds_and_verified_archives(tmp_path, r2_server):
+    jobs = _workflow()['jobs']
+    publisher = darwin_updater(jobs)
+    env = transport_env(tmp_path, r2_server)
+    legs, archives = _inputs(TAG[1:])
+    release = tmp_path / 'apps/desktop/release'
+    release.mkdir(parents=True)
+    for feed, contents in legs.items():
+        arch = feed.split('-')[0]
+        target = f'darwin-{arch}'
+        name = hermes_yaml.safe_load(contents)['path']
+        (release / feed).write_text(contents, encoding='utf-8')
+        (release / name).write_bytes(archives[f'releases/tag/{TAG}/{name}'])
+        (release / (name + '.blockmap')).write_bytes(b'blockmap')
+        (release / Path(name).with_suffix('.dmg')).write_bytes(b'disk image')
+        result = shell_step(tmp_path, r2_server, '', '', {**env, 'TARGET': target},
+                            script=native_stage_script(jobs, target, commit=False))
+        assert result.returncode == 0, result.stdout + result.stderr
+        for file in release.iterdir():
+            file.unlink()
 
-def test_canary_publisher_consumes_staged_bytes_and_writes_pointer_last(tmp_path, r2_server):
+    result = shell_step(tmp_path, r2_server, publisher, 'Retrieve macOS feed inputs from R2', env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    staged = tmp_path / 'staged'
+    check = 'Assert the per-arch feeds are present'
+    for feed, contents in legs.items():
+        path = staged / feed
+        assert path.read_text(encoding='utf-8') == contents
+        path.unlink()
+        assert shell_step(tmp_path, r2_server, publisher, check, env).returncode != 0
+        path.write_text(contents, encoding='utf-8')
+    assert shell_step(tmp_path, r2_server, publisher, check, env).returncode == 0
+
+    pointer = 'releases/darwin/canary/canary-mac.yml'
+    r2_server.requests.clear()
+    for key in archives:
+        original = r2_server.store[key]
+        r2_server.store[key] = (b'x' * len(original[0]), original[1])
+        with pytest.raises(ValueError, match='checksum mismatch'):
+            darwin.finalize(TAG, str(staged))
+        assert not any(method == 'PUT' for method, _, _ in r2_server.requests)
+        r2_server.store[key] = original
+    darwin.finalize(TAG, str(staged))
+    writes = [path for method, path, _ in r2_server.requests if method == 'PUT']
+    assert len(writes) == 1 and writes[0].endswith(pointer)
+    plan = hermes_yaml.safe_load(r2_server.store[pointer][0].decode())
+    assert {Path(item['url']).name for item in plan['files']} == {Path(key).name for key in archives}
+
+
+def test_legacy_windows_handoff_preserves_canary_identity_and_writes_pointer_last(tmp_path, r2_server):
     tag = 'v0.28.1+canary.20260818T101010Z'
     env = {**transport_env(tmp_path, r2_server), 'HERMES_DESKTOP_VARIANT': 'bundled',
            'HERMES_PAYLOAD_TAG': tag, 'RELEASE_TAG': tag}
@@ -223,19 +251,24 @@ def test_canary_publisher_consumes_staged_bytes_and_writes_pointer_last(tmp_path
                          'Publisher="CN=Nous Research Inc., O=Nous Research Inc., L=Austin, S=Texas, C=US" '
                          f'Version="{version}"/></Bundle>')
     tested_bytes = bundle.read_bytes()
-    jobs = _workflow()['jobs']
-    publisher = updater_publishers(jobs)['win32']
-    staged = shell_step(tmp_path, r2_server, '', '', env, script=stage_step(jobs[universal_assembler(jobs)])['run'])
-    assert staged.returncode == 0, staged.stdout + staged.stderr
+    handoff.stage(tag, SHA, 'windows-universal', release, [filename])
     assert all(key.startswith(f'releases/tag/{tag}/') for key in r2_server.store)
     # A newer stable becomes visible after assembly but cannot alter the
     # timestamp-derived canary identity.
     git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'new stable', date='2026-08-18T11:10:10Z')
     git('tag', 'v0.28.1')
     assert assembly_identity()['version'] == version
-    for name in ('Retrieve the tested universal bundle', 'Publish identical tested bytes without rebuilding'):
-        result = shell_step(tmp_path, r2_server, publisher, name, env)
-        assert result.returncode == 0, result.stdout + result.stderr
+    staged = tmp_path / 'staged'
+    handoff.fetch(tag, SHA, ['windows-universal'], staged, [filename])
+
+    def publish():
+        release_artifacts.publish_canary_appinstaller(
+            staged, tag=tag, variant='bundled', bundle=staged / filename,
+            identity=assembled['identity']['msixAppIdWithOrg'], version=version,
+            publisher='CN=Nous Research Inc., O=Nous Research Inc., L=Austin, S=Texas, C=US',
+            public_base=env['PUBLIC_BASE'])
+
+    publish()
     assert (tmp_path / 'staged' / filename).read_bytes() == tested_bytes
     assert r2_server.store[f'releases/win32/canary/{filename}'][0] == tested_bytes
     writes = [path for method, path, _ in r2_server.requests if method == 'PUT']
@@ -245,15 +278,21 @@ def test_canary_publisher_consumes_staged_bytes_and_writes_pointer_last(tmp_path
     assert main_bundle is not None
     assert descriptor.get('Version') == main_bundle.get('Version') == version
 
-    # The publication job must refuse an ambiguous envelope, even when a
-    # caller accidentally broadens the receipt selector in future.
-    (tmp_path / 'staged/HermesBundled-0.29.0.0-win.msixbundle').write_bytes(tested_bytes)
+    # The public smoke consumer must not select one of two receipt-bound bundles.
     before = len(writes)
-    refused = shell_step(tmp_path, r2_server, publisher,
-                         'Publish identical tested bytes without rebuilding', env)
-    assert refused.returncode != 0
+    receipt_key = f'releases/tag/{tag}/handoff-windows-universal.json'
+    original = r2_server.store[receipt_key]
+    receipt = json.loads(original[0])
+    extra = 'HermesBundled-0.29.0.0-win.msixbundle'
+    receipt['files'].append({**receipt['files'][0], 'path': extra})
+    r2_server.store[receipt_key] = (json.dumps(receipt).encode(), '"ambiguous"')
+    r2_server.store[f'releases/tag/{tag}/{extra}'] = (tested_bytes, '"extra"')
+    refused = shell_step(tmp_path, r2_server, '', '', {**env, 'PLATFORM': 'win32', 'ARCH': 'x64',
+                                                     'FORMAT': 'msixbundle'}, script=smoke_fetch_script())
+    assert refused.returncode != 0 and 'Expected exactly one non-Store artifact' in refused.stderr
+    assert not (tmp_path / 'output').exists()
     assert len([row for row in r2_server.requests if row[0] == 'PUT']) == before
-    (tmp_path / 'staged/HermesBundled-0.29.0.0-win.msixbundle').unlink()
+    r2_server.store[receipt_key] = original
 
     # Filename, tag base, and baked identity must still agree. Reading the
     # accepted assembly version is not permission to trust arbitrary metadata.
@@ -266,16 +305,14 @@ def test_canary_publisher_consumes_staged_bytes_and_writes_pointer_last(tmp_path
         native.set(field, wrong)
         with zipfile.ZipFile(staged_bundle, 'w') as archive:
             archive.writestr('AppxMetadata/AppxBundleManifest.xml', ET.tostring(manifest))
-        refused = shell_step(tmp_path, r2_server, publisher,
-                             'Publish identical tested bytes without rebuilding', env)
-        assert refused.returncode != 0, field
+        with pytest.raises(ValueError, match=field):
+            publish()
         assert len([row for row in r2_server.requests if row[0] == 'PUT']) == before
-    staged_bundle.write_bytes(tested_bytes)
+    receipt = json.loads(original[0])
     for wrong in ['HermesBundled-0.29.0.0-win.msixbundle', 'HermesBundled-0.28.1.65536-win.msixbundle',
                   'HermesBundled-0.28.1-canary.20260818101010-win.msixbundle']:
-        renamed = staged_bundle.rename(staged_bundle.with_name(wrong))
-        refused = shell_step(tmp_path, r2_server, publisher,
-                             'Publish identical tested bytes without rebuilding', env)
-        assert refused.returncode != 0, wrong
+        receipt['files'][0]['path'] = wrong
+        r2_server.store[receipt_key] = (json.dumps(receipt).encode(), '"changed"')
+        with pytest.raises(ValueError, match='No files'):
+            handoff.fetch(tag, SHA, ['windows-universal'], tmp_path / 'refused', [filename])
         assert len([row for row in r2_server.requests if row[0] == 'PUT']) == before
-        renamed.rename(staged_bundle)
