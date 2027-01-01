@@ -12,6 +12,7 @@ from .metric_basis import Readings, basis
 from .operator_memory import identity, save
 from .planning import reviews
 from .policy import local_day, now_iso
+from .storage_locks import TopicWait, busy
 from .trial_attribution import ELIGIBLE, generation
 
 DIMENSIONS = {
@@ -206,9 +207,10 @@ def coordinate(directory, catalog, topics, now, *, stores=None):
     business = catalog["current_business_id"]
     epoch = catalog["run_epoch"]
     summaries = {}
+    waits = TopicWait()
     for topic in topics:
         try:
-            with bind_scope(business, topic["id"]):
+            with bind_scope(business, topic["id"]), waits.opening():
                 store = directory.store(business, topic["id"])
                 if stores is not None:
                     stores[topic["id"]] = store
@@ -222,7 +224,9 @@ def coordinate(directory, catalog, topics, now, *, stores=None):
                 row = topic_context(store, policy, now, version)
                 row["rank"], row["reason"] = rank(row, now)
                 summaries[topic["id"]] = row
-        except TOPIC_ERRORS:
+        except TOPIC_ERRORS as exc:
+            if busy(exc):
+                continue
             logging.getLogger(__name__).exception(
                 "无法读取主题的经营数据 %s", topic["id"]
             )

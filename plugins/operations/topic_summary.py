@@ -9,7 +9,7 @@ from .publication_status import UNVERIFIED_PUBLICATION_SQL
 from .execution import carryover
 from .policy import local_day, stored_policy
 from .daily_tasks import period
-from . import dispatch_status
+from . import dispatch_status, storage_locks
 from .manual import LABELS
 
 
@@ -155,11 +155,15 @@ def summary(directory):
     items = []
     catalog = directory.catalog()
     reports = dispatch_status.reports(directory, catalog)
+    waits = storage_locks.TopicWait()
     for topic in catalog["topics"]:
         try:
-            row = topic_row(directory, topic, now)
-        except dispatch_status.TOPIC_ERRORS:
+            with waits.opening():
+                row = topic_row(directory, topic, now)
+        except dispatch_status.TOPIC_ERRORS as exc:
             row = {**topic, "unavailable": True, "counts": {}, "running": []}
+            if storage_locks.busy(exc):
+                row["busy"] = True
         if topic["id"] in reports and topic["business_id"] == catalog["current_business_id"]:
             row["dispatch"] = reports[topic["id"]]
         items.append(row)

@@ -1,4 +1,4 @@
-"""Bound SQLite lock waits only while handling a browser heartbeat."""
+"""Bound SQLite waits for heartbeats, topic admission and overview refreshes."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -48,6 +48,22 @@ def poll_wait(*, sweep_deadline=None):
         yield
     finally:
         _wait.reset(token)
+
+
+class TopicWait:
+    """Share a short wait across one scan, excluding work done under an acquired lease."""
+
+    def __init__(self):
+        self.remaining = POLL_WAIT
+
+    @contextmanager
+    def opening(self):
+        deadline = monotonic() + self.remaining
+        try:
+            with poll_wait(sweep_deadline=deadline):
+                yield
+        finally:
+            self.remaining = max(0, deadline - monotonic())
 
 
 def lock_wait(default=5.0):

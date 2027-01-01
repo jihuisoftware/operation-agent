@@ -12,7 +12,7 @@ from package_upgrade import ROOT, archived_plugin, enforce, interpreter, isolate
 from upgrade_probe import offline
 
 
-def _execute(prefix, source, module, operation, stage):
+def _execute(prefix, source, module, operation, stage, *, multi_topic=False):
     root = Path.cwd()
     enforce(root.name.startswith(prefix) and Path(os.environ["HOME"]) == root / "home"
             and Path(os.environ["HERMES_HOME"]) == root / "home/profile", "仅使用独立演练目录")
@@ -28,7 +28,7 @@ def _execute(prefix, source, module, operation, stage):
         enforce(Path(item.__file__).resolve().is_relative_to(source), "演练插件版本不正确")
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(root), "演练数据越界")
-    print(json.dumps(stage(directory.store(), operation, json.load(sys.stdin))))
+    print(json.dumps(stage(directory if multi_topic else directory.store(), operation, json.load(sys.stdin))))
 
 
 def _run(filename, root, runtime, operation, data):
@@ -39,11 +39,11 @@ def _run(filename, root, runtime, operation, data):
     return json.loads(result.stdout)
 
 
-def replay(filename, prefix, revision, module, operations, stage):
+def replay(filename, prefix, revision, module, operations, stage, *, multi_topic=False):
     if len(sys.argv) == 3:
         operation, source = sys.argv[1:]
         enforce(operation in operations, "未知演练步骤")
-        return _execute(prefix, Path(source), module, operation, stage)
+        return _execute(prefix, Path(source), module, operation, stage, multi_topic=multi_topic)
     enforce(len(sys.argv) == 1, "演练不接受外部路径")
     with TemporaryDirectory(prefix=prefix) as folder:
         root = Path(folder).resolve()

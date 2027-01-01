@@ -12,6 +12,7 @@ import { $workspaces, ownerKey, scopePath, type WorkspaceCatalog } from './works
 
 interface DispatchIncident {
   state: 'blocked' | 'recovered'
+  reason?: string
   failures: number
   detail: string
   since: string
@@ -21,6 +22,7 @@ interface DispatchIncident {
 
 export interface SummaryRow {
   dispatch?: DispatchIncident
+  busy?: boolean
   rerun?: PlanRerun | null
   unavailable?: boolean
   waiting_window?: boolean
@@ -164,14 +166,16 @@ function DispatchStatus({ issue }: { issue?: DispatchIncident }) {
     return null
   }
 
+  const waiting = issue.reason === 'busy'
+
   if (issue.state === 'recovered' && issue.recovered_at) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span>调度检查已恢复 · {formatTimestamp(issue.recovered_at)}</span>
-        <p>此前调度失败 {issue.failures} 次，原任务结果仍需核对。</p>
-        <DataDialog label="此前的错误">
+        <p>此前调度受阻 {issue.failures} 次，原任务结果仍需核对。</p>
+        <DataDialog label={waiting ? '此前的等待原因' : '此前的错误'}>
           <p>
-            {issue.detail} · 最近失败于 {formatTimestamp(issue.last_at)}
+            {issue.detail} · 最近受阻于 {formatTimestamp(issue.last_at)}
           </p>
         </DataDialog>
       </div>
@@ -180,7 +184,7 @@ function DispatchStatus({ issue }: { issue?: DispatchIncident }) {
 
   return (
     <div className="space-y-1 rounded border p-2">
-      <p className="font-medium">调度受阻 · 失败 {issue.failures} 次</p>
+      <p className="font-medium">{waiting ? '调度等待 · 连续受阻' : '调度受阻 · 共'} {issue.failures} 次</p>
       <p>{issue.detail}</p>
       <p className="text-xs text-muted-foreground">
         首次 {formatTimestamp(issue.since)} · 最近 {formatTimestamp(issue.last_at)}
@@ -283,7 +287,7 @@ export function WorkspaceSummary({
                   <span>
                     {business?.name} / {row.name}
                   </span>
-                  <p>主题状态暂不可用</p>
+                  <p>{row.busy && row.dispatch?.reason !== 'busy' ? '数据库正忙，暂时读不到主题状态。' : '主题状态暂不可用'}</p>
                   <DispatchStatus issue={row.dispatch} />
                   <Button onClick={() => void refresh()} size="sm" variant="link">
                     刷新状态

@@ -11,6 +11,7 @@ from .store import encoded
 STORAGE_ERRORS = (OSError, sqlite3.Error)
 TOPIC_ERRORS = (*STORAGE_ERRORS, ValueError, ZoneInfoNotFoundError)
 MESSAGES = {
+    "busy": "主题数据库正忙，本轮未取得执行权。请等待下次调度，无需重复发起。",
     "storage": "主题数据读写失败，请检查磁盘空间、目录权限和文件占用。",
     "configuration": "主题设置无法读取，请检查时区和运营计划。",
     "execution": "本轮主题调度失败，请核对执行记录。",
@@ -69,6 +70,11 @@ def _record(directory, topic, epoch, cursor, failure):
     except STORAGE_ERRORS:
         logging.getLogger(__name__).exception("业务目录未能保存调度状态 %s", topic["id"])
         return False
+
+
+def postponed(directory, topic, epoch, cursor):
+    _record(directory, topic, epoch, cursor, "busy")
+    return MESSAGES["busy"]
 
 
 def failed(directory, topic, epoch, cursor, error, store=None):

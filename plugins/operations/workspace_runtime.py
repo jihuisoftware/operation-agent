@@ -1,11 +1,12 @@
 """One Cron dispatcher, durable per-topic manual requests and fair topic rotation."""
 
+from contextlib import ExitStack
 from datetime import UTC, datetime
 import json
 import logging
 import time
 
-from . import dispatch_status
+from . import dispatch_status, storage_locks
 from .model_budget_ledger import TokenBudgetReached
 
 
@@ -67,31 +68,28 @@ def dispatch(now=None):
     reserved = False
     results = []
     previous = dispatch_status.reports(directory, catalog)
+    waits = storage_locks.TopicWait()
     for topic in topics:
         with bind_scope(topic["business_id"], topic["id"]):
             try:
-                store = _current_store(directory, topic, stores, catalog["run_epoch"])
+                with waits.opening():
+                    store = _current_store(directory, topic, stores, catalog["run_epoch"])
             except dispatch_status.TOPIC_ERRORS as exc:
-                logging.getLogger(__name__).exception(
-                    "Topic unavailable: %s", topic["id"]
-                )
-                results.append(
-                    {
-                        "business_id": topic["business_id"],
-                        "topic_id": topic["id"],
-                        "name": topic["name"],
-                        "state": "failed",
-                        "detail": dispatch_status.failed(directory, topic, catalog["run_epoch"], cursor, exc),
-                    }
-                )
-                continue
-            if store is None:
-                continue
-            store.defer_optional = reserved
-            state, detail = _run_topic(store, topic, now, cursor)
-            reserved = reserved or getattr(store, "claimed_optional", False)
-            if previous.get(topic["id"], {}).get("state") == "blocked" and state == "completed":
-                dispatch_status.completed(store, topic, cursor)
+                if storage_locks.busy(exc):
+                    state = "pending"
+                    detail = dispatch_status.postponed(directory, topic, catalog["run_epoch"], cursor)
+                else:
+                    logging.getLogger(__name__).exception("Topic unavailable: %s", topic["id"])
+                    state = "failed"
+                    detail = dispatch_status.failed(directory, topic, catalog["run_epoch"], cursor, exc)
+            else:
+                if store is None:
+                    continue
+                store.defer_optional = reserved
+                state, detail = _run_topic(store, topic, now, cursor, waits)
+                reserved = reserved or getattr(store, "claimed_optional", False)
+                if previous.get(topic["id"], {}).get("state") == "blocked" and state == "completed":
+                    dispatch_status.completed(store, topic, cursor)
             results.append(
                 {
                     "business_id": topic["business_id"],
@@ -132,17 +130,22 @@ def _settle(store, request_id, token, state, detail):
              AND state='running'""", (state, detail, store.scope["id"], request_id)).rowcount
 
 
-def _run_topic(store, topic, now, cursor):
+def _run_topic(store, topic, now, cursor, waits):
     from .runtime import BUSY, execution_lease, leased_step
 
     directory, epoch = store.workspace, store.scope["run_epoch"]
-    with directory.connection() as db:
-        request = db.execute("""SELECT id FROM requests WHERE topic_id=? AND state IN ('pending','running')
-                             ORDER BY rowid LIMIT 1""", (topic["id"],)).fetchone()
-    request_id = request["id"] if request else None
+    request_id = None
     token = None
     try:
-        with execution_lease(store, now) as token:
+        with ExitStack() as execution:
+            # Short waits stop at admission. Settlement and release need their
+            # normal timeout even if an earlier topic used the entire budget.
+            with waits.opening():
+                with directory.connection() as db:
+                    request = db.execute("""SELECT id FROM requests WHERE topic_id=? AND state IN ('pending','running')
+                                         ORDER BY rowid LIMIT 1""", (topic["id"],)).fetchone()
+                request_id = request["id"] if request else None
+                token = execution.enter_context(execution_lease(store, now))
             if not token:
                 return "pending", BUSY
             if request_id and not _claim(store, request_id, token):
@@ -158,6 +161,8 @@ def _run_topic(store, topic, now, cursor):
                 return "pending", "本轮执行权已变化，等待核对原批次记录"
             return state, detail
     except dispatch_status.TOPIC_ERRORS as exc:
+        if token is None and storage_locks.busy(exc):
+            return "pending", dispatch_status.postponed(directory, topic, epoch, cursor)
         logging.getLogger(__name__).exception("Topic lease or receipt unavailable: %s", topic["id"])
         detail = dispatch_status.failed(directory, topic, epoch, cursor, exc, store)
         if request_id and token is None:
