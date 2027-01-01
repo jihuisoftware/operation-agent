@@ -650,6 +650,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 ## 本机打包与升级
 
+### v0.5.0 纯本地草稿升级与回退
+
+2027 年 1 月 2 日，以干净提交 `08d1bfaa491ebf0033b6fd0b1a95c8c19fdd274a` 生成 Apple Silicon 本地轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未公证、未发布。进入 `apps/desktop/release/validation-08d1bfaa49/` 运行 `shasum -a 256 -c SHA256SUMS` 可复核。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-08d1bfaa49-local-arm64.dmg | 477935996 | `28e3841db21d452ff7ffaa40c09ce1deff052dac23155497d772bc56203c2c03` |
+| Operations-Agent-0.5.0-08d1bfaa49-local-arm64.zip | 484768391 | `51ba7407e39ed9b462d9109b6b109c170d30cbcd0771fbf50ee549282f0c59fc` |
+
+- DMG 通过校验与只读挂载，签名、版本与内嵌清单通过。ZIP 解压副本的运行时提交、校验模块与签名通过，回读后复核三个版本的应用签名通过。
+- [两组独立演练](../../evals/operations_platforms/local_workspace_upgrade.py)分别从 0.3.0 的 `1992246c0c` 和 0.4.0 的 `13b077351c` 开始。每组五个包内进程依次建库、升级编辑、回退编辑、再升级导出、换配置恢复。两个主题使用同名同编号工作稿及相反图序，检查格式、来源、图片摘要、编辑请求防重与权限关闭。恢复前拒绝主题错位的备份，原件恢复后没有自动送审或执行命令。
+- 本轮不启动桌面窗口或后台，不运行平台测试。上次窗口升级中断、发行流程测试失败和正式候选长测仍单列待验。
+
 ### v0.5.0 本地轻量预览
 
 2027 年 1 月 1 日，独立干净副本 `a6fe4abe6a7969f8b7dcaa8b968574b19022a619`，Apple Silicon，应用标识 `com.jihuisoftware.operations.preview`，临时签名，未经 Apple 公证。未推送或发布。进入 `apps/desktop/release/validation-a6fe4abe6a/`，可用 `shasum -a 256 -c SHA256SUMS` 核对本机文件。
