@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false) {
+function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false, sendBlocked = '') {
   const copy = vi.fn(async () => {})
   vi.stubGlobal('hermesDesktop', { writeClipboard: copy })
   const writes: Record<string, unknown>[] = []
@@ -56,7 +56,8 @@ function renderInbox(start = 'available', readOnly = false, reason = '', canSend
       if (!body) {
         return {
           ...row,
-          site_reply: { state, can_send: canSend, text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
+          site_reply: { state, can_send: canSend, send_blocked: sendBlocked,
+            text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
         }
       }
 
@@ -234,4 +235,14 @@ it('原文、目标账号与回复须再次核对，取消不提交，编辑后�
   fireEvent.click(screen.getByRole('checkbox', {name:/确认尚未回复/}))
   await click('确认发送一次')
   await waitFor(()=>expect(writes).toEqual([{operation:'site_send',confirmed:true,review:'proof-reviewed',revision:'2:'}]))
+})
+
+it('接管期间保留复核草稿并明确提示重新核对，旧批准按钮不可用', async () => {
+  const { writes } = renderInbox('reviewed', false, '', true, '网页正在人工接管，自动网页操作已暂停')
+  fireEvent.click(await screen.findByText(question))
+  expect(await screen.findByText(/重新打开原通知/)).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: '回复草稿' })).toHaveProperty('value', generated)
+  expect(screen.getByRole('button', { name: '复制已复核回复' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '批准网页回复' })).toBeNull()
+  expect(writes).toEqual([])
 })

@@ -27,6 +27,7 @@ export interface SiteReplyOffer {
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable' | 'checking'
   reported_at?:string
   can_send?: boolean
+  send_blocked?: string
   can_report?:boolean
   review?: string
   text?: string
@@ -163,7 +164,10 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save, d
           复核并保存
         </Button>
       )}
-      {reviewed && offer.can_send && destination && <SendSiteReply busy={busy} comment={comment} destination={destination}
+      {reviewed && offer.send_blocked && <p className="text-sm text-muted-foreground" role="status">
+        {offer.send_blocked}。恢复后请重新打开原通知，核对本人是否已经回复。
+      </p>}
+      {reviewed && !offer.send_blocked && offer.can_send && destination && <SendSiteReply busy={busy} comment={comment} destination={destination}
         reply={text} submit={() => void save('site_send', {confirmed:true})} />}
       {reviewed && offer.answer && <RememberAnswer answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save} text={text}/>}
       {reviewed && offer.can_report && <ReportAttempt busy={busy} comment={comment} submit={save} text={text}/>}

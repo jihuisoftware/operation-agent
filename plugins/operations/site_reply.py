@@ -6,7 +6,7 @@ import re
 import time
 from uuid import uuid4
 
-from . import messages, site_answers, site_reply_checks
+from . import messages, site_answers, site_reply_checks, web_control
 from .lesson_privacy import sensitive
 from .policy import local_day, now_iso, stored_policy
 from .web_automation import digest
@@ -20,7 +20,7 @@ OPERATIONS = {
     "site_copy": set(),
     "site_discard": set(),
 }
-STALE = "评论、登录账号或草稿已变化，请重新打开原消息"
+STALE = "评论、登录账号、草稿或接管状态已变化，请重新打开原消息核对"
 KIND = "site_reply_draft"
 
 
@@ -99,6 +99,14 @@ def list_states(store, db, rows):
     return states
 
 
+def _review_token(store, db, row, scope, draft, state):
+    parts = [scope, draft.get("nonce"), state]
+    # Manual browsing can change what has already been sent, even if the same account returns.
+    if state == "reviewed" and json.loads(row["item"]).get("reply_target"):
+        parts.extend([web_control.revision(store, db), bool(web_control.block_reason(db))])
+    return digest(parts)
+
+
 def review_for(store, db, row, *, request=None):
     site, _, kind = row["kind"].partition(":")
     if (
@@ -143,7 +151,7 @@ def review_for(store, db, row, *, request=None):
         state = "available"
     message = messages.present(row)["revision"]
     scope = digest([str(store.workspace.root), owner, message, version, identity])
-    token = digest([scope, draft.get("nonce"), state])
+    token = _review_token(store, db, row, scope, draft, state)
     return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book, request)
 
 
@@ -159,7 +167,10 @@ def offer(store, db, row):
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
     from .site_delivery import can_send
     if can_send(row, current):
-        result["can_send"] = True
+        if blocked := web_control.block_reason(db):
+            result["send_blocked"] = blocked
+        else:
+            result["can_send"] = True
     custom = current.book[2].startswith("manual-")
     if current.state == "reviewed" and custom:
         result["can_report"] = True

@@ -102,10 +102,11 @@ def _public(row):
     }
 
 
-def _offer(option, entries):
+def _offer(option, entries, web_revision):
     # A stale approval dialog must not re-arm a cancelled or failed distribution.
     prior = [(r["id"], r["revision"]) for r in entries if r["site"] == option["site"]]
-    return digest([option["binding"], prior])
+    # Bind the open dialog only. Confirmed schedules retain their independent account binding.
+    return digest([option["binding"], prior, web_revision])
 
 
 def catalog(store, identity):
@@ -121,10 +122,13 @@ def catalog(store, identity):
         try:
             current = manuscript.edition(store, db, identity, version, policy)
             _enabled(policy)
+            if reason := web_control.block_reason(db):
+                raise ValueError(reason)
         except ValueError as exc:
             return {**view, "problem": str(exc)}
+        web_revision = web_control.revision(store, db)
         options = [
-            {**option, "binding": _offer(option, view["releases"])}
+            {**option, "binding": _offer(option, view["releases"], web_revision)}
             for option in manuscript.options(store, db)
         ]
         from .site_inspection import results
@@ -276,6 +280,9 @@ def _enqueue(store, db, row, now, *, checking=False, reconcile=False):
 
 
 def selected_destinations(store, db, identity, body):
+    if reason := web_control.block_reason(db):
+        raise ValueError(reason)
+    web_revision = web_control.revision(store, db)
     previous = list(_entries(db, identity))
     selected = body.get("targets")
     options = {item["site"]: item for item in manuscript.options(store, db)}
@@ -283,11 +290,11 @@ def selected_destinations(store, db, identity, body):
         not isinstance(selected, dict)
         or not selected
         or any(
-            site not in options or token != _offer(options[site], previous)
+            site not in options or token != _offer(options[site], previous, web_revision)
             for site, token in selected.items()
         )
     ):
-        raise ValueError(manuscript.ACCOUNT)
+        raise ValueError("分发平台、账号、排期或接管状态已变化，请刷新后重新核对")
     return selected, options, previous
 
 

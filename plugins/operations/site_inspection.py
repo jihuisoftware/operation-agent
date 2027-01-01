@@ -145,7 +145,7 @@ def verify(store, db, payload):
     current = site_manuscript.edition(store, db, identity, version, policy)
     if (
         current["review"] != payload["review"]
-        or _offer(option, _entries(db, identity)) != payload["offer"]
+        or _offer(option, _entries(db, identity), web_control.revision(store, db)) != payload["offer"]
         or _shape(current, payload["shape"]["video"]) != payload["shape"]
     ):
         raise ValueError(STALE)
