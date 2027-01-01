@@ -9,19 +9,23 @@ from .research import proposals, save_brief
 from .organization import production_evidence
 from .store import encoded
 from . import model_inputs as inputs, topic_feedback, topic_scoring
-from . import creative_cards, creative_profile
+from . import creative_cards, creative_profile, topic_value
+
+
+def _refill(store, policy, day):
+    if not policy["modules"]["content"] or not (getattr(store, "daily_slot", None) or "").startswith("daily:"):
+        return {}
+    from .daily_tasks import writing_demand
+    missing, used, topic = writing_demand(store, policy, day)
+    if not missing or topic:
+        raise StageSkipped("今日新稿目标已完成或已有可写选题，无需补题")
+    return {"requested_count": min(missing, 12), "used_titles": sorted(used)}
 
 
 def generate_topics(store, policy, day, version, *, force=False):
     from .topic_cache import guard
     guard(store, version)
-    request = {}
-    if policy['modules']['content'] and (getattr(store, 'daily_slot', None) or '').startswith('daily:'):
-        from .daily_tasks import writing_demand
-        missing, used, topic = writing_demand(store, policy, day)
-        if not missing or topic:
-            raise StageSkipped("今日新稿目标已完成或已有可写选题，无需补题")
-        request = {"requested_count": min(missing, 12), "used_titles": sorted(used)}
+    request = _refill(store, policy, day)
     from .content import public_history
     from .industry import production_context, preferred_sources
     analysis = production_context(store, policy, day)
@@ -41,7 +45,7 @@ def generate_topics(store, policy, day, version, *, force=False):
     from .writing_preferences import instructions, snapshot
     skill = instructions(snapshot(store, policy))
     rubric = creative_cards.PLAN if strategy else topic_scoring.GUIDANCE
-    schema = ('"scores":{"fit":20,"material":20,"novelty":12,"value":22}' if strategy else
+    schema = ('"sharing":{"decision":"","detail":"","reason":"","gap":""},"scores":{"fit":20,"material":20,"novelty":12,"value":22}' if strategy else
               '"scores":{"pain":18,"fit":20,"novelty":12,"discovery":9,"sharing":11}')
     instruction = (
         'analysis 非空时优先参考其中可公开结论与指标；pending 大于零表示分析未完整覆盖，不得外推。'
@@ -77,7 +81,7 @@ def generate_topics(store, policy, day, version, *, force=False):
         "goal": policy["goal"], "topic": policy["topic"], "audience": policy["audience"],
         "sources": evidence, "tasks": inputs.tasks(store.objects("task", day)), "recent_content": titles,
     })
-    from .topic_cache import fingerprint, find, reuse
+    from .topic_cache import lookup, reuse
     from .operator_evidence import grounded_input
     data = grounded_input(store, policy, day, data, sources=sources, platform='xiaohongshu')
     # A published body can affect deduplication even when only its title is in the prompt.
@@ -86,9 +90,8 @@ def generate_topics(store, policy, day, version, *, force=False):
         lineage["strategy"] = strategy["stamp"]
     if feedback:
         lineage["publication_feedback"] = feedback
-    signature = fingerprint(day, version, instruction, lineage, analysis)
-    cached = find(store, day, signature)
-    if cached and not force:
+    signature, value_key, cached = lookup(store, day, version, instruction, lineage, analysis, force=force)
+    if cached:
         return reuse(store, cached, day, signature)
     from .model_errors import ModelOutputError, ModelServiceUnavailable
     try:
@@ -102,6 +105,8 @@ def generate_topics(store, policy, day, version, *, force=False):
             return partial
         raise
     result['input_signature'] = signature
+    if strategy:
+        result["assessment_key"] = value_key
     result.pop("creative_stamp", None)
     result.pop("creative_topics", None)
     result.pop("publication_feedback", None)
@@ -114,8 +119,8 @@ def generate_topics(store, policy, day, version, *, force=False):
         raise StageSkipped("选题依据的分析权限或范围已变更，请重新生成选题")
     result["analysis_context"] = analysis
     excluded = titles + site_notes + [{"title": title} for title in request.get("used_titles", [])]
-    ranked = _ranked(store, policy, result, evidence, excluded, strategy, planning)
-    result["topics"] = ranked[:request.get("requested_count", 12)]
+    ranked = _ranked(store, policy, result, evidence, excluded, strategy, planning, day, request)
+    result["topics"] = ranked
     if request and not result["topics"]:
         raise StageSkipped("没有符合要求且未使用的新选题，已保留原有选题")
     result['organization_ids'] = [s['organization_id'] for s in evidence]
@@ -123,18 +128,25 @@ def generate_topics(store, policy, day, version, *, force=False):
     save_brief(store, day, result, sources[:40], scope_topic=policy["topic"], version=version)
     if not result["topics"]:
         raise StageSkipped("资料已整理，但没有符合主题的选题；可补充来源或手动指定题目")
+    if strategy:
+        return "本轮选题：" + topic_value.summary(result["topics"])
     return f"使用 {len(evidence)} 条已整理资料，生成 {len(result['topics'])} 个候选选题；未进行采集或内容生产"
 
 
-def _ranked(store, policy, result, evidence, excluded, strategy, planning):
+def _ranked(store, policy, result, evidence, excluded, strategy, planning, day, request):
     brief = {"result": result, "source_ids": [row["id"] for row in evidence]}
     if not strategy:
-        return candidates(brief, published=excluded)
+        return candidates(brief, published=excluded)[:request.get("requested_count", 12)]
     if creative_profile.read(store, policy) != strategy:
         raise StageSkipped("创作策略或账号已变化，请重新选题")
     result["creative_stamp"] = strategy["stamp"]
     rows = candidates(brief, published=excluded, creating=True)
-    return creative_cards.ranked(rows, evidence, strategy, planning["recent"], excluded)
+    skipped = []
+    with store.connection() as db:
+        used = topic_value.completed_angles(db, day, strategy["scope"], request.get("used_titles"))
+    ranked = creative_cards.ranked(rows, evidence, strategy, planning["recent"], excluded, skipped=skipped,
+                                   used_angles=used)
+    return list(topic_value.limited([*ranked, *skipped], request.get("requested_count", 12)))
 
 
 def _proposals(brief, *, creating=False, saved=True):
@@ -155,7 +167,7 @@ def _proposals(brief, *, creating=False, saved=True):
             continue
         entry = {"title": title, "reason": str(item.get("reason", item.get("angle", "")))[:2000], "source_ids": ids}
         if creating:
-            entry.update(inputs.fields(item, ("primary_id", "scene", "focus", "intent", "need", "avoid")))
+            entry.update(inputs.fields(item, ("primary_id", "scene", "focus", "intent", "need", "avoid", "sharing")))
             entry.update(creative_cards.scores(item))
         elif saved and brief["result"].get("creative_stamp"):
             entry.update(creative_brief=item["creative_brief"], **creative_cards.scores(item))
@@ -170,7 +182,7 @@ def candidates(brief, *, published=None, creating=False):
     proposals = _proposals(brief, creating=creating, saved=published is None)
     rows = [row for row, explicit in proposals if published is None or explicit]
     # Saved indices are part of the selection contract. Rank once before persistence.
-    return topic_scoring.rank(rows, published) if published is not None else rows
+    return topic_scoring.rank(rows, published) if published is not None and not creating else rows
 
 
 def catalog(store, policy=None, day=None):
@@ -256,7 +268,8 @@ def select(store, body):
 
 
 def _lock(store, db, catalog, chosen, body):
-    strategy = creative_profile.read(store, store.policy()[1], db)
+    policy = store.policy()[1]
+    strategy = creative_profile.read(store, policy, db)
     if not strategy and not catalog["creative_stamp"] and not body.get("creative_stamp"):
         if body.get("creative"):
             raise ValueError("请先开启创作策略")
@@ -272,6 +285,7 @@ def _lock(store, db, catalog, chosen, body):
     if not latest or latest[0] != catalog["brief_id"]:
         raise ValueError("候选批次已变化，请刷新后再锁定")
     changes = body.get("creative", {})
+    topic_value.check_sources(store, db, policy, original)
     chosen["creative_brief"] = creative_cards.lock(store, db, original, changes)
     if "title" in changes:
         chosen["title"] = creative_profile.text(changes["title"], 200)
@@ -289,7 +303,7 @@ def writing_choice(store, policy, day, data, brief, used=()):
     pending = [
         item for item in data["candidates"]
         if item["source_ids"] and item["title"].strip().casefold() not in used
-        and not item.get("manual_only") and not item.get("creative_brief", {}).get("missing")
+        and not item.get("manual_only") and (not item.get("creative_brief") or topic_value.ready(item["creative_brief"]))
     ]
     if not pending:
         return None
@@ -313,7 +327,11 @@ def writing_choice(store, policy, day, data, brief, used=()):
         db.execute("BEGIN")
         if not topic_feedback.current(store, db, brief["result"].get("publication_feedback")):
             return None
+        first = pending[0].get("creative_brief")
+        used_angles = topic_value.completed_angles(db, day, first["scope"], used) if first else set()
         for item in pending:
+            if used_angles and topic_value.angle(item["creative_brief"]) in used_angles:
+                continue
             for key in item["source_ids"]:
                 if key not in usable:
                     usable[key] = key in refs and usable_for_writing(db, store, policy, refs[key])
@@ -351,10 +369,10 @@ def production_topic(store, policy, day):
     if data.get("feedback_stale"):
         raise StageSkipped(topic_feedback.STALE)
     if data["candidates"]:
+        if all(item.get("creative_brief") and not topic_value.ready(item["creative_brief"]) for item in data["candidates"]):
+            raise StageSkipped(topic_value.summary(data["candidates"]) + "。请在选题管理核对看点并补齐素材。")
         if all(item.get("manual_only") for item in data["candidates"]):
             raise StageSkipped("当前候选的类型占比为零，请手动选择创作卡或调整比例")
-        if all(item.get("creative_brief", {}).get("missing") for item in data["candidates"]):
-            raise StageSkipped("待补素材：" + data["candidates"][0]["creative_brief"]["missing"])
         raise StageSkipped("候选选题的来源资料均不可用，请重新生成选题或手动指定题目")
     if policy["modules"].get("topics"):
         raise StageSkipped("请先执行选题策划，或在选题管理中手动指定题目")

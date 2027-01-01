@@ -70,6 +70,8 @@ def selected_topic(value):
         result.pop('reason', None)
         result['creative_brief'] = fields(card, ('mode', 'scene', 'intent', 'focus', 'need', 'technique', 'rhythm', 'image_role', 'avoid',
                                                 'primary_id', 'facts', 'observation', 'asset_id', 'limit', 'route'))
+        from .topic_value import direction
+        result["creative_brief"].update(direction(card))
     return result
 
 

@@ -79,6 +79,7 @@ def test_locked_evidence_follows_rewrite_and_submission_without_using_peer_text(
         preview = call("/topics/training", ref)
         assert preview["title"] == chosen["title"] and PEER not in str(preview)
         assert preview["items"][0]["role"] == "inspiration"
+        assert preview["card"]["form"] == "实拍配文" and "画面" in preview["card"]["division"]
         stripped = request(ref, preview["items"])
         stripped.pop("proposal")
         call("/writing-training/selection", stripped, 409)
@@ -93,6 +94,7 @@ def test_locked_evidence_follows_rewrite_and_submission_without_using_peer_text(
     rewritten = act(store, "generate", mode="同题重写", version_id=first)
     assert len(calls) == 2 and PEER not in str(calls)
     for context in calls:
+        assert context["本篇创作卡"]["form"] == "实拍配文"
         assert not context["资料"] and OBSERVED in str(context)
         assert chosen["creative_brief"]["technique"] in str(context)
         assert chosen["creative_brief"]["scope"] not in str(context)
@@ -185,7 +187,8 @@ def test_example_card_rechecks_the_exact_scene_and_withdrawn_example_before_rewr
         dict(scene="知识科普", title="无关示例", body="不应带到轻松分享。"),
     ])
     example_id = next(item["id"] for item in page["library"] if item["title"] == "小日常")
-    candidate = dict(title="喝水的样子", scene="趣事分享", need="无需补充", source_ids=["source"])
+    candidate = dict(title="喝水的样子", scene="趣事分享", need="无需补充", source_ids=["source"],
+                     sharing=dict(decision="可写", detail="喝水也像站军姿", reason="日常动作有反差"))
     monkeypatch.setattr(topics, "generate", lambda *args, **kw: dict(topics=[candidate]))
     topics.generate_topics(store, policy, day, store.policy()[0])
     ref = proposals.catalog(store)["candidates"][0]["trial"]

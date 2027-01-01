@@ -26,6 +26,7 @@ SCENE_GUIDES = {
             "同一个限制只解释一次，保留必要的对照条件、口径和风险提示。",
 }
 LOCK = (
+    "按 form 和 division 决定图文分工。表达形式不是事实依据，不得声称看过本人的照片。"
     "selected_topic.creative_brief 是本篇锁定的创作卡。严格保持 scene、intent 和 focus，标题可以润色但不可偷换主题。"
     "按 technique 学方法，不复刻原句、标签或别人的经历。只用 observation 中本人确认的观察描述具体画面。"
     "rhythm 只借断句与留白。若有 image_role，按它安排自有实拍、标题和正文各自传递的信息，不用正文解说整张图。"

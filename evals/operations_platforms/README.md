@@ -458,9 +458,18 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 分享判断与手动恢复
+
+使用项目测试环境和本地提交 `638a731a44`。[六进程演练](topic_value_rollback.py)先生成旧版候选，升级后核对未判断的卡片只供人工选择。回退旧版检查不能自动选用高分存疑或跳过的题目。再次升级恢复指定题目，新旧插件分别确认用户选择未变，未新增稿件、排期或写入许可。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_topic_value.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/topic_value_rollback.py
+```
+
 ### 正式写稿中断与回退
 
-使用项目测试环境和本地提交 `977520ee6a`。以下[五进程演练](creative_recovery_rollback.py)只用同一临时业务、离线响应和合成实拍。新版首次设置主题后保存提纲并中断。旧版恢复正文，在审核前中断。新版仅补审核，旧版手改，新版核对迟到的审核结果不能覆盖手改。检查只留一个提纲和一篇稿，没有产生排期。
+使用项目测试环境和本地提交 `977520ee6a`。以下[六进程演练](creative_recovery_rollback.py)只用同一临时业务、离线响应和合成实拍。新版保存带图文分工的提纲后中断。旧版的写稿要求不同，模拟在请求提纲时中断，确认未复用或改动新版提纲。回到新版继续成稿，审核中断后仅补审核。旧版手改后，新版拒绝过期审核结果，保留一个提纲和一篇稿，没有产生排期。
 
 ```sh
 scripts/run_tests.sh tests/plugins/test_operations_creative_recovery.py

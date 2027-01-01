@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 import re
 
-from . import asset_consent, creative_profile as profiles
+from . import asset_consent, creative_profile as profiles, topic_value
 from .operator_memory import identity
 from .outcomes import StageSkipped
 from .writing_style import AUTO, SCENES
@@ -28,7 +28,7 @@ PLAN = (
     "其他研究只防重复，禁止拼标签、补参数、仿造亲历或把趣事改成提问。需要实拍或记录时明确标出，"
     "没有素材不能编造具体经过。题目应是原创的，短文不要求有步骤或实用收益。"
     "need 只选实拍、记录、专业依据、无需补充。scores 只填 fit、material、novelty、value 四个整数，"
-    "上限依次为25、25、20、30，最后一项按该类型的 scene_value 评价。"
+    "上限依次为25、25、20、30，最后一项按该类型的 scene_value 评价。" + topic_value.GUIDANCE
 )
 
 
@@ -141,34 +141,50 @@ def finalize(card):
     elif (card["need"] == "记录" or card["asset_id"]) and not card["observation"]:
         missing = "请补充亲自确认的真实观察或记录"
     card["missing"] = missing
+    if "sharing" in card:
+        topic_value.refresh(card)
     card["revision"] = identity({k: v for k, v in card.items() if k != "revision"})
     return card
 
 
-def ranked(rows, evidence, strategy, history, published):
-    seen = {item["title"].strip().casefold() for item in published}
-    angles = set()
-    buckets = defaultdict(list)
-    for item in sorted(rows, key=lambda row: -row.get("score", 0)):
-        title = item["title"].casefold()
-        if title in seen:
-            continue
+def _assessed(rows, evidence, strategy):
+    for item in rows:
         try:
             card = build(item, evidence, strategy)
         except ValueError:
             continue
-        angle = (card["primary_id"], card["scene"], card["intent"], card["focus"])
-        if title == card["primary_title"].casefold() or angle in angles:
-            continue
+        card = finalize(dict(card, sharing=topic_value.assessment(item)))
         ids = list(filter(None, [card["primary_id"], *card["facts"]]))
-        buckets[card["scene"]].append({**item, "source_ids": ids, "creative_brief": card})
+        yield {**{k: v for k, v in item.items() if k != "sharing"}, "source_ids": ids, "creative_brief": card}
+
+
+def ranked(rows, evidence, strategy, history, published, *, skipped=None, used_angles=()):
+    seen = {item["title"].strip().casefold() for item in published}
+    angles = set(used_angles)
+    buckets = defaultdict(list)
+    held = []
+    order = {state: i for i, state in enumerate((topic_value.READY, topic_value.ASK, topic_value.MISSING, topic_value.SKIP))}
+    for item in sorted(_assessed(rows, evidence, strategy),
+                       key=lambda row: (order[row["creative_brief"]["sharing"]["state"]], -row.get("score", 0))):
+        card = item["creative_brief"]
+        angle = topic_value.angle(card)
+        title = item["title"].casefold()
+        if title in seen or title == card["primary_title"].casefold() or angle in angles:
+            if skipped is not None:
+                reason = "同一批素材已有重复的表达角度，请换一个具体看点。" if angle in angles else "与参考或已有题目标题重复。"
+                skipped.append(dict(item, creative_brief=topic_value.duplicate(card, reason), manual_only=True))
+            continue
+        if topic_value.ready(card):
+            buckets[card["scene"]].append(item)
+        else:
+            held.append(dict(item, manual_only=not card["missing"] or not strategy["ratios"][card["scene"]]))
         seen.add(title)
         angles.add(angle)
     ranked_rows = arrange(buckets, strategy["ratios"], history)
     for scene, rows in buckets.items():
         if not strategy["ratios"][scene]:
             ranked_rows.extend(dict(row, manual_only=True) for row in rows)
-    return ranked_rows
+    return ranked_rows + held
 
 
 def arrange(buckets, ratios, history):
@@ -235,6 +251,8 @@ def lock(store, db, card, changes):
         card["consent"] = asset_consent.revisions(db, {"asset_ids": [key]}, store) if key else {}
         if card["consent"] is None:
             raise ValueError(asset_consent.CHANGED)
+    card = finalize(card)
+    topic_value.keep(card)
     return finalize(card)
 
 

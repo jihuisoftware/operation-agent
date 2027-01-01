@@ -1,6 +1,7 @@
 """Move a live, grounded recommendation to a private exercise without changing production."""
 from ..operator_memory import identity
 from ..policy import local_day
+from ..topic_value import ready
 from ..writing_drafts import DraftConflict
 from . import creative, materials, selections
 
@@ -24,7 +25,7 @@ def _menu(store, db, policy, version):
         row = creative.candidate(data, index)
         keys = row["source_ids"]
         card = row.get("creative_brief")
-        if card and (card.get("missing") or len(keys) > 10):
+        if card and (not ready(card) or len(keys) > 10):
             continue
         if index not in explicit or not all(k in refs and refs[k].get("organization_id") for k in keys):
             continue

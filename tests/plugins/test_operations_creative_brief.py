@@ -26,6 +26,7 @@ def example(tmp_path, monkeypatch, focus="前爪并拢", need="实拍", factory=
               card=study_card or dict(scene="趣事分享", intent="分享趣味瞬间", focus=focus, need=need, avoid="不要追问数字")))
     configure(store)
     candidate = dict(title="喝口水还得站军姿", reason="反差", source_ids=["source"], primary_id="source",
+                     sharing=dict(decision="可写", detail=focus, reason="普通动作与郑重语气有反差"),
                      scene="互动求助", focus="饮水量", need="无需补充", scores={"fit": 24, "material": 20, "novelty": 18, "value": 26})
     monkeypatch.setattr(topics, "generate", lambda *args, **kwargs: {"topics": [candidate]})
     topics.generate_topics(store, policy, day, version)
@@ -518,7 +519,8 @@ def test_example_mode_skips_before_model_and_rechecks_withdrawn_example(tmp_path
 
     def plan(owner, rules, today, instruction, data, **options):
         calls.append(data["creation"]["example_scenes"])
-        return {"topics": [dict(title=title, scene=scene, need="无需补充", source_ids=["source"])
+        return {"topics": [dict(title=title, scene=scene, need="无需补充", source_ids=["source"],
+                                sharing=dict(decision="可写", detail="同一只小猫的不同站姿", reason="能看出姿势的反差"))
                            for title, scene in [("缺范文的选题", "日常记录"), ("能写的选题", "趣事分享")]]}
 
     monkeypatch.setattr(topics, "generate", plan)

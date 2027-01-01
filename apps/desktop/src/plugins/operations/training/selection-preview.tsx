@@ -27,6 +27,7 @@ export function CardSummary({ card }: { card: ExerciseCard }) {
   return <section aria-label="本篇创作卡" className="space-y-1 break-words rounded-lg border p-3 text-sm">
     <strong>小红书 · {card.scene}{card.limit > 0 && ' · 最多 ' + card.limit + ' 字'}</strong>
     <p>{card.intent} · {card.focus}</p>
+    {card.form && <p>{card.form} · {card.division}</p>}
     {card.observation && <p>本人确认 · {card.observation}</p>}
     {card.asset_id && <p>送审须使用本篇确认的实拍图。</p>}
     {card.primary_id && <p>同行主参考只借鉴写法，不作为本人经历或事实依据。</p>}

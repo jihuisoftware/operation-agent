@@ -2,6 +2,7 @@
 from .. import asset_consent, creative_cards, creative_profile, creative_writing, model_inputs
 from ..operator_memory import identity
 from ..outcomes import StageSkipped
+from ..topic_value import direction
 from ..writing_drafts import DraftConflict
 
 STALE = "创作卡、个人素材或引用已变化，请回到选题管理重新核对。"
@@ -82,7 +83,8 @@ def verify_trial(store, db, policy, topic, references):
 
 def description(topic):
     card = topic["creative_brief"]
-    return {k: card[k] for k in ("scene", "intent", "focus", "observation", "asset_id", "limit", "primary_id")}
+    return {**model_inputs.fields(card, ("scene", "intent", "focus", "observation", "asset_id", "limit", "primary_id")),
+            **direction(card)}
 
 
 def display(session):
@@ -126,7 +128,7 @@ def brief_context(job, sources, context):
     # Never send the peer excerpt, its title, internal IDs, or the photo itself.
     fields = model_inputs.fields(card, ("scene", "focus", "intent", "observation", "limit", "avoid",
                                         "need", "technique", "rhythm", "image_role", "route"))
-    context["本篇创作卡"] = dict(fields, title=topic["title"])
+    context["本篇创作卡"] = dict(fields, title=topic["title"], **direction(card))
     return [s for s in sources if s["id"] in card["facts"] and s["id"] != card["primary_id"]]
 
 

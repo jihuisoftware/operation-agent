@@ -51,6 +51,8 @@ export interface Version {
   rules?: Record<string, string>[]
 }
 export interface ExerciseCard {
+  form?: string
+  division?: string
   scene: string
   intent: string
   focus: string

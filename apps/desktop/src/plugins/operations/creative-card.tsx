@@ -3,8 +3,10 @@ import { useState } from 'react'
 
 import { genres, modes } from './creative-settings'
 import { SourceDetail } from './source-detail'
+import { judgment, type Sharing, TopicValue } from './topic-value'
 
 export interface CreativeBrief {
+  sharing?: Sharing
   mode: keyof typeof modes
   revision: string
   primary_title: string
@@ -52,7 +54,6 @@ function Summary({ card }: { card: CreativeBrief }) {
     <p>目的：{card.intent} · 重点：{card.focus}</p>
     {card.avoid && <p>避免：{card.avoid}</p>}
     {card.observation && <p>已确认素材：{card.observation}</p>}
-    {card.missing && <p className="text-destructive">待补素材：{card.missing}</p>}
   </div>
 }
 
@@ -61,13 +62,20 @@ export function CardEditor({ card, title, assets, pending, choose }: EditorProps
     title, scene: card.scene, intent: card.intent, focus: card.focus, avoid: card.avoid, limit: card.limit,
     observation: card.observation, asset_id: card.asset_id, confirmed: false
   })
+
   const needsConsent = Boolean(value.asset_id || value.observation)
   const validAsset = !value.asset_id || assets.some(asset => asset.id === value.asset_id)
+  const needsRecord = ['实拍', '记录'].includes(card.need) || card.sharing?.decision === '待补素材'
+
   const valid = value.title.trim() && value.focus.trim() && value.intent.trim() &&
-    validAsset && (card.need !== '实拍' || value.asset_id) && ((!value.asset_id && !['实拍', '记录'].includes(card.need)) || value.observation.trim()) &&
+    validAsset && (card.need !== '实拍' || value.asset_id) && ((!value.asset_id && !needsRecord) || value.observation.trim()) &&
     (!needsConsent || value.confirmed)
+
+  const state = judgment(card)
+  const action = state === '本轮跳过' ? '恢复并锁定本篇' : state === '待本人判断' && card.sharing ? '确认看点并锁定本篇' : '锁定本篇创作卡'
+
   return <details className="space-y-3">
-    <summary className="cursor-pointer font-medium">创作卡 · {card.scene} · {card.missing ? '待补素材' : '可选用'}</summary>
+    <summary className="cursor-pointer font-medium">创作卡 · {card.scene} · {action}</summary>
     <Summary card={card} />
     {!validAsset && <p role="alert">原配图不可用，请重新选择并确认。</p>}
     <fieldset className="grid gap-3 text-sm sm:grid-cols-2" disabled={pending}>
@@ -92,7 +100,7 @@ export function CardEditor({ card, title, assets, pending, choose }: EditorProps
         <Checkbox checked={value.confirmed} onCheckedChange={checked => change({ ...value, confirmed: checked === true })} />
         确认所填观察属实，所选素材为本人有权使用的实拍
       </label>}
-      <Button disabled={!valid} onClick={() => choose(value)} size="sm">锁定本篇创作卡</Button>
+      <Button disabled={!valid} onClick={() => choose(value)} size="sm">{action}</Button>
     </fieldset>
   </details>
 }
@@ -109,6 +117,7 @@ interface RecordProps {
 
 function ReferenceButton({ ctx, source }: { ctx: PluginContext; source: string }) {
   const [open, setOpen] = useState(false)
+
   return <>
     <Button onClick={() => setOpen(true)} size="sm" variant="link">查看主参考与来源链接</Button>
     {open && <SourceDetail ctx={ctx} identity={source} onClose={() => setOpen(false)} />}
@@ -118,6 +127,7 @@ function ReferenceButton({ ctx, source }: { ctx: PluginContext; source: string }
 export function CreativeRecord({ ctx, unavailable, topic, quality, excluded, previous, release }: RecordProps) {
   const card = (topic as { creative_brief?: CreativeBrief } | undefined)?.creative_brief
   const notice = unavailable ? <p className="text-sm" role="status">{String(unavailable)}</p> : null
+
   if (!card) { return notice }
   const check = (quality as { creative_check?: CreativeResult } | undefined)?.creative_check
   const before = previous as { title: string; body: string } | undefined
@@ -128,6 +138,7 @@ export function CreativeRecord({ ctx, unavailable, topic, quality, excluded, pre
       {card.mode === 'peer' ? '运营研究应用记录' : '创作卡记录'}{' '}
       <Badge variant={check?.consistent ? 'success' : 'muted'}>{check?.consistent ? '方向一致' : check ? '需核对' : '未核验'}</Badge>
     </summary>
+    {card.sharing && <TopicValue card={card} />}
     <Summary card={card} />
     {notice ?? (ctx && card.primary_id && <ReferenceButton ctx={ctx} key={card.primary_id} source={card.primary_id} />)}
     {before && <details>

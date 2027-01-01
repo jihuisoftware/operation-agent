@@ -18,11 +18,11 @@ def produce(store, data, expected):
         stage = inputs.get("writing_stage", "review")
         seen.append(stage)
         enforce(seen == expected[:len(seen)], "重复生成或跳过了尚未完成的步骤")
+        if data["interrupt"] == stage:
+            raise TimeoutError("本地中断演练")
         if stage == "writing_outline":
             enforce(inputs["business_context"]["topic"] == policy["topic"], "设置主题后仍在使用旧名称")
             return editorial_outline(inputs)
-        if data["interrupt"] == stage:
-            raise TimeoutError("本地中断演练")
         if stage == "writing_draft":
             enforce("小日记" in str(inputs["writing_skill"]["examples"]), "范文丢失")
             return dict(title="喝水也认真", body="喝水时，前爪贴得真整齐。", source_ids=["source"], asset_ids=[])
@@ -60,6 +60,13 @@ def outline(store, data):
     data.update(day=day, image=image, card=selected["creative_brief"], interrupt="writing_draft")
     produce(store, data, ["writing_outline", "writing_draft"])
     enforce(len(store.objects("writing_outline")) == 1 and not store.objects("content"), "提纲检查点不正确")
+
+
+def older(store, data):
+    # This version has no form instructions. It must not reuse a plan with different inputs.
+    data["interrupt"] = "writing_outline"
+    produce(store, data, ["writing_outline"])
+    enforce(len(store.objects("writing_outline")) == 1 and not store.objects("content"), "旧版改变了新版提纲")
 
 
 def write(store, data):
@@ -103,10 +110,10 @@ def verify(store, data):
 
 
 def stage(store, operation, data):
-    dict(outline=outline, write=write, check=check, edit=edit, verify=verify)[operation](store, data)
+    dict(outline=outline, older=older, write=write, check=check, edit=edit, verify=verify)[operation](store, data)
     return data
 
 
 if __name__ == "__main__":
     replay(__file__, "operations-creative-resume-", BASE, "content_writer",
-           dict(outline="active", write="legacy", check="active", edit="legacy", verify="active"), stage)
+           dict(outline="active", older="legacy", write="active", check="active", edit="legacy", verify="active"), stage)
