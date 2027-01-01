@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { type Edit, LessonLibrary, type Library, manage, managementNotice } from './lesson-library'
 import { readList } from './notification-list'
@@ -24,12 +24,14 @@ import {
   path,
   proof,
   type Receipt,
+  receiveOnce,
   type Review,
   revisit,
   stale
 } from './notification-sections'
 import { type LessonProps, openSession } from './notification-session'
 import { digest } from './surface'
+import { expired, useLessonExpiry, useLessonWindow } from './use-lesson-window'
 
 function decision({ state, seen, matches }: Receipt): { label: string; action?: Action } {
   if (!state || state.blocked) {
@@ -160,10 +162,7 @@ function ListProgress({
   )
 }
 
-interface Result {
-  added: number
-  skipped: number
-}
+const uncertain = '接收结果未确认，请先到消息列表核对。不会自动重试。'
 
 export function NotificationLesson(props: LessonProps) {
   const { api, guest, site, home, release, back, inbox } = props
@@ -172,11 +171,11 @@ export function NotificationLesson(props: LessonProps) {
   const [library, setLibrary] = useState<Library>()
   const [marker] = useState(() => crypto.randomUUID())
   const issued = page?.receipt.issued ?? candidates[0]?.receipt.issued ?? library?.issued
-  const [received, setReceived] = useState(false)
+  const [canViewInbox, setCanViewInbox] = useState(false)
+  const receiving = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const runId = useRef({ id: 0 })
   const origin = new URL(home).origin
 
   function clearViews() {
@@ -185,58 +184,18 @@ export function NotificationLesson(props: LessonProps) {
     setLibrary(undefined)
   }
 
-  useEffect(() => {
-    const session = runId.current
+  const runId = useLessonWindow(guest, interrupted => {
+    clearViews()
+    setBusy(false)
+    setError('')
+    setNotice(receiving.current ? uncertain : interrupted ? '页面已中断，请重新识别。' : '')
+    setCanViewInbox(receiving.current)
+  })
 
-    function clear() {
-      session.id++
-      clearViews()
-      setBusy(false)
-      setError('')
-      setNotice('')
-      setReceived(false)
-    }
-
-    const types = ['did-start-navigation', 'did-navigate-in-page', 'render-process-gone']
-
-    for (const event of types) {
-      guest.addEventListener(event, clear)
-    }
-
-    return () => {
-      session.id++
-
-      for (const event of types) {
-        guest.removeEventListener(event, clear)
-      }
-    }
-  }, [guest])
-
-  useEffect(() => {
-    if (!issued) {
-      return
-    }
-
-    const timer = setTimeout(
-      () => {
-        clearViews()
-        setNotice('确认已过期，请重新识别。')
-      },
-      (issued + 90) * 1000 - Date.now()
-    )
-
-    return () => clearTimeout(timer)
-  }, [issued])
-
-  function receivedComments(result: Result, check: () => void) {
-    if (result.added > 0) {
-      inbox?.received()
-    }
-
-    check()
-    setReceived(true)
-    setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
-  }
+  useLessonExpiry(issued, () => {
+    clearViews()
+    setNotice(expired)
+  })
 
   async function apply(action: Action, prior: Page, session: Awaited<ReturnType<typeof openSession>>) {
     const { check } = session
@@ -275,8 +234,23 @@ export function NotificationLesson(props: LessonProps) {
           throw Error(stale)
         }
 
-        const result = await api<Result>(path, { ...request, ...proof(prior.preview.seal), action, rows })
-        receivedComments(result, check)
+        receiving.current = true
+
+        try {
+          const result = await receiveOnce(session, request, prior.preview.seal, rows)
+
+          if (result.added > 0) { inbox?.received() }
+          check()
+          setCanViewInbox(true)
+          setNotice('新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条。请到消息列表人工处理。')
+        } catch {
+          check()
+          inbox?.received()
+          setCanViewInbox(true)
+          throw Error(uncertain)
+        } finally {
+          receiving.current = false
+        }
       }
 
       return
@@ -284,6 +258,7 @@ export function NotificationLesson(props: LessonProps) {
 
     const receipt = await api<Receipt>(path, { ...request, action })
     check()
+    expiry(receipt)
     setPage({ ...prior, receipt, preview: undefined })
   }
 
@@ -291,20 +266,20 @@ export function NotificationLesson(props: LessonProps) {
     const managing = action === 'library' || typeof action === 'object'
     const prior = action === 'inspect' || managing ? undefined : (picked ?? page)
 
-    if (busy || (!managing && action !== 'inspect' && !prior)) {
+    if (busy || receiving.current || window.document.hidden || (!managing && action !== 'inspect' && !prior)) {
       return
     }
 
     const serial = ++runId.current.id
 
     function check() {
-      if (runId.current.id !== serial || !guest.isConnected || guest.closest('[inert]')) {
+      if (runId.current.id !== serial || window.document.hidden || !guest.isConnected || guest.closest('[inert]')) {
         throw Error(stale)
       }
     }
 
     setBusy(true)
-    setReceived(false)
+    setCanViewInbox(false)
     clearViews()
     setNotice('')
     setError('')
@@ -398,7 +373,7 @@ export function NotificationLesson(props: LessonProps) {
         <Button disabled={busy} onClick={() => void finish(false)} size="sm" variant="outline">
           结束接管
         </Button>
-        {received && inbox && (
+        {canViewInbox && inbox && (
           <Button disabled={busy} onClick={() => void finish(true)} size="sm">
             结束接管并查看评论
           </Button>

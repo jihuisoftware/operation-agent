@@ -24,6 +24,7 @@ import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
 import { type Edit, LessonLibrary, managementNotice } from './lesson-library'
 import { current } from './surface'
+import { expired, lessonDeadline, useLessonExpiry, useLessonWindow } from './use-lesson-window'
 
 interface Props {
   api: Api
@@ -346,7 +347,23 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const sequence = useRef({ id: 0 })
+
+  const sequence = useLessonWindow(guest, interrupted => {
+    setChoice(undefined)
+    setPreview(undefined)
+    setDiscovery(undefined)
+    setLibrary(undefined)
+    setNotice(filling.current ? uncertain : interrupted ? '页面已中断，请重新识别。' : '')
+    setPage(undefined)
+    setBusy(false)
+    setError('')
+  })
+
+  useLessonExpiry(page?.receipt.issued, () => {
+    setPreview(undefined)
+    setPage(undefined)
+    setNotice(expired)
+  })
 
   useEffect(() => {
     if (!discovery) {return}
@@ -379,36 +396,6 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
     return () => clearTimeout(timer)
   }, [choice])
-
-  useEffect(() => {
-    const lifecycle = sequence.current
-
-    function clear() {
-      lifecycle.id++
-      setChoice(undefined)
-      setPreview(undefined)
-      setDiscovery(undefined)
-      setLibrary(undefined)
-      setNotice(filling.current ? uncertain : '')
-      setPage(undefined)
-      setBusy(false)
-      setError('')
-    }
-
-    const types = ['did-start-navigation', 'did-navigate-in-page', 'render-process-gone']
-
-    for (const event of types) {
-      guest.addEventListener(event, clear)
-    }
-
-    return () => {
-      lifecycle.id++
-
-      for (const event of types) {
-        guest.removeEventListener(event, clear)
-      }
-    }
-  }, [guest])
 
   async function session(hold: boolean, check: () => void) {
     check()
@@ -446,6 +433,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     } else {
       const next = await previewDraft(context, action.option)
       context.check()
+      lessonDeadline(prior.receipt.issued)
       setPage(prior)
       setPreview({ ...next, training_version: prior.receipt.drafts?.find(draft => draft.option === action.option)?.training_version })
     }
@@ -494,6 +482,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
 
     const receipt = await api<Receipt>('/worker/draft-lesson', { ...payload, action })
     check()
+    lessonDeadline(receipt.issued)
     setPage({
       sample, generation, version, receipt, storesLimits: lease.draft_limits === 1,
       canLocate: lease.draft_locate === 1, canLookup: lease.draft_lookup === 1
@@ -543,7 +532,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     const managing = managesRules(action)
     const finding = typeof action === 'object' && 'discover' in action
 
-    if (busy || filling.current || (!managing && !finding && action !== 'inspect' && !page)) {
+    if (busy || filling.current || window.document.hidden || (!managing && !finding && action !== 'inspect' && !page)) {
       return
     }
 
@@ -559,6 +548,7 @@ export function DraftLesson({ api, guest, site, worker, home, acquire, release, 
     if (typeof action !== 'object' || !('locate' in action)) {setPage(undefined)}
 
     try {
+      if (!managing && !finding && action !== 'inspect' && page) { lessonDeadline(page.receipt.issued) }
       const href = guest.getURL()
       const origin = new URL(home).origin
 

@@ -5,7 +5,11 @@ import type { Api, Guest } from '../types'
 
 import { DraftLesson } from './draft-lesson'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
 
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const input = () => screen.getByRole('textbox', { name: '普通草稿标题' })
@@ -47,6 +51,8 @@ async function setup(supported = true) {
     }
 
     if (body.action === 'preview') {
+      await waiting
+
       return { origin: new URL(home).origin, account: actor, title: draft.title, body: '春日记', ticket: 'once' }
     }
 
@@ -122,6 +128,62 @@ it.each(['换号', '换页', '更换回执'])('查找过程中%s不展示旧结�
   if (mode !== '换页') {await screen.findByRole('alert')}
   expect(screen.queryByText('最近的茶稿')).toBeNull()
   expect(screen.queryByText('预览并核对填写')).toBeNull()
+})
+
+it.each(['hide', 'expire'])('草稿确认离开前台或到期后清除原文和填写许可，重新识别不自动填写 (%s)', async mode => {
+  const { calls } = await setup()
+  await click('核对本地草稿长度')
+  const open = await screen.findByRole('button', { name: '预览并核对填写' })
+
+  if (mode === 'expire') { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }) }
+  fireEvent.click(open)
+
+  if (mode === 'expire') {
+    await vi.waitFor(async () => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(screen.getByText('春日记')).toBeTruthy()
+    })
+  } else {
+    await screen.findByText('春日记')
+  }
+
+  fireEvent.click(screen.getByRole('checkbox'))
+
+  if (mode === 'expire') {
+    await act(async () => { await vi.advanceTimersByTimeAsync(91_000) })
+  } else {
+    const hidden = vi.spyOn(window.document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(window.document, new Event('visibilitychange'))
+    hidden.mockReturnValue(false)
+    fireEvent(window.document, new Event('visibilitychange'))
+  }
+
+  expect(screen.queryByText('春日记')).toBeNull()
+  expect(screen.queryByText('填写一次')).toBeNull()
+  expect(screen.queryByText('训练稿')).toBeNull()
+
+  if (mode === 'expire') { vi.useRealTimers() }
+  await click('接管并识别空白草稿页')
+  await screen.findByText(/字段已验证/)
+  expect(calls.map(c => c.action)).toEqual(['inspect', 'compare', 'preview', 'inspect'])
+})
+
+it('窗口短暂隐藏期间到达的预览回执不能重新展示正文', async () => {
+  const { calls, hold } = await setup()
+  await click('核对本地草稿长度')
+  const pending = hold()
+  await click('预览并核对填写')
+  await vi.waitFor(() => expect(calls.at(-1)?.action).toBe('preview'))
+  const hidden = vi.spyOn(window.document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(window.document, new Event('visibilitychange'))
+  hidden.mockReturnValue(false)
+  fireEvent(window.document, new Event('visibilitychange'))
+  await act(async () => {
+    pending.resolve()
+    await pending.promise
+  })
+  expect(screen.queryByText('春日记')).toBeNull()
+  expect(screen.queryByText('填写一次')).toBeNull()
 })
 
 it('旧后台仍可核对最近稿件，不显示扩展查找', async () => {

@@ -65,6 +65,7 @@ try {
   service = await lessonService(null, { origin }, { comments: true })
   const { site } = await service.send({ handshake: true })
   const calls = []
+  let lostReceipt = false
   const api = (draftLesson, body) => service.send({ draftLesson, body })
   const secrets=[]
   await panel.exposeFunction('inspect', async script => {
@@ -82,6 +83,15 @@ try {
     if (body?.action !== 'receive') assert.doesNotMatch(raw, /c-10|春茶|秋天/)
     calls.push(body?.action || route)
     return api(route, body).then(result=>{
+      if (body?.action === 'receive' && !lostReceipt) {
+        lostReceipt = true
+        throw Error('Simulated response loss after local commit')
+      }
+      if (body?.action === 'receipt') {
+        assert.equal(calls.at(-2), 'receive')
+        assert.ok(!('rows' in body))
+        assert.deepEqual(result, { added: 2, skipped: 0 })
+      }
       if (versions && route === '/worker/web-check') assert.equal(result.lesson_versions, 1)
       if (['library', 'restore_list'].includes(body?.action)) {
         assert.doesNotMatch(JSON.stringify([body, result]), /path_digest|demo-author|c-10|春茶|秋天|话题|draft\.invalid/)
@@ -186,6 +196,11 @@ try {
   await preview()
   await panel.evaluate(() => window.moved())
   await expect(panel.getByRole('dialog')).toHaveCount(0)
+  await preview()
+  await panel.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await expect(panel.getByRole('dialog')).toHaveCount(0)
+  await expect(panel.getByText('请介绍春茶 🍃')).toHaveCount(0)
+  assert.equal(received(), 0)
   assert.deepEqual(await api('inbox'), [])
   for (const count of [2, 0]) {
     await preview()
@@ -193,6 +208,8 @@ try {
     await expect(panel.getByRole('status')).toContainText('新增 ' + count + ' 条')
   }
   assert.equal(received(), 2)
+  assert.deepEqual(calls.filter(action => ['receive','receipt'].includes(action)), ['receive', 'receipt', 'receive'])
+  console.log('Recovered a committed import with one local count lookup. No automatic re-import.')
   if (channels) {
     assert.deepEqual(await guest.evaluate(() => [window.clicks, window.unselectedReads, scrollY]), [0, 0, 0])
     await scan()

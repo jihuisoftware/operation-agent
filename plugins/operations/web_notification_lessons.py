@@ -32,7 +32,7 @@ def _validate(body):
     action = body.get("action")
     if action in library.RULES.actions:
         return library.RULES.validate(body)
-    if action not in (*CHANGES, *FIELDS, "choices", "locate", "inspect", "prepare", "seal", "receive"):
+    if action not in (*CHANGES, *FIELDS, "choices", "locate", "inspect", "prepare", "seal", "receive", "receipt"):
         raise ValueError(INVALID)
     keys = web_lessons.FIELDS if action in ("inspect", "choices") else web_lessons.FIELDS | {"review", "issued"}
     if action == "seal":
@@ -70,11 +70,23 @@ def _rows(rows):
     return compact(rows)
 
 
+def _receipt_key(body, stamp):
+    # Bind the original seal to the live account and page without retaining
+    # a usable proof, comment identifiers, fingerprints or comment text.
+    if not web_lessons.fingerprint(body["review"]):
+        raise ValueError(STALE)
+    return _review(body, stamp, None, body["issued"], "received", body["review"])
+
+
 def _check(body, stamp, state, now):
     issued = body["issued"]
     if type(issued) is not int or not 0 <= now - issued < 90:
         raise ValueError(STALE)
     action = body["action"]
+    if action == "receipt":
+        if state.get("receipt", {}).get("key") != _receipt_key(body, stamp):
+            raise ValueError(STALE)
+        return
     step = {"seal": "prepare", "receive": "seal"}.get(action, "inspect")
     fingerprint = _rows(body["rows"]) if action == "receive" else None
     if body["review"] != _review(body, stamp, state, issued, step, fingerprint):
@@ -131,6 +143,9 @@ def _act(store, db, key, account, policy, body, stamp, now):
         return _view(body, [*stamp, None], state, None, now)
     if not web_lessons.matches(state, rule):
         raise ValueError("请先在当前网站完成两次独立验证")
+    if action == "receipt":
+        comment_access(store, db, policy, body["site"], account)
+        return {key: state["receipt"][key] for key in ("added", "skipped")}
     from .execution_pause import guard
     guard(store, web=True, db=db)
     name = comment_access(store, db, policy, body["site"], account)
@@ -138,6 +153,7 @@ def _act(store, db, key, account, policy, body, stamp, now):
         return site_comment_origin.handle(store,db,body)
     if action == "receive":
         result = _receive(store, db, body["site"], name, account, policy, body)
+        state["receipt"] = dict(key=_receipt_key(body, [*stamp, None]), **result)
         sections.save(db, key, rule, state, legacy)
         return result
     fingerprint = body.get("fingerprint")
@@ -155,7 +171,7 @@ def handle(store, body):
         from .message_storage import initialize
         initialize(store)
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action == "receipt" else "BEGIN IMMEDIATE")
         key, account, policy, stamp = web_lessons.scope_for(store, db, body, "reply")
         stamp.append(revision(db, "inbox_selection", "manual"))
         now = int(time.time())

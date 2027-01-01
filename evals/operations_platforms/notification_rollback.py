@@ -96,6 +96,7 @@ def resume(store, data):
     enforce([p["state"]["passes"] for p in (article, video)] == [2, 0], "回退丢失了栏目进度")
     result = call("receive", ARTICLE, prior=data["current"], rows=ROWS)
     enforce(result == {"added": 1, "skipped": 0}, "确认没有准确入库")
+    enforce(call("receipt", ARTICLE, prior=data["current"]) == result, "回退再升级后未能只读核对本批收件")
     check_inbox(store, 1)
 
 
@@ -112,6 +113,12 @@ def check_switch(store, data):
     a, b = call("choices", [ARTICLE, VIDEO])["choices"]
     enforce(all(s["legacy"] and s["state"].get("blocked") for s in (a, b)),
             "旧版重新示范后仍可沿用原分栏规则")
+    try:
+        call("receipt", ARTICLE, prior=data["current"])
+    except ValueError as exc:
+        enforce("变化" in str(exc) or "验证" in str(exc), "原分栏确认未因重新教学失效")
+    else:
+        raise RuntimeError("旧版重新教学后仍能读取冻结栏目的回执")
     current = call("adopt", ARTICLE, prior=a)
     enforce(current["state"]["passes"] == 0, "重新选择分栏后继承了旧权限")
     check_inbox(store, 1)

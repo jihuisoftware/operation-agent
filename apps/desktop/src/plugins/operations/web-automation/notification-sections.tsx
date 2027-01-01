@@ -3,6 +3,7 @@ import { Button } from '@hermes/plugin-sdk'
 import type { LibrarySession as Session } from './lesson-library'
 import { type CommentRows, inspectLists, type ListRule, type ListSample, markList } from './notification-list'
 import { channelName } from './notification-regions'
+import { lessonDeadline } from './use-lesson-window'
 
 export interface Review {
   review: string
@@ -44,6 +45,41 @@ export function proof({ review, issued }: Review) {
   return { review, issued }
 }
 
+interface Result {
+  added: number
+  skipped: number
+}
+
+function checkedCounts(result: Result, count: number) {
+  if (!Number.isSafeInteger(result?.added) || !Number.isSafeInteger(result?.skipped) ||
+    result.added < 0 || result.skipped < 0 || result.added + result.skipped !== count) {
+    throw Error(stale)
+  }
+
+  return result
+}
+
+export async function receiveOnce(session: Session & { canCheckReceipt: boolean }, request: object, seal: Review, rows: CommentRows) {
+  const { api, check } = session
+  const evidence = { ...request, ...proof(seal) }
+  expiry(seal)
+
+  try {
+    const result = await api<Result>(path, { ...evidence, action: 'receive', rows })
+
+    return checkedCounts(result, rows.length)
+  } catch {
+    // A local transaction may already have committed. Do not read or resend comments.
+    check()
+    expiry(seal)
+
+    if (!session.canCheckReceipt) { throw Error(stale) }
+    const receipt = await api<Result>(path, { ...evidence, action: 'receipt' })
+
+    return checkedCounts(receipt, rows.length)
+  }
+}
+
 export async function choices({ api, guest, binding, origin, check }: Session): Promise<Page[]> {
   const samples = await inspectLists(guest, origin, binding.site)
   check()
@@ -62,9 +98,11 @@ export async function choices({ api, guest, binding, origin, check }: Session): 
 
   check()
 
-  if (replies?.length !== samples.length || replies.some(row => !row?.review || !Number.isSafeInteger(row.issued))) {
+  if (replies?.length !== samples.length || replies.some(row => !row?.review || row.issued !== replies[0].issued)) {
     throw Error(stale)
   }
+
+  expiry(replies[0])
 
   return samples.map((sample, i) => ({
     version: binding.version,
@@ -75,13 +113,7 @@ export async function choices({ api, guest, binding, origin, check }: Session): 
 }
 
 export function expiry(receipt: Review) {
-  const expires = (receipt.issued + 90) * 1000
-
-  if (!Number.isSafeInteger(receipt.issued) || Date.now() >= expires) {
-    throw Error('确认已过期，请重新识别。')
-  }
-
-  return expires
+  return lessonDeadline(receipt.issued)
 }
 
 export async function revisit({ guest, binding, origin, check }: Session, page: Page) {

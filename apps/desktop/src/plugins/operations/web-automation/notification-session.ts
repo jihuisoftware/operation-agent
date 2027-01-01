@@ -37,6 +37,7 @@ export async function openSession(
     lesson_versions?: number
     notification_origin?: number
     notification_reply_check?: number
+    notification_receipt?: number
   }>('/worker/web-check', binding)
 
   check()
@@ -56,6 +57,7 @@ export async function openSession(
     binding: { ...binding, generation: lease.generation },
     check,
     canManage: lease.notification_library === 1,
+    canCheckReceipt: lease.notification_receipt === 1,
     canRestore: lease.lesson_versions === 1,
     refreshInbox: inbox?.received,
     canCheckReply: lease.notification_reply_check === 1,

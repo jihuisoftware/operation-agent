@@ -118,6 +118,29 @@ it('等待标出时换页，迟到的确认不会在新页面绘制、预览或�
   expect(screen.queryByText('标出当前栏目')).toBeNull()
 })
 
+it('窗口隐藏后即使立即返回，迟到的许可也不能读取正文或接收评论', async () => {
+  const { guest, attempts, pending, ready, issued } = mount()
+  pending.resolve({ ok: true })
+  fireEvent.click(await screen.findByRole('button', { name: '标出并选择视频 · 收到的评论' }))
+  fireEvent.click(await screen.findByRole('button', { name: '预览本页评论' }))
+  await vi.waitFor(() => expect(attempts).toEqual(['choices', 'locate', 'prepare']))
+  const before = vi.mocked(guest.executeJavaScript).mock.calls.length
+  const hidden = vi.spyOn(window.document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(window.document, new Event('visibilitychange'))
+  hidden.mockReturnValue(false)
+  fireEvent(window.document, new Event('visibilitychange'))
+  await act(async () => {
+    ready.resolve({ review: 'live', issued })
+    await ready.promise
+  })
+  expect(guest.executeJavaScript).toHaveBeenCalledTimes(before)
+  expect(attempts).toEqual(['choices', 'locate', 'prepare'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByText('接管并识别评论列表'))
+  await screen.findByRole('button', { name: '标出并选择视频 · 收到的评论' })
+  expect(attempts.at(-1)).toEqual('choices')
+})
+
 it('读取资格返回时预览已过期，不能请求浏览器返回正文', async () => {
   const { guest, attempts, pending, ready, issued } = mount()
   pending.resolve({ ok: true })

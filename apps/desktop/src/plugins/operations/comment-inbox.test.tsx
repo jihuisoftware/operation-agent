@@ -29,7 +29,7 @@ function switchTo(epoch: number) {
   $workspaces.set({ [ownerKey(owner)]: { selected, catalog } })
 }
 
-function setup(focus = false) {
+function setup(focus = false, response: 'ok' | 'legacy' | 'lost' | 'bad-count' = 'ok') {
   switchTo(10)
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
   const openManual = vi.fn()
@@ -65,14 +65,21 @@ function setup(focus = false) {
     }
 
     if (route.startsWith('/worker/web-check?')) {
-      return { generation: 3, notification_lesson: 1, notification_sections: 1 }
+      return { generation: 3, notification_lesson: 1, notification_sections: 1,
+        notification_receipt: response === 'legacy' ? undefined : 1 }
     }
 
     if (route.startsWith('/worker/notification-lesson?')) {
       if (body?.action === 'receive') {
         received = true
 
+        if (response !== 'ok') { throw Error('内部异常：想了解绿茶') }
+
         return { added: 1, skipped: 0 }
+      }
+
+      if (body?.action === 'receipt') {
+        return { added: response === 'bad-count' ? 8 : 1, skipped: 0 }
       }
 
       return { issued, review: 'checked', matches: true, state: { version: 1, passes: 2, rule: body?.rule } }
@@ -183,6 +190,28 @@ it('从消息进入本站教学，确认后刷新当前列表，结束接管后�
       '/interactions?tab=messages&platform=' + site + '&source=reply&business_id=tea&topic_id=green'
     )
   )
+})
+
+it.each(['legacy', 'lost', 'bad-count'] as const)('收件响应丢失后只核对本地计数，保留原主题查看入口 (%s)', async mode => {
+  const f = setup(false, mode)
+  f.desk()
+  await f.open()
+  fireEvent.click(await screen.findByText('接管并识别评论列表'))
+  fireEvent.click(await screen.findByText('预览本页评论'))
+  fireEvent.click(await screen.findByText('确认接收 1 条'))
+  const show = await screen.findByText('结束接管并查看评论')
+
+  const imports = f.rest.mock.calls.map(([, options]) => options?.body)
+    .filter(body => body?.action === 'receive' || body?.action === 'receipt')
+
+  expect(imports.map(body => body?.action)).toEqual(mode === 'legacy' ? ['receive'] : ['receive', 'receipt'])
+  expect(imports[1] ?? {}).not.toHaveProperty('rows')
+  expect(screen.queryByText(/想了解绿茶/)).toBeNull()
+  expect(screen.queryByText('确认接收 1 条')).toBeNull()
+  expect(screen.getByText(mode === 'lost' ? /新增 1 条/ : /接收结果未确认/)).toBeTruthy()
+  fireEvent.click(show)
+  await waitFor(() => expect(f.navigate).toHaveBeenCalledTimes(1))
+  expect(f.release).toHaveBeenCalledTimes(1)
 })
 
 it('切换业务再切回后丢弃旧的教学导航，不自动打开网页或接管', async () => {

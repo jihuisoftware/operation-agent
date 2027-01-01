@@ -109,7 +109,8 @@ def heartbeat(store, db, worker, takeover=None):
 
 def state(store, db, worker):
     if store.workspace:
-        current = account_state(db, scope_account(store, db))
+        # Read-only lesson checks use a snapshot. The query already excludes expired holds.
+        current = account_state(db, scope_account(store, db), cleanup=not db.in_transaction)
         return _view(current, worker)
     holds = legacy_holds(db)
     return {'held': bool(holds), 'owned': any(data['worker'] == worker for _, data in holds)}
