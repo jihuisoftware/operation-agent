@@ -50,4 +50,4 @@
 
 ## 本机验收
 
-`npm run test:writing-native --workspace apps/desktop` 构建隔离页面，以临时 Electron 用户目录和模拟 API 验证中文组合输入、格式、表格、失效引用移除、保存及离线恢复，并输出截图位置。不使用生产账号或后台。这里验证 Chromium 的 IME 组合事件。实际 macOS 输入法候选词选择仍建议由使用者体验确认。
+`npm run test:writing-native --workspace apps/desktop` 构建隔离页面，以临时 Electron 用户目录和模拟 API 验证中文组合输入、格式、表格、失效引用移除、首次暂存、回收站、断线恢复及多窗口接续，并输出截图位置。不使用生产账号或后台。这里验证 Chromium 的 IME 组合事件。实际 macOS 输入法候选词选择仍建议由使用者体验确认。

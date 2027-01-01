@@ -104,7 +104,16 @@ async function checkFirstInput(window) {
   const local = recent.getByRole('button').filter({ hasText: name })
   await expect(local).toContainText('本机暂存')
 
-  await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click()
+  // Drop all in-memory writers. The list now has to recover the unsaved
+  // first edit from the private journal without an API receipt or its URL.
+  await window.reload({ waitUntil: 'domcontentloaded' })
+  const content = window.locator('[data-tour="sidebar-nav-operations:content-nav"]')
+  const later = window.getByText('稍后再选择提供方', { exact: true })
+  await expect(async () => {
+    if (await later.isVisible()) await later.click({ timeout: 3000 })
+    await content.click({ trial: true, timeout: 750 })
+  }).toPass({ timeout: 60000 })
+  await content.click()
   await window.getByRole('navigation', { name: /^内容(?:作品)?分类$/ }).getByRole('button', { name: '草稿', exact: true }).click()
   const list = window.getByRole('region', { name: '最近草稿' })
   const row = list.getByText(name, { exact: true })
@@ -120,7 +129,7 @@ async function checkFirstInput(window) {
   await expect(window.getByText('已保存', { exact: true }).first()).toBeVisible()
   await expect(local).toHaveCount(1)
   await expect(local).not.toContainText('本机暂存')
-  console.log('first local input, removal, restore and explicit save verified')
+  console.log('first local input, renderer reload, removal, restore and explicit save verified')
 }
 
 export async function exercise(window, stage, root, firstInput) {
