@@ -121,6 +121,36 @@ def check_restore(directory, backup):
     enforce(result["paused"] and result["topics"] == 2 and result["pending"] == 0, "还原结果异常")
 
 
+def interrupt_restore(directory, backup):
+    from plugins.operations import portable
+
+    publish = portable.publish_exclusive
+
+    def interrupt(source, target):
+        result = publish(source, target)
+        if target.parent == directory.root / "assets":
+            os._exit(73)
+        return result
+
+    portable.publish_exclusive = interrupt
+    portable.restore(directory, backup)
+    raise RuntimeError("未在素材写入后中断")
+
+
+def check_retry(directory, backup, business):
+    before = directory.catalog()
+    enforce(not any(item["id"] == business for item in before["businesses"]), "中断后暴露了部分业务")
+    root = directory.root
+    files = set((root / "topics").glob("*.db"))
+    enforce(files and any((root / "assets").iterdir()), "未覆盖已写入主题及素材的中断")
+    check_restore(directory, backup)
+    with directory.connection() as db:
+        registered = {root / row[0] for row in db.execute("SELECT file FROM topics")}
+    current = set((root / "topics").glob("*.db"))
+    enforce(current <= registered and len(current - files) == 2, "重复恢复后存在多余或缺失的主题")
+    enforce(not list(root.glob(".operations-restore-*")), "仍有未清理的恢复暂存目录")
+
+
 def step(stage, root, source, data):
     enforce(root.name.startswith("ops-local-workspace-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
             "仅在隔离配置中演练")
@@ -137,8 +167,13 @@ def step(stage, root, source, data):
         business = first.scope["business_id"]
         second = directory.create("第二册", business=business)["topic_id"]
         data.update(business=business, topics=[seed(first, 0), seed(directory.store(business, second), 1)])
+    elif stage == "interrupt":
+        interrupt_restore(directory, backup)
     elif stage == "restore":
-        check_restore(directory, backup)
+        if data.get("interrupted"):
+            check_retry(directory, backup, data["business"])
+        else:
+            check_restore(directory, backup)
     for index, entry in enumerate(data["topics"]):
         store = directory.store(data["business"], entry["id"])
         if (stage, index) in (("upgrade", 0), ("rollback", 1)):
@@ -157,17 +192,22 @@ def run(args):
         root = Path(folder).resolve()
         env = isolated_profile(root)
         data = {}
-        for stage in ("seed", "upgrade", "rollback", "return", "restore"):
-            if stage == "restore":
+        final = ("interrupt", "restore") if args.interrupt_restore else ("restore",)
+        for stage in ("seed", "upgrade", "rollback", "return", *final):
+            if stage == final[0]:
                 fresh = root / "restored"
                 fresh.mkdir()
                 env = isolated_profile(fresh)
             old = stage in ("seed", "rollback")
             python, source, variables = interpreter(args.legacy_app if old else args.app, legacy if old else commit, env)
             result = subprocess.run([*python, "-B", str(Path(__file__).resolve()), "--stage", stage, str(source)],
-                                    input=json.dumps(data), env=variables, cwd=root, text=True, check=True,
+                                    input=json.dumps(data), env=variables, cwd=root, text=True, check=stage != "interrupt",
                                     stdout=subprocess.PIPE, timeout=90)
-            data = json.loads(result.stdout)
+            if stage == "interrupt":
+                enforce(result.returncode == 73, "未命中指定的本地导入中断点")
+                data["interrupted"] = True
+            else:
+                data = json.loads(result.stdout)
             print(stage, (legacy if old else commit)[:10], "ok", flush=True)
 
 
@@ -180,4 +220,5 @@ if __name__ == "__main__":
         parser.add_argument("--legacy-app", type=Path, required=True)
         parser.add_argument("--built-from", required=True)
         parser.add_argument("--legacy-from", default=BASE)
+        parser.add_argument("--interrupt-restore", action="store_true", help="在临时配置中断素材安装并重新恢复")
         run(parser.parse_args())

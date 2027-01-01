@@ -129,7 +129,7 @@ def verified_bytes(store, kind, identity, filename):
     return raw
 
 
-def publish_exclusive(temporary, dest):
+def publish_exclusive(temporary, dest, *, copy_opened=None):
     try:
         os.link(temporary, dest)
     except OSError as exc:
@@ -138,10 +138,37 @@ def publish_exclusive(temporary, dest):
         # FAT/exFAT do not support hard links. Never replace an existing external file.
         import shutil
 
-        with dest.open("xb") as target, temporary.open("rb") as source:
-            shutil.copyfileobj(source, target)
-            target.flush()
-            os.fsync(target.fileno())
+        created = None
+        try:
+            with temporary.open("rb") as source, dest.open("xb") as target:
+                created = os.fstat(target.fileno())
+                if copy_opened is not None:
+                    copy_opened(created)
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+                created = os.fstat(target.fileno())
+            return created
+        except BaseException:
+            # Never turn a failed exclusive open into permission to remove a
+            # preexisting file. A replacement during the copy also belongs to its owner.
+            if created is not None:
+                unlink_created(dest, created, partial=True)
+            raise
+
+
+def unlink_created(path, created, *, partial=False):
+    if path.parent.is_symlink():
+        return
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return
+    if not created.st_ino or not os.path.samestat(current, created):
+        return
+    if not partial and (current.st_size, current.st_mtime_ns) != (created.st_size, created.st_mtime_ns):
+        return
+    path.unlink(missing_ok=True)
 
 
 def put_file(root, relative, raw, digest):

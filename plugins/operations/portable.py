@@ -12,8 +12,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
 from . import portable_citations, portable_creative, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
-from . import portable_writing
-from .folder_files import publish_exclusive, verified_bytes
+from . import portable_files, portable_writing
+from .folder_files import publish_exclusive as publish_backup, unlink_created, verified_bytes
+from .portable_files import publish_exclusive
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
 from .web_draft_transfer import portable_guard
@@ -213,7 +214,7 @@ def export_business(directory, business, path):
             archive.writestr("manifest.sha256", hashlib.sha256(manifest).hexdigest())
         staged.chmod(0o600)
         verify(staged)
-        publish_exclusive(staged, path)
+        publish_backup(staged, path)
     return {"topics": len(ids), "files": len(files), "bytes": path.stat().st_size, "pending": pending_count(topics)}
 
 
@@ -370,13 +371,15 @@ def rebuild(topic, path):
 
 
 def restore(directory, path):
-    with ZipFile(path) as archive, TemporaryDirectory(dir=directory.root) as temp:
+    with ZipFile(path) as archive:
         data = inspect(archive)
         with directory.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             if db.execute(
                 "SELECT 1 FROM businesses WHERE id=?", (data["business"],)
             ).fetchone():
                 raise ValueError("业务已存在，请在新配置空间恢复")
+            portable_files.recover(directory, db, data["business"])
         free = available(directory.root)
         if (
             free is None
@@ -386,46 +389,37 @@ def restore(directory, path):
             + 32 * 1024 * 1024
         ):
             raise ValueError("无法确认有足够恢复空间")
-        staging = Path(temp)
-        for topic in data["topics"]:
-            rebuild(topic, staging / topic["id"])
-        for name in data["files"]:
-            folder = directory.root / Path(name).parent
-            if folder.is_symlink():
-                raise ValueError("素材目录不允许为链接")
-            folder.mkdir(exist_ok=True)
-            target = directory.root / name
-            if (
-                target.is_symlink()
-                or target.exists()
-                and hashlib.sha256(target.read_bytes()).hexdigest() != target.stem
-            ):
-                raise ValueError("已有素材与备份不匹配")
-            if not target.exists():
-                staged = staging / Path(name).name
-                staged.write_bytes(archive.read(name))
-                publish_exclusive(staged, target)
-        install(directory, data, staging)
+        with TemporaryDirectory(dir=directory.root, prefix=portable_files.prefix(data["business"])) as temp:
+            staging = Path(temp)
+            existing = portable_files.stage_media(directory.root, staging, archive, data["files"])
+            sources = {}
+            for topic in data["topics"]:
+                source = staging / (uuid.uuid4().hex + ".db")
+                rebuild(topic, source)
+                sources[topic["id"]] = source
+            install(directory, data, staging, sources, existing)
     return {"business": data["business"], "paused": True, "topics": len(data["topics"]),
             "pending": pending_count(data["topics"])}
 
 
-def install(directory, data, staging):
-    # On failure remove only files still linked to this restore's private staging files.
-    # A process kill can leave an unreferenced file, never an active partial directory.
-    with ExitStack() as rollback:
-        _install(directory, data, staging, rollback)
-        rollback.pop_all()
+def _rollback_file(db, target, info):
+    # A signal can arrive between a successful commit and disarming the stack.
+    if db.in_transaction:
+        unlink_created(target, info)
 
 
-def _unlink_staged(source, target):
-    if target.exists() and not target.is_symlink() and target.samefile(source):
-        target.unlink()
+def _publish(db, source, target, rollback):
+    # Register before linking: an interruption can arrive after link() succeeds
+    # but before publish_exclusive returns. A copied file has its own identity.
+    rollback.callback(_rollback_file, db, target, source.lstat())
+    copied = publish_exclusive(source, target)
+    if copied is not None:
+        rollback.callback(_rollback_file, db, target, copied)
 
 
-def _install(directory, data, staging, rollback):
+def install(directory, data, staging, sources, existing):
     business = data["business"]
-    with directory.connection() as db:
+    with directory.connection() as db, ExitStack() as rollback:
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM businesses WHERE id=?", (business,)).fetchone():
             raise ValueError("业务已存在，请在新配置空间恢复")
@@ -450,17 +444,20 @@ def _install(directory, data, staging, rollback):
         (directory.root / "topics").mkdir(exist_ok=True)
         if (directory.root / "topics").is_symlink():
             raise ValueError("主题目录无效")
+        portable_files.mark(staging)
         for topic in data["topics"]:
-            filename = "topics/" + uuid.uuid4().hex + ".db"
+            source = sources[topic["id"]]
+            filename = "topics/" + source.name
             db.execute(
                 "INSERT INTO topics VALUES (?,?,?,?,0)",
                 (topic["id"], business, topic["name"], filename),
             )
             portable_effects.install(db, business, topic)
-            source = staging / topic["id"]
-            target = directory.root / filename
-            publish_exclusive(source, target)
-            rollback.callback(_unlink_staged, source, target)
+            _publish(db, source, directory.root / filename, rollback)
+        for source, target in portable_files.pending_media(directory.root, staging, data["files"], existing):
+            _publish(db, source, target, rollback)
+        db.commit()
+        rollback.pop_all()
 
 
 def local_copy(store):
