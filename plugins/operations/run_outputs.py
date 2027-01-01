@@ -5,6 +5,8 @@ from decimal import Decimal
 import json
 import re
 
+from .topic_value import COUNTS as TOPIC_COUNTS
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_outputs(
     run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
@@ -22,31 +24,59 @@ FIELDS = {
 }
 
 
+def _topic_brief(db, run):
+    # Count only artifacts attributed to this run or explicitly reused without a new copy.
+    rows = db.execute("""
+        WITH selected(id) AS (
+            SELECT id FROM objects WHERE kind='brief' AND json_extract(data,'$.run_id')=?
+            UNION SELECT json_extract(data,'$.brief_id') FROM events WHERE kind IN ('topics_reused','topics_partial')
+            AND json_extract(data,'$.run_id')=? AND json_extract(data,'$.day')=?
+            AND json_extract(data,'$.brief_id')=json_extract(data,'$.reused_from')
+            AND json_type(data,'$.applied_signature')='text'
+        )
+        SELECT id,json_array_length(data,'$.result.organized_evidence') AS sources,
+               coalesce(json_array_length(data,'$.result.feedback_topics'),
+                        json_array_length(data,'$.result.topics')) AS ordinary,
+               CASE WHEN json_type(data,'$.result.creative_stamp')='text'
+                    AND json_type(data,'$.result.creative_topics')='array'
+                    THEN json_extract(data,'$.result.creative_topics') END AS cards,
+               json_extract(data,'$.result.input_signature') AS signature,
+               json_extract(data,'$.run_id') AS producer
+        FROM objects WHERE id IN selected AND kind='brief'
+        AND json_extract(data,'$.version')=? AND json_extract(data,'$.day')=?
+        LIMIT 2""", (run["id"], run["id"], run["day"], run["version"], run["day"])).fetchall()
+    return rows[0] if len(rows) == 1 and rows[0]["sources"] else None
+
+
 def _topics(db, run):
-    # Briefs may contain user material or model-supplied metadata. Count only
-    # validated entries. Reuse must have its own matching application event.
-    rows = db.execute(
-        """SELECT id,json_array_length(data,'$.result.organized_evidence') AS sources,
-        coalesce(json_array_length(data,'$.result.feedback_topics'),json_array_length(data,'$.result.topics'))
-        AS candidates,json_extract(data,'$.result.input_signature') AS signature
-        FROM objects WHERE kind='brief' AND json_extract(data,'$.run_id')=? AND json_extract(data,'$.version')=?
-        AND json_extract(data,'$.day')=? LIMIT 2""",
-        (run["id"], run["version"], run["day"]),
-    ).fetchall()
-    if len(rows) != 1 or not rows[0]["candidates"] or not rows[0]["sources"]:
+    from .topic_value import counts
+
+    row = _topic_brief(db, run)
+    if not row:
         return None
-    row = rows[0]
-    reused = db.execute(
-        """SELECT 1 FROM events WHERE kind IN ('topics_reused','topics_partial')
-                        AND json_extract(data,'$.run_id')=? AND json_extract(data,'$.brief_id')=?""",
-        (run["id"], row["id"]),
-    ).fetchone()
-    return dict(
-        candidates=row["candidates"],
-        sources=row["sources"],
-        reused=row["candidates"] if reused else 0,
-        signature=row["signature"],
-    )
+    events = db.execute("""
+        SELECT json_extract(data,'$.applied_signature'), json_extract(data,'$.input_signature')
+        FROM events WHERE kind IN ('topics_reused','topics_partial')
+        AND json_extract(data,'$.run_id')=? AND json_extract(data,'$.brief_id')=? LIMIT 2
+    """, (run["id"], row["id"])).fetchall()
+    signature = row["signature"]
+    if row["producer"] != run["id"]:
+        if not row["cards"] or len(events) != 1 or events[0][0] != signature:
+            return None
+        signature = events[0][1]
+    extra = {}
+    size = row["ordinary"]
+    if row["cards"]:
+        cards = json.loads(row["cards"])
+        try:
+            extra = counts(cards)
+        except (KeyError, TypeError, AttributeError):
+            # A malformed legacy artifact must not stop completion of the actual job.
+            return None
+        size = len(cards)
+    if not size:
+        return None
+    return dict(candidates=size, sources=row["sources"], reused=size if events else 0, signature=signature, **extra)
 
 
 def _score(review, key):
@@ -78,7 +108,7 @@ def _content(db, run, result):
     if (
         not isinstance(result.get("content_id"), str)
         or type(result.get("ready")) is not bool
-        or result.get("writing_state") not in ("generated", "reused", "resumed_outline")
+        or result.get("writing_state") not in ("generated", "reused", "resumed_outline", "local_brief")
     ):
         return None
     draft = db.execute(
@@ -87,6 +117,7 @@ def _content(db, run, result):
                        json_extract(data,'$.review_policy_revision') AS revision,
                        CASE WHEN json_type(data,'$.automatic_review')='object'
                             THEN json_extract(data,'$.automatic_review') END AS decision,
+                       json_extract(data,'$.selected_topic.creative_brief.route') AS route,
                        json_type(data,'$.ready') AS checked
                        FROM objects WHERE kind='content' AND id=? AND json_extract(data,'$.day')=?
                        AND json_extract(data,'$.version')=?""",
@@ -94,6 +125,8 @@ def _content(db, run, result):
     ).fetchone()
     reused = result["writing_state"] == "reused"
     if not draft or (not reused and draft["producer"] != run["id"]):
+        return None
+    if result["writing_state"] == "local_brief" and draft["route"] != "light":
         return None
     if draft["checked"] != ("true" if result["ready"] else "false"):
         return None
@@ -124,6 +157,8 @@ def capture(db, run, result):
     counts = {k: result.get(k) for k in FIELDS[stage]}
     if any(type(value) is not int or value < 0 for value in counts.values()):
         return
+    if stage == "topics" and "writable" in result:
+        counts.update({k: result[k] for k in TOPIC_COUNTS})
     if stage == "organize":
         for key in ("reused_segments", "reused_batches"):
             if type(result.get(key)) is int and result[key] >= 0:
@@ -154,6 +189,7 @@ class Outputs:
         self.revisions = set()
         self.scores = {}
         self.size = 0
+        self.classified = 0
         if stage not in FIELDS:
             return
         ids = [row["id"] for row in rows if row["state"] in ("completed", "needs_attention")]
@@ -163,10 +199,15 @@ class Outputs:
         ).fetchall()
         self.size = len(evidence)
         for entry in evidence:
-            self.counts.update(json.loads(entry["counts"]))
+            counts = json.loads(entry["counts"])
+            self.classified += int("writable" in counts)
+            self.counts.update(counts)
             if entry["input_signature"]:
                 self.signatures.append(entry["input_signature"])
             self.revisions.add(entry["review_basis"])
+        if self.classified and self.classified != self.size:
+            for key in TOPIC_COUNTS:
+                self.counts.pop(key, None)
         if self.size and self.size == self.expected and stage == "content":
             for kind in ("text", "visual"):
                 values = [entry[kind + "_score"] for entry in evidence]
@@ -205,11 +246,19 @@ def _content_checks(previous, current):
         yield "quality_lower"
 
 
+def _comparable(previous, current):
+    samples = (previous, current)
+    if any(not s.size or s.size != s.expected for s in samples):
+        return False
+    # Historical receipts did not distinguish a writable card from a held one.
+    return not any(s.classified for s in samples) or all(s.classified == s.size for s in samples)
+
+
 def flags(previous, current):
     stage = current.stage
     if stage not in FIELDS:
         return
-    if any(not s.size or s.size != s.expected for s in (previous, current)):
+    if not _comparable(previous, current):
         yield "output_unknown"
         return
 
@@ -229,6 +278,6 @@ def flags(previous, current):
         yield "reuse_changed"
     if any(
         difference(k) < 0
-        for k in ("new", "succeeded", "added", "organized", "usable", "candidates", "generated")
+        for k in ("new", "succeeded", "added", "organized", "usable", "candidates", "generated", "writable")
     ) or any(difference(k) > 0 for k in ("failed", "pending", "format_incomplete")):
         yield "output_lower"

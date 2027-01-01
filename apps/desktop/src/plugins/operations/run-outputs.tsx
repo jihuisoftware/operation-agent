@@ -1,5 +1,16 @@
 import type { RunOutput } from './run-receipt-types'
 
+const creativeTopics = {
+  sources: '选题依据',
+  candidates: '候选合计',
+  reused: '复用候选',
+  writable: '可自动写',
+  manual_only: '仅手动选用',
+  needs_material: '待补素材',
+  needs_judgment: '待本人判断',
+  skipped: '本轮跳过'
+}
+
 const indicators: Record<string, Record<string, string>> = {
   research: {
     attempted: '读取尝试',
@@ -30,7 +41,9 @@ const indicators: Record<string, Record<string, string>> = {
 }
 
 export function outputRows(stage: string, output?: RunOutput | null) {
-  const rows = Object.entries(indicators[stage] ?? {}).map(([key, label]) => [
+  const metrics = stage === 'topics' && output?.counts.writable !== undefined ? creativeTopics : indicators[stage]
+
+  const rows = Object.entries(metrics ?? {}).map(([key, label]) => [
     label,
     output?.counts[key]?.toLocaleString() ?? '未留存'
   ])
@@ -65,6 +78,9 @@ export function RunOutputs({ stage, output }: { stage: string; output?: RunOutpu
         </p>
       )}
       {stage === 'organize' && <p>整理范围包含历史资料，已整理和相关资料按该次执行结束时统计。</p>}
+      {stage === 'topics' && output.counts.writable !== undefined && <p>
+        按当次选题判断记录。候选合计包含暂缓或跳过的题，复用数量不另计。后续手选不会改写此处记录。
+      </p>}
     </section>
   )
 }

@@ -32,7 +32,7 @@ def after_production(store, result):
         return result
     draft = manuscript(store, result['content_id'])
     if (draft.get("selected_topic") or {}).get("creative_brief"):
-        return result
+        return {**result, "requires_human_review": True}
     settings = get(store)
     if store.policy()[1].get('manual_confirmation') or settings['mode'] == 'manual' or draft.get('review_policy_revision') != settings['revision'] or draft.get('manual'):
         return result

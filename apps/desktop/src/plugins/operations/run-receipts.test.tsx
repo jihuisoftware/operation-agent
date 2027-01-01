@@ -202,3 +202,17 @@ it('决策依据变化后显示停止原因和已发生的请求次数', async (
   expect(rounds.getByText(/核对来源原文 · 调用 1 次，未完成 1 次/)).toBeTruthy()
   expect(rounds.getByText(/文字调用 1 次/)).toBeTruthy()
 })
+
+it('创作卡全部暂缓时显示实际可写零题，不把候选总数当作有效产出', async () => {
+  const counts = { sources: 3, candidates: 5, reused: 5, writable: 0, manual_only: 1, needs_material: 2, needs_judgment: 1, skipped: 1 }
+  const output = { observations: 1, expected: 1, counts, scores: {} }
+  render(view(async () => ({ ...report, run: { ...selected, output } })).ui)
+  fireEvent.click(await screen.findByRole('button', { name: '核对执行与消耗' }))
+  const section = within(await screen.findByRole('region', { name: '本次产出' }))
+  expect(section.getByText('候选合计').nextElementSibling?.textContent).toBe('5')
+  expect(section.getByText('可自动写').nextElementSibling?.textContent).toBe('0')
+  expect(section.getByText('待补素材').nextElementSibling?.textContent).toBe('2')
+  expect(section.getByText('本轮跳过').nextElementSibling?.textContent).toBe('1')
+  expect(section.queryByText('有效候选')).toBeNull()
+  expect(section.getByText(/后续手选不会改写/)).toBeTruthy()
+})

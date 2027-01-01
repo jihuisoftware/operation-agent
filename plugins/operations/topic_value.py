@@ -128,14 +128,22 @@ def duplicate(card, reason):
     return finalize(dict(card, sharing=sharing))
 
 
-def summary(rows):
-    states = []
+COUNTS = {"writable": READY, "manual_only": "仅手动", "needs_material": MISSING, "needs_judgment": ASK, "skipped": SKIP}
+
+
+def counts(rows):
+    result = dict.fromkeys(COUNTS, 0)
+    keys = {label: key for key, label in COUNTS.items()}
     for row in rows:
         card = row["creative_brief"]
         state = MISSING if card["missing"] else (card.get("sharing") or {}).get("state", ASK)
-        states.append("仅手动" if state == READY and row.get("manual_only") else state)
-    return "、".join(f"{state} {states.count(state)} 题" for state in (READY, "仅手动", MISSING, ASK, SKIP)
-                    if state in states or state == READY)
+        key = "manual_only" if state == READY and row.get("manual_only") else keys.get(state, "needs_judgment")
+        result[key] += 1
+    return result
+
+
+def summary(rows):
+    return "、".join(f"{COUNTS[key]} {value} 题" for key, value in counts(rows).items() if value or key == "writable")
 
 
 def direction(card):

@@ -164,3 +164,22 @@ def test_manual_recovery_still_checks_latest_evidence_and_keeps_badges_out_of_th
     with pytest.raises(ValueError, match="资料|依据"):
         lock(plan, menu, rows[0]["title"], observation="同样一条观察", confirmed=True)
     assert topics.catalog(store)["selected"]["id"] == selected["id"]
+
+def test_same_number_of_topics_does_not_hide_a_fall_in_writable_ideas(plan):
+    from plugins.operations import run_receipts
+    from plugins.operations.run_comparison import compare
+
+    store, _, day, rows, _ = plan
+    runs = []
+    for index, decision in enumerate(("可写", "待本人判断")):
+        rows[:] = [idea("怎么判断进食量", decision)]
+        run_id = store.start_run(day, "topics", f"manual:round{index}", store.policy()[0])
+        run(plan, force=True)
+        store.finish_run(run_id, "completed")
+        runs.append(run_id)
+
+    initial, held = [run_receipts.read(store, key)["run"]["output"]["counts"] for key in runs]
+    assert initial["candidates"] == held["candidates"] == 1
+    assert initial["writable"] == 1 and held["writable"] == 0 and held["needs_judgment"] == 1
+    flags = compare(store, runs[-1], runs[0])["change"]["flags"]
+    assert flags.count("output_lower") == 1 and "output_unknown" not in flags

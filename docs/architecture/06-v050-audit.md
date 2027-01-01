@@ -54,7 +54,7 @@ flowchart TD
 | 0.4.8 创作约束，已做本机回归 | [创作卡试写](../../plugins/operations/training/creative.py)区分写法与事实，核对本人素材、同题重写及送审。[富文本与人工审核](../../tests/plugins/test_operations_creative_release.py)检查原稿、另存副本、直接编辑、来源更新、分发及纠错 | [回退与重放](../../evals/operations_platforms/creative_training_rollback.py)后复核授权及防重。[原十题](../../tests/evals/test_operations_creation_regression.py)逐题验证正反例。[范文写稿与中断恢复](../../evals/operations_platforms/creative_recovery_rollback.py)使用新旧插件交替回读，检查注入的故障之后不重复写稿。保留真实新题盲评待验 |
 | 0.4.9 选题与创作预览，已做本机回归 | [二期方案](../operations-creative-writing-pilot-v2.md)首批已接入[四种选题判断与表达形式](../../plugins/operations/topic_value.py)，可在桌面核对、保留或恢复。已用合成样本验证自动跳过与跨版本回读。[标题对照和局部修改](../../plugins/operations/creative_preview.py)已做本机回归，内部作品名独立保留，无标题仅预览 | [多图送审](../../plugins/operations/training/images.py)已做本机调序及逐图复核。[暂不发与恢复](../../plugins/operations/creative_decisions.py)已验跨账号隔离和回退。另验 12 个新候选、6 组同图同文双预览。未验证平台无标题发布 |
 | 0.4.10 采用与反馈，进行中 | [改稿与采用依据](../../plugins/operations/writing_outcomes.py)按作品核对人工改动、人工审核和已核实发布的选题反馈。暂不发只计数量，可暂停或恢复单篇参考 | [二期评审](../../evals/operations_creation/pilot-v2.md)已验证独立批次、输入冻结、失败计入分母与离线导出，仍缺本人标注、授权照片和同条件实测回执。已有稿件和授权保持原样 |
-| 0.4.11 业务闭环，待验 | 采集、选题、创作、配图、审核、排期、发布、核验、反馈及专用 Agent 协作 | 多平台收件、逐条批准回复与分发、网页探索教学及失效恢复。学习不授权，敏感或身份不明即停，提交不明仅核对 |
+| 0.4.11 业务闭环，进行中 | [采集至选题反馈](../../tests/plugins/test_operations_agent_journey.py)已在隔离库串联专用 Agent、授权实拍、人工审核与排期、一次写入许可和两次只读核对。模型和网页传输使用本地响应，真实账号仍待授权验证 | 多平台收件、逐条批准回复与分发、网页探索教学及失效恢复。学习不授权，敏感或身份不明即停，提交不明仅核对 |
 | 0.4.12 运行恢复，待验 | 检查轮询、并发和数据库锁，保留接管与处置记录 | 跨天多主题故障恢复，重复提交和未授权外部动作均为零 |
 | 0.5.0 交付，未验 | [存储升级](../../plugins/operations/storage_schema.py)、[业务迁移](../../plugins/operations/portable.py)和[打包](../desktop-development.md)均有既有入口 | 端到端回归、干净提交桌面构建、Mac 轻量包、使用与开发交接，核对新旧包回读和独立恢复。候选版本单独运行 168 小时，外部条件另列 |
 

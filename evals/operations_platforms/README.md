@@ -190,6 +190,21 @@ scripts/run_tests.sh tests/plugins/test_operations_organization_batches.py
 
 ## 执行回执与批次对照的跨版本回读
 
+### 采集、选题、创作和发布核验
+
+从仓库根目录运行[专用 Agent 闭环回归](../../tests/plugins/test_operations_agent_journey.py)和[四进程演练](creative_receipts_rollback.py)。演练需要本地提交 `923d642f52` 和项目测试环境。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_agent_journey.py tests/plugins/test_operations_run_outputs.py tests/plugins/test_operations_topic_value.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/creative_receipts_rollback.py
+```
+
+回归使用临时业务、真实会话和本地模型传输。采集工具取回合成资料，整理与选题按原来源编号衔接。确认实拍后生成短帖。人工审核前不能发布，排期到期后只给一份写入许可。网页回执先报告已提交，重开后第一次只读核对未确认图片，不得进入已核实反馈。第二次核对一致才可记录指标。重复保存同一读数不能重复入库，下一轮选题可参考本人确认的方向，原手选题保持不变。未实际发布或使用真实账号。
+
+四进程演练先使用旧插件保存创作卡候选，再由新版复用、核对数量并手选。回退和重新升级时检查原统计及选题不变，旧版缺失的回执不补写。
+
+### 原批次统计回退
+
 准备项目测试环境后，在已激活的仓库根目录运行
 
 ```sh

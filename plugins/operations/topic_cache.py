@@ -54,6 +54,9 @@ def reuse(store, row, day, signature):
         from .topic_value import summary
         current = catalog(store, day=day)
         if current["brief_id"] == row["id"] and current["candidates"]:
+            # This path intentionally keeps the original brief ID and its user's selection.
+            store.event("topics_reused", dict(day=day, brief_id=row["id"], reused_from=row["id"],
+                        applied_signature=row["result"]["input_signature"], input_signature=signature))
             return "复用当前选题，" + summary(current["candidates"]) + "。未调用模型。"
     sources = [source for source in store.objects('source') if source['id'] in row['source_ids']]
     result = {**row['result'], 'reused_from': row['id'], 'input_signature': signature}
