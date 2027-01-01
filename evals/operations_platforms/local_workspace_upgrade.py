@@ -191,6 +191,34 @@ def check_library(directory, data):
         enforce(prior.get("revoked") and prior.get("consent_revision") == expected["revision"], "旧副本覆盖撤回记录")
 
 
+def archive_library(directory, data, path):
+    from plugins.operations import portable, service
+
+    owner, peer = data["topics"]
+    key = owner["images"][0]
+    stale = directory.store(data["business"], peer["id"])
+    store = directory.store(data["business"], owner["id"])
+    service.revoke_asset(store, key)
+    image = next(row for row in store.objects("asset") if row["id"] == key)
+    enforce(image.get("revoked") and not any(row.get("revoked") for row in stale.objects("asset")),
+            "旧版未产生一新一旧两份记录")
+    portable.export_business(directory, data["business"], path)
+    data.update(withdrawn=key, revision=image.get("consent_revision"))
+
+
+def restore_library(directory, data, path):
+    from plugins.operations import portable
+
+    result = portable.restore(directory, path)
+    enforce(result["paused"] and not result["pending"], "旧备份恢复状态异常")
+    for index in (1, 0):
+        entry = data["topics"][index]
+        store = directory.store(data["business"], entry["id"])
+        verify(store, entry, index, "restore")
+        image = next(row for row in store.objects("asset") if row["id"] == data["withdrawn"])
+        enforce(image.get("revoked") and image.get("consent_revision") == data["revision"], "旧备份撤回记录丢失")
+
+
 def step(stage, root, source, data):
     enforce(root.name.startswith("ops-local-workspace-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
             "仅在隔离配置中演练")
@@ -202,11 +230,18 @@ def step(stage, root, source, data):
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(root), "工作区超出临时目录")
     backup = root / "notebooks.zip"
-    if stage == "seed":
+    legacy = root / "legacy-library.zip"
+    if stage == "legacy-import":
+        restore_library(directory, data, legacy)
+        return data
+    if stage in ("seed", "legacy-export"):
         first = directory.store()
         business = first.scope["business_id"]
         second = directory.create("第二册", business=business)["topic_id"]
         data.update(business=business, topics=[seed(first, 0), seed(directory.store(business, second), 1)])
+        if stage == "legacy-export":
+            archive_library(directory, data, legacy)
+            return data
     elif stage == "interrupt":
         interrupt_restore(directory, backup)
     elif stage == "restore":
@@ -238,12 +273,15 @@ def run(args):
         env = isolated_profile(root)
         data = {"shared_assets": args.shared_assets}
         final = ("interrupt", "restore") if args.interrupt_restore else ("restore",)
-        for stage in ("seed", "upgrade", "rollback", "return", *final):
-            if stage == final[0]:
-                fresh = root / "restored"
+        archives = ("legacy-export", "legacy-import") if args.shared_assets else ()
+        for stage in ("seed", "upgrade", "rollback", "return", *final, *archives):
+            if stage == "legacy-export":
+                data = {}
+            if stage == final[0] or stage in archives:
+                fresh = root / stage
                 fresh.mkdir()
                 env = isolated_profile(fresh)
-            old = stage in ("seed", "rollback")
+            old = stage in ("seed", "rollback", "legacy-export")
             python, source, variables = interpreter(args.legacy_app if old else args.app, legacy if old else commit, env)
             result = subprocess.run([*python, "-B", str(Path(__file__).resolve()), "--stage", stage, str(source)],
                                     input=json.dumps(data), env=variables, cwd=root, text=True, check=stage != "interrupt",
