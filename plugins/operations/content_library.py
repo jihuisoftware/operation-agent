@@ -30,7 +30,10 @@ def summaries(rows):
         value = dict(row)
         value.pop('cursor', None)
         if 'manuscript_json' in value:
-            value['content_revision'] = fingerprint(json.loads(value.pop('manuscript_json')))
+            manuscript = json.loads(value.pop('manuscript_json'))
+            value['content_revision'] = fingerprint(manuscript)
+            if manuscript.get("work_name"):
+                value["work_name"] = manuscript["work_name"]
         value['asset_ids'] = json.loads(value.pop('assets') or '[]')
         value['release'] = json.loads(value.pop('release_json') or 'null')
         value['automatic_review'] = json.loads(value.pop('automatic_review_json', None) or 'null')
@@ -196,6 +199,10 @@ def detail(store, identity, *, publication=False):
         if card := (content.get("selected_topic") or {}).get("creative_brief"):
             from .creative_cards import visible_record
             visible_record(store, db, policy, content, card)
+            if not publication:
+                from .creative_preview import describe
+                if preview := describe(db, content):
+                    options["creative_preview"] = preview
         if publication:
             from .publication_measurements import entry_key
             if key := entry_key(store, db, action, version):

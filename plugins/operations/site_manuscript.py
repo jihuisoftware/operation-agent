@@ -90,6 +90,8 @@ def edition(store, db, identity, version, policy):
     if not row:
         raise ValueError("请先打开当前主题的原稿")
     content = {**json.loads(row[0]), "id": identity}
+    from .creative_preview import require_title
+    require_title(content)
     if (
         content.get("debug_id")
         or content.get("kanban_target")

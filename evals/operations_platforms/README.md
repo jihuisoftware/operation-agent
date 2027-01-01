@@ -458,6 +458,15 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 公开标题与局部修改
+
+使用项目测试环境和本地提交 `aab061ae01`。[四进程演练](creative_preview_rollback.py)用旧插件产生待审稿，新版只修改公开标题，回退后旧版能读到公开标题但拒绝新的编辑请求。再升级后从修改记录撤回，核对正文、图片、引用、原卡和历史。全程使用临时业务、合成图片与本地响应，禁止产生发布动作或许可。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_creative_preview.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/creative_preview_rollback.py
+```
+
 ### 分享判断与手动恢复
 
 使用项目测试环境和本地提交 `638a731a44`。[六进程演练](topic_value_rollback.py)先生成旧版候选，升级后核对未判断的卡片只供人工选择。回退旧版检查不能自动选用高分存疑或跳过的题目。再次升级恢复指定题目，新旧插件分别确认用户选择未变，未新增稿件、排期或写入许可。

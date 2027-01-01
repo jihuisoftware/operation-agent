@@ -5,6 +5,7 @@ import { AssetImage } from './asset-image'
 import { ContentReview } from './content-review'
 import { versionRequest } from './content-version-actions'
 import { CreativeRecord } from './creative-card'
+import { CreativePreview, type PreviewOptions } from './creative-preview'
 import { ImageStudio } from './image-studio'
 import { ActionManager } from './management'
 import { PublicationMeasurements } from './publication-measurements'
@@ -14,31 +15,47 @@ import type { RecordRow } from './types'
 import { WritingFeedback } from './writing-references'
 import { openWriter, scopedWritingLink } from './writing/navigation'
 
-interface Detail { content: RecordRow; sources: RecordRow[]; assets: RecordRow[]; action?: RecordRow; measurement_key?: string; training_application?: TrainingApplication }
+interface Detail {
+  content: RecordRow
+  sources: RecordRow[]
+  assets: RecordRow[]
+  action?: RecordRow
+  measurement_key?: string
+  training_application?: TrainingApplication
+  creative_preview?: PreviewOptions
+}
 
-export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
-  const [data, setData] = useState<Detail | null>(null)
+function useDetail(ctx: PluginContext, identity: string, publication: boolean, refresh: () => Promise<unknown>, snapshotKey?: string) {
+  const [loaded, setData] = useState<{ ctx: PluginContext; identity: string; publication: boolean; detail: Detail }>()
+  const data = loaded?.ctx === ctx && loaded.identity === identity && loaded.publication === publication ? loaded.detail : null
   const [error, setError] = useState('')
-  const [visualOpen, setVisualOpen] = useState(false)
-  const [newVersion, setNewVersion] = useState('')
   const [revision, setRevision] = useState(0)
   const changed = useCallback(async () => { setRevision(value => value + 1); await refresh() }, [refresh])
   useEffect(() => {
     let disposed = false
     void ctx.rest<Detail>(publication ? `/content/publications/${encodeURIComponent(identity)}` : `/content/${encodeURIComponent(identity)}/details`)
-      .then(value => { if (!disposed) { setData(value); setError('') } })
-      .catch(reason => { if (!disposed) { setError(String(reason)) } })
+      .then(detail => { if (!disposed) { setData({ ctx, identity, publication, detail }); setError('') } })
+      .catch(reason => { if (!disposed) { setData(undefined); setError(String(reason)) } })
 
     return () => { disposed = true }
   }, [ctx, identity, publication, revision, snapshotKey])
 
-  const cited = data?.sources.filter(source => (data.content.source_ids as string[] || []).includes(source.id)) ?? []
+  return { data, changed, error, setError }
+}
+
+export function ContentPreview({ ctx, identity, publication, refresh, snapshotKey, embedded = false, showApprove = true, publicationQueueLabel }: { ctx: PluginContext; identity: string; publication: boolean; snapshotKey?: string; embedded?: boolean; showApprove?: boolean; publicationQueueLabel?: string; refresh: () => Promise<unknown> }) {
+  const { data, changed, error, setError } = useDetail(ctx, identity, publication, refresh, snapshotKey)
+  const [visualOpen, setVisualOpen] = useState(false)
+  const [newVersion, setNewVersion] = useState('')
 
   return <div className="space-y-4">
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>正在读取完整稿件…</p>}
     {data && <>
       <ArticleByline row={data.content} />
+      {data.creative_preview && !publication && <CreativePreview changed={changed} ctx={ctx}
+        key={JSON.stringify([identity, data.content.content_revision, data.content.policy_version, data.content.release, data.content.asset_consent])}
+        options={data.creative_preview} row={data.content} />}
       {publication && <SiteDistribution ctx={ctx} identity={data.content.id} />}
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{String(data.content.body || '')}</p>
       <div className="grid gap-3 sm:grid-cols-2">{((data.content.asset_ids || []) as string[]).map(id => <AssetImage ctx={ctx} id={id} key={id} />)}</div>
@@ -57,15 +74,14 @@ export function ContentPreview({ ctx, identity, publication, refresh, snapshotKe
       {publication && data.measurement_key && data.content.publication_action_id === identity &&
         <PublicationMeasurements binding={data.measurement_key} ctx={ctx} identity={identity} key={data.measurement_key} />}
       {!embedded && data.content.id && <Button onClick={() => openWriter(data.content.id)} variant="outline">编辑内容</Button>}
-      {cited.length > 0 && <details><summary className="cursor-pointer">引用来源</summary>
-        {cited.map(row => <p className="break-all text-sm" key={row.id}>{String(row.title || row.id)}{row.url ? ' · ' + row.url : ''}</p>)}
-      </details>}
+      <Citations data={data} />
     </>}
   </div>
 }
 
 function WritingRecords({ ctx, data }: { ctx: PluginContext; data: Detail }) {
   const { content, training_application: report } = data
+
   return <>
     <CreativeRecord ctx={ctx} excluded={report?.excluded} previous={content.creative_previous}
       quality={content.quality} release={content.release} topic={content.selected_topic}
@@ -127,4 +143,14 @@ function ManuscriptTime({ row }: { row: RecordRow }) {
   }
 
   return <>依据日期：{String(row.day || '未记录')}</>
+}
+
+function Citations({ data }: { data: Detail }) {
+  const cited = data.sources.filter(source => (data.content.source_ids as string[] || []).includes(source.id))
+
+  if (!cited.length) { return null }
+
+  return <details><summary className="cursor-pointer">引用来源</summary>
+    {cited.map(row => <p className="break-all text-sm" key={row.id}>{String(row.title || row.id)}{row.url ? ' · ' + row.url : ''}</p>)}
+  </details>
 }

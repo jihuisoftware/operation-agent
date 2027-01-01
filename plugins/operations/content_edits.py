@@ -22,6 +22,8 @@ def write(db, identity, current, value, *, feedback_version=None):
     if active:
         raise ValueError('这篇内容正在发布，请等待当前执行结束后再编辑')
     revision = current.get('edit_revision', 0) + 1
+    from .creative_preview import inherit
+    inherit(current, value)
     release = load(db, identity)
     stamp = now_iso()
     from .draft_feedback import check_replacement

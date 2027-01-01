@@ -4,7 +4,7 @@ import json
 import re
 
 from .content_release import fingerprint, manuscript, validate, load
-from . import publication_sources
+from . import creative_preview, publication_sources
 from .policy import local_day, now_iso
 from .store import encoded
 
@@ -62,7 +62,7 @@ def create(store, identity, body):
     request = body.get('request_id')
     if not isinstance(request, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}', request):
         raise ValueError('保存请求标识无效')
-    allowed = {*EDITABLE, 'editor_document', 'designer_job_id', 'request_id', 'version', 'content_revision',
+    allowed = {*EDITABLE, 'editor_document', 'designer_job_id', 'preview_edit', 'request_id', 'version', 'content_revision',
                'cancel_original_schedule', 'expected_release_revision', 'feedback_version'}
     if set(body) - allowed:
         raise ValueError('依据与版本关联由服务端继承，不能由请求修改')
@@ -78,10 +78,7 @@ def create(store, identity, body):
     parent = manuscript(store, identity)
     if body.get('version') != version or body.get('content_revision') != fingerprint(parent):
         raise ValueError('原稿或规则已变化，请刷新后编辑')
-    from .draft_feedback import check_text_edit
-    with store.connection() as db:
-        check_text_edit(db, identity, parent, body, body.get("feedback_version"))
-    value = edited_manuscript(store, parent, body, policy, version)
+    value, revisions = _prepare_edit(store, parent, body, policy, version)
     signatures = validate(store, value, require_assets=False)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -98,6 +95,8 @@ def create(store, identity, body):
         release = load(db, identity)
         if body.get('expected_release_revision') is not None and (release or {}).get('revision', 0) != body['expected_release_revision']:
             raise ValueError('原排期已变化，请刷新后编辑')
+        if revisions is not None:
+            creative_preview.confirm(store, db, parent, policy, body, value, revisions, release)
         if body.get('designer_job_id'):
             from .designer_apply import verified
             from .designer_jobs import read
@@ -122,6 +121,25 @@ def create(store, identity, body):
     if pending:
         flush(store, 'content', identity)
     return result
+
+
+def _prepare_edit(store, parent, body, policy, version):
+    from .draft_feedback import check_text_edit
+
+    changes, revisions = body, None
+    with store.connection() as db:
+        db.execute("BEGIN")
+        if "preview_edit" in body:
+            changes, revisions = creative_preview.prepare(store, db, parent, policy, body)
+        check_text_edit(db, parent["id"], parent, changes, body.get("feedback_version"))
+    if revisions is None:
+        return edited_manuscript(store, parent, body, policy, version), None
+    value = proposed(store, parent, changes, policy, version, design_cover=False)
+    if "asset_ids" not in changes:
+        for key in ("cover_origin", "designer_applied_title", "designer_background_job", "visual_required", "visual_set_id"):
+            if key in parent:
+                value[key] = parent[key]
+    return value, revisions
 
 
 def edited_manuscript(store, parent, body, policy, version):

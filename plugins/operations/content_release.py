@@ -13,7 +13,8 @@ def fingerprint(content):
     value = {key: content.get(key) for key in keys}
     if card := (content.get("selected_topic") or {}).get("creative_brief"):
         value["creative_revision"] = card["revision"]
-    value.update({key: content[key] for key in ('editor_document', 'editor_document_version', 'authorship', 'edit_revision') if key in content})
+    value.update({key: content[key] for key in ('editor_document', 'editor_document_version', 'authorship', 'edit_revision',
+                                                'public_title_mode') if key in content})
     return hashlib.sha256(encoded(value).encode()).hexdigest()
 
 
@@ -31,6 +32,8 @@ def manuscript(store, identity):
 
 
 def validate(store, content, *, require_assets=True):
+    from .creative_preview import require_title
+    require_title(content)
     from .content import validate_content
     from .publication_snapshot import asset_bytes
     from .policy import stored_policy
@@ -56,11 +59,17 @@ def account(store, policy):
     return identity, scope
 
 
-def review(store, identity, body, *, automatic=None, preview_at=None, from_card=False):
+def _check_review_request(body):
+    if {"public_title_mode", "work_name", "title", "preview_edit"}.intersection(body):
+        raise ValueError("审核只使用已保存的公开标题，无标题仅供预览")
     if 'publish_at' in body:
         raise ValueError('稿件改为按账号自动排期，请刷新后重新审核')
     if type(body.get('expected_revision')) is not int or body['expected_revision'] < 0:
         raise ValueError('审核版本无效，请刷新')
+
+
+def review(store, identity, body, *, automatic=None, preview_at=None, from_card=False):
+    _check_review_request(body)
     content = manuscript(store, identity)
     version, policy = store.policy()
     if body.get('version') != version or body.get('content_revision') != fingerprint(content):
@@ -164,7 +173,10 @@ def requires_review(action):
 
 
 def authorization(store, db, action, version, policy):
+    from .creative_preview import publishable
     if action['kind'] != 'publish':
+        return False
+    if not publishable(action.get("content") or {}):
         return False
     if not action.get('release_revision', action.get('human_review')):
         return False

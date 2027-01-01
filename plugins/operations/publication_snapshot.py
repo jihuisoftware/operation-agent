@@ -10,6 +10,8 @@ from .store import encoded
 def capture(db, action, version, policy):
     if action['kind'] != 'publish':
         return action
+    from .creative_preview import require_title
+    require_title(action["content"])
     assets, sources = [], []
     for kind, ids, target in [('asset', action['content'].get('asset_ids', []), assets),
                               ('source', action['content'].get('source_ids', []), sources)]:

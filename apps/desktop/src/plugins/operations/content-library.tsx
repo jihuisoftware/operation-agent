@@ -23,6 +23,7 @@ import { openWriter } from './writing/navigation'
 
 export interface Summary extends RecordRow {
   title?: string
+  work_name?: string
   excerpt?: string
   created: string
   asset_ids: string[]
@@ -127,6 +128,7 @@ export function contentStatus(row: Summary) {
 function ContentToolbar({ counts, tab, restricted, refresh, showAll, children }: { tab:string; children?: ReactNode; counts?: Catalog['counts']; restricted: boolean; refresh?: () => Promise<unknown>; showAll: () => void }) {
   const captions: Record<string,string> = {drafts:'待审核',needs_work:'待完善',pending:'发布排期',published:'发布记录'}
   const count = counts?.[tab as keyof Catalog['counts']]
+
   return <div className="flex flex-wrap items-center gap-2 text-sm">
     {count !== undefined && <p className="mr-auto font-medium">{captions[tab]} · {count}</p>}
     {restricted && <Button onClick={showAll} variant="outline">查看全部记录</Button>}
@@ -311,10 +313,11 @@ function CardSummary({ ctx, row, editable, onCover, onEdit, children, expanded }
         <CardCover asset={row.asset_ids?.[0]} ctx={ctx} editable={editable} onCover={onCover} />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-start gap-3">
-            <h2 className="min-w-0 flex-1 break-words font-semibold">{row.title || '未命名图文'}</h2>
+            <h2 className="min-w-0 flex-1 break-words font-semibold">{row.work_name || row.title || '未命名图文'}</h2>
             {!row.review_outcome && <ReviewProgress editable={editable} row={row} status={status} />}
             {editable && <Button onClick={onEdit} size="sm" variant="outline">编辑文章</Button>}
           </div>
+          {row.work_name && row.work_name !== row.title && <p className="break-words text-sm">公开标题 · {row.title}</p>}
           {row.review_outcome && <ReviewProgress editable={editable} row={row} status={status} />}
           {!expanded && <p className="line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">{row.excerpt}</p>}
           {children}
