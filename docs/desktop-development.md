@@ -80,6 +80,14 @@ Mac 公开预览版由 `release.sh macos` 调用 `scripts/build-bundle.sh --vari
 
 `windows-check-v0.3.0` 这类标签只触发 Windows x64 构建和启动验收，产物留在 Actions。它不发布 GitHub Release，不能替代真实电脑上的安装、升级、卸载和平台登录验收。
 
+### 本机交接安装包与开发增量
+
+在仓库根目录使用已配置的项目环境运行 `python -m scripts.releases.local_preview`。命令从当前提交读取 [本地预览记录](local-preview/build.json)，按记录核对已经过签名和镜像检查的 DMG、ZIP 及包内两份构建标记。默认在 `apps/desktop/release/validation-构建提交前十位/` 查找文件。可用 `--inputs` 指定另一个已有目录，用 `--output` 指定尚不存在的输出目录。
+
+生成的 `local-deliveries/handoff-交接提交前十位/` 位于构建清理范围之外。只有 `trial/` 可供本机试用，内含未公证的 Mac 安装包、说明和摘要。`development/` 含私有源码增量、交接说明、构建信息和独立摘要，只供有仓库权限的开发者使用。命令不会上传文件、创建标签或改变当前分支。接收端先核实来源和摘要，再按各自目录中的 README 操作。
+
+增量范围为记录中基线之后至当前提交的全部提交，含中间历史。准备前请人工复核 `git log 基线..HEAD` 与涉及的文件，不要在交接分支提交凭据、个人资料或真实业务数据。工具在临时空仓库中仅预置基线，验证增量能独立还原到相同的提交和目录树。若构建后产品代码变化，需用新提交重打包并更新记录。重现旧交接时在独立工作树检出相应的交接提交。
+
 ### 创建安装包草稿与更新下载入口
 
 [桌面工作流](../.github/workflows/desktop-installers.yml)默认仅保存构建产物。勾选 `draft` 才会把本次构建的 DMG、Windows 安装向导和校验文件上传到 GitHub Releases 草稿。ZIP 和 MSIX 仍可在 Actions 中获取。此流程不修改自动更新渠道。

@@ -276,7 +276,7 @@
 
 ## 源码运行
 
-[v0.4.0 源码交接说明](docs/handoffs/2026-12-22-operation-handoff.md)包含固定标签、两人并行开发建议、验证命令和待验事项。后续功能进展见[开发交接记录](docs/handoffs/2026-12-26-operations-v050.md)。各平台已发布的版本见[下载与试用](#下载与试用)。
+[v0.5.0 本地交接](docs/desktop-development.md#本机交接安装包与开发增量)说明如何分别准备试用安装包和开发源码。验收进度见[开发交接记录](docs/handoffs/2027-01-01-operations-v050.md)，历史基线见[v0.4.0 源码交接](docs/handoffs/2026-12-22-operation-handoff.md)。各平台已发布的版本见[下载与试用](#下载与试用)。
 
 想了解业务交接、每日计划和平台试运营的设计目标，可以查阅[自主运营升级计划](docs/operations-agent-upgrade-plan.md)。
 

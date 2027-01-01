@@ -650,6 +650,12 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 ## 本机打包与升级
 
+### 试用文件与开发增量交接
+
+[交接工具](../../scripts/releases/local_preview.py)从提交读取[版本与摘要](../local-preview/build.json)，核对既有预览包的 DMG 和 ZIP、两份构建记录、内嵌运行时与轻量工具清单。试用目录只提供 DMG、说明和校验文件。开发目录单独提供 Git 增量、基线、构建与交接提交。生成时用仅持有基线的临时仓库接收增量并核对提交与目录树，不改原工作区。已记录的签名和镜像验收仅适用于对应的文件摘要。
+
+[交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
+
 ### v0.5.0 本地业务导入中断恢复
 
 2027 年 1 月 2 日，以干净提交 `ef31cfc6088fa9191f6020619f1b9eadcddc3259` 构建 Apple Silicon 轻量包。应用标识 `com.jihuisoftware.operations.preview`，临时签名，未公证、未发布。在 `apps/desktop/release/validation-ef31cfc608/` 可执行 `shasum -a 256 -c SHA256SUMS`。
