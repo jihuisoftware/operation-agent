@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
 from . import portable_citations, portable_creative, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
+from . import portable_writing
 from .folder_files import publish_exclusive, verified_bytes
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
@@ -276,12 +277,7 @@ def inspect(archive):
         portable_trials.verify(topic, schema)
         if schema >= 2:
             portable_effects.check_receipts(topic)
-        for row in topic["objects"]:
-            if row["kind"] not in OBJECTS:
-                raise ValueError("不支持的备份记录")
-            portable_creative.verify(data, topic, row)
-            if row["kind"] in FILES:
-                referenced.add(media_name(row))
+        _inspect_objects(data, topic, referenced)
     _check_schema(schema, data["topics"])
     if (
         referenced != set(data["files"])
@@ -296,6 +292,21 @@ def inspect(archive):
         ):
             raise ValueError("备份素材校验失败")
     return data
+
+
+def _inspect_objects(data, topic, referenced):
+    keys = set()
+    for row in topic["objects"]:
+        if row["kind"] not in OBJECTS:
+            raise ValueError("不支持的备份记录")
+        if not isinstance(row.get("id"), str) or not row["id"] or row["id"] in keys:
+            raise ValueError("备份中的主题记录编号无效或重复")
+        keys.add(row["id"])
+        if row["kind"] == "writing_draft":
+            portable_writing.verify(data["business"], topic["id"], row)
+        portable_creative.verify(data, topic, row)
+        if row["kind"] in FILES:
+            referenced.add(media_name(row))
 
 
 def verify(path):

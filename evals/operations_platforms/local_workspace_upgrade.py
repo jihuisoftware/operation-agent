@@ -1,0 +1,183 @@
+"""Read and edit two local working copies across real desktop runtimes without starting a browser."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from package_upgrade import BASE, build_commit, enforce, interpreter, isolated_profile
+from upgrade_probe import offline
+
+DRAFT = "local-notebook"
+TITLE = "街角随记"
+BODY = ["这家店的门牌是蓝色的。", "院子里有一棵老树。"]
+EXTRA = "\n补充一段现场记录。"
+
+
+def seed(store, index):
+    from io import BytesIO
+    from PIL import Image
+    from plugins.operations import writing_drafts as drafts
+    from plugins.operations.writing_document import from_plain
+
+    version, policy = store.policy()
+    policy.update(topic=f"街区{index + 1}", goal="整理走访笔记", style="只记当天所见", paused=True)
+    store.configure(policy, version)
+    images = []
+    for color in (("blue", "green") if not index else ("green", "blue")):
+        stream = BytesIO()
+        Image.new("RGB", (16, 16), color).save(stream, "PNG")
+        images.append(store.add_asset(color + ".png", stream.getvalue(), True))
+    store.put("source", {"text": BODY[index], "title": TITLE, "scope_topic": policy["topic"]}, "notes")
+    document = from_plain(BODY[index], images)
+    document["content"][0]["content"][0]["marks"] = [{"type": "bold"}]
+    fields = dict(title=TITLE, document_version=1, document=document, source_ids=["notes"], cover_asset_id=images[0])
+    request = dict(id=DRAFT, request_id="new", first_save=fields)
+    result = drafts.create(store, request)
+    enforce(drafts.create(store, request) == result, "首次保存重复生效")
+    return dict(id=store.scope["id"], images=images, digest=result["input_digest"])
+
+
+def edit(store, expected):
+    from plugins.operations import writing_drafts as drafts
+
+    with store.connection() as db:
+        draft = drafts.read(db, DRAFT)
+    fields = drafts.fields(draft)
+    fields["document"]["content"][0]["content"].extend([{"type": "hardBreak"}, {"type": "text", "text": EXTRA[1:]}])
+    request = dict(fields, expected_revision=1, request_id="append")
+    result = drafts.save(store, DRAFT, request)
+    enforce(result["revision"] == 2 and result == drafts.save(store, DRAFT, request), "编辑回执重放产生新版本")
+    expected.update(digest=result["input_digest"], edit=request)
+
+
+def verify(store, expected, index, stage):
+    from plugins.operations import writing_drafts as drafts
+    from plugins.operations.publication_snapshot import asset_bytes
+    from plugins.operations.writing_document import project
+
+    policy = store.policy()[1]
+    enforce(policy["topic"] == f"街区{index + 1}" and policy["style"] == "只记当天所见"
+            and not policy["enabled"] and policy["paused"], "主题设置发生变化")
+    with store.connection() as db:
+        draft = drafts.read(db, DRAFT)
+        enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "主题库校验未通过")
+        enforce(not db.execute("SELECT 1 FROM commands UNION ALL SELECT 1 FROM actions").fetchone(),
+                "工作草稿产生了执行任务")
+        # The original 0.3.0 topic has no write-permit ledger until its first upgrade.
+        if stage != "seed" or db.execute("SELECT 1 FROM sqlite_master WHERE name='write_permits'").fetchone():
+            enforce(not db.execute("SELECT 1 FROM write_permits").fetchone(), "草稿出现了写入许可")
+    items = drafts.listing(store)["items"]
+    enforce(len(items) == 1 and items[0]["id"] == DRAFT and draft["title"] == TITLE, "丢失本地草稿")
+    enforce(draft["revision"] == (2 if "edit" in expected else 1)
+            and draft["input_digest"] == expected["digest"] == drafts.input_digest(draft), "草稿版本或内容损坏")
+    projection = project(draft["document"], draft["cover_asset_id"])
+    enforce(projection["body"] == BODY[index] + (EXTRA if "edit" in expected else ""), "正文串到其他主题")
+    enforce(draft["document"]["content"][0]["content"][0]["marks"] == [{"type": "bold"}], "富文本格式丢失")
+    enforce(projection["asset_ids"] == expected["images"] and draft["cover_asset_id"] == expected["images"][0],
+            "封面或图序错误")
+    source, = store.objects("source")
+    enforce(draft["source_ids"] == [source["id"]] and source["text"] == BODY[index], "引用关系错误")
+    enforce(not store.objects("content") and not store.objects("content_release"), "草稿被意外送审")
+    assets = {row["id"]: row for row in store.objects("asset")}
+    for key in expected["images"]:
+        asset = assets[key]
+        enforce(sha256(asset_bytes(asset, store)).hexdigest() == key, "还原素材内容损坏")
+        enforce(asset["authorized"] is (stage != "restore"), "素材授权状态错误")
+    if stage == "restore":
+        enforce(not any(policy["allowed"].values()) and store.scope["paused"], "恢复后权限未关闭")
+    if stage in ("rollback", "return") and "edit" in expected:
+        result = drafts.save(store, DRAFT, expected["edit"])
+        enforce(result["revision"] == 2, "切换版本后重复执行编辑")
+
+
+def check_restore(directory, backup):
+    from plugins.operations import portable
+
+    # Simulate a stale editor snapshot, even when the outer archive checksum is current.
+    broken = backup.with_name("wrong-copy.zip")
+    with ZipFile(backup) as archive, ZipFile(broken, "x") as target:
+        manifest = json.loads(archive.read("manifest.json"))
+        first, peer = manifest["topics"]
+        draft, = (row for row in first["objects"] if row["kind"] == "writing_draft")
+        draft["data"]["topic_id"] = peer["id"]
+        raw = json.dumps(manifest, ensure_ascii=False).encode()
+        target.writestr("manifest.json", raw)
+        target.writestr("manifest.sha256", sha256(raw).hexdigest())
+        for name in manifest["files"]:
+            target.writestr(name, archive.read(name))
+    before = directory.catalog()
+    try:
+        portable.restore(directory, broken)
+    except ValueError as exc:
+        enforce("草稿" in str(exc) and before == directory.catalog(), "未能在安装前识别跨主题草稿")
+    else:
+        raise RuntimeError("未拒绝主题错位的草稿")
+    result = portable.restore(directory, backup)
+    enforce(result["paused"] and result["topics"] == 2 and result["pending"] == 0, "还原结果异常")
+
+
+def step(stage, root, source, data):
+    enforce(root.name.startswith("ops-local-workspace-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
+            "仅在隔离配置中演练")
+    sys.addaudithook(offline)
+    from plugins.operations import portable, writing_drafts, workspaces
+
+    for module in (portable, writing_drafts, workspaces):
+        enforce(Path(module.__file__).resolve().is_relative_to(source), "使用的不是指定包内代码")
+    directory = workspaces.Workspaces()
+    enforce(directory.root.is_relative_to(root), "工作区超出临时目录")
+    backup = root / "notebooks.zip"
+    if stage == "seed":
+        first = directory.store()
+        business = first.scope["business_id"]
+        second = directory.create("第二册", business=business)["topic_id"]
+        data.update(business=business, topics=[seed(first, 0), seed(directory.store(business, second), 1)])
+    elif stage == "restore":
+        check_restore(directory, backup)
+    for index, entry in enumerate(data["topics"]):
+        store = directory.store(data["business"], entry["id"])
+        if (stage, index) in (("upgrade", 0), ("rollback", 1)):
+            edit(store, entry)
+        verify(store, entry, index, stage)
+    if stage == "return":
+        result = portable.export_business(directory, data["business"], backup)
+        enforce(result["files"] == 2 and portable.verify(backup)["topics"] == 2, "素材去重或备份清单异常")
+    return data
+
+
+def run(args):
+    commit = build_commit(args.app, args.built_from)
+    legacy = build_commit(args.legacy_app, args.legacy_from)
+    with TemporaryDirectory(prefix="ops-local-workspace-") as folder:
+        root = Path(folder).resolve()
+        env = isolated_profile(root)
+        data = {}
+        for stage in ("seed", "upgrade", "rollback", "return", "restore"):
+            if stage == "restore":
+                fresh = root / "restored"
+                fresh.mkdir()
+                env = isolated_profile(fresh)
+            old = stage in ("seed", "rollback")
+            python, source, variables = interpreter(args.legacy_app if old else args.app, legacy if old else commit, env)
+            result = subprocess.run([*python, "-B", str(Path(__file__).resolve()), "--stage", stage, str(source)],
+                                    input=json.dumps(data), env=variables, cwd=root, text=True, check=True,
+                                    stdout=subprocess.PIPE, timeout=90)
+            data = json.loads(result.stdout)
+            print(stage, (legacy if old else commit)[:10], "ok", flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--stage":
+        print(json.dumps(step(sys.argv[2], Path.cwd().resolve(), Path(sys.argv[3]).resolve(), json.load(sys.stdin))))
+    else:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--app", type=Path, required=True)
+        parser.add_argument("--legacy-app", type=Path, required=True)
+        parser.add_argument("--built-from", required=True)
+        parser.add_argument("--legacy-from", default=BASE)
+        run(parser.parse_args())
