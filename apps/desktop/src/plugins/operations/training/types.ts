@@ -50,7 +50,18 @@ export interface Version {
   tokens?: number | null
   rules?: Record<string, string>[]
 }
+export interface ExerciseCard {
+  scene: string
+  intent: string
+  focus: string
+  observation: string
+  primary_id: string
+  asset_id: string
+  limit: number
+}
+
 export interface Session {
+  card?: ExerciseCard
   article?: string
   id: string
   seed: string
@@ -72,12 +83,14 @@ export interface Work {
   scene: string
 }
 export interface TopicReference {
+  card_revision?: string
   brief_id: string
   candidate_index: number
   review: string
 }
 
 export interface TrialSource {
+  role?: 'inspiration' | 'fact'
   id: string
   title: string
   site?: string
@@ -132,7 +145,7 @@ export interface Catalog {
   works: Work[]
   sources: { id: string; title: string; signature?: string }[]
   selection?: TrialSource[]
-  proposal?: { title: string; reference: TopicReference }
+  proposal?: { title: string; reference: TopicReference; card?: ExerciseCard }
   materialSet?: string
   images: { id: string; name: string }[]
   topics: { title: string; sources: string[] }[]

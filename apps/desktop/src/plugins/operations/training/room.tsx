@@ -360,7 +360,7 @@ function Workspace({
           <select
             aria-label="训练平台"
             className="tr-select"
-            disabled={locked}
+            disabled={locked || !!data.proposal?.card}
             onChange={e => switchPlatform(e.target.value)}
             value={data.platform}
           >

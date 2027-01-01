@@ -458,6 +458,13 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+创作卡演练需要本地提交 `f0913d7538` 和项目测试环境。用临时业务和合成实拍核对试写、旧版拒绝送审并另存普通练习、升级恢复、待审核稿回读、重复送审及迁移隔离。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_creative_training.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/creative_training_rollback.py
+```
+
 从已激活的仓库根目录运行，需项目测试环境和本地提交 `52f59fa6d4`。
 
 ```sh

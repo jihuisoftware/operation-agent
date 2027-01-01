@@ -19,18 +19,26 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function setup(count = 2) {
+function setup(count = 2, locked = false) {
   $workspaces.set({ [owner()]: { selected: scope } })
   const navigate = vi.spyOn(host, 'navigate').mockImplementation(() => {})
 
+  const trial = locked ? { ...reference, card_revision: 'card-version' } : reference
+
+  const card = locked ? {
+    primary_id: 'origin-0', scene: '趣事分享', intent: '分享瞬间', focus: '两只小爪子', limit: 45,
+    observation: '喝水时两只前爪并拢', asset_id: 'chosen'
+  } : undefined
+
   const items = Array.from({ length: count }, (_, i) => ({
     id: 'origin-' + i, day: '2026-12-26', title: '实地访谈' + i, site: 'walk.example',
-    ticket: 'local-ticket-' + i, excerpt: '这篇资料的正文节选' + i, shortened: i === 0
+    ticket: 'local-ticket-' + i, excerpt: locked ? '只借鉴写法：动作反差' : '这篇资料的正文节选' + i,
+    role: locked ? 'inspiration' : undefined, shortened: i === 0
   }))
 
   const menu = {
     version: 7, day: '2026-12-26', scope_topic: '散步', brief_id: reference.brief_id,
-    candidates: [{ title, reason: '从用户的烦恼出发', trial: reference, source_ids: items.map(s => s.id) }],
+    candidates: [{ title, reason: '从用户的烦恼出发', trial, source_ids: items.map(s => s.id) }],
     selected: { title: '正式写稿题目', reason: '', source_ids: [] }
   }
 
@@ -57,13 +65,13 @@ function setup(count = 2) {
     if (url.pathname === '/topics/training') {
       if (stale) {throw Error('409: obsolete')}
 
-      return { ...scope, reference, title, items: wrong ? items.slice(1) : items }
+      return { ...scope, reference: trial, title, card, items: wrong ? items.slice(1) : items }
     }
 
     const base = {
       active: true, topic: '散步', platform: body.platform, platforms: { xiaohongshu: '小红书', zhihu: '知乎' },
-      scope: 'local', stamp: 'fresh', sessions: [], scenes: ['自动判断'], tags: [], dimensions: ['标题'],
-      rules: [], stats: { count: 0, first_count: 0, problems: [] }, images: [], topics: [], works: []
+      scope: 'local', stamp: 'fresh', sessions: [], scenes: ['自动判断', '趣事分享'], tags: [], dimensions: ['标题'],
+      rules: [], stats: { count: 0, first_count: 0, problems: [] }, images: [{ id: 'chosen', name: '原实拍' }], topics: [], works: []
     }
 
     if (url.pathname === '/writing-training/selection') {
@@ -73,7 +81,7 @@ function setup(count = 2) {
         ({ ticket: _, ...item }) => ({ ...item, signature: 'edition-' + item.id })
       )
 
-      return { ...base, selection: selected, sources: selected, proposal: wrong ? undefined : { reference, title } }
+      return { ...base, selection: selected, sources: selected, proposal: wrong ? undefined : { reference: trial, title, card } }
     }
 
     if (url.pathname === '/writing-training') {
@@ -86,10 +94,11 @@ function setup(count = 2) {
       const draft = { id: 'private', parent: '', kind: 'AI', title: '一份试稿', body: '试稿的第一段', at: '2026-12-26T08:00:00Z' }
 
       return { ...base, stamp: 'saved', selected: draft.id, sources: [], notice: '已保存', sessions: [
-        { id: 'test', seed: body.seed, mode: '自由试写', links: body.source_editions, scene: '日常记录', updated: 1000, versions: [draft] }
+        { id: 'test', card, seed: body.seed, mode: '自由试写', links: body.source_editions, scene: '日常记录', updated: 1000, versions: [draft] }
       ] }
     }
 
+    if (url.pathname === '/assets/chosen') {return { name: '实拍.png', data: '' }}
     throw Error('意外请求 ' + path)
   }
 
@@ -208,4 +217,26 @@ it('首次试写未完成后重新核对选材，手动重试不会变成无依�
   await waitFor(() => expect(f.calls.filter(r => r.path === '/writing-training')).toHaveLength(2))
   expect(f.calls.at(-1)?.body).toMatchObject({ action: 'topic_trial', proposal: reference, seed: '保留我的试写要求',
     sources: ['origin-0'], source_editions: { 'origin-0': 'edition-origin-0' } })
+})
+
+it('按创作卡试写时锁定引用、场景和实拍，不把同行原文或个人确认复制到请求', async () => {
+  const f = setup(1, true)
+  await click('查看依据并试写')
+  const checkbox = await screen.findByRole<HTMLInputElement>('checkbox', { name: '试写使用 实地访谈0' })
+  expect(checkbox.disabled && checkbox.checked).toBe(true)
+  await click('带入训练室')
+  f.open()
+  const preview = within(await screen.findByRole('region', { name: '选题试写依据' }))
+  expect(preview.getByText(/喝水时两只前爪并拢/)).toBeTruthy()
+  expect(preview.queryByText('移除')).toBeNull()
+  expect(screen.getByLabelText<HTMLSelectElement>('训练平台').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLSelectElement>('写作场景').value).toBe('趣事分享')
+  await click('开始试写')
+  await click('送去审核')
+  const image = screen.getByLabelText<HTMLSelectElement>(/授权封面/)
+  expect(image.disabled).toBe(true)
+  expect(image.value).toBe('chosen')
+  expect(screen.getByText(/仅作写法参考 ·/)).toBeTruthy()
+  expect(JSON.stringify(f.calls)).not.toMatch(/两只前爪并拢|动作反差/)
+  expect(f.calls.at(-1)?.body).toMatchObject({ action: 'topic_trial', scene: '趣事分享' })
 })

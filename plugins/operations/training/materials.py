@@ -83,13 +83,20 @@ def link(db, policy, ids):
 
 
 def validate(db, policy, current, platform, item):
+    from . import creative
+
+    topic = item.get("creative_topic")
+    creative.check_reference(db, current, topic)
     if item.get("article"):
         value = read_article(db, current, platform, item["article"])
-        if fingerprint(value) != item["revision"]:
+        if fingerprint(value) != item["revision"] or creative.snapshot(value.get("selected_topic") or {}) != topic:
             raise DraftConflict("训练所用的原稿已变更，请重新导入")
         if value.get("analysis_context"):
             analysis_publication.check(db, {"kind": "publish", "content": value, "human_review": True}, policy)
-    return [source(db, policy, key, signature) for key, signature in item["links"].items()]
+    rows = [source(db, policy, key, signature) for key, signature in item["links"].items()]
+    for row in rows:
+        creative.label(topic, row, "text")
+    return rows
 
 
 def parent(db, current, platform, item):
@@ -132,4 +139,5 @@ def writing_examples(db, current, policy, platform):
 
     row = db.execute("SELECT data FROM objects WHERE id=? AND kind='writing_training' "
                      "AND json_extract(data,'$.has_references')=1", (key(current['key']),)).fetchone()
-    return references(db, json.loads(row[0]) if row else {"sessions": []}, current, policy, platform)
+    from .creative import unpack
+    return references(db, unpack(json.loads(row[0])) if row else {"sessions": []}, current, policy, platform)

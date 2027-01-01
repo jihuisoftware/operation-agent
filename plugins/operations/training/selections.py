@@ -17,7 +17,9 @@ def context_key(store, db, version):
                     scope["run_epoch"], revision(db, "binding", business), version)
 
 
-def ticket(context, item):
+def ticket(context, item, proposal=None):
+    if isinstance(proposal, dict) and proposal.get("card_revision"):
+        return identity("card-source", context, proposal, item["id"], item["signature"])
     return identity(context, item["id"], item["signature"])
 
 
@@ -36,7 +38,7 @@ def offers(store, db, policy, version, rows):
                          "topic_id": store.scope["id"]}}
 
 
-def prepare(store, db, policy, version, selection):
+def prepare(store, db, policy, version, selection, proposal=None):
     if not isinstance(selection, list) or not 1 <= len(selection) <= 10:
         raise ValueError("请选择 1 到 10 条公开资料")
     context = context_key(store, db, version)
@@ -52,7 +54,7 @@ def prepare(store, db, policy, version, selection):
             item = materials.source(db, policy, key)
         except ValueError as exc:
             raise DraftConflict(CHANGED) from exc
-        if entry["ticket"] != ticket(context, item):
+        if entry["ticket"] != ticket(context, item, proposal):
             raise DraftConflict(CHANGED)
         item["excerpt"] = item.pop("text")
         chosen[key] = item

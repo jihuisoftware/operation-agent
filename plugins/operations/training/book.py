@@ -10,7 +10,7 @@ from ..operator_memory import identity
 from ..policy import now_iso
 from ..store import encoded
 from ..writing_drafts import DraftConflict
-from . import memory, materials
+from . import creative, memory, materials
 
 
 def uid():
@@ -25,7 +25,7 @@ def load(store, db, platform, version, policy, body=None):
     current, names, stamp = prefs.checked(store, db, platform, version, policy)
     key = memory.key(current["key"])
     row = db.execute("SELECT data FROM objects WHERE id=? AND kind='writing_training'", (key,)).fetchone()
-    data = json.loads(row[0]) if row else empty()
+    data = creative.unpack(json.loads(row[0])) if row else empty()
     business, topic, _, account, site = prefs.binding(store, db, policy, platform)
     data["portable"] = identity(business, topic, account, site)
     data["platform"] = platform
@@ -51,7 +51,7 @@ def save(db, data, current):
                ("training-archive:" + data["portable"],))
     db.execute("INSERT INTO objects VALUES (?,'writing_training',?,?) ON CONFLICT(id) DO UPDATE SET "
                "data=excluded.data,created=excluded.created WHERE kind='writing_training'",
-               (memory.key(current["key"]), encoded(data), now_iso()))
+               (memory.key(current["key"]), encoded(creative.pack(data)), now_iso()))
 
 
 def locate(data, key):
@@ -93,12 +93,19 @@ def import_article(db, data, current, policy, body):
         raise DraftConflict("原文章已更新，请刷新后再导入")
     existing = next((s for s in data["sessions"] if s.get("article") == key and
                      s.get("revision") == body["content_revision"]), None)
+    topic = creative.snapshot(old.get("selected_topic") or {})
     if existing:
+        if topic:
+            existing.update(creative_topic=topic, scene=topic["creative_brief"]["scene"])
+            materials.validate(db, policy, current, platform, existing)
         return existing["versions"][-1]["id"]
     scene = (old.get("writing_skill") or {}).get("scene") or writing_style.infer(old["title"])
     links = materials.link(db, policy, old.get("source_ids", []))
     item = create(data, old["title"], scene, links, "已有文章", article=key, revision=body["content_revision"],
                   family=old.get("revision_root_id") or key, assets=old.get("asset_ids", []))
+    if topic:
+        item["creative_topic"] = topic
+        item["scene"] = topic["creative_brief"]["scene"]
     materials.validate(db, policy, current, platform, item)
     return append(item, old["title"], old["body"], "原稿")["id"]
 
@@ -211,7 +218,7 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
         db.execute("BEGIN IMMEDIATE")
         data, current, names, stamp = load(store, db, platform, version, policy)
         from . import selections
-        chosen = selections.prepare(store, db, policy, version, selection) if selection is not None else []
+        chosen = selections.prepare(store, db, policy, version, selection, proposal) if selection is not None else []
         enabled = active(store, db)
         if enabled and expire(data):
             save(db, data, current)
@@ -227,13 +234,13 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
             selections.include(options, chosen)
         if proposal is not None:
             from . import proposals
-            options["proposal"] = proposals.prepare(store, db, policy, version, proposal, chosen)
+            options["proposal"] = proposals.prepare(store, db, policy, version, proposal, chosen, platform)
     available = {item["id"] for item in options["sources"]}
     available_topics = [dict(title=t["title"], sources=t["source_ids"]) for t in topics(store)["candidates"]
-                        if set(t["source_ids"]) <= available]
+                        if not t.get("creative_brief") and set(t["source_ids"]) <= available]
     return {**options, "topics": available_topics, "platform": platform, "platforms": names, "scope": current["key"],
             "topic": policy["topic"], "active": enabled, "stamp": identity(stamp, data["revision"]),
             "scenes": [writing_style.AUTO, *writing_style.SCENES], "dimensions": memory.DIMENSIONS,
             "tags": article_scores.OPTIONS, "rules": memory.compiled(data), "paused": data["paused"],
-            "sessions": sorted(data["sessions"], key=lambda s: s["updated"], reverse=True),
+            "sessions": [creative.display(item) for item in sorted(data["sessions"], key=lambda s: s["updated"], reverse=True)],
             "selected": selected, "notice": message, "can_undo": bool(data.get("undo")), "stats": stats(data), "days": data["days"]}

@@ -5,8 +5,8 @@ import {
 import { useEffect, useState } from 'react'
 
 import { openTraining, sameProposal, selectionContext } from './training/selection'
-import { Excerpt } from './training/selection-preview'
-import type { TopicReference, TrialSource } from './training/types'
+import { CardSummary, Excerpt } from './training/selection-preview'
+import type { ExerciseCard, TopicReference, TrialSource } from './training/types'
 import { $workspaces, type OperationScope, ownerKey, scopeKey } from './workspace-state'
 
 interface Props {
@@ -22,6 +22,7 @@ interface Item extends Omit<TrialSource, 'signature'> {
 }
 
 interface Result extends OperationScope {
+  card?: ExerciseCard
   reference: TopicReference
   title: string
   items: Item[]
@@ -36,6 +37,7 @@ function validate(result: Result, request: Props, owner: string) {
 
   if (!current || current.id !== owner || result.business_id !== current.scope.business_id ||
     result.topic_id !== current.scope.topic_id || !sameProposal(request.reference, result.reference) ||
+    !!result.card !== !!request.reference.card_revision ||
     result.title !== request.title || !Array.isArray(result.items) || !result.items.length ||
     result.items.length !== keys.length || result.items.some((item, i) =>
       item.id !== keys[i] || !item.ticket || !item.excerpt)) {
@@ -99,8 +101,11 @@ function Preview({ close, ...props }: Props & { close: () => void }) {
       </DialogHeader>
       {!valid || error ? <p role="alert">{valid ? error : expired}</p> : result ? <>
         <strong className="break-words">{result.title}</strong>
+        {result.card && <CardSummary card={result.card} />}
         <p className="text-sm text-muted-foreground">
+          {result.card ? '本篇引用与创作卡一起带入，不能替换。' : <>
           共 {result.items.length} 条 · 已勾选 {checked.length}/{limit} 条。展开可查看试写使用的原文，长文只带入前 1,600 字。
+          </>}
         </p>
         <ul aria-label="选题引用资料" className="min-h-0 flex-1 space-y-3 overflow-y-auto text-sm">
           {result.items.map(item => {
@@ -108,7 +113,7 @@ function Preview({ close, ...props }: Props & { close: () => void }) {
 
             return <li className="flex items-start gap-3" key={item.id}>
               <input aria-label={'试写使用 ' + item.title} checked={used} className="mt-1"
-                disabled={!used && checked.length >= limit} onChange={() => select(used
+                disabled={!!result.card || (!used && checked.length >= limit)} onChange={() => select(used
                   ? checked.filter(key => key !== item.id) : [...checked, item.id])} type="checkbox" />
               <Excerpt item={item} />
             </li>

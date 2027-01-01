@@ -249,6 +249,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 选题依据与独立试写
 
+[创作卡回归](../../tests/plugins/test_operations_creative_training.py)覆盖缺实拍、抽走卡片凭据、跨平台、重选、重写、手改虚构频次、换图、撤权后再授权、范文失效及重复送审。用合成素材和本地模型响应检查同行正文没有进入事实资料。[五进程演练](../../evals/operations_platforms/creative_training_rollback.py)交替加载新旧插件，验证旧版看不到受约束练习、升级后原练习与普通稿共存、送审保留原卡及人工复核、迁移不带私有训练和许可。
+
 [接口与训练回归](../../tests/plugins/test_operations_topic_training.py)通过隔离的选题 Agent 会话和本地模型响应核对从公开资料、整理、候选预览到训练与独立送审。覆盖最近 100 条外的资料、11 条引用时显式选材、来源改文、换主题、换批、撤回反馈、分析权限变化和旧候选兼容。检查没有替换正式选题、写入长期素材或建立发布排期。
 
 [桌面联动](../../apps/desktop/src/plugins/operations/topic-training.test.tsx)检查平台间临时输入隔离、取消、换主题、旧后台降级、缺失原文和失败后手动重新试写。[六进程演练](../../evals/operations_platforms/README.md#从候选选题进入训练室)验证旧版拒用新交接、升级试写、回执重放、撤回后原练习可读和业务备份隔离。未验证付费模型生成质量。

@@ -14,7 +14,7 @@ import { useState } from 'react'
 import { AssetImage } from '../asset-image'
 
 import { Marking } from './marking'
-import { SelectionPreview, sourceRequest, TrainingEvidence } from './selection-preview'
+import { CardSummary, SelectionPreview, sourceRequest, TrainingEvidence } from './selection-preview'
 import { findVersion, type Room, type Session, type Version } from './types'
 import { useExerciseInput } from './use-exercise-input'
 import { WebCandidate } from './web-candidate'
@@ -27,7 +27,8 @@ export function NewExercise({ room }: { room: Room }) {
   const { data, run, storage, journal } = room
   const { mode, seed, sources, setSources, selectMode, update, chooseTopic, clear } = useExerciseInput(room)
   const [title, setTitle] = useState<string>(() => storage.get(journal + ':title', ''))
-  const [scene, setScene] = useState(data.scenes[0])
+  const card = data.proposal?.card
+  const [scene, setScene] = useState(card?.scene ?? data.scenes[0])
   const [focus, setFocus] = useState('开头')
   const [count, setCount] = useState(1)
   const paste = mode === '粘贴文章'
@@ -54,12 +55,12 @@ export function NewExercise({ room }: { room: Room }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>{paste ? '粘贴要批改的文章' : '想写点什么？'}</h2>
         <select aria-label="训练方式" className="tr-select" onChange={e => selectMode(e.target.value)} value={mode}>
-          {['自由试写', '专项训练', '独立考试', ...(data.selection ? [] : ['粘贴文章'])].map(name => (
+          {['自由试写', '专项训练', ...(card ? [] : ['独立考试']), ...(data.selection ? [] : ['粘贴文章'])].map(name => (
             <option key={name}>{name}</option>
           ))}
         </select>
       </div>
-      {data.selection && <SelectionPreview ids={sources} proposal={data.proposal?.title}
+      {data.selection && <SelectionPreview card={card} ids={sources} proposal={data.proposal?.title}
         remove={id => setSources(sources.filter(key => key !== id))} selection={data.selection} />}
       {mode === '独立考试' && (
         <p className="tr-banner">AI 使用已确认的写作记忆和当前偏好。批改前隐藏总结，不提供以前的批改原文。</p>
@@ -95,11 +96,11 @@ export function NewExercise({ room }: { room: Room }) {
       <details className="tr-options" key={mode} open={mode === '专项训练'}>
         <summary>{paste ? '写作场景' : '选题、资料与写作设置'}</summary>
         <div className="tr-options-body">
-          {!paste && <SourceChoices chooseTopic={chooseTopic} data={data} setSources={setSources} sources={sources} />}
+          {!paste && !card && <SourceChoices chooseTopic={chooseTopic} data={data} setSources={setSources} sources={sources} />}
           <div className="flex flex-wrap items-center gap-3">
             <label className="tr-input-label">
               写作场景
-              <select className="tr-select" onChange={e => setScene(e.target.value)} value={scene}>
+              <select className="tr-select" disabled={!!card} onChange={e => setScene(e.target.value)} value={scene}>
                 {data.scenes.map(s => (
                   <option key={s}>{s}</option>
                 ))}
@@ -165,7 +166,7 @@ function StartExercise({ count, create, fromLibrary, paste, seed, title }: Start
 function Submit({ room, item, row, close }: { room: Room; item: Session; row: Version; close: () => void }) {
   const { data, run } = room
   const [source, setSource] = useState('')
-  const [cover, setCover] = useState(item.assets?.find(id => data.images.some(img => img.id === id)) || '')
+  const [cover, setCover] = useState(item.card?.asset_id || item.assets?.find(id => data.images.some(img => img.id === id)) || '')
   const [confirmed, confirm] = useState(false)
   const links = Object.keys(item.links)
 
@@ -177,10 +178,10 @@ function Submit({ room, item, row, close }: { room: Room; item: Session; row: Ve
       <p className="text-xs">只会创建一篇新的正式稿件。不会修改原稿、排期或发布。</p>
       {links.map(id => (
         <p className="text-xs" key={id}>
-          依据 · {data.sources.find(s => s.id === id)?.title || '原稿引用资料'}
+          {item.card?.primary_id === id ? '仅作写法参考' : '依据'} · {data.sources.find(s => s.id === id)?.title || '原稿引用资料'}
         </p>
       ))}
-      <label className="tr-input-label">
+      {!item.card && <label className="tr-input-label">
         引用来源
         <select
           className="tr-select"
@@ -197,11 +198,12 @@ function Submit({ room, item, row, close }: { room: Room; item: Session; row: Ve
             </option>
           ))}
         </select>
-      </label>
+      </label>}
       <label className="tr-input-label">
         授权封面
         <select
           className="tr-select"
+          disabled={!!item.card?.asset_id}
           onChange={e => {
             setCover(e.target.value)
             confirm(false)
@@ -209,6 +211,7 @@ function Submit({ room, item, row, close }: { room: Room; item: Session; row: Ve
           value={cover}
         >
           <option value="">选择授权图片</option>
+          {item.card?.asset_id && !data.images.some(image => image.id === cover) && <option value={cover}>本篇确认的实拍图</option>}
           {data.images.map(i => (
             <option key={i.id} value={i.id}>
               {i.name}
@@ -414,6 +417,7 @@ export function Exercise({ room, item, row }: ExerciseProps) {
           </Button>
         </div>
       )}
+      {item.card && <CardSummary card={item.card} />}
       <TrainingEvidence id={row.id} key={data.stamp} links={item.links} room={room} />
       <WebCandidate changed={changed} item={item} key={'web:' + data.stamp} room={room} row={row} />
       {submit && !changed && !row.handoff && (

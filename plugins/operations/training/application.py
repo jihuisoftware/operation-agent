@@ -109,7 +109,8 @@ def prepare(db, current, policy, platform, *, all_scenes=False):
                      (memory.key(current["key"]),)).fetchone()
     if not row:
         return {}
-    book = json.loads(row[0])
+    from .creative import unpack
+    book = unpack(json.loads(row[0]))
     eligible = []
     for item in book["sessions"]:
         if not any(version.get("review") for version in item["versions"]):

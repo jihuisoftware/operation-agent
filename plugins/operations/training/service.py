@@ -5,7 +5,7 @@ import time
 from .. import model_errors
 from ..operator_memory import identity
 from ..writing_drafts import DraftConflict
-from . import book, coach, library, materials, proposals, submission
+from . import book, coach, creative, library, materials, proposals, submission
 
 
 def replay(data, body):
@@ -91,9 +91,9 @@ def generate(store, body, version, policy):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, stamp = book.load(store, db, body["platform"], version, policy, body)
-            proposals.verify(store, db, policy, version, body)
+            topic = proposals.verify(store, db, policy, version, body)
             exercise = dict(body, action="generate") if body["action"] == "topic_trial" else body
-            job, context = coach.inputs(db, store, data, current, exercise, policy)
+            job, context = coach.inputs(db, store, data, current, exercise, policy, topic=topic)
             remember(data, body, (job["parent"], "上一请求已经受理，请刷新查看结果，避免重复调用"))
             book.save(db, data, current)
             next_stamp = identity(stamp, data["revision"])
@@ -108,7 +108,10 @@ def generate(store, body, version, policy):
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             data, current, _, _ = book.load(store, db, body["platform"], version, policy, {**body, "stamp": next_stamp})
-            proposals.verify(store, db, policy, version, body)
+            if body["action"] == "topic_trial":
+                proposals.verify(store, db, policy, version, body)
+            else:
+                creative.validate(store, db, policy, job.get("creative_topic"))
             if job["parent"]:
                 materials.validate(db, policy, current, body["platform"], book.locate(data, job["parent"])[0])
             for key, signature in job["links"].items():

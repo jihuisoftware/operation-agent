@@ -4,7 +4,7 @@ import re
 from .. import article_scores, model, model_inputs, writing_preferences as prefs, writing_style
 from ..model_budget_ledger import prefix, topic_id
 from ..policy import local_day
-from . import book, materials, memory
+from . import book, creative, materials, memory
 
 MODES = ("自由试写", "同题重写", "专项训练", "独立考试", "新题训练")
 ACTIONS = ("generate", "learn", "rewrite", "next", "retry")
@@ -51,7 +51,7 @@ def human_feedback(item, row, review, context):
             "改进": [article_scores.CHANGE[t] for t in review["tags"] if t in article_scores.CHANGE]}
 
 
-def inputs(db, store, data, current, body, policy):
+def inputs(db, store, data, current, body, policy, *, topic=None):
     action, platform = body["action"], body["platform"]
     seed = memory.clean(body.get("seed", ""), 800)
     scene = body.get("scene", writing_style.AUTO)
@@ -84,6 +84,7 @@ def inputs(db, store, data, current, body, policy):
                 context["人工改文"] = {"标题": edit["title"], "正文": edit["body"]}
         if action != "next":
             seed, scene, links = item["seed"], item["scene"], item["links"]
+            topic = item.get("creative_topic")
             mode = "同题重写" if action == "generate" else "改写"
         else:
             mode = "新题训练"
@@ -96,7 +97,11 @@ def inputs(db, store, data, current, body, policy):
         number = 0
     if mode == "专项训练" and body.get("focus") not in memory.DIMENSIONS:
         raise ValueError("请选择专项训练维度")
-    job = dict(seed=seed, scene=scene, mode=mode, links=links, count=number,
+    if topic:
+        if row:
+            creative.validate(store, db, policy, topic)
+        scene = topic["creative_brief"]["scene"]
+    job = dict(seed=seed, scene=scene, mode=mode, links=links, count=number, creative_topic=topic,
                parent=row["id"] if row else "", action=action,
                focus=body.get("focus") if mode == "专项训练" else "")
     return job, prompt(db, store, data, current, policy, platform, job, context)
@@ -111,9 +116,9 @@ def prompt(db, store, data, current, policy, platform, job, context):
     values = dict(current["values"], scene=scene)
     skill = writing_style.compose({**current, "values": values}, platform, job["seed"], refs)
     rules = memory.selected(memory.compiled(data), skill["scene"], exercise=not exam)
-    from ..creative_writing import exercise
-    skill, rules = exercise(current, skill, refs, rules, exam)
+    skill, rules = creative.exercise(current, policy, job, skill, refs, rules)
     sources = [materials.source(db, policy, k, v) for k, v in job["links"].items()]
+    sources = creative.brief_context(job, sources, context)
     if not exam:
         rows = writing_style.article_rows(db, current)
         context["article_scores"] = article_scores.evidence(current, rows, scene, job["seed"])[:5]
@@ -134,6 +139,8 @@ def run(store, policy, context):
     gap = ("缺少亲历时省去未确认的细节，在自查中列出缺口，不擅自转为提问"
            if context.get("writing_skill", {}).get("表达任务") else "不足时写成供讨论的观点或问题")
     prompt = PROMPT.replace("{gap}", gap)
+    if context.get("本篇创作卡"):
+        prompt += "遵守本篇创作卡的场景、目的、重点、篇幅和禁用表达。technique 只作灵感，不作为事实。个人经历和画面细节只按 observation，不能假装看过图片。"
     return model.generate(store, policy, local_day(policy), prompt + writing_style.WRITING_RULES +
                           writing_style.DRAFT_RULES + article_scores.GUIDE, context,
                           manual=True, evidence_only=True, output_limit=5200)
@@ -202,6 +209,10 @@ def finish(data, job, context, answer, tokens):
         return parent, "批改已学习，未取得完整新稿。可用「更多 → 按原要求重新生成」继续，无需重复批改。"
     if not item or job["mode"] == "新题训练":
         item = book.create(data, job["seed"] or articles[0]["title"], job["scene"], job["links"], job["mode"])
+        if topic := job.get("creative_topic"):
+            item["creative_topic"] = topic
+            if asset := topic["creative_brief"]["asset_id"]:
+                item["assets"] = [asset]
         if parent:
             item["from_version"] = parent
         parent = ""

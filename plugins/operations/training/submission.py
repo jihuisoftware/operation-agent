@@ -4,7 +4,7 @@ import json
 from .. import analysis_publication, content_release, content_versions, folder_files, writing_integrity
 from ..store import encoded
 from ..policy import now_iso
-from . import book, materials
+from . import book, creative, materials
 
 
 def prepare(store, db, data, current, policy, version, body):
@@ -17,6 +17,9 @@ def prepare(store, db, data, current, policy, version, body):
         raise ValueError("请先把标题调整为 20 字以内、正文调整为 900 字以内")
     materials.validate(db, policy, current, body["platform"], item)
     linked = list(item["links"])
+    topic = item.get("creative_topic")
+    if topic and body.get("source"):
+        raise ValueError("创作卡的引用已锁定，请回到选题管理修改")
     if body.get("source"):
         extra = materials.source(db, policy, body["source"])
         if extra["id"] not in linked:
@@ -27,7 +30,11 @@ def prepare(store, db, data, current, policy, version, body):
     if not isinstance(cover, str) or not cover:
         raise ValueError("请先在图片素材中授权一张图片，再选作封面")
     parent = materials.parent(db, current, body["platform"], item)
+    if topic:
+        parent["selected_topic"] = topic
     value = {"title": row["title"], "body": row["body"], "asset_ids": [cover], "source_ids": linked}
+    if topic:
+        creative.check_submission(store, db, policy, dict(value, selected_topic=topic))
     return {"parent": parent, "value": value, "links": materials.link(db, policy, linked),
             "assets": writing_integrity.asset_revisions(db, [cover])}
 
@@ -49,6 +56,7 @@ def commit(store, db, data, current, policy, body, pending, content):
     for key, signature in pending["links"].items():
         materials.source(db, policy, key, signature)
     writing_integrity.confirm_assets(db, content["asset_ids"], pending["assets"])
+    creative.check_submission(store, db, policy, content)
     analysis_publication.check(db, {"kind": "publish", "content": content, "human_review": True}, policy)
     if db.execute("SELECT 1 FROM objects WHERE kind='content' AND json_extract(data,'$.body')=?",
                   (content["body"],)).fetchone():

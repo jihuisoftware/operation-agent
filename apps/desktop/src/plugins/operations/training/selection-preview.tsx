@@ -2,7 +2,7 @@ import { Button } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { backToSources, backToTopics } from './selection'
-import type { Catalog, Room, TrialSource } from './types'
+import type { Catalog, ExerciseCard, Room, TrialSource } from './types'
 
 export function sourceRequest(data: Catalog, ids: string[]) {
   const chosen = new Set(ids)
@@ -18,11 +18,22 @@ export function sourceRequest(data: Catalog, ids: string[]) {
 interface Props {
   selection: TrialSource[]
   proposal?: string
+  card?: ExerciseCard
   ids: string[]
   remove: (id: string) => void
 }
 
-export function SelectionPreview({ selection, ids, remove, proposal }: Props) {
+export function CardSummary({ card }: { card: ExerciseCard }) {
+  return <section aria-label="本篇创作卡" className="space-y-1 break-words rounded-lg border p-3 text-sm">
+    <strong>小红书 · {card.scene}{card.limit > 0 && ' · 最多 ' + card.limit + ' 字'}</strong>
+    <p>{card.intent} · {card.focus}</p>
+    {card.observation && <p>本人确认 · {card.observation}</p>}
+    {card.asset_id && <p>送审须使用本篇确认的实拍图。</p>}
+    {card.primary_id && <p>同行主参考只借鉴写法，不作为本人经历或事实依据。</p>}
+  </section>
+}
+
+export function SelectionPreview({ selection, ids, remove, proposal, card }: Props) {
   const used = selection.filter(row => ids.includes(row.id))
 
   return <section aria-label={proposal ? '选题试写依据' : '从素材库带入的资料'} className="space-y-2 rounded-lg border p-3">
@@ -32,11 +43,14 @@ export function SelectionPreview({ selection, ids, remove, proposal }: Props) {
         <Button onClick={backToSources} size="sm" variant="link">返回来源素材库</Button>}
     </div>
     {proposal && <p className="break-words text-xs">原候选 · {proposal}。编辑试写要求不会改变正式选题。</p>}
-    <p className="text-xs text-muted-foreground">试写时会把所选标题、日期和正文节选发送给已配置的模型。展开可核对本次使用的文字。</p>
+    {card && <CardSummary card={card} />}
+    <p className="text-xs text-muted-foreground">{card
+      ? '试写时会发送创作要求、已确认的观察、写法提示和事实资料节选。不会发送实拍图片或同行原文。'
+      : '试写时会把所选标题、日期和正文节选发送给已配置的模型。展开可核对本次使用的文字。'}</p>
     <div className="max-h-64 divide-y overflow-auto">
       {used.map(item => <div className="flex items-start gap-2 py-2" key={item.id}>
         <Excerpt item={item} />
-        <Button aria-label={'移除试写资料 ' + item.title} onClick={() => remove(item.id)} size="sm" variant="ghost">移除</Button>
+        {!card && <Button aria-label={'移除试写资料 ' + item.title} onClick={() => remove(item.id)} size="sm" variant="ghost">移除</Button>}
       </div>)}
     </div>
     {!used.length && <p className="text-xs">已移除带入的资料，可在下方重新选择。</p>}
@@ -48,7 +62,8 @@ export function Excerpt({ item }: { item: Omit<TrialSource, 'signature'> }) {
     <summary className="break-words">
       {item.title}
       <span className="block text-xs text-muted-foreground">
-        {item.site && item.site + ' · '}{item.day ? item.day + ' 采集' : '采集日未知'} · {item.shortened ? '前 1,600 字' : '完整正文'}
+        {item.site && item.site + ' · '}{item.day ? item.day + ' 采集' : '采集日未知'} · {item.role === 'inspiration'
+          ? '写法参考，不引用原文' : (item.role === 'fact' ? '事实资料 · ' : '') + (item.shortened ? '前 1,600 字' : '完整正文')}
       </span>
     </summary>
     {item.published_at && <p className="mt-2 text-xs text-muted-foreground">发布时间 · {item.published_at}</p>}

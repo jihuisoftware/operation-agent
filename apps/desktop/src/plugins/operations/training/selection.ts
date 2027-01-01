@@ -37,7 +37,7 @@ export function selectionContext() {
 
 export function sameProposal(source: TopicReference, target?: TopicReference) {
   return target?.brief_id === source.brief_id && target.candidate_index === source.candidate_index &&
-    target.review === source.review
+    target.review === source.review && target.card_revision === source.card_revision
 }
 
 export function openTraining(scope: OperationScope, picked: PickedSource[], proposal?: TopicReference) {
@@ -72,7 +72,8 @@ export async function loadSelection(ctx: PluginContext, key: string, platform: s
     throw Error(expired)
   }
 
-  if (proposal ? !sameProposal(proposal, result.proposal?.reference) || !result.proposal?.title : result.proposal) {
+  if (proposal ? !sameProposal(proposal, result.proposal?.reference) || !result.proposal?.title ||
+    !!proposal.card_revision !== !!result.proposal.card : result.proposal) {
     throw Error('选题或试写依据已变化，请回到选题管理重新选择。')
   }
 
