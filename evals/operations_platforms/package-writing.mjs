@@ -1,5 +1,5 @@
 /** Use only the local writing editor and the synthetic originals in the isolated workspace. */
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect } from '@playwright/test'
 
@@ -86,7 +86,31 @@ async function checkEditor(window, stage, root) {
   }
 }
 
-async function checkFirstInput(window) {
+async function backup(window, name, localOnly) {
+  await window.locator('[data-tour="sidebar-nav-operations:settings-nav"]').click()
+  await window.getByRole('button', { name: /^存储与备份/ }).click()
+  await window.getByText('备份整个业务', { exact: true }).click()
+  await window.getByRole('button', { name: '创建并校验本地备份', exact: true }).click()
+  const pending = window.getByRole('region', { name: '备份前核对草稿' })
+  const result = window.getByText(/备份位于后台所在电脑/)
+  if (localOnly) {
+    await expect(pending).toContainText(name, { timeout: 15000 })
+    await expect(result).toHaveCount(0)
+    await pending.getByRole('button', { name: '仅备份后台已保存内容', exact: true }).click()
+  }
+  await expect(result).toBeVisible({ timeout: 30000 })
+  const file = path.basename((await result.innerText()).trim())
+  if (localOnly) {
+    await expect(result).toContainText('未包含本机未同步的修改')
+    await pending.getByRole('button', { name: /打开草稿/ }).click()
+    await expect(window.getByLabel('稿件标题', { exact: true })).toHaveValue(name)
+  } else {
+    await expect(pending).toHaveCount(0)
+  }
+  return file
+}
+
+async function checkFirstInput(window, root, backupDrafts) {
   const button = name => window.getByRole('button', { name, exact: true })
   const recent = window.getByRole('navigation', { name: '创作草稿' })
   const heading = window.getByLabel('稿件标题', { exact: true })
@@ -113,6 +137,7 @@ async function checkFirstInput(window) {
     if (await later.isVisible()) await later.click({ timeout: 3000 })
     await content.click({ trial: true, timeout: 750 })
   }).toPass({ timeout: 60000 })
+  const before = backupDrafts && await backup(window, name, true)
   await content.click()
   await window.getByRole('navigation', { name: /^内容(?:作品)?分类$/ }).getByRole('button', { name: '草稿', exact: true }).click()
   const list = window.getByRole('region', { name: '最近草稿' })
@@ -129,14 +154,18 @@ async function checkFirstInput(window) {
   await expect(window.getByText('已保存', { exact: true }).first()).toBeVisible()
   await expect(local).toHaveCount(1)
   await expect(local).not.toContainText('本机暂存')
+  if (backupDrafts) {
+    const after = await backup(window, name, false)
+    await writeFile(path.join(root, 'archive-order.json'), JSON.stringify([before, after]), { flag: 'wx' })
+  }
   console.log('first local input, renderer reload, removal, restore and explicit save verified')
 }
 
-export async function exercise(window, stage, root, firstInput) {
+export async function exercise(window, stage, root, firstInput, backupDrafts) {
   window.setDefaultTimeout(15000)
   try {
     await checkEditor(window, stage, root)
-    if (firstInput) await checkFirstInput(window)
+    if (firstInput) await checkFirstInput(window, root, backupDrafts)
   } catch (error) {
     console.error('local editor', await window.locator('aside details[open]').allTextContents(),
       await window.getByRole('alert').allTextContents())

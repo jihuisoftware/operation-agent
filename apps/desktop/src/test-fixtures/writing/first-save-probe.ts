@@ -1,5 +1,6 @@
 import type { PluginContext } from '@hermes/plugin-sdk'
 
+import { checkBackupDrafts } from '../../plugins/operations/writing/backup-drafts'
 import { writer } from '../../plugins/operations/writing/controller'
 import { journal, localBin, locallySavedDrafts } from '../../plugins/operations/writing/journal'
 import { blankDraft, fields } from '../../plugins/operations/writing/types'
@@ -90,12 +91,51 @@ async function reopen(changed: boolean) {
   if (listed?.title !== edited.title) { throw new Error('离线草稿标题仍显示首次请求的旧内容') }
 }
 
+async function backupProbe() {
+  const primary = 'shop'
+
+  const record = (topic: string, id: string, business = primary, connection = owner) =>
+    JSON.stringify([JSON.stringify([connection, business, topic]), id])
+
+  const local = { ...blankDraft('note'), title: '临时笔记' }
+  const edit = { ...local, revision: 3, title: '另一主题的修改' }
+
+  sessionStorage.setItem(windowId, 'backup-one')
+  await journal(record('drafts', 'note'), { draft: local, dirty: true })
+  await journal(record('other', 'note'), { draft: edit, dirty: true })
+  await journal(record('drafts', 'note', 'shop-two'), { draft: local, dirty: true })
+  await journal(record('drafts', 'note', primary, JSON.stringify(['first-save', 'isolated'])), { draft: local, dirty: true })
+  await journal(record('drafts', 'saved'), { draft: { ...edit, id: 'saved' }, dirty: false })
+  await journal(record('drafts', 'bin'), { draft: { ...local, id: 'bin' }, dirty: true })
+  await localBin(owner, 'delete', record('drafts', 'bin'))
+  const snapshot = await checkBackupDrafts(owner, primary)
+
+  if (snapshot.unavailable || snapshot.drafts.length !== 2 ||
+    !snapshot.drafts.some(row => row.topic === 'drafts' && row.first && row.title === local.title) ||
+    !snapshot.drafts.some(row => row.topic === 'other' && !row.first && row.title === edit.title)) {
+    throw new Error('未同步草稿未正确按业务和主题隔离')
+  }
+
+  sessionStorage.setItem(windowId, 'backup-two')
+  await journal(record('other', 'note'), {
+    draft: { ...edit, title: '另一窗口' }, dirty: true,
+    pending: { request_id: 'saving', expected_revision: 3, fields: fields(edit) }
+  })
+  const second = await checkBackupDrafts(owner, primary)
+  const conflict = second.drafts.find(row => row.topic === 'other')
+
+  if (!conflict?.pending || conflict.canOpen || conflict.copies !== 2 ||
+    !(await journal(record('other', 'note')))?.pending) {
+    throw new Error('备份核对遗漏了另一窗口或修改了待确认请求')
+  }
+}
+
 export async function firstSaveProbe() {
   const previous = sessionStorage.getItem(windowId)!
   const failures: string[] = []
 
   try {
-    for (const probe of [initialCopy, () => reopen(false), () => reopen(true)]) {
+    for (const probe of [initialCopy, () => reopen(false), () => reopen(true), backupProbe]) {
       try {
         await probe()
       } catch (error) {

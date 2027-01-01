@@ -1,6 +1,8 @@
 import { Button, type PluginContext } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
+import { BusinessBackup } from './business-backup'
+
 interface Inventory {
   folders?: Record<string, number | null>
   token: string
@@ -65,28 +67,6 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
       active = false
     }
   }, [ctx])
-
-  const backup = async () => {
-    setBusy(true)
-    setMessage('正在保存并校验备份…')
-
-    try {
-      const result = await ctx.rest<{ location: string; topics: number; bytes: number; pending?: number }>('/evidence-storage/backup', {
-        method: 'POST',
-        timeoutMs: 300000
-      })
-
-      setMessage(
-        '已校验 ' + result.topics + ' 个主题，' + size(result.bytes) + '。' +
-          (result.pending ? result.pending + ' 项迁移记录待核对，请检查原动作结果和页面暂停状态。' : '') +
-          '备份位于后台所在电脑 ' + result.location
-      )
-    } catch (e) {
-      setMessage(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const run = async (cleanup: boolean) => {
     setBusy(true)
@@ -200,15 +180,7 @@ export function EvidenceStorage({ ctx,expanded }: { ctx: PluginContext;expanded?
           {scan ? '确认清理到期记录' : '查看空间与清理预览'}
         </Button>
       </div>
-      <details className="space-y-2">
-        <summary>备份整个业务</summary>
-        <p>
-          把本业务各主题的设置、稿件、素材、经验和历史回执打包到后台所在电脑，不包含平台登录会话。请妥善保管，迁移前先停止任务。
-        </p>
-        <Button disabled={busy} onClick={() => void backup()} variant="outline">
-          创建并校验本地备份
-        </Button>
-      </details>
+      <BusinessBackup busy={busy} ctx={ctx} onBusy={setBusy} />
       {message && <p role="status">{message}</p>}
     </details>
   )

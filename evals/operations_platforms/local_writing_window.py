@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from local_workspace_upgrade import BODY, DRAFT, TITLE, seed
 from package_upgrade import build_commit, enforce, interpreter, isolated_profile
@@ -53,6 +54,30 @@ def check_first_input(store, expected):
     enforce(project(copies[0]["document"])["body"] == "记得问店主店名的来历。", "恢复后保存的内容不完整")
 
 
+def check_archives(directory, data):
+    from plugins.operations import portable
+    from plugins.operations.writing_document import project
+
+    paths = {path.name: path for path in (directory.root / "backups").glob("*.zip")}
+    order = json.loads(Path("archive-order.json").read_text(encoding="utf-8"))
+    enforce(len(paths) == 2 and set(order) == set(paths), "备份文件数量或显示的位置不符")
+    for expected, name in enumerate(order):
+        with ZipFile(paths[name]) as archive:
+            manifest = portable.inspect(archive)
+        enforce(manifest["business"] == data["business"] and len(manifest["topics"]) == 2, "备份业务或主题不符")
+        for index, entry in enumerate(data["topics"]):
+            topic, = (item for item in manifest["topics"] if item["id"] == entry["id"])
+            drafts = [row["data"] for row in topic["objects"] if row["kind"] == "writing_draft"]
+            original, = (row for row in drafts if row["id"] == DRAFT)
+            check_draft(original, entry, "return", index)
+            if expected and index == 0:
+                extra, = (row for row in drafts if row["title"] == "临时笔记")
+                enforce(len(drafts) == 2 and project(extra["document"])["body"] == "记得问店主店名的来历。",
+                        "新增工作稿不完整或重复")
+            else:
+                enforce(len(drafts) == 1, "未保存的输入提前写入备份或串入其他主题")
+
+
 def inspect(directory, data, stage):
     from plugins.operations import writing_drafts as drafts
 
@@ -75,6 +100,8 @@ def inspect(directory, data, stage):
             enforce(data["consent"], "未生成新授权编号")
         enforce(authorized == ({first: data["consent"]} if confirmed else {}), "授权范围或授权编号变化")
         enforce(store.scope["paused"] and not store.objects("content"), "业务恢复执行或工作稿被提交")
+    if stage == "return" and data["backup_drafts"]:
+        check_archives(directory, data)
     return data
 
 
@@ -104,8 +131,10 @@ def probe(stage, root, source, data):
     return inspect(directory, data, stage)
 
 
-def window(root, app, commit, node, stage, env, first_input):
-    options = ["--first-input"] if first_input and stage == "return" else []
+def window(root, app, commit, node, stage, env, data):
+    options = ["--first-input"] if data["first_input"] and stage == "return" else []
+    if options and data["backup_drafts"]:
+        options.append("--backup-drafts")
     subprocess.run([node, Path(__file__).resolve().with_name("package-window.mjs"), app, commit, stage, "--local-writing", *options],
                    env=env, cwd=root, check=True, timeout=260)
 
@@ -119,14 +148,14 @@ def run(args):
         initial = root / "initial"
         initial.mkdir()
         old_env, new_env = isolated_profile(initial), isolated_profile(root)
-        data = {"first_input": args.first_input}
+        data = {"first_input": args.first_input or args.backup_drafts, "backup_drafts": args.backup_drafts}
         for stage in ("seed", "restore", "upgrade", "rollback", "return"):
             app, commit = legacy if stage in ("seed", "rollback") else current
             env = old_env if stage == "seed" else new_env
             python, source, variables = interpreter(app, commit, env)
             if stage in ("upgrade", "rollback", "return"):
                 window(root, app, commit, node, stage, {**env, "HERMES_RUNTIME_DIR": variables["HERMES_RUNTIME_DIR"]},
-                       args.first_input)
+                       data)
             result = subprocess.run([*python, "-B", Path(__file__).resolve(), "--probe", stage, source],
                                     input=json.dumps(data), env=variables, cwd=root, text=True, check=True,
                                     stdout=subprocess.PIPE, timeout=90)
@@ -145,4 +174,5 @@ if __name__ == "__main__":
         parser.add_argument("--legacy-from", required=True)
         parser.add_argument("--desktop-node", type=Path, required=True)
         parser.add_argument("--first-input", action="store_true", help="核对第一次保存前的本机暂存、删除与恢复")
+        parser.add_argument("--backup-drafts", action="store_true", help="核对备份前提示及显式保存前后的两份归档")
         run(parser.parse_args())

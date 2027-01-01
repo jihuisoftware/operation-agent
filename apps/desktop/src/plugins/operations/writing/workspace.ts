@@ -87,6 +87,12 @@ export function cachedDraft(key: string) {
   return retained.get(key)
 }
 
+export function* pendingEditors(scopePrefix: string) {
+  for (const [key, writer] of retained) {
+    if (key.startsWith(scopePrefix) && dirty(writer)) {yield [key, writer.state.get()] as const}
+  }
+}
+
 window.addEventListener('hermes-save-documents', event => {
   const { waitUntil } = (event as CustomEvent<{ waitUntil: (work: Promise<void>) => void }>).detail
 

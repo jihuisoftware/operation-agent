@@ -118,6 +118,43 @@ export async function journal(key: string, value?: Recovery, source?: Entry): Pr
   })
 }
 
+// Copies are keyed by [stringified [stringified scope, draft], window].
+// Read this business only, one document at a time, including sibling topics.
+export async function visitBusinessCopies(scopePrefix: string, visit: (key: string, value: Recovery, own: boolean) => void) {
+  const quoted = (text: string) => JSON.stringify([text]).slice(0, -2)
+  const prefix = quoted(quoted(scopePrefix))
+  const current = windowKey()
+  const db = await database()
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('copies')
+      const cursor = tx.objectStore('copies').openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+
+      cursor.onsuccess = () => {
+        const row = cursor.result
+
+        if (!row) {return}
+
+        const entry = row.value as Entry
+
+        try {
+          if (!entry.removed) {visit(entry.key, entry.value, entry.window === current)}
+          row.continue()
+        } catch (error) {
+          tx.abort()
+          reject(error)
+        }
+      }
+
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function changeProfile(change: { connectionId: string; profile: string; renamedTo?: string }) {
   const db = await database()
 
