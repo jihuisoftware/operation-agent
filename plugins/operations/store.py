@@ -628,24 +628,8 @@ class Store:
 
     def add_asset(self, filename, content, authorized, *, cover_metadata=None):
         from plugins.plugin_storage import plugin_data_dir
-        if not authorized or not content or len(content) > 20 * 1024 * 1024:
-            raise ValueError("素材必须确认使用授权，且文件不超过 20 MB")
-        digest = hashlib.sha256(content).hexdigest()
-        suffix = Path(filename).suffix.lower()
-        if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
-            raise ValueError("首版支持 PNG、JPEG、WebP 图片")
-        from io import BytesIO
-        from PIL import Image
-        try:
-            with Image.open(BytesIO(content)) as picture:
-                if picture.format not in {"PNG", "JPEG", "WEBP"} or picture.width * picture.height > 40_000_000:
-                    raise ValueError("图片格式不支持或像素数量超过 4000 万")
-                expected = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}[suffix]
-                if picture.format != expected:
-                    raise ValueError("图片扩展名与实际格式不一致")
-                picture.verify()
-        except (OSError, Image.DecompressionBombError) as exc:
-            raise ValueError("无法验证图片文件") from exc
+        from .asset_views import validate_upload
+        digest, suffix = validate_upload(filename, content, authorized)
         directory = plugin_data_dir("operations") / "assets"
         directory.mkdir(exist_ok=True)
         from utils import atomic_write_bytes

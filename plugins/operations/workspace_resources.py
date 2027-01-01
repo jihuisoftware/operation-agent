@@ -130,6 +130,16 @@ def save_uploaded_asset(store, identity):
             _save_asset_row(store, db, identity)
 
 
+def authorize_restored_image(store, db, identity):
+    # A migrated image starts a new consent period. Old reviews cannot revive.
+    updated = db.execute("""UPDATE objects SET data=json_set(data,'$.authorized',json('true'),'$.consent_revision',?)
+                            WHERE kind='asset' AND id=? AND json_type(data,'$.authorized')='false'
+                            AND COALESCE(json_extract(data,'$.revoked'),0)=0""", (uuid.uuid4().hex, identity))
+    if not updated.rowcount:
+        raise ValueError("图片授权已变化，请刷新后重试")
+    _save_asset_row(store, db, identity)
+
+
 def _save_asset_row(store, db, identity):
     row = db.execute("SELECT * FROM objects WHERE id=? AND kind='asset'", (identity,)).fetchone()
     db.execute("INSERT OR REPLACE INTO directory.resources VALUES (?,'asset',?,?,?)", (store.scope['business_id'], identity, row['data'], row['created']))

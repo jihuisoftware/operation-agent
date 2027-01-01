@@ -38,6 +38,12 @@ def archive(identity: str, body: dict):
     return checked_resource(lambda: drafts.archive(Store(), identity, body))
 
 
+@router.post('/{identity}/confirm-image')
+def confirm_image(identity: str, body: dict):
+    from ..writing_images import confirm
+    return checked_resource(lambda: confirm(Store(), identity, body))
+
+
 @router.post('/{identity}/submit')
 def submit(identity: str, body: dict):
     from ..writing_submission import submit as finalize

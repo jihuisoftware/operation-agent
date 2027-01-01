@@ -67,28 +67,12 @@ export function WritingPanels({ controller, ctx, initialCover = false }: Props) 
           }}
         />
       </details>}
-      <WritingSources controller={controller} ctx={ctx} preview={preview} />
-      <details>
-        <summary>正文图片与封面选择</summary>
-        {current.asset_ids.map(id => (
-          <div key={id}>
-            <AssetImage ctx={ctx} id={id} />
-            <Button
-              aria-pressed={draft.cover_asset_id === id}
-              onClick={() => controller.edit({ cover_asset_id: id })}
-              size="sm"
-              variant="outline"
-            >
-              设为封面
-            </Button>
-          </div>
-        ))}
-        {draft.cover_asset_id && (
-          <Button onClick={() => controller.edit({ cover_asset_id: '' })} variant="ghost">
-            取消独立封面
-          </Button>
-        )}
-      </details>
+      <WritingSources
+        controller={controller}
+        ctx={ctx}
+        images={{ ids: current.asset_ids, clearPreview: () => setPreview(null) }}
+        preview={preview}
+      />
       {(draft.revision > 0 || draft.origin.content_id) && <details onToggle={event => setCoverOpen(event.currentTarget.open)} open={coverOpen} ref={element => { if (initialCover && element && !element.dataset.focused) { element.dataset.focused = 'true'; element.scrollIntoView?.({ block: 'nearest' }) } }}>
         <summary>设计封面</summary>
         {draft.cover_asset_id && <AssetImage ctx={ctx} id={draft.cover_asset_id} />}

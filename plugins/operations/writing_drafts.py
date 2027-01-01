@@ -201,6 +201,9 @@ def editor_choices(store, draft_id, from_content, from_revision):
             return editor_options(db, {})
         selected, required = source_selection(db, draft)
         choices = editor_options(db, {"source_ids": selected})
+        if draft_id and store.workspace:
+            from .writing_images import review
+            choices["image_review"] = review(store, db, draft)
         if feedback := for_editor(db, draft):
             choices["phone_feedback"] = feedback
         available = {row["id"] for row in choices["sources"]}

@@ -1,5 +1,6 @@
 """Read and edit two local working copies across real desktop runtimes without starting a browser."""
 import argparse
+from base64 import b64encode
 from hashlib import sha256
 import json
 import os
@@ -28,10 +29,12 @@ def seed(store, index):
     policy.update(topic=f"街区{index + 1}", goal="整理走访笔记", style="只记当天所见", paused=True)
     store.configure(policy, version)
     images = []
+    originals = {}
     for color in (("blue", "green") if not index else ("green", "blue")):
         stream = BytesIO()
         Image.new("RGB", (16, 16), color).save(stream, "PNG")
         images.append(store.add_asset(color + ".png", stream.getvalue(), True))
+        originals[color] = b64encode(stream.getvalue()).decode()
     store.put("source", {"text": BODY[index], "title": TITLE, "scope_topic": policy["topic"]}, "notes")
     document = from_plain(BODY[index], images)
     document["content"][0]["content"][0]["marks"] = [{"type": "bold"}]
@@ -39,7 +42,7 @@ def seed(store, index):
     request = dict(id=DRAFT, request_id="new", first_save=fields)
     result = drafts.create(store, request)
     enforce(drafts.create(store, request) == result, "首次保存重复生效")
-    return dict(id=store.scope["id"], images=images, digest=result["input_digest"])
+    return dict(id=store.scope["id"], images=images, digest=result["input_digest"], originals=originals)
 
 
 def edit(store, expected):
@@ -219,6 +222,37 @@ def restore_library(directory, data, path):
         enforce(image.get("revoked") and image.get("consent_revision") == data["revision"], "旧备份撤回记录丢失")
 
 
+def confirm_original(directory, data):
+    from plugins.operations import writing_drafts as drafts, writing_images
+
+    entry, peer = data["topics"]
+    store = directory.store(data["business"], entry["id"])
+    checked = drafts.editor_choices(store, DRAFT, "", "")["image_review"]
+    cover, picture = checked["items"]
+    enforce(cover["state"] == "revoked" and not cover.get("proof"), "撤回图片不应提供直接授权")
+    enforce(picture["state"] == "unconfirmed" and picture["id"] == entry["images"][1], "待核对图片不符")
+    request = dict(asset_id=picture["id"], proof=picture["proof"], expected_revision=checked["revision"],
+                   authorized=True, name="green.png", data=entry["originals"]["green"])
+    try:
+        writing_images.confirm(store, DRAFT, {**request, "data": entry["originals"]["blue"]})
+    except ValueError as exc:
+        enforce("原图不一致" in str(exc), "核对原图前发生异常")
+    else:
+        raise RuntimeError("另一张图片错误通过核对")
+    with store.connection() as db:
+        before = drafts.read(db, DRAFT)
+    result = writing_images.confirm(store, DRAFT, request)
+    enforce(result["id"] == picture["id"], "授权了另一张图片")
+    with store.connection() as db:
+        enforce(drafts.read(db, DRAFT) == before, "授权改变了工作草稿")
+        enforce(not db.execute("SELECT 1 FROM actions UNION ALL SELECT 1 FROM commands").fetchone(), "授权派发了任务")
+    sibling = directory.store(data["business"], peer["id"])
+    images = sibling.objects("asset")
+    enforce([row["id"] for row in images if row["authorized"]] == [picture["id"]], "授权范围发生变化")
+    status = drafts.editor_choices(sibling, DRAFT, "", "")["image_review"]
+    enforce([row["state"] for row in status["items"]] == ["confirmed", "revoked"], "第二个主题的图片顺序或权限异常")
+
+
 def step(stage, root, source, data):
     enforce(root.name.startswith("ops-local-workspace-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
             "仅在隔离配置中演练")
@@ -233,6 +267,8 @@ def step(stage, root, source, data):
     legacy = root / "legacy-library.zip"
     if stage == "legacy-import":
         restore_library(directory, data, legacy)
+        if data.get("confirm_original"):
+            confirm_original(directory, data)
         return data
     if stage in ("seed", "legacy-export"):
         first = directory.store()
@@ -256,6 +292,8 @@ def step(stage, root, source, data):
         if (stage, index) in (("upgrade", 0), ("rollback", 1)):
             edit(store, entry)
         verify(store, entry, index, stage)
+    if stage == "restore" and data.get("confirm_original"):
+        confirm_original(directory, data)
     if stage == "return":
         if data.get("shared_assets"):
             data["library"] = prepare_library(directory, data)
@@ -271,12 +309,12 @@ def run(args):
     with TemporaryDirectory(prefix="ops-local-workspace-") as folder:
         root = Path(folder).resolve()
         env = isolated_profile(root)
-        data = {"shared_assets": args.shared_assets}
+        data = {"shared_assets": args.shared_assets or args.confirm_original, "confirm_original": args.confirm_original}
         final = ("interrupt", "restore") if args.interrupt_restore else ("restore",)
-        archives = ("legacy-export", "legacy-import") if args.shared_assets else ()
+        archives = ("legacy-export", "legacy-import") if data["shared_assets"] else ()
         for stage in ("seed", "upgrade", "rollback", "return", *final, *archives):
             if stage == "legacy-export":
-                data = {}
+                data = {"confirm_original": args.confirm_original}
             if stage == final[0] or stage in archives:
                 fresh = root / stage
                 fresh.mkdir()
@@ -305,4 +343,5 @@ if __name__ == "__main__":
         parser.add_argument("--legacy-from", default=BASE)
         parser.add_argument("--interrupt-restore", action="store_true", help="在临时配置中断素材安装并重新恢复")
         parser.add_argument("--shared-assets", action="store_true", help="核对未同步的共享原图与撤回记录")
+        parser.add_argument("--confirm-original", action="store_true", help="核对共享图片并用原始测试文件逐张确认")
         run(parser.parse_args())

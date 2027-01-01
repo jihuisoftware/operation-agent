@@ -1,59 +1,21 @@
 import { Button, type PluginContext, useValue } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
 
-import type { RecordRow } from '../types'
-
+import { useChoices } from './choices'
 import type { Writer } from './controller'
+import { ImageReviewPanel } from './image-review'
 import { PhoneSuggestions } from './phone-feedback'
-import type { PhoneFeedback } from './review-navigation'
-import type { Draft, Preview } from './types'
-
-interface Choices {
-  phone_feedback?: PhoneFeedback
-  sources: RecordRow[]
-  required_source_ids?: string[]
-  missing_source_ids?: string[]
-}
+import type { Preview } from './types'
 
 interface Props {
   controller: Writer
   ctx: PluginContext
+  images?: { ids: string[]; clearPreview: () => void }
   preview: Preview | null
 }
 
-function choicesPath(draft: Draft) {
-  const path = '/content/editor-options'
-
-  if (draft.revision) { return path + '?draft_id=' + encodeURIComponent(draft.id) }
-
-  if (!draft.origin.content_id) { return path }
-
-  return path + '?' + new URLSearchParams({
-    from_content: draft.origin.content_id, from_revision: draft.origin.content_revision ?? ''
-  })
-}
-
-export function WritingSources({ controller, ctx, preview }: Props) {
+export function WritingSources({ controller, ctx, images, preview }: Props) {
   const { draft } = useValue(controller.state)
-  const path = choicesPath(draft)
-  const [choices, setChoices] = useState<Choices>()
-  const [error, setError] = useState('')
-  const [refresh, setRefresh] = useState(0)
-
-  useEffect(() => {
-    let live = true
-
-    setError('')
-    setChoices(undefined)
-    void ctx.rest<Choices>(path).then(value => {
-      if (live) { setChoices(value) }
-    }).catch(reason => {
-      if (live) { setError(String(reason)) }
-    })
-
-    return () => { live = false }
-  }, [ctx, path, draft.origin.content_revision, preview, refresh])
-
+  const { choices, error, refresh } = useChoices(ctx, draft, preview)
   const required = new Set(choices?.required_source_ids)
   const missing = choices?.missing_source_ids ?? []
   const blocked = missing.filter(id => required.has(id)).length
@@ -63,7 +25,7 @@ export function WritingSources({ controller, ctx, preview }: Props) {
   return (
     <>
       {feedback && feedback.revision === draft.origin.content_revision && feedback.id === draft.origin.content_id && (
-        <PhoneSuggestions controller={controller} feedback={feedback} refresh={() => setRefresh(n => n + 1)} />
+        <PhoneSuggestions controller={controller} feedback={feedback} refresh={refresh} />
       )}
       <details>
         <summary>原创与来源</summary>
@@ -77,7 +39,7 @@ export function WritingSources({ controller, ctx, preview }: Props) {
           我确认这是一篇本人原创手稿
         </label>
         {draft.origin.kind !== 'original' && <p className="text-xs">此稿派生自已有内容，保留原稿依据及权限约束。</p>}
-        <Button onClick={() => setRefresh(n => n + 1)} size="sm" variant="ghost">
+        <Button onClick={refresh} size="sm" variant="ghost">
           {draft.origin.content_revision ? '刷新来源与手机建议' : '刷新来源'}
         </Button>
         {error && <p role="alert">{error}</p>}
@@ -108,6 +70,20 @@ export function WritingSources({ controller, ctx, preview }: Props) {
           ))}
         </div>
       </details>
+      {images && (
+        <ImageReviewPanel
+          choiceError={error}
+          controller={controller}
+          ctx={ctx}
+          ids={images.ids}
+          legacy={Boolean(choices && !choices.image_review)}
+          refresh={() => {
+            images.clearPreview()
+            refresh()
+          }}
+          review={choices?.image_review}
+        />
+      )}
     </>
   )
 }
