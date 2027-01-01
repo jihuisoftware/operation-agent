@@ -1,11 +1,13 @@
 /** Exercise the packaged renderer against its own local backend, in the upgrade sandbox. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { _electron as electron, expect } from '@playwright/test'
 
 const [app, commit, stage] = process.argv.slice(2)
+const localWriting = process.argv.includes('--local-writing')
+if (localWriting) assert.deepEqual(process.argv.slice(5), ['--local-writing'])
 const root = await realpath(process.cwd())
 assert(path.basename(root).startsWith('operations-upgrade-'))
 assert(['seed', 'upgrade', 'rollback', 'return'].includes(stage))
@@ -47,7 +49,17 @@ if (['--phone-transfer', '--phone-lesson', '--phone-trial','--phone-reply','--ph
   env.ANDROID_HOME = path.join(home, 'Library/Android/sdk')
   assert.equal(await realpath(path.join(env.ANDROID_HOME, 'platform-tools/adb')), path.join(env.ANDROID_HOME, 'platform-tools/adb'))
 }
-const stop = () => execFileSync(gateway, ['gateway', 'stop'], { cwd: home, env, timeout: 60000, stdio: 'pipe' })
+// A fresh, isolated HOME cannot resolve the development checkout's dependencies.
+// Use the current package's activated launcher for both lifecycle calls.
+const cliRoot = localWriting ? path.join(root, stage) : home
+const cli = localWriting ? './.hermes/bin/hermes' : gateway
+if (localWriting) {
+  const bin = path.join(cliRoot, '.hermes/bin')
+  await mkdir(bin, { recursive: true })
+  assert.equal(await realpath(bin), bin)
+  await symlink(gateway, path.join(cliRoot, cli))
+}
+const stop = () => execFileSync(cli, ['gateway', 'stop'], { cwd: cliRoot, env, timeout: 60000, stdio: 'pipe' })
 const desktopLog = path.join(profile, 'logs/desktop.log')
 async function bootLog() {
   try {
@@ -241,7 +253,9 @@ async function inspect(instance, previous) {
       return startup.includes(payload) && startup.includes('Hermes gateway is ready')
     }, { timeout: 100000 }).toBe(true)
     const later = window.getByText('稍后再选择提供方', { exact:true })
-    const plan = window.locator('[data-tour="sidebar-nav-operations:operator-nav"]')
+    const plan = window.locator(localWriting
+      ? '[data-tour="sidebar-nav-operations:content-nav"]'
+      : '[data-tour="sidebar-nav-operations:operator-nav"]')
     // The nav renders underneath the connecting and first-run overlays.
     // Wait for an actionable target rather than forcing a click behind them.
     await expect(async () => {
@@ -249,6 +263,11 @@ async function inspect(instance, previous) {
       await plan.click({ trial: true, timeout: 750 })
     }).toPass({ timeout: 60000 })
     await plan.click({ timeout: 10000 })
+    if (localWriting) {
+      const { exercise } = await import('./package-writing.mjs')
+      await exercise(window, stage, root)
+      return
+    }
     if (distribution) {
       await distribution.exercise(window, pages, process.argv[process.argv.indexOf('--distribution') + 1])
       return
