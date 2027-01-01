@@ -656,6 +656,21 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 草稿逐图授权
+
+2027 年 1 月 2 日，Apple Silicon 本地轻量包对应干净提交 `03e2334722eeac52630278e6c08fe828701924d6`，应用标识 `com.jihuisoftware.operations.preview`。临时签名，未经公证、未发布。校验目录为 `apps/desktop/release/validation-03e2334722/`。镜像与压缩包摘要已核对，构建目录、只读挂载的镜像和解压副本通过严格签名校验。DMG 与 ZIP 内的运行时清单一致。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-03e2334722-local-arm64.dmg | 478020037 | `a0cd8a757c7d4fd230312669e5f11e683016231d8ef75f7bd4aa1a417197ad23` |
+| Operations-Agent-0.5.0-03e2334722-local-arm64.zip | 484802103 | `e38547641846f190255864a807064a18130ba4364b5852abe854c0b9ca6a2204` |
+
+- [私有写稿接口](../../tests/plugins/test_operations_writing_images.py)用临时业务验证封面优先、图片去重、逐图确认及二次迁移。另一主题的确认、旧配置的确认、错图、漏确认、重复提交、过期修订与验证文件期间撤回授权均不能写入。参考图不能取得素材授权。独立运行 6 个文件共 45 项通过。
+- [桌面组件](../../apps/desktop/src/plugins/operations/writing/image-review.test.tsx)覆盖确认前比对文件、选错时不上传、取消、编辑期间关闭确认和旧后台的封面操作。写作组件与控制器等 5 个文件共 18 项通过。
+- [包内演练](../../evals/operations_platforms/local_workspace_upgrade.py)使用 `--confirm-original --interrupt-restore`。解压副本与 0.3.0 的 `1992246c0c`、0.4.0 的 `13b077351c` 分别交替运行。构建目录应用另与上一份 0.5.0 本地包 `7675bc3be6` 交替运行。三组各八个独立进程，均完成升级、回退、再升级、导入中断与重试、旧版导出和新版导入。使用初次建稿时的合成图片，错图被拒，匹配的单张图片确认后能在同一业务的另一个主题使用。已撤回的封面未被授权，原工作稿未改动，也未生成执行任务。
+
+桌面验证使用组件测试。包内进程只读写本地临时业务，未打开真实桌面窗口、登录平台或发送内容。含平台的窗口升级演练仍暂停。
+
 ### v0.5.0 共享原图与旧备份回读
 
 2027 年 1 月 2 日，干净构建提交 `7675bc3be6802c71faa6aabc3be21f9834418173`。Apple Silicon 本地轻量包使用临时签名，未公证、未发布。校验目录为 `apps/desktop/release/validation-7675bc3be6/`。应用标识 `com.jihuisoftware.operations.preview`。镜像校验及只读挂载通过，DMG 与 ZIP 中的运行时清单一致。构建目录、镜像及解压副本均通过严格签名校验。

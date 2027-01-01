@@ -111,3 +111,19 @@ def test_change_while_checking_the_original_cannot_be_overwritten(restored, monk
     response = client.post(CONFIRM, json=request, params=scope)
     assert response.status_code == 409, response.text
     assert review(client, scope)["items"][0]["state"] == "revoked"
+
+
+def test_another_import_resets_consent_and_rejects_the_previous_profiles_open_dialog(restored, tmp_path, monkeypatch):
+    client, directory, scope, _, _ = restored
+    first, second, _ = review(client, scope)["items"]
+    pending = upload(second, "orange")
+    assert client.post(CONFIRM, json=upload(first), params=scope).status_code == 200
+    archive = tmp_path / "next.zip"
+    portable.export_business(directory, scope["business_id"], archive)
+    another = workspace(tmp_path / "another", monkeypatch)
+    portable.restore(another, archive)
+    assert client.post(CONFIRM, json=pending, params=scope).status_code == 409
+    current = review(client, scope)["items"]
+    assert [item["state"] for item in current] == ["unconfirmed", "unconfirmed", "missing"]
+    assert client.post(CONFIRM, json=upload(current[1], "orange"), params=scope).status_code == 200
+    assert [item["state"] for item in review(client, scope)["items"]] == ["unconfirmed", "confirmed", "missing"]
