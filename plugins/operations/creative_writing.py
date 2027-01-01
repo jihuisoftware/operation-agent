@@ -3,7 +3,7 @@ import re
 
 from . import creative_claims
 from .outcomes import StageSkipped
-from .writing_style import choose
+from .writing_style import choose, fill_examples
 
 VERSION = "creative-v1"
 LIGHT = (
@@ -133,7 +133,7 @@ def style_inputs(skill, references, plans, strategy, card):
     if card["mode"] == "example" and not chosen:
         raise StageSkipped("待补素材：范文驱动需要一篇同类型的指定范文")
     matches = matching_examples(samples, scene)
-    selected["examples"] = [*chosen, *matches][:2]
+    selected["examples"] = fill_examples(chosen, matches)
     if any(row.get("scene") != scene for row in [*references, *samples]):
         excluded.append("不同场景或类型未确认的示例不混用")
     return selected, excluded

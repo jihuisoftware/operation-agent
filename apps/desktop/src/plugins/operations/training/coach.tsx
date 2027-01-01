@@ -199,7 +199,7 @@ function Memories({ room }: { room: Room }) {
         自动积累偏好
       </label>
       <p className="text-xs leading-5 text-muted-foreground">
-        同一篇多次批改只计一票。明确要求和已确认写法优先。关闭自动积累后，试写和写稿都不再使用候选写法，已生效写法和指定范文仍需通过资料核对。
+        同一篇多次批改只计一票。粘贴或导入同一正文时，换标题、改空格或换行都不增加票数。明确要求和已确认写法优先。关闭自动积累后，试写和写稿都不再使用候选写法，已生效写法和指定范文仍需通过资料核对。
       </p>
       <UnavailableReviews room={room} />
       {data.rules.length > 4 && (
@@ -225,6 +225,17 @@ function Memories({ room }: { room: Room }) {
               查看批改 · {findVersion(data, id)?.row.title}
             </button>
           ))}
+          {!!rule.earlier?.length && (
+            <details className="my-2 text-xs text-muted-foreground">
+              <summary>另有 {rule.earlier.length} 次较早批改未计票</summary>
+              <p>同一篇在相同范围内，对同一方面只计最近一次有效意见。撤销后会重新核对较早的批改。</p>
+              {rule.earlier.map(id => (
+                <button className="block text-left text-primary" key={id} onClick={() => room.pick(id)} type="button">
+                  查看较早批改 · {findVersion(data, id)?.row.title}
+                </button>
+              ))}
+            </details>
+          )}
           <div className="flex flex-wrap gap-1">
             {rule.pending_review ? (
               <ReviewTransfer key={JSON.stringify([data.scope, data.stamp, rule.basis])} room={room} rule={rule} />

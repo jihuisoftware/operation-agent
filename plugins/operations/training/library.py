@@ -1,10 +1,7 @@
 """Private style samples. Only an explicit training copy creates a session."""
 import json
-import re
-import unicodedata
 
 from .. import writing_preferences as prefs, writing_samples, writing_style
-from ..operator_memory import identity
 from ..policy import now_iso
 from ..store import encoded
 from ..writing_drafts import DraftConflict
@@ -41,14 +38,17 @@ def catalog(db, current, policy, platform):
 
 def samples(db, current):
     # Two per scene suffice even when the planner changes the scene after reading the brief.
-    return [dict(title=row[0], scene=row[1], body=row[2]) for row in db.execute("""
-        SELECT title,scene,opening FROM (
-          SELECT json_extract(data,'$.title') AS title, json_extract(data,'$.scene') AS scene,
+    base = prefix(current)
+    rows = db.execute("""
+        SELECT id,title,scene,opening FROM (
+          SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.scene') AS scene,
                  substr(json_extract(data,'$.body'),1,220) AS opening, rowid AS position,
                  row_number() OVER (PARTITION BY json_extract(data,'$.scene') ORDER BY rowid DESC) AS rank
           FROM objects WHERE kind='training_example' AND id GLOB ? AND json_extract(data,'$.enabled')=1
         ) WHERE rank<=2 ORDER BY position DESC
-    """, (prefix(current) + "*",))]
+    """, (base + "*",))
+    for key, title, scene, opening in rows:
+        yield key.removeprefix(base), dict(title=title, scene=scene, body=opening)
 
 
 def read(db, current, key):
@@ -88,8 +88,7 @@ def add(db, current, body):
         text = book.text(entry.get("body"), 10000)
         if "\x00" in title + text:
             raise ValueError("请提供可读的文章文本")
-        normalized = re.sub(r"\s+", "", unicodedata.normalize("NFC", text))
-        key = prefix(current) + identity(normalized)
+        key = prefix(current) + writing_samples.body_key(text)
         value = dict(title=title, body=text, scene=entry["scene"], enabled=enabled)
         count += db.execute("INSERT OR IGNORE INTO objects VALUES (?,'training_example',?,?)",
                             (key, encoded(value), now_iso())).rowcount
@@ -121,6 +120,6 @@ def change(db, data, current, policy, body):
         db.execute("UPDATE objects SET data=? WHERE id=? AND kind='training_example'", (encoded(value), key))
         return selected, "已开启写作参考" if value["enabled"] else "已暂停写作参考"
     item = book.create(data, value["title"], value["scene"], {}, "范文练习",
-                       family=materials.family(value["title"], value["body"]))
+                       family=writing_samples.body_key(value["body"]))
     version = book.append(item, value["title"], value["body"], "范文副本")
     return version["id"], "已创建独立训练副本"

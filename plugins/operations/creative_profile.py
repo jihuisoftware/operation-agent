@@ -154,9 +154,8 @@ def read(store, policy, db=None):
         current = preferences(store, db, policy, "xiaohongshu")
         profile = strategy(current, policy)
         if profile["mode"] == "example":
-            from .training.materials import writing_examples
-            from .writing_style import examples
-            refs = examples(db, current) + writing_examples(db, current, policy, "xiaohongshu")
+            from .training import examples
+            refs = examples.collect(db, current, policy, "xiaohongshu")
             profile["example_scenes"] = sorted({item["scene"] for item in refs if item["scene"] in SCENES and item.get("body")})
             profile["stamp"] = identity(profile["stamp"], refs)
         return profile

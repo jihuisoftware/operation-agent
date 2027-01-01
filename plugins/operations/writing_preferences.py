@@ -133,12 +133,12 @@ def formal_inputs(store, policy, text):
 
 def compose_inputs(db, current, policy, platform, text, *, formal=False, rows=None):
     from .training import memory
-    from .training.materials import writing_examples
+    from .training import examples
 
     if rows is None:
         rows = style_rules.article_rows(db, current, policy, platform)
     rows = writing_samples.usable(rows)
-    refs = style_rules.examples(current, rows) + writing_examples(db, current, policy, platform)
+    refs = examples.collect(db, current, policy, platform, rows=rows)
     scores = article_scores.evidence(current, rows, current['values']['scene'], text)
     skill = style_rules.compose(current, platform, text, refs)
     if not formal:
@@ -236,7 +236,7 @@ def catalog(store, platform, article=None):
         if not account and platform == 'xiaohongshu':
             account = policy.get('account_id', '')
     return {**writing_outcomes.display(report), **(view(current, policy) if platform == 'xiaohongshu' and not article else {}),
-            'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits', 'support')} for row in articles.values()
+            'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits', 'support', 'body_key')} for row in articles.values()
                          if not article or row['id'] == article],
             'scores': {key: {k: m[k] for k in ('score', 'tags', 'note')} for key, m in scores.items()
                        if not article or key == article},

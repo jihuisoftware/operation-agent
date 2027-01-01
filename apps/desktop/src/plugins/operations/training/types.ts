@@ -35,6 +35,7 @@ export interface Rule {
   count?: number
   total?: number
   sources: string[]
+  earlier?: string[]
 }
 export interface Version {
   id: string

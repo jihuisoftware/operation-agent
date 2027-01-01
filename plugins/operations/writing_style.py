@@ -66,7 +66,7 @@ def article_rows(db, current, policy, platform, *, recent=False, article=None):
         rows[key] = {'id': key, 'platform': platform, 'support': support,
                      **({'unavailable': writing_samples.UNAVAILABLE} if support is None else {}),
                      'title': item['title'][:80], 'text_key': identity(item['title'], item['body']),
-                     'revision': fingerprint(item),
+                     'revision': fingerprint(item), 'body_key': writing_samples.body_key(item['body']),
                      'scene': scene, 'body': item['body'][:220], 'length': len(item['body']),
                      'structure_only': bool(item.get('analysis_context')),
                      'traits': {'问句标题': item['title'].rstrip().endswith(('?', '？')),
@@ -99,15 +99,20 @@ def rate(current, body, rows):
     current['feedback'] = feedback
 
 
-def examples(current, rows):
-    selected = [rows[k] for k, mark in ratings(current, rows).items() if mark['rating'] == 'reference']
-    # Avoid copying facts that depend on a changing data-publication grant.
-    return [{'scene': row['scene'], 'length': row['length']} if row['structure_only']
-            else {k: row[k] for k in ('title', 'body', 'scene')} for row in selected]
+def fill_examples(selected, alternatives):
+    """Do not spend the second slot on a copy of the first supplied excerpt."""
+    if len(selected) != 1 or not selected[0].get("body"):
+        return [*selected, *alternatives][:2]
+    opening = writing_samples.body_key(selected[0]["body"])
+    for row in alternatives:
+        if not row.get("body") or writing_samples.body_key(row["body"]) != opening:
+            return [*selected, row]
+    return selected
 
 
 def matching(pool, scene):
-    return sorted(pool, key=lambda row: row['scene'] != scene)[:2]
+    ranked = sorted(pool, key=lambda row: row['scene'] != scene)
+    return fill_examples(ranked[:1], ranked[1:])
 
 
 def compose(current, platform, text, refs):

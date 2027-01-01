@@ -1,12 +1,9 @@
 """Resolve topic-owned text and evidence again before generation and handoff."""
-import json
-import re
 from urllib.parse import urlsplit
 
 from .. import analysis_publication, asset_consent
 from ..publication_sources import document, snapshot
 from ..content_release import fingerprint
-from ..operator_memory import identity
 from ..writing_samples import records
 from ..writing_drafts import DraftConflict
 from ..writing_origin import evidence
@@ -122,38 +119,3 @@ def parent(db, current, platform, item):
     # A training rewrite cannot inherit a declaration that it is human-authored.
     data.pop("authorship", None)
     return {**data, "id": item["article"]}
-
-
-def family(title, body):
-    return identity(re.sub(r"\s+", "", title+body))
-
-
-def references(db, data, current, policy, platform):
-    from .library import samples
-
-    result = samples(db, current)
-    counts = {}
-    for item in sorted(data["sessions"], key=lambda s: s["updated"], reverse=True):
-        for version in reversed(item["versions"]):
-            scene = item["scene"]
-            if not version.get("reference") or counts.get(scene, 0) >= 2:
-                continue
-            try:
-                validate(db, policy, current, platform, item)
-            except ValueError:
-                continue
-            if item.get("article"):
-                result.append({"scene": item["scene"], "length": len(version["body"])})
-            else:
-                result.append({"scene": item["scene"], "title": version["title"], "body": version["body"][:220]})
-            counts[scene] = counts.get(scene, 0) + 1
-    return result
-
-
-def writing_examples(db, current, policy, platform):
-    from .memory import key
-
-    row = db.execute("SELECT data FROM objects WHERE id=? AND kind='writing_training' "
-                     "AND json_extract(data,'$.has_references')=1", (key(current['key']),)).fetchone()
-    from .creative import unpack
-    return references(db, unpack(json.loads(row[0])) if row else {"sessions": []}, current, policy, platform)

@@ -5,7 +5,7 @@ from .. import article_scores, model, model_inputs, writing_preferences as prefs
 from ..model_budget_ledger import prefix, topic_id
 from ..operator_memory import identity
 from ..policy import local_day
-from . import book, creative, materials, memory
+from . import book, creative, examples, materials, memory
 
 MODES = ("自由试写", "同题重写", "专项训练", "独立考试", "新题训练")
 ACTIONS = ("generate", "learn", "rewrite", "next", "retry")
@@ -116,7 +116,7 @@ def guidance(db, data, current, policy, platform, job):
     refs = []
     if not exam:
         rows = usable(writing_style.article_rows(db, current, policy, platform))
-        refs = materials.references(db, data, current, policy, platform) + writing_style.examples(current, rows)
+        refs = examples.collect(db, current, policy, platform, rows=rows, workbook=data)
     values = dict(current["values"], scene=scene)
     skill = writing_style.compose({**current, "values": values}, platform, job["seed"], refs)
     eligible, _ = materials.reviewed(db, data, current, policy, platform)

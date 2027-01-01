@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 
-from .. import article_scores, writing_preferences as prefs, writing_style
+from .. import article_scores, writing_preferences as prefs, writing_samples, writing_style
 from ..business_run import active
 from ..operator_memory import identity
 from ..policy import now_iso
@@ -160,7 +160,7 @@ def manual(db, data, current, policy, body):
         return body.get("version_id", "")
     if action == "paste":
         title, raw = text(body["title"], 200), text(body["body"], 10000)
-        item = create(data, title, body["scene"], {}, "我的范文", family=materials.family(title, raw))
+        item = create(data, title, body["scene"], {}, "我的范文", family=writing_samples.body_key(raw))
         return append(item, title, raw, "录入")["id"]
     item, row = locate(data, body["version_id"])
     if action == "edit":

@@ -6,6 +6,7 @@ import re
 from ..lesson_privacy import sensitive
 from ..operator_memory import identity
 from ..writing_drafts import DraftConflict
+from ..writing_samples import body_key
 from ..writing_style import AUTO, SCENES
 
 # Candidate pairs are mutually exclusive in the same scene. Model prose cannot become a standing rule.
@@ -34,9 +35,38 @@ def key(scope):
     return "writing-training:" + scope
 
 
-def votes(book):
-    result = defaultdict(dict)
+def origins(book):
+    """Resolve old pasted and imported copies on read. AI exercises keep their prompt lineage."""
+    parents = {}
+    entries = []
+
+    def root(key):
+        while key in parents:
+            parent = parents[key]
+            parents[key] = parents.get(parent, parent)
+            key = parents[key]
+        return key
+
     for item in book["sessions"]:
+        first = item["versions"][0]
+        if first["kind"] in ("录入", "范文副本", "原稿"):
+            key = ("text", body_key(first["body"]))
+            # Two editions can retain the same work ID with different bodies.
+            # Attach pasted copies of either edition before resolving votes.
+            if item.get("article"):
+                work, text = root(("work", item["family"])), root(key)
+                if work != text:
+                    parents[text] = work
+        else:
+            key = ("exercise", item["family"])
+        entries.append((item, key))
+    for item, key in entries:
+        yield item, root(key)
+
+
+def votes(book):
+    result = defaultdict(lambda: defaultdict(list))
+    for item, source in origins(book):
         for version in item["versions"]:
             review = version.get("review") or {}
             if not review.get("learned") or review["scope"] == "本篇":
@@ -46,10 +76,7 @@ def votes(book):
                 continue
             for code in review.get("signals", []):
                 axis = (scene, min(code, OPPOSITE[code]))
-                source = item["family"]
-                previous = result[axis].get(source)
-                if not previous or previous[0] < review["at"]:
-                    result[axis][source] = (review["at"], code, version["id"])
+                result[axis][source].append((review["at"], code, version["id"]))
     return result
 
 
@@ -81,8 +108,9 @@ def explicit(book):
 
 def compiled(book):
     rows = []
-    for (scene, _), samples in votes(book).items():
-        counts = Counter(v[1] for v in samples.values())
+    for (scene, _), grouped in votes(book).items():
+        samples = [sorted(entries, key=lambda v: v[0], reverse=True) for entries in grouped.values()]
+        counts = Counter(group[0][1] for group in samples)
         for code, count in counts.most_common():
             uid = identity(scene, code)
             override = book["decisions"].get(uid)
@@ -93,8 +121,11 @@ def compiled(book):
             status = {"on": "已确认", "off": "已停用"}.get(override, status)
             if book["decisions"].get(identity(scene, OPPOSITE[code])) == "on":
                 status = "已停用"
+            supporting = [group for group in samples if group[0][1] == code]
+            earlier = [v[2] for group in supporting for v in group[1:]]
             rows.append(dict(id=uid, scene=scene, code=code, text=RULES[code], state=status,
-                             count=count, total=len(samples), sources=[v[2] for v in samples.values() if v[1] == code]))
+                             count=count, total=len(samples), sources=[group[0][2] for group in supporting],
+                             **({"earlier": earlier} if earlier else {})))
     return [*book["manual"], *explicit(book), *rows]
 
 

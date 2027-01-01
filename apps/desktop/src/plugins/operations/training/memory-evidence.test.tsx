@@ -40,6 +40,19 @@ it('keeps the clear control when all linked material is unavailable and works wi
   expect(model.run).not.toHaveBeenCalled()
 })
 
+it('explains excluded copies and opens the earlier review without changing the rule', () => {
+  const model = room()
+  model.data.unavailable_reviews = []
+  model.data.rules[0].earlier = ['review']
+  render(<Coach room={model} />)
+  fireEvent.click(screen.getByText('候选'))
+  expect(screen.getByText(/1\/1 篇支持/)).toBeTruthy()
+  fireEvent.click(screen.getByText('另有 1 次较早批改未计票'))
+  fireEvent.click(screen.getByRole('button', { name: '查看较早批改 · 采访前的准备' }))
+  expect(model.pick).toHaveBeenCalledWith('review')
+  expect(model.run).not.toHaveBeenCalled()
+})
+
 it('confirms only the support that was shown', () => {
   const model = room()
 

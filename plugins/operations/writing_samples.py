@@ -1,11 +1,18 @@
 """Resolve selected articles within the writing scope before projecting their text."""
 import json
+import re
+import unicodedata
 
 from . import asset_consent, publication_sources
 from .operator_memory import identity
 from .revision_lineage import CURRENT
 
 UNAVAILABLE = "资料或配图授权已变化，暂不参与写作"
+
+
+def body_key(text):
+    """Match the library's existing NFC and whitespace convention across import routes."""
+    return identity(re.sub(r"\s+", "", unicodedata.normalize("NFC", text)))
 
 
 def records(db, current, platform, ids, limit):

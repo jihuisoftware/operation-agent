@@ -4,7 +4,7 @@ import json
 from .. import article_scores
 from ..lesson_privacy import sensitive
 from ..operator_memory import identity
-from ..writing_style import AUTO, SCENES
+from ..writing_style import AUTO, SCENES, fill_examples
 from . import materials, memory
 
 
@@ -49,7 +49,7 @@ def _feedback(book, rules):
     usable = {(rule["scene"], rule["code"]) for rule in rules
               if rule.get("code") and rule["state"] in ("已确认", "稳定", "候选")}
     rows = []
-    for item in book["sessions"]:
+    for item, family in memory.origins(book):
         for version in item["versions"]:
             review = version.get("review")
             if not review or not review.get("learned") or review["scope"] == "本篇" or review.get("skip_transfer"):
@@ -59,9 +59,9 @@ def _feedback(book, rules):
                 continue
             sample = _sample(item, version) if review["score"] >= 4 else None
             notes = _comments(review)
-            if notes or sample:
-                rows.append(dict(scene=scene, genre=item["scene"], family=item["family"], at=review["at"], score=review["score"],
-                                 title=_safe(version["title"]) or "训练稿", notes=notes, sample=sample))
+            # A later low rating without a comment still supersedes the old automatic example.
+            rows.append(dict(scene=scene, genre=item["scene"], family=family, at=review["at"], score=review["score"],
+                             title=_safe(version["title"]) or "训练稿", notes=notes, sample=sample))
     return sorted(rows, key=lambda row: row["at"], reverse=True)
 
 
@@ -127,7 +127,7 @@ def apply(skill, plans, scene, *, drafting=False):
             skill[key] = plan[key]
     if drafting and plan.get("samples"):
         chosen = skill.get("examples", [])
-        skill["examples"] = [*chosen[:1], *plan["samples"], *chosen[1:]][:2]
+        skill["examples"] = fill_examples(chosen[:1], [*plan["samples"], *chosen[1:]])
 
 
 def receipt(skill):

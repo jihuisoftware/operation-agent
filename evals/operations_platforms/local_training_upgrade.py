@@ -116,12 +116,13 @@ def probe(stage, source, state):
             local_training_transfer.inspect(stage, directory, root, state)
         return state
     store = directory.store()
-    if state.get("references"):
-        import local_writing_references
-        return local_writing_references.check(stage, store, state)
-    if state.get("ordinary_edits"):
+    if state.get("scenario"):
         import local_edit_history
-        return local_edit_history.check(stage, store, state)
+        import local_training_copies
+        import local_writing_references
+        scenarios = {"references": local_writing_references, "copies": local_training_copies,
+                     "ordinary_edits": local_edit_history}
+        return scenarios[state["scenario"]].check(stage, store, state)
     if stage == "seed":
         return seed(store)
     check(store, stage, state)
@@ -134,7 +135,7 @@ def run(args):
     with TemporaryDirectory(prefix="ops-training-") as folder:
         root = Path(folder).resolve()
         env = isolated_profile(root)
-        state = {"ordinary_edits": args.ordinary_edits, "transfer": args.transfer, "references": args.references}
+        state = {"scenario": args.scenario, "transfer": args.transfer}
         stages = TRANSFER if args.transfer else ("seed", "upgrade", "rollback", "return")
         for stage in stages:
             app, commit = old if stage in ("seed", "rollback") else current
@@ -160,7 +161,11 @@ if __name__ == "__main__":
         parser.add_argument("--legacy-app", type=Path, required=True)
         parser.add_argument("--legacy-from", required=True)
         mode = parser.add_mutually_exclusive_group()
-        mode.add_argument("--ordinary-edits", action="store_true", help="使用合成普通稿件核对改稿计票和暂停记录")
+        mode.add_argument("--ordinary-edits", dest="scenario", action="store_const", const="ordinary_edits",
+                          help="使用合成普通稿件核对改稿计票和暂停记录")
         mode.add_argument("--transfer", action="store_true", help="核对旧包导入、逐条启用及再次迁移时的写作记忆")
-        mode.add_argument("--references", action="store_true", help="核对作品范文、评分与原资料失效后的撤回")
+        mode.add_argument("--references", dest="scenario", action="store_const", const="references",
+                          help="核对作品范文、评分与原资料失效后的撤回")
+        mode.add_argument("--copies", dest="scenario", action="store_const", const="copies",
+                          help="核对换标题的同文副本、范文选取与撤销后重新计票")
         run(parser.parse_args())
