@@ -1,4 +1,4 @@
-import type { Draft, Fields } from './types'
+import { type Draft, type Fields, hasDraftContent } from './types'
 export interface Pending {
   designer_job_id?: string
   previous_cover?: string
@@ -41,17 +41,58 @@ interface Entry {
   value: Recovery
 }
 
-export async function journal(key: string, value?: Recovery): Promise<Recovery | undefined> {
-  const db = await database(),
-    window = windowKey(),
-    entryKey = JSON.stringify([key, window])
+export interface OpenedRecovery extends Recovery {
+  resumedFrom?: Entry
+}
+
+export function firstCopy({ draft, pending, dirty }: Recovery) {
+  return !draft.revision && (pending ? pending.expected_revision === 0 : dirty && hasDraftContent(draft))
+}
+
+function openCopy(entries: Entry[], key: string, window: string): OpenedRecovery | undefined {
+  const active = entries.filter(entry => entry.key === key && !entry.removed).sort((a, b) => b.at - a.at)
+  const own = active.find(entry => entry.window === window)
+
+  if (own) {return own.value}
+
+  const resumedFrom = active.find(entry => entry.value.dirty || entry.value.pending)
+
+  return resumedFrom ? { ...resumedFrom.value, resumedFrom } : active[0]?.value
+}
+
+function moveUnchangedCopy(copies: IDBObjectStore, source: Entry) {
+  const previous = JSON.stringify([source.key, source.window])
+  const read = copies.get(previous)
+
+  // Delete only the snapshot this writer continued. A concurrent edit in the
+  // original window, including a new keystroke under the same request, wins.
+  read.onsuccess = () => {
+    const stored = read.result as Entry | undefined
+
+    if (stored && !stored.removed && stored.at === source.at &&
+      JSON.stringify(stored.value) === JSON.stringify(source.value)) {
+      copies.delete(previous)
+    }
+  }
+}
+
+export async function journal(key: string, value?: Recovery, source?: Entry): Promise<OpenedRecovery | undefined> {
+  const window = windowKey()
+  const db = await database()
 
   return new Promise((resolve, reject) => {
     const tx = db.transaction('copies', value ? 'readwrite' : 'readonly')
 
+    const copies = tx.objectStore('copies')
+    const prefix = JSON.stringify([key]).slice(0, -1) + ','
+
     const request = value
-      ? tx.objectStore('copies').put({ key, window, at: Date.now(), value } satisfies Entry, entryKey)
-      : tx.objectStore('copies').getAll()
+      ? copies.put({ key, window, at: Date.now(), value } satisfies Entry, JSON.stringify([key, window]))
+      : copies.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+
+    if (value && source?.key === key && source.window !== window) {
+      moveUnchangedCopy(copies, source)
+    }
 
     tx.oncomplete = () => {
       db.close()
@@ -62,16 +103,7 @@ export async function journal(key: string, value?: Recovery): Promise<Recovery |
         return
       }
 
-      const entries = (request.result as Entry[])
-        .filter(entry => entry.key === key && !entry.removed)
-        .sort((a, b) => b.at - a.at)
-      resolve(
-        (
-          entries.find(entry => entry.window === window) ||
-          entries.find(entry => entry.value.dirty || entry.value.pending) ||
-          entries[0]
-        )?.value
-      )
+      resolve(openCopy(request.result as Entry[], key, window))
     }
 
     tx.onerror = () => {
@@ -132,34 +164,41 @@ export async function changeProfile(change: { connectionId: string; profile: str
   })
 }
 
-// A first save made offline has no server list row until its request is replayed.
+// Before the first receipt, the only route back into an interrupted draft
+// may be the local list, even when Save was never pressed.
 export async function locallySavedDrafts(scope: string) {
   const db = await database()
   const prefix = JSON.stringify([JSON.stringify([scope]).slice(0, -1) + ',']).slice(0, -2)
+
   try {
     const entries = await new Promise<Entry[]>((resolve, reject) => {
       const request = db
         .transaction('copies')
         .objectStore('copies')
         .getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
+
     const summaries = new Map<string, { id: string; title: string; revision: number; updated: string; local: true }>()
+
     for (const { value, at, removed } of entries.sort((a, b) => a.at - b.at)) {
-      const { draft, pending } = value
-      if (removed || draft.revision || pending?.expected_revision !== 0) {
+      const { draft } = value
+
+      if (removed || !firstCopy(value)) {
         summaries.delete(draft.id)
       } else {
         summaries.set(draft.id, {
           id: draft.id,
-          title: pending.fields.title,
+          title: draft.title,
           revision: 0,
           updated: new Date(at).toISOString(),
           local: true
         })
       }
     }
+
     return [...summaries.values()]
   } finally {
     db.close()
@@ -177,8 +216,9 @@ const retention = 30 * 24 * 60 * 60 * 1000
 
 // A private first-save journal never has to be uploaded just to delete it.
 export async function localBin(owner: string, action: 'list' | 'delete' | 'restore' | 'purge', key?: string) {
-  if (typeof indexedDB === 'undefined' && action === 'list') return []
+  if (typeof indexedDB === 'undefined' && action === 'list') {return []}
   const db = await database()
+
   try {
     return await new Promise<RemovedLocal[]>((resolve, reject) => {
       const tx = db.transaction('copies', 'readwrite')
@@ -187,41 +227,49 @@ export async function localBin(owner: string, action: 'list' | 'delete' | 'resto
       const now = Date.now()
       let changed = 0
       const rows = new Map<string, RemovedLocal>()
+
       cursor.onsuccess = () => {
         const row = cursor.result
-        if (!row) return
+
+        if (!row) {return}
         const entry: Entry = row.value
         const [scope] = JSON.parse(entry.key)
+
         if (JSON.parse(scope)[0] === owner) {
-          if (entry.removed && entry.removed + retention <= now) row.delete()
+          if (entry.removed && entry.removed + retention <= now) {row.delete()}
           else if (action === 'list' && entry.removed) {
             rows.set(entry.key, {
               id: entry.key,
               kind: 'local',
-              name: entry.value.pending?.fields.title || '未命名草稿',
+              name: entry.value.draft.title || '未命名草稿',
               created: new Date(entry.removed).toISOString(),
               expires: new Date(entry.removed + retention).toISOString()
             })
           } else if (entry.key === key) {
             if (
-              entry.value.draft.revision ||
-              entry.value.pending?.expected_revision !== 0 ||
+              !firstCopy(entry.value) ||
               Boolean(entry.removed) === (action === 'delete')
             ) {
               tx.abort()
+
               return
             }
-            if (action === 'purge') row.delete()
-            else row.update({ ...entry, removed: action === 'delete' ? now : undefined })
+
+            if (action === 'purge') {row.delete()}
+            else {row.update({ ...entry, removed: action === 'delete' ? now : undefined })}
+
             changed++
           }
         }
+
         row.continue()
       }
+
       tx.oncomplete = () => {
-        if (!changed && action !== 'list') reject(new Error('本机草稿已变化，请刷新'))
-        else resolve([...rows.values()])
+        if (!changed && action !== 'list') {reject(new Error('本机草稿已变化，请刷新'))}
+        else {resolve([...rows.values()])}
       }
+
       tx.onabort = () => reject(tx.error || new Error('本机草稿已变化，请刷新后重试'))
     })
   } finally {

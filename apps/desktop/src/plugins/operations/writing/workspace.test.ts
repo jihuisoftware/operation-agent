@@ -3,13 +3,33 @@ import { expect, it, vi } from 'vitest'
 
 import { writer } from './controller'
 import type { Draft } from './types'
-import { cachedDraft, mountDraft } from './workspace'
+import { cachedDraft, draftListRevision, mountDraft, retireOffline } from './workspace'
 
 const {copies} = vi.hoisted(() => ({copies:new Map()}))
-vi.mock('./journal', () => ({journal: async (key:string, value:unknown) => copies.set(key, structuredClone(value))}))
+vi.mock('./journal', async importOriginal => ({
+  ...await importOriginal<object>(),
+  journal: async (key:string, value:unknown) => copies.set(key, structuredClone(value))
+}))
 
 const draft: Draft = { id:'draft', title:'', document:{type:'doc', content:[{type:'paragraph'}]}, document_version:1,
   original:true, source_ids:[], cover_asset_id:'', updated:'', revision:1, archived:false, origin:{kind:'original'}, policy_version:1 }
+
+it('makes a first local edit discoverable after leaving and permits removal only once detached', async () => {
+  const rest = vi.fn()
+  const seed = { ...draft, revision: 0 }
+  const current = writer({ rest } as unknown as PluginContext, 'local', { draft: seed, dirty: false })
+  const leave = mountDraft('local', current)
+  const revision = draftListRevision.get()
+
+  current.edit({ title: '原始输入' })
+  await expect(retireOffline('local')).rejects.toThrow('请先关闭')
+  leave()
+  await vi.waitFor(() => expect(draftListRevision.get()).toBeGreaterThan(revision))
+  expect(copies.get('local')).toMatchObject({ draft: { title: '原始输入' }, dirty: true })
+  await retireOffline('local')
+  expect(cachedDraft('local')).toBeUndefined()
+  expect(rest).not.toHaveBeenCalled()
+})
 
 it('retains typing during a route change and shares the in-flight save on immediate return', async () => {
   let acknowledge!: () => void

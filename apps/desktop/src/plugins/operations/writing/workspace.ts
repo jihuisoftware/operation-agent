@@ -18,9 +18,12 @@ function watchDraft(key: string, writer: Writer) {
   watched.add(writer)
   let revision = writer.state.get().draft.revision
   let lastError = ''
+  let localChanged = false
 
   const unsubscribe = writer.state.subscribe(state => {
     report()
+
+    if (!state.draft.revision && state.dirty) {localChanged = true}
 
     if (state.draft.revision !== revision || (!state.draft.revision && state.error !== lastError)) {
       lastError = state.error
@@ -31,12 +34,13 @@ function watchDraft(key: string, writer: Writer) {
 
   return async () => {
     try {
-      const { draft, pending, dirty: unsaved } = writer.state.get()
+      const { draft, pending } = writer.state.get()
 
       if (draft.revision || draft.origin.content_id || pending) {
         await writer.flush()
-      } else if (unsaved) {
+      } else if (localChanged) {
         await writer.checkpoint()
+        draftListRevision.set(draftListRevision.get() + 1)
       }
     } finally {
       unsubscribe()

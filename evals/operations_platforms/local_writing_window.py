@@ -42,6 +42,17 @@ def check_draft(draft, entry, stage, index):
     enforce(draft["source_ids"] == ["notes"] and not draft["original"], "引用或原创声明意外变化")
 
 
+def check_first_input(store, expected):
+    from plugins.operations.writing_document import project
+
+    copies = [row for row in store.objects("writing_draft") if row["title"] == "临时笔记"]
+    if not expected:
+        enforce(not copies, "未保存的输入串入其他主题或提前写入后台")
+        return
+    enforce(len(copies) == 1 and copies[0]["revision"] == 1, "首次保存重复或未落盘")
+    enforce(project(copies[0]["document"])["body"] == "记得问店主店名的来历。", "恢复后保存的内容不完整")
+
+
 def inspect(directory, data, stage):
     from plugins.operations import writing_drafts as drafts
 
@@ -55,6 +66,8 @@ def inspect(directory, data, stage):
                 enforce(not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone(), "出现未要求的任务或许可")
             enforce(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "主题库完整性检查失败")
         check_draft(draft, entry, stage, index)
+        if data["first_input"]:
+            check_first_input(store, stage == "return" and index == 0)
         authorized = {item["id"]: item.get("consent_revision") for item in store.objects("asset")
                       if item["authorized"] and not item.get("revoked")}
         if stage == "upgrade" and index == 0:
@@ -91,8 +104,9 @@ def probe(stage, root, source, data):
     return inspect(directory, data, stage)
 
 
-def window(root, app, commit, node, stage, env):
-    subprocess.run([node, Path(__file__).resolve().with_name("package-window.mjs"), app, commit, stage, "--local-writing"],
+def window(root, app, commit, node, stage, env, first_input):
+    options = ["--first-input"] if first_input and stage == "return" else []
+    subprocess.run([node, Path(__file__).resolve().with_name("package-window.mjs"), app, commit, stage, "--local-writing", *options],
                    env=env, cwd=root, check=True, timeout=260)
 
 
@@ -105,13 +119,14 @@ def run(args):
         initial = root / "initial"
         initial.mkdir()
         old_env, new_env = isolated_profile(initial), isolated_profile(root)
-        data = {}
+        data = {"first_input": args.first_input}
         for stage in ("seed", "restore", "upgrade", "rollback", "return"):
             app, commit = legacy if stage in ("seed", "rollback") else current
             env = old_env if stage == "seed" else new_env
             python, source, variables = interpreter(app, commit, env)
             if stage in ("upgrade", "rollback", "return"):
-                window(root, app, commit, node, stage, {**env, "HERMES_RUNTIME_DIR": variables["HERMES_RUNTIME_DIR"]})
+                window(root, app, commit, node, stage, {**env, "HERMES_RUNTIME_DIR": variables["HERMES_RUNTIME_DIR"]},
+                       args.first_input)
             result = subprocess.run([*python, "-B", Path(__file__).resolve(), "--probe", stage, source],
                                     input=json.dumps(data), env=variables, cwd=root, text=True, check=True,
                                     stdout=subprocess.PIPE, timeout=90)
@@ -129,4 +144,5 @@ if __name__ == "__main__":
         parser.add_argument("--legacy-app", type=Path, required=True)
         parser.add_argument("--legacy-from", required=True)
         parser.add_argument("--desktop-node", type=Path, required=True)
+        parser.add_argument("--first-input", action="store_true", help="核对第一次保存前的本机暂存、删除与恢复")
         run(parser.parse_args())

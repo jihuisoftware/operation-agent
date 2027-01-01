@@ -44,7 +44,7 @@ export function CreationPage({ ctx }: PageProps) {
 
   return <div className="flex h-full min-h-0 flex-col sm:flex-row">
     <aside className="max-h-44 overflow-auto border-b sm:h-full sm:max-h-none sm:w-56 sm:shrink-0 sm:border-r sm:border-b-0">
-      <WritingList compact ctx={ctx} selected={params.get('draft')} />
+      <WritingList compact ctx={ctx} selected={params.get('draft') || params.get('new')} />
     </aside>
     <div className="min-h-0 min-w-0 flex-1 overflow-auto" data-writing-scroll><WritingPage ctx={ctx} /></div>
   </div>

@@ -86,10 +86,48 @@ async function checkEditor(window, stage, root) {
   }
 }
 
-export async function exercise(window, stage, root) {
+async function checkFirstInput(window) {
+  const button = name => window.getByRole('button', { name, exact: true })
+  const recent = window.getByRole('navigation', { name: '创作草稿' })
+  const heading = window.getByLabel('稿件标题', { exact: true })
+  const editor = window.getByLabel('正文编辑器', { exact: true })
+  const name = '临时笔记'
+  const body = '记得问店主店名的来历。'
+  await recent.getByRole('button', { name: '新建文章' }).click()
+  await expect(heading).toHaveValue('')
+  await heading.fill(name)
+  await editor.click()
+  await window.keyboard.insertText(body)
+  await expect(editor).toContainText(body)
+  await recent.getByText(edited, { exact: true }).click()
+  await expect(heading).toHaveValue(edited)
+  const local = recent.getByRole('button').filter({ hasText: name })
+  await expect(local).toContainText('本机暂存')
+
+  await window.locator('[data-tour="sidebar-nav-operations:content-nav"]').click()
+  await window.getByRole('navigation', { name: /^内容(?:作品)?分类$/ }).getByRole('button', { name: '草稿', exact: true }).click()
+  const list = window.getByRole('region', { name: '最近草稿' })
+  const row = list.getByText(name, { exact: true })
+  await expect(row).toBeVisible()
+  await button('删除本机草稿：' + name).click()
+  await expect(row).toHaveCount(0)
+  await button('撤销删除').click()
+  await row.click()
+  await expect(heading).toHaveValue(name)
+  await expect(editor).toContainText(body)
+  await expect(window.getByText('本机暂存 · 请保存草稿', { exact: true })).toBeVisible()
+  await button('保存草稿 ⌘S').click()
+  await expect(window.getByText('已保存', { exact: true }).first()).toBeVisible()
+  await expect(local).toHaveCount(1)
+  await expect(local).not.toContainText('本机暂存')
+  console.log('first local input, removal, restore and explicit save verified')
+}
+
+export async function exercise(window, stage, root, firstInput) {
   window.setDefaultTimeout(15000)
   try {
     await checkEditor(window, stage, root)
+    if (firstInput) await checkFirstInput(window)
   } catch (error) {
     console.error('local editor', await window.locator('aside details[open]').allTextContents(),
       await window.getByRole('alert').allTextContents())

@@ -7,7 +7,10 @@ import { _electron as electron, expect } from '@playwright/test'
 
 const [app, commit, stage] = process.argv.slice(2)
 const localWriting = process.argv.includes('--local-writing')
-if (localWriting) assert.deepEqual(process.argv.slice(5), ['--local-writing'])
+const firstInput = process.argv.includes('--first-input')
+if (firstInput) assert(localWriting && stage === 'return')
+if (localWriting) assert.deepEqual(process.argv.slice(5), firstInput
+  ? ['--local-writing', '--first-input'] : ['--local-writing'])
 const root = await realpath(process.cwd())
 assert(path.basename(root).startsWith('operations-upgrade-'))
 assert(['seed', 'upgrade', 'rollback', 'return'].includes(stage))
@@ -265,7 +268,7 @@ async function inspect(instance, previous) {
     await plan.click({ timeout: 10000 })
     if (localWriting) {
       const { exercise } = await import('./package-writing.mjs')
-      await exercise(window, stage, root)
+      await exercise(window, stage, root, firstInput)
       return
     }
     if (distribution) {

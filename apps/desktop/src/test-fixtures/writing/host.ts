@@ -1,6 +1,7 @@
 import { atom } from 'nanostores'
 export { Button } from '../../components/ui/button'
 export { Codicon } from '../../components/ui/codicon'
+export { ConfirmDialog } from '../../components/ui/confirm-dialog'
 export const host = {
   state: { requestOwner: atom({ connectionId: 'fixture', profile: 'isolated' }) },
   navigate: (path: string) => {

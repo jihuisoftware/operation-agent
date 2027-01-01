@@ -1,6 +1,8 @@
 import { changeProfile, journal } from '../../plugins/operations/writing/journal'
 import type { Draft } from '../../plugins/operations/writing/types'
 
+import { firstSaveProbe } from './first-save-probe'
+
 export async function recoveryProbe(draft: Draft) {
   const key = (connection: string, profile: string) =>
     JSON.stringify([JSON.stringify([JSON.stringify([connection, profile]), 'b', 't']), 'probe'])
@@ -36,6 +38,8 @@ export async function recoveryProbe(draft: Draft) {
   if ((await journal(key('b', 'p')))?.draft.title !== '另一个连接') {
     throw new Error('跨连接误删')
   }
+
+  await firstSaveProbe()
 
   return true
 }

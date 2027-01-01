@@ -2,7 +2,7 @@ import type { PluginContext } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
 import { rejectedCover } from './designer-save'
-import { journal, type Pending, type Recovery } from './journal'
+import { firstCopy, journal, type OpenedRecovery, type Pending, type Recovery } from './journal'
 import { reviewNavigation } from './review-navigation'
 import { base, type Draft, type Fields, fields, hasDraftContent, type SubmissionTarget } from './types'
 interface State extends Recovery {
@@ -11,10 +11,16 @@ interface State extends Recovery {
   error: string
 }
 
-export function writer(ctx: PluginContext, key: string, initial: Recovery) {
+export function writer(ctx: PluginContext, key: string, initial: OpenedRecovery) {
+  let resumedFrom = initial.resumedFrom
+
   const state = atom<State>({
-    ...initial,
-    status: initial.dirty ? '有本机恢复内容，等待同步'
+    draft: initial.draft,
+    dirty: initial.dirty,
+    pending: initial.pending,
+    status: initial.dirty && !initial.pending && !initial.draft.revision && !initial.draft.origin.content_id
+      ? '本机暂存 · 请保存草稿'
+      : initial.dirty ? '有本机恢复内容，等待同步'
       : initial.draft.last_submission?.revision === initial.draft.revision ? '已提交审核'
       : initial.draft.revision ? '已保存' : initial.draft.origin.content_id ? '尚未修改' : '未保存',
     conflict: false,
@@ -37,7 +43,8 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     writes = writes
       .catch(() => undefined)
       .then(async () => {
-        await journal(key, { draft, dirty, pending })
+        await journal(key, { draft, dirty, pending }, resumedFrom)
+        resumedFrom = undefined
       })
 
     return writes.catch(reason => {
@@ -279,7 +286,7 @@ export function writer(ctx: PluginContext, key: string, initial: Recovery) {
     },
     retireOffline() {
       // A first save can be awaiting a receipt. Never discard that request mid-flight.
-      if (saving || state.get().draft.revision || state.get().pending?.expected_revision !== 0)
+      if (saving || !firstCopy(state.get()))
         {throw new Error('草稿正在保存或已经同步，请刷新后再删除')}
 
       clearTimeout(timer)
