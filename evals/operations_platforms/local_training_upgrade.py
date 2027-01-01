@@ -11,6 +11,8 @@ import uuid
 from package_upgrade import build_commit, enforce, interpreter, isolated_profile
 from upgrade_probe import offline
 
+TRANSFER = ("seed", "export", "legacy-read", "rollback", "review", "repeat")
+
 PLATFORM = "zhihu"
 SCENE = "经验分享"
 RULE = "先写清楚采访地点"
@@ -99,13 +101,20 @@ def probe(stage, source, state):
     enforce(root.name.startswith("ops-training-") and Path(os.environ["HERMES_HOME"]).is_relative_to(root),
             "仅使用临时业务")
     sys.addaudithook(offline)
-    from plugins.operations import workspaces, writing_preferences
+    from plugins.operations import portable, workspaces, writing_preferences
     from plugins.operations.training import book, coach, memory
 
-    for module in (workspaces, writing_preferences, book, coach, memory):
+    for module in (workspaces, writing_preferences, book, coach, memory, portable):
         enforce(Path(module.__file__).resolve().is_relative_to(source), "运行时加载了包外代码")
     directory = workspaces.Workspaces()
     enforce(directory.root.is_relative_to(root), "业务目录超出隔离环境")
+    if state.get("transfer"):
+        import local_training_transfer
+        if stage in ("seed", "export"):
+            local_training_transfer.archives(stage, directory.store(), root, state)
+        else:
+            local_training_transfer.inspect(stage, directory, root, state)
+        return state
     store = directory.store()
     if state.get("ordinary_edits"):
         import local_edit_history
@@ -122,9 +131,14 @@ def run(args):
     with TemporaryDirectory(prefix="ops-training-") as folder:
         root = Path(folder).resolve()
         env = isolated_profile(root)
-        state = {"ordinary_edits": args.ordinary_edits}
-        for stage in ("seed", "upgrade", "rollback", "return"):
+        state = {"ordinary_edits": args.ordinary_edits, "transfer": args.transfer}
+        stages = TRANSFER if args.transfer else ("seed", "upgrade", "rollback", "return")
+        for stage in stages:
             app, commit = old if stage in ("seed", "rollback") else current
+            if args.transfer and stage not in ("seed", "export"):
+                isolated = root / stage
+                isolated.mkdir()
+                env = isolated_profile(isolated)
             python, source, variables = interpreter(app, commit, env)
             result = subprocess.run([*python, "-B", Path(__file__).resolve(), "--probe", stage, source],
                                     input=json.dumps(state), env=variables, cwd=root, text=True, check=True,
@@ -142,5 +156,7 @@ if __name__ == "__main__":
         parser.add_argument("--built-from", required=True)
         parser.add_argument("--legacy-app", type=Path, required=True)
         parser.add_argument("--legacy-from", required=True)
-        parser.add_argument("--ordinary-edits", action="store_true", help="使用合成普通稿件核对改稿计票和暂停记录")
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--ordinary-edits", action="store_true", help="使用合成普通稿件核对改稿计票和暂停记录")
+        mode.add_argument("--transfer", action="store_true", help="核对旧包导入、逐条启用及再次迁移时的写作记忆")
         run(parser.parse_args())

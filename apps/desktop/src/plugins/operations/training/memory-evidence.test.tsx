@@ -48,3 +48,25 @@ it('confirms only the support that was shown', () => {
   fireEvent.click(screen.getByRole('button', { name: '确认' }))
   expect(model.run).toHaveBeenCalledWith('rule', { decision: 'on', rule: 'rule', basis: 'shown' })
 })
+
+it('keeps imported guidance inactive until the displayed requirement is individually confirmed', async () => {
+  const model = room()
+  model.data.rules = [{ id: 'imported', basis: 'displayed', scene: '经验分享', state: '已停用',
+    pending_review: true, text: '先说适用条件', sources: [] }]
+
+  const page = render(<Coach room={model} />)
+  const review = () => fireEvent.click(screen.getByRole('button', { name: '核对并启用' }))
+
+  fireEvent.click(screen.getByText('迁入待核对'))
+  review()
+  expect(await screen.findByText(/经验分享 · 先说适用条件/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(model.run).not.toHaveBeenCalled()
+  review()
+  page.rerender(<Coach room={{ ...model, data: { ...model.data, stamp: 'another' } }} />)
+  expect(screen.queryByRole('button', { name: '启用这条写法' })).toBeNull()
+  review()
+  fireEvent.click(await screen.findByRole('button', { name: '启用这条写法' }))
+  expect(model.run).toHaveBeenCalledTimes(1)
+  expect(model.run).toHaveBeenCalledWith('rule', { decision: 'on', rule: 'imported', basis: 'displayed' })
+})

@@ -171,6 +171,7 @@ def decide(book, body, *, eligible=None):
         if action == "removed":
             book["manual"].remove(row)
         else:
+            row.pop("pending_review", None)
             row["state"] = "明确要求" if action == "on" else "已停用"
     else:
         book["decisions"][row["id"]] = action
@@ -202,30 +203,3 @@ def manage(data, body, *, eligible=None):
         snapshot = {key: deepcopy(data[key]) for key in ("manual", "decisions", "paused")}
         data["undo"] = [*data.get("undo", []), snapshot][-12:]
     decide(data, body, eligible=eligible)
-
-
-def portable_rules(db):
-    """Transfer approved writing guidance, without exercise text, marks or model requests."""
-    for raw, at in db.execute("SELECT data,created FROM objects WHERE kind='writing_training'"):
-        book = json.loads(raw)
-        if book.get("active_rules"):
-            yield {"id": "training-archive:" + book["portable"], "kind": "training_archive",
-                   "created": at, "data": {"rules": book["active_rules"]}}
-
-
-def restore(db, book):
-    row = db.execute("SELECT data FROM objects WHERE kind='training_archive' AND id=?",
-                     ("training-archive:" + book["portable"],)).fetchone()
-    if not row:
-        return
-    rows = json.loads(row[0]).get("rules", [])
-    for rule in rows:
-        if not isinstance(rule, dict) or rule.get("scene") not in (AUTO, *SCENES):
-            continue
-        try:
-            text = clean(rule.get("text"))
-        except ValueError:
-            continue
-        if text:
-            book["manual"].append(dict(id=identity("manual", rule["scene"], text), scene=rule["scene"],
-                                       text=text, state="已停用", sources=[]))

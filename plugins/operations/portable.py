@@ -17,6 +17,7 @@ from .folder_files import publish_exclusive as publish_backup, unlink_created
 from .portable_files import publish_exclusive
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
 from .store import Store, encoded
+from .training import transfer as training_transfer
 from .web_draft_transfer import portable_guard
 
 OBJECTS = {
@@ -77,10 +78,11 @@ def snapshot_topic(store, db, directory_db):
         row = {**dict(record), "data": json.loads(record["data"])}
         if row["data"].get("debug_id"):
             continue
+        if row["kind"] == "training_archive":
+            training_transfer.check(row, store.scope["business_id"], store.scope["id"])
         portable_creative.capture(db, store.scope, row)
         rows.append(row)
-    from .training.memory import portable_rules
-    rows.extend(portable_rules(db))
+    rows.extend(training_transfer.capture(db, store, json.loads(policy)))
     from .evidence_storage import redact
 
     receipts = [
@@ -143,14 +145,16 @@ def export_business(directory, business, path):
         stores.append(SimpleNamespace(workspace=directory, scope=scope, path=source))
     with TemporaryDirectory(dir=path.parent) as temp, ExitStack() as stack:
         staged = Path(temp) / "snapshot.zip"
-        # Lock topics in stable order before the directory, never attach another profile.
+        # Acquire write reservations in stable topic order before the directory.
+        # Register the directory first so the stack closes topic readers (which
+        # may also read the directory) before its transaction commits.
+        db = stack.enter_context(directory.connection())
         connections = []
         for store in stores:
             conn = stack.enter_context(closing(sqlite3.connect(store.path, timeout=5)))
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN IMMEDIATE")
             connections.append(conn)
-        db = stack.enter_context(directory.connection())
         db.execute("BEGIN IMMEDIATE")
         if ids != [
             row[0]
@@ -284,6 +288,8 @@ def _inspect_objects(data, topic, referenced):
         keys.add(row["id"])
         if row["kind"] == "writing_draft":
             portable_writing.verify(data["business"], topic["id"], row)
+        if row["kind"] == "training_archive":
+            training_transfer.check(row, data["business"], topic["id"])
         portable_creative.verify(data, topic, row)
         if row["kind"] in portable_assets.FILES:
             referenced.add(portable_assets.media_name(row, data["business"], topic["id"]))

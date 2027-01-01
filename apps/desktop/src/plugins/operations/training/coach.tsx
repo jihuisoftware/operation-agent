@@ -1,9 +1,9 @@
-import { Button, Codicon, Textarea } from '@hermes/plugin-sdk'
+import { Button, Codicon, ConfirmDialog, Textarea } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import { PairForm } from '../creative-settings'
 
-import { findVersion, type Room, type Session, type Version } from './types'
+import { findVersion, type Room, type Rule, type Session, type Version } from './types'
 
 function Notes({ room, row, item }: { room: Room; row: Version; item: Session }) {
   const parent = item.versions.find(v => v.id === row.parent) ?? findVersion(room.data, item.from_version ?? '')?.row
@@ -101,6 +101,31 @@ function UnavailableReviews({ room }: { room: Room }) {
   )
 }
 
+function ReviewTransfer({ room, rule }: { room: Room; rule: Rule }) {
+  const [open, setOpen] = useState(false)
+  const scope = rule.scene === '自动判断' ? '当前平台' : rule.scene
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)} size="sm" variant="link">核对并启用</Button>
+      {open && (
+        <ConfirmDialog
+          confirmLabel="启用这条写法"
+          description={`${scope} · ${rule.text}\n仅影响后续写作，不会恢复原批改、授权发布或修改已有稿件。`}
+          onClose={() => setOpen(false)}
+          onConfirm={async () => {
+            const applied = await room.run('rule', { decision: 'on', rule: rule.id, basis: rule.basis })
+
+            if (!applied) {throw new Error('未能确认启用，请刷新学习记录后再核对。')}
+          }}
+          open
+          title="启用从备份迁入的写法？"
+        />
+      )}
+    </>
+  )
+}
+
 function Memories({ room }: { room: Room }) {
   const { data, run } = room
   const [text, setText] = useState('')
@@ -188,7 +213,7 @@ function Memories({ room }: { room: Room }) {
       {rules.map(rule => (
         <details className="tr-rule" key={rule.id}>
           <summary>
-            <span className="tr-pill">{rule.state}</span> {rule.text}
+            <span className="tr-pill">{rule.pending_review ? '迁入待核对' : rule.state}</span> {rule.text}
             {data.paused && rule.state === '候选' && <span className="ml-2 text-xs text-muted-foreground">已暂停参考</span>}
           </summary>
           <p className="mt-2 text-xs text-muted-foreground">
@@ -201,7 +226,9 @@ function Memories({ room }: { room: Room }) {
             </button>
           ))}
           <div className="flex flex-wrap gap-1">
-            {rule.state !== '明确要求' && rule.state !== '已确认' && (
+            {rule.pending_review ? (
+              <ReviewTransfer key={JSON.stringify([data.scope, data.stamp, rule.basis])} room={room} rule={rule} />
+            ) : rule.state !== '明确要求' && rule.state !== '已确认' && (
               <Button onClick={() => void decide('on', { rule: rule.id, basis: rule.basis })} size="sm" variant="link">
                 {rule.state === '已停用' ? '启用' : '确认'}
               </Button>

@@ -28,6 +28,7 @@ export interface Review {
 export interface Rule {
   id: string
   basis?: string
+  pending_review?: boolean
   state: string
   scene: string
   text: string

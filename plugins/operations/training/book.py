@@ -10,7 +10,7 @@ from ..operator_memory import identity
 from ..policy import now_iso
 from ..store import encoded
 from ..writing_drafts import DraftConflict
-from . import creative, memory, materials
+from . import creative, memory, materials, transfer
 
 
 def uid():
@@ -30,7 +30,7 @@ def load(store, db, platform, version, policy, body=None):
     data["portable"] = identity(business, topic, account, site)
     data["platform"] = platform
     if not row:
-        memory.restore(db, data)
+        transfer.restore(db, data)
     if body is not None:
         if not active(store, db):
             raise ValueError("当前业务不可操作")
