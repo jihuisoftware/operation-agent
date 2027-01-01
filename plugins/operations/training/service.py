@@ -45,7 +45,7 @@ def mutate(store, body):
             db.execute("BEGIN IMMEDIATE")
             data, current, _, _ = book.load(store, db, platform, version, policy, body)
             if body["action"] in library.ACTIONS:
-                result = library.change(db, data, current, body)
+                result = library.change(db, data, current, policy, body)
             elif body["action"] == "creative_edit":
                 from .. import creative_profile, writing_preferences
                 creative_profile.update(db, policy, current, body)

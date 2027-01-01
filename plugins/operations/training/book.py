@@ -97,7 +97,7 @@ def import_article(db, data, current, policy, body):
     if existing:
         if topic:
             existing.update(creative_topic=topic, scene=topic["creative_brief"]["scene"])
-            materials.validate(db, policy, current, platform, existing)
+        materials.validate(db, policy, current, platform, existing)
         return existing["versions"][-1]["id"]
     scene = (old.get("writing_skill") or {}).get("scene") or writing_style.infer(old["title"])
     links = materials.link(db, policy, old.get("source_ids", []))
@@ -229,7 +229,7 @@ def catalog(store, platform, selected="", message="", *, selection=None, proposa
         options = materials.catalog(db, current, platform, policy)
         from . import images, library
         options.update(images.catalog(db, current["key"], platform, data["sessions"]))
-        options["library"] = library.catalog(db, current)
+        options["library"] = library.catalog(db, current, policy, platform)
         if platform == "xiaohongshu" and current.get("creation", {}).get("mode", "legacy") != "legacy":
             options["creative_edits"] = current.get("creative_edits", [])
         if platform.startswith("manual-"):

@@ -109,9 +109,14 @@ def inputs(db, store, data, current, body, policy, *, topic=None):
 
 
 def guidance(db, data, current, policy, platform, job):
+    from ..writing_samples import usable
+
     scene = job["scene"]
     exam = job["mode"] == "独立考试"
-    refs = [] if exam else materials.references(db, data, current, policy, platform) + writing_style.examples(db, current)
+    refs = []
+    if not exam:
+        rows = usable(writing_style.article_rows(db, current, policy, platform))
+        refs = materials.references(db, data, current, policy, platform) + writing_style.examples(current, rows)
     values = dict(current["values"], scene=scene)
     skill = writing_style.compose({**current, "values": values}, platform, job["seed"], refs)
     eligible, _ = materials.reviewed(db, data, current, policy, platform)
@@ -121,7 +126,6 @@ def guidance(db, data, current, policy, platform, job):
     if exam or job["mode"] == "新题训练":
         evidence["已用题目，仅用于避开重复"] = materials.prior_titles(db, data, current, policy, platform)
     if not exam:
-        rows = writing_style.article_rows(db, current)
         scores = article_scores.evidence(current, rows, scene, job["seed"])[:5]
         if "表达任务" in skill:
             scores = [mark for mark in scores if mark["场景"] == skill["scene"]]

@@ -27,6 +27,7 @@ interface Suggestion {
 }
 export interface WritingArticle {
   id: string
+  unavailable?: string
   title: string
   scene: string
   text_key: string

@@ -3,28 +3,17 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .. import analysis_publication
-from ..publication_sources import document
+from .. import analysis_publication, asset_consent
+from ..publication_sources import document, snapshot
 from ..content_release import fingerprint
 from ..operator_memory import identity
-from ..revision_lineage import CURRENT
+from ..writing_samples import records
 from ..writing_drafts import DraftConflict
 from ..writing_origin import evidence
 
 
 def articles(db, current, platform, article=None):
-    condition = "AND c.id=?" if article else "ORDER BY c.rowid DESC LIMIT 150"
-    query = f"SELECT c.id,c.data FROM objects c WHERE c.kind='content' AND {CURRENT} {condition}"
-    for key, raw in db.execute(query, (article,) if article else ()):
-        value = json.loads(raw)
-        skill = value.get("writing_skill") or {}
-        if value.get("debug_id") or not value.get("body") or not value.get("title"):
-            continue
-        if (skill.get("platform") or value.get("platform") or "xiaohongshu") != platform:
-            continue
-        if skill.get("scope") and skill["scope"] not in (current["key"], *current.get("prior_keys", [])):
-            continue
-        yield key, value
+    return records(db, current, platform, [article] if article else [], 0 if article else 150)
 
 
 def read_article(db, prefs, platform, key):
@@ -86,6 +75,9 @@ def validate(db, policy, current, platform, item):
         value = read_article(db, current, platform, item["article"])
         if fingerprint(value) != item["revision"] or creative.snapshot(value.get("selected_topic") or {}) != topic:
             raise DraftConflict("训练所用的原稿已变更，请重新导入")
+        if asset_consent.topic_revisions(db, value) is None:
+            raise DraftConflict("原稿配图授权已撤回或更新，请重新核对")
+        snapshot(db, policy, value)
         if value.get("analysis_context"):
             analysis_publication.check(db, {"kind": "publish", "content": value, "human_review": True}, policy)
     rows = [source(db, policy, key, signature) for key, signature in item["links"].items()]

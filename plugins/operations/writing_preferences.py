@@ -1,7 +1,7 @@
 """Topic-owned writing preferences. A manuscript keeps the version it started with."""
 import json
 
-from . import article_scores, writing_style as style_rules
+from . import article_scores, writing_samples, writing_style as style_rules
 from .business_run import active
 from .login_status import PLATFORMS
 from .operator_memory import identity
@@ -131,12 +131,14 @@ def formal_inputs(store, policy, text):
     return _inputs(store, policy, 'xiaohongshu', text, formal=True)
 
 
-def compose_inputs(db, current, policy, platform, text, *, formal=False):
+def compose_inputs(db, current, policy, platform, text, *, formal=False, rows=None):
     from .training import memory
     from .training.materials import writing_examples
 
-    rows = style_rules.article_rows(db, current)
-    refs = style_rules.examples(db, current, rows) + writing_examples(db, current, policy, platform)
+    if rows is None:
+        rows = style_rules.article_rows(db, current, policy, platform)
+    rows = writing_samples.usable(rows)
+    refs = style_rules.examples(current, rows) + writing_examples(db, current, policy, platform)
     scores = article_scores.evidence(current, rows, current['values']['scene'], text)
     skill = style_rules.compose(current, platform, text, refs)
     if not formal:
@@ -181,7 +183,7 @@ def platforms(store, db):
     return names
 
 
-def checked(store, db, platform, version, policy, body=None):
+def checked(store, db, platform, version, policy):
     names = platforms(store, db)
     from .training import sites
     website = isinstance(platform, str) and platform.startswith("manual-")
@@ -199,9 +201,20 @@ def checked(store, db, platform, version, policy, body=None):
     if website:
         _, binding_stamp = sites.target(store, db, platform)
         stamp = identity(stamp, binding_stamp)
-    if body is not None and (stamp != body.get('stamp') or not active(store, db)):
-        raise DraftConflict('账号、主题或偏好已变化，请刷新后重试')
     return current, names, stamp
+
+
+def editor(store, db, platform, version, policy, body=None, *, article=None, recent=False):
+    current, names, stamp = checked(store, db, platform, version, policy)
+    rows = style_rules.article_rows(db, current, policy, platform, recent=recent, article=article)
+    selected = set(current.get('feedback', {})) | set(current.get('scores', {}))
+    if selected:
+        # Bind decisions to the actual reference editions, not the latest 50 picker results.
+        stamp = identity(stamp, {k: (row['revision'], row['scene'], row['support'])
+                                 for k, row in rows.items() if k in selected})
+    if body is not None and (stamp != body.get('stamp') or not active(store, db)):
+        raise DraftConflict('账号、主题、偏好或参考依据已变化，请刷新后重试')
+    return current, names, stamp, rows
 
 
 def catalog(store, platform, article=None):
@@ -211,23 +224,23 @@ def catalog(store, platform, article=None):
     version, policy = store.policy()
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        current, names, stamp = checked(store, db, platform, version, policy)
+        current, names, stamp, articles = editor(store, db, platform, version, policy, article=article, recent=not article)
         report = writing_outcomes.collect(store, db, current, policy, platform) if not article else None
         ideas = suggestions(current, report)
-        articles = style_rules.article_rows(db, current, recent=not article, article=article)
         feedback = style_rules.ratings(current, articles)
         scores = article_scores.valid(current, articles)
+        counted = {key: score for key, score in scores.items() if not articles[key].get('unavailable')}
         enabled = active(store, db)
         from .operator_targets import account_identity
         account = account_identity(db, store.scope['account'], platform) if store.workspace else ''
         if not account and platform == 'xiaohongshu':
             account = policy.get('account_id', '')
     return {**writing_outcomes.display(report), **(view(current, policy) if platform == 'xiaohongshu' and not article else {}),
-            'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits')} for row in articles.values()
+            'articles': [{k: v for k, v in row.items() if k not in ('body', 'traits', 'support')} for row in articles.values()
                          if not article or row['id'] == article],
             'scores': {key: {k: m[k] for k in ('score', 'tags', 'note')} for key, m in scores.items()
                        if not article or key == article},
-            'score_options': article_scores.OPTIONS, 'score_summary': article_scores.summary(scores),
+            'score_options': article_scores.OPTIONS, 'score_summary': article_scores.summary(counted),
             'feedback': {key: value for key, value in feedback.items() if not article or key == article}, 'inherited': current['inherited'], 'can_share': bool(current['shared_key']),
             'has_shared': bool(current['shared']), 'scenes': style_rules.SCENES,
             'account_hint': '账号尾号 ' + account[-4:] if account else '尚未识别账号',
@@ -281,7 +294,7 @@ def update(store, body):
     action = body.get('action')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        current, _, _ = checked(store, db, platform, version, policy, body)
+        current, _, _, rows = editor(store, db, platform, version, policy, body, article=body.get('article'))
         values = current['values']
         report = None
         if action in ('outcome', 'accept', 'ignore') or body.get('recommended'):
@@ -292,7 +305,7 @@ def update(store, body):
         if action == 'outcome':
             writing_outcomes.toggle(current, body, report)
         elif action in handlers:
-            handlers[action](db, current, body)
+            handlers[action](current, body, rows)
         elif action in ('creation', 'creative_reference', 'creative_edit'):
             from .creative_profile import update as update_creation
             update_creation(db, policy, current, body)

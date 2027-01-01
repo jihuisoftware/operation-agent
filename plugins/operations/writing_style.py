@@ -1,10 +1,9 @@
 """Per-piece genre selection and bounded, explicitly chosen writing examples."""
-import json
 import re
 
 from .content_release import fingerprint
 from .operator_memory import identity
-from .revision_lineage import CURRENT
+from . import writing_samples
 from .writing_drafts import DraftConflict
 
 AUTO = '自动判断'
@@ -52,29 +51,20 @@ def choose(skill, text, scene=None):
     return {**skill, 'scene': selected, 'scene_guide': guide}
 
 
-def article_rows(db, current, *, recent=False, article=None):
-    """Resolve current topic text on demand. Feedback never stores a second copy."""
+def article_rows(db, current, policy, platform, *, recent=False, article=None):
+    """Feedback stores no second copy. Unavailable marks remain removable in the editor."""
     ids = [*current.get('feedback', {}), *current.get('scores', {})]
     if article:
         ids.append(article)
-    if not ids and not recent:
-        return {}
-    query = f"""SELECT c.id,c.data FROM objects c WHERE c.kind='content' AND {CURRENT}
-                AND (c.id IN (SELECT value FROM json_each(?)) OR c.rowid IN
-                    (SELECT rowid FROM objects WHERE kind='content' ORDER BY rowid DESC LIMIT ?))
-                ORDER BY c.rowid DESC"""
-    rows = {}
-    for key, raw in db.execute(query, (json.dumps(ids), 50 if recent else 0)):
-        item = json.loads(raw)
+    cache, rows = {}, {}
+    for key, item in writing_samples.records(db, current, platform, ids, 50 if recent else 0):
         skill = item.get('writing_skill') or {}
-        if skill.get('scope') and skill['scope'] not in (current['key'], *current.get('prior_keys', [])):
-            continue
-        if item.get('debug_id') or not all(isinstance(item.get(k), str) and item[k].strip() for k in ('title', 'body')):
-            continue
+        support = writing_samples.support(db, current, policy, item, cache)
         scene = skill.get('scene', AUTO)
         if scene not in SCENES:
             scene = infer(item['title'])
-        rows[key] = {'id': key, 'platform': skill.get('platform') or item.get('platform') or 'xiaohongshu',
+        rows[key] = {'id': key, 'platform': platform, 'support': support,
+                     **({'unavailable': writing_samples.UNAVAILABLE} if support is None else {}),
                      'title': item['title'][:80], 'text_key': identity(item['title'], item['body']),
                      'revision': fingerprint(item),
                      'scene': scene, 'body': item['body'][:220], 'length': len(item['body']),
@@ -90,13 +80,14 @@ def ratings(current, rows):
             if key in rows and rows[key]['text_key'] == mark['text_key']}
 
 
-def rate(db, current, body):
+def rate(current, body, rows):
     key, rating = body.get('article'), body.get('rating')
     if not isinstance(key, str) or not key or rating not in ('like', 'dislike', 'reference', 'remove'):
         raise ValueError('请选择作品和反馈方式')
-    rows = article_rows(db, current, article=key)
     if key not in rows or rows[key]['text_key'] != body.get('text_key'):
         raise DraftConflict('作品已变化，请刷新后重新选择')
+    if rows[key].get('unavailable') and rating != 'remove':
+        raise DraftConflict(writing_samples.UNAVAILABLE)
     feedback = ratings(current, rows)
     feedback.pop(key, None)
     if rating != 'remove':
@@ -108,9 +99,7 @@ def rate(db, current, body):
     current['feedback'] = feedback
 
 
-def examples(db, current, rows=None):
-    if rows is None:
-        rows = article_rows(db, current)
+def examples(current, rows):
     selected = [rows[k] for k, mark in ratings(current, rows).items() if mark['rating'] == 'reference']
     # Avoid copying facts that depend on a changing data-publication grant.
     return [{'scene': row['scene'], 'length': row['length']} if row['structure_only']

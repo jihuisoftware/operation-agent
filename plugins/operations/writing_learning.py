@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 
-from . import article_scores, model, writing_preferences as prefs, writing_style
+from . import article_scores, model, writing_preferences as prefs, writing_samples, writing_style
 from .operator_memory import identity
 from .policy import local_day
 from .writing_drafts import DraftConflict
@@ -87,7 +87,7 @@ def suggestions(current, report):
     return ideas
 
 
-def context(store, policy, day, platform, current, report=None):
+def context(store, policy, day, platform, current, rows, report=None):
     from .writing_outcomes import prompts
     from .operator_experiments import lessons
     from .operator_memory import retrieve
@@ -97,7 +97,7 @@ def context(store, policy, day, platform, current, report=None):
     with store.connection() as db:
         # Card edits travel in the one per-work record alongside approval and verified feedback.
         edits = observations(current, report, ordinary=True)
-        rows = writing_style.article_rows(db, current)
+        rows = writing_samples.usable(rows)
         edits = [{k: v for k, v in r["signal"].items() if k != "key"} for r in edits]
         scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
@@ -131,17 +131,17 @@ def _check_live(db, store, platform, version, policy, body, report):
     from . import writing_outcomes
 
     db.execute("BEGIN")
-    live, _, _ = prefs.checked(store, db, platform, version, policy, body)
+    live, _, _, rows = prefs.editor(store, db, platform, version, policy, body)
     if body["mode"] == "suggest":
         writing_outcomes.check(writing_outcomes.collect(store, db, live, policy, platform), (report or {}).get("stamp"))
-    return live
+    return live, rows
 
 
-def _preview_inputs(db, current, policy, platform, values, seed):
+def _preview_inputs(db, current, rows, policy, platform, values, seed):
     from .creative_writing import preview
 
     skill, refs, scores = prefs.compose_inputs(
-        db, {**current, "values": values}, policy, platform, seed.strip() or policy["topic"])
+        db, {**current, "values": values}, policy, platform, seed.strip() or policy["topic"], rows=rows)
     skill, scores = preview(current, skill, refs, scores)
     return {"writing_skill": prefs.instructions(skill), **({"article_scores": scores} if scores else {})}
 
@@ -160,7 +160,7 @@ def generate(store, body):
         raise ValueError('试写素材最多 300 字')
     with store.connection() as db:
         db.execute("BEGIN")
-        current, names, _ = prefs.checked(store, db, platform, version, policy, body)
+        current, names, _, rows = prefs.editor(store, db, platform, version, policy, body)
         report = writing_outcomes.collect(store, db, current, policy, platform) if mode == "suggest" else None
         if "outcome_stamp" in body and mode == "suggest":
             writing_outcomes.check(report, body["outcome_stamp"])
@@ -172,7 +172,7 @@ def generate(store, body):
         data = {'计划': project(policy), '平台': names[platform], '当前偏好': values}
         instruction = RULES
         if mode == 'suggest':
-            evidence = context(store, policy, day, platform, current, report)
+            evidence = context(store, policy, day, platform, current, rows, report)
             if report and not report.get("edits_only"):
                 instruction += ('创作采用按作品去重，结合每篇的改动和原场景观察表达习惯。仅改图不推断文风，'
                                 '未采用的改稿只作线索。本人审核不代表已发布，发布不证明效果，选题方向不代表写作口吻。')
@@ -190,9 +190,9 @@ def generate(store, body):
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')
         with store.connection() as db:
-            live = _check_live(db, store, platform, version, policy, body, report)
+            live, rows = _check_live(db, store, platform, version, policy, body, report)
             if mode == "preview":
-                inputs = _preview_inputs(db, live, policy, platform, values, seed)
+                inputs = _preview_inputs(db, live, rows, policy, platform, values, seed)
                 preview_stamp = identity(inputs)
                 data.update(inputs)
                 if inputs.get("article_scores"):
@@ -202,8 +202,8 @@ def generate(store, body):
                 sites.adapt(data, sites.target(store, db, platform)[0])
         result = model.generate(store, policy, day, instruction + task, data, manual=True, evidence_only=True, output_limit=1800)
         with store.connection() as db:
-            live = _check_live(db, store, platform, version, policy, body, report)
-            if mode == "preview" and identity(_preview_inputs(db, live, policy, platform, values, seed)) != preview_stamp:
+            live, rows = _check_live(db, store, platform, version, policy, body, report)
+            if mode == "preview" and identity(_preview_inputs(db, live, rows, policy, platform, values, seed)) != preview_stamp:
                 raise DraftConflict("试写依据已变化，请核对创作偏好后重试")
         if not isinstance(result, dict):
             raise ValueError('生成结果无效，请重试')

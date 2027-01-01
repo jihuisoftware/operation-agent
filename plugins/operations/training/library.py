@@ -3,7 +3,7 @@ import json
 import re
 import unicodedata
 
-from .. import writing_preferences as prefs, writing_style
+from .. import writing_preferences as prefs, writing_samples, writing_style
 from ..operator_memory import identity
 from ..policy import now_iso
 from ..store import encoded
@@ -17,15 +17,15 @@ def prefix(current):
     return "training-example:" + current["key"] + ":"
 
 
-def work_rows(db, current):
+def work_rows(db, current, policy, platform):
     if not any(m["rating"] == "reference" for m in current.get("feedback", {}).values()):
         return {}
-    articles = writing_style.article_rows(db, current)
+    articles = writing_samples.usable(writing_style.article_rows(db, current, policy, platform))
     return {key: articles[key] for key, mark in writing_style.ratings(current, articles).items()
             if mark["rating"] == "reference"}
 
 
-def catalog(db, current):
+def catalog(db, current, policy, platform):
     rows = db.execute("""
         SELECT id, created, json_extract(data,'$.title') AS title,
                json_extract(data,'$.scene') AS scene, json_extract(data,'$.enabled') AS enabled,
@@ -35,7 +35,7 @@ def catalog(db, current):
     imported = [{**dict(row), "kind": "file", "enabled": bool(row["enabled"])} for row in rows]
     original = [dict(id=key, kind="work", enabled=True, scene=row["scene"], title=row["title"],
                      size=row["length"], revision=row["revision"], structure_only=row["structure_only"])
-                for key, row in work_rows(db, current).items()]
+                for key, row in work_rows(db, current, policy, platform).items()]
     return imported + original
 
 
@@ -66,7 +66,7 @@ def detail(store, body):
         _, current, _, _ = book.load(store, db, body["platform"], version, policy, body)
         key = body["example_id"]
         if body.get("kind") == "work":
-            row = work_rows(db, current).get(key)
+            row = work_rows(db, current, policy, body["platform"]).get(key)
             if not row or row["revision"] != body.get("revision"):
                 raise DraftConflict("范文原稿已变化，请刷新")
             value = materials.read_article(db, current, body["platform"], key)
@@ -97,17 +97,19 @@ def add(db, current, body):
     return f"已加入 {count} 篇范文" + (f"，跳过 {duplicate} 篇重复文章" if duplicate else "")
 
 
-def change(db, data, current, body):
+def change(db, data, current, policy, body):
     selected = body.get("version_id", "")
     action = body["action"]
     if action == "library_add":
         return selected, add(db, current, body)
     key = body["example_id"]
     if action == "library_remove_work":
-        row = work_rows(db, current).get(key)
-        if not row or row["revision"] != body.get("revision"):
+        rows = writing_style.article_rows(db, current, policy, body["platform"])
+        row = rows.get(key)
+        if (not row or row["revision"] != body.get("revision")
+                or writing_style.ratings(current, rows).get(key, {}).get("rating") != "reference"):
             raise DraftConflict("范文原稿已变化，请刷新")
-        writing_style.rate(db, current, dict(article=key, text_key=row["text_key"], rating="remove"))
+        writing_style.rate(current, dict(article=key, text_key=row["text_key"], rating="remove"), rows)
         prefs.persist(db, current)
         return selected, "已取消范文标记，原稿未改动"
     value = read(db, current, key)

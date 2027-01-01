@@ -19,13 +19,36 @@ const labels: Record<Rating, string> = { like: '喜欢这种写法', dislike: '�
 
 function Actions({ model, item }: { model: Model; item: WritingArticle }) {
   const selected = model.data?.feedback[item.id]?.rating
+  const disabled = !!model.busy || !model.data?.active || model.dirty
+
+  if (item.unavailable) {
+    const score = model.data?.scores?.[item.id]
+
+    return (
+      <div className="space-y-1 text-xs text-muted-foreground">
+        <p>{item.unavailable}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {selected && (
+            <Button disabled={disabled} onClick={() => void model.rate(item, selected)} size="sm" variant="link">
+              {selected === 'reference' ? '移除范文' : '撤销写法反馈'}
+            </Button>
+          )}
+          {score && (
+            <Button disabled={disabled} onClick={() => void model.score(item, null)} size="sm" variant="link">
+              撤销评分（{score.score} 星）
+            </Button>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-wrap gap-1">
       {(Object.keys(labels) as Rating[]).map(rating => (
         <Button
           aria-pressed={selected === rating}
-          disabled={!!model.busy || !model.data?.active || model.dirty}
+          disabled={disabled}
           key={rating}
           onClick={() => void model.rate(item, rating)}
           size="sm"
@@ -59,10 +82,10 @@ export function ReferenceWorks({ model }: { model: Model }) {
       {selected.map(row => (
         <div className="flex items-center gap-2 text-sm" key={row.id}>
           <span className="min-w-0 flex-1 truncate">{row.title}</span>
-          <span className="text-xs text-muted-foreground">{row.scene}</span>
+          <span className="text-xs text-muted-foreground">{row.unavailable ? '暂停参考' : row.scene}</span>
           <Button
             aria-label={'移除范文 ' + row.title}
-            disabled={!!model.busy || model.dirty}
+            disabled={!!model.busy || !model.data?.active || model.dirty}
             onClick={() => void model.rate(row, 'reference')}
             size="sm"
             variant="ghost"
@@ -143,7 +166,7 @@ function ArticleFeedback({ ctx, article, revision, platform }: FeedbackProps) {
 
   return (
     <div className="space-y-2">
-      <ArticleScore item={item} model={model} />
+      {!item.unavailable && <ArticleScore item={item} model={model} />}
       {model.error && (
         <p className="text-sm text-destructive" role="alert">
           {model.error}{' '}
@@ -155,7 +178,7 @@ function ArticleFeedback({ ctx, article, revision, platform }: FeedbackProps) {
       <Actions item={item} model={model} />
       <span className="text-xs text-muted-foreground" role="status">
         {model.notice ||
-          (item.structure_only ? '含分析数据，仅参考篇幅和场景' : '设为范文后，写稿时可参考标题和开头。')}
+          (!item.unavailable && (item.structure_only ? '含分析数据，仅参考篇幅和场景' : '设为范文后，写稿时可参考标题和开头。'))}
       </span>
     </div>
   )

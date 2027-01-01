@@ -6,9 +6,24 @@ CHANGED = "配图授权已撤回或更新，请重新审核稿件"
 
 def revisions(db, content, store=None):
     """An empty map is compatible with approvals issued before the first withdrawal."""
-    ids = set(content.get("asset_ids") or ())
-    if not ids:
+    if not content.get("asset_ids"):
         return {}
+    business = store.scope["business_id"] if store and store.workspace else None
+    return _revisions(db, content, business)
+
+
+def topic_revisions(db, content):
+    """Training also reads through topic snapshots, without an active Store instance."""
+    if not content.get("asset_ids"):
+        return {}
+    if not any(row[1] == "directory" for row in db.execute("PRAGMA database_list")):
+        return _revisions(db, content, None)
+    owner = db.execute("SELECT business_id FROM main.ownership").fetchone()
+    return _revisions(db, content, owner[0]) if owner else None
+
+
+def _revisions(db, content, business):
+    ids = set(content["asset_ids"])
     params = (json.dumps(sorted(ids)),)
     rows = db.execute("""SELECT id,data FROM objects WHERE kind='asset'
                        AND id IN (SELECT value FROM json_each(?))""", params)
@@ -16,10 +31,10 @@ def revisions(db, content, store=None):
     if ids != local.keys() or any(not approved(row) for row in local.values()):
         return None
     result = {key: row["consent_revision"] for key, row in local.items() if row.get("consent_revision")}
-    if store and store.workspace:
+    if business is not None:
         shared = db.execute("""SELECT id,data FROM directory.resources WHERE kind='asset'
                              AND business_id=? AND id IN (SELECT value FROM json_each(?))""",
-                            (store.scope["business_id"], *params))
+                            (business, *params))
         images = {row[0]: json.loads(row[1]) for row in shared}
         if ids != images.keys() or any(not approved(row) or row.get("consent_revision") != result.get(key)
                                        for key, row in images.items()):

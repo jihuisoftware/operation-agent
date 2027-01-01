@@ -48,13 +48,13 @@ def valid(current, rows):
             if key in rows and rows[key]["text_key"] == mark["text_key"]}
 
 
-def save(db, current, body):
-    from .writing_style import article_rows
+def save(current, body, rows):
+    from .writing_samples import UNAVAILABLE
 
     article = body.get("article")
     if not isinstance(article, str) or not article:
         raise ValueError("请选择要评分的文章")
-    row = article_rows(db, current, article=article).get(article)
+    row = rows.get(article)
     if not row or row["text_key"] != body.get("text_key") or row["revision"] != body.get("content_revision"):
         raise DraftConflict("文章版本已变化，请重新打开后评分")
     if row["platform"] != body.get("platform"):
@@ -63,6 +63,8 @@ def save(db, current, body):
     if "score" in body and body["score"] is None:
         scores.pop(article, None)
         return
+    if row.get("unavailable"):
+        raise DraftConflict(UNAVAILABLE)
     scores[article] = {**validate(body), "text_key": row["text_key"], "updated": time.time_ns()}
 
 

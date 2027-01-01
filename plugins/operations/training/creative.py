@@ -45,7 +45,7 @@ def check_reference(db, current, topic):
     card = topic["creative_brief"]
     if card["scope"] != current["key"] or card["missing"] or card != creative_cards.finalize(card):
         raise DraftConflict(STALE)
-    if card["asset_id"] and asset_consent.revisions(db, {"asset_ids": [card["asset_id"]]}) != card["consent"]:
+    if card["asset_id"] and asset_consent.topic_revisions(db, {"asset_ids": [card["asset_id"]]}) != card["consent"]:
         raise DraftConflict(STALE)
 
 
