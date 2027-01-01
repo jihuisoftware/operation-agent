@@ -3,9 +3,12 @@ from decimal import Decimal
 import re
 from unicodedata import normalize
 
-VERSION = 1
-FREQUENCY = re.compile(r"每(?:一)?(?:次|天|晚|周|星期|月|年)|天天|次次|从来都|一向都|从未|从不")
-PERSONAL = re.compile(r"(?:我(?:们|家)?|本人|自家|亲自).{0,10}(?:试用|测量|测得|称重|用过|记录|观察|坚持|亲历|花了|买了)|实测|亲测")
+VERSION = 2
+FREQUENCY = re.compile(r"每(?:一)?(?:次|回|天|晚|周|星期|月|年)|天天|次次|总是|老是|从来都|一向都|从未|从不")
+PERSONAL = re.compile(r"(?:我(?:们|家)?|本人|自家|亲自).{0,10}(?:试用|测试|测量|测得|称重|用过|记录|观察|坚持|亲历|花了|买了)|实测|亲测")
+TEST_CLAIM = re.compile(r"实测|亲测|(?:亲自|我(?:们)?|本人)(?:做了|做过|有过)?测试")
+TEST_RECORD = re.compile(r"亲测|实测|测试|测量|测得|测过|测了|测出|读数|试验")
+NO_TEST = re.compile(r"(?:没有|没做|并未|未做|未经|尚未|未曾|不曾|未|没)[^，,。！？；;\n]{0,16}?(?:亲测|实测|测试|测量|试验)")
 QUESTION = re.compile(r"你们?|大家|有人|多久|多少|几次|怎么|是否|可以吗|要不要|吗[?？]")
 NUMBER = r"[-+]?\d{1,12}(?:\.\d{1,6})?|半|[一二两三四五六七八九十]{1,3}"
 MEASURE = re.compile(
@@ -68,8 +71,11 @@ def unsupported(content, card, sources):
     personal_measures = set(_measures(observation))
     fact_measures = set(_measures(supported))
     for phrase in _clauses(content["title"] + "\n" + content["body"]):
-        personal = bool(PERSONAL.search(phrase))
+        assertion = NO_TEST.sub("", phrase)
+        personal = bool(PERSONAL.search(assertion))
         basis = observation if personal else supported
+        if TEST_CLAIM.search(assertion) and not TEST_RECORD.search(NO_TEST.sub("", observation)):
+            return phrase, "亲测说法缺少本人测试记录", "只写已确认的细节，或补充本人的测试记录"
         if personal and not observation:
             return phrase, "个人经历缺少本人记录", "去掉亲历说法，或补充本人的实际记录"
         if any(match[0] not in basis for match in FREQUENCY.finditer(phrase)):

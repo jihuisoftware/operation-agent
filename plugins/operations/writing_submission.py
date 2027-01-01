@@ -19,7 +19,7 @@ def candidate(data):
     return content, projection
 
 
-def _preview_sources(db, content, parent, required):
+def _preview_sources(store, db, content, parent, required):
     from .policy import stored_policy
     policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
     signatures = publication_sources.snapshot(db, policy, content, parent=parent)
@@ -27,6 +27,11 @@ def _preview_sources(db, content, parent, required):
         versions = parent.get("organization_ids")
         if versions and any(signatures[key] not in versions for key in required):
             raise ValueError(publication_sources.CHANGED)
+    if (parent.get("selected_topic") or {}).get("creative_brief"):
+        from .creative_cards import check_release
+        proposed = dict(content, selected_topic=parent["selected_topic"])
+        publication_sources.bind(proposed, parent, signatures)
+        check_release(store, db, policy, proposed)
 
 
 def preview(store, data):
@@ -57,7 +62,7 @@ def preview(store, data):
             missing.difference_update(preserved)
         if not missing and content["source_ids"]:
             try:
-                _preview_sources(db, content, parent, required)
+                _preview_sources(store, db, content, parent, required)
             except ValueError as exc:
                 issues.append(str(exc))
         assets = [dict(row) for row in db.execute("SELECT id FROM objects WHERE kind='asset' AND json_extract(data,'$.authorized')=1 "
@@ -158,6 +163,8 @@ def submit(store, identity, body, *, kanban_handoff=False):
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise drafts.DraftConflict('提交期间规则已变化，请刷新')
         confirm_assets(db, content['asset_ids'], asset_signatures)
+        from .creative_cards import check_release
+        check_release(store, db, policy, content)
         from .analysis_publication import check
         check(db, {'kind': 'publish', 'content': content, 'human_review': True}, policy)
         if not publication_sources.current(db, content, {'source_signatures': source_signatures}, policy):

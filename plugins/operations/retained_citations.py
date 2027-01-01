@@ -65,6 +65,13 @@ def covered(db, content):
     return ids
 
 
+def saved_notes(item):
+    notes = {field: item[field] for field in ("summary", "facts", "uncertainties") if item.get(field)}
+    if notes:
+        return "成稿时保留的整理摘要（非原文，仅供核对已记录内容）\n" + encoded(notes)
+    return ""
+
+
 def review_inputs(store, policy, content, sources):
     """Use only the manuscript's own notes for a removed source, never the deleted body."""
     missing = set(content.get("source_ids", [])) - {s["id"] for s in sources}
@@ -79,8 +86,6 @@ def review_inputs(store, policy, content, sources):
             edition = retained(db, policy, content, key)
             if not edition or edition != item.get("organization_id"):
                 continue
-            notes = {field: item[field] for field in ("summary", "facts", "uncertainties") if item.get(field)}
-            if notes:
-                saved.append({"id": key, "text": "成稿时保留的整理摘要（非原文，仅供核对已记录内容）\n" + encoded(notes),
-                              "truncated": True, "retained_summary": True})
+            if text := saved_notes(item):
+                saved.append({"id": key, "text": text, "truncated": True, "retained_summary": True})
     return [*sources, *saved]

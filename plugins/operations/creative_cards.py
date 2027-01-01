@@ -248,13 +248,48 @@ def check_binding(store, db, policy, card):
             raise ValueError(asset_consent.CHANGED)
 
 
-def check_release(store, db, policy, content):
-    from .creative_writing import card_of, conflicts
+def _review_sources(db, policy, content, card):
+    from .publication_sources import document
+    from .retained_citations import retained, saved_notes
+
+    evidence = {row["id"]: row for row in content.get("organized_evidence", [])}
+    for key in dict.fromkeys(content["source_ids"]):
+        if key not in card["evidence_versions"]:
+            continue
+        try:
+            source, _ = document(db, policy, key, content.get("debug_id"))
+            text = source["text"]
+        except ValueError:
+            # Cleanup preserves the existing edition, never permission to reopen deleted text.
+            edition = retained(db, policy, content, key)
+            if not edition:
+                raise
+            prior = evidence.get(key, {})
+            text = saved_notes(prior) if prior.get("organization_id") == edition and key in card["facts"] else ""
+        yield {"id": key, "text": text}
+
+
+def _problem(store, db, policy, content):
+    from .creative_writing import card_of, issue
     card = card_of(content)
     if card:
         check_binding(store, db, policy, card)
-        if problem := conflicts(content, card):
-            raise ValueError(problem + "，请核对创作卡后重新提交")
+        if gap := issue(content, card, _review_sources(db, policy, content, card)):
+            quote, problem, suggestion = gap
+            prefix = f"「{quote[:80]}」" if quote else ""
+            return prefix + problem + "，" + suggestion
+    return ""
+
+
+def check_release(store, db, policy, content):
+    if problem := _problem(store, db, policy, content):
+        raise ValueError(problem)
+
+
+def assess_edit(store, db, policy, content):
+    # A factual correction can be saved unfinished. Account or consent errors must abort the write.
+    if problem := _problem(store, db, policy, content):
+        content.update(ready=False, state="needs_material", quality={"pass": False, "reason": problem})
 
 
 def visible_record(store, db, policy, content, card):
@@ -272,6 +307,11 @@ def visible_record(store, db, policy, content, card):
                           (content["id"], card["revision"], content["title"], content["body"])).fetchone()
     if previous:
         content["creative_previous"] = dict(title=previous[0], body=previous[1])
+    if not content.get("publication_state") and not content.get("material_problem"):
+        try:
+            check_release(store, db, policy, content)
+        except ValueError as exc:
+            content["material_problem"] = str(exc)
     if card["primary_id"]:
         ref = dict(id=card["primary_id"], organization_id=card["evidence_versions"][card["primary_id"]])
         if not usable_for_writing(db, store, policy, ref):

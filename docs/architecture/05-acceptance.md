@@ -249,6 +249,10 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 选题依据与独立试写
 
+[正式稿纠错](../../tests/plugins/test_operations_creative_release.py)从带卡练习送审开始，检查富文本预览、重复提交、另存副本、直接编辑、更新来源、授权中断、人工审核和跨站分发。检查错误内容能留在编辑阶段，改正后仍经人工审核。测试只生成隔离库中的审核记录，不执行外部发布。
+
+[首轮十题回归](../../tests/evals/test_operations_creation_regression.py)读取原题，逐题对照符合观察的文案与一处无依据或复刻的文案，分别通过模型结果复核和送审前本地检查。该项不评文风，不生成用户评分。
+
 [创作卡回归](../../tests/plugins/test_operations_creative_training.py)覆盖缺实拍、抽走卡片凭据、跨平台、重选、重写、手改虚构频次、换图、撤权后再授权、范文失效及重复送审。用合成素材和本地模型响应检查同行正文没有进入事实资料。[五进程演练](../../evals/operations_platforms/creative_training_rollback.py)交替加载新旧插件，验证旧版看不到受约束练习、升级后原练习与普通稿共存、送审保留原卡及人工复核、迁移不带私有训练和许可。
 
 [接口与训练回归](../../tests/plugins/test_operations_topic_training.py)通过隔离的选题 Agent 会话和本地模型响应核对从公开资料、整理、候选预览到训练与独立送审。覆盖最近 100 条外的资料、11 条引用时显式选材、来源改文、换主题、换批、撤回反馈、分析权限变化和旧候选兼容。检查没有替换正式选题、写入长期素材或建立发布排期。

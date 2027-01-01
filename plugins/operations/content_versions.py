@@ -106,6 +106,8 @@ def create(store, identity, body):
             if job['kind'] != 'content' or job['origin_id'] != identity or value['asset_ids'][:1] != [job['asset_id']]:
                 raise ValueError('封面不属于当前稿件')
             value['cover_origin'] = 'user_selected' if job['mode'] == 'upload' else 'designer'
+        from .creative_cards import assess_edit
+        assess_edit(store, db, policy, value)
         from .content_edits import write
         write(db, identity, current, value, feedback_version=body.get("feedback_version"))
         from .folder_files import queue, flush

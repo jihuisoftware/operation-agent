@@ -149,8 +149,9 @@ def _verify_images(store, db, content):
             raise ValueError("封面或配图文件已变化，请恢复原文件后再核对") from exc
 
 
-def _submit(db, identity, body, content, policy, rows, versions):
+def _submit(store, db, identity, body, content, policy, rows, versions):
     from .analysis_publication import check
+    from .creative_cards import assess_edit
 
     value = {key: content[key] for key in RETAIN if key in content}
     changed = {row["id"] for row in rows}
@@ -163,6 +164,7 @@ def _submit(db, identity, body, content, policy, rows, versions):
                  review_control_revision=content.get("review_control_revision", 0) + 1,
                  quality={"pass": None, "reason": "已核对补全的来源，请重新审核正文和配图"})
     check(db, {"kind": "publish", "content": value, "human_review": True}, policy)
+    assess_edit(store, db, policy, value)
     content_edits.write(db, identity, content, value)
     return value
 
@@ -203,7 +205,7 @@ def handle(store, identity, body):
                 or body["confirmed"] != [row["id"] for row in rows]):
             raise ValueError(STALE)
         _verify_images(store, db, content)
-        value = _submit(db, identity, body, content, policy, rows, versions)
+        value = _submit(store, db, identity, body, content, policy, rows, versions)
         pending = folder_files.queue(store, db, "content", identity, value)
         result = {"id": identity, "content_revision": content_release.fingerprint(value),
                   "changed": len(rows), "state": value["state"]}

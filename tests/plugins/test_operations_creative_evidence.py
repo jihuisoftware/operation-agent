@@ -26,6 +26,7 @@ def manuscript(title, body, observed="", facts=()):
     ("气温", "室外温度是6℃。", "温度计显示-6摄氏度。", "6℃"),
     ("窗台", "花已经连续七天开着了。", "今天开花了。", "连续七天"),
     ("傍晚的车站", "每次经过都是空的，你们遇到过吗？", "今天没看到人。", "每次"),
+    ("水杯", "我亲测这只杯子很保温。", "今天拍了水杯，没有做过保温测试。", "亲测"),
 ])
 def test_missing_observation_cannot_be_replaced_by_peer_even_when_model_approves(title, body, observed, quote):
     article = manuscript(title, body, observed)
@@ -45,6 +46,10 @@ def test_missing_observation_cannot_be_replaced_by_peer_even_when_model_approves
     ("你们每天早晨都要浇水吗", ""),
     ("我猜测这是一种习惯。", ""),
     ("一只鞋在门口。", "门口有只鞋。"),
+    ("我没做过保温测试。", "拍了杯子的外观。"),
+    ("我亲测水温23℃。", "本人测得水温23摄氏度。"),
+    ("你们每回都用同一个食盆吗？", ""),
+    ("每回见它，爪子总是并在一起。", "每回看见它，爪子总是并在一起。"),
 ])
 def test_explicit_observation_equivalent_unit_or_genuine_question_is_allowed(body, observed):
     article = manuscript("想聊聊", body, observed)

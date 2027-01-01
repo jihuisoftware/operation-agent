@@ -207,6 +207,15 @@ def reproduction(content, card, sources):
     return ""
 
 
+def issue(content, card, sources):
+    if problem := conflicts(content, card):
+        return "", problem, "按原卡核对正文、引用与配图"
+    sources = list(sources)
+    if problem := reproduction(content, card, sources):
+        return "", problem, "保留本人观察，用自己的话重写"
+    return creative_claims.unsupported(content, card, sources)
+
+
 def review(content, result, sources=()):
     card = card_of(content)
     if not card:
@@ -215,10 +224,11 @@ def review(content, result, sources=()):
     if not isinstance(check, dict):
         check = {}
     fields = ("intent_ok", "focus_ok", "materials_ok", "original_ok")
-    problem = conflicts(content, card) or reproduction(content, card, sources)
-    if not problem and (gap := creative_claims.unsupported(content, card, sources)):
+    problem = ""
+    if gap := issue(content, card, sources):
         quote, problem, suggestion = gap
-        check = {**check, "quote": quote, "suggestion": suggestion, "materials_ok": False}
+        check = {**check, "quote": quote or check.get("quote", ""),
+                 "suggestion": suggestion if quote else check.get("suggestion") or suggestion, "materials_ok": False}
     if not all(check.get(key) is True for key in fields) or not isinstance(check.get("reason"), str) or not check["reason"].strip():
         problem = problem or str(check.get("reason") or "创作一致性未核实，请人工核对")
     check = {key: check[key] for key in fields if type(check.get(key)) is bool} | {

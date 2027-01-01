@@ -1,5 +1,5 @@
 """Carry a server-owned creative brief through training, rewrites and human review."""
-from .. import asset_consent, creative_cards, creative_claims, creative_profile, creative_writing, model_inputs
+from .. import asset_consent, creative_cards, creative_profile, creative_writing, model_inputs
 from ..operator_memory import identity
 from ..outcomes import StageSkipped
 from ..writing_drafts import DraftConflict
@@ -131,13 +131,7 @@ def brief_context(job, sources, context):
 
 
 def check_submission(store, db, policy, content):
-    card = creative_writing.card_of(content)
-    if not card:
-        return
-    from ..publication_sources import document
-    creative_cards.check_release(store, db, policy, content)
-    sources = [{**document(db, policy, key)[0], "id": key} for key in content["source_ids"]]
-    if problem := creative_writing.reproduction(content, card, sources):
-        raise DraftConflict(problem)
-    if gap := creative_claims.unsupported(content, card, sources):
-        raise DraftConflict(gap[1] + "，" + gap[2])
+    try:
+        creative_cards.check_release(store, db, policy, content)
+    except ValueError as exc:
+        raise DraftConflict(str(exc)) from exc
