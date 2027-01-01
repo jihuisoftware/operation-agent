@@ -162,6 +162,13 @@ def _record_web_task(store, db, command, cfg):
 
 
 def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None, web_protocol=None):
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        return claim_in_transaction(store, db, worker, busy, takeover=takeover, wake_only=wake_only,
+                                    read_endpoint=read_endpoint, turn=turn, web_protocol=web_protocol)
+
+
+def claim_in_transaction(store, db, worker, busy, *, takeover, wake_only, read_endpoint, turn=None, web_protocol=None):
     from ..browser_timing import EXECUTION_SECONDS
     from ..business_run import active
     from ..execution_pause import dispatch_block
@@ -171,60 +178,58 @@ def claim(store, worker, busy, *, takeover, wake_only, read_endpoint, turn=None,
     from ..worker_rotation import advance, cursor
     from ..workspace_execution import claim_account, sync_actions
 
-    with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        record_heartbeat(db, worker, wake_only)
-        if not active(store, db):
-            return None
-        heartbeat(store, db, worker, takeover)
-        store._expire(db)
-        if store.workspace:
-            from .endpoints import retire_disconnected, retire_offline_check
-            retire_disconnected(store, db)
-            if read_endpoint and read_endpoint.get("ready"):
-                retire_offline_check(store, db, worker, read_endpoint)
-        if busy or block_reason(db, login_check=True):
-            return None
-        if turn is not None and cursor(db, store.scope["account"], prefix="directory.")[1] != turn:
-            return None
-        if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
-            return None
-        policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
-        cfg = json.loads(policy["data"])
-        only_read = dispatch_block(store, db) is not None
-        row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read, negotiated=read_endpoint is not None,
-                    site_editor=bool(read_endpoint and read_endpoint.get("site_editor_protocol") == 1),
-                    site_publish=bool(read_endpoint and read_endpoint.get("site_publish_protocol") == 1),
-                    site_reply=bool(read_endpoint and read_endpoint.get("site_reply_protocol") == 1),
-                    probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
-        if not row:
-            return None
-        payload = json.loads(row["payload"])
-        if not _web_compatible(cfg, web_protocol, payload):
-            return None
-        intent = intent_of(row["kind"], payload)
-        if only_read and intent and intent.bound_read:
-            _refuse(store, db, row, error="网页操作已暂停，停止采集", code="COLLECTION_PAUSED")
-            return None
-        if not _admit(store, db, row, payload, intent, policy["version"], cfg):
-            return None
-        if not writes.available(store, db, worker, read_endpoint, intent, payload):
-            return None
+    record_heartbeat(db, worker, wake_only)
+    if not active(store, db):
+        return None
+    heartbeat(store, db, worker, takeover)
+    store._expire(db)
+    if store.workspace:
+        from .endpoints import retire_disconnected, retire_offline_check
+        retire_disconnected(store, db)
+        if read_endpoint and read_endpoint.get("ready"):
+            retire_offline_check(store, db, worker, read_endpoint)
+    if busy or block_reason(db, login_check=True):
+        return None
+    if turn is not None and cursor(db, store.scope["account"], prefix="directory.")[1] != turn:
+        return None
+    if db.execute("SELECT 1 FROM commands WHERE state='running'").fetchone():
+        return None
+    policy = db.execute("SELECT version,data FROM settings WHERE id=1").fetchone()
+    cfg = json.loads(policy["data"])
+    only_read = dispatch_block(store, db) is not None
+    row = _next(db, login_only=bool(task_conflict(db)), only_read=only_read, negotiated=read_endpoint is not None,
+                site_editor=bool(read_endpoint and read_endpoint.get("site_editor_protocol") == 1),
+                site_publish=bool(read_endpoint and read_endpoint.get("site_publish_protocol") == 1),
+                site_reply=bool(read_endpoint and read_endpoint.get("site_reply_protocol") == 1),
+                probe_only=wake_only or cfg["paused"] or not cfg["enabled"])
+    if not row:
+        return None
+    payload = json.loads(row["payload"])
+    if not _web_compatible(cfg, web_protocol, payload):
+        return None
+    intent = intent_of(row["kind"], payload)
+    if only_read and intent and intent.bound_read:
+        _refuse(store, db, row, error="网页操作已暂停，停止采集", code="COLLECTION_PAUSED")
+        return None
+    if not _admit(store, db, row, payload, intent, policy["version"], cfg):
+        return None
+    if not writes.available(store, db, worker, read_endpoint, intent, payload):
+        return None
 
-        expires = time.time() + (180 if payload.get("wake_probe") else EXECUTION_SECONDS)
-        if not claim_account(store, db, {**dict(row), "expires": expires}, worker):
-            return None
-        if row["action_id"]:
-            db.execute("UPDATE actions SET state='executing' WHERE id=?", (row["action_id"],))
-            sync_actions(store, db)
-        if store.workspace:
-            payload["run_epoch"] = store.scope["run_epoch"]
-        db.execute("UPDATE commands SET state='running',worker=?,expires=?,payload=? WHERE id=?",
-                   (worker, expires, encoded(payload), row["id"]))
-        if row["kind"] == "verify":
-            from ..review_queue import mark_running
-            mark_running(db, row)
-        command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
-        _record_web_task(store, db, command, cfg)
-        advance(store, db, turn)
-        return _attach_attempt(store, db, worker, command, intent, read_endpoint)
+    expires = time.time() + (180 if payload.get("wake_probe") else EXECUTION_SECONDS)
+    if not claim_account(store, db, {**dict(row), "expires": expires}, worker):
+        return None
+    if row["action_id"]:
+        db.execute("UPDATE actions SET state='executing' WHERE id=?", (row["action_id"],))
+        sync_actions(store, db)
+    if store.workspace:
+        payload["run_epoch"] = store.scope["run_epoch"]
+    db.execute("UPDATE commands SET state='running',worker=?,expires=?,payload=? WHERE id=?",
+               (worker, expires, encoded(payload), row["id"]))
+    if row["kind"] == "verify":
+        from ..review_queue import mark_running
+        mark_running(db, row)
+    command = {"id": row["id"], "kind": row["kind"], "intent": intent.name, "payload": payload, "expires": expires}
+    _record_web_task(store, db, command, cfg)
+    advance(store, db, turn)
+    return _attach_attempt(store, db, worker, command, intent, read_endpoint)

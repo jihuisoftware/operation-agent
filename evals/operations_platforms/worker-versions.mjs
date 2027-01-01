@@ -171,7 +171,7 @@ async function verifyNotification(scenario, guest, calls, result) {
 
 function verify(scenario, keys, calls, result, visits) {
   const legacyWorker = scenario === 'legacy-worker' || scenario === 'legacy'
-  const negotiated = scenario === 'current' || scenario === 'busy-recovery'
+  const negotiated = ['current', 'busy-recovery', 'late-lock'].includes(scenario)
   const polls = calls.filter(call => call.path === '/workspaces/worker/poll')
   if (scenario === 'busy-recovery') {
     const blocked = polls.shift()
@@ -305,6 +305,7 @@ try {
   await exercise(browser, directory, legacy, current, 'legacy-server')
   await exercise(browser, directory, root, current, 'current')
   await exercise(browser, directory, root, current, 'busy-recovery')
+  await exercise(browser, directory, root, current, 'late-lock')
   await exercise(browser, directory, root, previous, 'notice-granted')
   await exercise(browser, directory, root, previous, 'notice-takeover')
 } finally {

@@ -1,5 +1,5 @@
 """Private in-process HTTP peer for worker-versions.mjs. No system or external profiles."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -101,6 +101,32 @@ def respond(client, request, locks):
         return client.request(request["method"], request["path"], json=request["body"])
 
 
+def lock_after_claim(client, request, store, captured):
+    """Compete for the real directory immediately after the durable command becomes visible."""
+    from unittest.mock import patch
+    from plugins.operations.store import Store
+
+    connection = Store.connection
+    with closing(sqlite3.connect(store.workspace.path, timeout=0, check_same_thread=False)) as writer:
+        @contextmanager
+        def observe(topic):
+            with connection(topic) as db:
+                yield db
+            if writer.in_transaction or topic.path != store.path:
+                return
+            row = writer.execute("SELECT command_id FROM account_leases WHERE worker=?",
+                                 (request["body"]["worker"],)).fetchone()
+            if row and row[0] not in captured:
+                writer.execute("BEGIN EXCLUSIVE")
+                captured.add(row[0])
+
+        with patch.object(Store, "connection", observe):
+            response = client.request(request["method"], request["path"], json=request["body"])
+        if writer.in_transaction:
+            assert response.status_code == 200 and response.json()["command"]["id"] in captured
+        return response
+
+
 def run(source, scenario):
     import plugins
     from fastapi import Depends, FastAPI
@@ -118,11 +144,14 @@ def run(source, scenario):
     store = workspaces.Workspaces().store()
     locks = contention(store) if scenario == "busy-recovery" else iter(())
     keys = seed(store, scenario)
+    captured = set()
     print(json.dumps(keys), flush=True)
     with TestClient(app) as client:
         for line in sys.stdin:
             request = json.loads(line)
             if request.get("summary"):
+                if scenario == "late-lock":
+                    assert captured == {keys["probe"], keys["read"]}
                 print(json.dumps(summary(store, keys)), flush=True)
                 continue
             if (scenario == "notice-takeover" and request["path"].startswith("/worker/message-review-check?")
@@ -130,7 +159,10 @@ def run(source, scenario):
                 from plugins.operations import readiness
                 readiness.takeover(store, "operator", True)
                 readiness.takeover(store, "operator", False)
-            response = respond(client, request, locks)
+            if scenario == "late-lock" and request["path"] == "/workspaces/worker/poll":
+                response = lock_after_claim(client, request, store, captured)
+            else:
+                response = respond(client, request, locks)
             print(json.dumps([response.status_code, response.json()]), flush=True)
 
 

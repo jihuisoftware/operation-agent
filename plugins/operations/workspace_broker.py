@@ -1,6 +1,7 @@
 """One account heartbeat, shared topic hints and per-claim rotation."""
 from dataclasses import dataclass, field
 import json
+import sqlite3
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -63,38 +64,15 @@ def poll(directory, account, worker, busy, *, takeover=None, wake_only=False, no
         reminders = claim(directory,db,account,worker,notice_ack) if notify else []
         hints = rotation.plan(db, account, worker, business, epoch, wake_only) if topics else {}
     sweep = _TopicSweep(directory, account, epoch, worker, wake_only, carryover_inbox, carryover_drafts)
-    command, reports, notices = None, [], []
-    heartbeat_topics = []
-    writers = {}
-    for topic in sweep.ordered(topics, previous):
-        scope = {'business_id': topic['business_id'], 'topic_id': topic['id']}
-        label = topic['business_name'] + ' / ' + topic['name']
-        hint = hints.get(topic["id"])
-        alerts = reminders if notify and carryover and not (busy or wake_only or control["held"]) else None
-        observed = sweep.observe(topic, hint, busy or command is not None, alerts)
-        if not observed:
-            continue
-        report, events, writer, candidate = observed
-        if writer:
-            writers[(topic["id"], writer["worker"], writer["id"])] = _reference(scope, epoch, writer)
-        # Never fall through to another topic on an uncertain claim or account lease.
-        if candidate and not command:
-            claimed = candidate.claim(worker, busy=busy, takeover=takeover, wake_only=wake_only,
-                                      read_endpoint=endpoint, turn=turn, web_protocol=web_protocol)
-            if claimed:
-                command = {**claimed, "scope": scope, "topic_name": label}
-            elif not busy:
-                busy = rotation.occupied(directory, account, turn)
-        heartbeat_topics.append(topic["id"])
-        if report:
-            reports.append({**report, "record_id": report["id"], "id": topic["id"] + ":" + report["id"],
-                            "scope": scope, "label": label})
-        for event in events:
-            notices.append({**event, "id": topic["id"] + ":" + str(event["id"]), "scope": scope, "label": label})
-    status = sweep.status(business, topics, endpoint, writers, write_protocol)
+    alerts = reminders if notify and carryover and not (busy or wake_only or control["held"]) else None
+    candidates = sweep.prepare(topics, previous, hints, busy, alerts)
+    command, status = sweep.dispatch(candidates, business, topics, endpoint, write_protocol, alerts,
+                                     busy=busy, takeover=takeover, turn=turn, web_protocol=web_protocol)
+    reports = [report for report, _ in sweep.views.values() if report]
+    notices = (event for _, events in sweep.views.values() for event in events)
     return {
         **status,
-        "heartbeat_topics": heartbeat_topics,
+        "heartbeat_topics": list(sweep.views),
         "operator_notices": reminders,
         "command": command,
         "cancel_commands": sweep.cancellations,
@@ -118,6 +96,8 @@ class _TopicSweep:
     issues: list[dict] = field(default_factory=list)
     deferred: list = field(default_factory=list)
     retrying: bool = False
+    views: dict = field(default_factory=dict)
+    writers: dict = field(default_factory=dict)
 
     def ordered(self, topics, previous):
         # Visit all available queues first. A competing heartbeat may have
@@ -129,6 +109,37 @@ class _TopicSweep:
                 yield topic
             else:
                 self.issues.append({"topic_id": topic["id"], "reason": "busy"})
+
+    def prepare(self, topics, previous, hints, busy, alerts):
+        candidates = []
+        for topic in self.ordered(topics, previous):
+            hint = hints.get(topic["id"])
+            # A fresh queued hint can supply the view, never a claim. Defer
+            # opening this queue until earlier candidates decline the turn.
+            lazy = bool(candidates and not busy and hint and hint["queued"])
+            store = self.visit(topic, hint, busy or lazy, alerts)
+            if store or lazy:
+                candidates.append((topic, store))
+        return candidates
+
+    def visit(self, topic, hint, skip_queue, alerts):
+        observed = self.observe(topic, hint, skip_queue, alerts)
+        key = topic["id"]
+        if not observed:
+            self.views.pop(key, None)
+            return None
+        report, events, writer, store = observed
+        scope = {"business_id": topic["business_id"], "topic_id": key}
+        label = topic["business_name"] + " / " + topic["name"]
+        if writer:
+            self.writers[(key, writer["worker"], writer["id"])] = _reference(scope, self.epoch, writer)
+        if report:
+            report = {**report, "record_id": report["id"], "id": key + ":" + report["id"],
+                      "scope": scope, "label": label}
+        notices = [{**event, "id": key + ":" + str(event["id"]), "scope": scope, "label": label}
+                   for event in events]
+        self.views[key] = report, notices
+        return store
 
     def observe(self, topic, hint, skip_queue, alerts):
         from . import dispatch_status, kanban_receipts
@@ -161,19 +172,56 @@ class _TopicSweep:
                 self.issues.append({"topic_id": topic["id"], "reason": reason})
             return None
 
-    def status(self, business, topics, endpoint, writers, write_protocol):
+    def dispatch(self, candidates, business, topics, endpoint, write_protocol, alerts, *, busy, takeover, turn, web_protocol):
+        from .execution.claim import claim_in_transaction
+
+        # Finish observing every topic before spending the turn. A lock while
+        # preparing the response must roll back the lease and attempt together.
+        for topic, store in candidates:
+            if store is None:
+                if busy:
+                    continue
+                store = self.visit(topic, None, False, alerts)
+                if not store:
+                    continue
+            started = False
+            try:
+                with storage_locks.poll_wait(sweep_deadline=self.deadline), store.connection() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    started = True
+                    command = claim_in_transaction(
+                        store, db, self.worker, busy, takeover=takeover, wake_only=self.wake_only,
+                        read_endpoint=endpoint, turn=turn, web_protocol=web_protocol,
+                    )
+                    if command:
+                        response = self.status(db, business, topics, endpoint, write_protocol)
+                        scope = {"business_id": topic["business_id"], "topic_id": topic["id"]}
+                        label = topic["business_name"] + " / " + topic["name"]
+                        return {**command, "scope": scope, "topic_name": label}, response
+            except sqlite3.OperationalError as error:
+                # Only a failed open or BEGIN proves there was no claim.
+                if started or not storage_locks.busy(error):
+                    raise
+                self.issues.append({"topic_id": topic["id"], "reason": "busy"})
+                continue
+            if not busy:
+                busy = rotation.occupied(self.directory, self.account, turn)
+
+        with self.directory.connection() as db:
+            db.execute("BEGIN IMMEDIATE" if self.issues else "BEGIN")
+            return None, self.status(db, business, topics, endpoint, write_protocol)
+
+    def status(self, db, business, topics, endpoint, write_protocol):
         from .execution import writes
         from .execution_pause import account_block
 
         result = {"read_endpoint": endpoint} if endpoint else {}
-        with self.directory.connection() as db:
-            db.execute("BEGIN IMMEDIATE" if self.issues else "BEGIN")
-            if self.issues:
-                rotation.invalidate(db, self.account, self.epoch, self.issues)
-                result["heartbeat_issues"] = {"business_id": business, "epoch": self.epoch, "topics": self.issues}
-            result["execution_block"] = account_block(db, self.account) if topics else None
-            if write_protocol:
-                result.update(writes.busy_status(self.directory, db, self.account, self.worker, endpoint, writers))
+        if self.issues:
+            rotation.invalidate(db, self.account, self.epoch, self.issues)
+            result["heartbeat_issues"] = {"business_id": business, "epoch": self.epoch, "topics": self.issues}
+        result["execution_block"] = account_block(db, self.account) if topics else None
+        if write_protocol:
+            result.update(writes.busy_status(self.directory, db, self.account, self.worker, endpoint, self.writers))
         return result
 
 

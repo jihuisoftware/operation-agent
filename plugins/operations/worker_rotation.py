@@ -88,20 +88,16 @@ def plan(db, account, worker, business, epoch, wake):
     if wake and (not last or not last["wake"]):
         # Retire any ordinary per-topic heartbeat written by the same window.
         return {}
-    hints = {}
-    for row in db.execute("SELECT * FROM broker_topics WHERE account=? AND epoch=?", (account, epoch)):
-        if now - REFRESH_SECONDS < row["checked"] <= now:
-            hints[row["topic"]] = row
-    # This transaction elects one window to refresh expired entries. New queues
-    # set the candidate bit, so they never wait for the refresh clock.
-    db.execute("""UPDATE broker_topics SET checked=? WHERE account=? AND epoch=?
-                AND (checked<=? OR checked>?)""", (now, account, epoch, now - REFRESH_SECONDS, now))
-    return hints
+    # Only remember() can advance the refresh clock. A failed sweep or rolled-back
+    # claim must not make a stale report look current to the next window.
+    db.execute("""DELETE FROM broker_topics WHERE account=? AND epoch=?
+                AND (checked<=? OR checked>?)""", (account, epoch, now - REFRESH_SECONDS, now))
+    rows = db.execute("SELECT * FROM broker_topics WHERE account=? AND epoch=?", (account, epoch))
+    return {row["topic"]: row for row in rows}
 
 
 def invalidate(db, account, epoch, issues):
-    # plan() advanced the shared sweep clock before checking each topic. A
-    # failed refresh must not leave yesterday's projection looking fresh.
+    # A pending queue can require another visit even when its hint is fresh.
     db.executemany("DELETE FROM broker_topics WHERE topic=? AND account=? AND epoch=?",
                    [(issue["topic_id"], account, epoch) for issue in issues])
 
