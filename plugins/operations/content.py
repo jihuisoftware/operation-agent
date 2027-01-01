@@ -29,7 +29,7 @@ def validate_content(content, sources, assets, *, require_assets=False):
         raise ValueError("缺少获授权图片，请完善内容版本后发布")
 
 
-def check_content(store, policy, day, version, content, sources):
+def check_content(store, policy, day, version, content, sources, *, retry_origin=None):
     from .industry import check_public_context
     check_public_context(store, content, policy, day)
     digest = content_digest(content)
@@ -103,7 +103,7 @@ def check_content(store, policy, day, version, content, sources):
         if reason is None:
             return generate(store, policy, day, instruction, data)
         from .content_revision import guard
-        guard(store, policy, version, content)
+        guard(store, policy, version, retry_origin or content)
         correction = (instruction + ' 上次输出格式无效，请按相同标准重新审核原稿。只输出一个完整 JSON 对象，'
                       'pass 必须为布尔值，issues 必须为数组，评分依据简明，检查所有引号和括号均已闭合。')
         return generate(store, policy, day, correction, data)
@@ -201,7 +201,8 @@ def _produce_content(store, policy, day, version, session):
     if corrections:
         data['verified_corrections'] = corrections
     content, writing_state, outline_id = content_writer.write(
-        store, policy, day, version, analysis, data, sources, signature, prior, session, references, training)
+        store, policy, day, version, analysis, data, sources, signature, prior, session, references, training,
+        creative_topic=topic if card else None)
     report = content.pop('training_application')
     if card:
         report["excluded"] = excluded

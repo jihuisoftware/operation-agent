@@ -458,6 +458,17 @@ scripts/run_tests.sh tests/plugins/test_operations_publication_measurements.py
 
 ## 从候选选题进入训练室
 
+### 正式写稿中断与回退
+
+使用项目测试环境和本地提交 `977520ee6a`。以下[五进程演练](creative_recovery_rollback.py)只用同一临时业务、离线响应和合成实拍。新版首次设置主题后保存提纲并中断。旧版恢复正文，在审核前中断。新版仅补审核，旧版手改，新版核对迟到的审核结果不能覆盖手改。检查只留一个提纲和一篇稿，没有产生排期。
+
+```sh
+scripts/run_tests.sh tests/plugins/test_operations_creative_recovery.py
+"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/creative_recovery_rollback.py
+```
+
+### 创作卡及普通候选试写
+
 创作卡演练需要本地提交 `f0913d7538` 和项目测试环境。用临时业务和合成实拍核对试写、旧版拒绝送审并另存普通练习、升级恢复、待审核稿回读、重复送审及迁移隔离。
 
 ```sh

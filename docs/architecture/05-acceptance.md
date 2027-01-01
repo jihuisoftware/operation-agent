@@ -249,6 +249,8 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 ## 选题依据与独立试写
 
+[正式写稿恢复](../../tests/plugins/test_operations_creative_recovery.py)覆盖长文提纲、范文撤回、重选、超长压缩、手改、格式重试、封面制作和人工批准后的迟到写入。验证有效输入恢复原稿并按同一张卡修订，失效输入不再触发后续调用。[交替回读](../../evals/operations_platforms/README.md#正式写稿中断与回退)核对重启后沿用提纲和正文，保留旧版手改。
+
 [正式稿纠错](../../tests/plugins/test_operations_creative_release.py)从带卡练习送审开始，检查富文本预览、重复提交、另存副本、直接编辑、更新来源、授权中断、人工审核和跨站分发。检查错误内容能留在编辑阶段，改正后仍经人工审核。测试只生成隔离库中的审核记录，不执行外部发布。
 
 [首轮十题回归](../../tests/evals/test_operations_creation_regression.py)读取原题，逐题对照符合观察的文案与一处无依据或复刻的文案，分别通过模型结果复核和送审前本地检查。该项不评文风，不生成用户评分。

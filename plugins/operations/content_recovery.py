@@ -93,17 +93,14 @@ def reviewed_fields(draft, quality):
 
 
 def save_review(store, version, draft, quality):
-    from .content_release import fingerprint
-    updated = {**draft, **reviewed_fields(draft, quality)}
+    from .content_revision import unreleased
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0]
         if current != version:
             raise ValueError('检查期间规则已变更，草稿已保留，请按新规则重新执行')
-        stored = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (draft['id'],)).fetchone()[0])
-        if fingerprint(stored) != fingerprint(draft):
-            raise ValueError('检查期间稿件已变化，请重新检查')
-        updated = {**stored, **updated}
+        stored = unreleased(db, draft)
+        updated = {**stored, "id": draft["id"], **reviewed_fields(stored, quality)}
         db.execute("UPDATE objects SET data=? WHERE kind='content' AND id=?", (encoded(updated), draft['id']))
         from .daily_tasks import record_draft
         record_draft(store, db, updated)

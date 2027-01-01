@@ -133,7 +133,7 @@ LABELS = {
 }
 
 
-def check_inputs(store, policy, version, day, analysis, *, evidence=()):
+def check_inputs(store, policy, version, day, analysis, *, evidence=(), creative_topic=None):
     from .batch_cancellation import check
     from .organization import usable_for_writing
     from .plan_controls import check_cancelled
@@ -145,6 +145,16 @@ def check_inputs(store, policy, version, day, analysis, *, evidence=()):
     if store.policy() != (version, policy):
         raise ValueError("运营规则已变化，停止本次写稿")
     check_public_context(store, {"analysis_context": analysis}, policy, day)
+    if creative_topic:
+        from .creative_cards import require
+        from .organization import production_evidence
+        from .topics import production_topic
+
+        if production_topic(store, policy, day) != creative_topic:
+            raise StageSkipped("写稿期间选题已变化，请按当前选题重新生成")
+        _, current = production_evidence(store, policy, day, creative_topic["source_ids"])
+        require(store, policy, creative_topic, current)
+        return
     if evidence:
         with store.connection() as db:
             db.execute("BEGIN")
@@ -230,12 +240,16 @@ def variant_key(store, base):
     return base
 
 
-def write(store, policy, day, version, analysis, data, sources, signature, prior, session, references, training):
+def write(store, policy, day, version, analysis, data, sources, signature, prior, session, references, training,
+          *, creative_topic=None):
     from .training import application
 
     from .peer_study import GUIDANCE as peer_guidance
 
     card = (data.get("selected_topic") or {}).get("creative_brief")
+    # Keep the server's original choice out of the model payload, including on retries.
+    verify = partial(check_inputs, store, policy, version, day, analysis, creative_topic=creative_topic)
+    verify_evidence = partial(verify, evidence=data["sources"])
     guidance = creative_writing.directions(card) if card else (
         peer_guidance if any("peer_study" in source for source in data["sources"]) else "")
     key = f"writing-outline:v1:{day}:{signature}"
@@ -250,7 +264,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         outline_data = dict(data)
         if prior:
             outline_data["prior_article"] = inputs.fields(prior, ("title", "body"))
-        check_inputs(store, policy, version, day, analysis)
+        verify()
         outline = turn(
             session,
             store,
@@ -261,9 +275,9 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
             outline_data,
             lambda value: {**checked_outline(value, {s["id"] for s in sources}),
                            **article_scores.lesson(value, scores)},
-            before_retry=lambda: check_inputs(store, policy, version, day, analysis, evidence=data["sources"]),
+            before_retry=verify_evidence,
         )
-        check_inputs(store, policy, version, day, analysis, evidence=data["sources"])
+        verify_evidence()
         store.put("writing_outline", {"outline": outline, "day": day, "version": version}, key)
     else:
         outline = saved["outline"]
@@ -306,7 +320,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
     drafting['writing_skill'] = skill
     if session.history:
         drafting["business_experience"] = []  # Already in the outline turn. Avoid a second retrieval.
-    check_inputs(store, policy, version, day, analysis, evidence=data["sources"] if card else ())
+    verify(evidence=data["sources"] if card else ())
 
     def validate(value):
         return checked_draft(value, set(ids), {a["id"] for a in drafting["assets"]})
@@ -315,7 +329,7 @@ def write(store, policy, day, version, analysis, data, sources, signature, prior
         instruction = DRAFT + guidance + (article_scores.APPLY if scores else "") + CONTRACT
         value = turn(session, store, policy, day, "writing_draft", instruction, drafting, validate)
     except DraftTooLong as error:
-        check_inputs(store, policy, version, day, analysis, evidence=data["sources"])
+        verify_evidence()
         data = {
             **drafting,
             "draft": inputs.fields(error.draft, ("title", "body")),

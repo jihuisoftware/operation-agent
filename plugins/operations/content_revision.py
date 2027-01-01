@@ -14,6 +14,25 @@ def root(store, draft):
     return manuscript(store, draft.get('revision_root_id') or draft['id'])
 
 
+def unreleased(db, draft):
+    from .content_release import fingerprint
+    from .outcomes import StageSkipped
+    from .revision_lineage import require_current
+
+    require_current(db, draft["id"])
+    row = db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (draft["id"],)).fetchone()
+    current = json.loads(row[0]) if row else None
+    if not current or fingerprint(current) != fingerprint(draft):
+        raise ValueError("稿件已变化，请刷新后重新检查")
+    released = db.execute("SELECT 1 FROM objects WHERE kind='content_release' AND json_extract(data,'$.content_id')=? "
+                          "AND json_extract(data,'$.state')!='cancelled'", (draft["id"],)).fetchone()
+    if released or db.execute(
+            "SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?",
+            (draft["id"],)).fetchone():
+        raise StageSkipped("稿件已审核排期或已有发布记录，保留原版本，不自动修订")
+    return current
+
+
 def guard(store, policy, version, draft):
     from .plan_controls import check_cancelled
     from .industry import check_public_context
@@ -29,11 +48,8 @@ def guard(store, policy, version, draft):
         _, evidence = production_evidence(store, policy, draft["day"], topic["source_ids"])
         require(store, policy, topic, evidence)
     with store.connection() as db:
-        released = db.execute("SELECT 1 FROM objects WHERE kind='content_release' AND json_extract(data,'$.content_id')=? AND json_extract(data,'$.state')!='cancelled'", (draft['id'],)).fetchone()
-        acted = db.execute("SELECT 1 FROM actions WHERE kind='publish' AND json_extract(data,'$.content.id')=?", (draft['id'],)).fetchone()
-    if released or acted:
-        from .outcomes import StageSkipped
-        raise StageSkipped('稿件已审核排期或已有发布记录，保留原版本，不自动修订')
+        db.execute("BEGIN")
+        unreleased(db, draft)
 
 
 def reserve(store, draft, version, *, repair=False):
@@ -44,8 +60,10 @@ def reserve(store, draft, version, *, repair=False):
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT version FROM settings WHERE id=1').fetchone()[0] != version:
             raise ValueError('规则已变化，停止自动修订')
+        current = unreleased(db, draft)
         guard_automatic(db, draft)
-        saved = json.loads(db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (root_id,)).fetchone()[0])
+        saved = current if root_id == draft["id"] else json.loads(
+            db.execute("SELECT data FROM objects WHERE kind='content' AND id=?", (root_id,)).fetchone()[0])
         count = saved.get('auto_revision_attempts', 0)
         if count >= MAX_REVISIONS + (MAX_REPAIRS if repair else 0):
             return None
@@ -237,7 +255,8 @@ def revise(store, policy, day, version, draft, sources, *, repair=False, session
             from .content_repair import redesign
             if draft['quality'].get('preflight'):
                 from .content import check_content
-                checked = check_content(store, policy, day, version, child, sources)
+                checked = check_content(store, policy, day, version, child, sources, retry_origin=draft)
+                guard(store, policy, version, draft)
                 if checked.get('pass') is not True or checked.get('issues'):
                     raise ValueError('修订仍未通过正文预检，保留原稿，不生成封面')
             feedback = visual_feedback or {'reason': '正文修订后，请根据新标题和正文重做封面'}

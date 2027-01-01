@@ -348,7 +348,9 @@ def memory_input(store, day, instruction, data):
         else []
     )
     from .operating_goals import context as objectives
-    scope = store.scope
+    # A Store can outlive configuration or a rename. Resolve labels by its original IDs,
+    # without changing the account or run epoch pinned to the live session.
+    scope = store.workspace.resolve(store.scope["business_id"], store.scope["id"])
     from .business_assistant import profile
     with store.workspace.connection() as db:
         assistant=profile(db,scope["business_id"])
