@@ -680,6 +680,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 训练记忆迁移核对
+
+2027 年 1 月 2 日，从干净提交 `661200b4033873881e69a6c11f9a2ff70afa031d` 构建 Apple Silicon 本地轻量包，应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-661200b403/`。DMG 校验通过，只读挂载后与 ZIP 解压应用的运行时清单一致。构建目录、镜像和 ZIP 中的应用均通过严格签名检查。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-661200b403-local-arm64.dmg | 478031357 | `157b8fcbdf794cc40f3fc74f92c1579c0ef48688a3a89fb1660c4ccdb9783fab` |
+| Operations-Agent-0.5.0-661200b403-local-arm64.zip | 484831903 | `408e52f65ade3fab159c9f34f3fc9efb0d885f8355abe9e6c52856d892ab3136` |
+
+- [跨包回读](../../evals/operations_platforms/local_training_upgrade.py) 使用 `--transfer`。两份旧包 `52b9136b53`、`d1b69566aa` 分别与 ZIP 中的应用完成六步验证。旧包建立训练并回收资料，新包在同一临时业务重新导出，剔除失效写法。新读旧、旧读新都仅得到停用规则。新包逐条启用后调整保留期，再次备份到独立配置，已启用和未核对的条目均保留且停用。无训练原文、任务或待审稿迁入。
+- 另与 `52b9136b53` 完成训练依据和普通稿件改写两组升级、回退、再升级。只用合成记录与包内运行时，未登录、未调用模型。旧备份不带原始依据，无法判断当时的支持篇数。旧版再保存导出可能丢失未核对项。
+- [离线迁移回归](../../tests/plugins/test_operations_training_transfer.py) 覆盖身份、主题、平台、去重、撤销、旧格式及归属错配。定向后端 70 项及随后新增的单项分别通过，桌面 38 项、项目 12 项检查、TypeScript、改动文件 ESLint 和桌面构建通过。小红书和混合测试暂停。未覆盖真实账号、用户评审、异机安装或连续长测。
+
 ### v0.5.0 普通改稿回读
 
 2027 年 1 月 2 日，干净提交 `52b9136b53dd7158173232d2dfce32549295ccb5`，Apple Silicon 本地轻量包，应用标识 `com.jihuisoftware.operations.preview`。临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-52b9136b53/`。镜像校验与运行时清单比对通过。构建目录、只读挂载镜像和 ZIP 解压应用通过严格签名校验。
