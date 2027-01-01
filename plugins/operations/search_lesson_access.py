@@ -28,6 +28,11 @@ def session(store, db, body, window, lesson):
     fields = [str(store.workspace.root), store.scope["id"], body["account"], body["epoch"], body["site"],
               window["id"], window["generation"], selected[0] if selected else None,
               revision(db, "topic_review", store.scope["id"])]
+    # A public site may have no login record. Once observed, even a switch back
+    # to the same identity invalidates outstanding steps, including save and restore.
+    login = revision(db, "manual_login", body["account"] + ":" + body["site"])
+    if login:
+        fields.append(login)
     stamp = hashlib.sha256(json.dumps(fields).encode()).hexdigest()
     if body["action"] in INTERACTIVE and body["session"] != stamp:
         raise ValueError("学习窗口或主题已切换，请重新打开学习搜索")
@@ -69,12 +74,13 @@ def gate(store, db, body, lesson, window):
         del pending["wait_for_results"]
     else:
         pending["next"] = NEXT[phase]
-    return {"attempt": client_attempt(pending), "phase": phase,
+    repair = {"repair_version": pending["repair_version"]} if "repair_version" in pending else {}
+    return {"attempt": client_attempt(pending), "phase": phase, **repair,
             "expires": min(now + 5, lease["expires"], lease["seen"] + HEARTBEAT_SECONDS)}
 
 
 def end_site_requests(db, account, site):
-    """Expire approvals for a repaired shortcut without losing verified steps."""
+    """Expire approvals on shortcut or login changes without losing verified steps."""
     rows = db.execute("SELECT topic,data FROM search_lessons WHERE account=? AND site=?", (account, site)).fetchall()
     for row in rows:
         key = row["topic"], account, site

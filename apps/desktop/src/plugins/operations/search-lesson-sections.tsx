@@ -10,7 +10,7 @@ type Sample = Awaited<ReturnType<typeof demonstrateSearch>>
 
 // A probe holds the account until cancellation is acknowledged. Don't offer
 // the manual follow-up on a page that replaced it while the reply was in flight.
-export async function releaseBeforeChoice(guest: Guest, release: () => Promise<unknown>) {
+export async function releaseBeforeChoice<T>(guest: Guest, release: () => Promise<T>) {
   let changed = false
 
   const invalidate = () => { changed = true }
@@ -18,20 +18,22 @@ export async function releaseBeforeChoice(guest: Guest, release: () => Promise<u
   guest.addEventListener('did-navigate-in-page', invalidate)
 
   try {
-    await release()
+    const result = await release()
 
     if (changed || guest.isLoadingMainFrame?.()) { throw new Error('结果页已切换，请重新识别') }
+
+    return result
   } finally {
     guest.removeEventListener('did-start-navigation', invalidate)
     guest.removeEventListener('did-navigate-in-page', invalidate)
   }
 }
 
-export function useSearchSample(guest: Guest) {
+export function useSearchSample(guest: Guest, repairing = false) {
   const [sample, updateSample] = useState<Sample>()
   const [offer, setOffer] = useState<SearchSections>()
   const pending = useRef<SearchSections | Sample | undefined>(undefined)
-  const current = offer ?? (sample && requiresForm(sample.rule.path) ? sample : undefined)
+  const current = offer ?? (sample && (repairing || requiresForm(sample.rule.path)) ? sample : undefined)
 
   const discard = useCallback(() => {
     pending.current = undefined
@@ -56,7 +58,7 @@ export function useSearchSample(guest: Guest) {
   }, [discard, offer])
 
   function setSample(result: Sample) {
-    pending.current = requiresForm(result.rule.path) ? result : undefined
+    pending.current = repairing || requiresForm(result.rule.path) ? result : undefined
     updateSample(result)
   }
 

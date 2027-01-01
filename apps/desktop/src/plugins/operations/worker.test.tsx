@@ -1551,6 +1551,7 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   fireEvent.click(panel.getByRole('button', { name: '重新识别当前页' }))
   const confirm = await panel.findByRole('button', { name: '保存为新版本并重新验证' })
   expect(panel.getByText(/原步骤.*文章卡片/)).toBeTruthy()
+  expect(panel.getByText('本次变化 · 结果布局')).toBeTruthy()
   expect(panel.getByText(/核对列表中的公开链接/)).toBeTruthy()
   expect(events.some(e => e.action === 'replace')).toBe(false)
   fireEvent.click(confirm)
@@ -1565,7 +1566,22 @@ it('freezes a changed layout, confirms a new demonstration and stages a rollback
   expect(guest.loadURL).toHaveBeenCalledTimes(1)
 })
 
-it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
+function discoveryFixture(mode: string, origin: string) {
+  const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
+  const grouped = ['category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save'].includes(mode)
+  const rule = { ...entries[1], layout: grouped ? 'notes-article' : 'article' }
+  const repair = mode.startsWith('repair')
+  const base = { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) }
+
+  const initial = repair ? { ...base, rule: { ...entries[0], layout: 'list' }, blocked: 'layout', version: 1,
+    revision: 4, passes: 2 } : base
+
+  const grant = repair ? { ...initial, repair_version: 1 } : initial
+
+  return { entries, grouped, rule, repair, base, initial, grant }
+}
+
+it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save', 'repair', 'repair-changed'])('requires a choice and fresh permission before exploring a manual website (%s)', async mode => {
   const origin = 'https://books.example'
   const page = { id: 'manual-explore', name: '站内检索', url: origin + '/' }
   const selected = { business_id: 'b', topic_id: 't' }
@@ -1573,10 +1589,7 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   const state = { ...catalog, current_business_id: 'b', run_epoch: 8, selection: selected,
     accounts: [{ ...catalog.accounts[0], manual_platforms: [page] }] }
 
-  const entries = [{ path: '/search', parameter: 'q' }, { path: '/find', parameter: 'keyword' }]
-  const grouped = ['category', 'cancel-lost', 'cancel-reload', 'cancel-switch', 'stale-save'].includes(mode)
-  const rule = { ...entries[1], layout: grouped ? 'notes-article' : 'article' }
-  const empty = { origin, rule: null, passes: 0, revision: 0, session: 'a'.repeat(64) }
+  const { entries, grouped, rule, repair, base, initial, grant } = discoveryFixture(mode, origin)
   let permit!: () => void
   const actions: Record<string, unknown>[] = []
 
@@ -1593,11 +1606,11 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
       case 'probe':
         await new Promise<void>(resolve => { permit = resolve })
 
-        return { ...empty, entry: entries[1], attempt: 'discovery', guard_version: 1 }
+        return { ...grant, entry: entries[1], attempt: 'discovery', guard_version: 1 }
 
-      case 'gate': return { ...empty, attempt: 'discovery', phase: body.phase, expires: Date.now() / 1000 + 5 }
+      case 'gate': return { ...grant, attempt: 'discovery', phase: body.phase, expires: Date.now() / 1000 + 5 }
 
-      case 'suggest': return { ...empty, suggestion: { rule, count: 1 } }
+      case 'suggest': return { ...initial, suggestion: { rule, count: 1 } }
 
       case 'cancel':
         if (mode === 'cancel-lost') { throw new Error('未收到取消回执') }
@@ -1608,11 +1621,13 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
 
       case 'status':
         return mode === 'cancel-switch' && actions.some(item => item.action === 'cancel')
-          ? { ...empty, session: 'b'.repeat(64) } : empty
+          ? { ...initial, session: 'b'.repeat(64) } : initial
 
-      case 'save': return { ...empty, revision: 1, version: 1, rule }
+      case 'save': return { ...initial, revision: 1, version: 1, rule }
 
-      default: return empty
+      case 'replace': return { ...base, revision: 5, version: 2, rule }
+
+      default: return initial
     }
   })
 
@@ -1628,7 +1643,8 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
     .mockResolvedValueOnce(grouped ? { choices: ['notes-article', 'posts-list'] } : { layout: 'article', ids: ['post_test'] })
-    .mockResolvedValueOnce({ layout: 'notes-article', ids: ['post_test'] })
+    .mockResolvedValueOnce(repair ? { layout: mode === 'repair' ? 'article' : 'list', ids: ['post_test'] }
+      : { layout: 'notes-article', ids: ['post_test'] })
     .mockResolvedValueOnce(mode === 'stale-save' ? { changed: true } : { layout: 'notes-article', ids: ['post_test'] })
   fireEvent(guest, new Event('dom-ready'))
   fireEvent.click(await panel.findByRole('button', { name: '学习搜索' }, { timeout: 5000 }))
@@ -1638,7 +1654,7 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   expect(actions.map(item => item.action)).toEqual(['status', 'status'])
   fireEvent.click(second)
   fireEvent.change(panel.getByLabelText('探索关键词'), { target: { value: '427851' } })
-  expect(panel.getByRole('alert').textContent).toContain('验证码')
+  expect(panel.getByText(/请换用公开词语/)).toBeTruthy()
   expect(panel.queryByText(/427851/)).toBeNull()
   fireEvent.click(panel.getByRole('button', { name: '允许本次探索' }))
   expect(actions.map(item => item.action)).toEqual(['status', 'status'])
@@ -1647,7 +1663,9 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   expect(panel.getByText(origin + '/find?keyword=books')).toBeTruthy()
   fireEvent.click(panel.getByRole('button', { name: '允许本次探索' }))
   expect(guest.loadURL).not.toHaveBeenCalled()
-  expect(actions.at(-1)).toMatchObject({ action: 'probe', entry: entries[1], revision: 0, keyword: 'books' })
+  expect(actions.at(-1)).toMatchObject({ action: 'probe', entry: entries[1], revision: initial.revision, keyword: 'books' })
+
+  if (repair) { expect(actions.at(-1)?.repair_version).toBe(1) }
 
   if (mode === 'reload') { fireEvent(guest, new Event('did-start-navigation')) }
 
@@ -1684,12 +1702,31 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
     fireEvent.click(await panel.findByRole('button', { name: '「笔记」中的文章卡片' }))
   }
 
-  const approve = await panel.findByRole('button', { name: '确认步骤' })
+  const approve = await panel.findByRole('button', { name: repair ? '保存为新版本并重新验证' : '确认步骤' })
   expect(guest.loadURL).toHaveBeenCalledExactlyOnceWith(origin + '/find?keyword=books')
 
   if (!grouped) { expect(actions.at(-1)).toMatchObject({ action: 'suggest', rule, count: 1 }) }
   expect(JSON.stringify(actions)).not.toContain('post_test')
   expect(panel.queryByLabelText('搜索关键词')).toBeNull()
+
+  if (repair) {
+    expect(panel.getByText(/原步骤.*\/search/)).toBeTruthy()
+    expect(panel.getByText('本次变化 · 入口路径、关键词参数、结果布局')).toBeTruthy()
+    expect(actions.some(item => item.action === 'replace')).toBe(false)
+    fireEvent.click(approve)
+
+    if (mode === 'repair-changed') {
+      await waitFor(() => expect(panel.queryByRole('button', { name: '保存为新版本并重新验证' })).toBeNull())
+      expect(actions.some(item => item.action === 'replace')).toBe(false)
+      expect(panel.queryByLabelText('搜索关键词')).toBeNull()
+    } else {
+      await panel.findByText(/版本 2 · 试跑已通过 0\/2 次/)
+      expect(actions.at(-1)).toMatchObject({ action: 'replace', revision: 4, rule })
+    }
+
+    return
+  }
+
   fireEvent.click(approve)
 
   if (mode === 'stale-save') {

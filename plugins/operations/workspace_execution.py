@@ -155,7 +155,14 @@ def observe_account(store, body, db=None):
         from .operator_targets import invalidate_account
         invalidate_account(store,db,body['platform'],body['account_id'])
     record = json.dumps({**body, 'checked': time.time()})
-    previous = db.execute('SELECT evidence FROM directory.account_logins WHERE account_id=? AND platform=?', (account, body['platform'])).fetchone()
+    previous = db.execute("""SELECT evidence, json_extract(record,'$.state'), json_extract(record,'$.account_id')
+                           FROM directory.account_logins WHERE account_id=? AND platform=?""",
+                          (account, body["platform"])).fetchone()
+    if body["platform"].startswith("manual-") and (
+        not previous or previous[1:] != (body["state"], body.get("account_id"))
+    ):
+        from .search_lesson_access import end_site_requests
+        end_site_requests(db, account, body["platform"])
     evidence = record if body['state'] in {'logged_in', 'logged_out'} else previous[0] if previous else None
     db.execute('INSERT OR REPLACE INTO directory.account_logins VALUES (?,?,?,?)', (account, body['platform'], record, evidence))
     if body["state"] == "logged_in" and body.get("account_id"):

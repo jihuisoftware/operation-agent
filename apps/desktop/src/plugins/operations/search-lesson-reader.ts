@@ -47,6 +47,8 @@ export interface AuthorizedPage extends LessonPage {
 
 export interface SearchPermit {
   revision: number
+  version?: number
+  repair_version?: number
   session?: string
   attempt?: string
   guard_version?: number
@@ -90,12 +92,23 @@ export interface SectionSelection {
   layout: SearchRule['layout']
 }
 
+function matchesRepair(receipt: SearchPermit, repair?: number) {
+  if (repair === undefined) { return receipt.repair_version === undefined && !receipt.blocked }
+
+  return Number.isSafeInteger(repair) && repair > 0 && receipt.version === repair &&
+    receipt.repair_version === repair && !!receipt.blocked && Object.hasOwn(driftLabels, receipt.blocked)
+}
+
 export function authorizedPage(reader: LessonPage, permit: SearchPermit,
-  api: (action: 'gate', fields: Record<string, unknown>) => Promise<SearchPermit>): AuthorizedPage {
+  api: (action: 'gate', fields: Record<string, unknown>) => Promise<SearchPermit>, repair?: number): AuthorizedPage {
   const { attempt, revision, session } = permit
 
   if (permit.guard_version !== 1 || !attempt || !session || !/^[a-f0-9]{64}$/.test(session)) {
     throw new SearchInterrupted('请更新运营后端再开始搜索')
+  }
+
+  if (permit.paused || !matchesRepair(permit, repair)) {
+    throw new SearchInterrupted('本次许可已失效，请重新确认搜索')
   }
 
   return { ...reader, waitForResults: permit.wait_for_results === true, authorize: async phase => {
@@ -104,7 +117,8 @@ export function authorizedPage(reader: LessonPage, permit: SearchPermit,
     reader.assertCurrent()
 
     if (result.attempt !== attempt || result.phase !== phase || result.revision !== revision || result.session !== session ||
-      result.paused || result.blocked || typeof result.expires !== 'number' || !Number.isFinite(result.expires) ||
+      result.paused || result.blocked !== permit.blocked || !matchesRepair(result, repair) ||
+      typeof result.expires !== 'number' || !Number.isFinite(result.expires) ||
       result.expires * 1000 <= Date.now() || performance.now() - started >= 5000) {
       throw new SearchInterrupted('本次许可已失效，请重新确认搜索')
     }

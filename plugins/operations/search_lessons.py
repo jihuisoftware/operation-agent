@@ -57,6 +57,21 @@ def _digest(salt, value):
     return hashlib.sha256((salt + value).encode()).hexdigest()
 
 
+def _discovery(body, lesson):
+    # A repair borrows only the foreground discovery path. The old rule stays
+    # suspended, with no trial salt, scheduled access or credit for this visit.
+    binding = {"entry": versions.validate_entry(body["entry"])}
+    if lesson.get("rule"):
+        raise ValueError("已有规则，请通过重新示范修改")
+    if lesson.get("suspended") or "repair_version" in body:
+        version = body.get("repair_version")
+        if (not lesson.get("suspended") or lesson.get("blocked") not in versions.REASONS
+                or type(version) is not int or version != lesson.get("version", 1)):
+            raise ValueError("原规则或暂停状态已变化，请重新确认探索入口")
+        binding["repair_version"] = version
+    return binding
+
+
 def _input(body, lesson):
     keyword = unicodedata.normalize("NFC", SearchRequest(body["keyword"], 5).keyword)
     if sensitive(keyword, keyword=True):
@@ -64,10 +79,7 @@ def _input(body, lesson):
     if not re.fullmatch(r"[a-zA-Z0-9À-ÖØ-öø-ſ一-鿿ぁ-ゖァ-ヺー가-힣 ]{1,40}", keyword):
         raise ValueError("请使用不超过 40 字的公开关键词，仅含中日韩文字、常用拉丁字母、数字或空格")
     if body["action"] == "probe":
-        if lesson.get("rule") or lesson.get("suspended"):
-            raise ValueError("已有规则，请通过重新示范修改")
-        # Discovery only checks the chosen route. Its keyword never enters the trial ledger.
-        return {"entry": versions.validate_entry(body["entry"])}
+        return _discovery(body, lesson)
     mode = "search" if lesson["passes"] == 2 else "trial"
     if not lesson.get("rule") or body["mode"] != mode:
         raise ValueError("请先确认示范并按顺序完成两次试跑")
@@ -214,9 +226,10 @@ def _change(store, db, body, lesson, window, key):
     return action == "drift" or lesson["passes"] != previous, rejected
 
 
-def _action(body):
-    action = body.get("action")
+def _extra_fields(action, body):
     extra = set()
+    if action == "probe" and "repair_version" in body:
+        extra.add("repair_version")
     if isinstance(action, str) and (action in access.INTERACTIVE or action in article_lessons.FIELDS):
         if "session" not in body:
             raise ValueError("请更新桌面端并重新打开学习搜索")
@@ -231,6 +244,12 @@ def _action(body):
         if type(body["guard_version"]) is not int or body["guard_version"] != 1:
             raise ValueError("请更新正文教学后重新确认")
         extra.add("guard_version")
+    return extra
+
+
+def _action(body):
+    action = body.get("action")
+    extra = _extra_fields(action, body)
     if (not isinstance(action, str) or action not in _FIELDS or body.keys() != _CONTEXT | _FIELDS[action] | extra
             or not all(isinstance(body[k], str) and 0 < len(body[k]) <= 128 for k in ("account", "worker", "site"))):
         raise ValueError("搜索教学参数不完整或包含额外指令")

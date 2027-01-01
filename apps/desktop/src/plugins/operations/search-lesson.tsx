@@ -39,7 +39,6 @@ interface Lesson extends SearchPermit, ArticleResponse {
   track_stop?: boolean
   entry?: SearchEntry
   suggestion?: Awaited<ReturnType<typeof demonstrateSearch>>
-  version?: number
   restored_from?: number
   history?: SavedVersion[]
 }
@@ -106,7 +105,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   const [lesson, setLesson] = useState<Lesson>()
   const reading = useReadingList(lesson)
   const { recent, setRecent, page: resultPage } = useSearchResults(guest)
-  const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest)
+  const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest, !!lesson?.blocked)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -265,10 +264,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   }
 
   const probe: DiscoveryProps['probe'] = (found, entry, keyword, checkHome) => {
-    if (!lesson || lesson.rule || !validKeyword(keyword)) { return }
+    if (!lesson || lesson.paused || (lesson.rule && !lesson.blocked) || !validKeyword(keyword)) { return }
     const { revision } = lesson
+    const repair = lesson.blocked ? lesson.version : undefined
     void task(async (reader, work) => {
-      const permit = await api('probe', { revision, entry, keyword, guard_version: 1 })
+      const permit = await api('probe', { revision, entry, keyword, guard_version: 1,
+        ...(repair === undefined ? {} : { repair_version: repair }) })
+
       const attempt = permit.attempt
 
       if (!attempt) { throw new Error('未取得本次探索许可') }
@@ -277,11 +279,11 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       try {
         reader.assertCurrent()
 
-        if (permit.revision !== revision || !permit.entry || !sameEntry(permit.entry, entry)) {
+        if (permit.revision !== revision || permit.blocked !== lesson.blocked || !permit.entry || !sameEntry(permit.entry, entry)) {
           throw new Error('搜索入口已变化，请重新查找')
         }
 
-        const result = await probeEntry(authorizedPage(reader, permit, api), found, entry, keyword, checkHome).catch(async error => {
+        const result = await probeEntry(authorizedPage(reader, permit, api, repair), found, entry, keyword, checkHome).catch(async error => {
           if (error instanceof SearchSections && work.cancel) {
             work.cancel = undefined
             await releaseBeforeChoice(guest, async () => {
@@ -302,11 +304,12 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
         })
 
         reader.assertCurrent()
-        const reply = await api('suggest', { revision, attempt, ...result })
+        const reply = await releaseBeforeChoice(guest, () => api('suggest', { revision, attempt, ...result }))
         work.cancel = undefined
         reader.assertCurrent()
 
-        if (reply.revision !== revision || !reply.suggestion || !sameEntry(reply.suggestion.rule, entry) ||
+        if (reply.revision !== revision || reply.session !== lesson.session || reply.blocked !== lesson.blocked ||
+          !reply.suggestion || !sameEntry(reply.suggestion.rule, entry) ||
           reply.suggestion.rule.layout !== result.rule.layout || reply.suggestion.count !== result.count) {
           throw new Error('候选步骤与本次结果不一致，请手动示范')
         }
@@ -484,6 +487,45 @@ interface StepsProps {
   demonstrate: () => void
 }
 
+function RepairSearch({ lesson, discovery, sample }: Pick<StepsProps, 'lesson' | 'discovery' | 'sample'>) {
+  if (!lesson.blocked) { return null }
+
+  return <>
+    <p role="alert">已暂停 · {driftLabels[lesson.blocked]}。原规则保持暂停，保存新版本后需重新试跑两次。</p>
+    {!sample && <>
+      <p>可返回首页或公开栏目查找新入口，也可以手动搜索后重新识别当前页。</p>
+      <SearchDiscoveryPanel {...discovery} />
+    </>}
+  </>
+}
+
+function RulePreview({ lesson, sample }: Pick<StepsProps, 'lesson' | 'sample'>) {
+  const prior = lesson.rule
+  const rule = sample?.rule ?? prior
+
+  if (!rule) { return null }
+
+  if (lesson.blocked && !sample) { return <p>已暂停的步骤 · {describeRule(rule)}</p> }
+
+  const changes = prior && sample ? [
+    prior.path !== rule.path && '入口路径',
+    prior.parameter !== rule.parameter && '关键词参数',
+    prior.layout !== rule.layout && '结果布局'
+  ].filter(Boolean) : []
+
+  return <>
+    {sample && prior && <>
+      <p>原步骤 · {describeRule(prior)}</p>
+      <p>{changes.length ? `本次变化 · ${changes.join('、')}` : '步骤与原版相同，保存后仍需重新验证。'}</p>
+    </>}
+    <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{resultLayouts[rule.layout]}中的公开链接，最多 5 条。</p>
+    {searchRoute(rule.path) === 'collection' &&
+      <p>请保持栏目搜索框可见。保存和每次搜索时都会核对入口，换页后请返回原栏目。</p>}
+    {searchRoute(rule.path) === 'root' &&
+      <p>请保持首页搜索框可见。只读取明确标注的搜索结果区，保存和每次搜索时都会核对入口。</p>}
+  </>
+}
+
 function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, discovery, offer, choose }: StepsProps) {
   if (lesson.paused) { return <p role="status">搜索技能已停用。手动浏览仍可用。可在「运营平台 → 搜索技能」恢复。</p> }
 
@@ -491,19 +533,14 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, disco
   const rule = sample?.rule || lesson.rule
 
   return <>
-    {lesson.blocked && <p role="alert">已暂停 · {driftLabels[lesson.blocked]}。请手动搜索后重新识别，或检查历史版本。</p>}
+    <RepairSearch discovery={discovery} lesson={lesson} sample={sample} />
     {lesson.restored_from && <p>步骤来自版本 {lesson.restored_from}，验证记录与原版本分开。</p>}
     {!rule && <>
       <SearchDiscoveryPanel {...discovery} />
       <p>也可以在下方网站手动搜索一个公开词语，再识别网址结构和公开结果链接。不会读取输入框内容、保存示范词或调用模型。</p>
       <Button disabled={busy} onClick={demonstrate} size="sm" variant="outline">识别当前结果页</Button>
     </>}
-    {sample && lesson.rule && <p>原步骤 · {describeRule(lesson.rule)}</p>}
-    {rule && <p>打开 {rule.path}，将关键词填入网址参数 {rule.parameter}，核对{resultLayouts[rule.layout]}中的公开链接，最多 5 条。</p>}
-    {rule && searchRoute(rule.path) === 'collection' &&
-      <p>请保持栏目搜索框可见。保存和每次搜索时都会核对入口，换页后请返回原栏目。</p>}
-    {rule && searchRoute(rule.path) === 'root' &&
-      <p>请保持首页搜索框可见。只读取明确标注的搜索结果区，保存和每次搜索时都会核对入口。</p>}
+    <RulePreview lesson={lesson} sample={sample} />
     {sample && <>
       <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
       {lesson.rule

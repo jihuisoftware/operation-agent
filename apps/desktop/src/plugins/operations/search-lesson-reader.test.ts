@@ -407,6 +407,21 @@ it.each([
   expect(page.loadURL).not.toHaveBeenCalled()
 })
 
+it.each([{ repair_version: undefined }, { version: 2 }, { blocked: undefined }, { paused: true }])(
+  'requires the frozen version and an explicit repair grant throughout discovery %o', async changed => {
+    const page = fixture()
+
+    const permit = { attempt: 'repair', revision: 4, session: 'a'.repeat(64), guard_version: 1,
+      blocked: 'layout' as const, repair_version: 1, version: 1 }
+
+    const api = vi.fn(async () => ({ ...permit, phase: 'navigate' as const, expires: Date.now() / 1000 + 5, ...changed }))
+    expect(() => authorizedPage(page, permit, api)).toThrow(/许可已失效/)
+    await expect(authorizedPage(page, permit, api, 1).authorize('navigate')).rejects.toThrow(/许可已失效/)
+    expect(page.loadURL).not.toHaveBeenCalled()
+    expect(page.executeJavaScript).not.toHaveBeenCalled()
+  }
+)
+
 it('does not execute an older one-shot permission without phase checks', () => {
   const page = fixture()
   expect(() => authorizedPage(page, { attempt: 'legacy', revision: 1 }, vi.fn())).toThrow(/更新/)

@@ -315,7 +315,13 @@ try {
     await assert.rejects(service.search(rule, '手冲'), { reason: 'layout' })
     const replacement = await reader.demonstrateSearch(session)
     assert.deepEqual(replacement.rule, { ...rule, layout: active.layout })
-    await service.replace(replacement.rule)
+    const frozen = await service.api('status')
+    assert.equal(frozen.blocked, 'layout')
+    await page.goto(origin + home)
+    const repair = await service.probe(await reader.discoverEntries(session), entry, '示范')
+    assert.deepEqual(repair, replacement)
+    assert.deepEqual(await service.api('status'), frozen)
+    await service.replace((await reader.recheckSearchSample(session, repair.rule)).rule)
     const [prior] = (await service.api('history')).history
     const { trial, search } = prior.quality
     const blocked = fixture.relative ? 1 : 0
@@ -336,10 +342,10 @@ try {
     })
     await assert.rejects(service.search(replacement.rule, '手冲'), { reason: 'method' })
     await assert.rejects(service.search(replacement.rule, '再次尝试'), /请先确认示范/)
-    assert.deepEqual(requests, [home, path, home, ...Array(timeout ? 12 : 11).fill(path)])
+    assert.deepEqual(requests, [home, path, home, ...Array(timeout ? 10 : 9).fill(path), home, path, path, path])
     await service.close()
     service = undefined
-    console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, correction, sensitive page and POST freeze passed')
+    console.log(path, layout, 'discovery, probe, demonstration, trials, empty, drift, repair probe, correction, sensitive page and POST freeze passed')
     await page.close()
   }
 } finally {

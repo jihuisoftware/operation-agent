@@ -245,7 +245,8 @@ export async function lessonService(reader, page, { training = false, comments =
   }
   async function attempt(keyword, entry, task, interrupt) {
     const state = await api('status')
-    const input = entry ? { entry } : { mode: state.passes === 2 ? 'search' : 'trial' }
+    const repair = entry && state.blocked ? state.version : undefined
+    const input = entry ? { entry, repair_version: repair } : { mode: state.passes === 2 ? 'search' : 'trial' }
     const permit = await api(entry ? 'probe' : 'begin', { ...input, keyword, guard_version: 1 })
     const token = { attempt: permit.attempt }
     const session = reader.authorizedPage(page, permit, async (action, fields) => {
@@ -256,7 +257,7 @@ export async function lessonService(reader, page, { training = false, comments =
         assert.equal(paused.passes, 2)
       }
       return api(action, fields)
-    })
+    }, repair)
     try {
       const result = await task(session)
       await api(entry ? 'suggest' : 'finish', { ...token, ...(entry ? result : { ids: result.ids }) })
