@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 import sqlite3
 
-from . import principals
+from . import principals, site_reply_holds
 
 
 def _read(db, charge):
@@ -36,6 +36,7 @@ def _restore(root, db, topic):
         owner = ledger.execute("SELECT business_id,topic_id FROM ownership").fetchone()
         if owner != (topic["business_id"], topic["id"]):
             raise ValueError("账号历史与主题归属不匹配")
+        site_reply_holds.restore(db, ledger)
         for charge in db.execute("SELECT * FROM charges WHERE topic_id=? AND account_id!=''", (topic["id"],)):
             source = _read(ledger, charge)
             if source:
@@ -54,7 +55,8 @@ def _restore(root, db, topic):
 
 def restore(directory, db, *, upgrade):
     """An older binary may write ordinary charges even after the initial schema upgrade."""
-    if not upgrade and not db.execute("SELECT 1 FROM principal_imports LIMIT 1").fetchone():
+    if not upgrade and not db.execute(
+            "SELECT 1 FROM principal_imports UNION ALL SELECT 1 FROM site_reply_imports LIMIT 1").fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -62,8 +64,9 @@ def restore(directory, db, *, upgrade):
         candidates = """SELECT topic_id FROM charges WHERE account_id!=''
                         UNION SELECT topic_id FROM account_actions WHERE kind='publish'"""
     else:
-        candidates = "SELECT topic FROM principal_imports"
+        candidates = "SELECT topic FROM principal_imports UNION SELECT topic FROM site_reply_imports"
     topics = db.execute(f"SELECT id,business_id,file FROM topics WHERE id IN ({candidates})").fetchall()
     for topic in topics:
         _restore(directory.root, db, topic)
     db.execute("DELETE FROM principal_imports")
+    db.execute("DELETE FROM site_reply_imports")

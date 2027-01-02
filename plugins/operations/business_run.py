@@ -364,6 +364,9 @@ def permit_submit(store, db, command_id, worker, epoch, *, write_attempt=None, s
         raise ValueError("平台账号已更换，原操作需要重新确认")
     from .execution.writes import consume
     permit = consume(store, db, command, worker, intent, payload, write_attempt, step, comment_baseline=comment_baseline)
+    if intent.name == "site.reply":
+        from .execution.site_reply_holds import remember
+        remember(db, payload)
     db.execute(
         "INSERT OR REPLACE INTO operator.submissions VALUES (?,?,?)",
         (command_id, epoch, command["expires"]),

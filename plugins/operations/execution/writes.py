@@ -151,6 +151,10 @@ def issue(store, db, worker, command, endpoint):
             raise ValueError("未确认平台实际账号，不能分配写入任务")
         return
     fence = reserve(store, db, worker, command, platform, principal)
+    if payload.get("source") == "site_reply" and platform.startswith("manual-"):
+        # This worker records the actual grant in the permit transaction.
+        db.execute("DELETE FROM directory.site_reply_imports WHERE topic=? AND command=?",
+                   (store.scope["id"], command["id"]))
     if not negotiated:
         db.execute("INSERT INTO legacy_write_claims(command_id,fence) VALUES (?,?)", (command["id"], fence))
         return

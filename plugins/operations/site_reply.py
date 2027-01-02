@@ -38,7 +38,7 @@ class Review:
     draft: dict
     book: tuple
     request: dict | None = None
-    transfer_block: str | None = None
+    reply_block: str | None = None
 
 
 def _identity(store, db, row, site, policy):
@@ -181,7 +181,7 @@ def offer(store, db, row):
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
     from .site_delivery import can_send
     if can_send(row, current):
-        if blocked := web_control.block_reason(db) or current.transfer_block:
+        if blocked := web_control.block_reason(db) or current.reply_block:
             result["send_blocked"] = blocked
         else:
             from .site_reply_receipts import handle as receipt_handle

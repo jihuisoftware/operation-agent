@@ -25,7 +25,7 @@ def enable(store, site):
     rotation.grant(store, [site])
 
 
-def review(store, site, monkeypatch, native="native-88"):
+def review(store, site, monkeypatch, native="native-88", *, slot="poll:10:00"):
     from plugins.operations import site_reply_agent, workflow
     from tests.plugins.test_operations_inbox_attempts import running, intake
 
@@ -37,9 +37,11 @@ def review(store, site, monkeypatch, native="native-88"):
 
     monkeypatch.setattr(workflow, "browser", read)
     monkeypatch.setattr(site_reply_agent, "_proposal", lambda *_: ("suggested", "请查看营业安排。"))
-    with running(store):
+    prior = {row["id"] for row in messages.listing(store, account_view=True, platform=site)["items"]}
+    with running(store, slot):
         intake(store)
-    entry, = messages.listing(store, account_view=True, platform=site)["items"]
+    entry, = (row for row in messages.listing(store, account_view=True, platform=site)["items"]
+              if row["id"] not in prior)
     row = messages.detail(store, entry["id"], account_view=True)
     site_reply.handle(store, row["id"], dict(operation="site_review", revision=row["revision"],
                                              review=row["site_reply"]["review"], text="周六正常营业。"))
@@ -117,7 +119,7 @@ def restored(home, monkeypatch, scope, path):
 def register(store, url="https://tea.invalid/new", account="member-1"):
     pages = manual_platforms.change(store.workspace, dict(action="add_platform", name="新店名",
         business_id=store.scope["business_id"], account_id=store.scope["account"], url=url))["manual_platforms"]
-    site = pages[0]["id"]
+    site = next(page["id"] for page in pages if page["name"] == "新店名")
     store.claim("desk", busy=True)
     rotation.identity.observe(store, site, account=account)
     enable(store, site)

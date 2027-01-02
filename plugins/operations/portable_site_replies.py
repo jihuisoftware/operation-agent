@@ -51,8 +51,11 @@ def base_version(db, version):
 
 
 def blocked(db, key):
+    from .execution import site_reply_holds
     from .portable_effects import APPLIED, PENDING
 
+    if local := site_reply_holds.blocked(db, key):
+        return local
     row = db.execute("""SELECT state FROM directory.transfer_effects
         WHERE effect=? AND operation=? AND state IN ('applied','pending') ORDER BY state LIMIT 1""",
         (key, OPERATION)).fetchone()

@@ -2,6 +2,8 @@
 import hashlib
 import json
 
+from . import site_reply_holds
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS principal_charges(
  charge_id TEXT PRIMARY KEY REFERENCES charges(id) ON DELETE CASCADE,
@@ -22,7 +24,7 @@ CREATE TRIGGER IF NOT EXISTS principal_publication_insert AFTER INSERT ON accoun
  WHEN NEW.kind='publish' AND NOT EXISTS (
    SELECT 1 FROM principal_targets WHERE topic=NEW.topic_id AND record=NEW.action_id) BEGIN
  INSERT OR IGNORE INTO principal_imports VALUES (NEW.topic_id,NEW.action_id); END;
-"""
+""" + site_reply_holds.SCHEMA
 
 
 class ReservedEffect(ValueError):
