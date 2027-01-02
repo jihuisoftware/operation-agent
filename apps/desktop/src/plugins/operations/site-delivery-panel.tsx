@@ -13,6 +13,8 @@ import { useState } from 'react'
 export interface SiteDelivery {
   state: 'cancelled' | 'queued' | 'checking' | 'unknown' | 'confirmed'
   reply: string
+  check_expired?: boolean
+  target_changed?: boolean
 }
 
 interface ApprovalProps {
@@ -85,6 +87,20 @@ const labels = {
   confirmed: '已在原评论核实本人回复。'
 }
 
+function progress(delivery: SiteDelivery) {
+  if (delivery.state === 'unknown') {
+    if (delivery.target_changed) {
+      return '无法安全核对完整的原评论。请在原平台人工核对这条回复，勿重复发送。'
+    }
+
+    if (delivery.check_expired) {
+      return '核对期间账号或网页授权已变化，结果未采用。请确认原账号和原评论，再次只读核对，勿重复发送。'
+    }
+  }
+
+  return labels[delivery.state]
+}
+
 export function DeliveryStatus({
   delivery,
   busy,
@@ -96,14 +112,14 @@ export function DeliveryStatus({
 }) {
   return (
     <section aria-label="网页回复进度" className="space-y-2">
-      <p role="status">{labels[delivery.state]}</p>
+      <p role="status">{progress(delivery)}</p>
       <p className="whitespace-pre-wrap break-words">{delivery.reply}</p>
       {delivery.state === 'cancelled' && (
         <Button disabled={busy} onClick={verify} size="sm" variant="outline">
           退回已复核草稿
         </Button>
       )}
-      {delivery.state === 'unknown' && (
+      {delivery.state === 'unknown' && !delivery.target_changed && (
         <Button disabled={busy} onClick={verify} size="sm" variant="outline">
           只读核对本人回复
         </Button>

@@ -394,11 +394,16 @@ def normalize_readback(store, db, row, result, write_attempt):
         return result
     if row["kind"] == "account" and (payload := json.loads(row["payload"])).get("readonly_inventory") == "site_editor":
         from ..site_inspection import receipt
-        return receipt(store,db,payload,result)
-    if row["kind"] == "site_publish":
+        normalized = receipt(store, db, payload, result)
+    elif row["kind"] == "site_publish":
         from ..site_publication_receipts import readback
-        return readback(store, db, row, result)
-    if row["kind"] == "message_review" and (payload := json.loads(row["payload"])).get("source") == "site_reply":
-        from ..site_delivery import normalize_receipt
-        return normalize_receipt(db, row, payload, result)
-    return result
+        normalized = readback(store, db, row, result)
+    elif row["kind"] == "message_review" and (payload := json.loads(row["payload"])).get("source") == "site_reply":
+        from ..site_delivery import readback
+        normalized = readback(store, db, row, payload, result)
+    else:
+        return result
+    # The stored projection can discard page content or replace a stale
+    # result. Compare retries to the wire receipt without keeping a raw copy.
+    from ..review_queue import fingerprint
+    return {**normalized, "site_readback_digest": fingerprint(result)}

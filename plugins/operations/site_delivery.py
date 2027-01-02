@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from . import message_review, messages, scheduled_inboxes, web_control
 from .business_run import active
+from .lesson_privacy import sensitive
 from .policy import local_day, stored_policy
 from .session_authority import revision
 from .web_automation import digest
@@ -14,8 +15,23 @@ from .workspace_execution import check_running
 
 STALE = "原评论、账号或回复授权已变化，请重新核对"
 UNKNOWN = "回复结果未确认，请只读核对原评论，勿重复发送"
+CHECK_EXPIRED = "原评论、账号或网页授权已变化，本次核对已失效，请勿重复发送"
 SOURCE = "site_reply"
 ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
+
+
+def _reviewable(text, comment):
+    # Both inbox adapters retain only the first 2,000 characters for review.
+    return (isinstance(text, str) and isinstance(comment, str) and 1 <= len(comment.strip()) <= 2000
+            and comment in text[:2000] and not sensitive(text[:2000], keyword=True)
+            and not sensitive(comment.strip(), keyword=True))
+
+
+def _current_target(item):
+    candidate = item.get("reply_target")
+    if isinstance(candidate, dict) and _reviewable(item.get("text"), candidate.get("comment")):
+        return candidate
+    return None
 
 
 def target(item, site, source):
@@ -24,7 +40,7 @@ def target(item, site, source):
         return {}
     native = item["native"]
     comment, tab = item.get("comment"), item.get("tab", "")
-    if not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 2000 or comment not in item["text"]:
+    if not _reviewable(item.get("text"), comment):
         return {}
     if site in ("weibo", "bilibili"):
         expected = "评论" if site == "weibo" else "reply"
@@ -38,7 +54,7 @@ def target(item, site, source):
 def can_send(row, review):
     item = json.loads(row["item"])
     return bool(row["status"] == "manual" and review.state == "reviewed" and review.policy["allowed"]["reply"]
-                and item.get("reply_target") and not row["account"].startswith("web-"))
+                and _current_target(item) and not row["account"].startswith("web-"))
 
 
 def _scope(store, db, row, *, writing):
@@ -57,7 +73,7 @@ def _scope(store, db, row, *, writing):
     check_running(store, web=True, db=db)
     bound = scheduled_inboxes.binding(store, db, site)
     item = json.loads(row["item"])
-    if not item.get("reply_target") or row["account"] != bound["identity"] or row["account"].startswith("web-"):
+    if not _current_target(item) or row["account"] != bound["identity"] or row["account"].startswith("web-"):
         raise messages.Conflict(STALE)
     stamp = digest([
         bound["binding"], store.scope["run_epoch"], version, row["id"], row["target"], item["text"],
@@ -114,7 +130,13 @@ def status(db, row):
         state = "checking" if payload["verify_only"] else "queued"
     else:
         state = "unknown"
-    return {"state": state, "reply": payload["proposal"]["reply"]}
+    view = {"state": state, "reply": payload["proposal"]["reply"]}
+    if state == "unknown":
+        if _current_target(json.loads(row["item"])) != payload["site_delivery"]:
+            view["target_changed"] = True
+        elif json.loads(cmd["result"]).get("error_code") == "SITE_CHECK_EXPIRED":
+            view["check_expired"] = True
+    return view
 
 
 def release_cancelled(store, ident, body):
@@ -161,11 +183,26 @@ def _confirmed(result, payload):
     if result.get("state") != "confirmed" or not isinstance(proof, dict):
         return False
     ident = proof.get("reply_id")
-    return bool(isinstance(ident, str) and ID.fullmatch(ident)
+    return bool(result.get("account_id", payload["account_id"]) == payload["account_id"]
+                and isinstance(ident, str) and ID.fullmatch(ident)
                 and ident != payload["site_delivery"]["native"]
                 and proof.get("native") == payload["site_delivery"]["native"]
                 and proof.get("author") == payload["account_id"]
                 and proof.get("text") == payload["proposal"]["reply"])
+
+
+def readback(store, db, command, payload, result):
+    from .execution_pause import ExecutionPaused
+
+    # A read can finish after a handover or account switch. This check must
+    # not discard evidence of an already permitted write.
+    if payload["verify_only"]:
+        try:
+            verify_command(store, db, command["id"], payload)
+        except (ExecutionPaused, ValueError, KeyError):
+            return {"state": "unknown", "error_code": "SITE_CHECK_EXPIRED",
+                    "error": CHECK_EXPIRED, "submitted": False}
+    return normalize_receipt(db, command, payload, result)
 
 
 def normalize_receipt(db, command, payload, result):
@@ -193,6 +230,8 @@ def accept(store, db, command, payload, result):
                    (payload["proposal"]["reply"], row["id"]))
     elif not armed and not payload["verify_only"] and not result.get("submitted"):
         state, reason = "manual", "未发放发送许可，需重新核对原评论"
+    elif payload["verify_only"] and result.get("error_code") == "SITE_CHECK_EXPIRED":
+        state, reason = "review_verify", CHECK_EXPIRED
     else:
         state, reason = "review_verify", UNKNOWN
     message_review.update(store, db, row, state, {"event": "site_receipt", "command": command["id"],

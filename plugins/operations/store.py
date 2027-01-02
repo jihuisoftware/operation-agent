@@ -538,9 +538,8 @@ class Store:
                     from .command_interruptions import late
                     row = late(db, identity, worker, result)
             if not row:
-                duplicate = db.execute("SELECT result FROM commands WHERE id=? AND worker=? AND state='done'", (identity, worker)).fetchone()
-                from .late_receipts import same
-                if duplicate and same(duplicate[0], result):
+                from .late_receipts import replayed
+                if replayed(db, identity, worker, result):
                     return
                 raise ValueError("任务已过期或执行者不匹配，请核对执行结果")
             from .command_interruptions import receipt

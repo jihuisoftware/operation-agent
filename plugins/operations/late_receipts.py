@@ -33,8 +33,19 @@ def recover(db, identity, worker, result):
     return row
 
 
-def same(saved, result):
-    previous = json.loads(saved)
+def replayed(db, identity, worker, result):
+    row = db.execute("SELECT kind,payload,result FROM commands WHERE id=? AND worker=? AND state='done'",
+                     (identity, worker)).fetchone()
+    if not row:
+        return False
+    previous = json.loads(row["result"])
+    if "site_readback_digest" in previous:
+        from .execution.intents import intent_of
+        from .review_queue import fingerprint
+
+        intent = intent_of(row["kind"], json.loads(row["payload"]))
+        if intent and intent.name in ("site.verify", "site.publication.verify", "site.editor.inspect"):
+            return previous["site_readback_digest"] == fingerprint(result)
     candidate = dict(result)
     if previous.get('late_receipt'):
         candidate['late_receipt'] = True
