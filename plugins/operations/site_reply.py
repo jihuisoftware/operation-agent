@@ -38,6 +38,7 @@ class Review:
     draft: dict
     book: tuple
     request: dict | None = None
+    transfer_block: str | None = None
 
 
 def _identity(store, db, row, site, policy):
@@ -159,7 +160,13 @@ def review_for(store, db, row, *, request=None):
     message = messages.present(row)["revision"]
     scope = digest([str(store.workspace.root), owner, message, version, identity])
     token = _review_token(store, db, row, scope, draft, state)
-    return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book, request)
+    from .portable_site_replies import review_block
+
+    blocked = review_block(db, row, book) if state == "reviewed" else None
+    if blocked:
+        # Resolving a transfer cannot turn an old, blocked review into a send confirmation.
+        token = digest([token, blocked])
+    return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book, request, blocked)
 
 
 def offer(store, db, row):
@@ -174,7 +181,7 @@ def offer(store, db, row):
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
     from .site_delivery import can_send
     if can_send(row, current):
-        if blocked := web_control.block_reason(db):
+        if blocked := web_control.block_reason(db) or current.transfer_block:
             result["send_blocked"] = blocked
         else:
             from .site_reply_receipts import handle as receipt_handle

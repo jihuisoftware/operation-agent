@@ -15,6 +15,7 @@ export interface SiteDelivery {
   reply: string
   check_expired?: boolean
   target_changed?: boolean
+  transfer_reference?: string
   timeout?: 'pickup' | 'send' | 'check'
 }
 
@@ -126,6 +127,9 @@ export function DeliveryStatus({
   return (
     <section aria-label="网页回复进度" className="space-y-2">
       <p role="status">{progress(delivery)}</p>
+      {delivery.transfer_reference && (
+        <p className="text-xs text-muted-foreground">回复核对编号 {delivery.transfer_reference}</p>
+      )}
       <p className="whitespace-pre-wrap break-words">{delivery.reply}</p>
       {delivery.state === 'cancelled' && (
         <Button disabled={busy} onClick={verify} size="sm" variant="outline">

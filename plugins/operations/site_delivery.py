@@ -146,6 +146,10 @@ def _progress(row, cmd):
     else:
         state = "unknown"
     view = {"state": state, "reply": payload["proposal"]["reply"]}
+    if state in ("unknown", "confirmed", "checking"):
+        from .portable_site_replies import effect
+        if key := effect(payload, "reply"):
+            view["transfer_reference"] = key[:16]
     error = json.loads(cmd["result"]).get("error_code")
     if expired or error == "COMMAND_EXPIRED":
         view["timeout"] = "check" if payload["verify_only"] else "pickup" if unclaimed else "send"

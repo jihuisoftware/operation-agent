@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { loadWorkspaces, ownerKey, type WorkspaceBusiness } from './workspace-state'
 
-const labels = { publish: '发布', comment: '评论', reply: '回复', like: '点赞', follow: '关注', dm: '私信',
+const labels = { publish: '发布', comment: '评论', reply: '回复', site_reply: '自定义网站回复', like: '点赞', follow: '关注', dm: '私信',
   publish_layout: '图文发布页面', comment_layout: '主动评论页面', trial_handoff: '手机试稿交接', draft_fill: '网页草稿填写' }
 
 const states = { pending: '待核对', applied: '已提交', absent: '确认未提交', reviewed: '页面已核对', held: '已保留防重记录' }
@@ -122,13 +122,17 @@ function PendingCheck({ row, choice, busy, choose, submit }: CheckProps) {
 function RecordSummary({ row }: { row: Item }) {
   const trial = row.operation === 'trial_handoff'
   const reported = trial && row.state === 'applied'
+  const reference = row.operation === 'site_reply' ? '回复核对编号' : trial ? '核对编号' : '原记录编号前缀'
 
   return <>
     <p className="break-all">{row.topic} · {row.day} · {labels[row.operation]} · {reported ? '已登记发布' : states[row.state]}</p>
     {row.platform && <p className="break-all">试运营平台 · {row.platform}</p>}
     {row.operation === 'draft_fill' && <p>请到原网站检查草稿箱。迁移记录无法确认网站是否保存，也不会重新填写或发布。</p>}
     {row.title && <p className="break-all">{row.title}</p>}
-    <p className="text-xs text-muted-foreground">{trial ? '核对编号' : '原记录编号前缀'} {row.reference}{row.reviewed && ' · 已人工核对'}</p>
+    <p className="text-xs text-muted-foreground">{reference} {row.reference}{row.reviewed && ' · 已人工核对'}</p>
+    {row.operation === 'site_reply' && row.state === 'pending' && (
+      <p>请在原电脑的「消息处理」比对回复核对编号，再到原网站核实本人回复。结果不明时请保持待核对，勿重复发送。</p>
+    )}
     {reported && <p>已保留同文防重记录，没有恢复试运营授权。此处显示的是原稿日期，发布结果来自人工登记。</p>}
   </>
 }

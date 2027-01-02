@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from hermes_platform.disk import available
 from . import portable_citations, portable_creative, portable_effects, portable_handoffs, portable_layouts, portable_phone, portable_trials
-from . import portable_assets, portable_files, portable_writing
+from . import portable_assets, portable_files, portable_site_replies, portable_writing
 from .folder_files import publish_exclusive as publish_backup, unlink_created
 from .portable_files import publish_exclusive
 from .policy import DEFAULT, now_iso, stored_policy, validate_policy
@@ -102,6 +102,7 @@ def snapshot_topic(store, db, directory_db):
         effects=effects,
         **portable_citations.capture(db, store.scope, restored_policy, rows),
         **portable_guard(store.scope["business_id"], store.scope["id"], effects),
+        **portable_site_replies.guard(store.scope["business_id"], store.scope["id"], effects),
         **portable_phone.capture(directory_db, db, store.scope, json.loads(policy), rows, effects, phones),
         **handoffs,
         **portable_trials.capture(db, rows),
@@ -251,6 +252,9 @@ def inspect(archive):
         if schema == 1:
             topic["effects"] = list(portable_effects.legacy(topic))
         portable_effects.validate(topic.get("effects"), seen)
+        guard = portable_site_replies.guard(data["business"], topic["id"], topic["effects"])
+        if topic.get("site_reply_guard") != guard.get("site_reply_guard"):
+            raise ValueError(portable_site_replies.INVALID)
         portable_citations.verify(data["business"], topic)
         expected = portable_guard(data["business"], topic["id"], topic["effects"])
         if topic.get("draft_fill_guard") != expected.get("draft_fill_guard"):

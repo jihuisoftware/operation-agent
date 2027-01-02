@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { WritableAtom } from 'nanostores'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { DeliveryStatus } from './site-delivery-panel'
 import { TransferChecks } from './transfer-checks'
 import { $workspaces } from './workspace-state'
 
@@ -24,6 +25,25 @@ afterEach(() => {
   cleanup()
   active.set(owner)
   $workspaces.set({})
+})
+
+it('matches a custom reply to the old inbox without sending or automatically settling it', async () => {
+  const reference = 'fedcba9876543210'
+  const item = { ...record, operation: 'site_reply', title: '', reference }
+  const rest = vi.fn(async () => ({ items: [item], counts: { pending: 1 }, page: 0 }))
+  const verify = vi.fn()
+
+  render(<>
+    <DeliveryStatus busy={false} delivery={{ state: 'unknown', reply: '周末开放', transfer_reference: reference }} verify={verify} />
+    <TransferChecks business={business} ctx={{ rest } as unknown as PluginContext} epoch={7} owner={owner} />
+  </>)
+  fireEvent.click(screen.getByText('查看迁移记录'))
+  await screen.findByText(/自定义网站回复 · 待核对/)
+  expect(screen.getAllByText('回复核对编号 ' + reference)).toHaveLength(2)
+  expect(screen.getByText(/请在原电脑的「消息处理」/)).toBeTruthy()
+  expect(screen.queryByText('批准网页回复')).toBeNull()
+  expect(rest).toHaveBeenCalledOnce()
+  expect(verify).not.toHaveBeenCalled()
 })
 
 it('shows an imported draft hold without claiming publication or offering to resend', async () => {

@@ -5,7 +5,7 @@ import re
 import uuid
 
 from .execution import principals
-from . import portable_handoffs, portable_layouts, portable_phone
+from . import portable_handoffs, portable_layouts, portable_phone, portable_site_replies
 from .publication_attempts import SUCCEEDED, submission_evidence, unsubmitted, unsent_receipt
 from .policy import now_iso
 
@@ -35,6 +35,9 @@ def fingerprint(payload, operation):
 
 def check(db, payload):
     for operation in principals.effects(payload):
+        if key := portable_site_replies.effect(payload, operation):
+            if reason := portable_site_replies.blocked(db, key):
+                raise principals.ReservedEffect(reason)
         effect = fingerprint(payload, operation)
         if not effect:
             continue
@@ -50,6 +53,9 @@ def _reference(source):
 
 
 def _record(source, payload, operation, state, day):
+    if key := portable_site_replies.effect(payload, operation):
+        return dict(id=uuid.uuid4().hex, operation=portable_site_replies.OPERATION, state=state, day=day[:10],
+                    effect=key, reference=key[:16], title="", reviewed="")
     title = (payload.get("content") or {}).get("title") if operation == "publish" else ""
     return dict(id=uuid.uuid4().hex, operation=operation, state=state, day=str(day or "")[:10],
                 effect=fingerprint(payload, operation), reference=_reference(source),
@@ -146,6 +152,8 @@ def legacy(topic):
 
 
 def _valid_state(row):
+    if row["operation"] == portable_site_replies.OPERATION:
+        return portable_site_replies.valid(row)
     if row["operation"] == "draft_fill":
         return (row["state"] == "held" and row["effect"] and row["effect"][:16] == row["reference"]
                 and not row["title"] and not row["reviewed"])
@@ -190,6 +198,8 @@ def install(db, business, topic):
     # Earlier clients accept only directory version 1 and do not know the new checks.
     # The fence commits with the records, never on an empty or failed restore.
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    replies = version in portable_site_replies.VERSIONS or bool(topic.get("site_reply_guard"))
+    version = portable_site_replies.base_version(db, version)
     phones = version in PHONE_VERSIONS or bool(topic.get("phone_activity"))
     if version in PHONE_VERSIONS:
         version -= PHONE_OFFSET
@@ -197,7 +207,8 @@ def install(db, business, topic):
     trials = version in (4, 5) or bool(topic.get("trial_transfers"))
     if topic["effects"]:
         version = 2 + int(layouts) + 2 * int(trials)
-    db.execute(f"PRAGMA main.user_version={version + PHONE_OFFSET * int(phones)}")
+    version += PHONE_OFFSET * int(phones) + portable_site_replies.OFFSET * int(replies)
+    db.execute(f"PRAGMA main.user_version={version}")
     db.executemany("INSERT INTO transfer_effects VALUES (?,?,?,?,?,?,?,?,?,?)",
                    [(business, topic["id"], *(row[key] for key in FIELDS)) for row in topic["effects"]])
     portable_handoffs.install(db, business, topic)
@@ -206,6 +217,7 @@ def install(db, business, topic):
 
 def check_directory(db):
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    version = portable_site_replies.base_version(db, version)
     if version in PHONE_VERSIONS:
         version -= PHONE_OFFSET
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='transfer_effects'").fetchone():
