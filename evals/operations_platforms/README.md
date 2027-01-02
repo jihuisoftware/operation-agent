@@ -83,6 +83,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-sch
 
 每步核对来源、采集额度及原观察记录。最终应有一条来源、一次采集扣额、一条搜索观察和两条获确认的阅读观察，未确认的预览不计入。另见[桌面断线测试](../../apps/desktop/src/plugins/operations/article-receipt.test.tsx)。
 
+在已准备好项目测试环境、桌面依赖和 Chrome 的本机，用 Node 22 运行 `HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/article-receipt.mjs`。只拦截 `receipt.example` 的合成页面。在真实入库成功后模拟响应丢失，核对客户端请求顺序、回执字段、来源编号和网页访问次数。
+
 ### 离线网页识别与隐私检查
 
 隐私回归使用合成数据。搜索演练在真实输入框关联的说明中放入「認証コード」，检查入口识别被拒、值读取次数为零且没有结果页请求。正文演练对三种布局和两种路径插入不同语言的密码、验证、支付和私信标记，要求嵌入页只返回空结果。移除标记后还要能识别版式变化。
