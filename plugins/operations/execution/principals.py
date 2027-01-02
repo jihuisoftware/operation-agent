@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-from . import site_reply_holds
+from . import site_reply_holds, site_reply_quota
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS principal_charges(
@@ -24,7 +24,7 @@ CREATE TRIGGER IF NOT EXISTS principal_publication_insert AFTER INSERT ON accoun
  WHEN NEW.kind='publish' AND NOT EXISTS (
    SELECT 1 FROM principal_targets WHERE topic=NEW.topic_id AND record=NEW.action_id) BEGIN
  INSERT OR IGNORE INTO principal_imports VALUES (NEW.topic_id,NEW.action_id); END;
-""" + site_reply_holds.SCHEMA
+""" + site_reply_holds.SCHEMA + site_reply_quota.SCHEMA
 
 
 class ReservedEffect(ValueError):
@@ -66,8 +66,11 @@ def usage(db, slot, platform, principal, kind, day=None):
                            (*params, platform, principal, kind, *args)))
 
 
-def used(db, slot, platform, principal, kind, day):
-    return usage(db, slot, platform, principal, kind, day).get(day, 0)
+def used(db, slot, platform, principal, kind, day, *, origin=None):
+    total = usage(db, slot, platform, principal, kind, day).get(day, 0)
+    if kind == "reply" and platform.startswith("manual-"):
+        return max(total, site_reply_quota.used(db, origin, principal, day))
+    return total
 
 
 def original_charge(db, key, day, slot, principal):
@@ -117,6 +120,8 @@ def record(db, slot, topic, payload, charge, identity, *, prefix="directory."):
         raise ValueError("平台实际账号未确认，不能登记写入")
     if charge:
         db.execute(f"INSERT OR IGNORE INTO {prefix}principal_charges VALUES (?,?,?)", (charge, platform, principal))
+        if platform.startswith("manual-") and payload.get("source") == "site_reply":
+            site_reply_quota.bind(db, prefix, charge, payload)
         db.execute(f"DELETE FROM {prefix}principal_imports WHERE topic=? AND origin=?", (topic, charge))
     for operation in effects(payload):
         db.execute(f"INSERT OR IGNORE INTO {prefix}principal_targets VALUES (?,?,?,?,?,?,?)",
@@ -136,7 +141,8 @@ def _check_limit(store, db, command, payload, slot, platform, principal):
                                                        if command["action_id"] else command["id"])
     reservation = db.execute("SELECT day FROM directory.charges WHERE id=?", (charge,)).fetchone()
     day = reservation[0] if reservation else budget_day(store, local_day(policy), limits)
-    if policy["limits"][kind] <= 0 or limit <= 0 or used(db, slot, platform, principal, kind, day) > limit:
+    if (policy["limits"][kind] <= 0 or limit <= 0
+            or used(db, slot, platform, principal, kind, day, origin=payload.get("origin")) > limit):
         raise ValueError("账号共享额度已变化，已停止提交，请核对原记录")
 
 

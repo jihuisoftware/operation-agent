@@ -9,15 +9,21 @@ OFFSET = 10
 VERSIONS = range(OFFSET + 2, OFFSET + 11)
 
 
+def account_scope(origin, account):
+    # Registration already treats www and the bare hostname as the same site.
+    parsed = urlsplit(origin)
+    if parsed.scheme != "https" or not parsed.hostname or not account:
+        raise ValueError(INVALID)
+    host = parsed.hostname.rstrip(".").removeprefix("www.")
+    return host, parsed.port or 443, account
+
+
 def target(origin, account, native):
     from .web_automation import digest
 
-    # Registration already treats www and the bare hostname as the same site.
-    parsed = urlsplit(origin)
-    if parsed.scheme != "https" or not parsed.hostname or not account or not native:
+    if not native:
         raise ValueError(INVALID)
-    host = parsed.hostname.rstrip(".").removeprefix("www.")
-    return digest(["custom-reply-v1", host, parsed.port or 443, account, native])
+    return digest(["custom-reply-v1", *account_scope(origin, account), native])
 
 
 def effect(payload, operation):

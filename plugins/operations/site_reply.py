@@ -169,6 +169,21 @@ def review_for(store, db, row, *, request=None):
     return Review(ident, message, text, version, policy, owner, scope, token, state, draft, book, request, blocked)
 
 
+def _send_offer(store, db, row, current):
+    from .execution.site_reply_quota import snapshot
+    from .site_reply_receipts import handle
+
+    if blocked := web_control.block_reason(db) or current.reply_block:
+        return {"send_blocked": blocked}
+    fields = {}
+    if current.book[2].startswith("manual-"):
+        quota = snapshot(store, db, row, current)
+        fields["shared_reply_quota"] = quota
+        if quota["used"] >= quota["limit"]:
+            return fields
+    return {**fields, "can_send": True, "approval_receipt": handle(current)}
+
+
 def offer(store, db, row):
     if row["status"] not in ("manual", "working", "site_checking") or row["action_id"]:
         return None
@@ -181,13 +196,7 @@ def offer(store, db, row):
     result = {"state": current.state, "text": current.draft.get("text", ""), "review": current.token}
     from .site_delivery import can_send
     if can_send(row, current):
-        if blocked := web_control.block_reason(db) or current.reply_block:
-            result["send_blocked"] = blocked
-        else:
-            from .site_reply_receipts import handle as receipt_handle
-
-            result["can_send"] = True
-            result["approval_receipt"] = receipt_handle(current)
+        result.update(_send_offer(store, db, row, current))
     custom = current.book[2].startswith("manual-")
     if current.state == "reviewed" and custom:
         result["can_report"] = True

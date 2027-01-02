@@ -1,4 +1,5 @@
 """Run a local custom-site reply through real plugin changes. Requires the historical Git object."""
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ def offline(event, _args):
         raise PermissionError("仅允许离线核对自定义网站回复")
 
 
-def issue(store, data, native, slot):
+def issue(store, data, native, slot, *, claim=True):
     from pytest import MonkeyPatch
     from tests.plugins import test_operations_inbox_transfer as transfer
     from tests.plugins.test_operations_site_reply_holds import grant
@@ -23,6 +24,8 @@ def issue(store, data, native, slot):
     with MonkeyPatch.context() as patch:
         row = transfer.review(store, data["site"], patch, native, slot=slot)
         transfer.approve(store, row)
+        if not claim:
+            return
         command = transfer.claim(store)
         grant(store, command)
         store.acknowledge(command["id"], "desk", {"state": "unknown"}, write_attempt=command["write_attempt"])
@@ -56,6 +59,28 @@ def rejected(call, reason):
     raise RuntimeError("旧版接受了不支持的回复记录")
 
 
+def quota_after_move(store):
+    from pytest import MonkeyPatch
+    from plugins.operations.workspace_execution import link_account
+    from tests.plugins import test_operations_inbox_transfer as transfer
+    from tests.plugins.test_operations_site_reply_holds import counts
+    from tests.plugins.test_operations_site_reply_quota import limit
+
+    with store.workspace.connection() as db:
+        db.execute("INSERT INTO accounts(id) VALUES ('new-position')")
+    link_account(store.workspace, store.scope["business_id"], "new-position", expected=store.scope["account"])
+    current = store.workspace.store()
+    current.execution_now = store.execution_now
+    site = transfer.register(current)
+    limit(current, 3)
+    with MonkeyPatch.context() as patch:
+        row = transfer.review(current, site, patch, "fourth", slot="poll:14:00")
+        quota = row["site_reply"]["shared_reply_quota"]
+        enforce(quota["used"] == 3 and not row["site_reply"].get("can_send"), "升级后漏算原账号预留")
+        rejected(lambda: transfer.approve(current, row), "共享额度")
+        enforce(counts(current) == (3, 3, 2), "超额批准不应创建命令或重复扣额")
+
+
 def step(stage, data):
     from plugins.operations import portable
     from plugins.operations.workspaces import Workspaces
@@ -65,6 +90,7 @@ def step(stage, data):
     directory = Workspaces()
     enforce(directory.root.is_relative_to(Path.cwd()), "仅允许使用临时配置")
     store = directory.store()
+    store.execution_now = datetime(2027, 1, 2, 2, tzinfo=UTC)
     destination = Path.cwd() / "restored"
     backup = Path.cwd() / "business.zip"
 
@@ -95,13 +121,15 @@ def step(stage, data):
             rows = db.execute("SELECT state FROM transfer_effects WHERE operation='site_reply'").fetchall()
             enforce([row[0] for row in rows] == ["pending", "pending"], "旧版尝试打开后丢失防重记录")
     handlers = {"first": first, "upgrade": upgrade, "rollback": lambda: issue(store, data, "second", "poll:11:00"),
-                "reopen": reopen, "reject": reject, "final": final}
+                "reopen": reopen, "reject": reject, "final": final,
+                "reserve": lambda: issue(store, data, "third", "poll:13:00", claim=False),
+                "quota": lambda: quota_after_move(store)}
     handlers[stage]()
     return data
 
 
 STAGES = {"first": "legacy", "upgrade": "current", "rollback": "legacy", "reopen": "current",
-          "reject": "legacy", "final": "current"}
+          "reject": "legacy", "final": "current", "reserve": "legacy", "quota": "current"}
 
 
 def child(stage):
@@ -121,7 +149,7 @@ def child(stage):
     print(json.dumps(step(stage, json.load(sys.stdin))))
 
 
-def test_reply_guards_across_two_upgrades_and_one_rollback(tmp_path, monkeypatch):
+def test_reply_guards_and_account_budget_survive_plugin_rollbacks(tmp_path, monkeypatch):
     import pytest
 
     monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")

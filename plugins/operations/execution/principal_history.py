@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 import sqlite3
 
-from . import principals, site_reply_holds
+from . import principals, site_reply_holds, site_reply_quota
 
 
 def _read(db, charge):
@@ -55,8 +55,9 @@ def _restore(root, db, topic):
 
 def restore(directory, db, *, upgrade):
     """An older binary may write ordinary charges even after the initial schema upgrade."""
-    if not upgrade and not db.execute(
-            "SELECT 1 FROM principal_imports UNION ALL SELECT 1 FROM site_reply_imports LIMIT 1").fetchone():
+    pending = ("SELECT topic FROM principal_imports UNION ALL SELECT topic FROM site_reply_imports UNION ALL "
+               + site_reply_quota.PENDING)
+    if not upgrade and not db.execute(pending + " LIMIT 1").fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -64,7 +65,7 @@ def restore(directory, db, *, upgrade):
         candidates = """SELECT topic_id FROM charges WHERE account_id!=''
                         UNION SELECT topic_id FROM account_actions WHERE kind='publish'"""
     else:
-        candidates = "SELECT topic FROM principal_imports UNION SELECT topic FROM site_reply_imports"
+        candidates = pending
     topics = db.execute(f"SELECT id,business_id,file FROM topics WHERE id IN ({candidates})").fetchall()
     for topic in topics:
         _restore(directory.root, db, topic)

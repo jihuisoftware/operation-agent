@@ -11,7 +11,8 @@ from tests.plugins import test_operations_inbox_transfer as transfer
 sites = transfer.sites
 
 
-def replace(store, site, monkeypatch, *, move=False, account="member-1", native="native-88"):
+def replace(store, site, monkeypatch, *, move=False, account="member-1", native="native-88",
+            url="https://www.tea.invalid:443/new"):
     business = store.scope["business_id"]
     slot = store.scope["account"]
     if move:
@@ -22,7 +23,7 @@ def replace(store, site, monkeypatch, *, move=False, account="member-1", native=
         manual_platforms.change(store.workspace, dict(action="remove_platform", id=site, business_id=business,
                                                        account_id=slot))
     current = Workspaces().store(business, store.scope["id"])
-    replacement = transfer.register(current, "https://www.tea.invalid:443/new", account)
+    replacement = transfer.register(current, url, account)
     assert site != replacement
     return current, transfer.review(current, replacement, monkeypatch, native, slot="poll:11:00")
 

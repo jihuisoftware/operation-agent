@@ -16,7 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false, sendBlocked = '') {
+function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false, sendBlocked = '',
+  quota?: { day: string; used: number; limit: number }) {
   const copy = vi.fn(async () => {})
   vi.stubGlobal('hermesDesktop', { writeClipboard: copy })
   const writes: Record<string, unknown>[] = []
@@ -56,7 +57,7 @@ function renderInbox(start = 'available', readOnly = false, reason = '', canSend
       if (!body) {
         return {
           ...row,
-          site_reply: { state, can_send: canSend, send_blocked: sendBlocked,
+          site_reply: { state, can_send: canSend, send_blocked: sendBlocked, shared_reply_quota: quota,
             text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
         }
       }
@@ -235,6 +236,18 @@ it('原文、目标账号与回复须再次核对，取消不提交，编辑后�
   fireEvent.click(screen.getByRole('checkbox', {name:/确认尚未回复/}))
   await click('确认发送一次')
   await waitFor(()=>expect(writes).toEqual([{operation:'site_send',confirmed:true,review:'proof-reviewed',revision:'2:'}]))
+})
+
+it.each([1, 2])('在复核草稿旁显示共享额度，用满后不提供批准入口（已用 %i 条）', async used => {
+  const { writes } = renderInbox('reviewed', false, '', true, '', { day: '2027-01-02', used, limit: 2 })
+  fireEvent.click(await screen.findByText(question))
+  const usage = await screen.findByText(/账号共享回复额度/)
+  expect(usage.textContent).toContain(`2027-01-02 · 已用 ${used} / 2 条`)
+  expect(!!screen.queryByRole('button', { name: '批准网页回复' })).toBe(used < 2)
+  expect(screen.getByRole('button', { name: '复制已复核回复' })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('回复草稿'), { target: { value: '正在修改' } })
+  expect(screen.queryByText(/账号共享回复额度/)).toBeNull()
+  expect(writes).toEqual([])
 })
 
 it('接管期间保留复核草稿并明确提示重新核对，旧批准按钮不可用', async () => {

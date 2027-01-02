@@ -21,6 +21,12 @@ import type {SiteObservation} from './site-observation'
 import { CheckAttempt, type CheckOperation, ReportAttempt } from './site-reply-checks'
 import { SiteReplyReceipt } from './site-reply-receipt'
 
+interface SharedReplyQuota {
+  day: string
+  used: number
+  limit: number
+}
+
 export interface SiteReplyOffer {
   observation?:SiteObservation|null
   origin?: CommentReference
@@ -30,6 +36,7 @@ export interface SiteReplyOffer {
   can_send?: boolean
   approval_receipt?: string
   send_blocked?: string
+  shared_reply_quota?: SharedReplyQuota
   can_report?:boolean
   review?: string
   text?: string
@@ -121,6 +128,31 @@ interface EditorProps {
   onCopyError: () => void
 }
 
+function ReplyApproval({ offer, busy, comment, save, destination }:
+  Pick<EditorProps, 'offer' | 'busy' | 'comment' | 'save' | 'destination'>) {
+  if (offer.send_blocked) {
+    return <p className="text-sm text-muted-foreground" role="status">
+      {offer.send_blocked}。请重新打开原通知，核对本人是否已经回复。
+    </p>
+  }
+
+  const quota = offer.shared_reply_quota
+  const full = quota && quota.used >= quota.limit
+
+  return (
+    <>
+      {quota && <p className="text-sm text-muted-foreground" role="status">
+        账号共享回复额度 · {quota.day} · 已用 {quota.used} / {quota.limit} 条。
+        {full ? '暂无可用额度，请核对计划或次日再打开原评论。' : '批准时会再次核对共享额度和主题限额。'}
+      </p>}
+      {!full && offer.can_send && destination && offer.text && (
+        <SendSiteReply busy={busy} comment={comment} destination={destination}
+          reply={offer.text} submit={() => void save('site_send', { confirmed: true })} />
+      )}
+    </>
+  )
+}
+
 function Editor({ link, offer, busy, review, copy, onCopyError, comment, save, destination }: EditorProps) {
   const [text, setText] = useState(offer.text || '')
   const reviewed = offer.state === 'reviewed' && text === offer.text
@@ -166,11 +198,7 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save, d
           复核并保存
         </Button>
       )}
-      {reviewed && offer.send_blocked && <p className="text-sm text-muted-foreground" role="status">
-        {offer.send_blocked}。恢复后请重新打开原通知，核对本人是否已经回复。
-      </p>}
-      {reviewed && !offer.send_blocked && offer.can_send && destination && <SendSiteReply busy={busy} comment={comment} destination={destination}
-        reply={text} submit={() => void save('site_send', {confirmed:true})} />}
+      {reviewed && <ReplyApproval busy={busy} comment={comment} destination={destination} offer={offer} save={save} />}
       {reviewed && offer.answer && <RememberAnswer answer={offer.answer} busy={busy} comment={comment} key={offer.answer.review} save={save} text={text}/>}
       {reviewed && offer.can_report && <ReportAttempt busy={busy} comment={comment} submit={save} text={text}/>}
     </>

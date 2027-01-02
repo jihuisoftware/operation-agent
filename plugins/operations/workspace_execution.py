@@ -44,7 +44,7 @@ def charge(store, db, day, kind, *, identity=None, account='', payload=None, rec
     charged = db.execute('SELECT 1 FROM directory.charges WHERE id=?', (identity,)).fetchone()
     if not charged and kind != 'model':
         used = principals.used(db, account, (payload or {}).get("platform", "xiaohongshu"),
-                               (payload or {}).get("account_id"), kind, day)
+                               (payload or {}).get("account_id"), kind, day, origin=(payload or {}).get("origin"))
         from .account_calendar import action_limit
         if used >= action_limit(store, db, kind, limits):
             raise ValueError('达到账号共享额度' if account else '达到 Profile 每日总额度')

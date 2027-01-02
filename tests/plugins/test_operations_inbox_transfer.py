@@ -58,7 +58,7 @@ def claim(store):
         read_protocol=2, write_protocol=1, site_reply_protocol=1, web_protocol=1)["command"]
 
 
-def source_backup(sites, monkeypatch, confirmed, *, readback=False):
+def source_reply(sites, monkeypatch, confirmed, *, readback=False):
     store, site, _ = sites
     enable(store, site)
     row = review(store, site, monkeypatch)
@@ -83,12 +83,19 @@ def source_backup(sites, monkeypatch, confirmed, *, readback=False):
         store.acknowledge(check["id"], "desk", proof)
         current = messages.detail(store, row["id"], account_view=True)["site_delivery"]
         assert current["state"] == "confirmed" and current["transfer_reference"] == delivery["transfer_reference"]
+    return delivery
+
+
+def source_backup(sites, monkeypatch, confirmed, *, readback=False):
+    store, site, _ = sites
+    delivery = source_reply(sites, monkeypatch, confirmed, readback=readback)
     result = portable.local_copy(store)
     assert result["pending"] == int(not (confirmed or readback))
     path = Path(result["location"])
     with ZipFile(path) as archive:
         raw = archive.read("manifest.json").decode()
-        effect, = json.loads(raw)["topics"][0]["effects"]
+        topic = next(item for item in json.loads(raw)["topics"] if item["id"] == store.scope["id"])
+        effect, = topic["effects"]
         assert effect["reference"] == delivery["transfer_reference"]
         for private in (site, "member-1", "native-88", "tea.invalid", "周六是否营业", "周六正常营业。"):
             assert private not in raw
