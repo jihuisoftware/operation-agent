@@ -266,6 +266,7 @@ def day_tasks(store, db, date, version, policy, instant, *, historical=False):
 
 
 def snapshot(directory, business, day=None, *, card_only=False, objectives=None):
+    from .platform_evidence import cards
     from datetime import UTC, datetime
     from .operator_results import briefing
     from .weekly_measurements import PlanReviews
@@ -387,7 +388,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
         "reports": reports,
         "stops": stops,
         "experiences": experiences,
-        "candidates": candidates,
+        "candidates": cards(directory, business, candidates),
         "gaps": gaps,
         "weekly": weekly,
         "measurement_history": reviews.history,

@@ -72,6 +72,7 @@ it('keeps research and enrollment scoped to the selected platform and preserves 
     experiences: [],
     candidates: [candidate, { ...candidate, name: '知乎', platform: 'zhihu', id: 'zh', research_requested: true }]
   })
+
   render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="platforms" />)
   const row = within(await screen.findByRole('article', { name: '抖音' }))
   expect(screen.getByRole('button', { name: '等待行业研读' }).matches(':disabled')).toBe(true)
@@ -97,6 +98,7 @@ it('shows three findings at a time and switches categories without invoking a re
     day: '2026-12-14',
     url: 'https://example.org/' + index
   }))
+
   findings.push({ type: '用户体验', text: '观众反馈', day: '2026-12-15', url: 'https://example.org/5' })
   const change = vi.fn()
   render(<PlatformCandidates candidates={[{ ...candidate, findings }]} change={change} />)
@@ -112,6 +114,7 @@ it('shows three findings at a time and switches categories without invoking a re
 
 it('filters trial drafts by day while keeping research cumulative and historical actions read-only', async () => {
   const data = { active: true, epoch: 7, tasks: [], reports: [], stops: [], experiences: [], candidates: [candidate] }
+
   const draft = {
     id: '稿件',
     revision: 3,
@@ -121,6 +124,7 @@ it('filters trial drafts by day while keeping research cumulative and historical
     day: '2026-12-15',
     platform: '抖音'
   }
+
   const rest = vi.fn(async (path: string) => ({ ...data, drafts: path.includes('?day=') ? [] : [draft] }))
   render(<OperatorPage ctx={{ rest } as unknown as PluginContext} tab="platforms" />)
   fireEvent.change(await screen.findByLabelText('样稿日期'), { target: { value: '2026-12-14' } })
@@ -132,6 +136,29 @@ it('filters trial drafts by day while keeping research cumulative and historical
   expect(screen.getByRole('button', { name: '同意入驻' }).matches(':disabled')).toBe(false)
 })
 
+it('clears stale observations on refresh and only requests new research after a click', () => {
+  const change = vi.fn()
+  const view = render(<PlatformCandidates candidates={[candidate]} change={change} />)
+  fireEvent.click(screen.getByRole('button', { name: /研究发现.*2/ }))
+  expect(screen.getByText('有宠物日常')).toBeTruthy()
+
+  const stale: Candidate = { ...candidate, reason: '', source_url: '', research_stale: true,
+    discovery_stale: true, findings: [], unknowns: [] }
+
+  view.rerender(<PlatformCandidates candidates={[stale]} change={change} />)
+  expect(screen.queryByText('有宠物日常')).toBeNull()
+  expect(screen.queryByRole('button', { name: /研究发现/ })).toBeNull()
+  expect(screen.getByText(/资料已变化或撤回/)).toBeTruthy()
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '继续研究' }))
+  expect(change).toHaveBeenCalledExactlyOnceWith(stale, 'research')
+
+  const refreshed = { ...stale, summary: '重新访谈后有了新的观察。', research_stale: false }
+  view.rerender(<PlatformCandidates candidates={[refreshed]} change={change} />)
+  expect(screen.queryByText(/资料已变化或撤回/)).toBeNull()
+  expect(screen.getByText(refreshed.summary)).toBeTruthy()
+})
+
 it('shows the current summary for each platform without losing the trial decision or review date', () => {
   const row = {
     ...candidate,
@@ -141,6 +168,7 @@ it('shows the current summary for each platform without losing the trial decisio
     summary_urls: ['https://example.org/2'],
     conclusion: '本周还没有足够的互动数据。'
   }
+
   const change = vi.fn()
   const { rerender } = render(<PlatformCandidates candidates={[row]} change={change} />)
   expect(screen.getByRole('region', { name: '平台总结' }).textContent).toContain(row.summary)

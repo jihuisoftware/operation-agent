@@ -3,6 +3,8 @@ export const platformResearchZh = {
   summary: '平台总结',
   excerpt: '研究摘录',
   noSummary: '暂未生成总结',
+  researchUnavailable: '部分资料已变化或撤回，相关内容已隐藏。请重新研读后再判断。',
+  originUnavailable: '最初发现平台的资料已失效，原推荐理由已隐藏。',
   metricPending: '统计方式待确认',
   analytics: '数据分析',
   summarySources: '总结依据',

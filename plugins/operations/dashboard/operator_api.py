@@ -153,15 +153,15 @@ def browsing(body: dict):
 def candidates():
     from ..business_run import active
     from ..operator_memory import records
+    from ..platform_evidence import cards
 
     store = Store()
     with store.workspace.connection() as db:
         db.execute("BEGIN")
-        return {
-            "candidates": records(db, store.scope["business_id"], "candidate"),
-            "epoch": store.scope["run_epoch"],
-            "active": active(store, db),
-        }
+        rows = records(db, store.scope["business_id"], "candidate")
+        enabled = active(store, db)
+    return {"candidates": cards(store.workspace, store.scope["business_id"], rows),
+            "epoch": store.scope["run_epoch"], "active": enabled}
 
 
 @router.post("/operator/try-writing")

@@ -167,7 +167,9 @@ def decision_pass(store, policy, day, *, initial):
         gaps=response.get("gaps", []),
         source_ids={row["id"] for row in evidence + messages},
     )
-    return response, evidence, count
+    # Discovery happens after the plan commit. Carry the admitted material
+    # versions locally so it can recheck before creating a new candidate.
+    return response, [{**item, **admitted.references[item["id"]]} for item in evidence], count
 
 
 def replan(store, policy, day):
@@ -202,9 +204,11 @@ def study(store, policy, day):
 def trial(store, policy, day):
     from .model import generate
     from .operator_memory import records
+    from .platform_evidence import project
 
     key = store.daily_slot.removeprefix("operator:trial:")
-    with store.workspace.connection() as db:
+    with store.connection() as db:
+        db.execute("BEGIN")
         row = next(
             (
                 r
@@ -215,6 +219,8 @@ def trial(store, policy, day):
             ),
             None,
         )
+        if row:
+            row = project(db, policy, day, row)
     from .outcomes import StageSkipped
 
     if not row:

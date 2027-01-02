@@ -4,6 +4,7 @@ import re
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
+from . import platform_evidence
 from .business_run import active
 from .login_status import PLATFORMS
 from .operator_memory import identity, records, save
@@ -11,8 +12,8 @@ from .platform_summary import (
     REVIEW,
     context,
     review,
-    saved_findings,
     select_evidence,
+    supported_findings,
     summarize_findings,
     summary_fields,
 )
@@ -75,7 +76,8 @@ def discover(store, day, findings, sources):
     if not store.workspace:
         return
     by_id = {s["id"]: s for s in sources}
-    with store.workspace.connection() as db:
+    policy = store.policy()[1]
+    with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if not active(store, db):
             return
@@ -113,6 +115,12 @@ def discover(store, day, findings, sources):
                 or not item["reason"].strip()
             ):
                 continue
+            origin = platform_evidence.edition(db, policy, day, source["id"])
+            if "organization_id" in source and (not origin or source["organization_id"] != origin.signature):
+                continue
+            summary = summary_fields(item.get("summary"), day, {source["id"]: source.get("url")})
+            if summary and origin:
+                summary["summary_editions"] = {source["id"]: origin.stamp}
             save(
                 db,
                 store.scope["business_id"],
@@ -123,9 +131,8 @@ def discover(store, day, findings, sources):
                     "name": name,
                     "url": url,
                     "reason": item["reason"][:600],
-                    **summary_fields(
-                        item.get("summary"), day, {source["id"]: source.get("url")}
-                    ),
+                    **summary,
+                    **({"discovery_edition": origin.stamp} if origin else {}),
                     "trial_task": str(item.get("trial_task") or "准备一篇平台样稿")[
                         :400
                     ],
@@ -228,10 +235,36 @@ def research_slot(store, day):
     return backfill
 
 
+def _study_inputs(store, policy, row, day, host=None):
+    from .source_library import available_sources
+
+    proof = platform_evidence.Review(policy, day)
+    with store.connection() as db:
+        db.execute("BEGIN")
+        _check_research(store, db, row, proof)
+        row = platform_evidence.project(db, policy, day, row, internal=True)
+        sources = available_sources(store, policy, day, include_history=True, db=db)
+        if host is None:
+            findings = supported_findings(sources, policy, row, day)
+            for item in findings[:12]:
+                proof.include(db, item["source_id"])
+            return row, findings, proof
+        related = [
+            s for s in sources
+            if host in (s.get("url") or "")
+            or row["name"] in s.get("text", "")
+            or any(host in origin.get("query", "") for origin in s.get("origins", []))
+        ]
+        evidence = select_evidence(related, day, policy["topic"] + " " + row["name"], store.current_run_id)
+        proof.shown = {s["id"] for s in evidence}
+        for key in proof.shown.union(row.get("summary_source_ids", []), row.get("question_editions", {})):
+            proof.include(db, key)
+        return row, evidence, proof
+
+
 def research(store, policy, day):
     from .collection import collect
     from .model import generate
-    from .source_library import available_sources
     from .outcomes import StageSkipped
 
     key = store.daily_slot.split(":")[-1]
@@ -251,11 +284,11 @@ def research(store, policy, day):
     ):
         if row.get("summary") or row.get("research_requested"):
             raise StageSkipped("平台总结或研究请求已变化")
-        findings = saved_findings(store, policy, row, day)
+        row, findings, proof = _study_inputs(store, policy, row, day)
         if not findings:
             raise StageSkipped("未取得仍可引用的平台资料，未生成总结")
         summary = summarize_findings(store, policy, row, findings, day)
-        _save_research(store, row, day, summary)
+        _save_research(store, row, proof, summary)
         if not summary:
             raise StageSkipped("已有研究发现，本次未取得有效总结")
         return f"已根据已有研究发现补充{row['name']}总结"
@@ -271,16 +304,7 @@ def research(store, policy, day):
         collect(store, policy, day)
     finally:
         store.run_options = previous
-    related = [
-        s
-        for s in available_sources(store, policy, day, include_history=True)
-        if host in (s.get("url") or "")
-        or row["name"] in s.get("text", "")
-        or any(host in origin.get("query", "") for origin in s.get("origins", []))
-    ]
-    evidence = select_evidence(
-        related, day, policy["topic"] + " " + row["name"], store.current_run_id
-    )
+    row, evidence, proof = _study_inputs(store, policy, row, day, host)
     if not evidence:
         raise StageSkipped("本轮未取得可引用的平台资料，保留原有判断")
     result = generate(
@@ -307,28 +331,33 @@ def research(store, policy, day):
         and not row.get("summary")
         and result.get("summary_action") != "insufficient"
     ):
+        with store.connection() as db:
+            db.execute("BEGIN")
+            _check_research(store, db, row, proof)
         summary = summarize_findings(store, policy, row, findings, day)
-    _save_research(store, row, day, summary, findings, result)
+    _save_research(store, row, proof, summary, findings, result)
     detail = f"完成{row['name']}研读，整理了 {len(findings)} 条带出处的观察"
     return detail if summary else detail + "，本轮未取得有效总结"
 
 
-def _save_research(store, row, day, summary, findings=None, result=None):
+def _check_research(store, db, row, proof):
     from .outcomes import StageSkipped
 
+    current = db.execute("""SELECT json_extract(data,'$.revision') FROM directory.resources
+                          WHERE business_id=? AND kind='candidate' AND id=?""",
+                         (store.scope["business_id"], row["id"])).fetchone()
+    if not active(store, db) or not current or current[0] != row["revision"]:
+        raise StageSkipped("研读期间业务或平台决定已变化")
+    proof.check(db)
+
+
+def _save_research(store, row, proof, summary, findings=None, result=None):
+    day = proof.day
     business = store.scope["business_id"]
-    with store.workspace.connection() as db:
+    with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        current = next(
-            (r for r in records(db, business, "candidate") if r["id"] == row["id"]),
-            None,
-        )
-        if (
-            not active(store, db)
-            or not current
-            or current["revision"] != row["revision"]
-        ):
-            raise StageSkipped("研读期间业务或平台决定已变化")
+        _check_research(store, db, row, proof)
+        row.pop("research_stale", None)
         if result is not None:
             combined = {}
             for entry in [*findings, *row.get("findings", [])]:
@@ -343,6 +372,7 @@ def _save_research(store, row, day, summary, findings=None, result=None):
                     if isinstance(s, str)
                 ],
             )
+        proof.bind(row, summary, findings)
         row.update(
             revision=row["revision"] + 1,
             summary_attempted=day,

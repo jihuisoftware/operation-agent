@@ -1,7 +1,7 @@
 """Bind the actual business guidance used by a writing proposal to its review."""
 import json
 
-from . import operator_experiments, operator_memory, platform_summary, source_library
+from . import operator_experiments, operator_memory, platform_evidence, platform_summary, source_library
 from .operator_targets import account_identity
 from .policy import local_day
 
@@ -13,7 +13,7 @@ def _research(store, db, policy, platform, day):
                      ORDER BY created DESC,id LIMIT 1""", (scope["business_id"], scope["id"], platform)).fetchone()
     if not row:
         return [], None
-    candidate = json.loads(row["data"])
+    candidate = platform_evidence.project(db, policy, day, json.loads(row["data"]))
     if not candidate.get("findings"):
         return [], None
     sources = source_library.available_sources(store, policy, day, include_history=True, db=db)

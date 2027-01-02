@@ -21,6 +21,8 @@ export interface Candidate {
   summary_reviewed?: string
   summary_updated?: string
   summary_urls?: string[]
+  research_stale?: boolean
+  discovery_stale?: boolean
   research_requested?: boolean
   findings?: { type: string; url: string; text: string; day: string }[]
   unknowns?: string[]
@@ -177,6 +179,7 @@ function CandidateDetails({ row, suggestion }: CandidateDetailsProps) {
   const t = usePlatformText()
   const display = useReaderText()
   const sources = new Set(row.summary_urls)
+
   const entries = [
     ['summaryUpdated', row.summary_updated],
     ['summaryReviewed', row.summary_reviewed],
@@ -208,7 +211,11 @@ function CandidateDetails({ row, suggestion }: CandidateDetailsProps) {
           ))}
         </div>
       )}
-      {row.url && row.url !== row.source_url && !sources.has(row.url) && (
+      {row.discovery_stale && <div>
+        <dt className="text-xs text-muted-foreground">{t('reason')}</dt>
+        <dd>{t('originUnavailable')}</dd>
+      </div>}
+      {!row.discovery_stale && row.url && row.url !== row.source_url && !sources.has(row.url) && (
         <div>
           <dt className="text-xs text-muted-foreground">{t('platform')}</dt>
           <dd>
@@ -234,6 +241,10 @@ function ResearchTakeaway({ row, suggestion, expanded }: CandidateDetailsProps &
   const excerpt = row.findings?.find(fact => fact.type === '实际内容') ?? row.findings?.[0]
   const label = row.summary ? t('summary') : excerpt ? t('excerpt') : t('reason')
 
+  if (!row.summary && !excerpt && (row.research_stale || row.discovery_stale)) {
+    return <p className="text-sm text-muted-foreground" role="status">{t('researchUnavailable')}</p>
+  }
+
   return (
     <section aria-label={label} className="space-y-1.5 border-l-2 border-primary/50 pl-3">
       <h4 className="flex items-center gap-1.5 text-xs font-medium text-primary">
@@ -250,6 +261,7 @@ function ResearchTakeaway({ row, suggestion, expanded }: CandidateDetailsProps &
       >
         {display(row.summary || excerpt?.text || row.reason || suggestion || '')}
       </p>
+      {row.research_stale && <p className="text-xs text-muted-foreground" role="status">{t('researchUnavailable')}</p>}
     </section>
   )
 }
@@ -262,16 +274,19 @@ function PlatformSummary(props: CandidateProps) {
   const id = useId()
   const facts = row.findings ?? []
   const gaps = row.unknowns ?? []
+
   const metrics = [
     ['audience', 'organization'],
     ['metric', 'graph'],
     ['effort', 'clock']
   ] as const
+
   const sections = [
     ['findings', facts.length],
     ['unknowns', gaps.length],
     ['details', undefined]
   ] as const
+
   const suggestion = row.trial_task
   const expanded = panel === 'details'
   const status = Object.hasOwn(platformResearchZh.status, row.status) ? t(`status.${row.status}`) : row.status
@@ -382,6 +397,7 @@ interface Listing {
   epoch: number
   active: boolean
 }
+
 export function AccountCandidates({ ctx }: { ctx: PluginContext }) {
   const t = usePlatformText()
   const [data, setData] = useState<Listing>()
@@ -402,13 +418,16 @@ export function AccountCandidates({ ctx }: { ctx: PluginContext }) {
           setError(String(reason))
         }
       })
+
     return () => {
       live = false
     }
   }, [ctx, version])
+
   async function change(row: Candidate, action: string) {
     setBusy(true)
     setError('')
+
     try {
       await ctx.rest('/operator/platforms/' + row.id, {
         method: 'POST',
@@ -421,6 +440,7 @@ export function AccountCandidates({ ctx }: { ctx: PluginContext }) {
       setBusy(false)
     }
   }
+
   return (
     <section className="mt-5 space-y-2">
       <h2 className="font-medium">{t('title')}</h2>

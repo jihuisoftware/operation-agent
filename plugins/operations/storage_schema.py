@@ -53,7 +53,7 @@ def _upgrade_url_metadata(db):
 def initialize_topic(store):
     from .store import SCHEMA, DEFAULT, encoded
     from .execution.layout_holds import scope_legacy_comments
-    from . import trial_attribution, trial_rollback
+    from . import platform_evidence, trial_attribution, trial_rollback
     from .learning import metric_recovery
     from .login_history import SCHEMA as LOGIN_HISTORY
     from .collection_failures import remove_failed_sources
@@ -62,7 +62,7 @@ def initialize_topic(store):
     with store.connection() as db:
         schema = SCHEMA + BUSINESS_SCHEMA + trial_attribution.SCHEMA + trial_rollback.SCHEMA + ("" if store.workspace else LOGIN_HISTORY)
         if store.workspace:
-            schema += metric_recovery.SCHEMA
+            schema += metric_recovery.SCHEMA + platform_evidence.SCHEMA
         complete = ready(db, schema)
         owned = not store.scope or ownership_ready(db, store.scope)
         if not complete:

@@ -91,14 +91,6 @@ def review(row, result, findings, day):
     return fields
 
 
-def saved_findings(store, policy, row, day):
-    """Keep the original platform's citations, excluding withdrawn or unavailable sources."""
-    from .source_library import available_sources
-
-    sources = available_sources(store, policy, day, include_history=True)
-    return supported_findings(sources, policy, row, day)
-
-
 def supported_findings(sources, policy, row, day):
     from .operator_evidence import passages
 
