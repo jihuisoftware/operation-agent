@@ -20,6 +20,7 @@ import { useState } from 'react'
 
 import { ScoreOverview } from './article-score'
 import { CreativeSettings } from './creative-settings'
+import { EditDecisions } from './edit-decisions'
 import { PlatformAppIcon } from './platform-app-icon'
 import { AdoptedPreferences, RecommendationBasis } from './preference-adoption'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
@@ -257,6 +258,9 @@ function Learning({ model }: { model: Model }) {
       {report && <WritingOutcomes disabled={model.dirty || !!model.busy || !model.data?.active || model.creationDirty}
         focus={(sample, focus) => void model.run('edit_focus', { sample, focus })} report={report}
         select={(sample, included) => void model.run('outcome', { sample, included })} />}
+      <EditDecisions disabled={model.dirty || !!model.busy || model.creationDirty || !!model.error || !model.data?.active}
+        items={model.data?.edit_decisions} key={model.data?.stamp}
+        undo={decision => model.run('undo_edit_decision', { decision })} />
       {model.adoption && <AdoptedPreferences adoption={model.adoption} edit={model.edit} labels={labels}
         showBasis={!proposal} values={model.values!} />}
       {proposal && (

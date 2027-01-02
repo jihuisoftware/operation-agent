@@ -2,6 +2,7 @@ import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { Creation, EditPair } from './creative-settings'
+import type { EditDecision } from './edit-decisions'
 import { type Adoption, adoptionFields, sceneWarning, trackAdoption } from './preference-adoption'
 import { guardWorkspaceChange } from './workspace-navigation'
 import { $workspaceDirty, ownerKey } from './workspace-state'
@@ -53,6 +54,7 @@ interface ScoreStat {
   count: number
 }
 interface Catalog {
+  edit_decisions?: EditDecision[]
   outcomes?: OutcomeReport
   creation?: Creation
   preferred_source?: string
@@ -95,6 +97,12 @@ interface Sample {
 
 const path = '/writing-preferences'
 
+const reloadHints: Record<string, string> = {
+  undo_edit_decision: '撤销结果待核对，请重新加载查看改稿建议记录。',
+  edit_focus: '改稿参考范围未确认，请重新加载核对。',
+  outcome: '改稿参考范围未确认，请重新加载核对。'
+}
+
 function evidence(action: string, outcomes?: OutcomeReport, adoption?: Adoption) {
   // A later edit must not silently become the basis for accepting a
   // recommendation that was made when there were no usable samples.
@@ -108,6 +116,7 @@ function savedNotice(action: string, extra: Record<string, unknown>) {
     creation: '已保存创作策略。请重新生成选题，已有稿件保持不变。',
     creative_reference: '已恢复自动选择，请重新生成选题。',
     ignore: '已忽略',
+    undo_edit_decision: '已撤销这次改稿决定，原稿保持不变',
     edit_focus: '已更新改稿参考范围，已保存的偏好保持不变',
     outcome: extra.included ? '已恢复参考本篇改稿和采用记录' : '已暂停参考本篇改稿和采用记录',
     share: '已设为账号默认',
@@ -277,15 +286,14 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
       setNotice(savedNotice(action, extra))
     } catch (reason) {
       if (!signal.aborted) {
-        if (adoption) {
+        const hint = reloadHints[action] || ''
+
+        if (adoption || hint) {
           setProposal(undefined)
           setSample(undefined)
         }
 
-        if (action === 'edit_focus' || action === 'outcome') {
-          setProposal(undefined)
-          setError('改稿参考范围未确认，请重新加载核对。' + message(reason))
-        } else { setError(message(reason)) }
+        setError(hint + message(reason))
       }
     } finally {
       if (!signal.aborted) {

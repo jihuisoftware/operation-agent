@@ -1,7 +1,7 @@
 """Topic-owned writing preferences. A manuscript keeps the version it started with."""
 import json
 
-from . import article_scores, writing_samples, writing_style as style_rules
+from . import article_scores, writing_edit_decisions, writing_samples, writing_style as style_rules
 from .business_run import active
 from .login_status import PLATFORMS
 from .operator_memory import identity
@@ -200,6 +200,11 @@ def checked(store, db, platform, version, policy):
     generation = revision(db, 'binding', store.scope['business_id']) if store.workspace else 0
     stamp = identity(current['key'], current['revision'], current['ignored'], current.get('feedback'), current.get('scores'), current['shared'], version,
                      (store.scope or {}).get('run_epoch'), generation, current.get('creation_version', 0))
+    # The same author can return after a different platform account used the
+    # slot. Also invalidate a view after ignoring and reopening the same idea.
+    login = revision(db, 'scheduled_login', store.scope['account'] + ':' + platform) if store.workspace else 0
+    if login or current.get('edit_decision_revision'):
+        stamp = identity(stamp, current.get('edit_decision_revision', 0), login)
     if website:
         _, binding_stamp = sites.target(store, db, platform)
         stamp = identity(stamp, binding_stamp)
@@ -250,6 +255,7 @@ def catalog(store, platform, article=None):
             'topic': policy['topic'] or '未设置主题', 'business': (store.scope or {}).get('business_name', ''),
             'plan_style': policy['style'], 'audience': policy['audience'], 'active': enabled,
             'revision': current['revision'], 'values': current['values'], 'suggestions': ideas,
+            'edit_decisions': writing_edit_decisions.display(current) if not article else [],
             'current_reason': current.get('reason', '') if current['own'] and not article else '',
             'history': list(reversed(current['history']))}
 
@@ -289,6 +295,8 @@ def _save(store, db, current, policy, platform, body):
 def _change(current, body, report):
     from .writing_learning import suggestions
     action = body.get('action')
+    if action == 'undo_edit_decision':
+        return writing_edit_decisions.undo(current, body)
     if action == 'restore':
         if type(body.get('revision')) is not int:
             raise ValueError('请选择历史版本')
@@ -300,7 +308,7 @@ def _change(current, body, report):
         idea = next((row for row in suggestions(current, report) if row['id'] == body.get('suggestion')), None)
         if not idea:
             raise DraftConflict('学习建议已变化，请刷新')
-        current['ignored'] = [*current['ignored'], idea['id']][-30:]
+        writing_edit_decisions.record(current, idea, action)
         values = {**current['values'], **idea['changes']} if action == 'accept' else current['values']
         reason = idea['evidence']
     else:
